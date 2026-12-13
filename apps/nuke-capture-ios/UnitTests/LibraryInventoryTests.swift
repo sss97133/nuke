@@ -11,6 +11,56 @@ final class LibraryInventoryTests: XCTestCase {
 
     // MARK: paging
 
+    func testFiftyDeviceSkipsDoNotHideTheNextPhotoOrClaimIt() async throws {
+        let held = (0..<50).map { "old-\($0)" }
+        let inventory = held + ["unseen"]
+        var requests: [Range<Int>] = []
+        let batch = try await LibraryInventoryPlan.availableBatch(limit: 50, excluding: Set(held), resumeAt: 0) { range in
+            requests.append(range)
+            return Array(inventory.dropFirst(range.lowerBound).prefix(range.count))
+        }
+        XCTAssertEqual(requests, [0..<50, 50..<100])
+        XCTAssertEqual(batch.ids, ["unseen"])
+        XCTAssertNil(LibraryInventoryPlan.outcomeState(.handledLocally))
+        XCTAssertNil(LibraryInventoryPlan.outcomeState(.queued))
+    }
+
+    func testBlockedInventoryLongerThanRPCCapAdvancesAcrossRefills() async throws {
+        let held = (0..<1_100).map { "held-\($0)" }
+        let inventory = held + (0..<80).map { "eligible-\($0)" }
+        var cursor = 0
+        var offsets: [Int] = []
+        for expected in [550, 1_050, 0] {
+            let batch = try await LibraryInventoryPlan.availableBatch(limit: 50, excluding: Set(held), resumeAt: cursor) { range in
+                offsets.append(range.lowerBound)
+                XCTAssertLessThanOrEqual(range.count, 500)
+                return Array(inventory.dropFirst(range.lowerBound).prefix(range.count))
+            }
+            cursor = batch.resumeAt
+            XCTAssertEqual(cursor, expected)
+            if expected == 0 { XCTAssertEqual(batch.ids, (0..<50).map { "eligible-\($0)" }) }
+            else { XCTAssertTrue(batch.ids.isEmpty) }
+        }
+        XCTAssertEqual(offsets, [0, 50, 0, 550, 0, 1050])
+    }
+
+    func testInventoryRechecksEarlierWorkAndResetsStaleOffset() async throws {
+        let held = Set((0..<50).map(String.init))
+        let reopened = try await LibraryInventoryPlan.availableBatch(limit: 50, excluding: held, resumeAt: 550) { range in
+            XCTAssertEqual(range.lowerBound, 0)
+            return ["new", "0", "1"]
+        }
+        XCTAssertEqual(reopened.ids, ["new"])
+        XCTAssertEqual(reopened.resumeAt, 0)
+        let changed = try await LibraryInventoryPlan.availableBatch(limit: 50, excluding: held, resumeAt: 550) { range in
+            if range.lowerBound == 0 { return Array(held) }
+            XCTAssertEqual(range.lowerBound, 50)
+            return []
+        }
+        XCTAssertTrue(changed.ids.isEmpty)
+        XCTAssertEqual(changed.resumeAt, 0, "an exhausted page wraps without creating a receipt")
+    }
+
     func testShortPageEndsTheRun() {
         XCTAssertEqual(LibraryInventoryPlan.step(pageDates: [d(1), d(2)], pageSize: 500, cursor: d(0)), .done)
         XCTAssertEqual(LibraryInventoryPlan.step(pageDates: [], pageSize: 500, cursor: d(0)), .done)

@@ -113,6 +113,17 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         items[i].state = .uploaded
     }
 
+    /// Rotate before the network wait so a timeout or process death cannot pin the first row.
+    /// Only storage-acknowledged items move. The order of pending storage tasks is unchanged.
+    mutating func nextStoredRetry(userID: String, inFlight: Set<String>) -> UploadItem? {
+        guard let index = items.firstIndex(where: {
+            $0.userID == userID && $0.state == .uploaded && !inFlight.contains($0.assetID)
+        }) else { return nil }
+        let item = items.remove(at: index)
+        items.append(item)
+        return item
+    }
+
     /// The transfer finished and the row is in: the item leaves the queue.
     @discardableResult
     mutating func complete(_ item: UploadItem, currentUserID: String?, dayKey: String, identityMethodVersion: String? = nil) -> Bool {
@@ -210,6 +221,24 @@ enum UploadResponseClass: Equatable {
     }
 }
 
+/// One old receipt attempt per resume, independent of fresh transfer callbacks. Overlapping
+/// wakes for the same account share the bound, even if a request takes the full timeout.
+@MainActor
+final class StoredRowRetries {
+    private var running = Set<String>()
+
+    @discardableResult
+    func schedule(userID: String, next: () -> UploadItem?,
+                  retry: @escaping (UploadItem) async -> Void) -> Task<Void, Never>? {
+        guard !running.contains(userID), let item = next() else { return nil }
+        running.insert(userID)
+        return Task(priority: .utility) {
+            defer { running.remove(userID) }
+            await retry(item)
+        }
+    }
+}
+
 /// The background URLSession that carries the originals, and the insert that follows each one.
 @MainActor
 final class BackgroundUploader: NSObject, ObservableObject {
@@ -231,6 +260,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
     /// completion (transfer + insert) of that wake has been handled.
     private var relaunchCompletion: (() -> Void)?
     private var insertsInFlight = Set<String>()
+    private let storedRetries = StoredRowRetries()
     private var identityTask: Task<Void, Never>?
     private var identityRunning = false
     private var identityProgressed = false
@@ -345,10 +375,12 @@ final class BackgroundUploader: NSObject, ObservableObject {
             if persist() { tasks.forEach { $0.resume() } }
             else { tasks.forEach { $0.cancel() } }
         }
-        if retryStored {
-            for item in state.items where item.state == .uploaded && item.userID == userID {
-                await finishRow(item)
-            }
+        if retryStored, !Task.isCancelled, !SyncEngine.shared.isPaused, !SyncEngine.deviceTooHot {
+            storedRetries.schedule(userID: userID, next: {
+                guard let item = state.nextStoredRetry(userID: userID, inFlight: insertsInFlight),
+                      persist() else { return nil }
+                return item
+            }, retry: { [weak self] item in await self?.finishRow(item) })
         }
         publish()
     }

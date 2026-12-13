@@ -7,9 +7,9 @@ import GRDB
 @testable import NukeCapture
 
 final class UploadQueueTests: XCTestCase {
-    private func item(_ id: String, attempts: Int = 0, state: UploadItem.State = .queued) -> UploadItem {
+    private func item(_ id: String, attempts: Int = 0, state: UploadItem.State = .queued, userID: String = "u") -> UploadItem {
         var i = UploadItem(assetID: id, sha256: String(repeating: "a", count: 64), storagePath: "users/u/capture-relay/a/IMG_1.HEIC",
-                           fileName: "a.bin", mimeType: "image/heic", seenKey: "IMG_1.HEIC|10", userID: "u",
+                           fileName: "a.bin", mimeType: "image/heic", seenKey: "IMG_1.HEIC|10", userID: userID,
                            row: Data("{}".utf8), privacyReceipt: nil)
         i.attempts = attempts
         i.state = state
@@ -22,6 +22,65 @@ final class UploadQueueTests: XCTestCase {
         XCTAssertFalse(q.enqueue(item("A")))
         XCTAssertTrue(q.isPending(assetID: "A"))
         XCTAssertEqual(q.queued.count, 1)
+    }
+
+    func testPassSummarySeparatesDeliveredPhotosFromPrivateMetadataAndQueuedTransfers() {
+        XCTAssertEqual(SyncEngine.deliverySummary(uploaded: 2, metadataOnly: 2, queuedForUpload: 3),
+                       "0 photos delivered · 2 metadata only · 3 queued")
+        XCTAssertEqual(SyncEngine.deliverySummary(uploaded: 5, metadataOnly: 1, queuedForUpload: 0),
+                       "4 photos delivered · 1 metadata only · 0 queued")
+    }
+
+    func testStoredRetriesRotateAcrossColdStartsAndStayWithTheirAccount() throws {
+        var q = UploadQueueState()
+        q.enqueue(item("foreign", state: .uploaded, userID: "other"))
+        q.enqueue(item("new"))
+        q.enqueue(item("busy", state: .uploaded))
+        q.enqueue(item("sending", state: .uploading))
+        for id in ["A", "B", "C"] { q.enqueue(item(id, state: .uploaded)) }
+        for expected in ["A", "B", "C", "A"] {
+            let retry = q.nextStoredRetry(userID: "u", inFlight: ["busy"])
+            XCTAssertEqual(retry?.assetID, expected)
+            // Kill after saving the turn, before any response arrives.
+            q = try JSONDecoder().decode(UploadQueueState.self, from: JSONEncoder().encode(q))
+        }
+        XCTAssertEqual(q.nextStoredRetry(userID: "other", inFlight: [])?.assetID, "foreign")
+        XCTAssertEqual(q.queued.map(\.assetID), ["new"])
+        XCTAssertEqual(q.inFlight.map(\.assetID), ["sending"])
+        XCTAssertEqual(q.landedToday, 0)
+        XCTAssertNil(q.identityFollowups)
+    }
+
+    @MainActor
+    func testSlowStoredRowCannotBlockFreshStagingOrMultiplyOnWake() async throws {
+        let retries = StoredRowRetries()
+        var q = UploadQueueState()
+        for id in ["slow", "waiting"] { q.enqueue(item(id, state: .uploaded)) }
+        let started = expectation(description: "one stored request started")
+        let gate = AsyncStream<Void>.makeStream()
+        let worker = try XCTUnwrap(retries.schedule(userID: "u", next: {
+            q.nextStoredRetry(userID: "u", inFlight: [])
+        }, retry: { item in
+            XCTAssertEqual(item.assetID, "slow")
+            started.fulfill()
+            for await _ in gate.stream {}
+        }))
+        await fulfillment(of: [started], timeout: 2)
+        XCTAssertNil(retries.schedule(userID: "u", next: {
+            XCTFail("concurrent wake consumed another turn"); return nil
+        }, retry: { _ in XCTFail("concurrent retry") }))
+        XCTAssertTrue(q.enqueue(item("fresh")))
+        q.markUploading(assetID: "fresh", transferID: "new-transfer")
+        XCTAssertEqual(q.activeTransfer("new-transfer")?.assetID, "fresh")
+        XCTAssertEqual(q.landedToday, 0)
+        gate.continuation.finish()
+        await worker.value
+        let later = try XCTUnwrap(retries.schedule(userID: "u", next: {
+            q.nextStoredRetry(userID: "u", inFlight: [])
+        }, retry: { item in XCTAssertEqual(item.assetID, "waiting") }))
+        await later.value
+        XCTAssertEqual(q.items.count, 3)
+        XCTAssertNil(q.identityFollowups)
     }
 
     func testCompleteLeavesTheQueueAndCountsTheDay() {

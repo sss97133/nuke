@@ -318,7 +318,7 @@ final class SyncEngine: ObservableObject {
         isPaused = paused
         defaults.set(paused, forKey: Key.paused)
         if !paused {
-            Task { await self.resumeBackfillIfNeeded(); await self.sync() }
+            Task { await self.sync(); await self.resumeBackfillIfNeeded() }
         }
     }
 
@@ -450,8 +450,13 @@ final class SyncEngine: ObservableObject {
             if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
             Task { await LibraryInventory.shared.flushOutcomes() }
         }
-        // Transfers staged by an earlier pass or a killed run go first: they already passed every gate.
-        await BackgroundUploader.shared.resume()
+        // A prior wake may owe transfers or row receipts. Let the newest photos start without
+        // waiting for an old session snapshot, token refresh or insert to finish.
+        foregroundBudgetReached = false
+        Task(priority: .utility) {
+            guard SupabaseService.currentUserId == userId, !self.isPaused else { return }
+            await BackgroundUploader.shared.resume()
+        }
 
         let runStarted = Date()
         let watermark = (defaults.object(forKey: Key.watermark) as? Date)
@@ -510,7 +515,6 @@ final class SyncEngine: ObservableObject {
         // watermark stuck since June) would otherwise push ~200 originals on the first open.
         let foreground = UIApplication.shared.applicationState != .background
         var byteWork = 0
-        foregroundBudgetReached = false
         // Originals only in iCloud go to the backfill queue, which the background job drains with
         // network; they no longer hold the watermark (a window of them used to stall it for good).
         var deferredIDs: [String] = []
@@ -532,6 +536,12 @@ final class SyncEngine: ObservableObject {
             let lowPower = Self.lowPowerHolds
             if lowPower, !recentIDs.contains(asset.localIdentifier) {
                 failed += 1; stopReason = "low_power_window"; break
+            }
+            // Pending originals cost no new byte work. A full window of stored rows must
+            // not consume every foreground slot on each open.
+            if let pending = BackgroundUploader.shared.pendingOutcome(assetID: asset.localIdentifier, userID: userId) {
+                if case .queued = pending { queuedForUpload += 1 } else { deduped += 1 }
+                continue
             }
             let budget = lowPower ? Config.lowPowerRecentBudget : Config.foregroundBackfillBudget
             if foreground, byteWork >= budget {
@@ -557,11 +567,9 @@ final class SyncEngine: ObservableObject {
             case .uploaded(let pixels):
                 uploaded += 1
                 if !pixels { metadataOnly += 1 }
-                // LIVE T0: read the just-captured frame on-device (Apple Vision)
-                // the instant it uploads, so the user watches the analysis land in
-                // seconds. LIVE sync ONLY (this loop) — NEVER the backfill drain,
-                // which would thrash the Neural Engine over thousands of frames.
-                if t0Fired < 8 {
+                // A private metadata receipt must never start frame analysis.
+                // Queued pixels get their turn in uploadLanded after the row lands.
+                if pixels && t0Fired < 8 {
                     t0Fired += 1
                     let t0id = asset.localIdentifier
                     Task { [weak self] in
@@ -612,7 +620,7 @@ final class SyncEngine: ObservableObject {
         ], extra: ["gates": gates, "stop": stopReason ?? "end",
                    "watermark": ISO8601DateFormatter().string(from: watermark)])
         lastPassSummary = [
-            queuedForUpload > 0 ? "\(uploaded) uploaded (\(queuedForUpload) still landing in the background)" : "\(uploaded) uploaded",
+            Self.deliverySummary(uploaded: uploaded, metadataOnly: metadataOnly, queuedForUpload: queuedForUpload),
             "\(deduped) previously handled",
             gates.isEmpty ? nil : "skipped: " + gates.sorted { $0.key < $1.key }
                 .map { "\($0.value) \($0.key.replacingOccurrences(of: "_", with: " "))" }.joined(separator: ", "),
@@ -708,6 +716,10 @@ final class SyncEngine: ObservableObject {
         backfillRemaining = queue.count
     }
 
+    nonisolated static func deliverySummary(uploaded: Int, metadataOnly: Int, queuedForUpload: Int) -> String {
+        "\(uploaded - metadataOnly) photos delivered · \(metadataOnly) metadata only · \(queuedForUpload) queued"
+    }
+
     /// Where the cursor goes after a clean pass. A caught-up pass moves to the run start. A full page
     /// moves so the next fetch (cursor minus the overlap) starts one second before the last photo
     /// read. Storing the last photo itself made the next fetch start `overlap` earlier, and when the
@@ -801,7 +813,10 @@ final class SyncEngine: ObservableObject {
     private func refillBackfillFromInventory() async -> Bool {
         guard !isPaused, !thermalHold, !Self.deviceTooHotOrLow, !authorizationDenied,
               (defaults.stringArray(forKey: Key.backfillQueue) ?? []).isEmpty else { return false }
-        let ids = await LibraryInventory.shared.nextBatch(limit: Config.backfillBatchSize)
+        guard let userID = SupabaseService.currentUserId else { return false }
+        let excluded = seenAssetIDs.union(BackgroundUploader.shared.state.items.map(\.assetID))
+        let ids = await LibraryInventory.shared.nextBatch(limit: Config.backfillBatchSize, excluding: excluded, userID: userID)
+        guard !Task.isCancelled, !isPaused, SupabaseService.currentUserId == userID else { return false }
         enqueueBackfill(ids)
         return !ids.isEmpty
     }
@@ -980,15 +995,12 @@ final class SyncEngine: ObservableObject {
             if Task.isCancelled || isPaused { return false }
             if requireWiFi && !NetworkMonitor.shared.isUnmetered { return false }
 
-            // The inventory (metadata, on Wi-Fi here) first, then the next backlog batch if the queue ran dry.
+            // Spend the wake on recent photos before waiting for inventory or historical work.
+            let syncClean = await sync()
+            if Task.isCancelled || isPaused { return false }
             await LibraryInventory.shared.runIfDue(background: true)
             await refillBackfillFromInventory()
             let before = backfillRemaining
-
-            // (a) Steady-state pass — new on-site photos since the watermark.
-            // sync() upholds the silent-failure law itself (watermark only
-            // advances on failures == 0), so we don't touch the watermark here.
-            let syncClean = await sync()
 
             // Historical queue — drains in batches, persists the remainder.
             await drainBackfill()

@@ -114,6 +114,27 @@ enum LibraryInventoryPlan {
         return .none
     }
 
+    /// Keep a device skip or a pending transfer out of this pass without claiming it for this
+    /// account. Always check the head first. If it is entirely blocked, read at most one more
+    /// page of IDs per refill. A full blocked page advances the next refill, even after relaunch.
+    static func availableBatch(limit: Int, excluding: Set<String>, resumeAt: Int,
+                               read: (Range<Int>) async throws -> [String]) async throws -> (ids: [String], resumeAt: Int) {
+        guard limit > 0 else { return ([], 0) }
+        let head = try await read(0..<limit)
+        let ready = head.filter { !excluding.contains($0) }
+        guard ready.isEmpty, head.count == limit else { return (ready, 0) }
+
+        // A blocked prefix cannot exceed the number of distinct exclusions. Reset a stale
+        // offset when work leaves the queue. Never send local IDs to construct a NOT IN filter.
+        let offset = resumeAt <= excluding.count ? max(limit, resumeAt) : limit
+        let end = min(offset + LibraryInventory.pageSize, excluding.count + limit)
+        let page = try await read(offset..<end)
+        let ids = Array(page.lazy.filter { !excluding.contains($0) }.prefix(limit))
+        // A successful batch can shrink the pending set. Recheck the prefix after it drains.
+        if !ids.isEmpty { return (ids, 0) }
+        return ([], page.count == end - offset && end <= excluding.count ? end : 0)
+    }
+
     /// The server's outcome name for an AssetOutcome; nil leaves the row untouched (iCloud-deferred or
     /// session-refused work costs the photo no attempt).
     static func outcomeState(_ outcome: SyncEngine.AssetOutcome) -> (state: String, reason: String?)? {
@@ -152,11 +173,12 @@ final class LibraryInventory {
         static let lastFullAt = "libraryInventoryLastFullAt"
         static let lastCompletedAt = "libraryInventoryLastCompletedAt"
         static let settledMarkedRun = "libraryInventorySettledMarkedRun"
+        static func drainOffset(_ userID: String) -> String { "libraryInventoryDrainOffset.\(userID)" }
         // Legacy unsent outcomes have no account and may call a staged transfer "uploaded".
         // Leave them on disk. They cannot be replayed as receipts for the next sign-in.
         static func outbox(_ userID: String) -> String { "libraryInventoryOutbox.\(userID)" }
     }
-    static let pageSize = 500
+    nonisolated static let pageSize = 500
     private var running = false
 
     /// Foreground: a few pages per call, any network (the payload is a few hundred KB per 500 assets).
@@ -282,20 +304,42 @@ final class LibraryInventory {
 
     /// The next backlog batch for the backfill queue: pending, gate-eligible rows, fewest attempts first.
     /// Rows that already have a vehicle_images row are settled server-side first (once per run).
-    func nextBatch(limit: Int) async -> [String] {
-        guard SupabaseService.currentUserId != nil else { return [] }
-        let marker = defaults.string(forKey: K.settledMarkedRun) ?? ""
+    func nextBatch(limit: Int, excluding: Set<String>, userID: String) async -> [String] {
+        guard SupabaseService.currentUserId == userID else { return [] }
+        let markerKey = K.settledMarkedRun + "." + userID
+        let marker = defaults.string(forKey: markerKey) ?? ""
         let runKey = ((defaults.object(forKey: K.lastCompletedAt) as? Date)?.timeIntervalSince1970).map { String($0) } ?? "none"
         if marker != runKey {
             do {
                 try await SupabaseService.client.rpc("library_inventory_mark_already_on_server").execute()
-                defaults.set(runKey, forKey: K.settledMarkedRun)
+                guard SupabaseService.currentUserId == userID else { return [] }
+                defaults.set(runKey, forKey: markerKey)
             } catch { NSLog("NukeCapture inventory settle failed: %@", String(describing: error)) }
         }
         do {
-            let rows: [IDRow] = try await SupabaseService.client.rpc("library_inventory_next_batch",
-                params: NextParams(p_limit: limit, p_max_attempts: Config.maxAttemptsPerAsset)).execute().value
-            return rows.map(\.asset_local_id)
+            let key = K.drainOffset(userID)
+            let batch = try await LibraryInventoryPlan.availableBatch(limit: limit, excluding: excluding,
+                resumeAt: defaults.integer(forKey: key)) { range in
+                try Task.checkCancellation()
+                guard SupabaseService.currentUserId == userID, !SyncEngine.deviceTooHotOrLow else { throw CancellationError() }
+                let rows: [IDRow]
+                if range.lowerBound == 0 {
+                    rows = try await SupabaseService.client.rpc("library_inventory_next_batch",
+                        params: NextParams(p_limit: limit, p_max_attempts: Config.maxAttemptsPerAsset)).execute().value
+                } else {
+                    // The RPC caps its result at 500 before PostgREST ranges. Continue its exact
+                    // indexed order under owner RLS so even a longer blocked prefix can be passed.
+                    rows = try await SupabaseService.client.from("library_inventory").select("asset_local_id")
+                        .eq("user_id", value: userID).eq("drain_state", value: "pending").eq("gate_verdict", value: "at_site")
+                        .lt("drain_attempts", value: Config.maxAttemptsPerAsset)
+                        .order("drain_attempts").order("creation_date", nullsFirst: false).order("asset_local_id")
+                        .range(from: range.lowerBound, to: range.upperBound - 1).execute().value
+                }
+                return rows.map(\.asset_local_id)
+            }
+            guard !Task.isCancelled, SupabaseService.currentUserId == userID else { return [] }
+            defaults.set(batch.resumeAt, forKey: key)
+            return batch.ids
         } catch {
             NSLog("NukeCapture inventory next_batch failed: %@", String(describing: error))
             return []
