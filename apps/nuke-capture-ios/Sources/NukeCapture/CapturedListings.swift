@@ -329,6 +329,7 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let source: String
     let url: String?
     let seen_at: String
+    var low_ask_until: String? = nil
     var witnessed_at: String? = nil
     var live_until: String? = nil
     var listed_at: String? = nil
@@ -356,7 +357,7 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let position: AskPosition?
 
     private enum CodingKeys: String, CodingKey {
-        case event_id, vehicle_id, source, url, seen_at, witnessed_at, live_until, first_seen_at, listed_at, posted_at
+        case event_id, vehicle_id, source, url, seen_at, witnessed_at, live_until, low_ask_until, first_seen_at, listed_at, posted_at
         case year, make, model, title, ask, asking_price, price_kind
         case miles, mileage, listing_mileage, read_miles
         case odometer, condition, title_status, image, location, city, region, taste, in_band, position
@@ -375,6 +376,7 @@ struct AskRow: Decodable, Equatable, Identifiable {
             ?? (try? c.decodeIfPresent(String.self, forKey: .seen_at))
             ?? ""
         self.seen_at = firstSeen
+        self.low_ask_until = try? c.decodeIfPresent(String.self, forKey: .low_ask_until)
         self.witnessed_at = try? c.decodeIfPresent(String.self, forKey: .witnessed_at)
         self.live_until = try? c.decodeIfPresent(String.self, forKey: .live_until)
         self.year = try? c.decodeIfPresent(Int.self, forKey: .year)

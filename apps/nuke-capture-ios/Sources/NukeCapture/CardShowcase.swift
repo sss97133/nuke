@@ -66,7 +66,10 @@ extension ExploreFeedItem {
     }
 
     func lowAsk(at now: Date) -> String? {
-        guard kind == .classified, !liveStatusUnavailable, let year, vehicleId != nil,
+        // The shared classified board admits this offer. Local rendering
+        // can withhold an expired or incomplete comparison, never grant it.
+        guard let lowAskUntil, lowAskUntil > now,
+              kind == .classified, !liveStatusUnavailable, let year, vehicleId != nil,
               let link, link.scheme == "https", link.host != nil,
               priceKind == nil || priceKind == "asking" || priceKind == "buy_it_now",
               let price = amount, price.isFinite, price > 0,

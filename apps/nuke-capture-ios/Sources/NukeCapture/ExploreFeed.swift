@@ -49,6 +49,7 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var position: AskPosition? = nil
     var askWitnessed: Date? = nil
     var askExpires: Date? = nil
+    var lowAskUntil: Date? = nil
     /// When the read that produced this classified card was made (the board's as_of), for the "why" stack.
     var asOf: Date? = nil
     /// A live lot's last record write (the board's updated_at): the bid on the card is no newer than this.
@@ -148,6 +149,7 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         odometerNote: row.odometerNote, priceKind: row.priceKind,
                         lat: row.lat, lng: row.lng, position: row.position,
                         askWitnessed: ProfileClock.date(row.witnessed_at), askExpires: ProfileClock.date(row.live_until),
+                        lowAskUntil: ProfileClock.date(row.low_ask_until),
                         ingestedAt: ProfileClock.date(row.seen_at),
                         listingTitle: row.title,
                         condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })

@@ -76,7 +76,7 @@ final class CardShowcaseTests: XCTestCase {
             "event_id": "test", "vehicle_id": id.uuidString, "source": "craigslist",
             "url": "https://www.craigslist.org/view/d/fixture/1234", "year": year,
             "asking_price": price, "witnessed_at": verified ?? stamp, "live_until": "2026-01-03T22:00:00Z",
-            "model": family, "position": position
+            "low_ask_until": "2026-01-03T08:00:00Z", "model": family, "position": position
         ])
         return ExploreFeedItem.from(row)
     }
@@ -95,6 +95,16 @@ final class CardShowcaseTests: XCTestCase {
             XCTAssertNil(item.lowAsk(at: now.addingTimeInterval(2 * 86400)))
             XCTAssertNil(TradingCardPrint(item: item, face: nil, foil: nil, rail: nil).grade)
         }
+    }
+
+    func testThePhoneCannotMakeOrExtendAClassification() throws {
+        var car = try offer("Corvette", 1972, 5500, count: 22, cheaper: 0)
+        let expires = try XCTUnwrap(car.lowAskUntil)
+        XCTAssertLessThan(expires, try XCTUnwrap(car.askExpires))
+        XCTAssertNil(car.lowestAskCount(at: expires))
+        car.lowAskUntil = nil
+        XCTAssertNil(car.lowAsk(at: now))
+        XCTAssertNil(car.lowestAskCount(at: now))
     }
 
     func testOnlyAnOutrightLowGetsACoverCallout() throws {
