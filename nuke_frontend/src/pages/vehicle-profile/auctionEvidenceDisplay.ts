@@ -28,16 +28,24 @@ export function isEndedBatBid(fact: BidFact | null): boolean {
 
 // The price and its optional proof arrive independently. Never attach an old
 // result to another route, a later sale, or even a different bid on this lot.
-export function endedCurrency(fact: BidFact, proof: unknown): string | null {
+export function endedBidEvidence(fact: BidFact, proof: unknown) {
   if (!isEndedBatBid(fact) || !proof || typeof proof !== 'object') return null;
   const row = proof as Record<string, unknown>;
-  if (row.basis !== 'bat_reserve_not_met_offer_v1' || row.vehicle_id !== fact.vehicle_id
+  if (typeof row.source_url !== 'string' || row.basis !== 'bat_reserve_not_met_offer_v1' || row.vehicle_id !== fact.vehicle_id
     || row.source_url !== fact.source_url?.replace(/\/$/, '') || row.amount !== fact.price_amount
     || typeof row.auction_event_id !== 'string' || !row.auction_event_id
     || typeof row.ended_at !== 'string' || typeof row.observed_at !== 'string'
     || !(Date.parse(row.ended_at) <= Date.parse(row.observed_at))
     || new Date(row.ended_at).toISOString().slice(0, 10) !== fact.bid_on) return null;
-  return recordedCurrency(row.currency_code);
+  const currency_code = recordedCurrency(row.currency_code);
+  return currency_code ? {
+    currency_code, source_url: row.source_url, auction_event_id: row.auction_event_id,
+    ended_at: row.ended_at, observed_at: row.observed_at,
+  } : null;
+}
+
+export function endedCurrency(fact: BidFact, proof: unknown): string | null {
+  return endedBidEvidence(fact, proof)?.currency_code ?? null;
 }
 
 export function currentBidEvidenceAmount(
