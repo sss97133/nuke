@@ -56,6 +56,7 @@ INSERT INTO public.vehicles (id, year, make, model, title, auction_source, disco
 
 \i supabase/migrations/20261213053900_vehicle_parse_repair_queue.sql
 \i supabase/migrations/20261213061100_vehicle_parse_repair_identity_rules.sql
+\i supabase/migrations/20261213063700_vehicle_model_strip_repeated_make_fast.sql
 
 DO $t$
 DECLARE r record; got text; k jsonb;
