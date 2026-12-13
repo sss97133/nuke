@@ -196,3 +196,7 @@ FROM (VALUES
 ON CONFLICT DO NOTHING;
 
 COMMIT;
+
+-- The tick now runs ~470 family rules over 4,000 names and re-labels the families it touched: give it room.
+SELECT cron.schedule('model-name-decode', '*/3 * * * *',
+  $c$SET client_min_messages = error; SET statement_timeout = '120s'; SET lock_timeout = '2s'; SELECT public.model_name_decode_tick_v1(4000);$c$);
