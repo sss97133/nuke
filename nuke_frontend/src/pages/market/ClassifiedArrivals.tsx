@@ -6,7 +6,7 @@ import { sourceLink, sourceName } from './useCapturedListings';
 import './ClassifiedArrivals.css';
 import { ASK_SORTS, ASK_TIERS, ASK_WINDOWS, type AskRow, type AskSort, type AskTier, TIER_NAMES, readAskBoard, useAskBoard } from './useAskBoard';
 import { photoList, useListingPhotos } from './useListingPhotos';
-import { type PositionRead, headline, milesLine, spreadLine, venuesLine } from './askPosition';
+import { type PositionRead, headline, milesLine, spreadLine, venuesLine, years } from './askPosition';
 import { type ListingRead, readLines, requestListingRead } from './analyzeListing';
 import { useAdminAccess } from '../../hooks/useAdminAccess';
 import { parseEraRange } from '../../lib/market/familyEras';
@@ -68,6 +68,21 @@ export function listedAt(row: Timed): string {
   if (row.listed_at) return row.listed_at;
   const posted = row.posted_at ? Date.parse(row.posted_at) : NaN;
   return Number.isFinite(posted) && posted < Date.parse(row.first_seen_at) ? row.posted_at as string : row.first_seen_at;
+}
+// The board admits a row by first sighting but sorts it by listedAt. Neither a
+// missing post nor a post later than the first sighting can establish a posting age.
+export function listingAgeLabel(row: Timed, now: number): string {
+  const sighting = Date.parse(row.first_seen_at);
+  const post = Date.parse(row.posted_at ?? '');
+  const ago = (at: string) => {
+    const age = ageOf(at, now);
+    return age === 'now' ? 'just now' : age + ' ago';
+  };
+  const seen = Number.isFinite(sighting) && sighting <= now ? ago(row.first_seen_at) : null;
+  const posted = row.posted_at && Number.isFinite(post) && post <= now && (!Number.isFinite(sighting) || post <= sighting)
+    ? ago(row.posted_at) : null;
+  if (!posted) return seen ? 'First seen ' + seen : 'Age unknown';
+  return 'Posted ' + posted + (seen && seen !== posted ? ' · first seen ' + seen : '');
 }
 // The newest listing a board knows: the reader's newest_at, else its newest row.
 export function newestOf(board: { newest_at?: string | null; rows: Timed[] } | undefined): string | null {
@@ -157,6 +172,36 @@ function AnalyzeControl({ vehicleId }: { vehicleId: string }) {
 // The board's position and the seller's stated condition (classified_ask_board 20261015150000).
 type PlacedRow = AskRow & { position?: PositionRead | null; condition?: string | null };
 
+// mv_family_year_prices keeps unpriced outcomes in offered. The conflicts
+// sit outside that denominator. Only dated prices contribute to the bounds.
+function SaleSample({ position }: { position: PositionRead }) {
+  const sold = position.sold;
+  if (!sold || sold.offered == null || !Number.isSafeInteger(sold.offered) || sold.offered <= 0 ||
+    !Number.isSafeInteger(sold.n) || sold.n < 0 || sold.n > sold.offered) return null;
+  const { offered, n, first_on: first, last_on: last, conflicts } = sold;
+  const dates = first && last && first <= last && n > 0
+    ? first === last ? first : `${first} – ${last}` : null;
+  const recent = sold.recency;
+  const through = sold.as_of?.slice(0, 10);
+  const showAge = recent && through && /^\d{4}-\d{2}-\d{2}$/.test(through) &&
+    Number.isSafeInteger(recent.dated) && Number.isSafeInteger(recent.days_730) &&
+    recent.days_730 >= 0 && recent.days_730 <= recent.dated && recent.dated <= n && n > 0;
+  const group = [years(sold), position.family].filter(Boolean).join(' ');
+  return <details className="market-ask__sample">
+    <summary><Text role="caption">{count(n)} of {count(offered)} {offered === 1 ? 'outcome' : 'outcomes'} priced</Text></summary>
+    {group && <Text role="label" as="div">{group}</Text>}
+    {dates && <Text role="caption" as="div">Known sale dates · {dates}</Text>}
+    {showAge && <Text role="caption" as="div">
+      {count(recent.days_730)} of {count(n)} priced in the 730 days through {through}.
+      {recent.dated < n && ` ${count(n - recent.dated)} undated.`}
+    </Text>}
+    {n < offered && <Text role="caption" as="div">{count(offered - n)} without a usable sale price, including any unsold lots.</Text>}
+    {conflicts != null && Number.isSafeInteger(conflicts) && conflicts > 0 &&
+      <Text role="caption" as="div">{count(conflicts)} more excluded for possible model mismatch.</Text>}
+    <Text role="caption" as="div">Grouped by family and model year. Condition, trim and mileage can differ.</Text>
+  </details>;
+}
+
 function AskPlacement({ ask, position }: { ask: number | null; position?: PositionRead | null }) {
   const head = headline(position);
   // Each population: where the ask sits, then the venues it was read on. Miles come from the sales where they say.
@@ -169,7 +214,8 @@ function AskPlacement({ ask, position }: { ask: number | null; position?: Positi
   return <div className="market-ask__position">
     {head && <Text role="label" as="div">{head.word}{head.span ? ` · ${head.span}` : ''}</Text>}
     {ask != null && basis?.p25 != null && basis.p75 != null && <PriceStrip ask={ask} p25={basis.p25} p50={basis.p50} p75={basis.p75} />}
-    {lines.filter(Boolean).map(line => <Text key={line} role="caption" as="div">{line}</Text>)}
+    {lines.filter(Boolean).map((line, i) => <Text key={i} role="caption" as="div">{line}</Text>)}
+    {position && <SaleSample position={position} />}
   </div>;
 }
 
@@ -289,7 +335,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
       <button type="button" className="market-control" aria-busy={query.isFetching} onClick={() => void refresh()}
         title={pollFailed ? 'Latest check failed. Select to retry.'
           : scope && capturedAt ? 'Time since the newest matching arrival was first recorded. Select to read again.'
-          : capturedAt ? 'Live when our intake captured a listing in the last 20 minutes; otherwise how long since it last did. Select to read the newest.'
+          : capturedAt ? 'Live within 20 minutes of a first sighting. The arrival window uses first sightings. Select to read the newest.'
           : 'Read the newest listings; the read clock does not establish source capture freshness.'}>
         <Text role="label">{control}</Text>
       </button>
@@ -314,7 +360,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
       )}
     </div>
     {scope && first && <Text role="caption" as="p" className="k-section" aria-live="polite">
-      {count(first.matching)} matching · {count(first.population.asks)} total arrivals in the {WINDOW_NAMES[hours]}. Asking prices only. Availability unverified.
+      {count(first.matching)} matching · {count(first.population.asks)} total arrivals in the {WINDOW_NAMES[hours]} by first sighting. Asking prices only. Availability unverified.
     </Text>}
     <details className="k-section market-filters">
       <summary><Text role="label">Filters</Text></summary>
@@ -367,8 +413,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
       // The photo says the body and drive; the card says what it cannot: what the listing states about its miles and
       // title, where it is, what it asks, and how long it has been up.
       const said = listingFacts(row);
-      const age = ageOf(listedAt(row), now);
-      const seen = age ? (age === 'now' ? 'just now' : `${age} ago`) : '';
+      const seen = listingAgeLabel(row, now);
       const mark = SOURCE_MARKS[row.source];
       const place = [row.city, row.region].filter(Boolean).join(', ');
       return <article key={row.event_id} role="listitem" className="market-ask">

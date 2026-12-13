@@ -621,14 +621,19 @@ struct TradingCard<Art: View>: View {
                                                                 hasPrintRecord: issue != nil))
                             Color.clear.frame(height: layout.gap)
                             ZStack(alignment: .topLeading) {
-                                switch frame {
-                                case .creature: CreatureFrame(k: kit, art: slot)
-                                case .battle: BattleFrame(k: kit, art: slot)
-                                case .stages: StagesFrame(k: kit, art: slot)
-                                case .tech: TechFrame(k: kit, art: slot)
-                                case .house: HouseFrame(k: kit, art: slot)
-                                case .arcane: ArcaneFrame(k: kit, art: slot)
-                                case .graded: EmptyView()  // drawn whole above
+                                // Under the full step the millimetre-box frames print the compact body (CardCompact.swift).
+                                if !kit.printsEveryZone, !frame.flowsItself {
+                                    CardCompactBody(k: kit, frame: frame, art: slot)
+                                } else {
+                                    switch frame {
+                                    case .creature: CreatureFrame(k: kit, art: slot)
+                                    case .battle: BattleFrame(k: kit, art: slot)
+                                    case .stages: StagesFrame(k: kit, art: slot)
+                                    case .tech: TechFrame(k: kit, art: slot)
+                                    case .house: HouseFrame(k: kit, art: slot)
+                                    case .arcane: ArcaneFrame(k: kit, art: slot)
+                                    case .graded: EmptyView()  // drawn whole above
+                                    }
                                 }
                             }
                             .frame(width: faceWidth, height: u * 88)
@@ -1991,11 +1996,19 @@ private struct TechFrame: View {
             // Compact step: the label and the amount on one line, the bar under it in the band's accent.
             return AnyView(VStack(alignment: .leading, spacing: k.mm(0.6)) {
                 k.price(
-                    HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
-                        CardPriceLabel(item: p.item).font(k.font(1.3, .semibold)).foregroundStyle(.white.opacity(0.65))
-                        Text(k.amountText).font(k.font(2.4, .heavy, width: .condensed)).monospacedDigit().foregroundStyle(.white)
+                    // The label over the amount when one line cannot hold both whole ("Bid on record · 3 min ago").
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
+                            CardPriceLabel(item: p.item).font(k.font(1.3, .semibold)).foregroundStyle(.white.opacity(0.65))
+                            Text(k.amountText).font(k.font(2.4, .heavy, width: .condensed)).monospacedDigit().foregroundStyle(.white)
+                        }
+                        .fixedSize()
+                        VStack(alignment: .leading, spacing: 0) {
+                            CardPriceLabel(item: p.item).font(k.font(1.3, .semibold)).foregroundStyle(.white.opacity(0.65))
+                            Text(k.amountText).font(k.font(2.4, .heavy, width: .condensed)).monospacedDigit().foregroundStyle(.white)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    .lineLimit(1).minimumScaleFactor(0.8)
                 )
                 if let a {
                     CardAnalysisBar(a: a, u: k.u, ink: .white, band: accent.opacity(0.8))
@@ -2446,7 +2459,60 @@ private struct GradedFrame: View {
     // MARK: Layer 2 — the label insert, designed around the grade
     /// A holographic security strip, the lot (state · venue · price, small), the cert and its barcode; on the right
     /// the grade, the biggest type on the slab. No car name: the card in the well carries it once.
-    private var label: some View {
+    @ViewBuilder private var label: some View {
+        if k.printsEveryZone { fullLabel } else { compactLabel }
+    }
+
+    /// Under the full step (a browse grid cell) the label keeps its paper, strip and grade box and prints only what
+    /// the step ranks in (card_density_steps x card_zone_doctrine): the state and the venue's mark on one line, the
+    /// price whole under them, the grade box when analysis prints. The words, the certificate and its barcode are the
+    /// full card's. Nothing here can end in an ellipsis: a cut price reads as another number.
+    private var compactLabel: some View {
+        HStack(spacing: 0) {
+            Rectangle().fill(GradedSlab.holo).frame(width: k.mm(1.6))
+            VStack(alignment: .leading, spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: k.mm(1)) {
+                        k.stateMark(uppercased: true).foregroundStyle(GradedSlab.liveRed).fixedSize()
+                        if k.prints("source") { k.sourceMark(height: 3.2, uppercased: true).fixedSize() }
+                    }
+                    k.stateMark(uppercased: true).foregroundStyle(GradedSlab.liveRed).fixedSize()
+                }
+                k.price(Text(k.amountText).monospacedDigit().fixedSize())
+            }
+            .font(k.font(1.4, .bold))
+            .foregroundStyle(GradedSlab.labelInk)
+            .padding(.horizontal, k.mm(1.2))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            if k.prints("analysis") {
+                Rectangle().fill(GradedSlab.labelRule).frame(width: 0.5)
+                compactGradeBox.frame(width: k.mm(17))
+            }
+        }
+        .background(GradedSlab.labelPaper)
+        .clipShape(RoundedRectangle(cornerRadius: k.mm(0.4), style: .continuous))
+        .padding(k.mm(0.5))
+        .background(GradedSlabWell(radius: k.mm(0.9)))
+    }
+
+    /// The grade box with one caption: the grader's name over the grade, or over UNGRADED until a reader gives one.
+    private var compactGradeBox: some View {
+        k.zone("analysis", VStack(spacing: 0) {
+            Text(verbatim: "NUKE").font(k.font(1.1, .heavy, width: .expanded)).foregroundStyle(GradedSlab.labelMuted)
+                .fixedSize()
+            if let grade = GradedSlab.gradeText(k.print.grade) {
+                Text(grade).font(k.font(4.4, .heavy, width: .condensed)).monospacedDigit().fixedSize()
+                    .accessibilityLabel(Text("Nuke grade \(grade)"))
+            } else {
+                Text(verbatim: "UNGRADED").font(k.font(2.6, .heavy, width: .condensed)).fixedSize()
+            }
+        }
+        .foregroundStyle(GradedSlab.labelInk)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { if k.print.grade == nil { GradedSlab.ungradedHatch } })
+    }
+
+    private var fullLabel: some View {
         let cert = GradedSlab.cert(k.print.item.vehicleId)
         return HStack(spacing: 0) {
             Rectangle().fill(GradedSlab.holo).frame(width: k.mm(1.6))
@@ -2570,7 +2636,8 @@ private struct GradedFrame: View {
 
     /// Up to three of the record's specs, each its own cell and zone, never one the name line prints.
     @ViewBuilder private var statRow: some View {
-        let specs = GradedSlab.specs(k.print.stats, name: k.print.name, limit: 3)
+        // Specs print when the step ranks them in; under it the row keeps its height, empty, as a car with no spec does.
+        let specs = k.prints("specs") ? GradedSlab.specs(k.print.stats, name: k.print.name, limit: 3) : []
         HStack(spacing: 0) {
             ForEach(Array(specs.enumerated()), id: \.offset) { i, s in
                 if i > 0 { Rectangle().fill(GradedSlab.goldLine.opacity(0.45)).frame(width: 0.5) }

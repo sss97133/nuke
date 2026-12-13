@@ -79,6 +79,8 @@ export interface MarketPulse {
   houses: HouseStatus[];
   /** The other houses' read failed; the board is BaT's alone. */
   housesFailed: boolean;
+  /** BaT failed but other venues supplied a board. No BaT baseline or clock. */
+  batFailed?: boolean;
 }
 
 export interface HouseStatus { house: string; lots: number; readAt: number | null; onBoard: boolean }
@@ -251,8 +253,9 @@ export function assertPulseColumns(columns: unknown): void {
 export async function fetchPulse(): Promise<MarketPulse> {
   const { data, error } = await supabase.rpc('market_pulse_live');
   if (error) throw error;
+  if (!Array.isArray(data?.auctions)) throw new Error('Missing Bring a Trailer board');
   assertPulseColumns(data?.columns);
-  const rows = ((data?.auctions ?? []) as Row[]);
+  const rows = data.auctions as Row[];
   const wk = data?.baseline?.week_ago;
   const sh = data?.baseline?.same_hour;
   return {
@@ -311,7 +314,8 @@ type HouseRow = [
 export async function fetchHouses(): Promise<{ auctions: LiveAuction[]; houses: HouseStatus[] }> {
   const { data, error } = await supabase.rpc('market_pulse_live_houses');
   if (error) throw error;
-  const rows = ((data?.auctions ?? []) as HouseRow[]);
+  if (!Array.isArray(data?.auctions)) throw new Error('Missing auction house board');
+  const rows = data.auctions as HouseRow[];
   return {
     auctions: rows.map((r) => ({
       id: r[0], year: r[1], make: r[2] ? r[2].toUpperCase() : NO_MAKE, model: r[3],
@@ -331,10 +335,23 @@ export async function fetchHouses(): Promise<{ auctions: LiveAuction[]; houses: 
 
 /** Every live auction on the board: BaT's (with its bands, verdicts and baseline) and the other houses' beside it,
  *  each bid in another currency carrying the published rate of the board's read date. Without the other houses' read
- *  the board is BaT's alone and says so. */
+ *  the board is BaT's alone. Without BaT the other houses can still supply an explicitly partial board. */
 export async function fetchBoard(): Promise<MarketPulse> {
-  const [bat, others] = await Promise.all([fetchPulse(), fetchHouses().then((h) => ({ ok: true as const, ...h }), () => ({ ok: false as const }))]);
-  if (!others.ok) return { ...bat, housesFailed: true };
+  const [primary, secondary] = await Promise.allSettled([fetchPulse(), fetchHouses()]);
+  if (primary.status === 'rejected') {
+    // Don't turn two failures (or an empty fallback) into a reported zero.
+    if (secondary.status === 'rejected' || !secondary.value.auctions.length) throw primary.reason;
+    const { auctions, houses } = secondary.value;
+    const priced = await withFx(auctions, Date.now());
+    return {
+      syncedAt: null, source: '', weekAgo: null, sameHour: null, curve: null, thresholds: null, backtest: null,
+      auctions: priced.slice().sort((a, b) => a.endsAt - b.endsAt),
+      houses, housesFailed: false, batFailed: true,
+    };
+  }
+  const bat = primary.value;
+  if (secondary.status === 'rejected') return { ...bat, housesFailed: true };
+  const others = secondary.value;
   const batHouse: HouseStatus = { house: BAT_HOUSE, lots: bat.auctions.length, readAt: bat.syncedAt, onBoard: true };
   const priced = await withFx(others.auctions, bat.syncedAt ?? Date.now());
   return {

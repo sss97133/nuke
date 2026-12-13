@@ -247,3 +247,50 @@ SET ROLE anon;
 SELECT pg_temp.ok('newest cohort visible, now supported, through unchanged public RPC',
   (SELECT produced IS NULL AND rarity_tier='unrated' FROM public.card_cohort(ARRAY[pg_temp.k(1)])));
 RESET ROLE;
+
+-- Reproduce the live order. The production guard existed before the
+-- own-price fields. A fresh CREATE on the wider table would mask 42P13.
+ALTER TABLE public.vehicle_card_cohort
+  ADD COLUMN own_price numeric, ADD COLUMN own_price_basis text;
+SET ROLE anon;
+DO $$
+BEGIN
+  PERFORM 1 FROM public.vehicle_card_face(ARRAY[pg_temp.k(1)]);
+  RAISE EXCEPTION 'Expected stale SQL body to reject the appended fields';
+EXCEPTION WHEN invalid_function_definition THEN NULL;
+END $$;
+RESET ROLE;
+\ir ../migrations/20261213120620_restore_card_cohort_row.sql
+\ir ../migrations/20261213120620_restore_card_cohort_row.sql
+UPDATE public.vehicle_card_cohort SET own_price=9876,own_price_basis='current_bid'
+WHERE vehicle_id=pg_temp.k(1);
+SET ROLE anon;
+SELECT pg_temp.ok('restored cohort, face and foil agree on the latest supported row',
+  (SELECT produced IS NULL AND rarity_tier='unrated' FROM public.card_cohort(ARRAY[pg_temp.k(1)]))
+  AND (SELECT frame_key='house' FROM public.vehicle_card_face(ARRAY[pg_temp.k(1)]))
+  AND (SELECT parallel_key<>'gold' AND tier='unrated' FROM public.vehicle_card_foil(ARRAY[pg_temp.k(1)])));
+SELECT pg_temp.ok('one complete row per id with the new own-price fields',
+ (SELECT count(*)=1 AND bool_and(own_price=9876 AND own_price_basis='current_bid')
+    FROM public.card_cohorts_with_current_production(ARRAY[pg_temp.k(1),pg_temp.k(1)])));
+SELECT pg_temp.ok('id cap unchanged',
+ NOT EXISTS(SELECT FROM public.card_cohorts_with_current_production(
+   array_fill(pg_temp.k(987),ARRAY[200]) || ARRAY[pg_temp.k(1)])));
+RESET ROLE;
+-- Exercise a later append without replacing the reader.
+ALTER TABLE public.vehicle_card_cohort ADD COLUMN future_column text DEFAULT 'retained';
+SET ROLE authenticated;
+SELECT pg_temp.ok('an appended field survives without recompiling the function',
+  (SELECT future_column='retained' AND own_price=9876 FROM public.card_cohorts_with_current_production(ARRAY[pg_temp.k(1)])));
+RESET ROLE;
+UPDATE public.vehicles SET is_public=false WHERE id=pg_temp.k(1);
+SET ROLE anon;
+SELECT pg_temp.ok('retained cohorts cannot make a private vehicle public',
+  NOT EXISTS(SELECT FROM public.card_cohorts_with_current_production(ARRAY[pg_temp.k(1)])));
+RESET ROLE;
+UPDATE public.vehicles SET is_public=true WHERE id=pg_temp.k(1);
+UPDATE public.vehicle_card_cohort SET produced=4993,rarity_tier='rare',production_url='https://example.test/stale-cobra'
+WHERE vehicle_id=pg_temp.k(1) AND as_of=(SELECT max(as_of) FROM public.vehicle_card_cohort WHERE vehicle_id=pg_temp.k(1));
+SET ROLE anon;
+SELECT pg_temp.ok('after the repair the latest unsupported claim still suppresses older history',
+  NOT EXISTS(SELECT FROM public.card_cohorts_with_current_production(ARRAY[pg_temp.k(1)])));
+RESET ROLE;

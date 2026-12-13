@@ -163,7 +163,8 @@ it('opens classifieds: a refresh control instead of a clock, filters folded away
   expect(container.textContent).not.toContain('original listing'); expect(container.textContent).not.toMatch(/taste 96/);
   // The source is a quiet mark with its name for screen readers; the age reads in feed terms; the price stands alone.
   expect(container.querySelector('.market-ask__mark')?.getAttribute('alt')).toBe('Craigslist');
-  expect(container.querySelector('.market-ask__seen')?.textContent).toMatch(/^(just now|\d+ (min|h|d)( \d+ min)? ago)$/);
+  expect(container.querySelector('.market-ask__seen')?.textContent).toMatch(/^Posted (just now|\d+ (min|h|d)( \d+ min)? ago)( · first seen .+)?$/);
+  expect(container.querySelectorAll('.market-ask__seen')[1]?.textContent).toContain('First seen');
   expect(container.querySelector('.market-ask__deal')?.textContent).toContain('$18,800');
   expect(container.querySelector('.market-asks')?.textContent).not.toContain('asking');
   expect(container.textContent).toContain('Unpriced'); expect(container.textContent).toContain('Place unrecorded');
@@ -369,6 +370,20 @@ describe('how a feed says time', () => {
     expect(container.querySelector('.k-masthead__result button')?.textContent).toBe('↻ retry');
   });
 
+  it('distinguishes an older post, a new capture, conflicting clocks and an unknown posting date', async () => {
+    const { listingAgeLabel } = await import('./ClassifiedArrivals');
+    const now = Date.parse('2026-12-13T11:30:00Z');
+    const row = { first_seen_at: '2026-12-13T09:59:00Z', posted_at: '2026-12-01T01:48:00Z' };
+    expect(listingAgeLabel(row, now)).toBe('Posted 12 d ago · first seen 1 h 31 min ago');
+    expect(listingAgeLabel({ ...row, posted_at: row.first_seen_at }, now)).toBe('Posted 1 h 31 min ago');
+    for (const posted_at of [undefined, 'bad', '2026-12-13T10:00:00Z', '2030-01-01T01:00:00Z']) {
+      expect(listingAgeLabel({ ...row, listed_at: row.posted_at, posted_at }, now)).toBe('First seen 1 h 31 min ago');
+    }
+    expect(listingAgeLabel({ first_seen_at: '2026-12-13T11:29:55Z' }, now)).toBe('First seen just now');
+    expect(listingAgeLabel({ first_seen_at: '2026-12-15T00:00:00Z' }, now)).toBe('Age unknown');
+    expect(listingAgeLabel({ first_seen_at: '', posted_at: row.posted_at }, now)).toBe('Posted 12 d ago');
+  });
+
   it('knows its newest arrival from the reader, else from its rows, and counts what came after it', async () => {
     const { newestOf, arrivalsAfter } = await import('./ClassifiedArrivals');
     const rows = [{ first_seen_at: '2026-10-15T01:30:00+00:00' }, { first_seen_at: '2026-10-15T01:45:00+00:00' }];
@@ -445,4 +460,38 @@ it('shows all matching arrivals against the full window, separately from the pag
   expect(container.textContent).toContain('81 matching · 374 total arrivals');
   expect(container.textContent).toContain('Load more (1 of 81)');
   expect(container.textContent).toContain('Across all arrivals');
+});
+
+it('separates priced sales, other outcomes and conflicts, using the sale years even when asks lead', async () => {
+  fixture.boardQuery.data.pages[0].rows[0].position = {
+    family: 'K10', share: 0.2, basis: 'asked',
+    asked: { n: 15, year_from: 1975, year_to: 1977, thin: false, p50: 5500, at_or_below: 3 },
+    sold: { n: 17, offered: 28, conflicts: 2, year_from: 1976, year_to: 1976, thin: false, p50: 33000,
+      at_or_below: 0, as_of: '2026-12-13T08:00:01Z', recency: { dated: 16, days_730: 7 },
+      first_on: '2023-01-12', last_on: '2026-10-21' },
+  };
+  await render('collection=listings');
+  const box = container.querySelector<HTMLDetailsElement>('.market-ask__sample')!;
+  expect(box.open).toBe(false);
+  expect(box.querySelector('summary')?.textContent).toBe('17 of 28 outcomes priced');
+  await act(async () => box.querySelector('summary')!.click());
+  expect(box.open).toBe(true);
+  expect(box.textContent).toContain('1976 K10');
+  expect(box.textContent).toContain('2023-01-12 – 2026-10-21');
+  expect(box.textContent).toContain('7 of 17 priced in the 730 days through 2026-12-13. 1 undated.');
+  expect(box.textContent).toContain('11 without a usable sale price');
+  expect(box.textContent).toContain('2 more excluded');
+  expect(box.textContent).toContain('Condition, trim and mileage can differ');
+});
+
+it('keeps thin undated sales visible without inventing a range or a missing denominator', async () => {
+  const sold = { n: 1, offered: 1, conflicts: 0, year_from: 1976, year_to: 1976, thin: true, first_on: null, last_on: null };
+  const rows = fixture.boardQuery.data.pages[0].rows;
+  rows[0].position = { family: 'K10', sold };
+  rows[1].position = { family: 'C10', sold: { ...sold, offered: null } };
+  await render('collection=listings');
+  const boxes = container.querySelectorAll('.market-ask__sample');
+  expect(boxes).toHaveLength(1);
+  expect(boxes[0].textContent).toContain('1 of 1 outcome priced');
+  expect(boxes[0].textContent).not.toMatch(/Known sale dates|excluded|other|730 days/);
 });

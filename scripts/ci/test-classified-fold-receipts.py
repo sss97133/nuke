@@ -149,7 +149,48 @@ def fair_turns(run, sql, command):
         "select classified_asks_live_refold()->'measured'->>'platform'") == "craigslist"
         and sql(AGREEMENT) == "t")
     run("-f", down, error="Classified stage drifted")
+    page_up = "supabase/migrations/20261213103618_classified_place_pages.sql"
+    page_down = "supabase/rollbacks/20261213103618_classified_place_pages_down.sql"
+    run("-f", page_up, error="Classified stage drifted")
     sql(real)
+    run("-f", page_up, "-f", page_up)
+    # Tied timestamps. A private point, a different listing, then a late
+    # matching point. All three are behind the normal place cursor.
+    pages = sql("""begin;
+        update classified_ask_sources set measured_at=now(),swept_at=now();
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'cursor_at',now(),'place_cursor_at',now()) where config_key='classified_asks_live_fold_state';
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'place_drain_vehicles',2,'reverify_vehicles',0) where config_key='classified_asks_live_fold';
+        update classified_asks_live set folded_at=now()+interval '1 minute';
+        update classified_asks_live f set folded_at=now()-interval '1 day', latitude=null
+            from vehicle_place_search p where p.vehicle_id=f.vehicle_id;
+        update vehicle_place_search set is_public=false where vehicle_id='00000000-0000-4000-8000-000000000004';
+        update vehicle_place_search set listing_url='https://wrong.example' where vehicle_id='00000000-0000-4000-8000-000000000006';
+        select r->>'last_place_examined',r->>'last_drained',right(r->>'drain_after_id',1)
+            from classified_asks_live_refold() r;
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'place_drain_vehicles',0) where config_key='classified_asks_live_fold';
+        select r->>'last_place_examined',r->>'last_drained',right(r->>'drain_after_id',1)
+            from classified_asks_live_refold() r;
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'place_drain_vehicles',2) where config_key='classified_asks_live_fold';
+        savepoint retry;
+        select r->>'last_place_examined',r->>'last_drained',r?'drain_stop_at'
+            from classified_asks_live_refold() r;
+        rollback to retry;
+        select r->>'last_place_examined',r->>'last_drained',r?'drain_after_id'
+            from classified_asks_live_refold() r;
+        select latitude=36.02 from classified_asks_live where vehicle_id='00000000-0000-4000-8000-000000000014';
+        update vehicle_place_search set is_public=true where vehicle_id='00000000-0000-4000-8000-000000000004';
+        select r->>'last_place_examined',r->>'last_drained',right(r->>'drain_after_id',1)
+            from classified_asks_live_refold() r;
+        rollback""")
+    check("place pages skip wrong and private points, pause, replay on abort and wrap: " + pages,
+          pages.splitlines() == ["2|0|6", "0|0|6", "1|1|f", "1|1|f", "t", "2|1|6"])
+    check("new stage keeps private privileges and cron", sql(metadata) == attrs and sql(JOB) == command)
+    run("-f", page_down, "-f", page_down)
+    check("place rollback restores exact stage", sql(definition) == real)
     snapshot = sql("select config_value::text"+STATE), sql(SAVED)
     run("-f", down, "-f", down)
     check("fair rollback preserves state and restores exact stage", sql(definition) == old
@@ -375,6 +416,37 @@ def tests(env, ci_service=False):
     query = query.replace("r.lifetime_quantile", "0.75").replace("p_platform", "'craigslist'")
     plan = sql("set enable_seqscan=off; explain " + query)
     check("index covers the nested percentile", "Index Only Scan using vehicle_events_listing_lifetime" in plan)
+
+    # A legacy card can use counters from its own snapshot only. A newer
+    # card keeps its original counts after the family refresh.
+    run("-f", "supabase/migrations/20261213100116_classified_market_scope.sql")
+    reads = """select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig from pg_proc
+        where proname in ('classified_asks_live_compute','classified_ask_board_scoped') order by oid"""
+    old = sql(reads)
+    recency = "supabase/migrations/20261213104655_classified_sale_recency.sql"
+    revert = "supabase/rollbacks/20261213104655_classified_sale_recency_down.sql"
+    run("-f", recency, "-f", recency)
+    vehicle = "'00000000-0000-4000-8000-000000000004'::uuid"
+    sql("""update mv_family_year_prices set dated=16,n_24m=7,as_of=now() where basis='sold';
+        update classified_asks_live f set card=c.card,family_id=c.family_id,year=c.year,
+        live_until=now()+interval '1 day',listed_at=now()-interval '10 minutes'
+        from classified_asks_live_compute(array[""" + vehicle + """]) c where f.vehicle_id=c.vehicle_id""")
+    query = """set role anon; select r#>>'{position,sold,n}',r#>>'{position,sold,recency,dated}',
+        r#>>'{position,sold,recency,days_730}' from jsonb_array_elements(
+        classified_ask_board(p_hours=>168,p_limit=>60,p_sort=>'newest')->'rows') r
+        where (r->>'vehicle_id')::uuid=""" + vehicle
+    direct = "select card#>>'{position,sold,recency,dated}' from classified_asks_live where vehicle_id=" + vehicle
+    check("new card includes the date sample", sql(direct) == "16" and sql(query) == "20|16|7")
+    sql("update mv_family_year_prices set dated=19,n_24m=8,as_of=as_of+interval '1 day'")
+    check("next family refresh cannot move a newer count onto a stored price", sql(query) == "20|16|7")
+    sql("update classified_asks_live set card=card #- '{position,sold,recency}' where vehicle_id=" + vehicle)
+    check("older unmarked card remains unmarked", sql(query) == "20||")
+    sql("update mv_family_year_prices set as_of=as_of-interval '1 day', n=21")
+    check("same instant with changed membership stays blank", sql(query) == "20||")
+    sql("update mv_family_year_prices set n=20 where basis='sold'")
+    check("matching legacy count on read, no write", sql(query) == "20|19|8" and sql(direct) == "")
+    run("-f", revert, "-f", revert)
+    check("exact function and access rollback", sql(reads) == old and sql(query) == "20||")
 
 
 if __name__ == "__main__":

@@ -122,8 +122,16 @@ const rescanLine = (l: Ledger, now: number): string => {
     : `Asked ${relative(l.rescan.requested_at, now)} · it runs the next time the capture app opens on your phone.`;
   if (l.last_rescan?.finished_at) {
     const r = l.last_rescan.result ?? {};
-    const bits = ['uploaded', 'skipped', 'failed'].filter(k => typeof r[k] === 'number').map(k => `${n(r[k] as number)} ${k}`);
-    return `Last re-scan finished ${relative(l.last_rescan.finished_at, now)}${bits.length ? `: ${bits.join(', ')}` : ''}.`;
+    // Older phones counted metadata in "uploaded" and did not report queued originals.
+    // Only the explicit delivery count proves how many photos arrived during the pass.
+    const count = (value: unknown): value is number =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    const bits = [count(r.photos_delivered) ? `${plural(r.photos_delivered, 'photo')} delivered` : 'photo delivery unknown'];
+    if (count(r.metadata_only)) bits.push(`${n(r.metadata_only)} metadata only`);
+    if (count(r.queued)) bits.push(`${n(r.queued)} queued`);
+    if (count(r.skipped)) bits.push(`${n(r.skipped)} skipped`);
+    if (count(r.failed)) bits.push(`${n(r.failed)} failed`);
+    return `Last re-scan finished ${relative(l.last_rescan.finished_at, now)} · ${bits.join(', ')}.`;
   }
   return 'Re-detects your work sites and re-confirms what uploads. Already-uploaded photos are not sent again.';
 };

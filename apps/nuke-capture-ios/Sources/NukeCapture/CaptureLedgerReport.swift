@@ -46,9 +46,18 @@ enum CaptureLedgerWords {
         if t.waiting > 0 { parts.append("\(n(t.waiting)) waiting on a check") }
         if t.held > 0 { parts.append("\(n(t.held)) held") }
         if t.unsorted > 0 { parts.append("\(n(t.unsorted)) not sorted yet") }
+        // A copy can also point to a held or private original.
+        if let copies = t.duplicate, copies > 0 { parts.append("\(n(copies)) duplicate\(copies == 1 ? "" : "s")") }
         if t.pulled > 0 { parts.append("\(n(t.pulled)) taken back off") }
         if t.private > 0 { parts.append("\(n(t.private)) kept private") }
         if t.skipped > 0 { parts.append("\(n(t.skipped)) skipped on the phone") }
+        if let kept = t.no_file, kept > 0 { parts.append("\(n(kept)) kept on the phone") }
+        if let other = t.non_vehicle, other > 0 {
+            parts.append("\(n(other)) \(other == 1 ? "not a vehicle photo" : "not vehicle photos")")
+        }
+        if let junk = t.junk, junk > 0 {
+            parts.append("\(n(junk)) \(junk == 1 ? "not a photo" : "not photos")")
+        }
         if t.failed > 0 { parts.append("\(n(t.failed)) failed") }
         return parts.joined(separator: " · ")
     }
@@ -56,7 +65,30 @@ enum CaptureLedgerWords {
 
 struct CaptureLedgerTotals: Decodable, Equatable {
     var taken = 0, on_vehicle = 0, unverified = 0, waiting = 0, held = 0, pulled = 0, `private` = 0, unsorted = 0, failed = 0, skipped = 0
+    // Older calendar responses omit these buckets.
+    var duplicate: Int?, no_file: Int?, non_vehicle: Int?, junk: Int?
 }
+
+/// One pass snapshot. The upload counter includes accepted metadata rows.
+/// A queued original has its own later receipt in Recent photo deliveries.
+struct CaptureTransferCounts: Sendable {
+    let uploaded: Int
+    let metadataOnly: Int
+    let queuedForUpload: Int
+
+    var photosDelivered: Int { uploaded - metadataOnly }
+
+    var summary: String {
+        "\(photosDelivered) photos delivered · \(metadataOnly) metadata only · \(queuedForUpload) queued"
+    }
+
+    func rescanResult(skipped: Int, failed: Int) -> [String: Int] {
+        // A distinct key keeps the old, ambiguous "uploaded" out of both clients.
+        ["photos_delivered": photosDelivered, "metadata_only": metadataOnly, "queued": queuedForUpload,
+         "skipped": skipped, "failed": failed]
+    }
+}
+
 struct CaptureLedgerVehicle: Decodable, Equatable { let vehicle_id: String; let name: String; let n: Int }
 struct CaptureLedgerDay: Decodable { let day: String; let vehicles: [CaptureLedgerVehicle] }
 /// What `get_capture_ledger` returns; only what the phone shows is decoded.
@@ -153,11 +185,12 @@ final class CaptureLedgerReporter {
     }
 
     /// Closes the claimed request with the pass that served it.
-    func finishRescan(uploaded: Int, skipped: Int, failed: Int) async {
+    func finishRescan(transfers: CaptureTransferCounts, skipped: Int, failed: Int) async {
         guard let id = pendingRescanID else { return }
         struct Params: Encodable { let p_id: String; let p_result: [String: Int] }
         do {
-            _ = try await SupabaseService.client.rpc("finish_capture_rescan", params: Params(p_id: id, p_result: ["uploaded": uploaded, "skipped": skipped, "failed": failed])).execute()
+            let result = transfers.rescanResult(skipped: skipped, failed: failed)
+            _ = try await SupabaseService.client.rpc("finish_capture_rescan", params: Params(p_id: id, p_result: result)).execute()
             pendingRescanID = nil
         } catch {
             NSLog("NukeCapture: finish_capture_rescan failed: %@", String(describing: error))
