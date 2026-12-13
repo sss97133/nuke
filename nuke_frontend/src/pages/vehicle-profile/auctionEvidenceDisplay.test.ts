@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { currentBidEvidenceAmount, recordedAudienceCount, readNativeListingHistory } from './auctionEvidenceDisplay';
 const url = 'https://collectingcars.com/for-sale/1980-porsche-928-2';
-const fact = { price_amount: 15000, source_url: url };
+const fact = { price_live: true, price_amount: 15000, source_url: url };
 const pulse = { current_bid: 15000, listing_url: `${url}/`, currency_code: 'aud' };
 const report = { observation_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', source_url: url, source_listing_id: '1',
  source: 'collecting-cars', qualification: 'publisher_reported_unverified', reported_outcome: 'sold', reported_amount: 67500, reported_amount_kind: 'sale_price',
@@ -71,3 +71,30 @@ it('keeps explicitly recorded supported currency when the optional Intl listing 
     if (descriptor) Object.defineProperty(Intl, 'supportedValuesOf', descriptor);
   }
 });
+
+const ended = {
+  ...fact, vehicle_id: 'v', source_url: 'https://bringatrailer.com/listing/fixture/', price_kind: 'bid' as const,
+  price_live: false, bid_from: 'high_bid', bid_on: '2024-01-01', bid_amount: 15000,
+  outcome: 'reserve_not_met', sold_amount: null, sold_on: null,
+};
+const proof = {
+  vehicle_id: 'v', source_url: ended.source_url.slice(0, -1), currency_code: 'CAD', amount: 15000,
+  auction_event_id: 'event', basis: 'bat_reserve_not_met_offer_v1',
+  ended_at: '2024-01-01T22:00:00Z', observed_at: '2024-01-02T03:00:00Z',
+};
+const laterPulse = { current_bid: 15000, listing_url: ended.source_url, currency_code: 'USD' };
+it('keeps native CAD and never fills an ended bid from a same-amount pulse', () => {
+  expect(currentBidEvidenceAmount(ended, laterPulse, proof)).toBe('CA$15,000');
+  expect(currentBidEvidenceAmount(ended, laterPulse)).toBe('15,000 (currency unrecorded)');
+});
+it.each([
+  { vehicle_id: 'other' }, { amount: 14999 }, { source_url: proof.source_url + '-2' },
+  { ended_at: '2023-12-31T23:59:00Z' }, { observed_at: '2024-01-01T21:59:59Z' },
+  { currency_code: 'ZZZ' }, { basis: 'withdrawn' }, { auction_event_id: null },
+])('refuses mismatched ended evidence %j', patch => {
+  expect(currentBidEvidenceAmount(ended, laterPulse, { ...proof, ...patch })).toContain('currency unrecorded');
+});
+it.each([{ outcome: 'withdrawn' }, { sold_amount: 15000 }, { bid_amount: 14999 }, { bid_from: 'winning_bid' }])(
+  'drops previous proof when the fact changes %j', patch => {
+    expect(currentBidEvidenceAmount({ ...ended, ...patch }, laterPulse, proof)).toContain('currency unrecorded');
+  });
