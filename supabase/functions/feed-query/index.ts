@@ -445,11 +445,12 @@ Deno.serve(async (req) => {
     // ----- Keyset pagination -----
     const [cursorVal, cursorId] = (body.cursor ?? "").split("::");
     // deno-lint-ignore no-explicit-any
-    // Reads limit + 1 rows of one keyset stream, dropping dealer rows (585 of 805,000 on 2026-12-03). A page that
-    // lost rows to dealers reads on from its last fetched row, at most 4 reads, so a dealer run never ends the feed.
+    // Look ahead one admitted row per stream. At the refill budget, stop
+    // both streams at the last admitted key of the shorter scan. Never
+    // publish a rejected vehicle id as a continuation token.
     const dealerSet = new Set(!showDealers ? dealerIds : []);
     // deno-lint-ignore no-explicit-any
-    const page = async (build: () => any, column: string): Promise<{ data: any[] | null; error: any }> => {
+    const page = async (build: () => any, column: string): Promise<{ data: any[] | null; error: any; partial?: boolean }> => {
       // deno-lint-ignore no-explicit-any
       const kept: any[] = [];
       let after: [string, string] | null = cursorVal && cursorId ? [cursorVal, cursorId] : null;
@@ -460,7 +461,7 @@ Deno.serve(async (req) => {
             `${column}.${ascending ? "gt" : "lt"}.${after[0]},and(${column}.eq.${after[0]},vehicle_id.gt.${after[1]})`,
           );
         }
-        const want = limit + 1 - kept.length;
+        const want = read > 0 && !kept.length ? Math.max(50, limit + 1) : limit + 1 - kept.length;
         const res = await q.limit(want);
         if (res.error) return { data: null, error: res.error };
         // deno-lint-ignore no-explicit-any
@@ -478,10 +479,13 @@ Deno.serve(async (req) => {
           kept.push(...admitCards(candidates, current.data ?? [], covers.data ?? [], body.has_images !== false));
         }
         const last = got[got.length - 1];
-        if (got.length < want || kept.length > limit || last?.[column] == null) break;
+        if (got.length < want || kept.length > limit || last?.[column] == null) return { data: kept, error: null };
         after = [String(last[column]), String(last.vehicle_id)];
       }
-      return { data: kept, error: null };
+      // A wholly rejected scan has no safe public cursor. Surface an
+      // incomplete read instead of claiming there are no matches.
+      if (!kept.length) return { data: null, error: { code: "admission_incomplete", message: "Admission scan incomplete" } };
+      return { data: kept, error: null, partial: true };
     };
 
     // "newest" (descending) is two keyset streams merged on one key. A lot whose end is still ahead has no market
@@ -504,6 +508,7 @@ Deno.serve(async (req) => {
     // ----- Execute main query -----
     let rows: any[];
     let queryError: any = null;
+    let partial = false;
     if (splitNewest) {
       // SOLD ONLY reads the ended stream alone. A sold row is not an open lot: 4 of 433,407 sold rows were also
       // open on 2026-12-13 (a refresh behind), while the planner expected 4,223, so the open stream walked all
@@ -512,21 +517,30 @@ Deno.serve(async (req) => {
       const [ended, open] = await Promise.all([
         page(() => buildBase().lte("event_at", nowIso).or("sale_status.is.null,sale_status.neq.auction_live"), "event_at"),
         noOpenLots
-          ? Promise.resolve({ data: [], error: null })
+          ? Promise.resolve({ data: [], error: null, partial: false })
           : page(() => buildBase().or(`event_at.gt.${nowIso},sale_status.eq.auction_live`), "created_at"),
       ]);
       queryError = ended.error ?? open.error;
-      rows = [...(ended.data ?? []), ...(open.data ?? [])].sort((a, b) => {
+      const compare = (a: any, b: any) => {
         const d = tsMicros(keyOf(b)) - tsMicros(keyOf(a));
         return d !== 0 ? d : (a.vehicle_id < b.vehicle_id ? -1 : a.vehicle_id > b.vehicle_id ? 1 : 0);
-      });
+      };
+      const boundary = [ended, open].filter(stream => stream.partial)
+        .map(stream => stream.data!.at(-1)).sort(compare)[0];
+      partial = !!boundary;
+      rows = [...(ended.data ?? []), ...(open.data ?? [])]
+        .filter(row => !boundary || compare(row, boundary) <= 0).sort(compare);
     } else {
       const res = await page(buildBase, sortDef.column);
+      partial = !!res.partial;
       queryError = res.error;
       rows = res.data ?? [];
     }
 
     if (queryError) {
+      if (queryError.code === "admission_incomplete") {
+        return json({ error: "No eligible page within the scan limit. The selected scope is unchanged." }, 503);
+      }
       const isTimeout = queryError.message?.includes("timeout") ||
         queryError.message?.includes("canceling statement") ||
         queryError.code === "57014";
@@ -539,7 +553,7 @@ Deno.serve(async (req) => {
         return json({ error: queryError.message }, 500);
       }
     }
-    const hasMore = rows.length > limit;
+    const hasMore = partial || rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
 
     // ----- Enrich: auction state only (images + descriptions now in MV) -----

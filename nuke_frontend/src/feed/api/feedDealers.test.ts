@@ -99,3 +99,33 @@ it('checks current vehicle eligibility in batches and refills before advancing t
   expect(h.reads.filter(r => r.table === 'vehicle_card_images').map(r => r.clauses[0]))
     .toEqual([[a.vehicle_id, b.vehicle_id, c.vehicle_id], [d.vehicle_id]]);
 });
+
+it('continues past repeated admission gaps without leaking a rejected id into the cursor', async () => {
+  const page = Array.from({ length: 58 }, (_, i) => row(i + 1, OTHER));
+  const h = handler([page.slice(0,51), page.slice(51,53), page.slice(53,55), page.slice(55,57),
+    page.slice(49)], page.slice(49,57).map(r => r.vehicle_id));
+  const first = await (await h.request({ sort: 'feed_rank', limit: 50 })).json();
+  expect(first.items).toHaveLength(49);
+  expect(first.next_cursor).toBe(page[48].feed_rank_score + '::' + page[48].vehicle_id);
+  const next = await (await h.request({ sort: 'feed_rank', limit: 50, cursor: first.next_cursor })).json();
+  expect(next.items.map((item: any) => item.id)).toEqual([page[57].vehicle_id]);
+  expect(next.next_cursor).toBeNull();
+});
+
+it('does not skip an unread newer listing in the other time stream when refills run out', async () => {
+  const [a, b, c, d, e, f, g, h, i, j] = Array.from({ length: 10 }, (_, n) => row(n + 1, OTHER));
+  const r = handler([[a, b, c], [{ ...j, sale_status: 'auction_live' }], [d, e], [f, g], [h, i]],
+    [b, c, d, e, f, g, h, i].map(row => row.vehicle_id));
+  const result = await (await r.request({ sort: 'newest', limit: 2 })).json();
+  expect(result.items.map((item: any) => item.id)).toEqual([a.vehicle_id]);
+  expect(result.next_cursor).toBe(a.event_at + '::' + a.vehicle_id);
+});
+
+it('reports incomplete reads when every candidate is ineligible and no public cursor is safe', async () => {
+  const hidden = Array.from({ length: 153 }, (_, i) => row(i + 1, OTHER));
+  const h = handler([hidden.slice(0,3), hidden.slice(3,53), hidden.slice(53,103), hidden.slice(103)],
+    hidden.map(r => r.vehicle_id));
+  const response = await h.request({ sort: 'feed_rank', limit: 2 });
+  expect(response.status).toBe(503);
+  expect(await response.text()).not.toContain(hidden[0].vehicle_id);
+});
