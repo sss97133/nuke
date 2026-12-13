@@ -41,7 +41,7 @@ import { extractVehicleFacets } from '../_shared/vehicleFacets.ts';
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
 import { normalizeListingUrlKey } from '../_shared/listingUrl.ts';
 import { archiveFetch } from '../_shared/archiveFetch.ts';
-import { mergeRoster, pickSweep, saleDaysFromAuctionPage, type RosterSale } from './auctionRoster.ts';
+import { mergeRoster, pickSweep, saleDaysFromAuctionPage, sweepSliceOffset, type RosterSale } from './auctionRoster.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -256,14 +256,16 @@ interface AuctionRun {
 }
 
 /** Read one auction and write its vehicle lots. offset/limit bound the lots written (process keeps its old contract). */
-async function processAuction(supabase: any, auction: string, opts: { limit?: number; offset?: number; concurrency: number }): Promise<AuctionRun> {
+async function processAuction(supabase: any, auction: string, opts: { limit?: number; offset?: number; sliceTurn?: number; concurrency: number }): Promise<AuctionRun> {
   const code = auction.toUpperCase();
   const saleDays = await saleDaysFor(code);
   const collected = await fetchAuctionLots(code);
   const vehicles = collected.items.map((item) => transformLotItem(item, code, saleDays));
   const part = partitionLots(vehicles);
   const report = lotReport(collected, part);
-  const offset = opts.offset ?? 0;
+  const offset = opts.sliceTurn !== undefined && opts.limit
+    ? sweepSliceOffset(part.writable.length, opts.limit, opts.sliceTurn)
+    : opts.offset ?? 0;
   const applied = opts.limit ? part.writable.slice(offset, offset + opts.limit) : part.writable.slice(offset);
   if (part.skipped.length > 0) {
     console.log(`[RMS] ${code}: skipping ${part.skipped.length} non-vehicle lots ${JSON.stringify(part.skipped_by_reason)}`);
@@ -333,8 +335,10 @@ async function verifyLanded(supabase: any, lots: ExtractedVehicle[]): Promise<{ 
   return { missing };
 }
 
-// No new sale starts after 70 s: the largest roster (MO26, 192 vehicle lots) takes about 50 s, inside the 150 s edge limit.
+// No new sale starts after 70 s. A sweep writes at most 80 vehicle lots of a sale (sweepSliceOffset): HF26 (168) and
+// MO26 (192) read whole ran out of worker resources on 2026-12-09.
 const SWEEP_BUDGET_MS = 70_000;
+const SWEEP_LOTS_PER_SALE = 80;
 
 /**
  * The scheduled read (rmsothebys-discovery): the roster from RM's results and upcoming pages; every sale in progress or
@@ -361,7 +365,9 @@ async function sweep(supabase: any, body: any, concurrency: number) {
   for (const code of queue) {
     if (Date.now() - started > SWEEP_BUDGET_MS) { deferred.push(code); continue; }
     try {
-      runs.push(await processAuction(supabase, code, { concurrency }));
+      // A settling sale moves one slice each hour; the turn sale moves one slice each pass of the roster.
+      const sliceTurn = code === pick.turn ? Math.floor(turnIndex / Math.max(roster.length, 1)) : turnIndex;
+      runs.push(await processAuction(supabase, code, { limit: SWEEP_LOTS_PER_SALE, sliceTurn, concurrency }));
     } catch (e) {
       runs.push({ auction: code, sale_days: null, total_lots: 0, api_reported_total: null, vehicle_lots: 0, processed: 0, created: 0,
         updated: 0, events: {}, sale_fields: {}, errors: 1, error_details: [e instanceof Error ? e.message : String(e)],

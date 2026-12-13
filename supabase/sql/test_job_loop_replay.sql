@@ -6,6 +6,8 @@
 -- below in filename order (the check fails the contract when one is missing, absent or out of order).
 -- Out of scope (other lanes in the same range; their own contracts cover them):
 --   migrations/20261205040437_dealer_listing_quoted_ask.sql (public classified dealer quotation; test_dealer_listing_quoted_ask.sql)
+--   migrations/20261211002000_concierge_request_quote_booking_edges.sql (concierge lane: island request, quote and
+--   booking foreign keys and the request subject resolver, no job-loop function)
 --   migrations/20261019031934_work_order_image_objects.sql (image lane; needs the canonical image-object fixture)
 --   migrations/20261020185000_invoice_party_reads_and_description_redaction.sql (security lane: generated_invoices read
 --   policy and the vehicle row readers, no job-loop function; test_invoice_party_reads_and_description_redaction.sql)
@@ -21,6 +23,8 @@
 --   no job-loop function; test_harness_component_requirements.sql)
 --   migrations/20261203021500_job_io_cadence.sql and migrations/20261203021600_refresh_job_health_registered_assays.sql
 --   (ops lane: pg_cron schedules and refresh_job_health's assay loop, no job-loop function; "job" is a cron job)
+--   migrations/20261209153000_cron_job_snapshot.sql (ops lane: ops_cron_job_snapshot, a copy of cron.job before the
+--   2026-12-09 untangle, no job-loop function; "job" is a cron job)
 --   migrations/20261203141900_listing_work_plan_policy_copy_reread.sql (security lane: one guarded UPDATE of the
 --   private_row_policy_copies row for listing_work_plan_read, no job-loop function; skips when the registry is absent)
 --   and the non-job files of 2026-10-19: facet, truck, auction bids, org signals, lotus/honda identity, cab custody,

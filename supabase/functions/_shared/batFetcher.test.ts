@@ -30,6 +30,22 @@ Deno.test("public auction bidding and registration prompts are not a login gate"
   if (isLoginPage(html)) throw new Error("public lot falsely rejected");
 });
 
+Deno.test("RM Sotheby's login dialog on a public auction page is not a login gate", () => {
+  // Shape of rmsothebys.com/auctions/hf26/ read 2026-12-09: the page's content plus the site-wide login modal.
+  const page = `<html><title>The Hershey Auction 2026 | Auction Details | RM Sotheby's</title>
+    <img src="https://cdn.rmsothebys.com/c/d/a/x.webp"><h2 class="tile__title">The Hershey Auction</h2>
+    <div class="modal modal--login fade hidden-print" id="loginModal" tabindex="-1" role="dialog">
+    <div class="modal-content" ng-controller="LoginController as login"><form name="login.loginForm">
+    <input type="email" name="login_email"><input type="password" name="login_password"><a>Forgot password?</a>
+    <a>Register</a></form></div></div></html>`;
+  if (isLoginPage(page)) throw new Error("RM public page falsely rejected");
+  // a credential form outside RM's dialog markup is still judged by the fallback
+  if (!isLoginPage(page.replace(' role="dialog"', ""))) throw new Error("exemption leaked past the dialog markup");
+  if (!isLoginPage(page.replace("LoginController as login", "SignInCtrl"))) throw new Error("exemption leaked past RM's controller");
+  // an explicit login gate on RM is still a gate
+  if (!isLoginPage(`<title>Login | RM Sotheby's</title><div id="loginModal" role="dialog" ng-controller="LoginController as login"></div>`)) throw new Error("RM login title accepted");
+});
+
 Deno.test("block classification handles malformed script endings without joining tokens or rewriting source", async () => {
   const original = globalThis.fetch;
   const padding = "Auction listing ".repeat(100);

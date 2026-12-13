@@ -96,13 +96,15 @@ struct VehicleTimeline: Equatable {
     ]
 
     /// Nil when the reader returned no vehicle list (unknown, not zero vehicles).
-    init?(_ read: VehicleRelationshipsRead) {
+    /// `titleIds`: approved title verifications; when known, "owned" counts only those (TitleBackedOwnership).
+    init?(_ read: VehicleRelationshipsRead, titleIds: Set<String>? = nil) {
         guard let vehicles = read.vehicles else {
             guard let counts = read.class_counts, !counts.isEmpty else { return nil }
             self.init(vehicles: [], counts: counts)
             return
         }
-        self.init(vehicles: vehicles, counts: read.class_counts ?? [:])
+        let counts = TitleBackedOwnership.classes(vehicles: vehicles, counts: read.class_counts ?? [:], titleIds: titleIds)
+        self.init(vehicles: vehicles, counts: counts)
     }
 
     private init(vehicles: [VehicleRelationshipsRead.Vehicle], counts: [String: Int]) {
@@ -256,7 +258,14 @@ struct BuilderHistorySection: View {
     }
     private func loadVehicles() async {
         defer { vehiclesLoaded = true }
-        do { vehicles = VehicleTimeline(try await BuilderHistoryReader.vehicles(userId: userId)); vehiclesFailed = false }
+        do {
+            let read = try await BuilderHistoryReader.vehicles(userId: userId)
+            // Owned = title-backed. Only the account itself can read its title rows; a visitor gets the
+            // reader's own visitor rule (owner shown only when a title backs it).
+            let titles = isOwn ? await TitleBackedOwnership.approvedTitleVehicleIds(userId: userId) : nil
+            vehicles = VehicleTimeline(read, titleIds: titles)
+            vehiclesFailed = false
+        }
         catch { vehiclesFailed = true; NSLog("NukeCapture profile vehicles read failed: %@", String(describing: error)) }
     }
     private func loadLabor() async {

@@ -1,0 +1,96 @@
+/* The market line: one series, the range buttons zoom it (market_pace_series). Touch first: 44px targets under a
+   coarse pointer, the plot pans vertically and scrubs horizontally, nothing is hover-only. */
+.market-line {
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-family: var(--font-family);
+  color: var(--text);
+}
+.market-line__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 6px;
+}
+.market-line__face { display: flex; flex-direction: column; min-width: 0; }
+.market-line__value {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.market-line__sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.market-line__change { color: var(--text); font-weight: 600; }
+.market-line__few { color: var(--text); }
+.market-line__controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.market-line__seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.market-line__seg button {
+  min-width: 36px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font: 600 12px/1 var(--font-family);
+  cursor: pointer;
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1), color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.market-line__seg button:first-child { border-left: 0; }
+.market-line__seg button[aria-pressed='true'] { background: var(--text); color: var(--surface); }
+.market-line__seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.market-line__plot {
+  position: relative;
+  width: 100%;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+.market-line__plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.market-line__plot svg { display: block; overflow: visible; }
+.market-line__path { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.market-line__grid { stroke: var(--border); stroke-width: 1; }
+.market-line__tick { fill: var(--text-secondary); font-size: 10px; font-variant-numeric: tabular-nums; }
+.market-line__bar { fill: var(--text-secondary); opacity: 0.45; }
+.market-line__settling {
+  fill: var(--text-secondary);
+  opacity: 0.12;
+}
+.market-line__cross { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 2 2; }
+.market-line__dot { fill: var(--text); stroke: var(--surface); stroke-width: 2; }
+.market-line__empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.market-line__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.market-line__foot span:nth-child(2) { text-align: center; }
+@media (pointer: coarse) {
+  .market-line__seg button { min-width: 44px; min-height: 44px; font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .market-line__seg button { transition: none; }
+}

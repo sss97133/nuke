@@ -24,6 +24,8 @@ struct GarageView: View {
     @State private var garage: OwnGarage?
     @State private var readAt: Date?
     @State private var cachedAt: Date?
+    /// Approved title verifications (TitleBackedOwnership); nil until read or when the read failed.
+    @State private var titleIds: Set<String>?
     @State private var failure: JobRefusal?
     @State private var photos: JobLoad<UnorganizedPhotos> = .loading
     @State private var timelines: JobLoad<[String: GarageTimeline]> = .loading
@@ -37,6 +39,12 @@ struct GarageView: View {
     @StateObject private var activity = GarageActivityStore()
     @State private var liveByVehicle: [String: LiveListing] = [:]
     @Environment(\.scenePhase) private var scenePhase
+
+    private func garageSections(_ vehicles: [GarageVehicle]) -> GarageSections {
+        var s = GarageSections(vehicles)
+        s.titleIds = titleIds
+        return s
+    }
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -75,7 +83,7 @@ struct GarageView: View {
                 }
                 Section {} footer: {
                     if isSearching { Text("\(matches.count) matches in the \(garage.vehicles.count) vehicle records loaded for your account.") }
-                    Text(GarageSections(garage.vehicles).coverage(readAt: readAt, cachedAt: cachedAt))
+                    Text(garageSections(garage.vehicles).coverage(readAt: readAt, cachedAt: cachedAt))
                 }
             } else if let failure {
                 Section {
@@ -170,7 +178,9 @@ struct GarageView: View {
         // The cars saved from the last good read go up at once, with their saved time in the footer; the live
         // read below replaces them (garage, cars, then the day squares and activity take several round trips).
         if garage == nil { showSaved() }
+        async let titles = TitleBackedOwnership.approvedTitleVehicleIds(userId: userId)
         await loadGarage()
+        if let t = await titles { titleIds = t }
         if let vehicles = garage?.vehicles {
             async let read = GarageTimelineReader.read(ids: vehicles.map(\.vehicle_id))
             async let live = LiveListingReader.load(account: userId)

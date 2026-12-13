@@ -26,6 +26,7 @@
 import { odometerMilesFromText } from "../_shared/odometerText.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readCatalogPages } from "./catalogProbe.ts";
+import { BJ_ORIGIN, type DocketLotAttrs, type DocketMode, docketApiUrl, docketLotDay, docketLotImages, docketLotPrice, docketLotStatus, docketLotUrl, parseDocketPage } from "./docketApi.ts";
 import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
 import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { cleanVehicleFields } from "../_shared/pollutionDetector.ts";
@@ -698,6 +699,44 @@ function newEmptyVehicle(url: string): BJVehicle {
   };
 }
 
+/** A lot from the docket/results JSON (docketApi.ts) as the vehicle saveVehicle writes. */
+function lotToVehicle(a: DocketLotAttrs, mode: DocketMode, url: string): BJVehicle {
+  const v = newEmptyVehicle(url);
+  v.extraction_method = "embedded_json";
+  const clean = (x: string | null | undefined) => (typeof x === "string" && x.trim() && !/^other - n\/a$/i.test(x.trim()) ? x.trim() : null);
+  if (clean(a.title)) v.title = titleCase(clean(a.title)!);
+  const y = parseInt(String(a.year ?? ""), 10);
+  if (y >= 1880 && y <= new Date().getFullYear() + 2) v.year = y;
+  if (clean(a.make)) v.make = titleCase(clean(a.make)!);
+  if (clean(a.model)) v.model = titleCase(clean(a.model)!);
+  if (a.title) {
+    const h = parseBarrettJacksonHeadline(a.title);
+    if (!v.year && h.year) v.year = h.year;
+    if (!v.make && h.make) v.make = h.make;
+    if (!v.model && h.modelRest) v.model = titleCase(h.modelRest);
+  }
+  if (clean(a.vin) && /^[A-Z0-9]{5,17}$/i.test(clean(a.vin)!)) v.vin = clean(a.vin)!.toUpperCase();
+  if (clean(a.style)) v.style = titleCase(clean(a.style)!);
+  if (clean(a.exterior_color)) v.exterior_color = titleCase(clean(a.exterior_color)!);
+  if (clean(a.interior_color)) v.interior_color = titleCase(clean(a.interior_color)!);
+  if (clean(a.engine_size)) v.engine = clean(a.engine_size);
+  const cyl = parseInt(String(a.number_of_cylinders ?? ""), 10);
+  if (cyl > 0 && cyl <= 16) v.cylinders = cyl;
+  if (clean(a.transmission_type_name)) v.transmission = titleCase(clean(a.transmission_type_name)!);
+  const desc = clean(a.full_description) ?? clean(a.short_description);
+  if (desc) v.description = desc.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 5000);
+  v.lot_number = docketLotNumber(a.lot_number ?? null);
+  v.auction_name = a.event_slug ? titleCase(a.event_slug.replace(/-/g, " ")) : null;
+  v.status = docketLotStatus(a, mode);
+  v.event_date = docketLotDay(a);
+  v.sale_price = v.status === "Sold" || v.status === "Not Sold" ? docketLotPrice(a) : null;
+  v.image_urls = docketLotImages(a);
+  if (v.description) extractMileageFromText(v, v.description);
+  extractAuctionFromUrl(v, url);
+  applyBarrettJacksonVehicleFacets(v);
+  return v;
+}
+
 function extractAuctionFromUrl(vehicle: BJVehicle, url: string): void {
   // Auction name: /scottsdale-2024/ or /palm-beach-2022/
   const auctionMatch = url.match(/barrett-jackson\.com\/([a-z\-]+-\d{4})\//i);
@@ -1037,6 +1076,14 @@ async function saveVehicle(
   for (const [k, v] of Object.entries(gate.cleaned)) {
     if (v !== null && v !== undefined) cleanData[k] = v;
   }
+  // The sale's day, for a sold lot with a stated day not after tomorrow. The market's dated views read vehicles.sale_date;
+  // Barrett-Jackson never wrote it (77 of a 100-lot sample of sold 2026 Palm Beach lots had none, 2026-12-09). Fill-only
+  // on an existing vehicle (below): a date the vehicle already carries is never replaced.
+  {
+    const day = bjSold && vehicle.event_date ? String(vehicle.event_date).slice(0, 10) : null;
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    if (day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= tomorrow) cleanData.sale_date = day;
+  }
 
   let vehicleId: string;
   let isNew = false;
@@ -1046,7 +1093,7 @@ async function saveVehicle(
     // Track which fields we're adding
     const { data: existing } = await supabase
       .from("vehicles")
-      .select("vin,mileage,color,description,transmission,body_style,engine_type,sale_price,interior_color,series,trim,listing_title")
+      .select("vin,mileage,color,description,transmission,body_style,engine_type,sale_price,sale_date,interior_color,series,trim,listing_title")
       .eq("id", existingId)
       .maybeSingle();
 
@@ -1067,11 +1114,13 @@ async function saveVehicle(
     // sale_price is fill-only too: a docket price must not replace the price a vehicle already carries.
     const updateData = existingIdentity ? fillOnlyIdentity(updateAll, existingIdentity) : updateAll;
     if (existingIdentity?.sale_price != null) delete (updateData as Record<string, unknown>).sale_price;
+    if ((existing as { sale_date?: string | null } | null)?.sale_date != null) delete (updateData as Record<string, unknown>).sale_date;
 
     const { error: updateErr } = await supabase.from("vehicles").update(updateData).eq("id", existingId);
     if (updateErr) {
       // VIN unique constraint: another vehicle already has this VIN. Retry without VIN.
-      if (updateErr.code === "23505" && updateErr.message?.includes("vin")) {
+      // The VIN guard trigger says "VIN or chassis identifier ... already exists on vehicle ..." (not always 23505).
+      if ((updateErr.code === "23505" && updateErr.message?.includes("vin")) || /VIN or chassis identifier .* already exists/i.test(updateErr.message ?? "")) {
         console.warn(`[BJ] VIN conflict for ${existingId} (vin=${cleanData.vin}), retrying without VIN`);
         const { vin: _skipVin, ...dataWithoutVin } = updateData;
         const { error: retryErr } = await supabase.from("vehicles").update(dataWithoutVin).eq("id", existingId);
@@ -1503,6 +1552,97 @@ Deno.serve(async (req) => {
       const urls: string[] = (Array.isArray(body.urls) ? body.urls : []).filter((u: unknown) => typeof u === "string").slice(0, 20);
       const out = await readCatalogPages(urls);
       return okJson({ success: true, requested: urls.length, ...out });
+    }
+
+    // ── Docket and results from the docket page's own JSON (docketApi.ts; owner decision 2026-10-16, read politely) ────
+    // docket_events: the house's event list (/api/non-past-events) → one docket row per event in bj_docket_sync_state;
+    //   an event that ended more than a day ago gets a results row and its docket row retires.
+    // docket_sync: the most overdue active row (or body.slug/body.mode): up to body.pages pages of body.size lots,
+    //   each lot written by saveVehicle (the normal path). Our identified agent, 3 s between requests, every response
+    //   retained as a snapshot; stops on the first 403/429/challenge.
+    if (action === "docket_events") {
+      const r = await archiveFetch(`${BJ_ORIGIN}/api/non-past-events`, { platform: "barrett-jackson", useFirecrawl: false, skipCache: true,
+        callerName: "extract-barrett-jackson-docket", directFetchOptions: { publicOnly: true, timeout: 25_000 } });
+      let events: { slug: string; name: string | null; start: string | null; end: string | null; type: string | null }[] = [];
+      try {
+        const j = JSON.parse(r.html ?? "");
+        const arr = Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : [];
+        events = arr.map((e: { attributes?: Record<string, unknown> }) => ({
+          slug: String(e?.attributes?.slug ?? ""), name: (e?.attributes?.name as string) ?? null,
+          start: (e?.attributes?.start_date as string) ?? null, end: (e?.attributes?.end_date as string) ?? null,
+          type: (e?.attributes?.event_type as string) ?? null,
+        })).filter((e: { slug: string }) => /^[a-z0-9-]+$/.test(e.slug));
+      } catch { /* not JSON */ }
+      if (!events.length) return okJson({ success: false, status: r.statusCode, error: r.error ?? "no events parsed" }, 502);
+      const rows = events.map((e) => ({ slug: e.slug, mode: "docket", event_name: e.name, event_start: e.start, event_end: e.end, event_type: e.type }));
+      mustWrite("bj_docket_sync_state upsert", await supabase.from("bj_docket_sync_state")
+        .upsert(rows, { onConflict: "slug,mode", ignoreDuplicates: false }));
+      // Ended events: results row on, docket row off.
+      const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      const { data: ended } = await supabase.from("bj_docket_sync_state").select("slug, event_name, event_start, event_end, event_type")
+        .eq("mode", "docket").eq("active", true).lt("event_end", yesterday);
+      for (const e of (ended ?? []) as { slug: string; event_name: string | null; event_start: string | null; event_end: string | null; event_type: string | null }[]) {
+        mustWrite("bj_docket_sync_state results row", await supabase.from("bj_docket_sync_state")
+          .upsert({ slug: e.slug, mode: "results", event_name: e.event_name, event_start: e.event_start, event_end: e.event_end, event_type: e.event_type, active: true }, { onConflict: "slug,mode", ignoreDuplicates: true }));
+        mustWrite("bj_docket_sync_state retire docket", await supabase.from("bj_docket_sync_state").update({ active: false }).eq("slug", e.slug).eq("mode", "docket"));
+      }
+      return okJson({ success: true, events, results_opened: (ended ?? []).length });
+    }
+
+    if (action === "docket_sync") {
+      const pages = Math.min(Math.max(Number(body.pages) || 1, 1), 4);
+      const size = Math.min(Math.max(Number(body.size) || 25, 5), 50);
+      let q = supabase.from("bj_docket_sync_state").select("slug, mode, next_page, page_count, total, cycles").eq("active", true);
+      if (typeof body.slug === "string") q = q.eq("slug", body.slug);
+      if (body.mode === "docket" || body.mode === "results") q = q.eq("mode", body.mode);
+      const { data: st, error: stErr } = await q.order("last_run_at", { ascending: true, nullsFirst: true }).limit(1).maybeSingle();
+      if (stErr) throw new Error(`bj_docket_sync_state read: ${stErr.message}`);
+      if (!st) return okJson({ success: true, message: "no active docket rows" });
+      const row = st as { slug: string; mode: DocketMode; next_page: number; page_count: number | null; total: number | null; cycles: number };
+      const res = { slug: row.slug, mode: row.mode, pages: [] as { page: number; status: number | null; lots: number }[],
+        created: 0, updated: 0, sold: 0, not_sold: 0, upcoming: 0, withdrawn: 0, rejected: 0, refused: 0, failed: 0,
+        total: row.total, page_count: row.page_count, next_page: row.next_page, cycle_done: false, stopped: null as string | null, errors: [] as string[] };
+      let page = row.next_page || 1;
+      for (let i = 0; i < pages; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 3000));
+        const apiUrl = docketApiUrl(row.mode, row.slug, page, size);
+        const r = await archiveFetch(apiUrl, { platform: "barrett-jackson", useFirecrawl: false, skipCache: true,
+          callerName: "extract-barrett-jackson-docket", directFetchOptions: { publicOnly: true, timeout: 25_000 } });
+        const parsed = parseDocketPage(r.html);
+        res.pages.push({ page, status: r.statusCode, lots: parsed?.lots.length ?? 0 });
+        if (!parsed) { res.stopped = `unreadable page ${page}: HTTP ${r.statusCode ?? "?"} ${r.error ?? ""}`.trim(); break; }
+        res.total = parsed.total; res.page_count = parsed.pageCount;
+        for (const a of parsed.lots) {
+          const url = docketLotUrl(a);
+          if (!url) { res.failed++; continue; }
+          const v = lotToVehicle(a, row.mode, url);
+          if (!v.year && !v.make) { res.failed++; continue; }
+          const k = v.status === "Sold" ? "sold" : v.status === "Not Sold" ? "not_sold" : v.status === "Withdrawn" ? "withdrawn" : "upcoming";
+          res[k]++;
+          try {
+            const out = await saveVehicle(supabase, v);
+            if (out.isNew) res.created++; else res.updated++;
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (e instanceof IdentityRefused) res.refused++;
+            else if (msg.includes("Quality gate rejected")) res.rejected++;
+            else res.failed++;
+            if (res.errors.length < 6) res.errors.push(`${url.slice(-70)}: ${msg.slice(0, 140)}`);
+          }
+        }
+        page++;
+        if (!parsed.pageCount || page > parsed.pageCount) { page = 1; res.cycle_done = true; break; }
+      }
+      res.next_page = page;
+      const finishedResults = res.cycle_done && row.mode === "results";
+      mustWrite("bj_docket_sync_state update", await supabase.from("bj_docket_sync_state").update({
+        next_page: page, page_count: res.page_count, total: res.total, last_run_at: new Date().toISOString(),
+        last_result: res, cycles: row.cycles + (res.cycle_done ? 1 : 0),
+        ...(res.cycle_done ? { cycle_completed_at: new Date().toISOString() } : {}),
+        // A finished event's results are read twice (late corrections), then the row retires.
+        ...(finishedResults && row.cycles + 1 >= 2 ? { active: false } : {}),
+      }).eq("slug", row.slug).eq("mode", row.mode));
+      return okJson({ success: !res.stopped, ...res });
     }
 
     if (action === "stats") {

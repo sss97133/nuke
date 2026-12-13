@@ -179,6 +179,29 @@ Deno.test('a EUR sale reaches the vehicle with its currency and day; an older lo
   }
 });
 
+Deno.test('a vehicle dated on another day of the same sale is that sale, not a later one', async () => {
+  // Monterey 2026-08-13..15: vehicles hold the last session day while the lot carries the first.
+  const hf = lot({ url: 'https://rmsothebys.com/auctions/hf26/lots/r0001-1931-ford-model-a/', title: '1931 Ford Model A Roadster', year: 1931,
+    make: 'ford', model: 'model a roadster', auction_code: 'HF26', auction_name: 'The Hershey Auction 2026', sold_price: 30800,
+    sale_days: { date: '2026-10-07', lastDate: '2026-10-08', name: 'The Hershey Auction 2026', locality: 'Hershey', source: 'x' } });
+  const base = { year: 1931, make: 'ford', model: 'model a roadster', sale_status: 'sold' };
+  {
+    const { client, calls } = stubClient({ 'vehicles.select': { data: { ...base, sale_price: 30800, sale_price_currency: 'USD', sale_date: '2026-10-08' } } });
+    equal((await saveVehicle(client, hf, deps({ resolved: 'v-hf', episode: 'updated' }).d) as any).sale, 'unchanged');
+    equal(calls.some((c) => c.table === 'rpc:correct_vehicle_sale_provenance_batch'), false);
+  }
+  {
+    const { client, calls } = stubClient({ 'vehicles.select': { data: { ...base, sale_price: 30000, sale_price_currency: null, sale_date: '2026-10-08' } } });
+    equal((await saveVehicle(client, hf, deps({ resolved: 'v-hf', episode: 'updated' }).d) as any).sale, 'written');
+    const row = (calls.find((c) => c.table === 'rpc:correct_vehicle_sale_provenance_batch')!.row as any).p_rows[0];
+    equal([row.corrections.sale_price.value, row.corrections.sale_date.value], [30800, '2026-10-08'], 'the day already held is kept:');
+  }
+  {
+    const { client } = stubClient({ 'vehicles.select': { data: { ...base, sale_price: 30800, sale_price_currency: 'USD', sale_date: '2026-10-09' } } });
+    equal((await saveVehicle(client, hf, deps({ resolved: 'v-hf', episode: 'updated' }).d) as any).sale, 'newer_sale');
+  }
+});
+
 Deno.test('a sale the table does not hold takes the days its own page states, cited, and is dated by them', async () => {
   const { client, calls } = stubClient({ 'vehicles.insert': { data: { id: 'v-hf' } } });
   const { d, events } = deps();

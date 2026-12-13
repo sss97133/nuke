@@ -69,11 +69,25 @@ struct GarageSections {
 
     var total: Int { owned.count + other.reduce(0) { $0 + $1.vehicles.count } + previouslyOwned.count + contributed.count + documenting.count }
 
+    /// Approved title verifications for this account (TitleBackedOwnership). Nil: not read, the
+    /// server relationship stands.
+    var titleIds: Set<String>? = nil
+
+    /// Vehicles counted as owned: title-backed when the title rows were read, else the server's "owner".
+    var ownedCount: Int {
+        guard let titleIds else { return owned.count }
+        let all = owned + other.flatMap(\.vehicles) + previouslyOwned + contributed + documenting
+        return Set(all.filter { titleIds.contains($0.vehicle_id.lowercased()) }.map { $0.vehicle_id.lowercased() }).count
+    }
+
+    /// Garage vehicles the server calls owner but no title backs: said apart, never as owned.
+    var ownedWithoutTitle: Int { max(owned.count - owned.filter { titleIds?.contains($0.vehicle_id.lowercased()) ?? true }.count, 0) }
+
     /// "6 owned · 7 previously owned · 117 contributed"; zero parts are left out.
     var parts: String {
-        let otherCount = other.reduce(0) { $0 + $1.vehicles.count }
+        let otherCount = other.reduce(0) { $0 + $1.vehicles.count } + ownedWithoutTitle
         return [
-            "\(owned.count.formatted()) owned",
+            "\(ownedCount.formatted()) owned",
             otherCount > 0 ? "\(otherCount.formatted()) other interest\(otherCount == 1 ? "" : "s")" : nil,
             previouslyOwned.isEmpty ? nil : "\(previouslyOwned.count.formatted()) previously owned",
             contributed.isEmpty ? nil : "\(contributed.count.formatted()) contributed",

@@ -18,7 +18,13 @@ import {
 // and the outliers read at a glance (owner, 2026-10-15: show real examples of data expression; this is the model page
 // to build first). Reads treemap_family_sales (mv_family_sales, 20261015213000) as one jsonb value (20261015234500): a
 // set would stop at the API's 1,000 rows, and the 911 alone has over 10,000 sales in five years. A dot opens its record.
-export type Sale = { vehicle_id: string; sale_date: string; usd: number; source: string | null; year: number | null; model: string | null };
+/** Keyed from the model text by model_name_decodes (treemap_family_sales elements 6 and 7, 20261210093300).
+ *  trim: the badge; '' = decoded and unbadged, null or absent = not decoded or no trim vocabulary for the family.
+ *  subModel: the keyed name the family's model list folds this sale into; null or absent = not decoded. */
+export type Sale = {
+  vehicle_id: string; sale_date: string; usd: number; source: string | null; year: number | null; model: string | null;
+  trim?: string | null; subModel?: string | null;
+};
 
 export const VENUES: { key: string; label: string; short: string; color: string; sources: string[] }[] = [
   { key: 'bat', label: 'BaT', short: 'BaT', color: '#2A2A2A', sources: ['Bring a Trailer'] },
@@ -93,8 +99,11 @@ export const FAMILY_SALES_LIMIT = 15000;
 function parseSaleRows(rows: unknown[]): Sale[] | null {
   const sales: Sale[] = [];
   for (const r of rows) {
-    if (!Array.isArray(r) || r.length !== 6 || typeof r[0] !== 'string' || typeof r[1] !== 'string' || typeof r[2] !== 'number') return null;
-    sales.push({ vehicle_id: r[0], sale_date: r[1], usd: r[2], source: r[3] ?? null, year: r[4] ?? null, model: r[5] ?? null });
+    if (!Array.isArray(r) || r.length < 6 || r.length > 8 || typeof r[0] !== 'string' || typeof r[1] !== 'string' || typeof r[2] !== 'number') return null;
+    const sale: Sale = { vehicle_id: r[0], sale_date: r[1], usd: r[2], source: r[3] ?? null, year: r[4] ?? null, model: r[5] ?? null };
+    if (r.length >= 7) sale.trim = typeof r[6] === 'string' ? r[6] : null;
+    if (r.length >= 8) sale.subModel = typeof r[7] === 'string' ? r[7] : null;
+    sales.push(sale);
   }
   return sales;
 }
@@ -825,7 +834,12 @@ export function matchesSaleSubModel(
   return false;
 }
 
-export function filterSalesBySubModel<T extends { model: string | null; year?: number | null }>(
+/** The key a keyed sub-model compares by (model_name_decodes.sub_model_key: lower case, runs of other characters as one space). */
+export function subModelKey(name: string | null | undefined): string {
+  return (name ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function filterSalesBySubModel<T extends { model: string | null; year?: number | null; subModel?: string | null }>(
   sales: readonly T[],
   selectedModel: string | null | undefined,
   context?: { brand?: string | null; family?: string | null },
@@ -833,7 +847,11 @@ export function filterSalesBySubModel<T extends { model: string | null; year?: n
   if (!selectedModel) return [...sales];
   const target = selectedModel.trim().toLowerCase();
   if (!target) return [...sales];
+  const targetKey = subModelKey(target);
+  // A sale the server folded into a keyed sub-model (model_name_decodes) belongs to that name exactly, the way
+  // treemap_family_models counted it.
   const exact = sales.filter((s) => {
+    if (typeof s.subModel === 'string' && subModelKey(s.subModel) === targetKey) return true;
     const raw = (s.model ?? '').trim().toLowerCase();
     const canonical = raw.split(' · ')[0].trim();
     return raw === target || canonical === target;

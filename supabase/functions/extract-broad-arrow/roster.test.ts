@@ -42,3 +42,19 @@ Offered Without Reserve
   const [c] = parseListingCards(zurich);
   equal([c.estimate_low, c.estimate_high, c.currency], [5500000, 7500000, 'CHF']);
 });
+
+Deno.test('an event page url joins the sale name the way the site links it', async () => {
+  const { eventPageUrl } = await import('./roster.ts');
+  equal(eventPageUrl('The Paris Auction 2027'), 'https://www.broadarrowauctions.com/events/event/TheParisAuction2027');
+  equal(eventPageUrl('Global Icons: Europe Online 2027'), 'https://www.broadarrowauctions.com/events/event/GlobalIconsEuropeOnline2027');
+  equal(eventPageUrl("The Concorso d'Eleganza Villa d'Este Auction 2027"), "https://www.broadarrowauctions.com/events/event/TheConcorsod'EleganzaVillad'EsteAuction2027");
+  equal(eventPageUrl('The Zürich Auction 2026'), 'https://www.broadarrowauctions.com/events/event/TheZurichAuction2026');
+});
+
+Deno.test('the past-auctions page dates a past sale, a narrow no-break space in its name included', () => {
+  const html = `<div class='row'><div>7 November 2026</div> <h3>The Zurich Auction 2026</h3> <p>The Dolder Grand - Zürich, Switzerland</p> <a>View Auction</a></div>
+<div><div>5 - 14 October 2026</div> <h3>Global Icons: Zoute\u202fOnline 2026</h3> <a>View Auction</a></div>`;
+  equal([parseEventPage(html, 'The Zürich Auction 2026').starts_on], ['2026-11-07']);
+  const z = parseEventPage(html, 'Global Icons: Zoute\u202fOnline 2026');
+  equal([z.starts_on, z.ends_on], ['2026-10-05', '2026-10-14']);
+});

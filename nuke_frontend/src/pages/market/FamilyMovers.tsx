@@ -371,6 +371,14 @@ async function resolveMoverLabels(data: ShareMovers | null): Promise<ShareMovers
 
 /** Combine a recent/target window ShareMovers payload with an independently chosen baseline window ShareMovers payload
  *  so any two horizons (e.g. 1D vs 1W, 1W vs 1M, 1M vs 1Y) can be compared directly on the log-share axis. */
+/** Recent window length over base window length (the days in MOVER_HORIZONS), so a base count reads as the count the
+ *  recent window would hold at the base window's pace: 5 years of sales times 7/1825 is the 5-year weekly pace. */
+export function paceFactor(recentKey: MoverHorizon, baseKey: Exclude<MoverHorizon, 'upcoming'>): number {
+  const r = MOVER_HORIZONS.find((h) => h.key === recentKey)?.days;
+  const b = MOVER_HORIZONS.find((h) => h.key === baseKey)?.days;
+  return r && b ? r / b : 1;
+}
+
 export function combineShareMovers(
   recent: ShareMovers,
   base: ShareMovers,
@@ -383,6 +391,12 @@ export function combineShareMovers(
   const batRecent = recent.bat.sold_12m;
   const batBase = base.bat.sold_12m;
   if (batRecent <= 0 || batBase <= 0) return recent;
+  // The base window is longer (or shorter) than the recent one: its counts are put on the recent window's pace before
+  // any tile compares them (owner, 2026-12-10: 1W against 5Y read every make ▼100%, 23,519 -> 63). The share movers
+  // below use a ratio of ratios, which the pace cancels out of, so they keep the raw counts, and so does `bat` (the
+  // relativity strip paces it itself; HomePage paces the venue baseline with paceFactor).
+  const pace = paceFactor(recentKey, baseKey);
+  const paced = (v: number) => Math.round(v * pace);
 
   const recentMap = new Map<string, { brand: string; family_key: string; family: string; s: number; u: number; bins?: number[] }>();
   const baseMap = new Map<string, { brand: string; family_key: string; family: string; s: number; u: number }>();
@@ -449,7 +463,7 @@ export function combineShareMovers(
     const up = bas?.u ?? 0;
     if (s12 <= 0 && sp <= 0) continue;
     familiesCount++;
-    combinedFamilyMoves[k] = { sold_12m: s12, sold_prior_12m: sp, usd_12m: u12, usd_prior_12m: up };
+    combinedFamilyMoves[k] = { sold_12m: s12, sold_prior_12m: paced(sp), usd_12m: u12, usd_prior_12m: paced(up) };
 
     if (s12 < minRecent || sp < minBase) continue;
     eligibleCount++;
@@ -492,9 +506,9 @@ export function combineShareMovers(
       const bB = base.brand_moves?.[b];
       combinedBrandMoves[b] = {
         sold_12m: rB?.sold_12m ?? 0,
-        sold_prior_12m: bB?.sold_12m ?? 0,
+        sold_prior_12m: paced(bB?.sold_12m ?? 0),
         usd_12m: rB?.usd_12m ?? 0,
-        usd_prior_12m: bB?.usd_12m ?? 0,
+        usd_prior_12m: paced(bB?.usd_12m ?? 0),
       };
     }
   }
@@ -592,8 +606,12 @@ export default function FamilyMovers({
   baselineHorizon: controlledBaseline,
   onBaselineHorizonChange,
   onMoversData,
+  controls = true,
 }: {
   onPick: (m: Pick<Mover, 'brand' | 'family_key' | 'family'>) => void;
+  /** false: the page's range buttons drive the horizon (MarketLine), so the WINDOW / VS dials and the relativity strip
+   *  leave the face (owner, 2026-12-10: the 1W against 5Y read was "a cluster"). */
+  controls?: boolean;
   horizon?: MoverHorizon;
   onHorizonChange?: (h: MoverHorizon) => void;
   baselineHorizon?: BaselineHorizon;
@@ -734,7 +752,7 @@ export default function FamilyMovers({
   </div>;
 
   return <div className="map-movers2" role="group" aria-label="Model families selling more and less">
-    <div className="map-movers2__head">
+    {controls && <div className="map-movers2__head">
       <div className="map-movers2__relativity" aria-label="Relativity indicator">
         <div className="map-movers2__rel-wrap" ref={popoverRef}>
           <button
@@ -844,7 +862,7 @@ export default function FamilyMovers({
           })}
         </div>
       </div>
-    </div>
+    </div>}
     {pendingSelection && <div className="map-movers2__none" role="status">
       {loading ? 'Reading selected comparison…' : 'Selected comparison unavailable.'} Showing the last successful comparison.
     </div>}

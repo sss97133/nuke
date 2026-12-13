@@ -148,3 +148,22 @@ Deno.test('a merged-away alias URL does not make the exact listing ambiguous', a
   const db = database([{ id: 'live-car', status: 'active', deleted_at: null, discovery_url: url }, { id: 'merged-car', status: 'merged', deleted_at: null, discovery_url: url.replace('www.', '') }]);
   equal(await resolveExistingVehicleId(db, options), { vehicleId: 'live-car' });
 });
+
+Deno.test('a lot found on a merged-away duplicate resolves to the vehicle it was merged into', async () => {
+  const stubUrl = 'https://www.bonhams.com/auction/1/lot/2';
+  const db = Object.assign(database([{ id: 'stub', discovery_url: stubUrl }]), {
+    rpc(fn: string, args: { p_vehicle_id: string }) {
+      equal(fn, 'vehicle_merge_terminal');
+      return Promise.resolve({ data: args.p_vehicle_id === 'stub' ? 'primary' : args.p_vehicle_id, error: null });
+    },
+  });
+  equal(await resolveExistingVehicleId(db, { url: stubUrl, platform: 'bonhams' }), { vehicleId: 'primary' });
+});
+
+Deno.test('a merge chain that ends nowhere live keeps the found vehicle', async () => {
+  const stubUrl = 'https://www.bonhams.com/auction/1/lot/3';
+  const db = Object.assign(database([{ id: 'held', discovery_url: stubUrl }]), {
+    rpc() { return Promise.resolve({ data: null, error: null }); },
+  });
+  equal(await resolveExistingVehicleId(db, { url: stubUrl, platform: 'bonhams' }), { vehicleId: 'held' });
+});

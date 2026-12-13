@@ -746,3 +746,65 @@ Native contract: `supabase/sql/test_recorded_market_family_scope.sql`; client co
 The reader resolves its current canonical make names and aliases once per call, with one match per make regardless of repeated or case-equivalent aliases. It retains the existing recorded-key precedence, unique-name contradiction refusal and ambiguous unkeyed spelling behavior. Display names, short names and trimmed spellings do not expand this matching vocabulary. This query optimization changes no response, membership rule, source admission, grant, planner mode or time budget. `supabase/sql/test_market_make_label_lookup.sql` checks full payload parity across existing scopes and caller roles, explicit source membership for identity edge cases, and the candidate-cap refusal. A passing warm plan does not establish a cold-cache latency guarantee or close intermittent timeout reports.
 
 Explicit `view=sales` links place the existing outcome comparison before the family navigator and source coverage. The same keyed panels remain mounted when their order changes. Default market browsing retains its navigator-first order. The lazy header initializes the full input from its captured draft and carries an explicit Enter submission into the existing unselected-Enter handler once; later draft edits or Escape cancel a queued submission. Typing, Shift+Enter and composition commits alone do not submit a cold query. Warm and cold inputs share the same market/search and URL/VIN processing paths.
+
+## One market surface, four instruments — owner direction, December 10
+
+The owner, 2026-12-10, on the brand map at Window 1W against VS 5Y (every make read ▼100%, Porsche 23,519 → 63): "this is
+the problem with our tooling. the way we use them is confusing. i just wana explore the market. this is bad signal". Then:
+"can solve the entire presentation issue … what should the graph tools be … is it gonna look like ios for oled touch",
+where OLED touch means the new touch-screen MacBook. The web renderer is judged on that machine as a touch device.
+
+Rules (each is enforced by a reader or a rule row, never by page code alone):
+- **No free comparison grid.** One window control (1M, 1Y, 5Y). A move always compares a window with the same-length
+  window before it. Windows of different length, where they still exist, compare paces, never counts (PR #4706).
+- **Color means one thing:** a like-for-like change in sales pace at houses captured in full in both windows. Hatching
+  carries the reason a tile has no color: too few sales, coverage changed, or the window not settled (lots that ended
+  and have not landed). An unsettled recent window never reads as a drop.
+- **Four instruments, nothing else on the face:**
+  1. Treemap: area is dollars, color is the move above.
+  2. Index line: the hedonic like-for-like price with its interval. The plain median is a thin gray line labelled
+     "mixes different cars".
+  3. Dot strip: one dot per sale, price against date. A dot opens its car.
+  4. Pace bar: this window against the one before, with unsettled days shaded.
+- **The page, top to bottom:**
+  - One 44 pt bar: Year, Make, Model and Trim as functional breadcrumbs (from the decoded keys), plus the window.
+  - One headline number, or "too few to tell".
+  - The map.
+  - A live tape of sales and bids.
+  - The buy-flow row for the viewer's buy box (C27 §11).
+  - A coverage strip, one row per house: captured %, sales landed in the last 24 h, newest sale.
+- **A tap on any value opens it in place** (a sheet), showing the value, its rule and the rows behind it. Nothing is
+  hover-only.
+- **Touch first on every renderer:**
+  - 44 px or larger targets under `pointer: coarse`.
+  - Swipe changes the window; a long press pins a tile to compare.
+  - True-black night mode tuned for OLED panels, with thin-line hatching.
+  - Liquid Glass on bars and sheets, never on data.
+  - One 180 ms motion curve.
+- **Build order:** data gates (coverage, model-name decode, dedup), then instrument rule rows, then the SwiftUI Market screen
+  (TestFlight), then the web copy. Removed from the face: the VS selector, explanatory header sentences, monospace
+  pipeline terms.
+
+### How a stock market is read, mapped to ours — owner, 2026-12-10
+
+The owner, the same day: a stock market is read at many levels. All the world's markets, a country, its exchanges
+(NASDAQ, NYSE), indices (S&P 500), the businesses carrying an index, bad businesses hidden among good ones, share classes,
+dividend and non-dividend stocks, shorts, margin calls and puts. The charts are lines, candles and forecast cones. "In
+our case we have our measured data which is only an estimated percentage of the total market but its the important segment
+cuz its publicly auditable".
+
+| Stock market | Ours | Reader or gap |
+|---|---|---|
+| All world markets | Every venue and country we land | Coverage strip; share of the total market is an estimate, labelled as such, never a count |
+| Exchange (NYSE, NASDAQ) | House or venue, with its species (timed soft close, block house, classifieds) | `observation_sources.species`; per-venue scope on the map |
+| Index (S&P 500) | A defined basket with stated rules: top families by dollars, or a segment (air-cooled 911, square-body trucks) | Basket rule rows: membership, weights, rebalance date |
+| Constituents carrying the index | Contribution: which families moved the basket, in dollars and in pace | Attribution reader over the family fold |
+| Bad businesses hidden among good | Breadth and dispersion: families or generations advancing against declining inside a move | Breadth reader; generation chips with their own change (like-for-like rule) |
+| Share classes | Configurations of one model: gearbox, body, original against restomod, tribute or replica | Decoded keys (model-name decode); a class is never averaged into another silently |
+| Dividends, cost of holding | Out of scope until holding costs are evidenced | Gap |
+| Shorts, margin calls, puts | Stress: no-sale and bid-to rates, relists, price cuts on asks, days to sale, supply against absorption | `auction_events` outcomes, `classified_ask_board`, buy-flow (C27 §11) |
+| Bid and ask | Auction hammer against classified asks for the same class | Spread reader over both |
+| Line, candle, cone | Like-for-like index line; a candle per period (low, quartiles, high of like-for-like prices, sale count as volume); forecast cone from graded estimates with their measured hit rate | Hedonic index; `live_finish_estimates` ranges |
+
+The measured market is the listed market. Every number states that it is the publicly auditable segment. Where a
+total-market share is shown, it is an estimate with its source, or "unknown".

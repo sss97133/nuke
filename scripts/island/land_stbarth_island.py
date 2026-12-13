@@ -5,6 +5,12 @@ organisation edges) through the sanctioned public.island_* writers.
   dotenvx run -q -- python3 -I scripts/island/land_stbarth_island.py <data_dir>             # land (service role RPC)
   python3 -I scripts/island/land_stbarth_island.py <data_dir> --dry-run                     # parse and count only
   ISLAND_PSQL=<db> python3 -I scripts/island/land_stbarth_island.py <data_dir> --psql       # land into a local test DB
+  dotenvx run -q -- python3 -I scripts/island/land_stbarth_island.py <data_dir> --snapshot 2026-12-10   # one daily snapshot
+
+--snapshot <date> (repeatable) lands only calendar reads from availability/snapshots/<date>/: one island.calendar_read
+per listing the snapshot's read ledger (_calendar_reads.csv) marks read_ok=true, with the spans of that listing's
+rows (none = open). A listing the run failed to read lands nothing, so its previous read stays current. Listing keys
+still come from availability/*_listings.csv.
 
 <data_dir> is the private download folder (nothing from it is committed). Inputs, relative to it:
   availability/*_listings.csv, *_sales.csv, *_unavailable.csv, sibarth_availability.csv, wimco_booked_days.csv,
@@ -30,6 +36,7 @@ import sys
 import tempfile
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
@@ -166,8 +173,9 @@ class Docs:
 
 
 # ------------------------------------------------------------------------------------------------ parse
-def parse(data):
+def parse(data, snapshot=None):
     A = os.path.join(data, 'availability')
+    C = os.path.join(A, 'snapshots', snapshot) if snapshot else A  # calendar inputs
     docs = Docs(data)
     out = collections.OrderedDict()
     problems = []
@@ -335,8 +343,34 @@ def parse(data):
     # Calendars.
     reads = collections.OrderedDict()   # (host, key, fetched) -> read payload
     unjoined = collections.Counter()
+    unread = collections.Counter()  # snapshot rows of listings the ledger does not mark read
+
+    ledger = {}  # snapshot mode: (host, norm url) -> fetched_at of the run's successful read
+    if snapshot:
+        rel = os.path.relpath(os.path.join(C, '_calendar_reads.csv'), data)
+        ldoc = docs.key(rel, f'Calendar read ledger, snapshot {snapshot}')
+        failed = collections.Counter()
+        for r in rows(os.path.join(data, rel)):
+            host = r['source']
+            if host not in HOSTS:
+                raise SystemExit(f'{rel}: unknown source {host}')
+            if r['read_ok'] != 'true' or not clean(r.get('fetched_at')):
+                failed[host] += 1
+                continue
+            k = (host, norm_url(r['url']))
+            f = ts(r['fetched_at'], host)
+            if k not in ledger or f > ledger[k][0]:
+                ledger[k] = (f, r['url'])
+        for host, n in sorted(failed.items()):
+            problems.append(f'{rel}: {host}: {n} listings not read this run; their previous read stays current')
 
     def read_for(host, url, fetched, doc):
+        if snapshot:
+            hit = ledger.get((host, norm_url(url)))
+            if hit is None:
+                unread[host] += 1
+                return None
+            fetched = hit[0]
         key = keymap[host].get(norm_url(url))
         if key is None:
             unjoined[host] += 1
@@ -359,8 +393,10 @@ def parse(data):
             return
         rd['spans'].append(dict(start_on=s, end_raw=e, kind_raw=kind_raw, label=label, detail=detail))
 
-    for f in sorted(glob.glob(os.path.join(A, '*_unavailable.csv'))):
+    for f in sorted(glob.glob(os.path.join(C, '*_unavailable.csv'))):
         host = os.path.basename(f)[:-len('_unavailable.csv')]
+        if host == 'sibarth' and os.path.exists(os.path.join(C, 'sibarth_availability.csv')):
+            continue  # sibarth lands from sibarth_availability.csv (ranges and rates)
         if host not in HOSTS:
             raise SystemExit(f'unknown host file stem: {host}')
         rel = os.path.relpath(f, data)
@@ -385,7 +421,9 @@ def parse(data):
                 rd['status'] = OPEN_MARKERS[marker]
         for u, n in clockless.items():
             problems.append(f'{rel}: {n} rows for {u} have no fetched_at; not landed')
-    for rel, host in (('availability/missimmo_calendar_stale.csv', 'missimmo'),):
+    for rel, host in ((os.path.relpath(os.path.join(C, 'missimmo_calendar_stale.csv'), data), 'missimmo'),):
+        if not os.path.exists(os.path.join(data, rel)):
+            continue
         doc = docs.key(rel, 'Miss Immo calendars that end before the fetch')
         for r in rows(os.path.join(data, rel)):
             rd = read_for(host, r['url'], ts(r['fetched_at'], host), doc)
@@ -395,10 +433,11 @@ def parse(data):
                 if le:
                     rd['horizon_end'] = (date.fromisoformat(le) + timedelta(days=1)).isoformat()
 
-    rel = 'availability/sibarth_availability.csv'
-    doc = docs.key(rel, 'Sibarth booked ranges and rate periods')
+    rel = os.path.relpath(os.path.join(C, 'sibarth_availability.csv'), data)
+    sib_rows = rows(os.path.join(data, rel)) if os.path.exists(os.path.join(data, rel)) else []
+    doc = docs.key(rel, 'Sibarth booked ranges and rate periods') if sib_rows else None
     sib_rates = collections.defaultdict(list)
-    for r in rows(os.path.join(data, rel)):
+    for r in sib_rows:
         fetched = ts(r['fetched_at'], 'sibarth')
         rd = read_for('sibarth', r['url'], fetched, doc)
         if rd is None:
@@ -420,10 +459,11 @@ def parse(data):
         lp['document_id'] = lp.get('document_id') or doc
         n_rates += len(rs)
 
-    rel = 'availability/wimco_booked_days.csv'
-    doc = docs.key(rel, 'WIMCO booked days')
+    rel = os.path.relpath(os.path.join(C, 'wimco_booked_days.csv'), data)
+    wim_rows = rows(os.path.join(data, rel)) if os.path.exists(os.path.join(data, rel)) else []
+    doc = docs.key(rel, 'WIMCO booked days') if wim_rows else None
     days = collections.defaultdict(list)
-    for r in rows(os.path.join(data, rel)):
+    for r in wim_rows:
         d = (r['day'] or '').strip()
         if not d:  # a read with no booked day: the calendar is open
             days.setdefault((r['url'], ts(r['fetched_at'], 'wimco')), [])
@@ -443,6 +483,16 @@ def parse(data):
             if d is not None:
                 run.append((d, dep))
 
+    if snapshot:  # a listing read OK with no row in any calendar file: an open calendar
+        for (host, nu), (fetched, url) in ledger.items():
+            key = keymap[host].get(nu)
+            if key is None:
+                unjoined[host] += 1
+                continue
+            if (host, key, fetched) not in reads:
+                read_for(host, url, fetched, ldoc)
+        for host, n in sorted(unread.items()):
+            problems.append(f'snapshot {snapshot}: {host}: {n} calendar rows of listings not read OK this run; not landed')
     for rd in reads.values():
         seen = set()
         uniq = []
@@ -454,7 +504,9 @@ def parse(data):
         rd['spans'] = uniq
         if uniq and rd['status'] in ('open', 'empty_unmaintained'):
             rd['status'] = 'spans'  # stale and blocked_all flags outrank the ranges they carry
-    if unjoined:
+    if unjoined and snapshot:
+        problems.append(f'snapshot {snapshot}: reads that join no listing (not landed): {dict(unjoined)}')
+    elif unjoined:
         raise SystemExit(f'calendar rows that join no listing: {dict(unjoined)}')
     out['calendar'] = list(reads.values())
 
@@ -706,7 +758,10 @@ class Rest:
             raise SystemExit('run under dotenvx: VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required')
 
     def call(self, fn, payload):
-        req = urllib.request.Request(f'{self.origin}/rest/v1/rpc/{fn}', data=json.dumps({'p': payload}).encode(), method='POST',
+        return self.call_raw(fn, {'p': payload})
+
+    def call_raw(self, fn, body):
+        req = urllib.request.Request(f'{self.origin}/rest/v1/rpc/{fn}', data=json.dumps(body).encode(), method='POST',
                                      headers={'apikey': self.key, 'Authorization': f'Bearer {self.key}',
                                               'Content-Type': 'application/json', 'x-nuke-writer': 'island_land_stbarth'})
         try:
@@ -752,11 +807,120 @@ def batches(items, limit=BATCH_BYTES, max_n=2000):
         yield cur
 
 
+def land_snapshot(data, snap, args):
+    if not os.path.exists(os.path.join(data, 'availability', 'snapshots', snap, '_calendar_reads.csv')):
+        raise SystemExit(f'snapshot {snap}: no _calendar_reads.csv (run not finished, or not a snapshot day)')
+    docs, out, problems, stats = parse(data, snap)
+    cal = out['calendar']
+    print(f'snapshot {snap}: reads={len(cal)} spans={sum(len(r["spans"]) for r in cal)} '
+          f'by_status={dict(collections.Counter(r["status"] for r in cal))} '
+          f'by_host={dict(sorted(collections.Counter(r["host"] for r in cal).items()))}')
+    for p in problems:
+        if 'snapshot' in p or '_calendar_reads' in p:
+            print('  note:', p)
+    if '--dry-run' in args:
+        return
+    api = Psql() if '--psql' in args else Rest()
+    used = {r['document_id'] for r in cal}
+    ids = {k: api.call('island_land_document', v) for k, v in docs.by_path.items() if k in used}
+    for r in cal:
+        r['document_id'] = ids[r['document_id']]
+    tot = collections.Counter()
+    for b in batches(cal, max_n=200):
+        for k, v in (api.call('island_land_calendar', b) or {}).items():
+            if isinstance(v, (int, float)):
+                tot[k] += v
+    print(f'landed calendar {snap}: ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
+    print('folded header facts:', api.call('island_fold_header_facts', {}))
+
+
+HOST_COUNTRY = {'airbnb': 'US', 'lecollectionist': 'FR'}  # hosts with no SIREN whose seat is known; others are not created
+
+
+def compact(name):
+    f = unicodedata.normalize('NFKD', name or '').encode('ascii', 'ignore').decode().lower()
+    return re.sub(r'[^a-z0-9]', '', f)
+
+
+def org_rows(api, **filters):
+    q = urllib.parse.urlencode(dict({'select': 'id,business_name,website', 'limit': 500}, **filters))
+    req = urllib.request.Request(f'{api.origin}/rest/v1/organizations?{q}',
+                                 headers={'apikey': api.key, 'Authorization': f'Bearer {api.key}'})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())
+
+
+def resolve_host_orgs(api, hosts, write=True):
+    """Pick each host's organisation: the one whose website is the domain root (a tie broken by the name matching the
+    domain label), else the one whose name matches the domain label, else create it through
+    create_organization_batch (registry name, or a host whose seat is known). Returns (hosts, report)."""
+    report, taken = {}, {}
+    for h in hosts:
+        dom = h.get('domain')
+        if not dom:
+            report[h['code']] = 'no domain'
+            continue
+        root = re.sub(r'^(www2?|fr|booking)\.', '', dom)
+        label = compact(root.split('.')[0])
+        near = lambda o: len(label) >= 5 and (compact(o['business_name']).startswith(label) or
+                                              (len(compact(o['business_name'])) >= 5 and label.startswith(compact(o['business_name']))))
+        cands = [o for o in org_rows(api, website=f'ilike.*{root}*')
+                 if re.sub(r'^https?://(www\.)?', '', (o['website'] or '').lower()).rstrip('/') == root]
+        how = 'website_root'
+        if len(cands) > 1:
+            cands, how = [o for o in cands if near(o)], 'website_root+name'
+        if not cands:
+            cands = [o for o in org_rows(api, business_name=f'ilike.*{label[:5]}*') if near(o)]
+            how = 'name_label'
+            if len(cands) > 1 and h.get('siren'):
+                cands = []  # a generic label (stbarth): the registry entity is its own organisation
+        if not cands:
+            name = re.sub(r'\s*\[[^\]]*\]\s*$', '', h.get('registry_name') or '').strip()
+            country = 'BL' if h.get('siren') else HOST_COUNTRY.get(h['code'])
+            if not country:
+                report[h['code']] = 'unlinked: no organisation and no known seat'
+                continue
+            name = name or {'airbnb': 'Airbnb', 'lecollectionist': 'Le Collectionist'}.get(h['code'], h['code'])
+            if not write:
+                report[h['code']] = f'would create {name} https://{root} {country}'
+                continue
+            res = api.call_raw('create_organization_batch', {'p_orgs': [{'business_name': name, 'website': f'https://{root}',
+                                                                          'country': country}],
+                                                             'p_source_slug': 'island-hosts'})
+            cands = [o for o in org_rows(api, website=f'eq.https://{root}')]
+            how = f'created {res}'
+        if len(cands) != 1:
+            report[h['code']] = f'unlinked: {len(cands)} candidates ({how})'
+            continue
+        oid = cands[0]['id']
+        if oid in taken:
+            report[h['code']] = f'unlinked: {cands[0]["business_name"]} already linked to {taken[oid]}'
+            continue
+        taken[oid] = h['code']
+        h['organization_id'] = oid
+        report[h['code']] = f'{how}: {cands[0]["business_name"]}'
+    return hosts, report
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         raise SystemExit(__doc__)
     data = os.path.abspath(args[0])
+    if '--hosts' in args:  # host -> organisation links only
+        docs, out, problems, stats = parse(data)
+        api = Rest()
+        hosts, report = resolve_host_orgs(api, out['hosts'], write='--dry-run' not in args)
+        for code in sorted(report):
+            print(f'  {code:22} {report[code]}')
+        if '--dry-run' not in args:
+            print('landed hosts:', api.call('island_link_hosts', hosts))
+        return
+    snapshots = [args[i + 1] for i, a in enumerate(args) if a == '--snapshot' and i + 1 < len(args)]
+    if snapshots:
+        for snap in snapshots:
+            land_snapshot(data, snap, args)
+        return
     docs, out, problems, stats = parse(data)
     print('parsed: ' + ', '.join(f'{k}={len(v)}' for k, v in out.items()) + f'; documents={len(docs.by_path)}')
     print('stats:', json.dumps(stats))

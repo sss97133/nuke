@@ -42,8 +42,35 @@ async function liveVehicles(supabase: { from: (t: string) => any }, platform: st
     .map((v: { id: string }) => v.id);
 }
 
+type Client = { from: (t: string) => any; rpc?: (...args: any[]) => any };
+
+/**
+ * A merged-away duplicate still holds the lot's old episode and URL, so every lookup step below can land on it.
+ * Writing there revived the stub (status back to active) and hid the new result from the live vehicle: 3,380
+ * vehicles carried merged_into_vehicle_id with a status other than 'merged' on 2026-12-09, 194 of them re-landed
+ * by the Bonhams walk that week. Follow the pointer with vehicle_merge_terminal; when the chain ends nowhere
+ * live (held or deleted), keep the found id, as before.
+ */
+export async function followMergeTerminal(supabase: Client, id: string | null): Promise<string | null> {
+  if (!id || typeof supabase.rpc !== 'function') return id;
+  try {
+    const { data, error } = await supabase.rpc('vehicle_merge_terminal', { p_vehicle_id: id });
+    return !error && typeof data === 'string' ? data : id;
+  } catch {
+    return id;
+  }
+}
+
 export async function resolveExistingVehicleId(
-  supabase: { from: (t: string) => any },
+  supabase: Client,
+  options: ResolveOptions
+): Promise<{ vehicleId: string | null }> {
+  const { vehicleId } = await resolveFoundVehicleId(supabase, options);
+  return { vehicleId: await followMergeTerminal(supabase, vehicleId) };
+}
+
+async function resolveFoundVehicleId(
+  supabase: Client,
   options: ResolveOptions
 ): Promise<{ vehicleId: string | null }> {
   const { url, platform, discoveryUrlIlikePattern, requireExactListingUrl } = options;

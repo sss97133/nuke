@@ -333,7 +333,13 @@ struct ProfileView: View {
     // and shown under the photo record (PhotoPresentation.isPlaceholderVehicle).
     private var realGarage: [GarageVehicle] { garage.filter { !$0.isPlaceholder } }
     private var heldGarage: [GarageVehicle] { garage.filter(\.isPlaceholder) }
-    private var currentGarage: [GarageVehicle] { realGarage.filter { $0.relationship == "owner" } }
+    private var currentGarage: [GarageVehicle] {
+        let owned = realGarage.filter { $0.relationship == "owner" }
+        // A visitor's fleet: title-backed owned only, from profile_vehicle_relationships_read_v1, which
+        // shows owner to a visitor only when a title backs it (visitors cannot read title rows directly).
+        guard !isOwn, let ids = visitorTitleOwnedIds else { return owned }
+        return owned.filter { ids.contains($0.vehicle_id.lowercased()) }
+    }
 
     // Owner-only: the phone↔record link, made visible. `sync` is the record's
     // server-side truth (the RPC); `engine` is this device's local truth.
@@ -360,6 +366,8 @@ struct ProfileView: View {
     // Owner only: the newest frames on the record (get_user_profile_photos).
     @State private var recentPhotos: [ProfilePhoto] = []
     @State private var liveListings: [LiveListing] = []
+    /// Visitor only: vehicle ids the relationship reader classes as owner (title-backed). Nil until read.
+    @State private var visitorTitleOwnedIds: Set<String>?
     @State private var openLiveVehicleId: String?
 
     var body: some View {
@@ -387,16 +395,19 @@ struct ProfileView: View {
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
 
             if isOwn {
+                // No visible arrow: the rows stay tappable (NavigationLink), the disclosure chevron is hidden.
                 NavigationLink {
                     SavedVehiclesView(accountID: userId)
                 } label: {
                     Label("Saved vehicles", systemImage: "bookmark")
                 }
+                .navigationLinkIndicatorVisibility(.hidden)
                 NavigationLink {
                     ResearchActivityView(accountID: userId)
                 } label: {
                     Label("Research activity", systemImage: "chart.bar.xaxis")
                 }
+                .navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityIdentifier("profile.research")
             }
 
@@ -404,6 +415,11 @@ struct ProfileView: View {
             // public live row. A visitor does not get this: listing_exports is own-account only,
             // and the garage vehicle may not carry the live event until the rows are merged.
             if isOwn, !liveListings.isEmpty { liveNowSection }
+
+            // POST-AUCTION SLOT — one hook for a future post-auction component (Skylar is deciding
+            // those states separately; nothing renders here yet). Keeping an ended lot out of Live now
+            // is handled by the live-listing reader (#4647), not here.
+            postAuctionSlot
 
             // The user readers refused this viewer: one card with the door, in place of the
             // garage, calendar and latest-work sections it would have filled.
@@ -637,11 +653,13 @@ struct ProfileView: View {
                     .foregroundStyle(Color.primary)
                     .lineLimit(3)
             } else {
-                Text(d.vehicleTitle)
+                // Titled by the vehicle (year make model), never the generic classification
+                // "work session". The vehicle is named once: the footer does not repeat it.
+                Text(latestVehicleTitle(d))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
-                if let title = d.title, !title.isEmpty {
+                if let title = LatestWorkCopy.classification(d.title) {
                     Text(title)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -649,10 +667,14 @@ struct ProfileView: View {
                 }
             }
             HStack(spacing: 6) {
-                Text(d.vehicleTitle).lineLimit(1)
-                Text("·")
-                Text("\(d.frames ?? 0) frames")
-                Text("·")
+                if let story = d.story, !story.isEmpty {
+                    Text(latestVehicleTitle(d)).lineLimit(1)
+                    Text("·")
+                }
+                if let frames = d.frames, frames > 0 {
+                    Text(NukeDisplay.count(frames, "frame"))
+                    Text("·")
+                }
                 Text(d.date)
                 Spacer(minLength: 0)
             }
@@ -660,6 +682,13 @@ struct ProfileView: View {
             .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 3)
+    }
+
+    /// Year make model for a Latest work row; the year from the profile's garage read when present.
+    private func latestVehicleTitle(_ d: UserUnderstanding.Day) -> String {
+        let id = d.vehicle_id?.uuidString.lowercased()
+        let year = id.flatMap { vid in garage.first { $0.vehicle_id.lowercased() == vid }?.year }
+        return LatestWorkCopy.vehicleTitle(year: year, make: d.make, model: d.model, fallback: d.vehicleTitle)
     }
 
     /// get_user_understanding RETURNS a bare jsonb OBJECT (not array-wrapped) —
@@ -703,6 +732,11 @@ struct ProfileView: View {
     }
 
     // ─── Live now (owner) ───────────────────────────────────────────────────
+    /// The single slot for a future post-auction component. Empty today.
+    @ViewBuilder private var postAuctionSlot: some View {
+        EmptyView()
+    }
+
     @ViewBuilder private var liveNowSection: some View {
         Section {
             ForEach(liveListings) { listing in
@@ -711,6 +745,8 @@ struct ProfileView: View {
                         .padding(.horizontal, NukeSpace.md + 2).padding(.vertical, NukeSpace.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
+                        // Liquid Glass (owner, 2026-12-09): native .glassEffect through nukeSurface.
+                        .environment(\.nukeSurfaceStyle, .glass)
                         .nukeSurface()
                 }
                 .buttonStyle(.plain)
@@ -772,7 +808,7 @@ struct ProfileView: View {
             NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(v.image_url, width: 300), maxPixel: 480,
                             name: v.title, year: v.year, make: v.make, model: v.model,
                             detail: v.image_count > 0 ? NukeDisplay.count(v.image_count, "photo") : "No photos yet",
-                            vehicleId: v.vehicle_id, showsChevron: true) {
+                            vehicleId: v.vehicle_id, showsChevron: false) {
                 if v.relationship != "owner" {
                     Text(v.relationshipLabel).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -799,9 +835,15 @@ struct ProfileView: View {
         do {
             async let permsT: [IdRow] = SupabaseService.client.from("vehicle_user_permissions").select("vehicle_id")
                 .eq("user_id", value: userId).is("revoked_at", value: nil).in("role", values: ["owner", "co_owner"]).execute().value
-            async let titlesT: [IdRow] = SupabaseService.client.from("ownership_verifications").select("vehicle_id")
-                .eq("user_id", value: userId).eq("status", value: "approved").execute().value
-            let ids = Array(Set((try await permsT + titlesT).map(\.vehicle_id)))
+            // Title-backed owned, from the SECURITY DEFINER relationship reader: a visitor cannot read
+            // another account's ownership_verifications (RLS is own-account only).
+            async let relT: VehicleRelationshipsRead? = try? await BuilderHistoryReader.vehicles(userId: userId)
+            let rel = await relT
+            let titleOwned = rel?.vehicles.map { vs in
+                Set(vs.filter { ($0.ownership_class ?? "").lowercased() == "owner" }.map { $0.vehicle_id.lowercased() })
+            }
+            visitorTitleOwnedIds = titleOwned
+            let ids = Array(Set((try await permsT).map { $0.vehicle_id.lowercased() } + Array(titleOwned ?? [])))
             guard !ids.isEmpty else { garage = []; garageIsCached = false; return }
             let metadata: [GarageMetadata] = try await SupabaseService.client.from("vehicles")
                 .select("id,year,make,model,normalized_model,trim,vin,primary_image_url,image_count")
@@ -1587,40 +1629,6 @@ private struct PhotoFullScreenView: View {
                 NSLog("NukeCapture add_photo_comment failed: %@", String(describing: error))
             }
         }
-    }
-}
-
-// ─── Header copy: the identity header's strings, as pure functions ────────────
-//
-// get_user_producer_signals sums work_sessions of every status — completed, derived and
-// auto-inferred — and only a handful are owner-confirmed. So hours read "logged,
-// unconfirmed", never "proven" or "confirmed", until a labor reader splits them by status.
-enum ProfileHeaderCopy {
-    struct Stat: Equatable { let value: String; let label: String }
-
-    /// "151h" / "logged this year · unconfirmed"; nil when no hours are on record.
-    static func hoursYearStat(_ p: ProducerSignals) -> Stat? {
-        guard let h = p.hours_year, h > 0 else { return nil }
-        return Stat(value: "\(h.formatted())h", label: "logged this year · unconfirmed")
-    }
-
-    /// "2 owned · 1,446h logged, unconfirmed · 810 logged days".
-    static func fleetLine(owned: Int, _ p: ProducerSignals) -> String {
-        var parts = ["\(owned.formatted()) owned"]
-        if let h = p.hours_total, h > 0 { parts.append("\(h.formatted())h logged, unconfirmed") }
-        if let d = p.work_days_total, d > 0 { parts.append("\(d.formatted()) logged day\(d == 1 ? "" : "s")") }
-        return parts.joined(separator: " · ")
-    }
-
-    /// "Active today · 220 photos" when producing now; "Last worked 2026-06-20" when idle.
-    static func activityLine(_ p: ProducerSignals) -> String {
-        if p.worked_today == true { return "Worked today" }
-        if p.active_today == true {
-            let n = p.images_today ?? 0
-            return n > 0 ? "Active today · \(NukeDisplay.count(n, "photo"))" : "Active today"
-        }
-        if let last = p.last_worked { return "Last worked \(last)" }
-        return "No work logged yet"
     }
 }
 
