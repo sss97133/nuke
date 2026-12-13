@@ -2,9 +2,13 @@
 # Run against an isolated local Postgres 17 server. Always creates a fresh database.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export PGDATABASE="listing_parent_test_$$"
-createdb "$PGDATABASE"
-trap 'dropdb "$PGDATABASE"' EXIT
+if [[ "${1:-}" != --print-fixture ]]; then
+  export PGDATABASE="dm_refinement_listing_parent_$$"
+  createdb "$PGDATABASE"
+  trap 'dropdb "$PGDATABASE"' EXIT
+  psql -X -v ON_ERROR_STOP=1 -f supabase/sql/test_listing_backfill_missing_parent.sql
+  exit
+fi
 base=supabase/migrations/20261209280000_listing_observation_layer.sql
 {
   cat <<'SQL'
@@ -18,6 +22,4 @@ SQL
   sed -n '/^CREATE TABLE IF NOT EXISTS public.listing_observation_types /,/^CREATE INDEX IF NOT EXISTS idx_listing_obs_read /p;
           /^CREATE TABLE IF NOT EXISTS public.listing_obs_cursors /,/^-- Archive lots /p;
           /^CREATE OR REPLACE FUNCTION public.listing_snapshot_capture_row(/,/^-- Pattern mining:/p' "$base"
-} | psql -X -q -v ON_ERROR_STOP=1
-psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261213030445_listing_backfill_missing_parent.sql \
-  -f supabase/sql/test_listing_backfill_missing_parent.sql
+}

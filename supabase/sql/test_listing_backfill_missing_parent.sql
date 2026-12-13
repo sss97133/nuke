@@ -1,3 +1,15 @@
+-- CI calls the SQL entry directly. Read the production layer's definitions from
+-- the repository, using the same fixture as the command-line wrapper.
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+ IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int/10000 <> 17
+    OR EXISTS (SELECT FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','m')) THEN
+   RAISE EXCEPTION 'Need an empty PG17 dm_refinement_* test db';
+ END IF;
+END $$;
+\set fixture `bash supabase/sql/test_listing_backfill_missing_parent.sh --print-fixture`
+:fixture
+\ir ../migrations/20261213030445_listing_backfill_missing_parent.sql
 -- Disposable Postgres 17 fixture only, after the listing observation layer and repair.
 -- Backfill page has one good FK, one absent FK and one historical dangling FK.
 INSERT INTO public.vehicles(id) VALUES ('10000000-0000-0000-0000-000000000001');
