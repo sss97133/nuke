@@ -327,7 +327,24 @@ def project_terms_checks(run, sql, board, numeric, restore):
               sql(read.replace("LOW", arg)) == "missing|parts truck|t|t")
     call = f"""select a->>'marketplace_ask_screened',a->>'marketplace_title',a->>'marketplace_condition'
         from (select {helper}(vehicle_id,url,current_price,last_seen_at) a from marketplace_listings) x"""
+    title_up = "supabase/migrations/20261213180000_classified_title_disclosures.sql"
+    title_down = "supabase/rollbacks/20261213180000_classified_title_disclosures_down.sql"
+    title_definition = f"select prosrc,proacl from pg_proc where oid='{sig}'::regprocedure"
+    original_title = sql(title_definition)
+    sql("update classified_asks_live set card=card-'marketplace_title' where card ? 'marketplace_title'")
+    run("-c", "set fixture.text='Old shifter no title will provide bill of sale $2250'",
+        "-f", title_up, "-f", title_up)
+    check("bill of sale disclosure in the public comparison",
+          sql(read.replace("LOW", "true")) == "missing|parts truck|t|t" and sql(state) == prior)
     for text, expected in [
+        ("Old truck no title will provide bill of sale", "true|missing|"),
+        ("No Title NO TITLE ....", "true|missing|"),
+        ("No title but have previous owners number", "true|missing|"),
+        ("Project no title but have guys info", "true|missing|"),
+        ("Project no title but have the title now", "true||"),
+        ("No title no title issues", "true||"),
+        ("No title will provide bill of sale. Clean title.", "true||"),
+        ("A bill of sale only", "true||"),
         ("No title. No motor, no transmission.", "true|missing|no engine or transmission"),
         ("No title issues. No engine or transmission problems.", "true||"),
         ("No title, but now have the title.", "true||"),
@@ -338,6 +355,8 @@ def project_terms_checks(run, sql, board, numeric, restore):
         ("No title. $450 per month.", "false||"),
     ]:
         check("specific disclosure " + repr(text), sql("set fixture.text='" + text + "';" + call) == expected)
+    run("-f", title_down, "-f", title_down)
+    check("exact title helper rollback", sql(title_definition) == original_title)
     for price in [2, 4, 21, 99, 100, 123, 500, 3000]:
         change = f"""begin; update classified_asks_live set current_price={price},
             card=card||jsonb_build_object('asking_price',{price})
