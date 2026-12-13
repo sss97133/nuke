@@ -1,0 +1,201 @@
+"""Run from repo root with python3 scripts/ci/test-classified-fold-receipts.py.
+
+Use libpq Simple Query (-c) like pg_cron, never split the job text in a script.
+Disposable PG17 with the existing synthetic contract and a cron catalog stub.
+"""
+import os
+from pathlib import Path
+import subprocess as sp
+import tempfile
+import time
+
+PG = Path(os.environ.get("PG_BINDIR", "/opt/homebrew/opt/postgresql@17/bin"))
+MIGRATION = "supabase/migrations/20261213052914_classified_fold_receipts.sql"
+JOB = "select command from cron.job where jobname='classified-asks-live-fold'"
+STATE = " from platform_config where config_key='classified_asks_live_fold_state'"
+RUNS = "select (config_value->>'runs')::int" + STATE
+SAVED = "select md5(jsonb_agg(p order by window_hours)::text) from classified_ask_board_population p"
+SETUP = r"""
+\set ON_ERROR_STOP 1
+ALTER TABLE cron.job ADD COLUMN username text DEFAULT 'postgres', ADD COLUMN active boolean DEFAULT true;
+CREATE FUNCTION cron.alter_job(job_id bigint,command text) RETURNS void LANGUAGE sql AS 'UPDATE cron.job SET command=$2 WHERE jobid=$1';
+UPDATE cron.job SET schedule='7-59/10 * * * *' WHERE jobname='classified-asks-live-fold';
+GRANT SELECT ON public.platform_config TO anon,authenticated;
+CREATE TABLE public.vehicle_card_cohort(vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id), cabinet smallint, as_of timestamptz);
+GRANT SELECT ON public.vehicle_card_cohort TO anon;
+\set board `sed -n '/^CREATE OR REPLACE FUNCTION public.classified_ask_board(/,/^\$function\$$/p' supabase/migrations/20261204203500_card_cabinets_and_county.sql`
+:board
+;
+\i supabase/migrations/20261213055200_classified_board_stale_population_once.sql
+DROP FUNCTION public.classified_ask_board(integer,double precision,double precision,integer,integer,text,text,integer,integer,text[],text[],timestamptz,uuid,timestamptz);
+UPDATE platform_config SET config_value=config_value||'{"enabled":true,"pause_minutes_before_close":0,"reverify_vehicles":2}'::jsonb WHERE config_key='classified_asks_live_fold';
+UPDATE classified_ask_sources SET measured_at=now(),swept_at=now();
+SELECT classified_ask_board_population_refresh();
+"""
+BOARD = """set role anon;
+select (b->'population'=public.classified_ask_board_population_of(72)->'population')
+   and (b->>'matching')::int=jsonb_array_length(b->'rows')
+   and (b->>'population_as_of')::timestamptz=now()
+from (select public.classified_ask_board(p_hours=>72,p_limit=>60,p_sort=>'newest') b) q"""
+AGREEMENT = """select count(*)=6 and bool_and(
+  p.population=x->'population' and p.newest_at is not distinct from (x->>'newest_at')::timestamptz
+  and p.newest_seen_at is not distinct from (x->>'newest_seen_at')::timestamptz
+  and p.as_of=s.updated_at)
+from classified_ask_board_population p cross join platform_config s
+cross join lateral (select classified_ask_board_population_of(p.window_hours) x) q
+where s.config_key='classified_asks_live_fold_state'"""
+
+
+def check(label, result):
+    if not result:
+        raise AssertionError(label)
+    print("PASS", label)
+
+
+def tests(env):
+    client = [PG / "psql", "-XAtq", "-v", "ON_ERROR_STOP=1"]
+
+    def run(*args, error=None):
+        r = sp.run(client + list(args), env=env, text=True, capture_output=True, timeout=70)
+        if error is not None:
+            check(error, r.returncode != 0 and error in r.stderr)
+        elif r.returncode:
+            raise RuntimeError(r.stderr[-1500:])
+        return r.stdout.strip()
+
+    def sql(query, error=None):
+        return run("-c", query, error=error)
+
+    run("-f", "supabase/sql/test_classified_asks_live.sql")
+    setup = Path(env["PGHOST"]) / "fixture.sql"
+    setup.write_text(SETUP)
+    run("-f", setup)
+    original = sql(JOB)
+    oid_acl = """select oid,proacl,prosecdef,provolatile,proconfig from pg_proc
+      where proname in ('classified_ask_board','classified_asks_live_refold',
+                        'classified_ask_board_population_refresh') order by oid"""
+    before = sql(oid_acl)
+    run("-f", MIGRATION, "-f", MIGRATION)
+    command = sql(JOB)
+    check("phase, count, runner and active flag preserved", sql("""
+      select count(*)=1 and bool_and(schedule='7-59/10 * * * *' and active and username='postgres')
+      from cron.job where jobname='classified-asks-live-fold'""") == "t")
+    check("old RPC metadata unchanged and stage private", before == sql(oid_acl) and sql("""
+      select bool_and(not has_function_privilege(r,'public.classified_asks_live_refold_stage(boolean)','execute'))
+      from unnest(array['anon','authenticated','service_role']) r""") == "t")
+    check("direct caller still refreshes inline", sql(
+        "select classified_asks_live_refold()->>'population_windows'") == "6")
+    sql(command)
+    check("same fold clock and six agreeing windows", sql(AGREEMENT) == "t")
+
+    # A late failure after some window writes must roll back every window.
+    sql("""create function fault() returns trigger language plpgsql as $$
+        begin if new.window_hours=72 then raise exception 'population fault'; end if;
+        return new; end $$;
+        create trigger fault after update on classified_ask_board_population
+        for each row execute function fault()""")
+    runs, saved = int(sql(RUNS)), sql(SAVED)
+    sql(original, "population fault")
+    check("old path loses the entire fold", int(sql(RUNS)) == runs and sql(SAVED) == saved)
+    # Replay existing fixture events without changing any source testimony.
+    sql("""update platform_config set config_value=config_value||jsonb_build_object(
+        'cursor_at',now()-interval '90 days') where config_key='classified_asks_live_fold_state'""")
+    cursor = "select (config_value->>'cursor_at')::timestamptz > now()-interval '89 days'" + STATE
+    # Force one real removal with a recently cached population. Test the
+    # negative change, which newest_write_at on its own cannot represent.
+    sql("""update classified_asks_live set live_until=now()-interval '1 minute'
+        where vehicle_id=(select vehicle_id from classified_asks_live
+          where seen_at>now()-interval '72 hours' order by seen_at desc limit 1)""")
+    sql(command, "population fault")
+    check("fold committed, all prior population bytes retained",
+          int(sql(RUNS)) == runs+1 and sql(SAVED) == saved and sql(cursor) == "t" and
+          sql("select (config_value->>'last_expired')::int>0"+STATE) == "t")
+    check("anonymous gap read uses matching live counts and fallback clock", sql(BOARD) == "t")
+    sql("""update classified_ask_sources set measured_at=now()-interval '2 days'
+           where source_platform='craigslist'""")
+    sql(command, "population fault")
+    check("source receipt advances without consuming a cursor run", int(sql(RUNS)) == runs+1
+          and sql(SAVED) == saved and sql("""select measured_at>now()-interval '1 minute'
+          from classified_ask_sources where source_platform='craigslist'""") == "t")
+    sql("drop trigger fault on classified_ask_board_population")
+    sql(command)
+    check("ordinary retry publishes all six", sql(AGREEMENT) == "t")
+
+    # Scaled wall-clock test. A slow fold must leave less time for publish.
+    sql("""create function pause_test() returns trigger language plpgsql as $$
+        begin perform pg_sleep(tg_argv[0]::float); return null; end $$;
+        create trigger delay_fold after update on platform_config
+        for each statement execute function pause_test('0.30');
+        create trigger delay_publish after update on classified_ask_board_population
+        for each statement execute function pause_test('0.45')""")
+    scaled = command.replace("'50s'", "'600ms'").replace("'50 seconds'", "'600 milliseconds'")
+    saved, runs = sql(SAVED), int(sql(RUNS))
+    sql(scaled, "canceling statement due to statement timeout")
+    check("shared timeout keeps fold and old population",
+          int(sql(RUNS)) == runs+1 and sql(SAVED) == saved)
+    sql("drop trigger delay_fold on platform_config")
+    sql(scaled)
+    check("same publication fits without the fold delay", sql(AGREEMENT) == "t")
+    sql("""drop trigger delay_publish on classified_ask_board_population;
+        create trigger delay_fold after update on platform_config
+        for each statement execute function pause_test('1')""")
+    snapshot = sql("select config_value::text"+STATE), sql(SAVED)
+    sql(scaled, "canceling statement due to statement timeout")
+    check("fold cancellation preserves both stages", snapshot == (sql("select config_value::text"+STATE), sql(SAVED)))
+    sql("""drop trigger delay_fold on platform_config;
+        create trigger delay_publish after update on classified_ask_board_population
+        for each statement execute function pause_test('1.5')""")
+    saved = sql(SAVED)
+    proc = sp.Popen(client+["-c", command], env=dict(env, PGAPPNAME="receipt-test"),
+                    text=True, stdout=sp.PIPE, stderr=sp.PIPE)
+    for _ in range(100):
+        if sql("select exists(select from pg_stat_activity where application_name='receipt-test' and wait_event='PgSleep')") == "t":
+            break
+        time.sleep(.01)
+    else:
+        raise AssertionError("did not observe the population transaction")
+    check("no partial publish visible", sql(SAVED) == saved and sql(BOARD) == "t")
+    check("overlapping fold skips instead of waiting",
+          sql("select classified_asks_live_refold()->>'skipped'") == "running")
+    sql("begin; select 1"+STATE+" for update nowait; select id from vehicle_events limit 1 for update nowait; rollback")
+    check("both rows lockable while publishing", proc.poll() is None)
+    _, err = proc.communicate(timeout=5)
+    check("writer publishes together", proc.returncode == 0 and sql(AGREEMENT) == "t" and not err)
+    sql("drop trigger delay_publish on classified_ask_board_population")
+    # Simulate another direct caller winning the small gap after COMMIT.
+    gap = command.replace("COMMIT;", "COMMIT; SELECT pg_sleep(1);")
+    proc = sp.Popen(client+["-c", gap], env=dict(env, PGAPPNAME="gap-test"),
+                    text=True, stdout=sp.PIPE, stderr=sp.PIPE)
+    for _ in range(100):
+        if sql("select exists(select from pg_stat_activity where application_name='gap-test' and wait_event='PgSleep')") == "t":
+            break
+        time.sleep(.01)
+    else:
+        raise AssertionError("did not observe interstage delay")
+    sql("select classified_asks_live_refold()")
+    saved = sql(SAVED)
+    _, err = proc.communicate(timeout=5)
+    check("intervening fold wins, earlier clock cannot overwrite it",
+          proc.returncode != 0 and "superseded before population" in err
+          and sql(SAVED) == saved and sql(AGREEMENT) == "t")
+    sql("""update platform_config set config_value=config_value||'{"enabled":false}'::jsonb
+        where config_key='classified_asks_live_fold'""")
+    snapshot = sql("select config_value::text"+STATE), sql(SAVED)
+    sql(command)
+    check("disabled skips both stages", snapshot == (sql("select config_value::text"+STATE), sql(SAVED)))
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="receipts-", dir="/tmp") as tmp:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+        env.update(PGHOST=tmp, PGUSER="postgres", PGPORT="54743", PGDATABASE="dm_asks_live_receipts")
+        ctl = [PG / "pg_ctl", "-D", tmp+"/data", "-w"]
+        sp.run([PG / "initdb", "-D", tmp+"/data", "-U", "postgres", "-A", "trust",
+                "-E", "UTF8", "--locale=C"], env=env, check=True, stdout=sp.DEVNULL)
+        sp.run(ctl+["-l", tmp+"/server.log", "-o", f"-c listen_addresses= -k {tmp} -p 54743", "start"],
+               env=env, check=True)
+        try:
+            sp.run([PG / "createdb", env["PGDATABASE"]], env=env, check=True)
+            tests(env)
+        finally:
+            sp.run(ctl+["-m", "immediate", "stop"], env=env, check=True)
