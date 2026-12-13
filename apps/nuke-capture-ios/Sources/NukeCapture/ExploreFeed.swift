@@ -328,12 +328,12 @@ struct ExploreFeedView: View {
         .task { browseFloor = await ExploreBrowseFloor.load() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored,
                                            ids: feed.map(\.id), breaks: browseBreaks, anchors: browseAnchors,
                                            jump: $browseJump)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
             }
         }
         .onChange(of: tuneRequests) { _, _ in showTune = true }

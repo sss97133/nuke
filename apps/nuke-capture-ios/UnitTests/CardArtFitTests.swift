@@ -79,9 +79,9 @@ final class CardArtFitTests: XCTestCase {
         var body: some View { Color.clear.onAppear { seen(whole, matte) } }
     }
 
-    private func host<V: View>(_ view: V) {
-        let c = UIHostingController(rootView: view.environmentObject(session).frame(width: 252, height: 352))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 252, height: 352))
+    private func host<V: View>(_ view: V, size: CGSize = CGSize(width: 252, height: 352)) {
+        let c = UIHostingController(rootView: view.environmentObject(session).frame(width: size.width, height: size.height))
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = c
         window.makeKeyAndVisible()
         c.view.layoutIfNeeded()
@@ -119,19 +119,25 @@ final class CardArtFitTests: XCTestCase {
 
     func testFrameDecorationsLeaveThePhotoCornersClear() throws {
         let car = TradingCardFixtures.print(TradingCardFixtures.cars[0])
-        let unit = CardImprintLayout(size: CGSize(width: 252, height: 352)).faceWidth / 63
+        // Full-size Battle has a gem and a slanted foot. The compact
+        // grid cell uses a rectangular opening without either decoration.
+        let full = CGSize(width: 378, height: 528)
+        let unit = CardImprintLayout(size: full).faceWidth / 63
         var opening: EdgeInsets?
-        host(TradingCard(frame: .tech, print: car) { OpeningProbe { opening = $0 } })
+        host(TradingCard(frame: .tech, print: car) { OpeningProbe { opening = $0 } }, size: full)
         let tech = try XCTUnwrap(opening)
         XCTAssertGreaterThan(tech.top, unit * 11.2, "HP hex")
         XCTAssertGreaterThanOrEqual(tech.leading, unit * 2.9, "bevel")
         XCTAssertEqual(tech.leading, tech.trailing)
         opening = nil
-        host(TradingCard(frame: .battle, print: car) { OpeningProbe { opening = $0 } })
+        host(TradingCard(frame: .battle, print: car) { OpeningProbe { opening = $0 } }, size: full)
         let battle = try XCTUnwrap(opening)
         XCTAssertGreaterThan(battle.top, unit * 1.4, "gem")
         XCTAssertGreaterThan(battle.leading, unit * 0.8, "rotated state tab")
         XCTAssertGreaterThan(battle.bottom, unit * 4.5, "slanted foot and keyline")
+        opening = nil
+        host(TradingCard(frame: .battle, print: car) { OpeningProbe { opening = $0 } })
+        XCTAssertEqual(try XCTUnwrap(opening), EdgeInsets(), "no phantom tab in compact cells")
     }
 
     /// A test photo with a ruled edge and a mark in each corner: when it is drawn whole, all four show.
