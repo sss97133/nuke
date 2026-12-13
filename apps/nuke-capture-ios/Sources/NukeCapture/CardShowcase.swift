@@ -34,7 +34,8 @@ struct CardShowcase: Equatable {
               let read = ProfileClock.date(room.threadReadAt), let page = ProfileClock.date(room.pageReadAt),
               min(read, page) >= entered, max(read, page) <= now,
               now.timeIntervalSince(min(read, page)) <= freshness,
-              room.bidders >= 2, room.bids >= room.bidders, room.comments > 0 else { return nil }
+              let bidders = room.bidders, bidders >= 2, let bids = room.bids, bids >= bidders,
+              let comments = room.comments, comments > 0 else { return nil }
 
         let print = TradingCardPrint(item: item, face: face, foil: foil, rail: nil)
         switch (cohort.cabinet, cohort.dressTier) {
@@ -44,7 +45,7 @@ struct CardShowcase: Equatable {
         default: return nil
         }
         return Self(lot: item.id, vehicle: id, snapshot: stamp, read: min(read, page),
-                    bidders: room.bidders, watchers: watchers, cabinet: cohort.cabinetLabel, production: print.builtLine)
+                    bidders: bidders, watchers: watchers, cabinet: cohort.cabinetLabel, production: print.builtLine)
     }
 
     var explanation: String {

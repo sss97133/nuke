@@ -16,13 +16,13 @@ import SwiftUI
 /// One lot's engagement: its own BaT thread folded to counts, and the venue page's views and watchers.
 struct CardLotEngagement: Decodable, Equatable, Sendable {
     let vehicleId: UUID
-    let bids: Int
-    let bids24h: Int
-    let bidders: Int
-    let comments: Int
-    let comments24h: Int
-    let questions: Int
-    let sellerReplies: Int
+    let bids: Int?
+    let bids24h: Int?
+    let bidders: Int?
+    let comments: Int?
+    let comments24h: Int?
+    let questions: Int?
+    let sellerReplies: Int?
     let lastPostedAt: String?
     let threadReadAt: String?
     let views: Int?
@@ -39,18 +39,18 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
     }
 
     /// The doctrine's absence rule: a lot with no thread rows and no page counts yields the row to the specs.
-    var isEmpty: Bool { bids == 0 && comments == 0 && threadReadAt == nil && watchers == nil && views == nil }
+    var isEmpty: Bool { threadReadAt == nil && watchers == nil && views == nil }
 
     /// The four cells, in the doctrine's order: bids, bidders, comments, watching. A cell whose reader has nothing
     /// prints a dash, never a zero it did not read.
     var cells: [Cell] {
         let thread = threadReadAt != nil
         return [
-            Cell(key: "bids", label: "Bids", value: thread ? bids.formatted() : "–",
-                 sub: thread && bids24h > 0 ? "+\(bids24h.formatted()) 24h" : nil),
-            Cell(key: "bidders", label: "Bidders", value: thread ? bidders.formatted() : "–", sub: nil),
-            Cell(key: "comments", label: "Comments", value: thread ? comments.formatted() : "–",
-                 sub: thread && questions > 0 ? "\(questions.formatted()) Q" : nil),
+            Cell(key: "bids", label: "Bids", value: thread ? (bids?.formatted() ?? "–") : "–",
+                 sub: thread && bids != nil ? bids24h.flatMap { $0 > 0 ? "+\($0.formatted()) 24h" : nil } : nil),
+            Cell(key: "bidders", label: "Bidders", value: thread ? (bidders?.formatted() ?? "–") : "–", sub: nil),
+            Cell(key: "comments", label: "Comments", value: thread ? (comments?.formatted() ?? "–") : "–",
+                 sub: thread && comments != nil ? questions.flatMap { $0 > 0 ? "\($0.formatted()) Q" : nil } : nil),
             Cell(key: "watchers", label: "Watching", value: watchers?.formatted() ?? "–",
                  sub: watchRate.map { Self.percent($0) + " of views" }),
         ]
