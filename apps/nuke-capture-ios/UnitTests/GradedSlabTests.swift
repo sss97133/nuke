@@ -60,11 +60,17 @@ final class GradedSlabTests: XCTestCase {
         XCTAssertEqual(GradedSlabLayout.artHeight, faceWidth, accuracy: 0.6, "the square art spans the face")
     }
 
-    func testTheGradedSlabIsTheDefaultCardAndTheOtherFramesStayPinnable() {
+    func testDefaultIsTheServerFrameAndAStoredPinIsExplicit() {
         guard ProcessInfo.processInfo.environment["NUKE_DEBUG_CARD_FRAME"] == nil else { return }
-        XCTAssertEqual(TradingCardChoice.frame(pinned: TradingCardChoice.standard, face: nil), .graded)
+        XCTAssertEqual(TradingCardChoice.standard, TradingCardChoice.rule)
+        XCTAssertEqual(TradingCardChoice.frame(pinned: TradingCardChoice.standard, face: nil), .house)
+        for car in TradingCardFixtures.cars {
+            XCTAssertEqual(TradingCardChoice.frame(pinned: TradingCardChoice.standard, face: car.print.face), car.frame)
+        }
+        XCTAssertEqual(TradingCardChoice.frame(pinned: "graded", face: nil), .graded)
+        XCTAssertEqual(TradingCardChoice.frame(pinned: "tech", face: nil, showcase: true), .tech)
         XCTAssertEqual(TradingCardChoice.frame(pinned: "arcane", face: nil), .arcane)
         XCTAssertNil(TradingCardChoice.frame(pinned: TradingCardChoice.classic, face: nil))
-        XCTAssertTrue(TradingCardFrame.graded.printedZones.isSuperset(of: [.state, .source, .analysis, .name, .move, .art, .imprint]))
+        XCTAssertTrue(TradingCardFrame.graded.printedZones.isSuperset(of: [.state, .source, .set, .make, .name, .move, .art, .imprint]))
     }
 }

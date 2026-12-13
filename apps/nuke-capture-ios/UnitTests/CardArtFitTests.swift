@@ -38,8 +38,6 @@ final class CardArtFitTests: XCTestCase {
         XCTAssertTrue(sql.contains("SET photo_fit = '\(CardArtFit.builtIn.rawValue)' WHERE zone_key = 'art'"))
     }
 
-    /// The art window is a window: a photo fills it and is cut to its shape. Only a photo that filling would cut by more
-    /// than 40% (an upright phone shot, a panorama) is fitted whole.
     /// A frame's own parts (bevel, name plate, slanted foot) take their reach out of the open part; the box does not shrink.
     func testAFramesReachComesOutOfTheOpenPart() {
         let box = CGSize(width: 630, height: 500)
@@ -51,16 +49,16 @@ final class CardArtFitTests: XCTestCase {
     }
 
     func testWhenAPhotoIsFitted() {
-        let box: CGFloat = 1.5
-        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 16.0 / 9.0, box: box))  // wider: filled, the sides cut a little
-        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 4.0 / 3.0, box: box))
-        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 1.5, box: box))
-        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 1.0, box: box))         // square keeps two thirds
-        XCTAssertTrue(NukePhotoFit.fits(whole: true, shot: 3.0 / 4.0, box: box))    // a phone held upright: roof and wheels kept
-        XCTAssertTrue(NukePhotoFit.fits(whole: true, shot: 3.0, box: box))          // a panorama: nose and tail kept
-        // Outside a card nothing is fitted.
-        XCTAssertFalse(NukePhotoFit.fits(whole: false, shot: 3.0 / 4.0, box: box))
-        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 0, box: box))
+        // A 3:2 image in a square loses a sixth at each side under center fill.
+        // Include ratios on both sides of the former 60% retained-area threshold.
+        for shot: CGFloat in [0.59, 0.6, 0.61, 0.75, 1, 4.0 / 3, 1.5, 16.0 / 9, 3] {
+            for box: CGFloat in [1, 1.5, 55.8 / 43.6] {
+                XCTAssertTrue(NukePhotoFit.fits(whole: true, shot: shot, box: box))
+                XCTAssertFalse(NukePhotoFit.fits(whole: false, shot: shot, box: box))
+            }
+        }
+        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 0, box: 1))
+        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 1, box: 0))
     }
 
     func testEveryFrameHasAStock() {

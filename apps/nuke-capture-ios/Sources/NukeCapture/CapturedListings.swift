@@ -329,6 +329,8 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let source: String
     let url: String?
     let seen_at: String
+    var witnessed_at: String? = nil
+    var live_until: String? = nil
     var listed_at: String? = nil
     var posted_at: String? = nil
     let year: Int?
@@ -336,6 +338,7 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let model: String?
     let title: String?
     let ask: Double
+    let priceKind: String?
     var asking_price: Double? = nil
     let miles: Double?
     let odometer: String? // "broken" | "rolled_over" | "exempt"
@@ -353,8 +356,8 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let position: AskPosition?
 
     private enum CodingKeys: String, CodingKey {
-        case event_id, vehicle_id, source, url, seen_at, first_seen_at, listed_at, posted_at
-        case year, make, model, title, ask, asking_price
+        case event_id, vehicle_id, source, url, seen_at, witnessed_at, live_until, first_seen_at, listed_at, posted_at
+        case year, make, model, title, ask, asking_price, price_kind
         case miles, mileage, listing_mileage, read_miles
         case odometer, condition, title_status, image, location, city, region, taste, in_band, position
         case lat, lng
@@ -372,12 +375,15 @@ struct AskRow: Decodable, Equatable, Identifiable {
             ?? (try? c.decodeIfPresent(String.self, forKey: .seen_at))
             ?? ""
         self.seen_at = firstSeen
+        self.witnessed_at = try? c.decodeIfPresent(String.self, forKey: .witnessed_at)
+        self.live_until = try? c.decodeIfPresent(String.self, forKey: .live_until)
         self.year = try? c.decodeIfPresent(Int.self, forKey: .year)
         self.make = try? c.decodeIfPresent(String.self, forKey: .make)
         self.model = try? c.decodeIfPresent(String.self, forKey: .model)
         self.title = try? c.decodeIfPresent(String.self, forKey: .title)
         let askVal = (try? c.decodeIfPresent(Double.self, forKey: .asking_price))
             ?? (try? c.decodeIfPresent(Double.self, forKey: .ask))
+        self.priceKind = try? c.decodeIfPresent(String.self, forKey: .price_kind)
         self.asking_price = askVal
         self.ask = askVal ?? 0
         self.miles = (try? c.decodeIfPresent(Double.self, forKey: .listing_mileage))
@@ -420,15 +426,25 @@ struct AskRow: Decodable, Equatable, Identifiable {
         CapturedListings.sourceLink(platform: source, value: url)
     }
 
-    /// Mirrors `listingFacts(row)` in `ClassifiedArrivals.tsx`:
+    /// A reported clock reading is not necessarily the distance travelled.
+    var odometerNote: String? {
+        switch odometer {
+        case "broken": return "odometer broken"
+        case "rolled_over":
+            guard let m = miles, m.isFinite, m > 0 else { return "odometer rolled over" }
+            return "\(m.formatted(.number.precision(.fractionLength(0)))) mi showing, rolled over"
+        case "exempt": return "mileage exempt"
+        default: return nil
+        }
+    }
+
     /// A broken odometer means the number on the clock is not the car's mileage; say so instead of showing the reading.
     var listingFacts: String {
         var parts: [String] = []
-        if odometer == "broken" {
-            parts.append("odometer broken")
-        } else if let m = miles, m > 0 {
-            let rolled = odometer == "rolled_over" ? ", rolled over" : ""
-            parts.append("\(Int(m.rounded()).formatted()) mi\(rolled)")
+        if let note = odometerNote {
+            parts.append(note)
+        } else if let m = miles, m.isFinite, m > 0 {
+            parts.append("\(m.formatted(.number.precision(.fractionLength(0)))) mi")
         }
         if let ts = title_status, !ts.isEmpty, ts != "clean" {
             parts.append("\(ts) title")

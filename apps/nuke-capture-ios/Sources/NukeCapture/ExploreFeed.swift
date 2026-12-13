@@ -38,13 +38,17 @@ struct ExploreFeedItem: Identifiable, Equatable {
     /// The listing's own clock for a classified: "posted" (posted_at) or "listed" (listed_at); nil when it has neither.
     var postedAt: Date? = nil
     var postedWord: String? = nil
-    /// The listing's mileage; nil when the odometer is recorded as broken.
+    /// Only comparable mileage. Keep a qualified reading with its listing.
     var miles: Double? = nil
+    var odometerNote: String? = nil
+    var priceKind: String? = nil
     /// Where the listing is, rounded to 0.01° by the read (classified rows only).
     var lat: Double? = nil
     var lng: Double? = nil
     /// The row's cohort placement (classified rows only); the buyer's page reads it through ExploreAnalytics.
     var position: AskPosition? = nil
+    var askWitnessed: Date? = nil
+    var askExpires: Date? = nil
     /// When the read that produced this classified card was made (the board's as_of), for the "why" stack.
     var asOf: Date? = nil
     /// A live lot's last record write (the board's updated_at): the bid on the card is no newer than this.
@@ -140,8 +144,10 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         postedAt: ProfileClock.date(row.posted_at) ?? ProfileClock.date(row.listed_at),
                         postedWord: ProfileClock.date(row.posted_at) != nil ? "posted"
                             : (ProfileClock.date(row.listed_at) != nil ? "listed" : nil),
-                        miles: row.odometer == "broken" ? nil : row.miles,
+                        miles: row.odometerNote == nil ? row.miles : nil,
+                        odometerNote: row.odometerNote, priceKind: row.priceKind,
                         lat: row.lat, lng: row.lng, position: row.position,
+                        askWitnessed: ProfileClock.date(row.witnessed_at), askExpires: ProfileClock.date(row.live_until),
                         ingestedAt: ProfileClock.date(row.seen_at),
                         listingTitle: row.title,
                         condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
@@ -690,7 +696,7 @@ struct ExploreFeedView: View {
         if ExploreFeedPaging.shouldLoadMore(appeared: idx, count: all.count) { Task { await loadMore() } }
         guard idx + 1 < all.count else { return }
         for j in (idx + 1)..<min(idx + 4, all.count) {
-            if let u = NukeImage.thumb(all[j].image, width: 1080) {
+            if let u = CardArtGate.photoURL(all[j].image) {
                 Task(priority: .utility) { _ = await RemoteImageCache.shared.image(u, maxPixel: 1280) }
             }
         }
