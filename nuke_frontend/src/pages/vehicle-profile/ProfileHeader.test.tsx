@@ -619,3 +619,50 @@ it('public viewers read one identity string and no lot-matching notes', async ()
   expect(document.body.textContent).not.toContain('additional lot provenance unlinked');
   expect(document.body.textContent).not.toMatch(/provenance|reader|extractor|queue/i);
 });
+
+function closedCabLot() {
+  const url = 'https://carsandbids.com/auctions/AbCd0123/1966-ford-mustang';
+  priceSource('v-1', url);
+  fixture.publicViewer = true;
+  fixture.vehicle.is_public = true;
+  const masthead = fixture.read!.sections[0];
+  if (masthead.kind !== 'masthead' || !masthead.price) throw new Error('test needs a price');
+  masthead.priceLabel = 'High bid';
+  masthead.price.source = { kind: 'listing', url, method: 'bid', label: 'CARS AND BIDS' };
+  masthead.price.observed_at = '2025-02-03T00:00:00+00:00';
+  return { url, price: masthead.price };
+}
+
+it('opens a separately attributed agreement from the shared price without changing the bid date', async () => {
+  const { url, price } = closedCabLot();
+  price.reported_agreement = {
+    value: 26000, unit: 'USD', trust: price.trust, occurred_at: null, observed_at: '2025-02-06T15:00:00Z',
+    source: { kind: 'listing', method: 'post_auction_sale', label: 'Cars & Bids', url, lotNumber: 'AbCd0123' },
+    qualification: { role: 'reported_agreement' },
+  };
+  await renderLoaded();
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')?.textContent).toBe('$24,000');
+  const note = host.querySelector('.vp-header-lead')!;
+  expect(note.querySelector('a')?.href).toBe(url);
+  expect(note.textContent).toContain('post-auction agreement for $26,000. Date unknown.');
+  expect(host.textContent?.match(/\$26,000/g)).toHaveLength(1);
+  expect(note.textContent).not.toContain('2025');
+  await act(async () => note.querySelector('button')!.click());
+  const source = document.body.querySelector('.k-claim__source');
+  expect(source?.textContent).toContain('Observed');
+  expect(source?.textContent).toContain('AbCd0123');
+  expect(source?.textContent).not.toMatch(/Bid date|Sale date|Watch sale moment|post_auction_sale/);
+  priceSource('v-2', url);
+  await renderLoaded();
+  expect(host.textContent).not.toContain('$26,000');
+});
+
+it('does not infer an agreement from supplemental provenance when the profile reader withholds it', async () => {
+  const { url } = closedCabLot();
+  fixture.eventRows = [{ source_url: url, metadata: { post_auction_sale: { kind: 'post_auction_sale', price: 26000, occurred_at: null } } }];
+  fixture.auctionRows = [auction(url, { agreement_price: 26000, agreement_kind: 'post_auction_sale' })];
+  await renderLoaded();
+  expect(host.textContent).not.toContain('$26,000');
+  expect(host.textContent).not.toContain('post-auction agreement');
+  expect(host.textContent).toContain('$24,000');
+});

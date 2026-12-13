@@ -27,7 +27,8 @@ import { parseLocation } from "../_shared/parseLocation.ts";
 import { CabMatchConflict, inspectRepeatThread, proveCabRepeat, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
 import { pinnedCabClose } from "./pinnedClose.ts";
 import { loadCabObservation } from "./cabObservation.ts";
-import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
+import { isServiceCaller, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
+import { recoverThread, type ThreadWriter } from "./retainedDiscussion.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEvent, auctionId } from "./targets.ts";
 import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
@@ -517,7 +518,60 @@ Deno.serve(async (req) => {
       global: { headers: { "X-Nuke-Writer": "extract-cars-and-bids-core" } },
     });
 
+    // The full extractor and retained discussion recovery share one native-ID writer.
+    const writeThread: ThreadWriter = async (vehicleId, eventId, listingUrlCanonical, endAt, comments, retained) => {
+      let commentsWritten = 0;
+      const rows = await buildCabAuctionCommentRows({
+        comments, listingUrlNorm: listingUrlCanonical, vehicleId, auctionEventId: eventId,
+        endAt: endAt && !Number.isNaN(endAt.getTime()) ? endAt : null,
+      });
+      const { data: have, error: haveError } = await supabase.from("auction_comments")
+        .select("source_comment_id,content_hash").eq("vehicle_id", vehicleId).eq("platform", "cars_and_bids").limit(5000);
+      if (haveError) throw new Error(`Comment replay lookup failed: ${haveError.message}`);
+      const haveIds = new Set((have ?? []).map((x: any) => x.source_comment_id ?? legacyCabCommentId(x.content_hash)).filter(Boolean));
+      const fresh = rows.filter((r) => !haveIds.has(r.source_comment_id) && !retained?.has(r.source_comment_id ?? ""));
+      const linked = await linkAuctionCommentIdentities(fresh, {
+        async find(handles) {
+          const { data, error } = await supabase.from("external_identities")
+            .select("id,handle").eq("platform", "cars_and_bids").in("handle", handles);
+          if (error) throw new Error(`Comment identity lookup failed: ${error.message}`);
+          return data ?? [];
+        },
+        async insertMissing(identities) {
+          const { error } = await supabase.from("external_identities")
+            .upsert(identities, { onConflict: "platform,handle", ignoreDuplicates: true });
+          if (error) throw new Error(`Comment identity insert failed: ${error.message}`);
+        },
+      }, "cars_and_bids");
+      // A filtered or newly expanded view cannot establish an absolute position
+      // in the original discussion. Keep the native timestamps and IDs.
+      const inserts = linked.map(r => ({ ...r, sequence_number: retained ? null : r.sequence_number }));
+      for (let k = 0; k < inserts.length; k += 200) {
+        const { data: inserted, error: cErr } = await supabase.from("auction_comments")
+          .upsert(inserts.slice(k, k + 200), { onConflict: "vehicle_id,content_hash", ignoreDuplicates: true }).select("id");
+        if (cErr) throw new Error(`auction_comments upsert failed: ${cErr.message}`);
+        commentsWritten += inserted?.length ?? 0;
+      }
+      const thread = await cabThreadReceipt(supabase, eventId, vehicleId, comments);
+      return { commentsWritten, thread };
+    };
+
     const body = await req.json().catch(() => ({}));
+    if (body?.action === "recover_retained_thread") {
+      if (!await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
+      try {
+        const run = await recoverThread(supabase, body, writeThread);
+        return new Response(JSON.stringify(run), {
+          status: run.success ? 200 : 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      } catch (error) {
+        const message = error instanceof Error && error.message.startsWith("C&B thread refused:")
+          ? error.message : "C&B thread recovery failed";
+        return new Response(JSON.stringify({ success: false, error: message }), {
+          status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
     if (body?.action === "batch_from_targets" || body?.action === "batch_all_ended") {
       const run = await batchFromTargets(supabase, supabaseUrl, serviceRoleKey, firecrawlApiKey, body);
       return new Response(JSON.stringify(run), {
@@ -1298,35 +1352,9 @@ Deno.serve(async (req) => {
       else if (auctionRow?.id && depth.comments.length) {
         try {
           const endAt = extracted.endDate ? new Date(extracted.endDate) : null;
-          const rows = await buildCabAuctionCommentRows({
-            comments: depth.comments, listingUrlNorm: listingUrlCanonical, vehicleId, auctionEventId: auctionRow.id,
-            endAt: endAt && !Number.isNaN(endAt.getTime()) ? endAt : null,
-          });
-          const { data: have, error: haveError } = await supabase.from("auction_comments")
-            .select("source_comment_id,content_hash").eq("vehicle_id", vehicleId).eq("platform", "cars_and_bids").limit(5000);
-          if (haveError) throw new Error(`Comment replay lookup failed: ${haveError.message}`);
-          const haveIds = new Set((have ?? []).map((x: any) => x.source_comment_id ?? legacyCabCommentId(x.content_hash)).filter(Boolean));
-          const fresh = rows.filter((r) => !haveIds.has(r.source_comment_id));
-          const linked = await linkAuctionCommentIdentities(fresh, {
-            async find(handles) {
-              const { data, error } = await supabase.from("external_identities")
-                .select("id,handle").eq("platform", "cars_and_bids").in("handle", handles);
-              if (error) throw new Error(`Comment identity lookup failed: ${error.message}`);
-              return data ?? [];
-            },
-            async insertMissing(identities) {
-              const { error } = await supabase.from("external_identities")
-                .upsert(identities, { onConflict: "platform,handle", ignoreDuplicates: true });
-              if (error) throw new Error(`Comment identity insert failed: ${error.message}`);
-            },
-          }, "cars_and_bids");
-          for (let k = 0; k < linked.length; k += 200) {
-            const { data: inserted, error: cErr } = await supabase.from("auction_comments")
-              .upsert(linked.slice(k, k + 200), { onConflict: "vehicle_id,content_hash", ignoreDuplicates: true }).select("id");
-            if (cErr) throw new Error(`auction_comments upsert failed: ${cErr.message}`);
-            commentsWritten += inserted?.length ?? 0;
-          }
-          thread = await cabThreadReceipt(supabase, auctionRow.id, vehicleId, depth.comments);
+          const written = await writeThread(vehicleId, auctionRow.id, listingUrlCanonical, endAt, depth.comments);
+          commentsWritten = written.commentsWritten;
+          thread = written.thread;
         } catch (e) {
           commentsWriteError = e instanceof Error ? e.message : String(e);
           console.error(`C&B: comments/bids write failed: ${commentsWriteError}`);

@@ -108,6 +108,7 @@ export function SourceView({ claim }: { claim: Claim }) {
     ['Current configuration', claim.qualification?.current_configuration_status],
   ].filter((row): row is [string, string] => typeof row[1] === 'string' && row[1].trim().length > 0);
 
+  const reportedAgreement = claim.qualification?.role === 'reported_agreement';
   const highBid = claim.source.method === 'bid';
   const action = highBid ? 'Watch auction moment' : 'Watch sale moment';
 
@@ -119,9 +120,10 @@ export function SourceView({ claim }: { claim: Claim }) {
   const directVideoUrl = claim.source.video?.url && /^https?:\/\//i.test(claim.source.video.url)
     ? claim.source.video.url
     : null;
-  const showRecording = highBid
+  // A later reported agreement does not imply a sale on camera.
+  const showRecording = !reportedAgreement && (highBid
     ? !!directVideoUrl
-    : !!claim.source.video || (!!logoUrl && (claim.source.method === 'sold' || claim.unit === 'USD'));
+    : !!claim.source.video || (!!logoUrl && (claim.source.method === 'sold' || claim.unit === 'USD')));
   const fallbackSearchQuery =
     claim.source.video?.searchQuery ||
     [
@@ -149,7 +151,7 @@ export function SourceView({ claim }: { claim: Claim }) {
         <Text role="label">Source</Text>
         <span className="k-claim__source-identity">
           {logoUrl && <img className="k-claim__logo" src={logoUrl} alt={sourceName} />}
-          <Text role="body">{sourceName}{claim.source.method ? ` · ${claim.source.method}` : ''}</Text>
+          <Text role="body">{sourceName}{!reportedAgreement && claim.source.method ? ` · ${claim.source.method}` : ''}</Text>
         </span>
       </p>
       {lotLine && (
