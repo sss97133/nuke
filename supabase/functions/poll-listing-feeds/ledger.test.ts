@@ -3,6 +3,7 @@
 // `failed` with the extractor's reason, and a failed URL is retried on a schedule. The cases in
 // fixtures/ingest-outcomes.json are the classiccars, hagerty, cars-and-bids and mecum husks measured 2026-10-06, and
 // the rows that really are complete.
+import { cardPriority, readCardHints } from "./cardPriority.ts";
 import fixture from "./fixtures/ingest-outcomes.json" with { type: "json" };
 import {
   DEFAULT_MAX_ATTEMPTS,
@@ -612,4 +613,91 @@ Deno.test("a Firecrawl allowance deferral is not a failure: no ledger row, no at
   // an ordinary identity failure is still ledgered as before
   const plain: IngestOutcome = { status: "rejected", reason: "insufficient identity: year=? make=? model=? — need all three" };
   equal(ledgerWriteFor({ url: "u", feedId: "f", ingest: plain, batch: { rows: new Map(), error: null }, now: NOW })?.row.failure_category, "identity_insufficient");
+});
+
+const cardTime = Date.parse("2026-12-13T15:00:00Z");
+const shareUrl = (n: number) => "https://www.craigslist.org/view/d/car/" + String(n).padStart(16, "0");
+const cardHint = (n: number, share = 0) => ({
+  link: shareUrl(n), current_price: 5600, position_share: share,
+  witnessed_at: new Date(cardTime - 3600_000).toISOString(),
+  live_until: new Date(cardTime + 3600_000).toISOString(),
+});
+
+Deno.test("one new slot across all pages, preserving the front, cap and every ledger outcome", async () => {
+  let reads = 0;
+  const priority = cardPriority(async () => {
+    reads++;
+    return [cardHint(99), cardHint(4, 0.1), cardHint(5), cardHint(6), cardHint(7), cardHint(8), cardHint(9)];
+  }, () => cardTime);
+  const known = new Set([shareUrl(5)]), ledger = new Map<string, LedgerKnown>([
+    [shareUrl(6), { status: "skipped" }],
+    [shareUrl(7), { status: "complete", processed_at: new Date(cardTime - 86400_000).toISOString() }],
+    [shareUrl(8), { status: "failed", next_attempt_at: new Date(cardTime + 86400_000).toISOString() }],
+    [shareUrl(9), { status: "failed", next_attempt_at: new Date(cardTime - 60000).toISOString() }],
+  ]);
+  const plan = (cap: number, choose?: typeof priority.choose) => planIngests(
+    [1,2,3,4,5,6,7,8,9].map(shareUrl), known, ledger, new Date(cardTime), cap, { max: 1, afterMs: 3600_000 }, choose);
+  await priority.prepare(80_000);
+  equal(plan(0, priority.choose), plan(0));
+  equal(plan(7, priority.choose), plan(7));
+  equal(plan(2, priority.choose), { ...plan(2), toIngest: [shareUrl(1), shareUrl(4)] });
+  equal(priority.status(), "selected");
+  await priority.prepare(60_000);
+  equal(plan(1, priority.choose), plan(1));
+  equal(reads, 1);
+});
+
+Deno.test("prefer the lowest position on a competing page but leave a planned low alone", async () => {
+  const hints = [cardHint(3, 0.07), cardHint(4, 0.05), cardHint(8)];
+  const p = cardPriority(async () => hints, () => cardTime);
+  await p.prepare(80_000);
+  equal(p.choose([3,4,5].map(shareUrl),1), -1);
+  equal(p.status(), "checked");
+  equal(p.choose([1,2,3,4].map(shareUrl),1), 3);
+  for (const bad of [40, -1, 0, 0.5, NaN]) {
+    equal(planIngests(["a","b"], new Set(), new Map(), new Date(cardTime), 1, null, () => bad).toIngest, ["a"]);
+  }
+});
+
+Deno.test("no reads near the deadline, no repeated lookup on failure, no stale or malformed promotion", async () => {
+  let reads = 0;
+  const p = cardPriority(async () => { reads++; throw new Error("unavailable"); }, () => cardTime);
+  await p.prepare(24_999);
+  equal(reads, 0);
+  await p.prepare(30_000);
+  await p.prepare(26_000);
+  equal(reads, 1);
+  equal(p.status(), "unavailable");
+  equal(p.choose([1,2].map(shareUrl),1), -1);
+  for (const change of [{ current_price: 1 }, { current_price: 12345 }, { current_price: 0 },
+    { position_share: NaN }, { position_share: 0.11 }, { witnessed_at: "unknown" },
+    { witnessed_at: new Date(cardTime + 1).toISOString() }, { witnessed_at: new Date(cardTime - 72 * 3600_000).toISOString() },
+    { live_until: new Date(cardTime).toISOString() }, { link: "https://other.invalid/ad" }]) {
+    const hint = { ...cardHint(2), ...change };
+    const plan = cardPriority(async () => [hint], () => cardTime);
+    await plan.prepare(80_000);
+    equal(plan.choose([shareUrl(1),hint.link],1), -1);
+  }
+});
+
+Deno.test("optional lookup requests only the bounded candidate projection", async () => {
+  const calls: unknown[] = [];
+  const query: any = new Proxy({}, {get: (_, op) => (...args: unknown[]) => {
+    if (op === "abortSignal") {
+      assert(args[0] instanceof AbortSignal, "time bound");
+      return { data: [cardHint(4)] };
+    }
+    calls.push([op, ...args]);
+    return query;
+  }});
+  equal(await readCardHints(query, cardTime), [cardHint(4)]);
+  equal(calls, [
+    ["from","classified_asks_live"], ["select","link:card->>url,current_price,position_share,witnessed_at,live_until"],
+    ["eq","source_platform","craigslist"], ["is","observation_id",null],
+    ["eq","asked_positioned",true], ["eq","sold_positioned",true],
+    ["gte","position_share",0], ["lte","position_share",0.1],
+    ["gte","witnessed_at","2026-12-10T15:00:00.000Z"], ["lte","witnessed_at","2026-12-13T15:00:00.000Z"],
+    ["gte","seen_at","2026-12-10T15:00:00.000Z"], ["gt","live_until","2026-12-13T15:00:00.000Z"],
+    ["gt","current_price",0], ["order","witnessed_at",{ascending:false}], ["limit",256],
+  ]);
 });

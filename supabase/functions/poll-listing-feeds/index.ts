@@ -28,6 +28,7 @@
  */
 
 import { runCraigslistCards } from "./cards.ts";
+import { cardPriority, readCardHints, type CardPriority } from "./cardPriority.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
@@ -577,6 +578,7 @@ async function pollFirecrawlHtmlFeed(
   feed: any,
   budget: IntakeBudget,
   allocation = MAX_NEW_INGESTS_PER_POLL,
+  priority?: CardPriority,
 ): Promise<FeedResult> {
   const result: FeedResult = {
     feed: feed.display_name,
@@ -964,11 +966,14 @@ async function pollFirecrawlHtmlFeed(
     const proved = prepareCollectingCarsLedger(urls, ledgerRows, nativeLedger, admitted, nativeSourceId!, ccHistory ? Infinity : collectingCarsCaptureInterval(feed.search_criteria), Date.now(), ccRefreshes);
     result.retained_inventory = { ...result.retained_inventory, eligible_after_year_filter: urls.length, current_full_listing_receipts: proved.size };
   }
+  const cardPick = feed.source_slug === "craigslist" && !feed.search_criteria?.listing_url_regex ? priority : undefined;
+  if (cardPick && allocation > 0 && urls.length > allocation) await cardPick.prepare(budget.remainingMs());
   // CC reserves the first slot for a due retry and keeps uncaptured lots ahead of refreshes.
   const plan = nativeCc
     ? planCollectingCarsIngests(urls, ledgerRows, ccRefreshes, new Date(), Math.min(MAX_NEW_INGESTS_PER_POLL, allocation))
     : planIngests(urls, onVehicles, ledgerRows, new Date(), Math.min(MAX_NEW_INGESTS_PER_POLL, allocation),
-    feed.source_slug === "craigslist" ? { ...CRAIGSLIST_REVISIT, max: Math.min(CRAIGSLIST_REVISIT.max, budget.revisitAllowance()) } : null);
+    feed.source_slug === "craigslist" ? { ...CRAIGSLIST_REVISIT, max: Math.min(CRAIGSLIST_REVISIT.max, budget.revisitAllowance()) } : null,
+    cardPick?.choose);
   budget.spendRevisits(plan.revisits ?? 0);
   result.matched_existing = nativeCc
     ? Number(result.retained_inventory?.current_full_listing_receipts ?? 0)
@@ -1414,6 +1419,8 @@ Deno.serve(async (req) => {
     }
 
 
+    const priority = source === "craigslist" && !feedId && !force
+      ? cardPriority(at => readCardHints(supabase, at)) : undefined;
     let totalQueued = 0;
     let totalFound = 0;
     let totalIngested = 0;
@@ -1499,7 +1506,7 @@ Deno.serve(async (req) => {
           feed.search_criteria?.fetch_strategy
         ) || (feed.source_slug === "collecting-cars" && feed.search_criteria?.fetch_strategy === "collecting_cars_history")
       ) {
-        const fcResult = await pollFirecrawlHtmlFeed(supabase, feed, budget, allocation);
+        const fcResult = await pollFirecrawlHtmlFeed(supabase, feed, budget, allocation, priority);
         results.push(fcResult);
         totalFound += fcResult.items_found;
         totalIngested += fcResult.new_ingested || 0;
@@ -1670,6 +1677,7 @@ Deno.serve(async (req) => {
         feed_selection_complete: feeds.length <= 2000,
         throttle: budget.snapshot(),
         removals,
+        craigslist_card_priority: priority?.status(),
         total_items_found: totalFound,
         total_new_queued: totalQueued,
         total_new_ingested: totalIngested,
