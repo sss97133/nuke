@@ -504,3 +504,5 @@ DO $$ BEGIN ASSERT (SELECT price_kind IS DISTINCT FROM 'ask' AND ask_amount=2500
 DO $$ BEGIN ASSERT (SELECT price_kind='ask' AND price_amount=18000 FROM vehicle_price_facts(ARRAY['10000000-0000-0000-0000-000000000003'::uuid])), 'a discovery URL is the listing behind a scraped classified ask'; END $$;
 DO $$ BEGIN ASSERT (SELECT price_kind='ask' AND price_amount=40000 FROM vehicle_price_facts(ARRAY['10000000-0000-0000-0000-000000000004'::uuid])), 'a record marked for sale keeps its ask'; END $$;
 SELECT 'ask_needs_offer_v1 checks passed' AS result;
+
+\ir fixture_ebay_same_item_price.sql
