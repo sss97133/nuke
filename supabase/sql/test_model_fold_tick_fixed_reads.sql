@@ -1,22 +1,24 @@
 -- Contract for 20261213153700_model_fold_tick_fixed_reads in a fresh database: the sweep's pending-cap decision is the
 -- same with the bounded read (at the cap it queues nothing, one under it queues), and the running-tick index exists.
--- Stub tables only; rows are synthetic and go to a disposable database.
+-- ALLOW_RAW_TESTIMONY_WRITE: the fixture rows below go to a disposable offline database, never to production.
 \set ON_ERROR_STOP on
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, model text, vin text, year int);
 CREATE TABLE public.model_fold_scopes (scope text PRIMARY KEY, sweep boolean, ord int);
 CREATE TABLE public.model_fold_cursor (scope text PRIMARY KEY, cursor uuid, snap_step int, snap_gen int NOT NULL DEFAULT 0,
   snapshot_at timestamptz, snapshot_n int, verified_key text, pass_started_at timestamptz, pass_key text, wrapped_at timestamptz,
   cycle int NOT NULL DEFAULT 0, enqueued_total bigint NOT NULL DEFAULT 0, forced_at timestamptz, updated_at timestamptz DEFAULT now());
-CREATE TABLE public.model_fold_scope_members (scope text, vehicle_id uuid, gen int, PRIMARY KEY (scope, vehicle_id));
-CREATE TABLE public.model_fold_work (vehicle_id uuid PRIMARY KEY, state text NOT NULL DEFAULT 'pending', priority int NOT NULL DEFAULT 5,
+CREATE TABLE public.model_fold_scope_members (scope text, vehicle_id uuid REFERENCES public.vehicles (id), gen int, PRIMARY KEY (scope, vehicle_id));
+CREATE TABLE public.model_fold_work (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id), state text NOT NULL DEFAULT 'pending', priority int NOT NULL DEFAULT 5,
   reasons text[], first_dirty_at timestamptz, dirty_at timestamptz, next_attempt_at timestamptz, attempts int NOT NULL DEFAULT 0,
   folded_key text, folded_at timestamptz, updated_at timestamptz DEFAULT now());
 CREATE INDEX model_fold_work_pending_idx ON public.model_fold_work (priority, dirty_at) WHERE state = 'pending';
 CREATE TABLE public.model_fold_ticks (tick_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), started_at timestamptz DEFAULT now(), status text);
-CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, model text, vin text, year int);
 CREATE FUNCTION public.model_fold_scope_make(p_scope text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 'pontiac' $$;
 CREATE FUNCTION public.model_fold_scope_of(p_make text, p_model text, p_vin text, p_year int) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 's1' $$;
 
 INSERT INTO public.model_fold_scopes VALUES ('s1', true, 10);
+INSERT INTO public.vehicles (id, make)
+SELECT (p || '0000000-0000-0000-0000-00000000000' || g)::uuid, 'Pontiac' FROM generate_series(1, 4) g, unnest(ARRAY['b', 'c']) p;
 -- snapshot is fresh, the last pass is old: the sweep goes straight to the cap check
 INSERT INTO public.model_fold_cursor (scope, snap_gen, snapshot_at, snapshot_n, pass_started_at)
 VALUES ('s1', 1, now(), 4, now() - interval '1 day');
