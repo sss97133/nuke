@@ -37,12 +37,42 @@ vi.mock('./imageDuplicateLinker', () => ({ ImageDuplicateLinker: { checkAndLinkD
 vi.mock('./documentTypeDetector', () => ({ DocumentTypeDetector: { detectFromFile: (f: File) => ({ type: f.name.includes('title') ? 'title' : 'vehicle_photo', confidence: 1, reasoning: 'test' }) } }));
 
 import { ImageUploadService } from './imageUploadService';
+import { supabase } from '../lib/supabase';
 import { privateStoragePath } from '../lib/privateStorage';
 
 const photo = () => new File([new Uint8Array([1, 2, 3, 4])], 'IMG 0001.jpg', { type: 'image/jpeg' });
 
 describe('web upload lands where iOS lands', () => {
   beforeEach(() => { calls.uploads = []; calls.rows = []; calls.uploadError = null; calls.existing = null; calls.insertError = null; calls.ors = []; calls.ins = []; });
+
+  it('uses the verified queue client and owner for a private paper without signing it under the shared login', async () => {
+    const ownerId = '22222222-2222-4222-8222-222222222222';
+    const from = vi.fn(supabase.from);
+    const storageFrom = vi.fn(supabase.storage.from);
+    const client = { ...supabase, from, storage: { from: storageFrom } } as unknown as typeof supabase;
+    const paper = new File(['paper'], 'title.jpg', { type: 'image/jpeg' });
+    const result = await ImageUploadService.uploadImage('vehicle-1', paper, 'general',
+      { ownerId, client, signal: new AbortController().signal });
+    expect(storageFrom).toHaveBeenCalledWith('user-documents');
+    expect(from).toHaveBeenCalledWith('vehicle_images');
+    expect(calls.uploads[0].path.startsWith(ownerId + '/vehicle-papers/')).toBe(true);
+    expect(calls.rows[0]).toMatchObject({ user_id: ownerId, is_document: true, ai_processing_status: 'skipped',
+      exif_data: { filing: { by_user_id: ownerId } } });
+    expect(result.outcome).toBe('landed');
+    expect(result.imageUrl).toBeUndefined();
+  });
+
+  it('stops after storage if the queue account changes before row insertion', async () => {
+    const controller = new AbortController();
+    const upload = vi.fn(async () => { controller.abort(); return { data: {}, error: null }; });
+    const client = { ...supabase, storage: { from: () => ({ upload }) } } as unknown as typeof supabase;
+    const result = await ImageUploadService.uploadImage('vehicle-1', photo(), 'general',
+      { ownerId: uid, client, signal: controller.signal });
+    expect(upload).toHaveBeenCalledOnce();
+    expect(result.success).toBe(false);
+    expect(calls.rows).toHaveLength(0);
+    expect(calls.uploads).toHaveLength(0);
+  });
 
   it('puts a photo in vehicle-photos under the caller\'s own folder, original only, then lands the row', async () => {
     const result = await ImageUploadService.uploadImage('vehicle-1', photo(), 'general');

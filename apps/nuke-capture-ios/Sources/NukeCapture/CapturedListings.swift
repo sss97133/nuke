@@ -213,11 +213,12 @@ struct AskPosition: Decodable, Equatable {
         /// The cohort's first and last sale day (yyyy-MM-dd) when the read carries them.
         var first_on: String? = nil
         var last_on: String? = nil
+        var as_of: String? = nil
 
         var yearSpan: String? {
             guard let yf = year_from, let yt = year_to else { return nil }
             if yf == yt { return String(yf) }
-            return "\(yf)–\(String(yt).suffix(2))"
+            return "\(yf)–\(yt)"
         }
     }
 
@@ -225,6 +226,7 @@ struct AskPosition: Decodable, Equatable {
     var family_id: String? = nil
     let cohort: String
     let match: String // "year" | "decade"
+    /// Legacy sales projection. Nested asking prices are available only on asked.
     let sales: Int
     let p25: Double
     let p50: Double
@@ -291,38 +293,22 @@ struct AskPosition: Decodable, Equatable {
         let soldVal = try? c.decodeIfPresent(PopulationSlice.self, forKey: .sold)
         let askedVal = try? c.decodeIfPresent(PopulationSlice.self, forKey: .asked)
 
-        // Choose active population slice when decoding live RPC (`sold` / `asked` nested structure)
-        let primarySlice: PopulationSlice? = {
-            if basisVal == "sold", let s = soldVal, s.thin != true, s.p25 != nil, s.p50 != nil, s.p75 != nil { return s }
-            if basisVal == "asked", let a = askedVal, a.thin != true, a.p25 != nil, a.p50 != nil, a.p75 != nil { return a }
-            if let s = soldVal, s.thin != true, s.p25 != nil, s.p50 != nil, s.p75 != nil { return s }
-            if let a = askedVal, a.thin != true, a.p25 != nil, a.p50 != nil, a.p75 != nil { return a }
-            return soldVal ?? askedVal
-        }()
-
+        // The flat fields were a sales-only contract. Never project asks into them, or
+        // combine flat statistics with a different nested population.
+        let nested = c.contains(.sold) || c.contains(.asked)
         self.family = familyVal
         self.family_id = familyIdVal
         self.share = shareVal
         self.basis = basisVal
         self.sold = soldVal
         self.asked = askedVal
-        self.cohort = (try? c.decode(String.self, forKey: .cohort))
-            ?? primarySlice?.yearSpan
-            ?? ""
+        self.cohort = soldVal?.yearSpan ?? (try? c.decode(String.self, forKey: .cohort)) ?? ""
         self.match = (try? c.decode(String.self, forKey: .match))
-            ?? ((primarySlice?.year_from != nil && primarySlice?.year_from == primarySlice?.year_to) ? "year" : "decade")
-        self.sales = (try? c.decode(Int.self, forKey: .sales))
-            ?? primarySlice?.n
-            ?? 0
-        self.p25 = (try? c.decode(Double.self, forKey: .p25))
-            ?? primarySlice?.p25
-            ?? 0
-        self.p50 = (try? c.decode(Double.self, forKey: .p50))
-            ?? primarySlice?.p50
-            ?? 0
-        self.p75 = (try? c.decode(Double.self, forKey: .p75))
-            ?? primarySlice?.p75
-            ?? 0
+            ?? ((soldVal?.year_from != nil && soldVal?.year_from == soldVal?.year_to) ? "year" : "decade")
+        self.sales = (nested ? soldVal?.n : try? c.decode(Int.self, forKey: .sales)) ?? 0
+        self.p25 = (nested ? soldVal?.p25 : try? c.decode(Double.self, forKey: .p25)) ?? 0
+        self.p50 = (nested ? soldVal?.p50 : try? c.decode(Double.self, forKey: .p50)) ?? 0
+        self.p75 = (nested ? soldVal?.p75 : try? c.decode(Double.self, forKey: .p75)) ?? 0
         self.ratio = try? c.decodeIfPresent(Double.self, forKey: .ratio)
         if let r = try? c.decode(String.self, forKey: .rank) {
             self.rank = r
@@ -331,13 +317,9 @@ struct AskPosition: Decodable, Equatable {
         } else {
             self.rank = "within"
         }
-        self.median_miles = (try? c.decodeIfPresent(Double.self, forKey: .median_miles))
-            ?? soldVal?.miles?.p50
-            ?? askedVal?.miles?.p50
-        self.share_36m = try? c.decodeIfPresent(Double.self, forKey: .share_36m)
-        self.houses = (try? c.decodeIfPresent([String: Int].self, forKey: .houses))
-            ?? soldVal?.by_source
-            ?? askedVal?.by_source
+        self.median_miles = nested ? soldVal?.miles?.p50 : try? c.decode(Double.self, forKey: .median_miles)
+        self.share_36m = nested ? nil : try? c.decode(Double.self, forKey: .share_36m)
+        self.houses = nested ? soldVal?.by_source : try? c.decode([String: Int].self, forKey: .houses)
     }
 }
 
@@ -495,7 +477,6 @@ struct AskPopulation: Decodable, Equatable {
             ?? self.positioned_asked
             ?? 0
         self.below_p25 = (try? c.decodeIfPresent(Int.self, forKey: .below_p25))
-            ?? self.in_band
             ?? 0
         self.by_source = (try? c.decode([String: Int].self, forKey: .by_source)) ?? [:]
         self.by_tier = try? c.decodeIfPresent([String: Int].self, forKey: .by_tier)
@@ -619,10 +600,7 @@ struct AskPlacement: Equatable {
     let milesLine: String?
     let venuesLine: String?
     let tone: Tone
-    let askFrac: Double
-    let p25Frac: Double
-    let p50Frac: Double
-    let p75Frac: Double
+    let strip: AskPriceStrip
 
     static let venueNames: [String: String] = [
         "bat": "BaT",
@@ -647,25 +625,25 @@ struct AskPlacement: Equatable {
         return "$" + Int(n.rounded()).formatted()
     }
 
-    static func formatHouses(_ houses: [String: Int]?) -> String? {
+    static func formatHouses(_ houses: [String: Int]?, limit: Int = 3) -> String? {
         guard let houses, !houses.isEmpty else { return nil }
         let entries = houses.filter { $0.value > 0 }.sorted {
             if $0.value != $1.value { return $0.value > $1.value }
             return $0.key < $1.key
         }
         guard !entries.isEmpty else { return nil }
-        let top = entries.prefix(3).map { k, n in
+        let top = entries.prefix(limit).map { k, n in
             "\(venueNames[k] ?? k) (\(n.formatted()))"
         }
-        let rest = entries.dropFirst(3).reduce(0) { $0 + $1.value }
+        let rest = entries.dropFirst(limit).reduce(0) { $0 + $1.value }
         let parts = rest > 0 ? top + ["+\(rest.formatted()) more"] : top
         return parts.joined(separator: ", ")
     }
 
-    /// Pure function turning a row's `position` + `ask` into the lines and strip coordinates shown on the card (`askPosition.ts`).
+    /// Sales-only placement for Browse and archived flat cards. The live board can
+    /// instead be positioned against asks, even when both distributions exist.
     static func placement(pos: AskPosition?, ask: Double) -> AskPlacement? {
-        guard let pos,
-              pos.sales >= 5,
+        guard let pos = ExploreAnalytics.usableCohort(pos),
               pos.p25.isFinite, pos.p50.isFinite, pos.p75.isFinite,
               pos.p25 > 0, pos.p50 > 0, pos.p75 > 0,
               pos.p25 <= pos.p50, pos.p50 <= pos.p75,
@@ -675,7 +653,6 @@ struct AskPlacement: Equatable {
         let diff = (ask - pos.p50) / pos.p50
         let pct = Int((abs(diff) * 100.0).rounded())
 
-        let tone: Tone = ask < pos.p25 ? .below : (ask > pos.p75 ? .above : .within)
         let headline: String
         if pct < 3 {
             headline = "At the \(cohort) median (\(dollars(pos.p50)))"
@@ -702,38 +679,107 @@ struct AskPlacement: Equatable {
 
         let venuesLine = formatHouses(pos.houses).map { "Recorded on \($0)" }
 
-        let lo = min(pos.p25, ask) * 0.85
-        let hi = max(pos.p75, ask) * 1.1
+        return AskPlacement(headline: headline, spreadLine: spreadLine, milesLine: milesLine, venuesLine: venuesLine,
+                            tone: ask < pos.p25 ? .below : (ask > pos.p75 ? .above : .within),
+                            strip: AskPriceStrip(ask: ask, low: pos.p25, median: pos.p50, high: pos.p75))
+    }
+}
+
+struct AskPriceStrip: Equatable {
+    let askFrac: Double
+    let p25Frac: Double
+    let p50Frac: Double
+    let p75Frac: Double
+
+    init(ask: Double, low: Double, median: Double, high: Double) {
+        let lo = min(low, ask) * 0.85
+        let hi = max(high, ask) * 1.1
         let span = max(hi - lo, 1)
         func frac(_ v: Double) -> Double {
             min(1, max(0, (v - lo) / span))
         }
 
-        return AskPlacement(
-            headline: headline,
-            spreadLine: spreadLine,
-            milesLine: milesLine,
-            venuesLine: venuesLine,
-            tone: tone,
-            askFrac: frac(ask),
-            p25Frac: frac(pos.p25),
-            p50Frac: frac(pos.p50),
-            p75Frac: frac(pos.p75)
-        )
+        askFrac = frac(ask)
+        p25Frac = frac(low)
+        p50Frac = frac(median)
+        p75Frac = frac(high)
     }
 }
 
-/// Visual strip placing the ask against the family cohort's p25–p75 sold band and p50 median (`ClassifiedArrivals.tsx`).
-struct AskPriceStripView: View {
-    let place: AskPlacement
+/// Each comparison travels with its own denominators and clock. The board's
+/// basis selects the leading comparison, never the meaning of its sibling.
+struct AskComparison: Identifiable {
+    enum Basis: String { case asked, sold }
+    let id: Basis
+    let title: String
+    let lines: [String]
+    let strip: AskPriceStrip?
 
-    private var dotColor: Color {
-        switch place.tone {
-        case .below: return .green
-        case .within: return .primary
-        case .above: return .orange
+    static let caution = "Family and model years only. Trim, equipment and condition may differ."
+
+    init?(_ basis: Basis, slice: AskPosition.PopulationSlice?, family: String, ask: Double?) {
+        guard let s = slice, s.n > 0 else { return nil }
+        id = basis
+        let count = NukeDisplay.count(s.n, basis == .asked ? "ask" : "sale")
+        let cohort = [s.yearSpan, family].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        title = [count, cohort].filter { !$0.isEmpty }.joined(separator: " · ")
+
+        var facts: [String] = []
+        let enough = s.thin != true && s.n >= (basis == .asked ? 10 : ExploreAnalytics.minSales)
+        // The fold can subtract self from asked.n and at_or_below only. The
+        // distribution, mileage and source counts still describe the full pool.
+        let sourceCount = s.by_source?.values.reduce(0, +)
+        let pool = sourceCount.flatMap { $0 != s.n ? "Source sample of \($0.formatted())" : nil }
+        let sources = AskPlacement.formatHouses(s.by_source, limit: .max)
+        let miles = s.miles.flatMap { m -> String? in
+            guard enough, m.n >= 10, let median = m.p50, median.isFinite, median > 0 else { return nil }
+            return "Median \(Int(median.rounded()).formatted()) mi (\(m.n.formatted()) readings)"
         }
+        if enough, let a = s.p25, let m = s.p50, let b = s.p75,
+           a > 0, a <= m, m <= b, b.isFinite {
+            let middle = "Median \(AskPlacement.dollars(m))"
+            let spread = "Middle half \(AskPlacement.dollars(a))–\(AskPlacement.dollars(b))"
+            if let ask, ask.isFinite, ask > 0 {
+                if let k = s.at_or_below, (0...s.n).contains(k) {
+                    facts.append("\(k.formatted()) of \(s.n.formatted()) at or below \(AskPlacement.dollars(ask))")
+                }
+                strip = AskPriceStrip(ask: ask, low: a, median: m, high: b)
+            } else {
+                strip = nil
+            }
+            if let pool { facts.append(pool) }
+            facts.append(middle)
+            facts.append(spread)
+        } else {
+            strip = nil
+            facts.append(enough ? "Price range unavailable" : "Too few prices for a range")
+            if let pool { facts.append(pool) }
+        }
+        if let sources { facts.append(sources) }
+        if let miles { facts.append(miles) }
+        if basis == .sold, let start = s.first_on, let end = s.last_on {
+            facts.append("Sold \(start) to \(end)")
+        }
+        if let clock = s.as_of, ProfileClock.date(clock) != nil {
+            // The asked window ends at the fold date, not the viewer’s local date.
+            let day = String(clock.prefix(10))
+            facts.append(basis == .asked ? "365 days before \(day)" : "Updated \(day)")
+        }
+        lines = facts
     }
+}
+
+extension AskPosition {
+    func comparisons(ask: Double?) -> [AskComparison] {
+        let asks = AskComparison(.asked, slice: asked, family: family, ask: ask)
+        let sales = AskComparison(.sold, slice: sold, family: family, ask: ask)
+        return (basis == "asked" ? [asks, sales] : [sales, asks]).compactMap { $0 }
+    }
+}
+
+/// Visual strip for the explicitly labelled distribution immediately above it.
+struct AskPriceStripView: View {
+    let place: AskPriceStrip
 
     var body: some View {
         GeometryReader { geo in
@@ -755,7 +801,7 @@ struct AskPriceStripView: View {
                     .frame(width: 1.5, height: 10)
                     .offset(x: medX)
                 Circle()
-                    .fill(dotColor)
+                    .fill(.primary)
                     .frame(width: 8, height: 8)
                     .offset(x: max(0, min(w - 8, askX - 4)))
             }
@@ -767,7 +813,7 @@ struct AskPriceStripView: View {
 }
 
 /// The captured classified listings read via `classified_ask_board` (`ClassifiedArrivals.tsx`),
-/// placing each asking price against its family's sold price band (`mv_family_year_prices`),
+/// showing the family's asking and recorded sale distributions separately,
 /// with fallback to raw `CapturedListings.read()` if the RPC is unavailable.
 struct CapturedListingsView: View {
     @State private var askBoard: AskBoard?
@@ -876,11 +922,13 @@ struct CapturedListingsView: View {
 
     private func askCoverageSentence(_ board: AskBoard) -> String {
         let p = board.population
-        var parts: [String] = [
-            "\(p.listings.formatted()) listings (\(window.label))",
-            "\(p.with_position.formatted()) placed vs cohort"
-        ]
-        if let pa = p.positioned_asked, pa > 0 {
+        var parts = ["\(NukeDisplay.count(p.listings, "listing")) (\(window.label))"]
+        if let sold = p.positioned_sold {
+            parts.append("\(sold.formatted()) placed vs sales")
+        } else if p.positioned_asked == nil, p.with_position > 0 {
+            parts.append("\(p.with_position.formatted()) placed vs cohort")
+        }
+        if let pa = p.positioned_asked {
             parts.append("\(pa.formatted()) placed vs asks")
         }
         if let ib = p.in_band, ib > 0 {
@@ -966,9 +1014,9 @@ struct CapturedListingsView: View {
         .buttonStyle(.plain)
     }
 
-    /// A sale on the board: location, mileage, seen and where the ask sits against comparable sales.
+    /// Place the asking price against each population the board supplied.
     @ViewBuilder private func askRowView(_ row: AskRow) -> some View {
-        let place = AskPlacement.placement(pos: row.position, ask: row.ask)
+        let comparisons = row.position?.comparisons(ask: row.ask) ?? []
         let facts = row.listingFacts
         NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(row.image, width: 1080), name: row.headline,
                         year: row.year, make: row.make, model: row.model,
@@ -980,12 +1028,26 @@ struct CapturedListingsView: View {
             }
             Text(ProfileClock.day(row.seen_at).map { "Seen \($0)" } ?? "Clock missing")
                 .font(.caption).foregroundStyle(.tertiary)
-            if let place {
+            if !comparisons.isEmpty {
+                ForEach(comparisons) { comparison in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(comparison.title).font(.caption.weight(.semibold))
+                        if let strip = comparison.strip, row.position?.basis == comparison.id.rawValue {
+                            AskPriceStripView(place: strip)
+                        }
+                        Text(comparison.lines.joined(separator: "\n"))
+                            .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+                }
+                Text(AskComparison.caution).font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let place = AskPlacement.placement(pos: row.position, ask: row.ask) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(place.headline)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(place.tone == .below ? Color.green : (place.tone == .above ? Color.orange : Color.primary))
-                    AskPriceStripView(place: place)
+                    AskPriceStripView(place: place.strip)
                     Text(place.spreadLine).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                     if let mLine = place.milesLine {
                         Text(mLine).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
@@ -993,6 +1055,8 @@ struct CapturedListingsView: View {
                     if let vLine = place.venuesLine {
                         Text(vLine).font(.caption2).foregroundStyle(.secondary)
                     }
+                    Text(AskComparison.caution).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.top, 2)
             }

@@ -53,7 +53,7 @@ const jobs = { as_of: '2026-10-19T19:00:00Z', coverage: { returned: 1, total_for
 
 const productivity = { as_of: '2026-10-19T19:00:00Z', range: { from: '2026-07-21', to: '2026-10-19' },
   totals: { days_with_activity: 9, self_confirmed_days: 0, customer_accepted_days: 0, operations_completed: 0, completions_accepted: 0 },
-  days: [{ day: '2026-10-15', image_evidence: 61, signed: { self_confirmed: false, customer_accepted: false } }], day_rate_jobs: [] };
+  days: [{ day: '2026-10-15', image_evidence: 61, vehicles_documented: 2, linked_photo_sessions: null, signed: { self_confirmed: false, customer_accepted: false } }], day_rate_jobs: [] };
 
 let root: Root, host: HTMLDivElement;
 beforeEach(() => {
@@ -113,7 +113,8 @@ describe('ProviderProfilePage for a visitor', () => {
     await render();
     expect(host.querySelector('a[href="/jobs/wo-1"]')?.textContent).toContain('Synthetic exhaust job');
     expect(host.textContent).toContain('9 of 91 days with activity');
-    expect(host.textContent).toContain('61 photos · not signed');
+    expect(host.textContent).toContain('61 photos · 2 vehicles · not signed');
+    expect(host.textContent).not.toContain('linked session');
   });
 
   it('asks a signed-out visitor to sign in to contact them through Nuke', async () => {

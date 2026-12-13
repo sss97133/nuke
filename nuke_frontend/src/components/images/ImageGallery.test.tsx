@@ -129,6 +129,42 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
     expect(fixture.fetch).toHaveBeenCalledOnce();
   });
 
+  it.each(['timeout', 'success'])('keeps photos usable during analysis and reports %s independently', async outcome => {
+    const onAnalysisRead = vi.fn(), onReadCount = vi.fn();
+    let finish!: () => void;
+    fixture.fetch.mockImplementationOnce((_id, _select, options) => {
+      options.onFirstPage({ rows: [...photos(3), photos(1)[0]], coverage: { loaded: 4, total: 1329 } });
+      return new Promise((resolve, reject) => {
+        finish = () => {
+          if (outcome === 'timeout') return reject(new Error('reading timed out'));
+          options.onLoadCoverage({ loaded: 5, total: 5 });
+          resolve(photos(5).map(row => ({ ...row, ai_byok_scene: 'exterior' })));
+        };
+      });
+    });
+    await mount({ onAnalysisRead, onReadCount });
+    expect(galleryPhotos()).toHaveLength(3);
+    expect(onAnalysisRead.mock.calls.at(-1)?.[0]).toMatchObject({ status: 'loading', images: [] });
+    expect(onReadCount.mock.calls.at(-1)?.[0]).toMatchObject({ shown: 3, partial: true });
+    await act(async () => { finish(); });
+    const read = onAnalysisRead.mock.calls.at(-1)?.[0];
+    if (outcome === 'timeout') {
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('could not finish loading');
+      expect(galleryPhotos()).toHaveLength(3);
+      expect(read).toMatchObject({ status: 'error', images: [], readAt: null });
+      await act(async () => galleryPhotos()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      expect(container.querySelector('[data-testid="lightbox-title"]')?.textContent).toBe('1 of 3');
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="lightbox-next"]')!.click());
+      expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(photos(3)[1].id);
+    } else {
+      expect(galleryPhotos()).toHaveLength(5);
+      expect(read.status).toBe('ready');
+      expect(read.images[0].ai_scan_metadata.byok_deep_analysis.scene_type).toBe('exterior');
+      expect(onReadCount.mock.calls.at(-1)?.[0]).toMatchObject({ shown: 5, partial: false });
+    }
+    expect(fixture.fetch).toHaveBeenCalledOnce();
+  });
+
   it('reports source failures without reusing a prior successful analysis population', async () => {
     fixture.fetch.mockRejectedValue(new Error('source unavailable'));
     const onAnalysisRead = vi.fn(), onReadCount = vi.fn();

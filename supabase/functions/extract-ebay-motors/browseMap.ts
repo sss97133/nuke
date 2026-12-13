@@ -28,7 +28,7 @@ export const tierOfYear = (y: number | null | undefined): number | null =>
 // ---- raw API shapes (only the fields read) -------------------------------------------------------------------
 
 export interface EbaySeller { username?: string; feedbackPercentage?: string; feedbackScore?: number; sellerAccountType?: string }
-export interface EbayMoney { value?: string; currency?: string }
+export interface EbayMoney { value?: string; currency?: string; convertedFromValue?: string; convertedFromCurrency?: string }
 export interface EbayItem {
   itemId?: string; legacyItemId?: string; title?: string; itemWebUrl?: string; description?: string; shortDescription?: string;
   price?: EbayMoney; currentBidPrice?: EbayMoney; bidCount?: number; buyingOptions?: string[];
@@ -93,6 +93,18 @@ export function priceOf(item: EbayItem): { amount: number | null; kind: "buy_it_
   const src = bid ? item.currentBidPrice : item.price;
   const n = src?.value != null ? Number(src.value) : NaN;
   return { amount: Number.isFinite(n) && n > 0 ? n : null, kind: src ? (bid ? "current_bid" : "buy_it_now") : "unknown", currency: src?.currency ?? null };
+}
+
+/**
+ * The seller's own price. A listing in another currency (EBAY_CA, read 2026-10-20) comes back with price.value converted to USD
+ * at the day's rate and the seller's amount in convertedFromValue / convertedFromCurrency; its USD value moves with the rate
+ * while the seller's price stays put, so the seller's amount is what is compared.
+ */
+export function originalPrice(s: EbayItem): { amount: number | null; currency: string | null; converted: boolean } {
+  const src = (s.buyingOptions?.includes("AUCTION") && s.currentBidPrice?.value ? s.currentBidPrice : s.price);
+  const converted = src?.convertedFromValue != null && !!src?.convertedFromCurrency;
+  const n = Number(converted ? src!.convertedFromValue : src?.value);
+  return { amount: Number.isFinite(n) && n > 0 ? n : null, currency: (converted ? src!.convertedFromCurrency : src?.currency) ?? null, converted };
 }
 
 /** An opening price is not a bid; fixed-price listings still carry their asking amount. */

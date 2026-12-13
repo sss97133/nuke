@@ -34,6 +34,8 @@ interface MobilePhotoDumpProps {
 
 export function UniversalImageUpload({ onClose, session, vehicleId, prefillFiles }: MobilePhotoDumpProps) {
   const user = session?.user;
+  const selectionOwner = React.useRef(user?.id);
+  const previews = React.useRef(new Set<string>());
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [sessions, setSessions] = useState<PhotoSession[]>([]);
   const [loading, setLoading] = useState(false);
@@ -46,7 +48,15 @@ export function UniversalImageUpload({ onClose, session, vehicleId, prefillFiles
   }, []);
 
   useEffect(() => {
-    if (!prefillFiles || prefillFiles.length === 0) return;
+    const urls = previews.current;
+    return () => {
+      urls.forEach(url => URL.revokeObjectURL(url));
+      urls.clear();
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (selectionOwner.current !== user?.id || !prefillFiles || prefillFiles.length === 0) return;
     if (photos.length > 0) return;
     void processFiles(prefillFiles);
   }, [prefillFiles]);
@@ -85,6 +95,7 @@ export function UniversalImageUpload({ onClose, session, vehicleId, prefillFiles
     try {
       const photoPromises = files.map(async (file) => {
         const preview = URL.createObjectURL(file);
+        previews.current.add(preview);
         const exif = await extractEXIF(file);
 
         return {
@@ -288,17 +299,13 @@ export function UniversalImageUpload({ onClose, session, vehicleId, prefillFiles
   };
 
   const handleUploadAll = async () => {
-    if (!user) return;
+    if (!user?.id || selectionOwner.current !== user.id) return;
 
     setUploading(true);
 
     try {
-      // Hand everything to the durable global upload queue (IndexedDB-backed:
-      // survives tab close/offline, retries with backoff, dedupes). It routes
-      // through ImageUploadService → canonical 'vehicle-data' bucket, variant
-      // generation, EXIF extraction, and the photo-pipeline-orchestrator
-      // trigger — the previous inline path wrote raw files to the legacy
-      // 'vehicle-images' bucket and blocked the UI for the whole upload.
+      // Hand each selection to the account that opened it. The upload service
+      // handles private papers and photos through their respective buckets.
       let queued = 0;
       for (const photoSession of sessions) {
         // Only an explicit choice or vehicle-page context binds these files.
@@ -309,7 +316,9 @@ export function UniversalImageUpload({ onClose, session, vehicleId, prefillFiles
           ? `${matched.year} ${matched.make} ${matched.model}`
           : (sessionVehicleId ? 'Vehicle' : 'Photo Inbox');
 
-        uploadQueue.addFiles(sessionVehicleId, vehicleName, photoSession.photos.map((p) => p.file));
+        const accepted = await uploadQueue.addFiles(sessionVehicleId, vehicleName,
+          photoSession.photos.map((p) => p.file), user.id);
+        if (!accepted) return;
         queued += photoSession.photos.length;
       }
 
@@ -330,6 +339,8 @@ export function UniversalImageUpload({ onClose, session, vehicleId, prefillFiles
   const formatTimeRange = (start: Date, end: Date) => {
     return `${formatTime(start)} - ${formatTime(end)}`;
   };
+
+  if (selectionOwner.current !== user?.id) return null;
 
   return (
     <div className="mobile-photo-dump">

@@ -45,27 +45,28 @@ export class ImageDuplicateLinker {
     filename: string,
     exifData: any,
     uploaderId: string,
-    uploaderOrgId?: string
+    uploaderOrgId?: string,
+    client = supabase
   ): Promise<LinkResult> {
     try {
-      console.log(`🔑 [DuplicateLinker] Checking image "${filename}" for duplicates...`);
+      if (client === supabase) console.log(`🔑 [DuplicateLinker] Checking image "${filename}" for duplicates...`);
 
       // SAFETY: Cross-vehicle contamination is unacceptable.
       // Only auto-link when we have a true image-identity match (hash-based).
       // Filename/EXIF similarity can collide across vehicles and must never auto-assign vehicle_id.
-      const matches = await this.findByHashSignature(imageId);
+      const matches = await this.findByHashSignature(imageId, client);
       
       if (matches.length === 0) {
-        console.log(`🔑 [DuplicateLinker] No duplicates found for "${filename}"`);
+        if (client === supabase) console.log(`🔑 [DuplicateLinker] No duplicates found for "${filename}"`);
         return { isDuplicate: false, serviceRelationshipCreated: false };
       }
       
       // 3. Pick best match
       const bestMatch = matches[0];
-      console.log(`🔑 [DuplicateLinker] Found duplicate! Vehicle: ${bestMatch.vehicleInfo.year} ${bestMatch.vehicleInfo.make} ${bestMatch.vehicleInfo.model}`);
+      if (client === supabase) console.log(`🔑 [DuplicateLinker] Found duplicate! Vehicle: ${bestMatch.vehicleInfo.year} ${bestMatch.vehicleInfo.make} ${bestMatch.vehicleInfo.model}`);
       
       // 4. Update the new image to point to the same vehicle
-      await supabase
+      await client
         .from('vehicle_images')
         .update({
           vehicle_id: bestMatch.vehicleId,
@@ -83,7 +84,8 @@ export class ImageDuplicateLinker {
           bestMatch.vehicleId,
           uploaderOrgId,
           uploaderId,
-          'duplicate_image_match'
+          'duplicate_image_match',
+          client
         );
       }
       
@@ -256,8 +258,8 @@ export class ImageDuplicateLinker {
    * Find duplicates by true identity: file/perceptual/dhash match.
    * This is the ONLY safe basis for auto-linking images across vehicles.
    */
-  private static async findByHashSignature(imageId: string): Promise<DuplicateMatch[]> {
-    const { data: img, error: imgErr } = await supabase
+  private static async findByHashSignature(imageId: string, client: typeof supabase): Promise<DuplicateMatch[]> {
+    const { data: img, error: imgErr } = await client
       .from('vehicle_images')
       .select('id, file_hash, perceptual_hash, dhash')
       .eq('id', imageId)
@@ -280,7 +282,7 @@ export class ImageDuplicateLinker {
 
     if (orParts.length === 0) return [];
 
-    const { data, error } = await supabase
+    const { data, error } = await client
       .from('vehicle_images')
       .select(`
         id,
@@ -314,11 +316,12 @@ export class ImageDuplicateLinker {
     vehicleId: string,
     organizationId: string,
     userId: string,
-    source: string
+    source: string,
+    client: typeof supabase
   ): Promise<boolean> {
     try {
       // Check if relationship already exists
-      const { data: existing } = await supabase
+      const { data: existing } = await client
         .from('organization_vehicles')
         .select('id, relationship_type')
         .eq('vehicle_id', vehicleId)
@@ -327,7 +330,7 @@ export class ImageDuplicateLinker {
       
       if (existing) {
         // Update existing - might want to change status to active
-        await supabase
+        await client
           .from('organization_vehicles')
           .update({
             status: 'active',
@@ -340,7 +343,7 @@ export class ImageDuplicateLinker {
       }
       
       // Create new relationship
-      const { error } = await supabase
+      const { error } = await client
         .from('organization_vehicles')
         .insert({
           vehicle_id: vehicleId,

@@ -1,3 +1,4 @@
+import type { PriceFacts } from './hooks/useVehiclePriceFacts';
 import { formatCurrencyAmount } from '../../utils/currency';
 
 // Explicit ISO codes supported by the existing currency utility; never a default denomination.
@@ -15,16 +16,41 @@ const lotKey = (value: unknown): string | null => {
   } catch { return null; }
 };
 
-/** A current episode's currency cannot denominate another source/amount's price. */
+type BidFact = Pick<PriceFacts, 'price_amount' | 'source_url' | 'price_live'> & Partial<PriceFacts>;
+
+export function isEndedBatBid(fact: BidFact | null): boolean {
+  return !!fact?.vehicle_id && fact.price_live === false && fact.price_kind === 'bid'
+    && fact.outcome === 'reserve_not_met' && fact.bid_from === 'high_bid'
+    && fact.sold_amount === null && fact.sold_on === null && !!fact.bid_on
+    && !!fact.price_amount && fact.price_amount === fact.bid_amount
+    && /^https:\/\/bringatrailer\.com\/listing\/[a-z0-9-]+\/?$/.test(fact.source_url ?? '');
+}
+
+// The price and its optional proof arrive independently. Never attach an old
+// result to another route, a later sale, or even a different bid on this lot.
+function endedCurrency(fact: BidFact, proof: unknown): string | null {
+  if (!isEndedBatBid(fact) || !proof || typeof proof !== 'object') return null;
+  const row = proof as Record<string, unknown>;
+  if (row.basis !== 'bat_reserve_not_met_offer_v1' || row.vehicle_id !== fact.vehicle_id
+    || row.source_url !== fact.source_url?.replace(/\/$/, '') || row.amount !== fact.price_amount
+    || typeof row.auction_event_id !== 'string' || !row.auction_event_id
+    || typeof row.ended_at !== 'string' || typeof row.observed_at !== 'string'
+    || !(Date.parse(row.ended_at) <= Date.parse(row.observed_at))
+    || new Date(row.ended_at).toISOString().slice(0, 10) !== fact.bid_on) return null;
+  return recordedCurrency(row.currency_code);
+}
+
 export function currentBidEvidenceAmount(
-  fact: { price_amount: number | null; source_url: string | null },
+  fact: BidFact,
   pulse: { listing_url: string; current_bid: number | null; currency_code?: string | null } | null,
+  endedProof?: unknown,
 ): string {
   const amount = fact.price_amount;
   if (amount == null || !Number.isFinite(amount)) return 'Unrecorded';
-  const currency = recordedCurrency(pulse?.currency_code);
   const sameLot = lotKey(fact.source_url) != null && lotKey(fact.source_url) === lotKey(pulse?.listing_url);
-  return sameLot && pulse?.current_bid === amount && currency
+  const currency = fact.price_live === true && sameLot && pulse?.current_bid === amount
+    ? recordedCurrency(pulse.currency_code) : endedCurrency(fact, endedProof);
+  return currency
     ? formatCurrencyAmount(amount, { currency, maximumFractionDigits: 2 })
     : `${amount.toLocaleString('en-US')} (currency unrecorded)`;
 }

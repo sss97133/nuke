@@ -128,11 +128,11 @@ function GarageContent({ dashboard }: { dashboard: VehiclesDashboardState }) {
                 }}
                 onDragOver={event => { if (!signedIn || !hasFiles(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropOn(vehicle.id); }}
                 onDragLeave={() => setDropOn(current => current === vehicle.id ? null : current)}
-                onDrop={event => { if (!signedIn || !hasFiles(event)) return; event.preventDefault(); event.stopPropagation(); setDropOn(null); addFilesToVehicle(vehicle, [...event.dataTransfer.files]); }}>
+                onDrop={event => { if (!signedIn || !hasFiles(event)) return; event.preventDefault(); event.stopPropagation(); setDropOn(null); addFilesToVehicle(vehicle, [...event.dataTransfer.files], dashboard.viewerId); }}>
                 <GarageVehicleCard vehicle={vehicle} viewMode={viewMode} onRefresh={refresh} axis={axis} />
                 {signedIn && !sheets[vehicle.id] && <button type="button" className="garage-card-corner" aria-label={`Open the agent for ${[vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ')}`}
                   title="Open this car's agent" onClick={() => setSheet({ kind: 'agent', vehicle })} />}
-                {menu?.vehicle.id === vehicle.id && <GarageCardMenu vehicle={vehicle} x={menu.x} y={menu.y} onClose={() => setMenu(null)} onSheet={setSheet} onMerge={keeper => setMerge({ keeper, duplicate: null })} onDisclaim={setDisclaim} />}
+                {menu?.vehicle.id === vehicle.id && <GarageCardMenu vehicle={vehicle} viewerId={dashboard.viewerId} x={menu.x} y={menu.y} onClose={() => setMenu(null)} onSheet={setSheet} onMerge={keeper => setMerge({ keeper, duplicate: null })} onDisclaim={setDisclaim} />}
                 {sheets[vehicle.id] && <GarageSheetPanel key={sheets[vehicle.id]} sheet={{ kind: sheets[vehicle.id], vehicle }} onClose={() => closeSheet(vehicle.id)} />}
               </div>)}
             </div>

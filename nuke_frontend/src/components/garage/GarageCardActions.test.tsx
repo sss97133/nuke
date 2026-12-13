@@ -16,7 +16,8 @@ vi.mock('../../lib/supabase', () => {
 vi.mock('../../services/globalUploadQueue', () => ({ uploadQueue: { addFiles: vi.fn() } }));
 vi.mock('../PrefetchLink', () => ({ default: ({ to, children, ...props }: any) => <a href={to} {...props}>{children}</a> }));
 
-import { GarageCardMenu, GarageDisclaimBar, GarageSheetPanel, ProposalRow } from './GarageCardActions';
+import { addFilesToVehicle, GarageCardMenu, GarageDisclaimBar, GarageSheetPanel, ProposalRow } from './GarageCardActions';
+import { uploadQueue } from '../../services/globalUploadQueue';
 
 const vehicle = { id: '11111111-1111-4111-8111-111111111111', year: 1973, make: 'Fixture', model: 'Coupe', relationship_type: 'OWNER' } as GarageVehicle;
 const proposal = { id: 'p-1', writer: 'record_vehicle_statement', summary: 'Keep your words in the log book as a fact: “rear axle is posi”', token: 'signed.token' };
@@ -98,12 +99,23 @@ it('the log book lists the account’s own kept sessions beside its notes', asyn
 });
 
 const viewer = '22222222-2222-4222-8222-222222222222';
+it('binds a picked paper to the garage viewer and ignores unsigned drops', async () => {
+  const paper = new File(['paper'], 'title.jpg', { type: 'image/jpeg' });
+  addFilesToVehicle(vehicle, [paper], null);
+  expect(uploadQueue.addFiles).not.toHaveBeenCalled();
+  await act(async () => root.render(<GarageCardMenu vehicle={vehicle} viewerId={viewer} x={10} y={10}
+    onClose={vi.fn()} onSheet={vi.fn()} onMerge={vi.fn()} />));
+  const picker = host.querySelector('input[type=file]')!;
+  Object.defineProperty(picker, 'files', { value: [paper] });
+  await act(async () => { picker.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(uploadQueue.addFiles).toHaveBeenCalledExactlyOnceWith(vehicle.id, '1973 Fixture Coupe', [paper], viewer);
+});
 const tie = { table: 'vehicle_contributors', row_id: 'c-1', kind: 'contributor:photographer' };
 const perm = { table: 'vehicle_user_permissions', row_id: 'p-1', kind: 'permission:contributor' };
 
 it('the card menu offers Not my vehicle and hands the car to the confirm step', async () => {
   const onDisclaim = vi.fn(); const onClose = vi.fn();
-  await act(async () => root.render(<GarageCardMenu vehicle={vehicle} x={10} y={10} onClose={onClose} onSheet={vi.fn()} onMerge={vi.fn()} onDisclaim={onDisclaim} />));
+  await act(async () => root.render(<GarageCardMenu vehicle={vehicle} viewerId="fixture-owner" x={10} y={10} onClose={onClose} onSheet={vi.fn()} onMerge={vi.fn()} onDisclaim={onDisclaim} />));
   await act(async () => button('Not my vehicle…')!.click());
   expect(onDisclaim).toHaveBeenCalledWith(vehicle); expect(onClose).toHaveBeenCalled();
   expect(rpc).not.toHaveBeenCalled();

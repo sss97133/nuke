@@ -27,14 +27,16 @@ export interface ImageMetadata {
   };
 }
 
-export async function extractImageMetadata(file: File): Promise<ImageMetadata> {
+export async function extractImageMetadata(file: File, signal?: AbortSignal): Promise<ImageMetadata> {
+  // A queued upload can span a login change. Keep filenames, EXIF and GPS out of the shared console.
+  const diagnostics = signal ? undefined : console;
   const metadata: ImageMetadata = {
     fileName: file.name,
     fileSize: file.size,
   };
 
   try {
-    console.log('Extracting EXIF data from:', file.name);
+    diagnostics?.log('Extracting EXIF data from:', file.name);
     
     // Extract EXIF data with more comprehensive options
     const exifData = await exifr.parse(file, {
@@ -48,23 +50,23 @@ export async function extractImageMetadata(file: File): Promise<ImageMetadata> {
       ]
     });
 
-    console.log('Raw EXIF data:', exifData);
+    diagnostics?.log('Raw EXIF data:', exifData);
 
     if (exifData) {
       // Extract date taken - try multiple fields
       if (exifData.DateTimeOriginal) {
         metadata.dateTaken = new Date(exifData.DateTimeOriginal);
-        console.log('Found DateTimeOriginal:', metadata.dateTaken);
+        diagnostics?.log('Found DateTimeOriginal:', metadata.dateTaken);
       } else if (exifData.DateTime) {
         metadata.dateTaken = new Date(exifData.DateTime);
-        console.log('Found DateTime:', metadata.dateTaken);
+        diagnostics?.log('Found DateTime:', metadata.dateTaken);
       } else if (exifData.CreateDate) {
         metadata.dateTaken = new Date(exifData.CreateDate);
-        console.log('Found CreateDate:', metadata.dateTaken);
+        diagnostics?.log('Found CreateDate:', metadata.dateTaken);
       }
 
       // Extract GPS coordinates - try multiple field names and handle different formats
-      console.log('Raw EXIF GPS data:', {
+      diagnostics?.log('Raw EXIF GPS data:', {
         latitude: exifData.latitude,
         longitude: exifData.longitude,
         GPSLatitude: exifData.GPSLatitude,
@@ -79,11 +81,11 @@ export async function extractImageMetadata(file: File): Promise<ImageMetadata> {
       // Handle GPS reference directions (N/S for latitude, E/W for longitude)
       if (exifData.GPSLatitudeRef === 'S' && lat > 0) {
         lat = -lat;
-        console.log('Applied South latitude correction:', lat);
+        diagnostics?.log('Applied South latitude correction:', lat);
       }
       if (exifData.GPSLongitudeRef === 'W' && lon > 0) {
         lon = -lon;
-        console.log('Applied West longitude correction:', lon);
+        diagnostics?.log('Applied West longitude correction:', lon);
       }
       
       if (lat && lon) {
@@ -94,10 +96,10 @@ export async function extractImageMetadata(file: File): Promise<ImageMetadata> {
             latitude: lat,
             longitude: lon,
           };
-          console.log('Final GPS coordinates after processing:', lat, lon);
+          diagnostics?.log('Final GPS coordinates after processing:', lat, lon);
           
           // Reverse geocode to get city/state (async, don't block)
-          reverseGeocode(lat, lon).then(address => {
+          reverseGeocode(lat, lon, signal).then(address => {
             if (address) {
               // Parse address into city/state
               const parts = address.split(', ');
@@ -105,23 +107,23 @@ export async function extractImageMetadata(file: File): Promise<ImageMetadata> {
                 metadata.location.city = parts[0];
                 metadata.location.state = parts[1];
                 metadata.location.address = address;
-                console.log('Reverse geocoded location:', metadata.location);
+                diagnostics?.log('Reverse geocoded location:', metadata.location);
                 
                 // Update database if image already exists (for new uploads, this will be in exifPayload)
                 // This is a best-effort update, won't block upload
               }
             }
           }).catch(err => {
-            console.warn('Reverse geocoding failed (non-blocking):', err);
+            diagnostics?.warn('Reverse geocoding failed (non-blocking):', err);
           });
           
           // Log if coordinates seem unusual for US locations
           if (lat < 24 || lat > 49 || lon > -66 || lon < -125) {
-            console.warn('GPS coordinates appear to be outside US bounds - photo may have incorrect location data');
-            console.warn('Expected US bounds: lat 24-49, lon -125 to -66');
+            diagnostics?.warn('GPS coordinates appear to be outside US bounds - photo may have incorrect location data');
+            diagnostics?.warn('Expected US bounds: lat 24-49, lon -125 to -66');
           }
         } else {
-          console.warn('Invalid GPS coordinates found:', lat, lon);
+          diagnostics?.warn('Invalid GPS coordinates found:', lat, lon);
         }
       }
 
@@ -131,7 +133,7 @@ export async function extractImageMetadata(file: File): Promise<ImageMetadata> {
           make: exifData.Make,
           model: exifData.Model
         };
-        console.log('Found camera info:', metadata.camera);
+        diagnostics?.log('Found camera info:', metadata.camera);
       }
 
       // Extract technical camera settings - store both raw values AND formatted strings
@@ -158,7 +160,7 @@ export async function extractImageMetadata(file: File): Promise<ImageMetadata> {
       
       if (Object.keys(technical).length > 0) {
         metadata.technical = technical;
-        console.log('Found technical settings:', metadata.technical);
+        diagnostics?.log('Found technical settings:', metadata.technical);
       }
 
       // Extract dimensions
@@ -167,35 +169,38 @@ export async function extractImageMetadata(file: File): Promise<ImageMetadata> {
           width: exifData.ImageWidth,
           height: exifData.ImageHeight
         };
-        console.log('Found dimensions:', metadata.dimensions);
+        diagnostics?.log('Found dimensions:', metadata.dimensions);
       }
     } else {
-      console.log('No EXIF data found in', file.name);
+      diagnostics?.log('No EXIF data found in', file.name);
     }
   } catch (error) {
-    console.error('Failed to extract EXIF data from', file.name, error);
+    diagnostics?.error('Failed to extract EXIF data from', file.name, error);
   }
 
-  console.log('Final metadata for', file.name, ':', metadata);
+  diagnostics?.log('Final metadata for', file.name, ':', metadata);
   return metadata;
 }
 
-export async function reverseGeocode(latitude: number, longitude: number): Promise<string | null> {
+export async function reverseGeocode(latitude: number, longitude: number, signal?: AbortSignal): Promise<string | null> {
+  if (signal?.aborted) return null;
+  const diagnostics = signal ? undefined : console;
   try {
-    console.log(`Reverse geocoding: ${latitude}, ${longitude}`);
+    diagnostics?.log(`Reverse geocoding: ${latitude}, ${longitude}`);
     
     // Validate coordinates are reasonable for US locations
     if (latitude < 24 || latitude > 49 || longitude > -66 || longitude < -125) {
-      console.warn('GPS coordinates appear to be outside US bounds:', latitude, longitude);
+      diagnostics?.warn('GPS coordinates appear to be outside US bounds:', latitude, longitude);
     }
     
     const response = await fetch(
-      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`,
+      { signal }
     );
     
     if (response.ok) {
       const data = await response.json();
-      console.log('Reverse geocode API response:', data);
+      diagnostics?.log('Reverse geocode API response:', data);
       
       const parts = [];
       
@@ -207,13 +212,13 @@ export async function reverseGeocode(latitude: number, longitude: number): Promi
       if (data.countryName) parts.push(data.countryName);
       
       const result = parts.join(', ') || null;
-      console.log('Final geocoded address:', result);
+      diagnostics?.log('Final geocoded address:', result);
       return result;
     } else {
-      console.error('Reverse geocoding API error:', response.status, response.statusText);
+      diagnostics?.error('Reverse geocoding API error:', response.status, response.statusText);
     }
   } catch (error) {
-    console.warn('Failed to reverse geocode coordinates', error);
+    diagnostics?.warn('Failed to reverse geocode coordinates', error);
   }
   
   return null;

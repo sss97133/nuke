@@ -289,6 +289,8 @@ jobs:
         run: createdb dm_asks_live_ci
       - name: Verify the live asks fold, its rule rows, liveness clocks, cursor, cap, endings and grants
         run: psql -X -v ON_ERROR_STOP=1 -d dm_asks_live_ci -f supabase/sql/test_classified_asks_live.sql
+      - name: Verify classified fold commits, population cancellation, overlap and rollback
+        run: python3 scripts/ci/test-classified-fold-receipts.py --ci-service
       - name: Create disposable bounded pipeline pulse database
         run: createdb dm_pulse_bounded_ci
       - name: Verify exact capped and unavailable pulse readings
