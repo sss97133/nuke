@@ -105,6 +105,7 @@
   line-height: 1.5;
 }
 .market-line__sample summary { width: fit-content; cursor: pointer; font-weight: 500; padding: 4px 0; }
+.market-line__mix { display: block; color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
 .market-line__sample summary:focus-visible { outline: 2px solid var(--accent); }
 .market-line__sample div { color: var(--text-secondary); }
 .market-line__sample table { color: var(--text); font: inherit; margin: 6px 0 12px; width: min(100%, 400px); border-collapse: collapse; }

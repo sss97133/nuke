@@ -41,6 +41,11 @@ struct PaceSeries: Equatable {
         let from, through, baseFrom: String
         let allSources: Int
         let byHouse: [House]
+        struct Movement: Decodable, Equatable {
+            let house: String
+            let change, others: Int
+        }
+        let movement: Movement?
     }
 
     struct Range: Equatable {
@@ -206,6 +211,14 @@ enum MarketLineText {
         let sub = r.map { "\(range.label) · \(s.windowDays)-day average to \(day($0.end))" } ?? ""
         return Face(value: pace(latest, measure), lead: lead, sub: sub)
     }
+    /// Display only the sales attribution supplied by the pace reader.
+    static func houseMovement(_ r: PaceSeries.Range, _ range: MarketRange, _ measure: PaceMeasure) -> String? {
+        guard range != .all, measure == .sales, r.enough, let item = r.sample?.movement,
+              !item.house.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        func signed(_ n: Int) -> String { (n > 0 ? "+" : n < 0 ? "−" : "") + grouped(abs(Double(n))) }
+        return "\(item.house) \(signed(item.change)) · Other houses \(signed(item.others))"
+    }
+
     static func sampleLabel(_ r: PaceSeries.Range, days: Int) -> String? {
         guard let n = r.n30End else { return nil }
         if let sample = r.sample {
@@ -294,8 +307,14 @@ struct MarketLineView: View {
                 DisclosureGroup(isExpanded: $expanded) {
                     sampleDetail(r, days: series.windowDays)
                 } label: {
-                    Text(label).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
-                        .frame(minHeight: 44, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(label).fontWeight(.medium)
+                        if let mix = MarketLineText.houseMovement(r, range, measure) {
+                            Text(mix).foregroundStyle(.primary)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44, alignment: .leading)
                 }
                 .font(.caption.monospacedDigit())
                 .accessibilityIdentifier("market-line.sample")
@@ -343,6 +362,10 @@ struct MarketLineView: View {
                     .foregroundStyle(.secondary)
                 if range != .all, let base = r.n30Start {
                     Text("Compared with \(MarketLineText.grouped(base)) measured sales in the \(days) days through \(MarketLineText.day(r.start, withYear: true))")
+                }
+                if MarketLineText.houseMovement(r, range, measure) != nil {
+                    Text("Change in recorded sales against the earlier window. A zero can mean missing coverage.")
+                        .foregroundStyle(.secondary)
                 }
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
                     GridRow {
