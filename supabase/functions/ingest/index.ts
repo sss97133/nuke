@@ -527,6 +527,23 @@ async function matchOrCreateVehicle(
     }
   }
 
+  // ── Tier 2a': the held Facebook listing, by its id ────────────
+  // marketplace_listings is keyed on facebook_id; its url is stored with www and a trailing slash, so the raw url
+  // match above misses a listing this function is handed in the short form.
+  const facebookItemId = platform === "facebook_marketplace" ? parsed.url?.match(/\/marketplace\/item\/(\d+)/)?.[1] ?? null : null;
+  if (facebookItemId) {
+    const { data: heldMatch } = await supabaseAdmin
+      .from("marketplace_listings")
+      .select("vehicle_id")
+      .eq("facebook_id", facebookItemId)
+      .not("vehicle_id", "is", null)
+      .maybeSingle();
+    if (heldMatch?.vehicle_id) {
+      await enrichVehicle(heldMatch.vehicle_id, parsed, platform);
+      return { vehicleId: heldMatch.vehicle_id, isNew: false, matchTier: 2, matchConfidence: 0.99, matchBasis: "facebook_id" };
+    }
+  }
+
   // ── Tier 2b: URL match in vehicle_events.source_url ───────────
   if (parsed.url && platform !== "collecting_cars") {
     const { data: eventUrlMatch } = await supabaseAdmin
@@ -543,8 +560,17 @@ async function matchOrCreateVehicle(
     }
   }
 
-  // ── Tier 2c: URL match in vehicles.listing_url ────────────────
+  // ── Tier 2c: the listing key in vehicles.listing_url ──────────
+  // One listing, one key (normalize_listing_url_key): another writer's spelling of the same url (www, trailing
+  // slash, query) is the same listing. vehicle_for_listing_key follows a merged holder to the survivor. The raw
+  // string match below stays as the fallback when the key read fails.
   if (canonicalUrl && platform !== "collecting_cars") {
+    const keyRead = await supabaseAdmin.rpc("vehicle_for_listing_key", { p_url: canonicalUrl });
+    if (keyRead.error) console.error("vehicle_for_listing_key error (falling back to the raw url):", keyRead.error.message);
+    else if (typeof keyRead.data === "string" && keyRead.data) {
+      await enrichVehicle(keyRead.data, parsed, platform);
+      return { vehicleId: keyRead.data, isNew: false, matchTier: 2, matchConfidence: 0.95, matchBasis: "listing_key" };
+    }
     const { data: listingUrlMatch } = await supabaseAdmin
       .from("vehicles")
       .select("id")
