@@ -278,8 +278,62 @@ def find_checks(run, sql):
         change = "jsonb_set(card,'{" + field + "}','" + json.dumps(value) + "')"
         check("exclude " + field, sql("begin; update classified_asks_live set card=" + change +
               " where vehicle_id in (select vehicle_id from vehicle_card_claims);" + both + ";rollback") == "0|0|")
+    marketplace_screen_checks(run, sql, board)
     run("-f", down, "-f", down)
     check("board rollback exact", sql("select pg_get_functiondef(oid) from pg_proc where proname='classified_ask_board_scoped'") == old)
+
+
+def marketplace_screen_checks(run, sql, board):
+    up = "supabase/migrations/20261213143133_marketplace_price_basis.sql"
+    down = "supabase/rollbacks/20261213143133_marketplace_price_basis_down.sql"
+    functions = """select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig from pg_proc
+        where proname in ('classified_asks_live_compute','classified_low_ask_until') order by oid"""
+    before = sql(functions)
+    # Reuse the qualified Charger. Only the derived board and local fixtures change.
+    sql("""update classified_asks_live set source_platform='facebook_marketplace',
+            card=card||'{"source":"facebook_marketplace","price_kind":null,
+                           "url":"https://www.facebook.com/marketplace/item/987654321"}'
+          where vehicle_id in (select vehicle_id from vehicle_card_claims);
+        create view marketplace_listings as
+          select vehicle_id,'987654321'::text as facebook_id,current_price,
+                 coalesce(current_setting('fixture.text',true),'Rust free Charger project, no engine') description,
+                 card->>'url' as url,witnessed_at as last_seen_at,'active'::text as status
+          from classified_asks_live where vehicle_id in (select vehicle_id from vehicle_card_claims)""")
+    snapshot = """select vehicle_id,event_id,folded_at,witnessed_at,live_until,
+        md5((card-'marketplace_ask_screened')::text) from classified_asks_live order by vehicle_id"""
+    prior = sql(snapshot)
+    run("-f", up, "-f", up)
+    screen = "classified_marketplace_ask_screen"
+    signature = screen + "(uuid,text,numeric,timestamptz)"
+    check("preserves ordinary asks, clocks and source fields", sql(snapshot) == prior)
+    check("fold text check stays internal", sql(f"""select not has_function_privilege('anon','{signature}','execute')
+        and not has_function_privilege('authenticated','{signature}','execute')
+        and has_function_privilege('service_role','{signature}','execute')""") == "t")
+    check("recent project seeded and surfaced anonymously", sql(board("true,false,p_make=>'Dodge'")) == "1|1|")
+    for marker in ["card-'marketplace_ask_screened'", """card||'{"marketplace_ask_screened":false}'""",
+                   """card||'{"marketplace_ask_screened":"true"}'"""]:
+        change = "begin; update classified_asks_live set card=" + marker + " where vehicle_id in (select vehicle_id from vehicle_card_claims);"
+        check("no promotion with " + marker, sql(change + board("true,false,p_make=>'Dodge'") + ";rollback") == "0|0|")
+        check("keep in ordinary inventory", sql(change + board("false,false,p_make=>'Dodge'") + ";rollback") == "1|1|")
+    for phrase, want in [
+        ("Mustang wheels and tires\n5x114.3 lug pattern", "f"),
+        ("CORSA Xtreme Cat-Back 2024 Ford Mustang", "f"),
+        ("24x12 on 35s trade", "f"), ("parting out my 1969 Camaro", "f"),
+        ("Silverado 4x4 2900 down payment w.a.c", "f"), ("$3,000 down", "f"),
+        ("2500 de inicial", "f"), ("$725/mo", "f"), ("  ", "f"), ("$10,000", "f"),
+        ("No motor, no transmission. Project.", "t"), ("Parts truck, take the whole truck.", "t"),
+        ("New wheels and tires. Starts and runs.", "t"), ("Top down driving", "t")
+    ]:
+        call = f"select {screen}(vehicle_id,url,current_price,last_seen_at) from marketplace_listings"
+        check("screen " + repr(phrase), sql("set fixture.text='" + phrase + "';" + call) == want)
+    for args in ["gen_random_uuid(),url,current_price,last_seen_at", "vehicle_id,url||'9',current_price,last_seen_at",
+                 "vehicle_id,url,current_price+1,last_seen_at", "vehicle_id,url,current_price,last_seen_at+interval '1 hour'"]:
+        check("no cross-ad evidence " + args, sql(f"select {screen}({args}) from marketplace_listings") == "f")
+    check("new fold compiles on current schema", sql("""select count(*)>0 from classified_asks_live_compute(
+        array['00000000-0000-4000-8000-000000000004'::uuid])""") == "t")
+    run("-f", down, "-f", down)
+    check("seller text rollback exact", sql(functions) == before and sql(snapshot) == prior)
+
 
 
 def tests(env, ci_service=False):
