@@ -48,17 +48,24 @@ export function currentLead(row: AskRow, now: number) {
 
 function match(row: AskRow, looks: Look[]) {
   const make = clean(row.make), model = clean(row.model), family = clean(row.position?.family_id);
-  let same = 0, related = 0, era = 0;
+  let same = 0, related = 0, era = 0, modelEra = 0;
   for (const [i, look] of looks.entries()) {
     // Recent independent choices matter more than a long-ago click.
     const weight = 1 / (1 + i);
     const close = row.year && look.year && Math.abs(look.year - row.year) <= 5;
     if (close) era += weight;
     if (make !== look.make) continue;
-    if ((family && family === look.family) || (model && model === look.model)) same += weight;
-    else related += weight;
+    if ((family && family === look.family) || (model && model === look.model)) {
+      same += weight;
+      // Use the nearest years only within a model the visitor actually opened.
+      // An unrelated open in 2024 should not steer a 1967 Corvette toward a C8.
+      if (row.year && look.year) {
+        const gap = Math.abs(row.year - look.year);
+        modelEra += weight * (gap <= 5 ? 1 : gap <= 15 ? 0.5 : 0);
+      }
+    } else related += weight;
   }
-  return { same, related, era };
+  return { same, related, era, modelEra };
 }
 
 // A ranking within already qualified leads, never a grade or valuation.
@@ -70,11 +77,12 @@ export function rankFinds(pool: AskRow[], history: Look[], now: number, take = 6
   const candidates = pool.flatMap(row => {
     if (!currentLead(row, now) || seen.has(row.vehicle_id)) return [];
     seen.add(row.vehicle_id);
-    const { same, related, era } = match(row, looks);
+    const { same, related, era, modelEra } = match(row, looks);
     const title = clean(row.title_status);
     const caution = !!(title && !['clean','clean title','clear'].includes(title)) || !!row.odometer;
     const floor = row.position!.asked!.at_or_below === 0;
-    const interest = 8 * Math.min(1, same) + 3 * Math.min(1, related) + Math.min(1, era);
+    const interest = 8 * Math.min(1, same) + 5 * Math.min(1, modelEra)
+      + 3 * Math.min(1, related) + (same ? 0 : Math.min(1, era));
     // Favour a clear comparison over generic dealer stock on a cold start.
     const basis = (floor ? 2 : 0) + (row.seller_type === 'private seller' ? 1 : 0)
       - (row.seller_type === 'dealer' ? 1 : 0) - (caution ? 2 : 0);
