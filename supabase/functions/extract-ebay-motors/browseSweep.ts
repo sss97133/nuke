@@ -24,7 +24,7 @@ import { aspectFilterFor, BrowseClient, ItemGone, QuotaExceeded, yearAspect } fr
 import { CLASS_RANK, classifySeller, currentEpisodePrice, type EbayItem, type IdentityClaim, linkVin, listingKey, originalPrice, TIERS, toLanding, type SellerClass } from "./browseMap.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { landPlace, newPlaceCtx } from "./browsePlace.ts";
-import { deletedLookup, handleHashes, type Lookup, tombstoneItem } from "./deletedMembers.ts";
+import { deletedLookup, handleHashes, type Lookup, REDACTED, tombstoneItem } from "./deletedMembers.ts";
 import { ANCHORS, zip3Of } from "./browseCensus.ts";
 
 export const PLATFORM = "ebay_motors";
@@ -231,7 +231,11 @@ export async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>
 
 // ---- which listings get a full read first ---------------------------------------------------------------------------
 
-export type Cand = { key: string; id: string; cls: SellerClass; tier: number; endsAt: number | null; area: number; live?: number };
+export type Cand = {
+  key: string; id: string; cls: SellerClass; tier: number; endsAt: number | null; area: number; live?: number;
+  // Scheduling only. Seller numbers are scoped to one read and never identify a vehicle.
+  capture?: string; seller?: number; model?: string;
+};
 /** Newest live first (2026-12-03): a fresh search find (-1) before held summaries in classified_asks_live seen_at order, then the rest. */
 export function byLiveThenDetail(a: Cand, b: Cand): number {
   return (a.live ?? Number.MAX_SAFE_INTEGER) - (b.live ?? Number.MAX_SAFE_INTEGER) || byDetailPriority(a, b);
@@ -255,6 +259,60 @@ export function byDetailPriority(a: Cand, b: Cand): number {
 }
 
 /**
+ * A bulk page is one sighting. Its asks get distinct feed ranks from the order their inserts finished.
+ * Keep the newest prefix, except for repeat sellers within that same capture and detail priority. Pin the
+ * first of each seller and known make/model. A missing seller is never evidence of a repeat.
+ */
+export function selectDetails(candidates: readonly Cand[], limit: number, turn: number): Cand[] {
+  const ranked = [...candidates].sort(byLiveThenDetail);
+  const todo = ranked.slice(0, Math.max(0, limit));
+  if (!todo.length || todo.length === ranked.length) return todo;
+
+  const counts = new Map<number, number>(), models = new Set<string>();
+  const load = (c: Cand) => c.seller == null ? 0 : counts.get(c.seller) ?? 0;
+  const remember = (c: Cand) => {
+    if (c.seller != null) counts.set(c.seller, load(c) + 1);
+    if (c.model) models.add(c.model);
+  };
+  const selected = new Set(todo);
+  const groups = new Map<string, { repeats: Cand[]; waiting: Cand[] }>();
+  for (const c of ranked) {
+    const picked = selected.has(c);
+    const repeat = load(c) > 0 && (!c.model || models.has(c.model));
+    if (picked) remember(c);
+    if (!c.capture || c.live == null || c.live < 0 || c.endsAt != null) continue;
+    const group = JSON.stringify([c.capture, c.tier, c.cls, c.area]);
+    if (picked && repeat) {
+      if (!groups.has(group)) groups.set(group, { repeats: [], waiting: [] });
+      groups.get(group)!.repeats.push(c);
+    } else if (!picked) groups.get(group)?.waiting.push(c);
+  }
+
+  // A broader range of models must never increase the largest seller's share of the original budget.
+  const peak = Math.max(0, ...counts.values());
+  for (const { repeats, waiting } of groups.values()) {
+    if (!waiting.length) continue;
+    for (const c of repeats) {
+      selected.delete(c);
+      counts.set(c.seller!, load(c) - 1);
+    }
+    const eligible = [...repeats, ...waiting].filter(c => load(c) < peak);
+    const take = (c: Cand) => {
+      if (selected.size >= todo.length || selected.has(c) || load(c) >= peak) return;
+      selected.add(c);
+      remember(c);
+    };
+    // One score-blind turn over interchangeable keys, including thin summaries. For a stable pool
+    // every eligible key gets that turn once per cycle. No carry-over when the page/window changes.
+    take(eligible[turn % eligible.length]);
+    for (const c of eligible) if (c.seller != null && !load(c)) take(c);
+    for (const c of eligible) if (c.model && !models.has(c.model)) take(c);
+    for (const c of eligible) take(c); // original repeat slots always fit
+  }
+  return ranked.filter(c => selected.has(c)); // dispatch the winning keys in the original newest-first order
+}
+
+/**
  * Listings landed from a search page (episode metadata.source 'ebay-browse-search', browseBulk.ts) that no getItem has read yet,
  * still open at least an hour: up to `max` vintage auctions ending soonest, and up to `max` asks live on the feed
  * (classified_asks_live), newest seen first (2026-12-03: 82% of 33,827 live eBay asks held only a search summary, so their
@@ -265,7 +323,9 @@ export function byDetailPriority(a: Cand, b: Cand): number {
 export async function summaryOnlyCandidates(supabase: any, max: number, now: number): Promise<Cand[]> {
   const soon = new Date(now + 3_600_000).toISOString();
   const cols = "id,source_listing_id,item_id:metadata->>item_id,tier:metadata->>tier,ends:metadata->>listing_ends_at,opts:metadata->buying_options,loc:metadata->>location,cls:metadata->seller_class_claim->>value,fsb:metadata->page->for_sale_by->>value";
-  const open = () => supabase.from("vehicle_events").select(cols)
+  const liveCols = cols + ",page_id:metadata->page->search_page->>snapshot_id,observed:metadata->>source_observed_at,seller:metadata->>seller_username"
+    + ",make:metadata->page->category->>make,model:metadata->page->category->>model";
+  const open = (fields = cols) => supabase.from("vehicle_events").select(fields)
     .eq("source_platform", PLATFORM).eq("event_type", "listing").eq("metadata->>source", "ebay-browse-search").neq("event_status", "ended");
   const base = () => open().not("metadata->>tier", "is", null);
   const [auc, live] = await Promise.all([
@@ -279,20 +339,25 @@ export async function summaryOnlyCandidates(supabase: any, max: number, now: num
   const rank = new Map(liveIds.map((id, i) => [id, i]));
   const liveRows: any[] = [];
   for (let i = 0; i < liveIds.length; i += 100) {
-    const r = await open().in("id", liveIds.slice(i, i + 100));   // a live ask with no tier still counts
+    const r = await open(liveCols).in("id", liveIds.slice(i, i + 100));   // a live ask with no tier still counts
     if (r.error) throw new Error(`summary-only listings read failed: ${r.error.message}`);
     liveRows.push(...(r.data ?? []));
   }
   liveRows.sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
   const out = new Map<string, Cand>();
+  const sellers = new Map<string, number>();
   for (const r of [...liveRows, ...(auc.data ?? [])]) {
     const key = String(r.source_listing_id ?? "");
     if (!/^\d+$/.test(key) || out.has(key)) continue;
     const cls: SellerClass = r.fsb === "Private Seller" ? "likely_private" : r.fsb === "Dealer" ? "likely_dealer"
       : (["likely_private", "unknown", "likely_dealer"].includes(r.cls) ? r.cls : "unknown");
+    const handle = typeof r.seller === "string" ? r.seller.trim().toLowerCase() : "";
+    if (handle && handle !== REDACTED.toLowerCase() && !sellers.has(handle)) sellers.set(handle, sellers.size);
+    const capture = r.page_id && r.observed && fixedFormat(r.opts) ? JSON.stringify([r.page_id, r.observed]) : undefined;
     out.set(key, { key, id: r.item_id || `v1|${key}|0`, cls, tier: Number(r.tier) || 9,
       ...rankOf({ buyingOptions: r.opts, itemEndDate: r.ends, itemLocation: { postalCode: r.loc } }),
-      ...(r.id && rank.has(r.id) ? { live: rank.get(r.id)! } : {}) });
+      ...(r.id && rank.has(r.id) ? { live: rank.get(r.id)!, capture, seller: sellers.get(handle),
+        model: r.make && r.model ? JSON.stringify([r.make, r.model]) : undefined } : {}) });
   }
   return [...out.values()];
 }
@@ -343,8 +408,8 @@ export async function sweep(supabase: any, client: BrowseClient, o: SweepOptions
     // newest first: listings this run's search found unheld, then held summaries live on the feed by seen_at (2026-12-03);
     // within each, and for the rest: tier (the owner's order), auctions ending soonest (a full read after the end may never
     // come), private-first, then the anchor areas (Las Vegas first)
-    cands.sort(byLiveThenDetail);
-    const todo = cands.slice(0, Math.min(maxItems, Math.max(0, spend())));
+    const turn = Math.floor(Date.now() / (15 * 60_000)); // one turn per scheduled sweep
+    const todo = selectDetails(cands, Math.min(maxItems, spend()), turn);
     await pool(todo, conc, async (c) => {
       if (client.calls >= budget + 2) return;
       try {
