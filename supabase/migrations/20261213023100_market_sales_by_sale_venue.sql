@@ -1,19 +1,23 @@
--- market_sales_by_sale_venue_v1_20261210
+-- market_sales_by_sale_venue (applied to prod 2026-12-09 as market_sales_by_sale_venue_v1_20261210; this file is the
+-- record of it, rebuilt 2026-12-13 on the definitions live that day)
 --
 -- The sources board credited a sale to the house the car was FIRST seen on (vehicles.auction_source / canonical_platform,
 -- via mv_treemap_outcomes.source_name and mv_family_sales.source), not the house that sold it. A Cars & Bids car that
 -- resold on Bring a Trailer on Dec 8 counted for Cars & Bids; some Mecum lots carried a Cars & Bids label.
--- Measured on a 1/1024 uuid slice of sold vehicles: about 1.5% of sold vehicles have a sold event whose venue differs
--- from the vehicle's label, 5-7% have no sold event at all (kept on the vehicle label).
+-- Measured 2026-12-13: 3,907 of 342,245 mv_family_sales rows and 4,133 of 457,274 sold mv_treemap_outcomes rows carry a
+-- sale venue that differs from the vehicle's label (vehicle_sale_venue: 8,409 rows, 0 without a vehicle).
 --
 -- Fix without touching the matviews (no drop/recreate): a small side table holds the sale venue where it differs, two
 -- thin views put the sale venue over mv_treemap_outcomes / mv_family_sales, and record_market_source_day (the writer of
 -- market_source_days, which market_sources_read reads) reads those views. The matview columns stay as they were.
 --
--- Reversal: re-run the previous record_market_source_day (saved in rollback notes / PR description); the table and
--- views are additive.
+-- What this file changes on prod: nothing in the table, functions or views (already live, same bodies); it retires the
+-- finished backfill job tmp-sale-venue-backfill (256 of 256 slices done 2026-12-09, still firing every minute) and adds
+-- the vehicles foreign key.
+--
+-- Reversal: re-run the previous record_market_source_day (20261028121000); the table and views are additive.
 
--- The vehicle FK takes a short lock on public.vehicles; wait at most 5 s for it.
+-- The vehicle FK (last statement) takes a short lock on public.vehicles; wait at most 5 s for it.
 SET lock_timeout = '5s';
 SET statement_timeout = '120s';
 
@@ -27,14 +31,6 @@ CREATE TABLE IF NOT EXISTS public.vehicle_sale_venue (
   set_at        timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.vehicle_sale_venue ENABLE ROW LEVEL SECURITY;
--- Prod got this table on 2026-12-09 before the FK was written here (8,191 rows, 0 orphans on 2026-12-10); add it where missing.
-DO $fk$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.vehicle_sale_venue'::regclass AND contype = 'f') THEN
-    ALTER TABLE public.vehicle_sale_venue
-      ADD CONSTRAINT vehicle_sale_venue_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles (id) ON DELETE CASCADE;
-  END IF;
-END $fk$;
 
 -- Recompute the override for every vehicle with a sold event in [p_lo, p_hi). Walks idx_vehicle_events_vehicle.
 CREATE OR REPLACE FUNCTION public.refresh_vehicle_sale_venue(p_lo uuid, p_hi uuid)
@@ -114,13 +110,30 @@ SELECT o.id, o.brand_name, o.model, o.year,
 FROM public.mv_treemap_outcomes o
 LEFT JOIN public.vehicle_sale_venue sv ON sv.vehicle_id = o.id;
 
-CREATE OR REPLACE VIEW public.v_family_sales_by_venue AS
+-- v_family_sales_by_venue is defined by 20261210203300 (it rebuilds the view with mv_family_sales, whose rows carry the
+-- like-for-like gate and the not-settled exclusion). Same body; created here only where that migration has not run.
+DO $v$
+BEGIN
+  IF to_regclass('public.v_family_sales_by_venue') IS NULL THEN
+    EXECUTE $q$CREATE VIEW public.v_family_sales_by_venue AS
 SELECT s.vehicle_id, s.brand, s.family_key, s.model, s.year,
        coalesce(sv.venue, s.source) AS source,
        s.usd, s.sale_date
 FROM public.mv_family_sales s
-LEFT JOIN public.vehicle_sale_venue sv ON sv.vehicle_id = s.vehicle_id;
+LEFT JOIN public.vehicle_sale_venue sv ON sv.vehicle_id = s.vehicle_id$q$;
+  END IF;
+END $v$;
 REVOKE ALL ON public.v_sale_outcomes_by_venue, public.v_family_sales_by_venue FROM PUBLIC, anon, authenticated;
+
+-- record_market_source_day below is the body live since 2026-12-09. Refuse to write over anything else.
+DO $g$
+DECLARE h text := (SELECT md5(pg_get_functiondef(p.oid)) FROM pg_proc p
+                    WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'record_market_source_day');
+BEGIN
+  IF h IS DISTINCT FROM '2a0ba45a541b94593d14220064ed72fe' THEN
+    RAISE EXCEPTION '20261213023100: public.record_market_source_day() is not the definition this migration was written from (md5 %)', h;
+  END IF;
+END $g$;
 
 CREATE OR REPLACE FUNCTION public.record_market_source_day()
  RETURNS integer
@@ -663,8 +676,17 @@ BEGIN
 
   RETURN v_rows;
 END;
-$function$
-;
+$function$;
 
--- The one-off backfill ran from cron job tmp-sale-venue-backfill; every slice is done (each run is a no-op), so retire it.
+-- The backfill finished 2026-12-09 (256 of 256 slices); its job is no longer needed.
 SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'tmp-sale-venue-backfill';
+
+-- Prod got the table on 2026-12-09 before the FK was written here (8,409 rows, 0 without a vehicle on 2026-12-13); add it
+-- where missing. Last, so a lock wait on public.vehicles fails only this statement's run.
+DO $fk$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.vehicle_sale_venue'::regclass AND contype = 'f') THEN
+    ALTER TABLE public.vehicle_sale_venue
+      ADD CONSTRAINT vehicle_sale_venue_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles (id) ON DELETE CASCADE;
+  END IF;
+END $fk$;
