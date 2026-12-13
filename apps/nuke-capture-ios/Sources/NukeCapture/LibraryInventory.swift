@@ -114,11 +114,33 @@ enum LibraryInventoryPlan {
         return .none
     }
 
+    /// Keep a device skip or a pending transfer out of this pass without claiming it for this
+    /// account. Always check the head first. If it is entirely blocked, read at most one more
+    /// page of IDs per refill. A full blocked page advances the next refill, even after relaunch.
+    static func availableBatch(limit: Int, excluding: Set<String>, resumeAt: Int,
+                               read: (Range<Int>) async throws -> [String]) async throws -> (ids: [String], resumeAt: Int) {
+        guard limit > 0 else { return ([], 0) }
+        let head = try await read(0..<limit)
+        let ready = head.filter { !excluding.contains($0) }
+        guard ready.isEmpty, head.count == limit else { return (ready, 0) }
+
+        // A blocked prefix cannot exceed the number of distinct exclusions. Reset a stale
+        // offset when work leaves the queue. Never send local IDs to construct a NOT IN filter.
+        let offset = resumeAt <= excluding.count ? max(limit, resumeAt) : limit
+        let end = min(offset + LibraryInventory.pageSize, excluding.count + limit)
+        let page = try await read(offset..<end)
+        let ids = Array(page.lazy.filter { !excluding.contains($0) }.prefix(limit))
+        // A successful batch can shrink the pending set. Recheck the prefix after it drains.
+        if !ids.isEmpty { return (ids, 0) }
+        return ([], page.count == end - offset && end <= excluding.count ? end : 0)
+    }
+
     /// The server's outcome name for an AssetOutcome; nil leaves the row untouched (iCloud-deferred or
     /// session-refused work costs the photo no attempt).
     static func outcomeState(_ outcome: SyncEngine.AssetOutcome) -> (state: String, reason: String?)? {
         switch outcome {
-        case .uploaded, .queued: return ("uploaded", nil)
+        case .uploaded: return ("uploaded", nil)
+        case .queued, .handledLocally: return nil  // no current account receipt
         case .offSite(let r): return ("off_site", r)
         case .notOwnCamera: return ("not_own_camera", nil)
         case .heldPrivate: return ("held_private", nil)
@@ -151,9 +173,12 @@ final class LibraryInventory {
         static let lastFullAt = "libraryInventoryLastFullAt"
         static let lastCompletedAt = "libraryInventoryLastCompletedAt"
         static let settledMarkedRun = "libraryInventorySettledMarkedRun"
-        static let outbox = "libraryInventoryOutbox"           // JSON [InventoryOutcome] not yet reported
+        static func drainOffset(_ userID: String) -> String { "libraryInventoryDrainOffset.\(userID)" }
+        // Legacy unsent outcomes have no account and may call a staged transfer "uploaded".
+        // Leave them on disk. They cannot be replayed as receipts for the next sign-in.
+        static func outbox(_ userID: String) -> String { "libraryInventoryOutbox.\(userID)" }
     }
-    static let pageSize = 500
+    nonisolated static let pageSize = 500
     private var running = false
 
     /// Foreground: a few pages per call, any network (the payload is a few hundred KB per 500 assets).
@@ -279,20 +304,42 @@ final class LibraryInventory {
 
     /// The next backlog batch for the backfill queue: pending, gate-eligible rows, fewest attempts first.
     /// Rows that already have a vehicle_images row are settled server-side first (once per run).
-    func nextBatch(limit: Int) async -> [String] {
-        guard SupabaseService.currentUserId != nil else { return [] }
-        let marker = defaults.string(forKey: K.settledMarkedRun) ?? ""
+    func nextBatch(limit: Int, excluding: Set<String>, userID: String) async -> [String] {
+        guard SupabaseService.currentUserId == userID else { return [] }
+        let markerKey = K.settledMarkedRun + "." + userID
+        let marker = defaults.string(forKey: markerKey) ?? ""
         let runKey = ((defaults.object(forKey: K.lastCompletedAt) as? Date)?.timeIntervalSince1970).map { String($0) } ?? "none"
         if marker != runKey {
             do {
                 try await SupabaseService.client.rpc("library_inventory_mark_already_on_server").execute()
-                defaults.set(runKey, forKey: K.settledMarkedRun)
+                guard SupabaseService.currentUserId == userID else { return [] }
+                defaults.set(runKey, forKey: markerKey)
             } catch { NSLog("NukeCapture inventory settle failed: %@", String(describing: error)) }
         }
         do {
-            let rows: [IDRow] = try await SupabaseService.client.rpc("library_inventory_next_batch",
-                params: NextParams(p_limit: limit, p_max_attempts: Config.maxAttemptsPerAsset)).execute().value
-            return rows.map(\.asset_local_id)
+            let key = K.drainOffset(userID)
+            let batch = try await LibraryInventoryPlan.availableBatch(limit: limit, excluding: excluding,
+                resumeAt: defaults.integer(forKey: key)) { range in
+                try Task.checkCancellation()
+                guard SupabaseService.currentUserId == userID, !SyncEngine.deviceTooHotOrLow else { throw CancellationError() }
+                let rows: [IDRow]
+                if range.lowerBound == 0 {
+                    rows = try await SupabaseService.client.rpc("library_inventory_next_batch",
+                        params: NextParams(p_limit: limit, p_max_attempts: Config.maxAttemptsPerAsset)).execute().value
+                } else {
+                    // The RPC caps its result at 500 before PostgREST ranges. Continue its exact
+                    // indexed order under owner RLS so even a longer blocked prefix can be passed.
+                    rows = try await SupabaseService.client.from("library_inventory").select("asset_local_id")
+                        .eq("user_id", value: userID).eq("drain_state", value: "pending").eq("gate_verdict", value: "at_site")
+                        .lt("drain_attempts", value: Config.maxAttemptsPerAsset)
+                        .order("drain_attempts").order("creation_date", nullsFirst: false).order("asset_local_id")
+                        .range(from: range.lowerBound, to: range.upperBound - 1).execute().value
+                }
+                return rows.map(\.asset_local_id)
+            }
+            guard !Task.isCancelled, SupabaseService.currentUserId == userID else { return [] }
+            defaults.set(batch.resumeAt, forKey: key)
+            return batch.ids
         } catch {
             NSLog("NukeCapture inventory next_batch failed: %@", String(describing: error))
             return []
@@ -301,29 +348,36 @@ final class LibraryInventory {
 
     // MARK: Outcomes (persisted, so an offline or killed pass loses nothing)
 
-    func note(_ id: String, _ outcome: SyncEngine.AssetOutcome) {
-        guard let o = LibraryInventoryPlan.outcomeState(outcome) else { return }
-        var box = outbox
+    func note(_ id: String, _ outcome: SyncEngine.AssetOutcome, userID: String) {
+        guard SupabaseService.currentUserId == userID, let o = LibraryInventoryPlan.outcomeState(outcome) else { return }
+        var box = outbox(userID)
         box.append(InventoryOutcome(asset_local_id: id, state: o.state, reason: o.reason))
-        outbox = box
+        saveOutbox(box, userID: userID)
     }
 
+    private var flushing = false
     func flushOutcomes() async {
-        var box = outbox
-        guard !box.isEmpty, SupabaseService.currentUserId != nil else { return }
+        guard !flushing, let userID = SupabaseService.currentUserId else { return }
+        flushing = true
+        defer { flushing = false }
         struct P: Encodable { let p_outcomes: [InventoryOutcome] }
-        while !box.isEmpty {
-            let chunk = Array(box.prefix(500))
+        while SupabaseService.currentUserId == userID {
+            let chunk = Array(outbox(userID).prefix(500))
+            guard !chunk.isEmpty else { return }
             do {
                 try await SupabaseService.client.rpc("library_inventory_record_outcomes", params: P(p_outcomes: chunk)).execute()
             } catch { NSLog("NukeCapture inventory outcomes failed: %@", String(describing: error)); return }
-            box.removeFirst(chunk.count)
-            outbox = box
+            // A background receipt can arrive during the request. Retain the appended entries.
+            guard SupabaseService.currentUserId == userID else { return }
+            saveOutbox(Array(outbox(userID).dropFirst(chunk.count)), userID: userID)
         }
     }
 
-    private var outbox: [InventoryOutcome] {
-        get { (defaults.data(forKey: K.outbox)).flatMap { try? JSONDecoder().decode([InventoryOutcome].self, from: $0) } ?? [] }
-        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: K.outbox) }
+    private func outbox(_ userID: String) -> [InventoryOutcome] {
+        defaults.data(forKey: K.outbox(userID)).flatMap { try? JSONDecoder().decode([InventoryOutcome].self, from: $0) } ?? []
+    }
+
+    private func saveOutbox(_ box: [InventoryOutcome], userID: String) {
+        defaults.set(try? JSONEncoder().encode(box), forKey: K.outbox(userID))
     }
 }

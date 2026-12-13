@@ -159,8 +159,7 @@ final class SyncEngine: ObservableObject {
         static let failedAttemptsEpoch = "assetFailedAttemptsEpoch" // Int — Config.failedAttemptsEpoch when last reset
     }
 
-    /// Dedupe set: "filename|size" of everything already uploaded. Ordered
-    /// oldest→newest so capping drops the oldest entries.
+    /// Legacy lookup hints only. Names repeat and byte counts can collide.
     private var seenSet: [String]
     /// PHAsset ids already settled, oldest first; the Set mirrors it for lookups.
     private var seenAssetOrder: [String]
@@ -319,7 +318,7 @@ final class SyncEngine: ObservableObject {
         isPaused = paused
         defaults.set(paused, forKey: Key.paused)
         if !paused {
-            Task { await self.resumeBackfillIfNeeded(); await self.sync() }
+            Task { await self.sync(); await self.resumeBackfillIfNeeded() }
         }
     }
 
@@ -451,8 +450,13 @@ final class SyncEngine: ObservableObject {
             if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
             Task { await LibraryInventory.shared.flushOutcomes() }
         }
-        // Transfers staged by an earlier pass or a killed run go first: they already passed every gate.
-        await BackgroundUploader.shared.resume()
+        // A prior wake may owe transfers or row receipts. Let the newest photos start without
+        // waiting for an old session snapshot, token refresh or insert to finish.
+        foregroundBudgetReached = false
+        Task(priority: .utility) {
+            guard SupabaseService.currentUserId == userId, !self.isPaused else { return }
+            await BackgroundUploader.shared.resume()
+        }
 
         let runStarted = Date()
         let watermark = (defaults.object(forKey: Key.watermark) as? Date)
@@ -511,7 +515,6 @@ final class SyncEngine: ObservableObject {
         // watermark stuck since June) would otherwise push ~200 originals on the first open.
         let foreground = UIApplication.shared.applicationState != .background
         var byteWork = 0
-        foregroundBudgetReached = false
         // Originals only in iCloud go to the backfill queue, which the background job drains with
         // network; they no longer hold the watermark (a window of them used to stall it for good).
         var deferredIDs: [String] = []
@@ -534,6 +537,12 @@ final class SyncEngine: ObservableObject {
             if lowPower, !recentIDs.contains(asset.localIdentifier) {
                 failed += 1; stopReason = "low_power_window"; break
             }
+            // Pending originals cost no new byte work. A full window of stored rows must
+            // not consume every foreground slot on each open.
+            if let pending = BackgroundUploader.shared.pendingOutcome(assetID: asset.localIdentifier, userID: userId) {
+                if case .queued = pending { queuedForUpload += 1 } else { deduped += 1 }
+                continue
+            }
             let budget = lowPower ? Config.lowPowerRecentBudget : Config.foregroundBackfillBudget
             if foreground, byteWork >= budget {
                 foregroundBudgetReached = true
@@ -544,7 +553,8 @@ final class SyncEngine: ObservableObject {
 
             var stop = false
             let outcome = await processAsset(asset, userId: userId, recent: recentIDs.contains(asset.localIdentifier))
-            LibraryInventory.shared.note(asset.localIdentifier, outcome)
+            guard SupabaseService.currentUserId == userId else { return false }
+            LibraryInventory.shared.note(asset.localIdentifier, outcome, userID: userId)
             switch outcome {
             case .uploaded, .queued, .notOwnCamera, .failed:
                 byteWork += 1
@@ -553,16 +563,13 @@ final class SyncEngine: ObservableObject {
             }
             switch outcome {
             case .queued:
-                uploaded += 1
                 queuedForUpload += 1
             case .uploaded(let pixels):
                 uploaded += 1
                 if !pixels { metadataOnly += 1 }
-                // LIVE T0: read the just-captured frame on-device (Apple Vision)
-                // the instant it uploads, so the user watches the analysis land in
-                // seconds. LIVE sync ONLY (this loop) — NEVER the backfill drain,
-                // which would thrash the Neural Engine over thousands of frames.
-                if t0Fired < 8 {
+                // A private metadata receipt must never start frame analysis.
+                // Queued pixels get their turn in uploadLanded after the row lands.
+                if pixels && t0Fired < 8 {
                     t0Fired += 1
                     let t0id = asset.localIdentifier
                     Task { [weak self] in
@@ -586,7 +593,7 @@ final class SyncEngine: ObservableObject {
                 heldPrivate += 1
                 // the ledger learns that a photo was held (id and clock only; what it showed stays on the phone)
                 CaptureLedgerReporter.shared.record(assetId: asset.localIdentifier, reason: "personal", takenAt: asset.creationDate)
-            case .deduped:
+            case .deduped, .handledLocally:
                 deduped += 1
             case .gaveUp:
                 gates["gave_up", default: 0] += 1   // failed Config.maxAttemptsPerAsset times; holds nothing back
@@ -613,8 +620,8 @@ final class SyncEngine: ObservableObject {
         ], extra: ["gates": gates, "stop": stopReason ?? "end",
                    "watermark": ISO8601DateFormatter().string(from: watermark)])
         lastPassSummary = [
-            queuedForUpload > 0 ? "\(uploaded) uploaded (\(queuedForUpload) still landing in the background)" : "\(uploaded) uploaded",
-            "\(deduped) already up",
+            Self.deliverySummary(uploaded: uploaded, metadataOnly: metadataOnly, queuedForUpload: queuedForUpload),
+            "\(deduped) previously handled",
             gates.isEmpty ? nil : "skipped: " + gates.sorted { $0.key < $1.key }
                 .map { "\($0.value) \($0.key.replacingOccurrences(of: "_", with: " "))" }.joined(separator: ", "),
             stopReason == "low_power_window" ? "Low Power Mode: older photos wait" : nil,
@@ -653,7 +660,7 @@ final class SyncEngine: ObservableObject {
         await refreshAnalyzedCount()
         // A PhotoKit-triggered pass or refresh wake can upload without reopening the app.
         // File mapped albums after that pass too; this path reads metadata, never originals.
-        if uploaded > metadataOnly, !Task.isCancelled {
+        if uploaded > metadataOnly || queuedForUpload > 0, !Task.isCancelled {
             await AttributionEngine.shared.runAutomatic(limit: 500, ocrBudget: 0)
         }
         // One bounded comparison of already acknowledged sources, including retries from an
@@ -707,6 +714,10 @@ final class SyncEngine: ObservableObject {
         queue.append(contentsOf: add)
         defaults.set(queue, forKey: Key.backfillQueue)
         backfillRemaining = queue.count
+    }
+
+    nonisolated static func deliverySummary(uploaded: Int, metadataOnly: Int, queuedForUpload: Int) -> String {
+        "\(uploaded - metadataOnly) photos delivered · \(metadataOnly) metadata only · \(queuedForUpload) queued"
     }
 
     /// Where the cursor goes after a clean pass. A caught-up pass moves to the run start. A full page
@@ -802,7 +813,10 @@ final class SyncEngine: ObservableObject {
     private func refillBackfillFromInventory() async -> Bool {
         guard !isPaused, !thermalHold, !Self.deviceTooHotOrLow, !authorizationDenied,
               (defaults.stringArray(forKey: Key.backfillQueue) ?? []).isEmpty else { return false }
-        let ids = await LibraryInventory.shared.nextBatch(limit: Config.backfillBatchSize)
+        guard let userID = SupabaseService.currentUserId else { return false }
+        let excluded = seenAssetIDs.union(BackgroundUploader.shared.state.items.map(\.assetID))
+        let ids = await LibraryInventory.shared.nextBatch(limit: Config.backfillBatchSize, excluding: excluded, userID: userID)
+        guard !Task.isCancelled, !isPaused, SupabaseService.currentUserId == userID else { return false }
         enqueueBackfill(ids)
         return !ids.isEmpty
     }
@@ -883,7 +897,8 @@ final class SyncEngine: ObservableObject {
                 // Same per-photo path and gates as sync(): backfill candidates came from
                 // confirmed clusters, but the gate is the gate.
                 let outcome = await processAsset(asset, userId: userId)
-                LibraryInventory.shared.note(asset.localIdentifier, outcome)
+                guard SupabaseService.currentUserId == userId else { return }
+                LibraryInventory.shared.note(asset.localIdentifier, outcome, userID: userId)
                 if Task.isCancelled || isPaused { return }
                 switch outcome {
                 case .uploaded(let pixels):
@@ -893,7 +908,6 @@ final class SyncEngine: ObservableObject {
                 case .queued:
                     // Staged for the background session: leaves the queue now; a failed transfer
                     // returns through the uploader's own retry, never through this queue.
-                    uploaded += 1
                     settled.insert(asset.localIdentifier)
                 case .offSite(let reason):
                     skipped += 1
@@ -907,7 +921,7 @@ final class SyncEngine: ObservableObject {
                     heldPrivate += 1
                     settled.insert(asset.localIdentifier)
                     CaptureLedgerReporter.shared.record(assetId: asset.localIdentifier, reason: "personal", takenAt: asset.creationDate)
-                case .deduped:
+                case .deduped, .handledLocally:
                     deduped += 1
                     settled.insert(asset.localIdentifier)
                 case .gaveUp:
@@ -981,15 +995,12 @@ final class SyncEngine: ObservableObject {
             if Task.isCancelled || isPaused { return false }
             if requireWiFi && !NetworkMonitor.shared.isUnmetered { return false }
 
-            // The inventory (metadata, on Wi-Fi here) first, then the next backlog batch if the queue ran dry.
+            // Spend the wake on recent photos before waiting for inventory or historical work.
+            let syncClean = await sync()
+            if Task.isCancelled || isPaused { return false }
             await LibraryInventory.shared.runIfDue(background: true)
             await refillBackfillFromInventory()
             let before = backfillRemaining
-
-            // (a) Steady-state pass — new on-site photos since the watermark.
-            // sync() upholds the silent-failure law itself (watermark only
-            // advances on failures == 0), so we don't touch the watermark here.
-            let syncClean = await sync()
 
             // Historical queue — drains in batches, persists the remainder.
             await drainBackfill()
@@ -1022,7 +1033,8 @@ final class SyncEngine: ObservableObject {
         case offSite(reason: String)   // no_location, off_site, not_library or screenshot
         case notOwnCamera     // no Apple camera EXIF (received, edited elsewhere)
         case heldPrivate      // contributor firewall
-        case deduped
+        case handledLocally   // device cache only, no claim about the current account
+        case deduped          // current row verified
         case gaveUp           // failed Config.maxAttemptsPerAsset times already
         case deferred         // original only in iCloud and the link is metered
         case authFailed       // the server refused the session or key: stop the pass
@@ -1105,9 +1117,10 @@ final class SyncEngine: ObservableObject {
 
     /// Gates first on metadata alone (no bytes read), then the original, then the upload.
     private func processAsset(_ asset: PHAsset, userId: String, recent: Bool = false) async -> AssetOutcome {
+        guard SupabaseService.currentUserId == userId else { return .authFailed }
         let id = asset.localIdentifier
         // Already staged for the background uploader: its row lands when the bytes do; never re-read.
-        if BackgroundUploader.shared.isPending(assetID: id) { return .queued }
+        if let outcome = BackgroundUploader.shared.pendingOutcome(assetID: id, userID: userId) { return outcome }
         // ── Gate 1 (privacy, on-device): GPS site-gate + ownership check ──
         // Confirmed ignition sites; falls back to the hardcoded
         // Config.shopLocations when none are confirmed (migration).
@@ -1124,7 +1137,7 @@ final class SyncEngine: ObservableObject {
         }
         // Settled before: skip without reading the original again. The 3-day overlap re-finds
         // every recent photo on each pass, and re-reading those originals was most of a pass.
-        if seenAssetIDs.contains(id) { return .deduped }
+        if seenAssetIDs.contains(id) { return .handledLocally }
         if (failedAttempts[id] ?? 0) >= Config.maxAttemptsPerAsset { return .gaveUp }
 
         // ── Gate 1b (contributor firewall): default-exclude before upload ──
@@ -1160,13 +1173,11 @@ final class SyncEngine: ObservableObject {
             VisionDecisionLog.shared.record(.init(assetId: id, source: "sync", decision: decision,
                                                   labels: prep.scoredLabels, hasFace: prep.hasFace))
         }
-        // ── Gate 2 (ownership): require Apple camera EXIF ──
-        // iMessage-received photos have EXIF stripped → make == nil.
+        // Keep the existing camera eligibility gate. EXIF make cannot establish authorship.
+        guard SupabaseService.currentUserId == userId else { return .authFailed }
         guard prep.cameraMake == "Apple" else { markAssetSeen(id); return .notOwnCamera }
 
-        // ── Dedupe: (filename, size) seen-set, for rows written before asset-level dedupe ──
         let key = "\(filename)|\(data.count)"
-        if seenSet.contains(key) { markAssetSeen(id); return .deduped }
 
         // ── Owner triage (on-device): pixels vs metadata-only ──
         // The completed on-device triage chooses pixels or metadata-only.
@@ -1187,10 +1198,26 @@ final class SyncEngine: ObservableObject {
             cameraModel: prep.cameraModel,
             sourceType: Self.sourceTypeLabel(for: asset)
         )
-        if landing.pixels {
+        let hash = landing.pixels ? SupabaseService.sha256Hex(data) : nil
+        // Only a collision in this pass pays for the lookup. Keep settled asset IDs intact.
+        // Missing proof for an existing source holds it, including a prior metadata-only decision.
+        if seenSet.contains(key) {
+            do {
+                let expected = try SupabaseService.buildImageRow(meta: meta, userId: userId, byteCount: data.count,
+                                                                 sha256: hash, appleMLLabels: prep.labels)
+                let found = try await SupabaseService.previouslyLanded(expected)
+                guard SupabaseService.currentUserId == userId else { return .authFailed }
+                if found { markAssetSeen(id); return .deduped }
+            } catch {
+                if SupabaseService.currentUserId != userId { return .authFailed }
+                if SupabaseService.isAuthFailure(error) { noteSessionRefused(); return .authFailed }
+                return noteFailure(id, message: ImageLandingError.unconfirmed.localizedDescription,
+                                   error: ImageLandingError.unconfirmed)
+            }
+        }
+        if let hash {
             // The bytes go up through the background session, which outlives this pass and the app.
             // The row is staged beside them and inserted on completion (uploadLanded settles the asset).
-            let hash = SupabaseService.sha256Hex(data)
             let row: Data
             do {
                 row = try JSONEncoder().encode(SupabaseService.buildImageRow(
@@ -1215,6 +1242,7 @@ final class SyncEngine: ObservableObject {
                 uploadPixels: false, appleMLLabels: prep.labels
             )
         } catch {
+            if SupabaseService.currentUserId != userId { return .authFailed }
             if SupabaseService.isAuthFailure(error) {
                 noteSessionRefused()
                 return .authFailed
@@ -1222,6 +1250,7 @@ final class SyncEngine: ObservableObject {
             return noteFailure(id, message: "\(filename): \(error.localizedDescription)", error: error)
         }
 
+        guard SupabaseService.currentUserId == userId else { return .authFailed }
         settleUploaded(assetID: id, seenKey: key)
         return .uploaded(pixels: false)
     }
@@ -1242,8 +1271,10 @@ final class SyncEngine: ObservableObject {
 
     /// Background uploader: the bytes and the row landed.
     func uploadLanded(assetID: String, seenKey: String, sha256: String, userID: String, privacyReceipt: DevicePrivacyReceipt?) {
+        guard SupabaseService.currentUserId == userID else { return }
         settleUploaded(assetID: assetID, seenKey: seenKey)
         persistSeenAssets()
+        LibraryInventory.shared.note(assetID, .uploaded(pixels: true), userID: userID)
         SubjectResolutionEngine.shared.acknowledge(localIdentifier: assetID, sourceHash: sha256, userId: userID,
                                                    privacyReceipt: privacyReceipt)
         BackgroundUploader.shared.requestIdentityFollowup()
@@ -1287,7 +1318,7 @@ final class SyncEngine: ObservableObject {
     /// three passes later the 46 newest frames were "gave up" for good, and the owner's VIN plate
     /// never left the phone.
     nonisolated static func countsAgainstThePhoto(_ error: Error) -> Bool {
-        if error is CancellationError || error is OriginalInCloud { return false }
+        if error is CancellationError || error is OriginalInCloud || error is ImageLandingError { return false }
         if let u = error as? URLError {
             switch u.code {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
