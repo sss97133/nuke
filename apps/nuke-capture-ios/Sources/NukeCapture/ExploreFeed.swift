@@ -365,19 +365,30 @@ private struct BrowseFeed: View {
     /// The filter chips' height above the first card (zero while no filter is on).
     @State private var headerHeight: CGFloat = 0
 
+    private var tuneButton: some View {
+        ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
+    }
+
+    private var densityButton: some View {
+        ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored,
+                                   ids: feed.map(\.id), breaks: browseBreaks, anchors: browseAnchors,
+                                   jump: $browseJump)
+    }
+
     var body: some View {
         // The filter button sits in Explore's bar beside search; the chips of active filters ride at the top
         // of the scroll, so they roll away with the bars.
         ExploreBrowseScroll(jump: $browseJump, anchors: browseAnchors) { content }
         .task { browseFloor = await ExploreBrowseFloor.load() }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored,
-                                           ids: feed.map(\.id), breaks: browseBreaks, anchors: browseAnchors,
-                                           jump: $browseJump)
+            // SwiftUI places the child's trailing items on opposite sides of the
+            // parent toolbar search across these releases. Keep Tune beside Search.
+            if #available(iOS 27, *) {
+                ToolbarItem(placement: .topBarTrailing) { tuneButton }
+                ToolbarItem(placement: .topBarTrailing) { densityButton }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) { densityButton }
+                ToolbarItem(placement: .topBarTrailing) { tuneButton }
             }
         }
         .onChange(of: scenePhase) { _, phase in
