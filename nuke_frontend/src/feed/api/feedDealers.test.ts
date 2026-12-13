@@ -3,25 +3,37 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
+import { admitCards } from '../../../../supabase/functions/feed-query/admission';
 
 // Dealer exclusion in feed-query runs on fetched rows, never as SQL not.in (NOT x = ANY(156 ids) made the planner
 // seq-scan the whole vehicle_valuation_feed view for every page; 2026-12-03).
 const DEALER = '00000000-0000-4000-8000-00000000d0d0';
 const OTHER = '00000000-0000-4000-8000-00000000a0a0';
-function handler(pages: any[][]) {
+function handler(pages: any[][], missing: string[] = []) {
   const reads: Array<{ table: string; clauses: any[] }> = [];
   let serve!: (request: Request) => Promise<Response>;
   let feedRead = 0;
-  const db = { from(table: string) {
+  const db = {
+    rpc(name: string, args: { p_vehicle_ids: string[] }) {
+      reads.push({ table: name, clauses: [args.p_vehicle_ids] });
+      return { data: args.p_vehicle_ids.map(vehicle_id => ({ vehicle_id, image_url: 'https://fixture.test/' + vehicle_id })), error: null };
+    },
+    from(table: string) {
     const read = { table, clauses: [] as any[] };
     const result = () => {
       reads.push(read);
+      if (table === 'vehicles' && read.clauses.some(c => c[0] === 'in')) {
+        const ids: string[] = read.clauses.find(c => c[0] === 'in')[2];
+        return { data: ids.filter(id => !missing.includes(id)).map(id => ({
+          id, is_public: true, deleted_at: null, listing_kind: 'vehicle',
+        })), error: null };
+      }
       if (table === 'organizations') return { data: [{ id: DEALER }], error: null };
       if (table === 'vehicle_valuation_feed') return { data: pages[feedRead++] ?? [], error: null };
       return { data: table === 'portfolio_stats_cache' ? null : [], count: 0, error: null };
     };
     const q: any = { then: (yes: any, no: any) => Promise.resolve(result()).then(yes, no) };
-    for (const method of ['select','eq','in','gte','lte','gt','lt','not','or','order','limit','single','maybeSingle']) {
+    for (const method of ['select','eq','is','in','gte','lte','gt','lt','not','or','order','limit','single','maybeSingle']) {
       q[method] = (...args: any[]) => { read.clauses.push([method,...args]); return q; };
     }
     return q;
@@ -29,7 +41,7 @@ function handler(pages: any[][]) {
   const source = readFileSync(resolve(process.cwd(), '../supabase/functions/feed-query/index.ts'), 'utf8').replace(/^import .*$/gm, '');
   const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   runInNewContext(code, { Deno: { env: { get: () => '' }, serve: (fn: any) => { serve = fn; } },
-    createClient: () => db, corsHeaders: {}, projectSecretKey: () => '', Request, Response, console: { warn() {}, error() {} } });
+    admitCards, createClient: () => db, corsHeaders: {}, projectSecretKey: () => '', Request, Response, console: { warn() {}, error() {} } });
   const request = (body: any) => serve(new Request('https://fixture.test/feed-query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
   return { request, reads };
 }
@@ -66,4 +78,24 @@ it('reads once and adds no organization clause when dealers are shown', async ()
   const feed = h.reads.filter(r => r.table === 'vehicle_valuation_feed');
   expect(feed).toHaveLength(1);
   expect(feed[0].clauses.some(c => c[1] === 'origin_organization_id')).toBe(false);
+});
+
+it('checks current vehicle eligibility in batches and refills before advancing the cursor', async () => {
+  const [a, b, c, d] = [1, 2, 3, 4].map(i => row(i, OTHER));
+  const h = handler([[a, b, c], [d]], [b.vehicle_id]);
+  const response = await h.request({ sort: 'feed_rank', limit: 2 });
+  const result = await response.json();
+  expect(response.status).toBe(200);
+  expect(result.items.map((v: any) => [v.id, v.thumbnail_url])).toEqual(
+    [a, c].map(r => [r.vehicle_id, 'https://fixture.test/' + r.vehicle_id]));
+  expect(result.next_cursor).toBe(c.feed_rank_score + '::' + c.vehicle_id);
+  const checks = h.reads.filter(r => r.table === 'vehicles' && r.clauses.some(c => c[0] === 'in'));
+  expect(checks).toHaveLength(2);
+  for (const { clauses } of checks) {
+    expect(clauses).toContainEqual(['eq', 'is_public', true]);
+    expect(clauses).toContainEqual(['is', 'deleted_at', null]);
+    expect(clauses).toContainEqual(['eq', 'listing_kind', 'vehicle']);
+  }
+  expect(h.reads.filter(r => r.table === 'vehicle_card_images').map(r => r.clauses[0]))
+    .toEqual([[a.vehicle_id, b.vehicle_id, c.vehicle_id], [d.vehicle_id]]);
 });
