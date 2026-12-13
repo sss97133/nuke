@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
 import { test } from 'node:test';
+import * as cardPriority from '../supabase/functions/poll-listing-feeds/cardPriority.ts';
 import * as ledger from '../supabase/functions/poll-listing-feeds/ledger.ts';
 import { captureLedgerFields } from '../supabase/functions/poll-listing-feeds/captureLedger.ts';
 import * as collectingCars from '../supabase/functions/poll-listing-feeds/collectingCars.ts';
@@ -120,6 +121,7 @@ export function fixture(options = {}) {
       if(url.searchParams.has('limit'))rows=rows.slice(0,Number(url.searchParams.get('limit')));
       return Response.json(rows);
     }
+    if (url.pathname === '/rest/v1/classified_asks_live' && options.cardHints) return Response.json(options.cardHints);
     if (url.pathname === '/rest/v1/platform_config') return Response.json(options.controls ? { config_value: options.controls } : null);
     if (url.pathname === '/rest/v1/listing_feeds') {
       if (method === 'GET') {
@@ -257,6 +259,7 @@ export function fixture(options = {}) {
       if (name.endsWith('/schedule.ts')) return { nextYield: () => ({ rate: 0, interval_minutes: 60 }) };
       if (name.endsWith('/removal.ts')) return { sweepCraigslistRemovals: async () => null, noticeFrom: () => null };
       if (name.endsWith('/kslCards.ts')) return { parseKslSearchCards: () => [] };
+      if (name === './cardPriority.ts') return cardPriority;
       if (name.endsWith('/cards.ts')) return { runCraigslistCards: async () => { throw new Error('unexpected card run'); } };
       if (name === './mccormick.ts') return { pollMcCormick: async () => { throw new Error('unexpected McCormick source'); } };
       if (name === './collectingCars.ts') return collectingCars;
@@ -413,6 +416,33 @@ test('one Craigslist result still needs the normal ingestion and matching ledger
   assert.equal(target.counts.landed_ledger_acknowledged, 1);
   assert.equal(result.body.throttle.attempted, 1);
   assert(f.calls.some(c => c.path === '/rest/v1/import_queue' && c.method === 'POST' && c.body.status === 'complete'));
+});
+
+test('dedicated Craigslist poll reads the selected ad inside the same cap and requires the ordinary receipt', async () => {
+  const links = ['aaa111aaa111', 'bbb222bbb222'].map(token => 'https://www.craigslist.org/view/d/example-car/' + token);
+  const html = emptySearchHtml.replace('"itemListElement":[]', '"itemListElement":' + JSON.stringify(links.map(url => ({ url }))))
+    .replace('</ol>', links.map(url => `<li class="cl-static-search-result"><a href="${url}">1980 Ford</a></li>`).join('') + '</ol>');
+  for (const dedicated of [false, true]) {
+    const f = fixture({ feed: emptySearchFeed, archive: async () => ({ html, statusCode: 200, error: null }),
+      controls: { max_ingests: 1 },
+      cardHints: [{ link: links[1], current_price: 5500, position_share: 0,
+        witnessed_at: new Date(Date.now() - 60000).toISOString(), live_until: new Date(Date.now() + 60000).toISOString() }],
+      ingestResult: () => ({ status: 'created', source: 'craigslist', vehicle_id: '00000000-0000-4000-8000-000000000002' }) });
+    const result = await f.request(dedicated ? { source: 'craigslist' } : {});
+    assert.equal(result.body.throttle.attempted, 1);
+    assert.deepEqual(f.calls.filter(c => c.path === '/functions/v1/ingest' && c.method === 'POST').map(c => c.body.url),
+      [links[Number(dedicated)]]);
+    assert.equal(result.body.craigslist_card_priority, dedicated ? 'selected' : undefined);
+    const reads = f.calls.filter(c => c.path === '/rest/v1/classified_asks_live');
+    assert.equal(reads.length, Number(dedicated));
+    if (dedicated) {
+      assert.equal(reads[0].method, 'GET');
+      assert.equal(new URLSearchParams(reads[0].query).get('limit'), '256');
+      assert.ok(reads[0].signal);
+    }
+    // A lack of listing and observation receipts still prevents a complete admission.
+    assert.equal(f.calls.some(c => c.path === '/rest/v1/import_queue' && c.body?.status === 'complete'), false);
+  }
 });
 
 test('the empty search bypass does not apply to another source strategy', async () => {
