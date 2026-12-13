@@ -29,6 +29,8 @@
 -- Reversal: restore the two bodies from 20261201161210 and the previous cron command
 -- (SELECT public.resolve_marketplace_listing_vehicles_queue(NULL, 80)).
 
+-- guardrail-allow(testimony-write): resolve_marketplace_listing_vehicle: same write as 20261201161210 (copies a listing's photos into vehicle_images for the vehicle it creates or links); this file only narrows it to http(s) URLs.
+
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';
