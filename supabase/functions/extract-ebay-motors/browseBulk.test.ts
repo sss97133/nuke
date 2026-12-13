@@ -5,7 +5,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { buildPlan, bulk, categoryOf, compare, type Chunk, filterIgnored, pageLookup, storedBody, summaryIdentity, traceRetryMs, yearRank } from "./browseBulk.ts";
 import { currentEpisodePrice, toLanding } from "./browseMap.ts";
-import { byDetailPriority, byLiveThenDetail, type Cand } from "./browseSweep.ts";
+import { byDetailPriority, byLiveThenDetail, selectDetails, type Cand } from "./browseSweep.ts";
 import { handleHash } from "./deletedMembers.ts";
 
 const admitted = async (_sb: any, input: any) => ({ observationId: "obs-auction", snapshotId: "snap-auction", observedAt: input.observedAt });
@@ -353,6 +353,54 @@ Deno.test("full reads go newest live first: fresh search finds, then held summar
   const c = (key: string, tier: number, live?: number): Cand => ({ key, id: key, tier, endsAt: null, cls: "unknown", area: 9, ...(live == null ? {} : { live }) });
   const ranked = [c("old-t1", 1), c("live-2", 3, 2), c("fresh-t2", 2, -1), c("live-0", 9, 0), c("fresh-t1", 1, -1)].sort(byLiveThenDetail);
   assertEquals(ranked.map((x) => x.key), ["fresh-t1", "fresh-t2", "live-0", "live-2", "old-t1"]);
+});
+
+const ask = (live: number, patch: Partial<Cand> = {}): Cand => ({
+  key: String(live), id: `v1|${live}|0`, live, tier: 9, cls: "likely_dealer", area: 12, endsAt: null,
+  capture: "same page", seller: 0, model: "same model", ...patch,
+});
+
+Deno.test("detail selection keeps the newest seller and model witnesses and spreads repeat slots within one capture", () => {
+  const batch = [ask(0), ask(1), ask(2), ask(3), ask(4, { model: "distinct dealer car" }),
+    ask(5, { seller: 1 }), ask(6, { seller: 1, model: "another model" }), ask(7)];
+  const input = [...batch].reverse();
+  assertEquals(selectDetails(input, 5, 0).map(c => c.live), [0, 1, 4, 5, 6]);
+  assertEquals(selectDetails(input, 1, 7), [batch[0]]);
+  assertEquals(selectDetails(input, 0, 7), []);
+  assertEquals(selectDetails(input, -1, 7), []);
+  assertEquals(selectDetails(input, 10, 7), batch);
+  assertEquals(input, [...batch].reverse());
+});
+
+Deno.test("one repeat slot rotates through every interchangeable key, including missing seller and category", () => {
+  const batch = [ask(0), ask(1), ask(2), ask(3, { seller: undefined, model: undefined }), ask(4, { seller: 2 })];
+  const picks = Array.from({ length: 8 }, (_, turn) => selectDetails(batch, 2, turn).map(c => c.live));
+  assertEquals(picks, [[0, 1], [0, 2], [0, 3], [0, 4], [0, 1], [0, 2], [0, 3], [0, 4]]);
+  const missing = batch.map(c => ({ ...c, seller: undefined }));
+  assertEquals(selectDetails(missing, 2, 1), missing.slice(0, 2));
+});
+
+Deno.test("a new model cannot give the largest seller more of the budget, even across captures", () => {
+  const prior = [ask(0), ask(1), ask(2)];
+  const page = [ask(3, { capture: "next", seller: 1 }), ask(4, { capture: "next", seller: 1 })];
+  const competing = [ask(5, { capture: "next", model: "different" }), ask(6, { capture: "next", seller: 2 })];
+  for (const turn of [0, 1, 2]) {
+    const selected = selectDetails([...prior, ...page, ...competing], 5, turn);
+    assertEquals(selected.length, 5);
+    assertEquals(selected.filter(c => c.seller === 0), prior);
+  }
+});
+
+Deno.test("rotation cannot cross fresh, feed, capture, tier, seller class, auction, or anchor boundaries", () => {
+  const front = [ask(0), ask(1)];
+  for (const patch of [{ capture: "older page" }, { capture: undefined }, { tier: 2 }, { area: 0 },
+    { cls: "likely_private" as const }, { endsAt: 123 }, { live: undefined }]) {
+    assertEquals(selectDetails([...front, ask(2, { seller: 2, ...patch })], 2, 1), front);
+  }
+  const fresh = [ask(-1, { key: "t2", tier: 2 }), ask(-1, { key: "t1", tier: 1 }), ask(-1, { key: "other", tier: 3 })];
+  assertEquals(selectDetails([...front, ...fresh], 2, 1).map(c => c.key), ["t1", "t2"]);
+  const old = front.map(c => ({ ...c, live: undefined, endsAt: 1000 }));
+  assertEquals(selectDetails([...old, ask(2, { live: undefined, endsAt: 2000 })], 2, 1), old);
 });
 
 Deno.test("legacy unaligned cursor replays its containing page then advances even with one call per run", async () => {
