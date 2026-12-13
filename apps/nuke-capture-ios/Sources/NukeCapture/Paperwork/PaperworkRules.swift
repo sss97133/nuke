@@ -105,6 +105,10 @@ struct PaperworkBatch: Codable, Equatable {
 struct BatchTracker: Codable, Equatable {
     private(set) var current: PaperworkBatch?
     private(set) var documentsInBatch = 0
+    // Committed atomically with the batch. OCR in a newer sidecar can be reused,
+    // but that document still needs to advance the tracker before delivery.
+    var classifiedThrough: Int?
+    var setAsideDocumentIDs: Set<String>?
 
     enum Outcome: Equatable {
         case openedBatch(PaperworkBatch)
@@ -265,6 +269,11 @@ struct PaperworkPage: Codable, Equatable, Identifiable {
     var batch: PaperworkBatch?
     var attempts = 0
     var lastError: String?
+    // Local queue state only. The server derives uploaded_by from the caller.
+    // Missing ownership on a legacy page must never be filled from the next login.
+    var accountID: UUID?
+    var jpegSHA256: String?
+    var receiptID: UUID?
 }
 
 enum PaperworkRules {

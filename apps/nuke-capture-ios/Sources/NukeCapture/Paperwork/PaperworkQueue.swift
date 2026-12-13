@@ -1,8 +1,8 @@
 // PaperworkQueue.swift — the persisted Paperwork pipeline: scan → on-device OCR → classify (label
 // card / batch / date hint) → upload to the documents path.
 //
-// Storage: Application Support/PaperworkQueue/<page-id>.jpg + <page-id>.json. A page leaves the
-// queue only after paperwork-intake confirms it, so a force-quit or reboot loses nothing.
+// Storage: Application Support/PaperworkQueue/<account>/<page-id>.jpg + <page-id>.json per account. A page leaves the
+// queue only after paperwork-intake confirms it, with its evidence ID checkpointed locally.
 //
 // Where pages go: the paperwork-intake edge function (service role on the server) writes the JPEG to
 // the private deal-documents bucket under documents/YYYY/MM/DD/, adds a pending document_ocr_queue
@@ -13,11 +13,17 @@
 // Power Mode on battery), the same gate the photo drain uses, and resume when it lifts.
 
 import Foundation
-import Supabase
 import UIKit
 import Vision
 
 enum PaperworkOCR {
+    static func read(_ data: Data) async -> String? {
+        await Task.detached(priority: .utility) {
+            guard let cg = UIImage(data: data)?.cgImage else { return nil as String? }
+            return recognize(cg)
+        }.value
+    }
+
     /// Accurate-mode text recognition for one page. Call off the main thread.
     static func recognize(_ cgImage: CGImage) -> String {
         autoreleasepool {
@@ -33,171 +39,333 @@ enum PaperworkOCR {
 
 @MainActor
 final class PaperworkQueue: ObservableObject {
-    static let shared = PaperworkQueue()
+    static let shared: PaperworkQueue = {
+        let queue = PaperworkQueue(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PaperworkQueue", isDirectory: true),
+            currentAccount: { SupabaseService.currentUserId.flatMap(UUID.init(uuidString:)) },
+            shouldHold: { SyncEngine.deviceTooHotOrLow }, send: PaperworkIntake.send)
+        for name in [ProcessInfo.thermalStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange,
+                     UIDevice.batteryStateDidChangeNotification, UIApplication.protectedDataDidBecomeAvailableNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak queue] _ in
+                Task { @MainActor in queue?.kick() }
+            }
+        }
+        Task {
+            for await _ in SupabaseService.client.auth.authStateChanges {
+                if queue.accountID != queue.currentAccount() { queue.kick() }
+            }
+        }
+        return queue
+    }()
 
+    @Published private(set) var accountID: UUID?
     @Published private(set) var pages: [PaperworkPage] = []
     @Published private(set) var tracker = BatchTracker()
-    @Published private(set) var uploadedCount: Int
+    @Published private(set) var uploadedCount = 0
     @Published private(set) var held = false
     @Published private(set) var lastError: String?
-    private var running = false
-    private var observers: [NSObjectProtocol] = []
+    private var worker: Task<Void, Never>?
+    private var sequence = 0
+    @Published private var stagingCount = 0
+    @Published private var needsReload = false
+    private let directory: URL
+    private let currentAccount: () -> UUID?
+    private let shouldHold: () -> Bool
+    private let send: (PaperworkPage, Data) async throws -> PaperworkReceipt
+    private let recognize: (Data) async -> String?
 
-    private static let uploadedKey = "paperwork.uploadedCount"
-    private static let trackerKey = "paperwork.batchTracker"
-    private static let sequenceKey = "paperwork.sequence"
-
-    let directory: URL
-
-    init(directory: URL? = nil) {
-        let base = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PaperworkQueue", isDirectory: true)
-        self.directory = base
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        uploadedCount = UserDefaults.standard.integer(forKey: Self.uploadedKey)
-        if let data = UserDefaults.standard.data(forKey: Self.trackerKey),
-           let t = try? JSONDecoder().decode(BatchTracker.self, from: data) { tracker = t }
-        pages = Self.loadPages(from: base)
-        let center = NotificationCenter.default
-        for name in [ProcessInfo.thermalStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange,
-                     UIDevice.batteryStateDidChangeNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.kick() }
-            })
-        }
+    init(directory: URL, currentAccount: @escaping () -> UUID?, shouldHold: @escaping () -> Bool,
+         send: @escaping (PaperworkPage, Data) async throws -> PaperworkReceipt,
+         recognize: @escaping (Data) async -> String? = PaperworkOCR.read) {
+        self.directory = directory
+        self.currentAccount = currentAccount
+        self.shouldHold = shouldHold
+        self.send = send
+        self.recognize = recognize
+        refreshAccount()
     }
 
     var pendingCount: Int { pages.count }
     var capturedCount: Int { uploadedCount + pages.count }
+    var canScan: Bool {
+        stagingCount == 0 && !needsReload && accountID != nil && accountID == currentAccount() && incompleteScanID == nil
+    }
+
+    private func isSetAside(_ page: PaperworkPage) -> Bool {
+        tracker.setAsideDocumentIDs?.contains(page.documentId) == true
+    }
+
+    var setAsidePageCount: Int { pages.filter(isSetAside).count }
+
+    private var nextDocument: [PaperworkPage] {
+        let through = tracker.classifiedThrough ?? 0
+        guard let first = pages.first(where: { $0.sequence > through && !isSetAside($0) }) else { return [] }
+        return pages.filter { $0.documentId == first.documentId }.sorted { $0.pageIndex < $1.pageIndex }
+    }
+
+    private static func isComplete(_ doc: [PaperworkPage]) -> Bool {
+        guard let first = doc.first else { return false }
+        return doc.enumerated().allSatisfy { index, page in
+            page.pageCount == doc.count && page.pageIndex == index && page.sequence == first.sequence + index
+        }
+    }
+
+    var incompleteScanID: String? {
+        guard !needsReload, stagingCount == 0 else { return nil }
+        let doc = nextDocument
+        return Self.isComplete(doc) ? nil : doc.first?.documentId
+    }
+
+    // The old flat queue and global batch defaults have no reliable account. Never load,
+    // migrate, display or submit them on the strength of the current sign-in.
+    private func folder(_ owner: UUID) -> URL {
+        directory.appendingPathComponent(owner.uuidString.lowercased(), isDirectory: true)
+    }
+
+    private func refreshAccount() {
+        let owner = currentAccount()
+        guard owner != accountID || needsReload else { return }
+        worker?.cancel()
+        worker = nil
+        pages = []
+        tracker = BatchTracker()
+        uploadedCount = 0
+        sequence = 0
+        lastError = nil
+        needsReload = false
+        accountID = owner
+        guard let owner else { return }
+        var dir = folder(owner)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try dir.setResourceValues(values)
+            let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            let decoder = JSONDecoder()
+            for file in files where file.pathExtension == "json" {
+                let page = try decoder.decode(PaperworkPage.self, from: Data(contentsOf: file))
+                guard page.accountID == owner, UUID(uuidString: page.id) != nil,
+                      file.lastPathComponent == "\(page.id).json" else { continue }
+                sequence = max(sequence, page.sequence)
+                if page.receiptID != nil { uploadedCount += 1 } else { pages.append(page) }
+            }
+            pages.sort { ($0.sequence, $0.pageIndex) < ($1.sequence, $1.pageIndex) }
+            lastError = pages.compactMap(\.lastError).first
+            let batch = dir.appendingPathComponent("tracker")
+            if files.contains(batch) { tracker = try decoder.decode(BatchTracker.self, from: Data(contentsOf: batch)) }
+            sequence = max(sequence, tracker.classifiedThrough ?? 0)
+        } catch {
+            needsReload = true
+            lastError = "Saved scans could not be opened. Unlock the phone and retry."
+        }
+    }
+
+    private func active(_ owner: UUID) -> Bool {
+        !Task.isCancelled && !needsReload && accountID == owner && currentAccount() == owner
+    }
 
     // MARK: capture
 
-    /// Persists one scan session (one document, pages in order). Images are written before anything else runs.
-    func enqueue(document images: [UIImage], explicitLabel: Bool, scannedAt: Date = Date()) async {
-        guard !images.isEmpty else { return }
+    /// The account comes from opening the scanner, before VisionKit or JPEG encoding can suspend.
+    func enqueue(document images: [UIImage], explicitLabel: Bool, account owner: UUID, scannedAt: Date = Date()) async {
+        guard !images.isEmpty, accountID == owner, !needsReload else { return }
+        // A later scan can finish writing first. Retain both and wait for every
+        // in-flight write before advancing the batch through their sequence numbers.
+        stagingCount += 1
+        defer {
+            stagingCount -= 1
+            if stagingCount == 0 { kick() }
+        }
         let documentId = UUID().uuidString.lowercased()
-        var seq = UserDefaults.standard.integer(forKey: Self.sequenceKey)
-        let dir = directory
+        let dir = folder(owner)
+        let first = sequence + 1
+        sequence += images.count
         var newPages: [PaperworkPage] = []
         for (i, image) in images.enumerated() {
-            seq += 1
             let page = PaperworkPage(id: UUID().uuidString.lowercased(), documentId: documentId, pageIndex: i,
-                                     pageCount: images.count, scannedAt: scannedAt, sequence: seq, explicitLabel: explicitLabel)
-            let ok = await Task.detached(priority: .userInitiated) { () -> Bool in
+                                     pageCount: images.count, scannedAt: scannedAt, sequence: first + i,
+                                     explicitLabel: explicitLabel, accountID: owner)
+            let saved = await Task.detached(priority: .userInitiated) { () -> PaperworkPage? in
                 autoreleasepool {
-                    guard let jpeg = image.jpegData(compressionQuality: 0.8) else { return false }
+                    guard let jpeg = image.jpegData(compressionQuality: 0.8) else { return nil }
+                    var staged = page
+                    staged.jpegSHA256 = SupabaseService.sha256Hex(jpeg)
                     do {
-                        try jpeg.write(to: dir.appendingPathComponent("\(page.id).jpg"), options: .atomic)
-                        try JSONEncoder().encode(page).write(to: dir.appendingPathComponent("\(page.id).json"), options: .atomic)
-                        return true
-                    } catch { return false }
+                        try jpeg.write(to: dir.appendingPathComponent("\(page.id).jpg"), options: [.atomic, .completeFileProtection])
+                        try Self.persist(staged, in: dir)
+                        return staged
+                    } catch { return nil }
                 }
             }.value
-            if ok { newPages.append(page) } else { lastError = "Couldn't save page \(i + 1) to the phone" }
+            if let saved { newPages.append(saved) }
         }
-        UserDefaults.standard.set(seq, forKey: Self.sequenceKey)
-        pages.append(contentsOf: newPages)
+        guard accountID == owner, currentAccount() == owner else { return }
+        sequence = max(sequence, first + images.count - 1)
+        if newPages.count != images.count { lastError = "Scan incomplete. Check storage and rescan the entire document." }
+        pages.append(contentsOf: newPages.filter { staged in !pages.contains { $0.id == staged.id } })
+        pages.sort { $0.sequence < $1.sequence }
+    }
+
+    func closeBatch() {
+        guard let owner = accountID, active(owner) else { return }
+        var closed = tracker
+        closed.close()
+        saveTracker(closed, owner: owner)
+    }
+
+    /// A page that never reached disk can't be retried. Only an explicit decision can
+    /// pass the gap. Keep every fragment and avoid carrying an uncertain label forward.
+    func setAsideIncompleteScan(_ documentID: String) {
+        guard let owner = accountID, active(owner), incompleteScanID == documentID else { return }
+        var next = tracker
+        next.close()
+        next.setAsideDocumentIDs = (next.setAsideDocumentIDs ?? []).union([documentID])
+        guard saveTracker(next, owner: owner) else { return }
+        lastError = pages.compactMap(\.lastError).first
         kick()
     }
 
-    /// Ends the open batch (e.g. a box is finished and the next has no card).
-    func closeBatch() { tracker.close(); saveTracker() }
-
     // MARK: pipeline
 
-    func kick() {
-        held = SyncEngine.deviceTooHotOrLow
-        guard !running, !held else { return }
-        running = true
-        Task { await run(); running = false }
+    @discardableResult
+    func kick() -> Task<Void, Never>? {
+        refreshAccount()
+        held = shouldHold()
+        guard let owner = accountID, stagingCount == 0, !needsReload, !held, worker == nil, !pages.isEmpty else { return worker }
+        worker = Task {
+            await run(owner)
+            if !Task.isCancelled { worker = nil }
+        }
+        return worker
     }
 
-    private func run() async {
-        while !SyncEngine.deviceTooHotOrLow {
-            // 1. OCR + classify the oldest document that hasn't been read, strictly in capture order,
-            //    because a label card governs the documents after it.
-            if let docId = pages.first(where: { !$0.ocrDone })?.documentId {
-                await ocrAndClassify(documentId: docId)
+    private func run(_ owner: UUID) async {
+        while active(owner), stagingCount == 0, !shouldHold() {
+            // A crash after any sidecar write but before the atomic tracker write
+            // replays the same document against the last committed batch.
+            let through = tracker.classifiedThrough ?? 0
+            let doc = nextDocument
+            if !doc.isEmpty && !Self.isComplete(doc) {
+                lastError = "Scan incomplete. Saved pages are on hold. Rescan the full document."
+            } else if !doc.isEmpty && !doc.contains(where: { $0.attempts >= 8 }) {
+                guard await ocrAndClassify(doc, owner: owner) else { break }
                 continue
             }
-            // 2. Upload the oldest read page.
-            guard let next = pages.first(where: { $0.ocrDone && $0.attempts < 8 }) else { break }
-            let uploaded = await upload(next)
-            if !uploaded { break }   // offline or refused: stop; a later kick retries
+            // A gap blocks classification beyond it, not delivery of earlier committed pages.
+            guard let next = pages.first(where: { $0.sequence <= through && $0.ocrDone && $0.attempts < 8 && !isSetAside($0) }),
+                  await upload(next, owner: owner) else { break }
         }
-        held = SyncEngine.deviceTooHotOrLow
+        if active(owner) { held = shouldHold() }
     }
 
-    private func ocrAndClassify(documentId: String) async {
-        let dir = directory
-        var docPages = pages.filter { $0.documentId == documentId }.sorted { $0.pageIndex < $1.pageIndex }
-        for i in docPages.indices where !docPages[i].ocrDone {
-            let url = dir.appendingPathComponent("\(docPages[i].id).jpg")
-            let text = await Task.detached(priority: .utility) { () -> String in
-                autoreleasepool {
-                    guard let img = UIImage(contentsOfFile: url.path), let cg = img.cgImage else { return "" }
-                    return PaperworkOCR.recognize(cg)
-                }
-            }.value
-            docPages[i].ocrText = text
-            docPages[i].ocrDone = true
-        }
-        var t = tracker
-        docPages = PaperworkRules.classify(document: docPages, tracker: &t)
-        tracker = t
-        saveTracker()
-        for p in docPages { save(p) }
+    private func jpeg(_ page: PaperworkPage, owner: UUID) async -> Data? {
+        let url = folder(owner).appendingPathComponent("\(page.id).jpg")
+        let data = await Task.detached(priority: .utility) { () -> Data? in
+            guard page.accountID == owner, let data = try? Data(contentsOf: url), !data.isEmpty,
+                  page.jpegSHA256 == SupabaseService.sha256Hex(data) else { return nil }
+            return data
+        }.value
+        guard active(owner) else { return nil }
+        return data
     }
 
-    private func upload(_ page: PaperworkPage) async -> Bool {
-        let url = directory.appendingPathComponent("\(page.id).jpg")
-        guard let data = try? Data(contentsOf: url) else { remove(page); return true }
-        let payload = PaperworkPagePayload.make(page: page, imageData: data)
+    private func ocrAndClassify(_ document: [PaperworkPage], owner: UUID) async -> Bool {
+        var doc = document
+        for i in doc.indices {
+            // Sidecars can outlive a failed tracker write. Reuse their OCR only
+            // after verifying that every page still matches the staged document.
+            guard let data = await jpeg(doc[i], owner: owner) else {
+                return fail(doc[i], owner: owner, read: true)
+            }
+            if !doc[i].ocrDone {
+                guard let text = await recognize(data) else { return fail(doc[i], owner: owner, read: true) }
+                guard active(owner) else { return false }
+                doc[i].ocrText = text
+                doc[i].ocrDone = true
+            }
+            doc[i].attempts = 0
+            doc[i].lastError = nil
+        }
+        var next = tracker
+        doc = PaperworkRules.classify(document: doc, tracker: &next)
+        for p in doc where !save(p, owner: owner) { return false }
+        next.classifiedThrough = doc.last?.sequence
+        return saveTracker(next, owner: owner)
+    }
+
+    private func upload(_ page: PaperworkPage, owner: UUID) async -> Bool {
+        guard let data = await jpeg(page, owner: owner) else { return fail(page, owner: owner, read: true) }
         do {
-            let _: AnyJSON = try await SupabaseService.client.functions.invoke("paperwork-intake",
-                options: FunctionInvokeOptions(body: payload))
-            remove(page)
+            let receipt = try await send(page, data)
+            guard active(owner), pages.contains(page) else { return false }
+            guard receipt.matches(page) else { return fail(page, owner: owner) }
+            // Checkpoint first. Losing the response or the checkpoint retries the same page ID.
+            var confirmed = page
+            confirmed.receiptID = receipt.id
+            confirmed.lastError = nil
+            guard save(confirmed, owner: owner) else { return false }
+            pages.removeAll { $0.id == page.id }
             uploadedCount += 1
-            UserDefaults.standard.set(uploadedCount, forKey: Self.uploadedKey)
-            lastError = nil
+            lastError = pages.compactMap(\.lastError).first
             return true
         } catch {
-            var p = page
-            p.attempts += 1
-            p.lastError = String(describing: error).prefix(200).description
-            save(p)
-            lastError = p.lastError
-            return false
+            return fail(page, owner: owner)
         }
     }
 
-    /// Re-arms pages that gave up after repeated failures.
+    private func fail(_ page: PaperworkPage, owner: UUID, read: Bool = false) -> Bool {
+        guard active(owner) else { return false }
+        var pending = page
+        pending.attempts += 1
+        // Never persist server text, tokens, OCR contents or filenames in an error.
+        pending.lastError = read ? "A saved page could not be read. It remains queued for retry."
+                                 : "Page delivery was not confirmed. It remains queued for retry."
+        lastError = pending.lastError
+        save(pending, owner: owner)
+        return false
+    }
+
     func retryFailed() {
-        for var p in pages where p.attempts >= 8 { p.attempts = 0; save(p) }
+        refreshAccount()
+        guard let owner = accountID, active(owner), worker == nil else { return }
+        for var p in pages where p.attempts > 0 {
+            p.attempts = 0
+            save(p, owner: owner)
+        }
         kick()
     }
 
     // MARK: persistence
 
-    private func save(_ page: PaperworkPage) {
-        if let i = pages.firstIndex(where: { $0.id == page.id }) { pages[i] = page }
-        try? JSONEncoder().encode(page).write(to: directory.appendingPathComponent("\(page.id).json"), options: .atomic)
+    nonisolated private static func persist(_ page: PaperworkPage, in dir: URL) throws {
+        try JSONEncoder().encode(page).write(to: dir.appendingPathComponent("\(page.id).json"),
+                                             options: [.atomic, .completeFileProtection])
     }
 
-    private func remove(_ page: PaperworkPage) {
-        pages.removeAll { $0.id == page.id }
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(page.id).jpg"))
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(page.id).json"))
+    @discardableResult
+    private func save(_ page: PaperworkPage, owner: UUID) -> Bool {
+        guard active(owner), page.accountID == owner, let i = pages.firstIndex(where: { $0.id == page.id }) else { return false }
+        do {
+            try Self.persist(page, in: folder(owner))
+            pages[i] = page
+            return true
+        } catch {
+            lastError = "Could not save page progress. Check storage and retry."
+            return false
+        }
     }
 
-    private func saveTracker() {
-        if let data = try? JSONEncoder().encode(tracker) { UserDefaults.standard.set(data, forKey: Self.trackerKey) }
-    }
-
-    nonisolated static func loadPages(from dir: URL) -> [PaperworkPage] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "json" }
-            .compactMap { try? JSONDecoder().decode(PaperworkPage.self, from: Data(contentsOf: $0)) }
-            .sorted { ($0.sequence, $0.pageIndex) < ($1.sequence, $1.pageIndex) }
+    @discardableResult
+    private func saveTracker(_ value: BatchTracker, owner: UUID) -> Bool {
+        do {
+            try JSONEncoder().encode(value).write(to: folder(owner).appendingPathComponent("tracker"),
+                                                   options: [.atomic, .completeFileProtection])
+            tracker = value
+            return true
+        } catch {
+            lastError = "Could not save the current batch. Check storage and retry."
+            return false
+        }
     }
 }

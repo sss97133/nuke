@@ -8,7 +8,11 @@ import VisionKit
 struct PaperworkScanView: View {
     @ObservedObject private var queue = PaperworkQueue.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var scanning = false
+    private struct Scan: Identifiable {
+        let id: UUID  // account that opened the camera
+        let label: Bool
+    }
+    @State private var scan: Scan?
     /// The "why the camera" screen, shown before iOS asks, only while iOS has never asked.
     @State private var explainingCamera = false
     @State private var cameraExplained = false
@@ -46,20 +50,29 @@ struct PaperworkScanView: View {
                     }
                     Toggle("This is a label card", isOn: $nextIsLabel)
                 }
-                if queue.pages.contains(where: { $0.attempts >= 8 }) {
-                    Button("Retry failed uploads") { queue.retryFailed() }
+                if let id = queue.incompleteScanID {
+                    Section {
+                        Button("Set aside incomplete scan and end batch") { queue.setAsideIncompleteScan(id) }
+                    } footer: {
+                        Text("Saved pages stay on this phone without uploading. Scan the entire document again.")
+                    }
+                } else if queue.lastError != nil {
+                    Button("Retry saved pages") { queue.retryFailed() }
+                }
+                if queue.setAsidePageCount > 0 {
+                    Text("Queued pages set aside on this phone · \(queue.setAsidePageCount)").font(.footnote)
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 Button {
-                    if PermissionPrimer.needsExplanation(.camera) { explainingCamera = true } else { scanning = true }
+                    if PermissionPrimer.needsExplanation(.camera) { explainingCamera = true } else { beginScan() }
                 } label: {
                     Label(nextIsLabel ? "Scan label card" : "Scan document", systemImage: "doc.viewfinder")
                         .font(.title3.bold()).frame(maxWidth: .infinity).padding(.vertical, 14)
                 }
                 .buttonStyle(.borderedProminent)
                 .padding()
-                .disabled(!VNDocumentCameraViewController.isSupported)
+                .disabled(!VNDocumentCameraViewController.isSupported || !queue.canScan)
                 .accessibilityIdentifier("paperwork.scan")
             }
             .navigationTitle("Paperwork")
@@ -67,7 +80,7 @@ struct PaperworkScanView: View {
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $explainingCamera, onDismiss: {
                 // Open the camera only after the explanation sheet is fully gone.
-                if cameraExplained { cameraExplained = false; scanning = true }
+                if cameraExplained { cameraExplained = false; beginScan() }
             }) {
                 PermissionPrimerView(kind: .camera) {
                     cameraExplained = true
@@ -76,17 +89,27 @@ struct PaperworkScanView: View {
                     explainingCamera = false
                 }
             }
-            .fullScreenCover(isPresented: $scanning) {
+            .fullScreenCover(item: $scan) { opened in
                 DocumentCamera { images in
-                    scanning = false
-                    let label = nextIsLabel
+                    scan = nil
                     nextIsLabel = false
-                    Task { await queue.enqueue(document: images, explicitLabel: label) }
-                } onCancel: { scanning = false }
+                    Task { await queue.enqueue(document: images, explicitLabel: opened.label, account: opened.id) }
+                } onCancel: { scan = nil }
                 .ignoresSafeArea()
+            }
+            .onChange(of: queue.accountID) { _, _ in
+                scan = nil
+                nextIsLabel = false
+                cameraExplained = false
+                explainingCamera = false
             }
             .onAppear { queue.kick() }
         }
+    }
+
+    private func beginScan() {
+        guard queue.canScan, let owner = queue.accountID else { return }
+        scan = Scan(id: owner, label: nextIsLabel)
     }
 
     private func stat(_ value: String, _ caption: String) -> some View {
