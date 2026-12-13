@@ -13,8 +13,10 @@ END $$;
 
 -- ---------------------------------------------------------------------------------------------- existing owners (stubs)
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, sale_price integer);
+-- Use the real enum so pg_get_viewdef also exercises the migration's drift check.
+CREATE TYPE public.sale_outcome_t AS ENUM ('sold', 'bid_to', 'withdrawn', 'no_sale');
 CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id),
-  final_price numeric, sale_outcome text, sale_truth_role text, price_verification text, source_suspect text[]);
+  final_price numeric, sale_outcome public.sale_outcome_t, sale_truth_role text, price_verification text, source_suspect text[]);
 CREATE TYPE public.source_trust_t AS ENUM ('normal', 'low');
 CREATE TABLE public.vehicle_event_trust (event_id uuid NOT NULL, run_id text NOT NULL, writer text NOT NULL DEFAULT 'w',
   trust public.source_trust_t NOT NULL, retired_at timestamptz, PRIMARY KEY (event_id, run_id));
@@ -61,7 +63,7 @@ CREATE FUNCTION public.vehicle_sale_price_untrusted(p_vehicle_id uuid, p_sale_pr
 -- ---------------------------------------------------------------------------------------------- fixture
 -- one vehicle a case; ev(vehicle, price, outcome, truth role, verification, suspect, low trust)
 CREATE TABLE pg_temp.cases (k text PRIMARY KEY, id uuid NOT NULL DEFAULT gen_random_uuid(), sale_price integer, expect boolean NOT NULL);
-CREATE FUNCTION pg_temp.ev(p_case text, p_price numeric, p_outcome text DEFAULT 'sold', p_role text DEFAULT NULL,
+CREATE FUNCTION pg_temp.ev(p_case text, p_price numeric, p_outcome public.sale_outcome_t DEFAULT 'sold', p_role text DEFAULT NULL,
                            p_verif text DEFAULT NULL, p_suspect boolean DEFAULT false, p_low boolean DEFAULT false, p_low_retired boolean DEFAULT false)
 RETURNS void LANGUAGE plpgsql AS $f$
 DECLARE e uuid := gen_random_uuid();
@@ -89,6 +91,10 @@ INSERT INTO pg_temp.cases (k, sale_price, expect) VALUES
   ('no_sale_and_sold', 50000, false),        -- a sold event carries the same price
   ('no_sale_other_price', 50000, false),
   ('no_sale_null_price', 50000, false),
+  ('only_null_evidence', 50000, false),
+  ('null_cannot_vouch', 50000, true),
+  ('clean_corroboration', 50000, false),
+  ('mark_and_event', 50000, true),
   ('unverified_only', 50000, true),
   ('unverified_and_verified', 50000, false),
   ('suspect_only', 50000, true),
@@ -122,6 +128,13 @@ SELECT pg_temp.ev('no_sale_and_sold', 50000, 'sold');
 SELECT pg_temp.ev('no_sale_other_price', 44000, 'no_sale');
 SELECT pg_temp.ev('no_sale_other_price', 50000, 'sold');
 SELECT pg_temp.ev('no_sale_null_price', NULL, 'no_sale');
+SELECT pg_temp.ev('only_null_evidence', NULL, 'bid_to', NULL, 'contradicted', true, true);
+SELECT pg_temp.ev('only_null_evidence', NULL, 'sold', NULL, 'verified');
+SELECT pg_temp.ev('null_cannot_vouch', 50000, 'withdrawn', NULL, 'unverified', false, true);
+SELECT pg_temp.ev('null_cannot_vouch', NULL, 'sold', NULL, 'verified');
+SELECT pg_temp.ev('clean_corroboration', 50000, 'bid_to', NULL, 'contradicted', false, true);
+SELECT pg_temp.ev('clean_corroboration', 50000, 'sold');
+SELECT pg_temp.ev('mark_and_event', 50000, 'no_sale');
 SELECT pg_temp.ev('unverified_only', 50000, 'sold', NULL, 'unverified');
 SELECT pg_temp.ev('unverified_and_verified', 50000, 'sold', NULL, 'unverified');
 SELECT pg_temp.ev('unverified_and_verified', 50000, 'sold', NULL, 'verified');
@@ -129,15 +142,39 @@ SELECT pg_temp.ev('suspect_only', 50000, 'sold', NULL, NULL, true);
 SELECT pg_temp.ev('verified_other_price', 61000, 'sold', NULL, 'verified');
 SELECT pg_temp.ev('verified_same_and_other', 61000, 'sold', NULL, 'verified');
 SELECT pg_temp.ev('verified_same_and_other', 50000, 'sold', NULL, 'verified');
-INSERT INTO public.vehicle_sale_price_untrusted_marks (vehicle_id, sale_price) SELECT id, 50000 FROM pg_temp.cases WHERE k = 'marked';
+INSERT INTO public.vehicle_sale_price_untrusted_marks (vehicle_id, sale_price) SELECT id, 50000 FROM pg_temp.cases WHERE k IN ('marked', 'mark_and_event');
 INSERT INTO public.vehicle_sale_price_untrusted_marks (vehicle_id, sale_price) SELECT id, 61000 FROM pg_temp.cases WHERE k = 'marked_other_price';
 INSERT INTO public.vehicle_sale_price_untrusted_marks (vehicle_id, sale_price, retired_at) SELECT id, 50000, now() FROM pg_temp.cases WHERE k = 'marked_retired';
 SELECT pg_temp.ev('low_and_no_sale', 50000, 'no_sale', NULL, NULL, false, true);
 
+-- A dependent reader and a non-default ACL must survive replacement and replay.
+GRANT SELECT ON public.vehicle_sale_price_untrusted_ids TO service_role;
+CREATE TEMP VIEW reader AS SELECT vehicle_id FROM public.vehicle_sale_price_untrusted_ids;
+CREATE TEMP TABLE previous_ids AS TABLE reader;
+CREATE TEMP TABLE previous_view AS
+  SELECT oid, relowner, relacl, reloptions, obj_description(oid, 'pg_class') AS description
+  FROM pg_class WHERE oid = 'public.vehicle_sale_price_untrusted_ids'::regclass;
+\i supabase/migrations/20261213084000_sale_price_trust_bulk_scan.sql
+\i supabase/migrations/20261213084000_sale_price_trust_bulk_scan.sql
+
 -- ---------------------------------------------------------------------------------------------- assertions
 DO $t$
-DECLARE r record; n integer;
+DECLARE r record; n integer; plan jsonb;
 BEGIN
+  -- Count base relation scans without pinning join methods, costs or index choices.
+  EXECUTE 'EXPLAIN (FORMAT JSON, COSTS OFF) SELECT * FROM public.vehicle_sale_price_untrusted_ids' INTO plan;
+  IF jsonb_array_length(jsonb_path_query_array(plan, 'strict $.** ? (@."Relation Name" == "vehicle_events")')) <> 1
+     OR jsonb_array_length(jsonb_path_query_array(plan, 'strict $.** ? (@."Relation Name" == "vehicle_event_trust")')) <> 1 THEN
+    RAISE EXCEPTION 'expected one scan each of events and event trust, got %', plan;
+  END IF;
+  IF EXISTS ((TABLE previous_ids EXCEPT ALL TABLE reader) UNION ALL (TABLE reader EXCEPT ALL TABLE previous_ids)) THEN
+    RAISE EXCEPTION 'changed the prior bulk reader result';
+  END IF;
+  IF EXISTS (TABLE previous_view EXCEPT
+      SELECT oid, relowner, relacl, reloptions, obj_description(oid, 'pg_class')
+      FROM pg_class WHERE oid = 'public.vehicle_sale_price_untrusted_ids'::regclass) THEN
+    RAISE EXCEPTION 'changed the identity, access or description of the bulk reader';
+  END IF;
   FOR r IN
     SELECT c.k, c.expect,
            coalesce(public.vehicle_sale_price_untrusted(c.id, c.sale_price::numeric), false) AS by_function,
