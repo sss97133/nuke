@@ -3,6 +3,7 @@
 Use libpq Simple Query (-c) like pg_cron, never split the job text in a script.
 Disposable PG17 with the existing synthetic contract and a cron catalog stub.
 """
+import argparse
 import os
 from pathlib import Path
 import subprocess as sp
@@ -10,7 +11,8 @@ import tempfile
 import time
 
 PG = Path(os.environ.get("PG_BINDIR", "/opt/homebrew/opt/postgresql@17/bin"))
-MIGRATION = "supabase/migrations/20261213052914_classified_fold_receipts.sql"
+MIGRATION = "supabase/migrations/20261213065524_classified_fold_receipts.sql"
+ROLLBACK = "supabase/rollbacks/20261213065524_classified_fold_receipts_down.sql"
 JOB = "select command from cron.job where jobname='classified-asks-live-fold'"
 STATE = " from platform_config where config_key='classified_asks_live_fold_state'"
 RUNS = "select (config_value->>'runs')::int" + STATE
@@ -52,11 +54,11 @@ def check(label, result):
     print("PASS", label)
 
 
-def tests(env):
-    client = [PG / "psql", "-XAtq", "-v", "ON_ERROR_STOP=1"]
+def tests(env, ci_service=False):
+    client = ["psql" if ci_service else PG / "psql", "-XAtq", "-v", "ON_ERROR_STOP=1"]
 
-    def run(*args, error=None):
-        r = sp.run(client + list(args), env=env, text=True, capture_output=True, timeout=70)
+    def run(*args, error=None, stdin=None):
+        r = sp.run(client + list(args), env=env, text=True, capture_output=True, input=stdin, timeout=70)
         if error is not None:
             check(error, r.returncode != 0 and error in r.stderr)
         elif r.returncode:
@@ -66,15 +68,28 @@ def tests(env):
     def sql(query, error=None):
         return run("-c", query, error=error)
 
-    run("-f", "supabase/sql/test_classified_asks_live.sql")
-    setup = Path(env["PGHOST"]) / "fixture.sql"
-    setup.write_text(SETUP)
-    run("-f", setup)
+    if not ci_service:
+        run("-f", "supabase/sql/test_classified_asks_live.sql")
+    else:
+        check("CI disposable PG17 fixture", sql("""
+          select current_database()='dm_asks_live_ci' and current_setting('server_version_num')::int/10000=17
+          and to_regprocedure('cron.schedule(text,text,text)') is not null
+          and not exists(select from pg_extension where extname='pg_cron')""") == "t")
+    run("-f", "-", stdin=SETUP)
     original = sql(JOB)
     oid_acl = """select oid,proacl,prosecdef,provolatile,proconfig from pg_proc
       where proname in ('classified_ask_board','classified_asks_live_refold',
                         'classified_ask_board_population_refresh') order by oid"""
+    definitions = """select pg_get_functiondef(oid) from pg_proc
+      where pronamespace='public'::regnamespace and proname in
+        ('classified_ask_board','classified_asks_live_refold') order by oid"""
+    prior_definitions = sql(definitions)
     before = sql(oid_acl)
+    phase = "update cron.job set schedule='%s-59/10 * * * *' where jobname='classified-asks-live-fold'"
+    sql(phase % 3)
+    run("-f", MIGRATION, error="Check classified phase")
+    check("requires the offset migration first", sql(JOB) == original and sql(definitions) == prior_definitions)
+    sql(phase % 7)
     run("-f", MIGRATION, "-f", MIGRATION)
     command = sql(JOB)
     check("phase, count, runner and active flag preserved", sql("""
@@ -185,7 +200,28 @@ def tests(env):
     check("disabled skips both stages", snapshot == (sql("select config_value::text"+STATE), sql(SAVED)))
 
 
+    run("-f", ROLLBACK)
+    check("rollback restores both exact definitions, metadata and previous command",
+          sql(definitions) == prior_definitions and sql(oid_acl) == before and sql(JOB) == original)
+    check("rollback removes only the stage and keeps phase, cursor and population",
+          sql("""select schedule='7-59/10 * * * *'
+                and to_regprocedure('public.classified_asks_live_refold_stage(boolean)') is null
+                from cron.job where jobname='classified-asks-live-fold'""") == "t"
+          and snapshot == (sql("select config_value::text"+STATE), sql(SAVED)))
+    run("-f", MIGRATION)
+    check("reapply after rollback", sql(JOB) == command)
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ci-service", action="store_true")
+    if parser.parse_args().ci_service:
+        if os.getenv("CI") != "true" or os.getenv("PGHOST") != "localhost":
+            raise SystemExit("CI localhost service required")
+        tests(dict(PATH=os.environ["PATH"], PGHOST="localhost", PGPORT="5432",
+                   PGUSER="postgres", PGPASSWORD=os.environ["PGPASSWORD"],
+                   PGDATABASE="dm_asks_live_ci"), ci_service=True)
+        raise SystemExit(0)
     with tempfile.TemporaryDirectory(prefix="receipts-", dir="/tmp") as tmp:
         env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
         env.update(PGHOST=tmp, PGUSER="postgres", PGPORT="54743", PGDATABASE="dm_asks_live_receipts")

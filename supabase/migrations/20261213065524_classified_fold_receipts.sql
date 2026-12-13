@@ -2,6 +2,8 @@
 -- Commit the cursor with its fold. Publish all populations separately, within
 -- the remaining budget. A failure still reaches cron and keeps the old windows.
 -- Requires the phase change in 20261213051647 and the reader in 20261213055200.
+-- Revert with supabase/rollbacks/20261213065524_classified_fold_receipts_down.sql.
+-- Contract: python3 scripts/ci/test-classified-fold-receipts.py
 BEGIN;
 SET LOCAL statement_timeout = '9s';
 SET LOCAL lock_timeout = '2s';
