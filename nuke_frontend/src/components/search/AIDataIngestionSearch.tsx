@@ -16,6 +16,7 @@ import { universalSearchService, type UniversalSearchResult } from '../../servic
 import { classifyIntent, type SearchIntent } from '../../lib/search/intentRouter';
 import { KNOWN_MAKES, MAKE_ALIASES } from '../../lib/search/dictionaries';
 import { buildMarketScopeUrl, isOnMarketTab, resolveMarketScopeQuery } from '../../lib/search/marketScopeResolver';
+import { fetchSearchSuggestions, mergeSuggestResults } from '../../lib/search/searchSuggest';
 import { useToast } from '../../hooks/useToast';
 import VehicleCritiqueMode from './VehicleCritiqueMode';
 import { SmartInvoiceUploader } from '../SmartInvoiceUploader';
@@ -412,14 +413,27 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
       setShowAutocomplete(true);
     }
 
+    // Makes, families and folded sub-models come from search_autocomplete (a stored fold, a few ms) and show at once;
+    // universal-search takes 1-4 s and its rows fill in below them when it returns.
+    const suggestionsPromise = fetchSearchSuggestions(
+      trimmedInput,
+      isOnMarketTab(location.pathname, location.search) ? location.search : '',
+    );
+    void suggestionsPromise.then((suggestions) => {
+      if (cancelled || reqId !== autocompleteRequestIdRef.current || suggestions.length === 0) return;
+      setAutocompleteResults((current) => mergeSuggestResults(suggestions, current.filter((r) => !r.metadata?.suggest)));
+      setShowAutocomplete(true);
+    });
+
     autocompleteDebounceRef.current = setTimeout(async () => {
       try {
-        const [response, resolvedScope] = await Promise.all([
+        const [response, resolvedScope, suggestions] = await Promise.all([
           universalSearchService.search(trimmedInput, {
             limit: 24,
             includeAI: true
           }),
           resolveMarketScopeQuery(trimmedInput).catch(() => null),
+          suggestionsPromise,
         ]);
 
         if (cancelled || reqId !== autocompleteRequestIdRef.current) return;
@@ -449,6 +463,7 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
           };
           shown = [marketResult, ...shown.slice(0, 23)];
         }
+        shown = mergeSuggestResults(suggestions, shown);
 
         setAutocompleteResults(shown);
         setAutocompleteAISuggestion(response.ai_suggestion || null);
@@ -458,11 +473,13 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
         setSelectedAutocompleteIndex(-1);
       } catch (error) {
         if (cancelled || reqId !== autocompleteRequestIdRef.current) return;
-        // Autocomplete error - fail silently
-        setAutocompleteResults([]);
+        // Autocomplete error - fail silently; the stored suggestions stay
+        const suggestions = await suggestionsPromise;
+        if (cancelled || reqId !== autocompleteRequestIdRef.current) return;
+        setAutocompleteResults(suggestions);
         setAutocompleteAISuggestion(null);
         setAutocompleteTotalCount(null);
-        setShowAutocomplete(cohortShortcuts.length > 0);
+        setShowAutocomplete(suggestions.length > 0 || cohortShortcuts.length > 0);
       }
     }, 300); // 300ms debounce
 
