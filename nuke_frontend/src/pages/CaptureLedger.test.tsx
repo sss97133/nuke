@@ -16,6 +16,7 @@ import CaptureLedger, { ARM_MS, FILE_FAILED, FILE_REFUSED, NONE_MOVED, dayItems,
 let root: Root, host: HTMLDivElement, serial = 0;
 let requests: { method: string; url: URL; body: any }[];
 let rescan: any = null;
+let lastRescan: { finished_at: string; result: unknown } | null = null;
 // the synthetic writer: which photos have been filed, what attribute_image_session answers, whether the read of his
 // vehicles fails, which rows it holds, and (when set) a reply to wait on
 let filed: Map<string, string>;
@@ -42,7 +43,7 @@ const ownRows = () => [
 ];
 const VEHICLES_SELECT = 'id,year,make,model,primary_image_url';
 const nameOf = (id: string) => [firebird, mustang, k10].find(v => v.vehicle_id === id)?.name ?? null;
-const ledger = () => ({ generated_at: '2026-11-07T20:00:00Z', tz: 'UTC', days_total: 2, rescan, last_rescan: null,
+const ledger = () => ({ generated_at: '2026-11-07T20:00:00Z', tz: 'UTC', days_total: 2, rescan, last_rescan: lastRescan,
   days: [
     { day: '2026-11-04', taken: 4, on_vehicle: 2, unverified: 0, waiting: 0, held: 1, pulled: 0, private: 1, unsorted: 0, failed: 0, skipped: 2,
       vehicles: [{ ...firebird, n: 2 }], held_reasons: { no_clear_lead: 1 }, skip_reasons: { no_location: 2 } },
@@ -85,6 +86,7 @@ beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-07T20:30:00Z'));
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Real network forbidden'); }));
+  lastRescan = null;
   requests = []; rescan = null; filed = new Map(); garageFails = false; ledgerOk = Infinity; mine = ownRows(); vehiclesReply = null; settled = false;
   fixture.user = { id: '00000000-0000-0000-0000-0000000000a1' };
   attributeReply = ids => json(ids.length);
@@ -179,6 +181,24 @@ it('"Re-scan my library" writes one request and shows that the phone will pick i
   expect(host.textContent).toContain('Asked just now · it runs the next time the capture app opens on your phone.');
   expect(button('Re-scan requested')?.disabled).toBe(true);
   expect(requests.filter(r => r.method === 'POST')).toHaveLength(2);
+});
+it.each([
+  [{ photos_delivered: 0, metadata_only: 1, queued: 0, skipped: 0, failed: 0 },
+    '0 photos delivered, 1 metadata only, 0 queued, 0 skipped, 0 failed'],
+  [{ photos_delivered: 0, metadata_only: 0, queued: 1, skipped: 0, failed: 0 },
+    '0 photos delivered, 0 metadata only, 1 queued, 0 skipped, 0 failed'],
+  [{ photos_delivered: 1, metadata_only: 2, queued: 3, skipped: 4, failed: 5 },
+    '1 photo delivered, 2 metadata only, 3 queued, 4 skipped, 5 failed'],
+  [{ uploaded: 1, skipped: 2, failed: 0 }, 'photo delivery unknown, 2 skipped, 0 failed'],
+  [{ uploaded: 0 }, 'photo delivery unknown'],
+  [null, 'photo delivery unknown'],
+  [{ photos_delivered: -1, metadata_only: 1.5, queued: '3', failed: 1 }, 'photo delivery unknown, 1 failed'],
+])('renders only the transfer outcomes the re-scan reported (%j)', async (result, expected) => {
+  lastRescan = { finished_at: '2026-11-07T20:30:00Z', result };
+  await show();
+  expect(host.querySelector('.cl-rescan__state')?.textContent).toBe(`Last re-scan finished just now · ${expected}.`);
+  expect(reads('get_capture_ledger')).toHaveLength(1);
+  expect(reads('request_capture_rescan')).toHaveLength(0);
 });
 it('words: the app\'s stage labels', () => {
   const base = { image_id: 'x', taken_at: '2026-11-04T18:00:00Z', reason: null, vehicle_id: null, vehicle: null, source: null, file_name: null, thumb: null, set_key: null, candidates: null } as const;

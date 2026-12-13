@@ -25,9 +25,9 @@ final class UploadQueueTests: XCTestCase {
     }
 
     func testPassSummarySeparatesDeliveredPhotosFromPrivateMetadataAndQueuedTransfers() {
-        XCTAssertEqual(SyncEngine.deliverySummary(uploaded: 2, metadataOnly: 2, queuedForUpload: 3),
+        XCTAssertEqual(CaptureTransferCounts(uploaded: 2, metadataOnly: 2, queuedForUpload: 3).summary,
                        "0 photos delivered · 2 metadata only · 3 queued")
-        XCTAssertEqual(SyncEngine.deliverySummary(uploaded: 5, metadataOnly: 1, queuedForUpload: 0),
+        XCTAssertEqual(CaptureTransferCounts(uploaded: 5, metadataOnly: 1, queuedForUpload: 0).summary,
                        "4 photos delivered · 1 metadata only · 0 queued")
     }
 
