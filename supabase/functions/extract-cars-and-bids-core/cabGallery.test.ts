@@ -215,3 +215,11 @@ Deno.test("verified gallery accepts the two native edit suffixes and preserves t
   const refused = await replayCabGallery(bad.db, snapshotId, obsId, true).then(() => false, () => true);
   equal([refused,bad.batches.length], [true,0]);
 });
+
+Deno.test("after a repeat event exists a changed gallery is read only", async () => {
+  const { db, add, batches } = store();
+  add(image(1), listing);
+  equal(await saveCabGallery(db, "vehicle", listing, [image(1), image(2)], 2, undefined, true),
+    { inserted: 0, landed: 1, error: null });
+  equal(batches, []);
+});

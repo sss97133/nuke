@@ -24,6 +24,7 @@ export async function saveCabGallery(
   images: string[],
   claimed: number | null,
   archive?: ArchivedGallery,
+  verifyOnly = false,
 ) {
   let inserted = 0;
   let landed = 0;
@@ -68,6 +69,7 @@ export async function saveCabGallery(
       if (data.length < 500) break;
     }
     landed = attributed.size;
+    if (verifyOnly) return { inserted, landed, error: null };
     if (archive) {
       // Only extend the proven, formerly capped gallery. Never fill a hole
       // inside its first 300 or recreate a previously withdrawn association.
