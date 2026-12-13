@@ -96,6 +96,7 @@ function json(body: unknown, status = 200): Response {
         headers: { "content-type": "application/json", "content-range": "*/0" },
       });
     }
+    if (failVehicle && url.pathname === "/rest/v1/vehicles" && req.method === "POST") return json({ message: "fixture write failure" }, 500);
     const row = { id: crypto.randomUUID() };
     if (clWorld && url.pathname === "/rest/v1/vehicles" && req.method === "POST") persistedVehicle = { ...JSON.parse(body!), ...row };
     return json(wantsObject ? row : [row], req.method === "POST" ? 201 : 200);
@@ -737,5 +738,32 @@ Deno.test({
     equal(result.status, "rejected");
     assert(result.reason.includes("vin_make_mismatch"), "genuine manufacturer mismatch remains blocked");
     equal(vehicleInserts().length, 0);
+  },
+});
+
+import { captureLedgerFields } from "../poll-listing-feeds/captureLedger.ts";
+let failVehicle = false;
+Deno.test({
+  name: "failed vehicle write retains page evidence for the next attempt without claiming landing",
+  sanitizeOps: false, sanitizeResources: false,
+  fn: async () => {
+    const html = SHARE_HTML.replace("Fixture listing", "No rust. 4.0 Liter V6. Fixture listing") +
+      '<script type="application/ld+json">{"@type":"BreadcrumbList","itemListElement":[{"item":"https://www.craigslist.org/search/cta?purveyor=owner"}]}</script>';
+    publicPage = () => new Response(html);
+    extractor = () => json({ success: true, extracted: extractFromHtml(html, SHARE_URL) });
+    failVehicle = true;
+    try {
+      const { result } = await ingest({ url: SHARE_URL });
+      equal(result.status, "error");
+      assert(result.error.includes("fixture write failure"), result.error);
+      const fields = captureLedgerFields(result);
+      equal(fields.post_id, "1000000001");
+      equal(fields.capture_landing, undefined);
+      equal(result.vehicle_id, undefined);
+      equal((fields.attributes as any).transmission, "manual");
+      equal((fields.seller_class as any).value, "owner");
+      equal((fields.review as any).description_mentions.engine[0].token, "4.0 Liter V6");
+      equal((fields.attributes as any).condition, null);
+    } finally { publicPage = null; failVehicle = false; }
   },
 });

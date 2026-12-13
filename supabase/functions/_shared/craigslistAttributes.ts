@@ -91,6 +91,25 @@ export interface CraigslistSellerClass {
 }
 
 export function parseSellerClass(html: string): CraigslistSellerClass | null {
+  // Seller prose can quote another search URL. Only a structured breadcrumb
+  // on the source host can supply a declaration.
+  for (const script of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    if (!script[1].includes("itemListElement")) continue;
+    try {
+      const data = JSON.parse(script[1]);
+      if (data?.["@type"] && data["@type"] !== "BreadcrumbList") continue;
+      if (!Array.isArray(data?.itemListElement)) continue;
+      for (const entry of data.itemListElement) {
+        if (typeof entry?.item !== "string" || !/^https:\/\/(?:[a-z0-9-]+\.)*craigslist\.org\/search\//i.test(entry.item)) continue;
+        const seller = sellerQuote(entry.item);
+        if (seller) return seller;
+      }
+    } catch { /* malformed structured data gives no seller evidence */ }
+  }
+  return null;
+}
+
+function sellerQuote(html: string): CraigslistSellerClass | null {
   const m = /search\/[^"'<>\s]*?[?&]purveyor=(owner|dealer)\b[^"'<>\s]*/i.exec(html);
   if (!m) return null;
   return { value: m[1].toLowerCase() as "owner" | "dealer", field: "purveyor", text: m[0].replace(/&amp;/g, "&").slice(0, 120) };
@@ -482,6 +501,11 @@ export function pickCapture(obj: unknown): CraigslistCapture | null {
   if (receipt && typeof receipt.snapshot_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(receipt.snapshot_id) && clock) {
     capture.source_capture = { snapshot_id: receipt.snapshot_id, observed_at: clock };
   }
+  const seller = o.seller_class as Partial<CraigslistSellerClass> | undefined;
+  if (seller?.field === "purveyor" && typeof seller.text === "string") {
+    const parsed = sellerQuote(seller.text.slice(0, 120));
+    if (parsed && parsed.value === seller.value) capture.seller_class = parsed;
+  }
   const price = o.asking_price ?? o.price;
   if (typeof price === "number" && Number.isFinite(price) && price >= 0) capture.asking_price = price;
   const place = o.place && typeof o.place === "object" ? cleanPlace(o.place as Record<string, unknown>) : null;
@@ -496,6 +520,7 @@ export function pickCapture(obj: unknown): CraigslistCapture | null {
 export function captureFields(obj: unknown): Record<string, unknown> {
   const c = pickCapture(obj);
   return c ? { post_id: c.post_id, posted_at: c.posted_at, updated_at: c.updated_at, attributes: c.attributes,
+    ...(c.seller_class ? { seller_class: c.seller_class } : {}),
     ...(c.source_capture ? { source_capture: c.source_capture } : {}),
     ...(c.asking_price !== undefined ? { asking_price: c.asking_price } : {}),
     ...(c.place ? { place: c.place } : {}) } : {};
