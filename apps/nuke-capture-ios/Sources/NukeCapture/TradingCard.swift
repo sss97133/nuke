@@ -30,6 +30,11 @@ struct CardFace: Decodable, Equatable, Sendable {
         var basis: String? = nil
         /// Listing reports are vehicle-scoped; the card does not imply the current lot made this claim.
         var presentationLabel: String { basis == "listing" ? "\(label) report" : label }
+        var cornerReport: String {
+            // The button still cites the unabridged value on this observation.
+            let printed = field == "seller_type" && value.lowercased() == "private seller" ? "Private" : value
+            return "\(presentationLabel) · \(printed)"
+        }
     }
 
     let vehicleId: UUID
@@ -814,16 +819,29 @@ struct CardKit {
                                  : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: mm(1.6)))
             layout {
                 ForEach(facts, id: \.label) { s in
-                    zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: mm(0.6)) {
-                        // The frame's own spec type: caps and expanded, or (arcane) its serif rules text.
-                        Text(serif ? s.presentationLabel : s.presentationLabel.uppercased())
-                            .font(serif ? font(labelSize, .semibold, .serif) : font(labelSize, .black, width: .expanded))
-                            .foregroundStyle(label)
-                        Text(s.value)
-                            .font(serif ? font(valueSize, .regular, .serif) : font(valueSize, .semibold, width: .condensed))
-                            .foregroundStyle(value)
+                    if stacked {
+                        // This corner has a state mark and two independent claim buttons.
+                        // Let a title use the width of both its label and its value.
+                        zone(CardFace.zone(of: s), stat: s,
+                             Text(verbatim: s.cornerReport)
+                                .font(font(valueSize, .semibold, width: .condensed))
+                                .foregroundStyle(value)
+                                .multilineTextAlignment(.trailing)
+                                .lineLimit(s.field == "title_status" ? 2 : 1)
+                                .minimumScaleFactor(0.75)
+                                .accessibilityLabel(Text("\(s.presentationLabel), \(s.value)")))
+                    } else {
+                        zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: mm(0.6)) {
+                            // The frame's own spec type: caps and expanded, or (arcane) its serif rules text.
+                            Text(serif ? s.presentationLabel : s.presentationLabel.uppercased())
+                                .font(serif ? font(labelSize, .semibold, .serif) : font(labelSize, .black, width: .expanded))
+                                .foregroundStyle(label)
+                            Text(s.value)
+                                .font(serif ? font(valueSize, .regular, .serif) : font(valueSize, .semibold, width: .condensed))
+                                .foregroundStyle(value)
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.9))
                     }
-                    .lineLimit(1).minimumScaleFactor(stacked ? 0.65 : 0.9))
                 }
                 if !stacked { Spacer(minLength: 0) }
             }
