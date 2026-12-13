@@ -21,10 +21,10 @@ CREATE TABLE public.vehicles (
   sale_status text DEFAULT 'for_sale', updated_at timestamptz
 );
 CREATE TABLE public.nuke_estimates_v2 (
-  vehicle_id uuid, run_id text, computed_at timestamptz DEFAULT now(), PRIMARY KEY (vehicle_id, run_id)
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE CASCADE, run_id text, computed_at timestamptz DEFAULT now(), PRIMARY KEY (vehicle_id, run_id)
 );
 CREATE TABLE public.pricing_v2_skips (
-  vehicle_id uuid, run_id text, skipped_at timestamptz DEFAULT now(), PRIMARY KEY (vehicle_id, run_id)
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE CASCADE, run_id text, skipped_at timestamptz DEFAULT now(), PRIMARY KEY (vehicle_id, run_id)
 );
 -- Record the exact handoff. Simulate one unscoreable ask, never run a model.
 CREATE TEMP TABLE calls (ids uuid[]);
@@ -80,6 +80,7 @@ INSERT INTO nuke_estimates_v2 VALUES
 INSERT INTO pricing_v2_skips VALUES
   (pg_temp.uid(2),'target',now()), (pg_temp.uid(3),'other',now()),
   (pg_temp.uid(5),'target',now()-interval '7 days');
+INSERT INTO vehicles (id, is_for_sale) SELECT pg_temp.uid(i), false FROM generate_series(10,14) i;
 INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i), 'source', now() FROM generate_series(10,14) i;
 INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i), 'target', now() FROM generate_series(11,13) i;
 -- The coverage branch has always filtered fresh estimates only, not skips.
@@ -121,6 +122,7 @@ BEGIN;
 SET LOCAL plpgsql.check_asserts = on;
 CREATE SCHEMA cron;
 CREATE TABLE cron.job (jobid bigint, jobname text);
+INSERT INTO vehicles (id, is_for_sale) SELECT pg_temp.uid(i), false FROM generate_series(1,2000) i;
 INSERT INTO cron.job VALUES (1,'pricing-v3-promote'), (2,'pricing-v3-score');
 CREATE TEMP TABLE unscheduled (id bigint);
 CREATE FUNCTION cron.unschedule(bigint) RETURNS boolean LANGUAGE sql AS $$
