@@ -22,7 +22,8 @@ CREATE TABLE public.vehicle_decode_rules (id uuid PRIMARY KEY DEFAULT gen_random
   citation_url text, citation_title text, citation_locator text, cited_on date, citation_class text, superseded_at timestamptz,
   created_at timestamptz DEFAULT now());
 CREATE TABLE public.vehicle_nomenclature (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  vehicle_id uuid NOT NULL UNIQUE REFERENCES public.vehicles (id), series text, body_designation text);
+  vehicle_id uuid NOT NULL UNIQUE REFERENCES public.vehicles (id), series text, body_designation text,
+  decode_scope text, conflicts jsonb);
 CREATE TABLE public.mv_family_outcomes (vehicle_id uuid NOT NULL REFERENCES public.vehicles (id), brand text, family_id uuid, family text,
   model text, year int, outcome text, sold_amount numeric);
 CREATE UNIQUE INDEX mv_family_outcomes_vehicle ON public.mv_family_outcomes (vehicle_id);
@@ -60,8 +61,13 @@ INSERT INTO public.mv_family_outcomes (vehicle_id, brand, family_id, family, mod
 SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, brand,
        CASE WHEN family IS NOT NULL THEN md5(brand || '/' || family)::uuid END, family, model, year,
        CASE WHEN sold > 0 THEN 'sold' ELSE 'unsold' END, sold FROM fx;
-INSERT INTO public.vehicle_nomenclature (vehicle_id, series, body_designation)
-VALUES ('00000000-0000-0000-0000-000000000021', ' K10 ', 'Pickup');
+INSERT INTO public.vehicle_nomenclature (vehicle_id, series, body_designation, decode_scope, conflicts)
+VALUES ('00000000-0000-0000-0000-000000000021', ' K10 ', 'Pickup', 'in', '{}'),
+       -- the decode's own words: a K5 Blazer is series K10, body utility
+       ('00000000-0000-0000-0000-000000000004', 'K10', 'utility', 'in', NULL),
+       -- out of scope, or the VIN disagrees with the stored year: no edge from these rows
+       ('00000000-0000-0000-0000-000000000005', 'K20', 'pickup', 'excluded', NULL),
+       ('00000000-0000-0000-0000-000000000020', 'C2500', 'pickup', 'in', '{"year": {"vin": 1996, "title": 1995}}');
 ANALYZE public.mv_family_outcomes;
 
 \ir ../migrations/20261213163700_model_groups_gm_ck.sql
@@ -86,7 +92,7 @@ DECLARE r jsonb; n int; calls int := 0; k record;
 BEGIN
   IF (SELECT count(*) FROM public.model_groups) <> 30 OR (SELECT count(*) FROM public.model_groups WHERE axis = 'platform') <> 1 THEN
     RAISE EXCEPTION 'groups: %', (SELECT count(*) FROM public.model_groups); END IF;
-  IF (SELECT count(*) FROM public.vehicle_decode_rules WHERE rule_key = 'model_group_member') <> 95 THEN
+  IF (SELECT count(*) FROM public.vehicle_decode_rules WHERE rule_key = 'model_group_member') <> 107 THEN
     RAISE EXCEPTION 'rules must be inserted once: %', (SELECT count(*) FROM public.vehicle_decode_rules); END IF;
   IF EXISTS (SELECT 1 FROM public.vehicle_decode_rules WHERE citation_class <> 'web_reference' OR citation_url !~ '^https://') THEN
     RAISE EXCEPTION 'every rule is cited'; END IF;
@@ -128,7 +134,7 @@ BEGIN
   PERFORM pg_temp.want( 1, 'gm_ck', 'gm_ck_gen2',           'gm_ck_series_c10',    'gm_ck_body_pickup');
   PERFORM pg_temp.want( 2, 'gm_ck', 'gm_ck_gen3',           'gm_ck_series_k10',    'gm_ck_body_pickup');
   PERFORM pg_temp.want( 3, 'gm_ck', 'gm_ck_gen3',           'gm_ck_series_k10',    'gm_ck_body_pickup');   -- GMC K1500 is the K10 group before 1988
-  PERFORM pg_temp.want( 4, 'gm_ck', 'gm_ck_gen3',           NULL,                  'gm_ck_body_blazer');
+  PERFORM pg_temp.want( 4, 'gm_ck', 'gm_ck_gen3',           'gm_ck_series_k10',    'gm_ck_body_blazer');
   PERFORM pg_temp.want( 5, 'gm_ck', 'gm_ck_gen3',           NULL,                  'gm_ck_body_blazer');
   PERFORM pg_temp.want( 6, 'gm_ck', 'gm_ck_gen3',           'gm_ck_series_k20',    'gm_ck_body_suburban'); -- R/V carry-over, V20 is the K20 group
   PERFORM pg_temp.want( 7, 'gm_ck', 'gm_ck_advance_design', 'gm_ck_series_3100',   'gm_ck_body_pickup');
@@ -161,7 +167,7 @@ BEGIN
   SELECT * INTO k FROM public.model_group_rows('platform', 'gm_ck');
   IF k.vehicles <> 17 OR k.sold <> 16 OR k.usd <> 287000 OR k.as_of IS NULL THEN RAISE EXCEPTION 'platform row: %', k; END IF;
   IF (SELECT sum(vehicles) FROM public.model_group_rows('generation', 'gm_ck')) <> 17 THEN RAISE EXCEPTION 'generation sum'; END IF;
-  IF (SELECT vehicles FROM public.model_group_rows('series') WHERE group_key = 'gm_ck_series_k10') <> 3 THEN RAISE EXCEPTION 'k10'; END IF;
+  IF (SELECT vehicles FROM public.model_group_rows('series') WHERE group_key = 'gm_ck_series_k10') <> 4 THEN RAISE EXCEPTION 'k10'; END IF;
   -- the finished pass stays readable per family: cars read and cars that got a platform edge; the id lists are gone
   IF EXISTS (SELECT 1 FROM public.model_group_cursor WHERE finalized_at IS NULL OR done_at IS NULL OR ids IS NOT NULL) THEN RAISE EXCEPTION 'cursor after the pass'; END IF;
   IF (SELECT (vehicles, platform_edges) FROM public.model_group_cursor WHERE brand = 'Chevrolet' AND family = 'Pickup') <> (3, 2)
