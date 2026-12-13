@@ -25,7 +25,7 @@ CREATE TABLE public.vehicle_sale_price_untrusted_marks (id bigserial PRIMARY KEY
 CREATE FUNCTION public.vehicle_event_low_trust(p_event_id uuid) RETURNS boolean LANGUAGE sql STABLE AS $f$
   select exists (select 1 from public.vehicle_event_trust t where t.event_id = p_event_id and t.retired_at is null and t.trust = 'low') $f$;
 -- the function as it reads on the live database, 2026-12-04
-CREATE FUNCTION public.vehicle_sale_price_untrusted(p_vehicle_id uuid, p_sale_price numeric) RETURNS boolean LANGUAGE sql STABLE AS $f$
+CREATE FUNCTION public.vehicle_sale_price_untrusted(p_vehicle_id uuid, p_sale_price numeric) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $f$
   select p_sale_price is not null and (
     (exists (select 1 from public.vehicle_events lt where lt.vehicle_id = p_vehicle_id
               and lt.final_price = p_sale_price and public.vehicle_event_low_trust(lt.id))
@@ -55,7 +55,8 @@ CREATE FUNCTION public.vehicle_sale_price_untrusted(p_vehicle_id uuid, p_sale_pr
      and not exists (select 1 from public.vehicle_events ok where ok.vehicle_id = p_vehicle_id
               and ok.price_verification = 'verified' and ok.final_price = p_sale_price
               and not ('vehicle_id' = any(coalesce(ok.source_suspect, '{}')))))
-  ) $f$;
+  )
+$f$;
 
 \i supabase/migrations/20261204234100_sale_price_untrusted_ids_equivalence.sql
 \i supabase/migrations/20261204234100_sale_price_untrusted_ids_equivalence.sql
@@ -196,3 +197,86 @@ BEGIN
 END
 $t$;
 SELECT 'ok' AS sale_price_untrusted_ids_equivalence;
+
+-- A quarantined duplicate with a conflicting date previously leaked
+-- through both readers. Backfilled sale_result rows just repeat the price.
+ALTER TABLE public.vehicles ADD COLUMN deleted_at timestamptz, ADD COLUMN merged_into_vehicle_id uuid,
+  ADD COLUMN sale_date date DEFAULT '2026-03-01';
+ALTER TABLE public.vehicle_events ADD COLUMN sold_at timestamptz DEFAULT '2022-01-01 03:00:00+00';
+CREATE TYPE public.observation_kind AS ENUM ('listing','sale_result');
+INSERT INTO pg_temp.cases (k,sale_price,expect) VALUES
+  ('wrong_only',35000,true),('wrong_other_event',35000,false),('wrong_current_sale',35000,false),
+  ('wrong_old_sale',35000,true),('wrong_release',35000,false),('wrong_price',32000,false),
+  ('wrong_table',35000,false),('wrong_day',35000,false),('wrong_unknown_day',35000,false),
+  ('wrong_twice',35000,false),('wrong_unpriced',35000,false),('wrong_role',35000,false);
+INSERT INTO public.vehicles (id,sale_price,sale_date)
+  SELECT id,sale_price,CASE k WHEN 'wrong_day' THEN '2022-01-01'::date
+                           WHEN 'wrong_unknown_day' THEN NULL ELSE '2026-03-01'::date END
+  FROM pg_temp.cases WHERE k LIKE 'wrong%';
+SELECT pg_temp.ev(k,35000,'sold',CASE WHEN k<>'wrong_role' THEN 'duplicate' END)
+FROM pg_temp.cases WHERE k LIKE 'wrong%';
+CREATE TABLE public.record_quarantine AS
+  SELECT CASE WHEN k='wrong_table' THEN 'vehicles' ELSE 'vehicle_events' END tbl, e.id row_id,
+         CASE WHEN k='wrong_release' THEN now() END released_at
+  FROM pg_temp.cases c JOIN public.vehicle_events e ON e.vehicle_id=c.id WHERE k LIKE 'wrong%';
+CREATE VIEW public.vehicle_event_comp_exclusions AS
+  SELECT row_id event_id,'quarantined'::text reason FROM public.record_quarantine
+  WHERE tbl='vehicle_events' AND released_at IS NULL;
+ALTER TABLE public.record_quarantine ENABLE ROW LEVEL SECURITY;
+CREATE TABLE public.vehicle_observations AS
+  SELECT c.id vehicle_id,'sale_result'::public.observation_kind kind,k='wrong_old_sale' is_superseded,
+         NULL::uuid superseded_by,NULL::timestamptz superseded_at,
+         CASE WHEN k='wrong_only' THEN 'backfill-sale-results' ELSE 'independent' END extraction_method
+  FROM pg_temp.cases c WHERE k IN ('wrong_only','wrong_old_sale','wrong_current_sale');
+SELECT pg_temp.ev('wrong_other_event',35000);
+SELECT pg_temp.ev('wrong_twice',35000,'sold','duplicate');
+SELECT pg_temp.ev('wrong_unpriced',NULL);
+GRANT SELECT ON public.vehicle_event_comp_exclusions, public.vehicle_events, public.vehicles,
+  public.vehicle_sale_price_untrusted_marks, public.vehicle_event_trust, public.vehicle_observations,
+  pg_temp.cases TO anon;
+CREATE TEMP TABLE trust_before AS
+  SELECT oid,proacl,prosecdef,provolatile,proparallel,md5(prosrc) body
+  FROM pg_proc WHERE oid='public.vehicle_sale_price_untrusted(uuid,numeric)'::regprocedure;
+DO $$ BEGIN
+ IF EXISTS (SELECT FROM pg_temp.cases c JOIN reader r ON r.vehicle_id=c.id WHERE k='wrong_only') THEN
+   RAISE EXCEPTION 'expected the old reader to miss a wrong attachment';
+ END IF;
+END $$;
+\i supabase/migrations/20261213111056_quarantined_sale_price.sql
+\i supabase/migrations/20261213111056_quarantined_sale_price.sql
+
+DO $$ DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT c.k,c.expect,public.vehicle_sale_price_untrusted(c.id,c.sale_price::numeric) by_function,
+           EXISTS (SELECT FROM reader u WHERE u.vehicle_id=c.id) by_view FROM pg_temp.cases c
+  LOOP
+    IF r.by_function IS DISTINCT FROM r.expect OR r.by_view IS DISTINCT FROM r.expect THEN
+      RAISE EXCEPTION 'wrong-vehicle case % failed',r.k;
+    END IF;
+  END LOOP;
+  IF EXISTS (TABLE previous_view EXCEPT
+      SELECT oid,relowner,relacl,reloptions,obj_description(oid, 'pg_class') FROM pg_class
+      WHERE oid='public.vehicle_sale_price_untrusted_ids'::regclass) THEN
+    RAISE EXCEPTION 'view access or metadata changed';
+  END IF;
+END $$;
+SET ROLE anon;
+DO $check$ BEGIN
+ IF has_table_privilege('public.record_quarantine','SELECT') OR
+    NOT public.vehicle_sale_price_untrusted((SELECT id FROM pg_temp.cases WHERE k='wrong_only'),35000) OR
+    public.vehicle_sale_price_untrusted((SELECT id FROM pg_temp.cases WHERE k='wrong_only'),31000) THEN
+   RAISE EXCEPTION 'anonymous reader must honor active quarantine through comp exclusions';
+ END IF;
+END $check$;
+RESET ROLE;
+\i supabase/rollbacks/20261213111056_quarantined_sale_price_down.sql
+\i supabase/rollbacks/20261213111056_quarantined_sale_price_down.sql
+DO $$ BEGIN
+  IF EXISTS (TABLE trust_before EXCEPT
+     SELECT oid,proacl,prosecdef,provolatile,proparallel,md5(prosrc) FROM pg_proc
+     WHERE oid='public.vehicle_sale_price_untrusted(uuid,numeric)'::regprocedure)
+     OR EXISTS (SELECT FROM pg_temp.cases c JOIN reader r ON r.vehicle_id=c.id WHERE k='wrong_only') THEN
+    RAISE EXCEPTION 'price trust rollback did not restore the old readers';
+  END IF;
+END $$;
