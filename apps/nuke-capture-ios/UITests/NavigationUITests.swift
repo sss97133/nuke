@@ -165,6 +165,28 @@ final class NavigationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "work logged")).firstMatch.exists)
     }
 
+    func testSessionReviewDropsPreviousDayWhenNextAccountFails() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
+        app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "source-inspection", "NUKE_FIXTURE_SWITCH_ACCOUNT": "1"]
+        app.launch()
+        let garage = app.tabBars.buttons["Garage"].firstMatch
+        XCTAssertTrue(garage.waitForExistence(timeout: 12)); garage.tap()
+        let organize = app.buttons["Organize photos"].firstMatch
+        XCTAssertTrue(reveal(organize, in: app)); organize.tap()
+        let day = app.staticTexts["2026-10-31"].firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 10))
+        app.buttons["fixture.switch-account"].tap()
+        XCTAssertTrue(day.waitForNonExistence(timeout: 5))
+        if !app.navigationBars["Confirm Sessions"].exists {
+            garage.tap()
+            XCTAssertTrue(reveal(organize, in: app)); organize.tap()
+        }
+        XCTAssertTrue(app.staticTexts["Couldn't load your sessions. Retry."].waitForExistence(timeout: 5))
+        XCTAssertFalse(day.exists, "The first account's day must not return alongside a failed read")
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+    }
+
     func testSessionReviewInspectsSourceWithoutSelectingOrFiling() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]

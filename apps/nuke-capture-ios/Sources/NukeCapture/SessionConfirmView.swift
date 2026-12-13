@@ -15,18 +15,59 @@ import SwiftUI
 
 struct SessionConfirmView: View {
     @ObservedObject private var attribution = AttributionEngine.shared
+
+    var body: some View {
+        let account = attribution.review?.account
+        Group {
+            if let review = attribution.review, attribution.isCurrent(review.account) {
+                // A retry can return a different session with the same day and GPS cell.
+                SessionReviewList(review: review)
+                    .id(review.id)
+            } else {
+                Text("Sign in to load your sessions.")
+            }
+        }
+        .navigationTitle("Confirm Sessions")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: account?.id) {
+            if let account { await attribution.loadConfirmData(for: account) }
+        }
+        .refreshable {
+            if let account { await attribution.loadConfirmData(for: account) }
+        }
+    }
+
+    /// object/public → render thumbnail (square, HEIC-safe, small).
+    static func thumb(_ url: String?) -> URL? {
+        guard let url else { return nil }
+        let r = url.replacingOccurrences(of: "/storage/v1/object/public/",
+                                         with: "/storage/v1/render/image/public/")
+        let sep = r.contains("?") ? "&" : "?"
+        return URL(string: "\(r)\(sep)width=160&height=160&resize=cover")
+    }
+}
+
+private struct SessionReviewList: View {
+    let review: AttributionEngine.Review
+    private let attribution = AttributionEngine.shared
     @State private var picking: AttributionEngine.OrphanSession?
-    @State private var routedNote: String?
     @State private var isBatchConfirming = false
     @State private var quickConfirmingID: String?
 
+    // A failure can follow a successful chunk. Re-read only this review's
+    // account and never carry a late result into another review.
+    private func finish(_ message: String) async {
+        guard attribution.isCurrent(review) else { return }
+        await attribution.loadConfirmData(for: review.account, note: message)
+    }
+
     private var suggestedSessions: [AttributionEngine.OrphanSession] {
-        attribution.orphanSessions.filter { $0.suggested_vehicle_id != nil }
+        review.orphanSessions.filter { $0.suggested_vehicle_id != nil }
     }
 
     var body: some View {
         List {
-            if let note = routedNote {
+            if let note = review.note {
                 Section { Text(note).font(.caption).foregroundStyle(.secondary) }
             }
             // Tier 3 → 4: confirm the days the analysis derived (the value gate).
@@ -43,10 +84,10 @@ struct SessionConfirmView: View {
                         Task {
                             defer { isBatchConfirming = false }
                             do {
-                                let res = try await attribution.confirmAllSuggested()
-                                routedNote = "Filed \(res.photos) matched photos. Photos still needing review remain below."
+                                let count = try await attribution.confirmAllSuggested(in: review)
+                                await finish("Filed \(count) matched photos. Photos still needing review remain below.")
                             } catch {
-                                routedNote = "Filing stopped: \(error.localizedDescription). Refresh to see what remains."
+                                await finish("Filing stopped: \(error.localizedDescription). Refresh to see what remains.")
                             }
                         }
                     } label: {
@@ -69,30 +110,30 @@ struct SessionConfirmView: View {
                             }
                         }
                     }
-                    .disabled(isBatchConfirming || attribution.isLoadingConfirm)
+                    .disabled(isBatchConfirming || quickConfirmingID != nil || review.loading)
                 } footer: {
                     Text("Files photos with their own vehicle match. Sharing a day and place does not identify a car; unmatched photos stay for review.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            if let error = attribution.confirmLoadError {
+            if let error = review.error {
                 Section {
                     Text(error).font(.footnote).foregroundStyle(.secondary)
-                    Button("Retry") { Task { await attribution.loadConfirmData() } }
-                        .disabled(attribution.isLoadingConfirm)
+                    Button("Retry") { Task { await attribution.loadConfirmData(for: review.account) } }
+                        .disabled(review.loading)
                 }
             }
-            if attribution.orphanSessions.isEmpty && attribution.confirmLoadError == nil {
+            if review.orphanSessions.isEmpty && review.error == nil {
                 Section {
-                    Text(attribution.isLoadingConfirm || !attribution.confirmLoaded
+                    Text(review.loading || !review.loaded
                          ? "READING SESSIONS…" : "NOTHING TO CONFIRM")
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
             } else {
                 Section {
-                    ForEach(attribution.orphanSessions) { s in
+                    ForEach(review.orphanSessions) { s in
                         sessionRow(s)
-                            .disabled(attribution.isLoadingConfirm || attribution.confirmLoadError != nil || isBatchConfirming)
+                            .disabled(review.loading || review.error != nil || isBatchConfirming || quickConfirmingID != nil)
                     }
                 } footer: {
                     Text("A session groups photos by day and place and can contain several vehicles. File individual matches, or review the session before choosing a vehicle.")
@@ -100,15 +141,19 @@ struct SessionConfirmView: View {
                 }
             }
         }
-        .navigationTitle("Confirm Sessions")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await attribution.loadConfirmData() }
-        .refreshable { await attribution.loadConfirmData() }
         .sheet(item: $picking) { session in
-            VehiclePickerSheet(session: session) { vehicle, selectedIDs in
-                let n = try await attribution.confirm(session: session, vehicleId: vehicle.id, selectedImageIDs: selectedIDs)
-                routedNote = "\(n) photos → \(vehicle.label)"
-                picking = nil
+            if attribution.isCurrent(review) {
+                VehiclePickerSheet(review: review, session: session) { vehicle, selectedIDs in
+                    do {
+                        let n = try await attribution.confirm(session: session, vehicleId: vehicle.id,
+                                                              selectedImageIDs: selectedIDs, in: review)
+                        await finish("\(n) photos → \(vehicle.label)")
+                    } catch let error as AttributionEngine.SessionConfirmationError {
+                        throw error
+                    } catch {
+                        await finish("Filing stopped. Check the remaining photos before trying again.")
+                    }
+                }
             }
         }
     }
@@ -117,7 +162,7 @@ struct SessionConfirmView: View {
         HStack(spacing: 12) {
             Button { picking = s } label: {
                 HStack(spacing: 12) {
-                    CachedAsyncImage(url: Self.thumb(s.sample_url), maxPixel: 300) { img in
+                    CachedAsyncImage(url: SessionConfirmView.thumb(s.sample_url), maxPixel: 300, cache: review.previews) { img in
                         img.resizable().scaledToFill()
                     } placeholder: { Rectangle().fill(Color(.secondarySystemFill)) }
                     .frame(width: 56, height: 56).clipped()
@@ -147,10 +192,10 @@ struct SessionConfirmView: View {
                     Task {
                         defer { quickConfirmingID = nil }
                         do {
-                            let n = try await attribution.confirmSuggested(session: s)
-                            routedNote = "\(n) photos → \(label)"
+                            let n = try await attribution.confirmSuggested(session: s, in: review)
+                            await finish("\(n) photos → \(label)")
                         } catch {
-                            routedNote = error.localizedDescription
+                            await finish(error.localizedDescription)
                         }
                     }
                 } label: {
@@ -163,7 +208,6 @@ struct SessionConfirmView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .disabled(quickConfirmingID != nil)
             } else {
                 Button { picking = s } label: {
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
@@ -172,19 +216,11 @@ struct SessionConfirmView: View {
             }
         }
     }
-
-    /// object/public → render thumbnail (square, HEIC-safe, small).
-    static func thumb(_ url: String?) -> URL? {
-        guard let url else { return nil }
-        let r = url.replacingOccurrences(of: "/storage/v1/object/public/",
-                                         with: "/storage/v1/render/image/public/")
-        let sep = r.contains("?") ? "&" : "?"
-        return URL(string: "\(r)\(sep)width=160&height=160&resize=cover")
-    }
 }
 
 /// Review source photos before choosing a vehicle; a day/place group can contain several cars.
 private struct VehiclePickerSheet: View {
+    let review: AttributionEngine.Review
     let session: AttributionEngine.OrphanSession
     let onPick: (AttributionEngine.OwnerVehicle, [String]) async throws -> Void
     @ObservedObject private var attribution = AttributionEngine.shared
@@ -204,11 +240,15 @@ private struct VehiclePickerSheet: View {
 
     private var shown: [AttributionEngine.OwnerVehicle] {
         let q = query.trimmingCharacters(in: .whitespaces).uppercased()
-        let all = attribution.ownerVehicles
+        let all = review.ownerVehicles
         return q.isEmpty ? all : all.filter { $0.label.contains(q) }
     }
 
     var body: some View {
+        if attribution.isCurrent(review) { picker }
+    }
+
+    private var picker: some View {
         NavigationStack {
             List {
                 Section {
@@ -220,7 +260,7 @@ private struct VehiclePickerSheet: View {
                             Button {
                                 if !selectedIDs.insert(photo.id).inserted { selectedIDs.remove(photo.id) }
                             } label: {
-                                CachedAsyncImage(url: NukeImage.thumb(photo.image_url, width: 240), maxPixel: 480) { image in
+                                CachedAsyncImage(url: NukeImage.thumb(photo.image_url, width: 240), maxPixel: 480, cache: review.previews) { image in
                                     image.resizable().scaledToFill()
                                 } placeholder: { Rectangle().fill(Color(.secondarySystemFill)) }
                                 .frame(height: 90).frame(maxWidth: .infinity).clipped()
@@ -232,9 +272,9 @@ private struct VehiclePickerSheet: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Photo \(photo.id.prefix(8))")
                             .accessibilityValue(selectedIDs.contains(photo.id) ? "Selected" : "Not selected")
-                            if let userId = SupabaseService.currentUserId, let imageId = UUID(uuidString: photo.id) {
+                            if let imageId = UUID(uuidString: photo.id) {
                                 NavigationLink {
-                                    SourcePhotoDetail(userId: userId, imageId: imageId)
+                                    SourcePhotoDetail(userId: review.account.userId, imageId: imageId, previewCache: review.previews)
                                 } label: {
                                     Label("Inspect source", systemImage: "doc.text.magnifyingglass")
                                         .font(.caption).frame(minHeight: 44)
@@ -268,7 +308,7 @@ private struct VehiclePickerSheet: View {
                     }
                 }
                 if let sug = suggestion, query.isEmpty,
-                   let v = attribution.ownerVehicles.first(where: { $0.id == sug.vehicleId }) {
+                   let v = review.ownerVehicles.first(where: { $0.id == sug.vehicleId }) {
                     Section {
                         vehicleRow(v)
                     } header: {
@@ -307,8 +347,8 @@ private struct VehiclePickerSheet: View {
 
     /// At most 60 owner-scoped references per explicit page; pixels load only as cells appear.
     private func loadReviewPhotos() async {
-        guard !loadingPhotos, reviewOffset < session.image_ids.count,
-              let userId = SupabaseService.currentUserId else { return }
+        guard attribution.isCurrent(review), !loadingPhotos, reviewOffset < session.image_ids.count else { return }
+        let userId = review.account.userId
         loadingPhotos = true
         photoError = nil
         defer { loadingPhotos = false }
@@ -322,28 +362,34 @@ private struct VehiclePickerSheet: View {
                 .not("is_duplicate", operator: .is, value: true)
                 .or("vision_gate_status.is.null,vision_gate_status.not.in.(rejected_personal,rejected_misattributed)")
                 .execute().value
-            guard SupabaseService.currentUserId == userId else { return }
+            guard !Task.isCancelled, attribution.isCurrent(review) else { return }
             reviewPhotos.append(contentsOf: photos)
             reviewOffset = end
-        } catch { photoError = ReadFailure.text(error) }
+        } catch {
+            guard !Task.isCancelled, attribution.isCurrent(review) else { return }
+            photoError = ReadFailure.text(error)
+        }
     }
 
     /// The most frequent phone suggestion among this session's photos; a VIN read outranks a
     /// session inheritance. The server's upload-clock guess (suggested_vehicle_id) is not read.
     private func loadSuggestion() async {
+        guard attribution.isCurrent(review) else { return }
         if let vid = session.suggested_vehicle_id {
             suggestion = (vid, "most worked on that day")
         }
-        if let vid = session.image_ids.lazy.compactMap({ attribution.suggestionByImage[$0] }).first {
+        if let vid = attribution.localSuggestion(for: session, in: review) {
             suggestion = (vid, "read on this phone")
             return
         }
         do {
             let rows: [SuggestionRow] = try await SupabaseService.client.from("vehicle_images")
                 .select("auto_suggested_vehicle_id,auto_suggestion_reasons")
+                .eq("user_id", value: review.account.userId)
                 .in("id", values: Array(session.image_ids.prefix(200)))
                 .not("auto_suggested_vehicle_id", operator: .is, value: "null")
                 .execute().value
+            guard !Task.isCancelled, attribution.isCurrent(review) else { return }
             let vin = rows.filter { $0.auto_suggestion_reasons?.contains("vin_ocr_match") == true }
             let pool = vin.isEmpty ? rows : vin
             let counts = Dictionary(grouping: pool.compactMap(\.auto_suggested_vehicle_id), by: { $0 }).mapValues(\.count)
@@ -358,12 +404,13 @@ private struct VehiclePickerSheet: View {
     @ViewBuilder private func vehicleRow(_ v: AttributionEngine.OwnerVehicle) -> some View {
         Button {
             guard !isRouting, !selectedIDs.isEmpty else { return }
+            let selection = selectedIDs.sorted()
             isRouting = true
             routingError = nil
             Task {
                 defer { isRouting = false }
                 do {
-                    try await onPick(v, selectedIDs.sorted())
+                    try await onPick(v, selection)
                 } catch {
                     routingError = error is AttributionEngine.SessionConfirmationError
                         ? error.localizedDescription
