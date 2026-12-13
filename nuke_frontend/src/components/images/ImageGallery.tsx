@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { fetchVehicleImages } from '../../lib/fetchVehicleImages';
+import { ViewerReadInvalidatedError } from '../../lib/viewerScopedInflight';
 import { ImageUploadService } from '../../services/imageUploadService';
 import { globalUploadStatusService } from '../../services/globalUploadStatusService';
 import { uploadQueueService } from '../../services/uploadQueueService';
@@ -157,9 +158,13 @@ const rehydrateGalleryRows = (rows: any[]): any[] =>
   });
 
 type LoadCoverage = { loaded: number; total: number };
-const fetchGalleryImages = async (vehicleId: string, onLoadCoverage?: (coverage: LoadCoverage) => void): Promise<any[]> =>
+const fetchGalleryImages = async (
+  vehicleId: string,
+  onLoadCoverage?: (coverage: LoadCoverage) => void,
+  onFirstPage?: (page: { rows: any[]; coverage: LoadCoverage }) => void,
+): Promise<any[]> =>
   rehydrateGalleryRows(
-    await fetchVehicleImages<any>(vehicleId, GALLERY_IMAGE_SELECT, { includeMismatchFilter: true, onLoadCoverage }),
+    await fetchVehicleImages<any>(vehicleId, GALLERY_IMAGE_SELECT, { includeMismatchFilter: true, onLoadCoverage, onFirstPage }),
   );
 const UNKNOWN_DEVICE_FINGERPRINT = 'Unknown-Unknown-Unknown-Unknown';
 
@@ -394,6 +399,7 @@ const ImageGallery = ({
   // How much of what the database admits actually loaded (fetchVehicleImages reports it). The count
   // label says "n of N" only when a cap or the deadline left rows behind; what loaded is never the whole.
   const [loadCoverage, setLoadCoverage] = useState<LoadCoverage | null>(null);
+  const [preview, setPreview] = useState(false);
   const partialLoad = !!loadCoverage && loadCoverage.total > loadCoverage.loaded;
   const countLabel = (shown: number, noun: string) =>
     partialLoad ? `${shown} of ${loadCoverage!.total.toLocaleString('en-US')} ${noun}` : `${shown} ${noun}`;
@@ -490,6 +496,8 @@ const ImageGallery = ({
     setCurrentImageId(null);
     setUsingFallback(false);
     setError(null);
+    setPreview(false);
+    setLoadCoverage(null);
     setLoading(true);
     setRecentUploadIds([]);
     setUploadNotice(null);
@@ -1435,9 +1443,9 @@ const ImageGallery = ({
     });
   }, [onAnalysisRead, vehicleId, viewerKey, allImages, usingFallback, loading, error, partialLoad, loadCoverage]);
   useEffect(() => {
-    if (!loading) onReadCount?.({ vehicleId, filterKey, shown: galleryFilteredImages.length, partial: partialLoad,
-      ...(error ? { failed: true } : {}) });
-  }, [onReadCount, vehicleId, filterKey, galleryFilteredImages.length, loading, partialLoad, error]);
+    if (!loading || preview) onReadCount?.({ vehicleId, filterKey, shown: galleryFilteredImages.length, partial: partialLoad || preview,
+      ...(error && !preview ? { failed: true } : {}) });
+  }, [onReadCount, vehicleId, filterKey, galleryFilteredImages.length, loading, partialLoad, preview, error]);
   const matchingImageIds = useMemo(() => new Set(galleryFilteredImages.map(image => image.id)), [galleryFilteredImages]);
   const scopedSessions = galleryFilter ? sessions.map(session => ({ ...session,
     image_ids: (session.image_ids || []).filter((id: string) => matchingImageIds.has(id)),
@@ -1890,9 +1898,12 @@ const ImageGallery = ({
   }, [selectedTagType, activeTagId, tagText]);
 
   useEffect(() => {
+    let current = true;
     const fetchImages = async () => {
       try {
         setLoading(true);
+        setError(null);
+        setPreview(false);
 
         // Ensure we have vehicle meta before setting images so BaT imports don't briefly render wrong images.
         let meta = vehicleMeta;
@@ -1902,6 +1913,7 @@ const ImageGallery = ({
             .select('id, year, make, model, profile_origin, discovery_url, bat_auction_url, origin_metadata')
             .eq('id', vehicleId)
             .maybeSingle();
+          if (!current) return;
           if (!vmErr) {
             meta = vm || null;
             setVehicleMeta(meta);
@@ -1910,7 +1922,19 @@ const ImageGallery = ({
 
         // Fetch images and duplicate count in parallel
         const [rawImages, dupCountResult] = await Promise.all([
-          fetchGalleryImages(vehicleId, setLoadCoverage),
+          fetchGalleryImages(vehicleId, coverage => {
+            if (current) setLoadCoverage(coverage);
+          }, onAnalysisRead && viewerKey === 'anonymous' ? ({ rows, coverage }) => {
+            // The public page passed the same admission checks as the final rows.
+            // Keep analysis pending until the separate redacted readings arrive.
+            if (!current) return;
+            const photos = applyQuarantinePolicy(dedupeFetchedImages(rehydrateGalleryRows(rows)));
+            if (!photos.length) return;
+            setUsingFallback(false);
+            setAllImages(photos);
+            setLoadCoverage(coverage);
+            setPreview(true);
+          } : undefined),
           // Count duplicates filtered out (for "dupes removed" display)
           supabase
             .from('vehicle_images')
@@ -1920,6 +1944,8 @@ const ImageGallery = ({
             .not('is_document', 'is', true),
         ]);
 
+        if (!current) return;
+        setPreview(false);
         setDuplicateCount(dupCountResult.count || 0);
         const deduped = dedupeFetchedImages(rawImages || []);
         const cleaned = applyQuarantinePolicy(deduped);
@@ -1961,19 +1987,27 @@ const ImageGallery = ({
         
         // Check for pending uploads in queue
         const stats = await uploadQueueService.getQueueStats(vehicleId);
+        if (!current) return;
         if (stats.pending > 0 || stats.failed > 0) {
           setQueueStats(stats);
         }
       } catch (err) {
+        if (!current) return;
+        if (err instanceof ViewerReadInvalidatedError) {
+          setPreview(false);
+          setAllImages([]);
+          setDisplayedImages([]);
+        }
         console.error('Error fetching vehicle images:', err);
         setError('Failed to load vehicle images. Please try again.');
       } finally {
-        setLoading(false);
+        if (current) setLoading(false);
       }
     };
 
     fetchImages();
-  }, [vehicleId, fallbackLabel, JSON.stringify((fallbackImageUrls || []).slice(0, 50)), Object.keys(batListingMetaByUrl || {}).length]);
+    return () => { current = false; };
+  }, [vehicleId, viewerKey, fallbackLabel, JSON.stringify((fallbackImageUrls || []).slice(0, 50)), Object.keys(batListingMetaByUrl || {}).length]);
 
   // Listen for image processing completion events to refresh gallery
   useEffect(() => {
@@ -2619,11 +2653,11 @@ const ImageGallery = ({
     setActiveTagId(null);
   };
 
-  if (loading) {
+  if (loading && !preview) {
     return <div className="text-center p-8">Loading vehicle images...</div>;
   }
 
-  if (error) {
+  if (error && !preview) {
     return <div className="text-center p-8 text-red-500">{error}</div>;
   }
 
@@ -2638,7 +2672,8 @@ const ImageGallery = ({
         textAlign: 'center',
         letterSpacing: '0.3px',
       }}>
-        {galleryFilter.field && fieldEvidence.isPending ? 'Reading cited images…'
+        {preview ? (error ? 'The gallery could not finish loading. Matches may be missing.' : 'Checking the rest of the gallery…')
+          : galleryFilter.field && fieldEvidence.isPending ? 'Reading cited images…'
           : galleryFilter.field && fieldEvidence.isError ? 'Cited images could not be read.'
             : partialLoad ? 'No matching images in the loaded gallery. More admitted images remain.'
               : 'No images match this filter'}
@@ -2720,6 +2755,9 @@ const ImageGallery = ({
 
   return (
     <div>
+      {preview && <p role={error ? 'alert' : 'status'}>
+        {error ? 'The gallery could not finish loading. Showing the photos received.' : 'Reading image analysis and remaining photos…'}
+      </p>}
       {usingFallback && (
         <div style={{ marginBottom: 'var(--space-2)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '11px' }}>
           <span className="text-muted">Listing images · read-only until imported</span>

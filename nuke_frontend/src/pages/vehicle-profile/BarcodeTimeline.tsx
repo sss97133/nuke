@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useCallback, useRef, useEffect, useContext } from 'react';
+import { useContributionDays } from './useContributionDays';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { supabase } from '../../lib/supabase';
 import { VEHICLE_DAY_OPEN_EVENT, VEHICLE_DAYS_HIGHLIGHT_EVENT } from './VehiclePhotoLightbox';
@@ -382,20 +383,7 @@ const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, o
   // the activity record — get_vehicle_contribution_days returns
   // (day, kind photo|work|event, n); 'event' kind is skipped here because
   // timelineEvents already carries the real events.
-  const [contributionRead, setContributionRead] = useState<{ vehicleId: typeof vehicleId; values: { day: string; kind: string; n: number }[] }>(() => ({ vehicleId, values: [] }));
-  if (contributionRead.vehicleId !== vehicleId) setContributionRead({ vehicleId, values: [] });
-  const dayRows = contributionRead.vehicleId === vehicleId ? contributionRead.values : [];
-  useEffect(() => {
-    if (!vehicleId) return;
-    let cancelled = false;
-    supabase
-      .rpc('get_vehicle_contribution_days', { p_vehicle_id: vehicleId })
-      .then(({ data, error }) => {
-        if (error) console.warn('[BarcodeTimeline] contribution days:', error.message);
-        if (!cancelled && data) setContributionRead(current => current.vehicleId === vehicleId ? { vehicleId, values: data as any[] } : current);
-      });
-    return () => { cancelled = true; };
-  }, [vehicleId]);
+  const dayRows = useContributionDays(vehicleId);
 
   // Synthesize photo/work day events for days the event feed doesn't cover.
   const enrichedEvents = useMemo(() => {
