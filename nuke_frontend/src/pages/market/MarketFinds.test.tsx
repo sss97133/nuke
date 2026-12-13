@@ -74,6 +74,37 @@ it('recognizes the era of the opened car while keeping condition warnings and ex
   expect(listingTerms(first(1967))).toContain('odometer rolled over');
 });
 
+it('does not turn a classic Charger open into a preference for a late Dodge van', () => {
+  const interest = remember([], { id:'opened', make:'Dodge', model:'Charger', year:1970 }, now);
+  const van = ad('van','Dodge','RAM 3500',1996);
+  const modern = ad('new','Dodge','Charger',2020);
+  const project = ad('dart','Dodge','Dart',1972);
+  const other = ad('gto','Pontiac','GTO',1969);
+  const pool = [van, modern, other, project];
+  const picks = rankFinds(pool, interest, now);
+  expect(picks[0].row).toBe(project);
+  expect(picks.find(p => p.row === van)?.reason).toBeNull();
+  expect(picks.find(p => p.row === modern)?.reason).toBeNull();
+  expect(rankFinds([van, modern, other], interest, now)[0].row).toBe(other);
+  const mixed = remember(interest, { id:'also', make:'Dodge', model:'Charger', year:2022 }, now);
+  expect(rankFinds(pool, mixed, now)[0].row).toBe(modern);
+  expect(rankFinds([van, charger, other], mixed, now).find(p => p.row === charger)?.reason).toBe('More Charger');
+});
+
+it('uses a nearby year when the family is missing and rewards a linked ad on ties', () => {
+  const interest = remember([], { id:'opened', make:'Dodge', model:'Charger', year:1970 }, now);
+  const sparse = ad('sparse','Chevrolet','Camaro',1969);
+  const detailed = { ...ad('detail','Pontiac','GTO',1968), observation_id:'claim' };
+  const remote = { ...ad('later','MINI','Cooper',2011,'ebay_motors'),
+    seller_type:'private seller', price_kind:'buy_it_now' } as AskRow;
+  const pool = [remote, sparse, detailed];
+  expect(rankFinds(pool, [], now)[0].row).toBe(remote);
+  const picks = rankFinds(pool, interest, now);
+  expect(picks[0].row).toBe(detailed);
+  expect(picks[0].reason).toBe('Within five model years');
+  expect(picks.map(p => p.row)).toContain(sparse);
+});
+
 it('keeps a different source in view even after a strong run of interest', () => {
   const pool = [charger,ad('5','Dodge','Dart'),ad('6','Dodge','Coronet'),ad('7','Ford','Bronco',1968,'facebook_marketplace')];
   expect(rankFinds(pool,remember([],{ id:'make', make:'Dodge' },now),now,3).map(x=>x.row.model)).toEqual(['Charger','Dart','Bronco']);
