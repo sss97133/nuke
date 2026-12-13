@@ -41,3 +41,13 @@ BEGIN
   END IF;
   RAISE NOTICE 'vehicle_model_text_decode: tick, idempotence and reader trim pass';
 END $vt$;
+
+-- 20261213131100: the job runs every 10 minutes on an odd minute, never beside the even-minute model-fold-tick.
+\ir ../migrations/20261213131100_vehicle_model_text_decode_cadence.sql
+DO $cad$
+BEGIN
+  IF (SELECT count(*) FROM cron.job WHERE jobname = 'vehicle-model-text-decode' AND schedule = '7-59/10 * * * *'
+         AND command LIKE 'SET client_min_messages = error;%vehicle_model_text_decode_tick_v1(1200);') <> 1 THEN
+    RAISE EXCEPTION 'vehicle-model-text-decode cadence: %', (SELECT string_agg(schedule, ',') FROM cron.job WHERE jobname = 'vehicle-model-text-decode');
+  END IF;
+END $cad$;
