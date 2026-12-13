@@ -18,9 +18,9 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import { readProfileSourcePage, sourceValueText, physicalRecordedValue, PHYSICAL_READING_ROLES,
   type PhysicalReadingField, type StructuredClaim } from './profileSourceClaims';
 import { useEndedBidCurrency } from './hooks/useEndedBidCurrency';
-import { currentBidEvidenceAmount } from './auctionEvidenceDisplay';
+import { currentBidEvidenceAmount, endedBidEvidence, isEndedBatBid } from './auctionEvidenceDisplay';
 import { useProfileRead } from './profileDocument';
-import { ItemList, valueText } from '../../kit';
+import { ItemList, Row, Rows, valueText } from '../../kit';
 import { priceEvidenceDay } from './priceEvidenceDay';
 import type { FacetItem, TokenItems } from '../../kit/types';
 import { FIELD_TOKEN } from './hooks/facetImageCitations';
@@ -627,6 +627,30 @@ const FieldRow: React.FC<{
   );
 };
 
+const bidClock = (iso: string) => new Date(iso).toLocaleString('en-US', {
+  timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  hourCycle: 'h23', timeZoneName: 'short',
+});
+
+function HighBidSource({ vehicleId, listing, proof, value }: {
+  vehicleId: string; listing: string; value: string; proof: ReturnType<typeof endedBidEvidence>;
+}) {
+  return <div className="k-section">
+    <Rows title="Reserve not met">
+      <Row label="High bid" role="measure">{value}</Row>
+      <Row label="Source"><a href={listing} target="_blank" rel="noopener noreferrer">Bring a Trailer listing ↗</a></Row>
+      {proof ? <>
+        <Row label="Currency">{proof.currency_code} · bid banner and listing offer agree</Row>
+        <Row label="Auction ended">{bidClock(proof.ended_at)}</Row>
+        <Row label="Listing captured">{bidClock(proof.observed_at)}</Row>
+        {UUID.test(proof.auction_event_id) && <Row label="Bids">
+          <PrefetchLink to={`/stacks/order-book/${vehicleId}?lot=${proof.auction_event_id}`}>Open auction stack →</PrefetchLink>
+        </Row>}
+      </> : <Row label="Currency">Matching currency evidence unavailable</Row>}
+    </Rows>
+  </div>;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Main Component                                                     */
 /* ------------------------------------------------------------------ */
@@ -634,7 +658,7 @@ const FieldRow: React.FC<{
 const VehicleDossierPanel: React.FC = () => {
   const { vehicle, vehicleId, session, canEdit, isVerifiedOwner, isMobile, setGalleryFilter, auctionPulse } = useVehicleProfile();
   const navigate = useNavigate();
-  const { openPopup } = usePopup();
+  const { openPopup, closePopup } = usePopup();
   const { evidence, loading, error: evidenceError } = useFieldEvidence(vehicle?.id);
   const tokenItems = useTokenItems(vehicle?.id || '');
   const configuration = useFieldProvenance(vehicle?.id || '', 'engine_configuration');
@@ -655,6 +679,15 @@ const VehicleDossierPanel: React.FC = () => {
   const { priceFacts, priceSettled, priceFailed, priceReadAt } = useVehiclePriceFacts(vehicle?.id);
   const endedBid = useEndedBidCurrency(vehicle?.id, priceFailed ? null : priceFacts, priceReadAt);
   const priceKind = priceSettled && !priceFailed ? priceKindLabel(priceFacts) : null;
+
+  const endedBatListing = isEndedBatBid(priceFacts) ? priceFacts?.source_url : null;
+
+  // The stack keeps snapshots independently of the page, including minimized windows.
+  const closeBid = React.useRef<(() => void) | null>(null);
+  React.useLayoutEffect(() => () => {
+    closeBid.current?.();
+    closeBid.current = null;
+  }, [vehicleId, vehicle?.id, priceKind, priceFacts, endedBid]);
 
   const [openDrawers, setOpenDrawers] = useState<Set<string>>(new Set());
   const [powerplantExpanded, setPowerplantExpanded] = useState(false);
@@ -814,7 +847,8 @@ const VehicleDossierPanel: React.FC = () => {
             if (RECORD_FIELDS.includes(field as RecordField)) return false;
             if (engineReads[field]) return !!engineValue(field);
             if (field === 'vin') return true; // Unknown canonical identity still has a useful source drill.
-            if (field === 'sale_price') return !!priceKind;
+            if (field === 'sale_price') return !!priceKind && (!endedBatListing
+              || ((!vehicleId || vehicleId === vehicle.id) && priceFacts?.vehicle_id === vehicle.id));
             let pv = v[field];
             if ((pv == null || pv === '') && evidence[field]?.sources?.length > 0) {
               pv = evidence[field].primary.field_value;
@@ -876,8 +910,20 @@ const VehicleDossierPanel: React.FC = () => {
                 const mileageClaim = field === 'mileage' ? evidence['mileage_claim']?.primary?.field_value : null;
                 if (mileageClaim && displayValue) displayValue = `${displayValue} · ${mileageClaim}`;
                 if (!displayValue) return null;
+                // sale_price is only the layout slot. Its claims and photos cannot cite a bid.
+                const bidListing = field === 'sale_price' ? endedBatListing : null;
                 // Every field value opens its evidence popup — click-through chain
                 const handleValueClick = () => {
+                  if (bidListing && priceFacts) {
+                    const proof = endedBidEvidence(priceFacts, endedBid);
+                    closeBid.current?.();
+                    const id = openPopup(
+                      <HighBidSource vehicleId={vehicle.id} listing={proof?.source_url ?? bidListing} proof={proof} value={displayValue} />,
+                      'High bid evidence', Math.min(480, window.innerWidth - 24), false,
+                    );
+                    closeBid.current = () => closePopup(id);
+                    return;
+                  }
                   // Color fields also set gallery filter
                   if (field === 'color') setGalleryFilter({ category: 'exterior' });
                   if (field === 'interior_color') setGalleryFilter({ category: 'interior' });
@@ -905,12 +951,12 @@ const VehicleDossierPanel: React.FC = () => {
                     field={field}
                     label={fieldLabel}
                     displayValue={displayValue}
-                    group={group}
-                    isMod={modFields.has(field)}
-                    isOpen={openDrawers.has(field)}
+                    group={bidListing ? undefined : group}
+                    isMod={!bidListing && modFields.has(field)}
+                    isOpen={!bidListing && openDrawers.has(field)}
                     onToggle={() => toggleDrawer(field)}
                     onValueClick={handleValueClick}
-                    retainedClaimTooltip={engineReads[field] ? 'Retained source claims. Vehicle identity, factory/current configuration and independent support are not established by these reports.' : undefined}
+                    retainedClaimTooltip={bidListing ? 'Inspect the high bid on Bring a Trailer' : engineReads[field] ? 'Retained source claims. Vehicle identity, factory/current configuration and independent support are not established by these reports.' : undefined}
                   />
                 );
               })}
