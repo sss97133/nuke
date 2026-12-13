@@ -14,7 +14,7 @@ BEGIN
     SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.technician_worth_proof(uuid,date,date)')
       AND NOT prosecdef AND provolatile = 's' AND proconfig IS NULL
       AND md5(regexp_replace(prosrc, E'[ \t]+\n', E'\n', 'g')) IN
-          ('43a2b0b7495bdcc60d6726a48eb648f6', '07ac78bcf576625895e8f61723a0b7c3')
+          ('43a2b0b7495bdcc60d6726a48eb648f6', 'b5b22a575824a10a7d6b24bcf9c73e20')
   ) OR to_regprocedure('public.vehicle_merge_terminal(uuid)') IS NULL THEN
     RAISE EXCEPTION 'Missing resolver or unexpected technician_worth_proof definition';
   END IF;
@@ -34,25 +34,44 @@ DECLARE
   v_inferred_low NUMERIC := 0;
   v_inferred_high NUMERIC := 0;
   v_vehicle_breakdown JSONB;
-  v_cited uuid[] := '{}';
+  v_cited uuid[];
+  v_bound uuid[];
 BEGIN
   SELECT * INTO v_tech FROM public.technicians WHERE id = p_technician_id;
   IF NOT FOUND THEN RETURN jsonb_build_object('error','technician not found'); END IF;
 
-  -- Resolve the assertion, never transfer credit to a replacement image or to
-  -- a vehicle just because an image moved. The terminal must be the current
-  -- filing itself. Held merges, cycles and deleted terminals resolve to NULL.
-  -- This is an invoker RPC. Do not call a restricted resolver on behalf of
-  -- a reader who cannot execute it, or fall back to unchecked photo credit.
-  IF has_function_privilege('public.vehicle_merge_terminal(uuid)', 'EXECUTE') THEN
-    SELECT coalesce(array_agg(t.id), '{}'::uuid[]) INTO v_cited
-    FROM public.technician_work_evidence t
-    JOIN public.vehicle_images i ON i.id = t.derived_from_image_id
-    WHERE t.technician_id = p_technician_id
-      AND i.vehicle_id IS NOT NULL AND t.vehicle_id IS NOT NULL
-      AND i.is_superseded IS NOT TRUE AND i.superseded_by IS NULL AND i.superseded_at IS NULL
-      AND i.is_duplicate IS NOT TRUE AND i.duplicate_of IS NULL
-      AND public.vehicle_merge_terminal(t.vehicle_id) = i.vehicle_id;
+  -- Keep current, unassigned photo testimony for time only. A one-sided
+  -- vehicle key cannot establish agreement. Never substitute a successor.
+  SELECT coalesce(array_agg(t.id) FILTER (WHERE t.vehicle_id IS NULL AND i.vehicle_id IS NULL), '{}'),
+         array_agg(t.id) FILTER (WHERE t.vehicle_id IS NOT NULL AND i.vehicle_id IS NOT NULL)
+    INTO v_cited, v_bound
+  FROM public.technician_work_evidence t
+  JOIN public.vehicle_images i ON i.id = t.derived_from_image_id
+  WHERE t.technician_id = p_technician_id
+    AND i.is_superseded IS NOT TRUE AND i.superseded_by IS NULL AND i.superseded_at IS NULL
+    AND i.is_duplicate IS NOT TRUE AND i.duplicate_of IS NULL;
+
+  IF v_bound IS NOT NULL THEN
+    -- Keep the restricted call in its own statement. Never follow a move
+    -- without the sanctioned resolver, including its held-merge check.
+    IF has_function_privilege('public.vehicle_merge_terminal(uuid)', 'EXECUTE') THEN
+      SELECT v_cited || array_agg(t.id) INTO v_cited
+      FROM public.technician_work_evidence t
+      JOIN public.vehicle_images i ON i.id = t.derived_from_image_id
+      WHERE t.id = ANY(v_bound) AND public.vehicle_merge_terminal(t.vehicle_id) = i.vehicle_id;
+    ELSIF has_column_privilege('public.vehicles', 'id', 'SELECT')
+      AND has_column_privilege('public.vehicles', 'merged_into_vehicle_id', 'SELECT')
+      AND has_column_privilege('public.vehicles', 'deleted_at', 'SELECT')
+      AND has_column_privilege('public.vehicles', 'status', 'SELECT') THEN
+      -- A direct citation needs no traversal. Require a visible live parent
+      -- with the same terminal conditions as vehicle_merge_terminal.
+      SELECT v_cited || array_agg(t.id) INTO v_cited
+      FROM public.technician_work_evidence t
+      JOIN public.vehicle_images i ON i.id = t.derived_from_image_id AND i.vehicle_id = t.vehicle_id
+      JOIN public.vehicles v ON v.id = t.vehicle_id
+      WHERE t.id = ANY(v_bound) AND v.merged_into_vehicle_id IS NULL
+        AND v.deleted_at IS NULL AND coalesce(v.status::text, '') NOT IN ('merged', 'deleted');
+    END IF;
   END IF;
 
   -- Durations retain the observation clock. Non-photo records retain their
@@ -74,7 +93,7 @@ BEGIN
       count(DISTINCT i.taken_at::date) AS total
     FROM public.technician_work_evidence t
     JOIN public.vehicle_images i ON i.id = t.derived_from_image_id
-    WHERE t.technician_id = p_technician_id AND t.id = ANY(v_cited)
+    WHERE t.technician_id = p_technician_id AND t.id = ANY(v_cited) AND i.vehicle_id IS NOT NULL
     GROUP BY i.vehicle_id
   ), touched AS MATERIALIZED (
     SELECT vid, n, n::numeric / nullif(total, 0) AS fraction,

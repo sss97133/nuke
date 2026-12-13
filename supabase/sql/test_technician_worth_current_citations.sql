@@ -33,7 +33,7 @@ SELECT pg_temp.k(n) id,pg_temp.k(car) vehicle_id,('2026-01-01'::date+n-1)::times
   n=4 is_superseded, CASE WHEN n=5 THEN pg_temp.k(1) END superseded_by,
   CASE WHEN n=10 THEN now() END superseded_at, n=6 is_duplicate,
   CASE WHEN n=11 THEN pg_temp.k(1) END duplicate_of
-FROM (VALUES (1,1),(2,1),(3,1),(4,1),(5,1),(6,1),(7,3),(8,1),(9,NULL),(10,1),(11,1),(12,5)) f(n,car);
+FROM (VALUES (1,1),(2,1),(3,1),(4,1),(5,1),(6,1),(7,3),(8,1),(9,NULL),(10,1),(11,1),(12,5),(13,NULL),(14,1)) f(n,car);
 ALTER TABLE public.vehicle_images ADD PRIMARY KEY(id), ADD FOREIGN KEY(vehicle_id) REFERENCES public.vehicles(id);
 CREATE TABLE public.technician_work_evidence AS
 SELECT pg_temp.k(n) id,pg_temp.k(tech) technician_id,pg_temp.k(photo) derived_from_image_id,pg_temp.k(car) vehicle_id,
@@ -42,7 +42,8 @@ FROM (VALUES
   (1,1,1,1,1,10), (2,1,2,3,2,20), -- exact and a valid merge
   (3,1,3,4,3,30), (4,1,4,1,4,40), (5,1,5,1,5,50), (6,1,6,1,6,60),
   (7,1,7,3,7,70), (8,1,8,2,8,80), (9,1,9,1,9,90), (10,1,10,1,10,100),
-  (11,1,11,1,11,110), (12,1,12,5,12,120), (13,1,NULL,1,1,7), (14,2,1,1,1,99)
+  (11,1,11,1,11,110), (12,1,12,5,12,120), (13,1,NULL,1,1,7), (14,2,1,1,1,99),
+  (15,1,13,NULL,15,13), (16,1,14,NULL,14,14) -- unassigned pair and one-sided filing
 ) f(n,tech,photo,car,day_no,mins);
 ALTER TABLE public.technician_work_evidence ADD PRIMARY KEY(id), ADD FOREIGN KEY(technician_id) REFERENCES public.technicians(id),
   ADD FOREIGN KEY(vehicle_id) REFERENCES public.vehicles(id), ADD FOREIGN KEY(derived_from_image_id) REFERENCES public.vehicle_images(id);
@@ -117,11 +118,16 @@ $function$;
 SELECT pg_temp.ok('old reader follows a held image and adds retired minutes',
   (j->>'total_minutes')::int=70 AND j->'vehicles_touched'->pg_temp.k(1)::text->>'days_worked'='2')
 FROM (SELECT public.technician_worth_proof(pg_temp.k(1),'2026-01-03','2026-01-04') j) x;
+-- Observed on day 15, photographed on day 13. The old reader can return
+-- this time when the null vehicle is outside the breakdown's capture period.
+SELECT pg_temp.ok('old reader counted unassigned minutes on the observation clock',
+  (j->>'total_minutes')::int=13 AND j->'vehicles_touched'='{}'::jsonb)
+FROM (SELECT public.technician_worth_proof(pg_temp.k(1),'2026-01-15','2026-01-15') j) x;
 CREATE TEMP TABLE before_rows AS TABLE public.technician_work_evidence;
 CREATE TEMP TABLE before_rpc AS
   SELECT oid,proacl,prosecdef,provolatile,proconfig FROM pg_proc WHERE proname='technician_worth_proof';
-\ir ../migrations/20261213061200_technician_worth_current_citations.sql
-\ir ../migrations/20261213061200_technician_worth_current_citations.sql
+\ir ../migrations/20261213050921_technician_worth_current_citations.sql
+\ir ../migrations/20261213050921_technician_worth_current_citations.sql
 
 SELECT pg_temp.ok('only current citations and the unpictured record contribute, with no transfer to a successor',
   (j->>'total_minutes')::int=37 AND (j->>'claimed_value')::numeric=37 AND (j->>'evidence_atoms')::int=3
@@ -141,10 +147,42 @@ SELECT pg_temp.ok('no change to testimony, invoker, privileges or volatility',
   NOT EXISTS (TABLE before_rows EXCEPT TABLE public.technician_work_evidence)
   AND NOT EXISTS (TABLE public.technician_work_evidence EXCEPT TABLE before_rows)
   AND NOT EXISTS (TABLE before_rpc EXCEPT SELECT oid,proacl,prosecdef,provolatile,proconfig FROM pg_proc WHERE proname='technician_worth_proof'));
+SELECT pg_temp.ok('unassigned current pair retains time only, one-sided filing gets no credit',
+  (j->>'total_minutes')::int=13 AND (j->>'evidence_atoms')::int=1 AND j->'vehicles_touched'='{}'::jsonb
+  AND (j#>>'{inferred_value,mid_USD}')::numeric=0)
+FROM (SELECT public.technician_worth_proof(pg_temp.k(1),'2026-01-13','2026-01-15') j) x;
+
 ALTER TABLE public.technician_work_evidence ENABLE ROW LEVEL SECURITY;
 GRANT USAGE ON SCHEMA public TO technician_test_viewer;
 GRANT SELECT ON public.technicians,public.technician_work_evidence,public.vehicle_images TO technician_test_viewer;
 SET ROLE technician_test_viewer;
 SELECT pg_temp.ok('invoker without resolver or RLS-visible testimony receives no credit',
   (public.technician_worth_proof(pg_temp.k(1),'2026-01-01','2026-01-12')->>'evidence_atoms')::int=0);
+RESET ROLE;
+
+-- Separate an inaccessible resolver from an inaccessible row. Exercise only
+-- column grants on vehicles and leave the resolver restricted throughout.
+CREATE POLICY visible_evidence ON public.technician_work_evidence FOR SELECT TO technician_test_viewer USING (true);
+ALTER TABLE public.vehicles ENABLE ROW LEVEL SECURITY;
+GRANT SELECT (id, status, merged_into_vehicle_id, deleted_at) ON public.vehicles TO technician_test_viewer;
+SET ROLE technician_test_viewer;
+SELECT pg_temp.ok('hidden parent gives no vehicle credit, unpictured time survives',
+  (j->>'total_minutes')::int=7 AND j->'vehicles_touched'='{}'::jsonb)
+FROM (SELECT public.technician_worth_proof(pg_temp.k(1),'2026-01-01','2026-01-12') j) x;
+RESET ROLE;
+CREATE POLICY visible_parents ON public.vehicles FOR SELECT TO technician_test_viewer USING (true);
+SET ROLE technician_test_viewer;
+SELECT pg_temp.ok('visible active direct citation retains time, day and value without resolver',
+  has_function_privilege('public.technician_worth_proof(uuid,date,date)','EXECUTE')
+  AND NOT has_function_privilege('public.vehicle_merge_terminal(uuid)','EXECUTE')
+  AND (j->>'total_minutes')::int=17 AND (j->>'evidence_atoms')::int=2
+  AND j->'vehicles_touched'=jsonb_build_object(pg_temp.k(1)::text,jsonb_build_object('days_worked',1))
+  AND (j#>>'{inferred_value,low_USD}')::numeric=100)
+FROM (SELECT public.technician_worth_proof(pg_temp.k(1),'2026-01-01','2026-01-12') j) x;
+SELECT pg_temp.ok('no resolver means no merge credit, no inactive or stale fallback',
+  (j->>'total_minutes')::int=0 AND j->'vehicles_touched'='{}'::jsonb)
+FROM (SELECT public.technician_worth_proof(pg_temp.k(1),'2026-01-02','2026-01-12') j) x;
+SELECT pg_temp.ok('unassigned current pair needs no resolver and names no vehicle',
+  (j->>'total_minutes')::int=13 AND j->'vehicles_touched'='{}'::jsonb)
+FROM (SELECT public.technician_worth_proof(pg_temp.k(1),'2026-01-13','2026-01-15') j) x;
 RESET ROLE;
