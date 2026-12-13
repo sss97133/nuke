@@ -13,6 +13,9 @@
 -- WHAT.
 --   1. resolve_marketplace_listing_vehicle, step 4b (patched in place, drift-guarded): a vehicle whose
 --      discovery_url or listing_url is the listing's raw or canonical url, taken through vehicle_merge_terminal
+--      The key list includes the form the ingest edge function writes for the same facebook listing
+--      (https://facebook.com/marketplace/item/<id>, no www, no slash): 2 pairs on 12-13 were the two writers
+--      5-8 s apart (14,577 ingest-written facebook vehicles in 7 days; 1 live twin, 1 already merged).
 --      (so a merged holder leads to the vehicle that holds the record now, and a deleted one to nothing). Logged
 --      as matched_listing_url with a detail, so revert_resolve_marketplace_listing_vehicles unlinks it as before.
 --   2. resolve_marketplace_listing_vehicle_claim() takes the next listing (fewest attempts, oldest), counts the
@@ -42,10 +45,10 @@ $old$;
   IF v_id IS NULL AND v_url IS NOT NULL THEN
     SELECT t.id INTO v_id
     FROM (SELECT public.vehicle_merge_terminal(v.id) AS id, v.created_at
-            FROM public.vehicles v WHERE v.discovery_url IN (m.url, v_url)
+            FROM public.vehicles v WHERE v.discovery_url IN (m.url, v_url, 'https://facebook.com/marketplace/item/' || nullif(btrim(m.facebook_id), ''))
           UNION ALL
           SELECT public.vehicle_merge_terminal(v.id), v.created_at
-            FROM public.vehicles v WHERE v.listing_url IN (m.url, v_url)) t
+            FROM public.vehicles v WHERE v.listing_url IN (m.url, v_url, 'https://facebook.com/marketplace/item/' || nullif(btrim(m.facebook_id), ''))) t
     WHERE t.id IS NOT NULL
     ORDER BY t.created_at
     LIMIT 1;
