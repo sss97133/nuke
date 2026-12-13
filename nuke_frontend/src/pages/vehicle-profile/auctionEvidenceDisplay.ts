@@ -124,3 +124,52 @@ export function nativeListingObservationData(row: NativeListingHistory): Record<
     source_captured_at: row.source_captured_at, source_reported_fee_basis: 'unknown',
     mileage: row.mileage, mileage_unit: row.mileage_unit, reported_bid_count: row.bid_count };
 }
+
+// Both rows carry the same publisher's reading. Agreement between them guards
+// the link to the lot. It does not independently confirm payment or a transfer.
+export function cabAuctionId(url: unknown) {
+  return typeof url === 'string'
+    ? /^https:\/\/carsandbids\.com\/auctions\/([A-Za-z0-9]+)\/[A-Za-z0-9-]+\/?$/.exec(url)?.[1] ?? null
+    : null;
+}
+
+type EvidenceRow = Record<string, unknown>;
+function isEvidenceRow(value: unknown): value is EvidenceRow {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Use the header's already-bounded lot reads. A full page may hide a
+// conflicting alias, so a reported agreement is withheld in that case.
+export function cabAgreement(vehicleId: string, url: string, auctions: unknown[], events: unknown[]) {
+  const lot = cabAuctionId(url);
+  if (!lot || auctions.length >= 10 || events.length >= 10 ||
+    !auctions.every(isEvidenceRow) || !events.every(isEvidenceRow)) return null;
+  const matching = (rows: EvidenceRow[]) => rows.filter(r =>
+    r.source_listing_id === lot || cabAuctionId(r.source_url) === lot);
+  const a = matching(auctions);
+  const e = matching(events);
+  if (a.length !== 1 || e.length !== 1) return null;
+  const auction = a[0], event = e[0];
+  const canonical = url.replace(/\/$/, '');
+  if ([auction, event].some(r => r.vehicle_id !== vehicleId || r.source_listing_id !== lot ||
+    typeof r.source_url !== 'string' || r.source_url.replace(/\/$/, '') !== canonical ||
+    (r.price_basis_conflict != null && r.price_basis_conflict !== false) || (r.currency_code != null && r.currency_code !== 'USD'))) return null;
+  if (auction.source !== 'cars_and_bids' || auction.outcome !== 'reserve_not_met' || auction.winning_bid !== null ||
+    (auction.lot_number != null && auction.lot_number !== lot) ||
+    event.source_platform !== 'cars_and_bids' || event.event_type !== 'auction' || event.event_status !== 'reserve_not_met' ||
+    event.final_price !== null || event.sold_at !== null || event.sale_outcome != null ||
+    event.duplicate_of_event_id !== null || event.sale_truth_role === 'duplicate' || event.sale_truth_role === 'ask' || event.identity_check === 'mismatch' ||
+    (event.source_suspect != null && !(Array.isArray(event.source_suspect) && !event.source_suspect.length)) ||
+    event.price_verification === 'unverified' || event.price_verification === 'contradicted') return null;
+  const close = typeof auction.auction_end_date === 'string' ? Date.parse(auction.auction_end_date) : NaN;
+  if (typeof event.ended_at !== 'string' || Date.parse(event.ended_at) !== close || close >= Date.now()) return null;
+
+  const later = isEvidenceRow(event.metadata) ? event.metadata.post_auction_sale : null;
+  const amount = auction.agreement_price;
+  const high = auction.high_bid;
+  if (!isEvidenceRow(later) || auction.agreement_kind !== 'post_auction_sale' || later.kind !== 'post_auction_sale' ||
+    auction.agreement_on !== null || later.occurred_at !== null ||
+    typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0 || later.price !== amount ||
+    typeof high !== 'number' || !Number.isSafeInteger(high) || high <= 0 || event.current_price !== high) return null;
+  return { url: canonical, amount, high, bidDay: new Date(close).toISOString().slice(0, 10) };
+}

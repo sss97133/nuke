@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import ProfileIdentity from './ProfileIdentity';
 import { HeaderPriceClaim } from './HeaderPriceClaim';
+import { cabAgreement, cabAuctionId } from './auctionEvidenceDisplay';
 import { EngineIdentity } from '../../components/common/MakeIdentity';
 import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
 import { zipAreaRequest } from '../../components/map/zipAreaGeometry';
@@ -96,6 +97,7 @@ type LotProvenanceRead = {
   readAt: string;
   status: 'matched' | 'unmatched' | 'failed';
   candidates: SaleLotProvenance[];
+  agreement?: ReturnType<typeof cabAgreement>;
 };
 
 /** Normalize a listing/lot URL into a comparable lot key so multi-event vehicles match the right sale episode. */
@@ -256,7 +258,10 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const title = vehicle ? getVehicleTitle(vehicle) : '';
   const classified = masthead?.price?.unit === '';
 
-  const targetLotKey = comparableLotKey(masthead?.price?.source?.url);
+  const priceUrl = masthead?.price?.source?.url;
+  const targetLotKey = comparableLotKey(priceUrl);
+  const cabUrl = masthead?.price?.priceEvent?.kind === 'bid' && masthead.price.source.kind === 'listing'
+    && priceUrl && cabAuctionId(priceUrl) ? priceUrl : null;
   const readAt = doc?.read_at ?? '';
   const currentLotRead = lotRead?.vehicleId === vehicle?.id && lotRead?.lotKey === targetLotKey && lotRead?.readAt === readAt ? lotRead : null;
 
@@ -268,11 +273,16 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     let cancelled = false;
     (async () => {
       try {
+        // Add only the three published agreement scalars to the existing lot query.
+        const auctionFields = 'id, lot_number, source_url, broadcast_video_url, broadcast_video_id, broadcast_timestamp_start, broadcast_timestamp_end';
+        const eventFields = 'id, source_url, metadata';
         const [auctionRes, eventRes, presentationRes] = await Promise.all([
           Promise.resolve(
         supabase
           .from('auction_events_canonical')
-          .select('id, lot_number, source_url, broadcast_video_url, broadcast_video_id, broadcast_timestamp_start, broadcast_timestamp_end')
+          .select(cabUrl ? auctionFields + ',vehicle_id,source,source_listing_id,outcome,auction_end_date,high_bid,winning_bid,currency_code,price_basis_conflict' +
+            ',agreement_kind:raw_data->post_auction_sale->>kind,agreement_price:raw_data->post_auction_sale->price,agreement_on:raw_data->post_auction_sale->occurred_at'
+            : auctionFields)
           .eq('vehicle_id', vehicleId)
           .order('auction_end_date', { ascending: false, nullsFirst: false })
           .limit(10)
@@ -280,7 +290,9 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       Promise.resolve(
         supabase
           .from('vehicle_events')
-          .select('id, source_url, metadata')
+          .select(cabUrl ? eventFields + ',vehicle_id,source_platform,source_listing_id,event_type,event_status,current_price,ended_at,sold_at,final_price,currency_code' +
+            ',sale_outcome,duplicate_of_event_id,sale_truth_role,identity_check,source_suspect,price_basis_conflict,price_verification'
+            : eventFields)
           .eq('vehicle_id', vehicleId)
           .order('extracted_at', { ascending: false, nullsFirst: false })
           .limit(10)
@@ -322,13 +334,15 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     const presentations = boundLots.length === 1 && !presentationRes?.error
       ? pickLotPresentations(presentationRes?.data as any[] | null, vehicleId, boundLots[0], episodeKeys) : [];
     candidates.push(...presentations.map(presentation => ({ lotNumber: boundLots[0], ...presentation })));
-    setLotRead({ vehicleId, lotKey: targetLotKey, readAt, status: failed ? 'failed' : candidates.length ? 'matched' : 'unmatched', candidates });
+    const agreement = cabUrl && !failed
+      ? cabAgreement(vehicleId, cabUrl, auctionRes.data ?? [], eventRes.data ?? []) : null;
+    setLotRead({ vehicleId, lotKey: targetLotKey, readAt, agreement, status: failed ? 'failed' : candidates.length ? 'matched' : 'unmatched', candidates });
       } catch {
         if (!cancelled) setLotRead({ vehicleId, lotKey: targetLotKey, readAt, status: 'failed', candidates: [] });
       }
     })();
     return () => { cancelled = true; };
-  }, [vehicle?.id, targetLotKey, readAt]);
+  }, [vehicle?.id, targetLotKey, readAt, cabUrl]);
 
   const priceProjection = useMemo<{ claim: Claim<number>; conflicted: boolean } | null>(() => {
     if (!masthead?.price || !vehicle) return null;
@@ -399,6 +413,13 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
           : currentLotRead.status === 'unmatched' ? 'No additional matching lot provenance in this read.' : null;
 
   if (!vehicle || !doc || !masthead) return null;
+  const agreement = currentLotRead?.agreement;
+  const showAgreement = agreement && cabUrl && !priceOwnedByLiveStack && !priceProjection?.conflicted &&
+    masthead.price?.unit === 'USD' && vehicle.sale_status !== 'sold' &&
+    doc.vehicle_id === vehicle.id && vehicle.is_public === true && !vehicle.deleted_at &&
+    !vehicle.merged_into_vehicle_id && vehicle.listing_kind !== 'non_vehicle_item' &&
+    agreement.url === cabUrl.replace(/\/$/, '') && agreement.high === masthead.price?.value &&
+    agreement.bidDay === masthead.price.priceEvent?.on;
   const asArtwork = !!masthead.model && vehicle.listing_kind !== 'non_vehicle_item';
   // A header token opens its line items (vehicle_facet_items). Identity variant kinds the reader has no token for
   // (series, package) are trim.
@@ -515,6 +536,10 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         <ZipOutlineContent location={zipItem} />
       </HeaderPopover>}
     </div>
+    {showAgreement && <Text role="body" as="p" className="vp-header-lead">
+      <a href={agreement.url} target="_blank" rel="noopener noreferrer" className="vp-header-lead__more">Cars &amp; Bids ↗</a>
+      {' reports a post-auction agreement for '}<strong>${agreement.amount.toLocaleString('en-US')}</strong>. Date unknown.
+    </Text>}
     {isMobile && specs && <div className="vp-header-specs">{specs}</div>}
     {lead && <Text role="body" as="p" className="vp-header-lead">{lead} <button type="button" className="vp-header-lead__more" onClick={() => explore('trim', trimLabel ?? 'trim')}>See the evidence</button></Text>}
   </>;

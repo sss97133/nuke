@@ -619,3 +619,73 @@ it('public viewers read one identity string and no lot-matching notes', async ()
   expect(document.body.textContent).not.toContain('additional lot provenance unlinked');
   expect(document.body.textContent).not.toMatch(/provenance|reader|extractor|queue/i);
 });
+
+function closedCabLot() {
+  const url = 'https://carsandbids.com/auctions/AbCd0123/1966-ford-mustang';
+  priceSource('v-1', url);
+  fixture.publicViewer = true;
+  fixture.vehicle.is_public = true;
+  const masthead = fixture.read!.sections[0];
+  if (masthead.kind !== 'masthead' || !masthead.price) throw new Error('test needs a price');
+  masthead.priceLabel = 'High bid';
+  masthead.price.source = { kind: 'listing', url, method: 'bid', label: 'CARS AND BIDS' };
+  masthead.price.observed_at = '2025-02-03T00:00:00+00:00';
+  const base = { vehicle_id: 'v-1', source_url: url, source_listing_id: 'AbCd0123' };
+  const ended = '2025-02-03T13:13:00Z';
+  fixture.auctionRows = [{ ...base, id: 'a', source: 'cars_and_bids', lot_number: 'AbCd0123', outcome: 'reserve_not_met',
+    high_bid: 24000, winning_bid: null, auction_end_date: ended,
+    agreement_kind: 'post_auction_sale', agreement_price: 26000, agreement_on: null }];
+  fixture.eventRows = [{ ...base, id: 'e', duplicate_of_event_id: null, source_platform: 'cars_and_bids', event_type: 'auction',
+    event_status: 'reserve_not_met', ended_at: ended, sold_at: null, final_price: null, current_price: 24000,
+    metadata: { post_auction_sale: { kind: 'post_auction_sale', price: 26000, occurred_at: null } } }];
+  return { url, masthead };
+}
+
+it('keeps the bid and links one undated agreement to its exact Cars & Bids listing', async () => {
+  const { url } = closedCabLot();
+  await renderLoaded();
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')?.textContent).toBe('$24,000');
+  const note = host.querySelector('.vp-header-lead');
+  expect(note?.querySelector('a')?.href).toBe(url);
+  expect(note?.textContent).toContain('post-auction agreement for $26,000. Date unknown.');
+  expect(host.textContent?.match(/\$26,000/g)).toHaveLength(1);
+  expect(note?.textContent).not.toContain('2025');
+  // Navigating to a second vehicle must never use a previous subject's agreement.
+  priceSource('v-2', url);
+  await renderLoaded();
+  expect(host.textContent).not.toContain('$26,000');
+});
+
+it.each([
+  'case', 'site', 'unrelated vehicle', 'another day', 'another bid', 'disputed amount', 'dated', 'settled', 'duplicate',
+  'conflicting currency', 'hidden', 'truncated', 'missing', 'uncertain identity', 'ambiguous lot', 'ask', 'live', 'invalid price', 'clock mismatch', 'price conflict',
+])('withholds the optional agreement for %s evidence without replacing the headline', async (reason) => {
+  const { masthead } = closedCabLot();
+  const a = fixture.auctionRows[0], e = fixture.eventRows[0];
+  switch (reason) {
+    case 'case': a.source_listing_id = 'abcd0123'; break;
+    case 'site': masthead.price!.source.url = 'https://carsandbids.com.example.test/auctions/AbCd0123/1966-ford-mustang'; break;
+    case 'unrelated vehicle': e.vehicle_id = 'v-2'; break;
+    case 'another day': masthead.price!.observed_at = '2025-02-04T00:00:00Z'; break;
+    case 'another bid': e.current_price = a.high_bid = 9000; break;
+    case 'disputed amount': e.metadata.post_auction_sale.price = 25000; break;
+    case 'dated': a.agreement_on = '2025-02-10'; break;
+    case 'settled': e.final_price = 26000; break;
+    case 'duplicate': e.duplicate_of_event_id = 'earlier'; break;
+    case 'conflicting currency': a.currency_code = 'EUR'; break;
+    case 'hidden': fixture.vehicle.is_public = false; break;
+    case 'truncated': fixture.eventRows.push(...Array(9).fill({ source_url: null })); break;
+    case 'missing': delete e.metadata.post_auction_sale; break;
+    case 'uncertain identity': e.identity_check = 'mismatch'; break;
+    case 'ambiguous lot': fixture.auctionRows.push({ ...a, id: 'a2' }); break;
+    case 'ask': e.sale_truth_role = 'ask'; break;
+    case 'clock mismatch': e.ended_at = '2025-02-03T19:58:00Z'; break;
+    case 'price conflict': e.price_basis_conflict = true; break;
+    case 'invalid price': a.agreement_price = e.metadata.post_auction_sale.price = '26000'; break;
+    case 'live': masthead.priceLabel = 'Current bid'; break;
+  }
+  await renderLoaded();
+  expect(host.textContent).not.toContain('$26,000');
+  expect(host.textContent).not.toContain('post-auction agreement');
+  expect(host.textContent).toContain('$24,000');
+});
