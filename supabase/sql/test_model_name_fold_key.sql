@@ -24,7 +24,10 @@ INSERT INTO public.mv_family_market VALUES
   ('Ford', 'f-150', 'F-150', 'f-150 raptor', 'F-150 Raptor', 5, 300000),
   ('Ford', 'f-150', 'F-150', 'raptor', 'Raptor', 1, 50000),
   ('BMW', 'z8', 'Z8', 'z8 vin', 'z8 vin. wbaej13451ah60489', 1, 200000),
-  ('BMW', 'z8', 'Z8', 'z8', 'Z8', 6, 1200000);
+  ('BMW', 'z8', 'Z8', 'z8', 'Z8', 6, 1200000),
+  ('Bentley', 'derby', 'Derby', '4¼ litre', '4¼ Litre', 6, 1200000),
+  ('Bentley', 'derby', 'Derby', '4 1/4 litre', '4 1/4 litre', 1, 100000),
+  ('Bentley', 'derby', 'Derby', '4½ litre', '4½ Litre', 4, 900000);
 
 \ir ../migrations/20261213010100_model_name_fold_key.sql
 
@@ -56,6 +59,7 @@ BEGIN
     ('f-150', 'f-150 supercrew 4x4 pickup', 'F-150'),
     ('f-150', 'f-150 raptor', 'F-150 Raptor'), ('f-150', 'raptor', 'F-150 Raptor'),
     ('z8', 'z8 vin', 'Z8'), ('z8', 'z8', 'Z8'),
+    ('derby', '4¼ litre', '4¼ Litre'), ('derby', '4 1/4 litre', '4¼ Litre'), ('derby', '4½ litre', '4½ Litre'),  -- fractions are not dropped
     ('bel air', 'bel air 2-door hardtop', 'Bel Air'),
     ('mustang', 'shelby gt500', 'Mustang Shelby GT500'), ('mustang', 'mustang shelby gt500 coupe', 'Mustang Shelby GT500')
   ) AS v(family_key, model_key, label) LOOP

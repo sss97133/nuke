@@ -10,8 +10,8 @@
 -- ROWS.
 --  1. model_name_decodes.fold_key: the decoded sub-model lower-cased, the family's own name taken out wherever it stands
 --     (only when that name is four characters or more: "FJ-40 Land Cruiser" = "Land Cruiser FJ40" = "FJ-40"; a short
---     family such as SL stays in the key, so "500SL" and "SL500" stay two cars), "×" read as "x", every non-alphanumeric
---     character removed. model_name_decodes.sub_model_decoded keeps the decoder's own spelling.
+--     family such as SL stays in the key, so "500SL" and "SL500" stay two cars), "×" read as "x", "½ ¼ ¾" as "1/2 1/4 3/4"
+--     ("4½ Litre" = "4 1/2 Litre", never "4¼ Litre"), every non-alphanumeric character removed. model_name_decodes.sub_model_decoded keeps the decoder's own spelling.
 --  2. One label per (brand, family_key, fold_key), written to sub_model on every name of the key, with
 --     sub_model_key = that label under the reader formula (lower case, other characters as one space), so the readers
 --     and the drill-in (treemap_family_models / _sales, FamilySalesChart.subModelKey) are unchanged. The label is the
@@ -41,7 +41,7 @@ COMMENT ON COLUMN public.model_name_decodes.sub_model_decoded IS
   'The decoder''s own spelling of the sub-model for this name (model_text_decode_v1.sub_model), before the label of its fold key is chosen.';
 COMMENT ON COLUMN public.model_name_decodes.fold_key IS
   'What makes two names one sub-model inside a family: sub_model_decoded lower-cased, the family name removed (families of '
-  'four characters or more), "×" as "x", non-alphanumerics removed. sub_model is the one label of this key; sub_model_key '
+  'four characters or more), "×" as "x", "½ ¼ ¾" as "1/2 1/4 3/4", non-alphanumerics removed. sub_model is the one label of this key; sub_model_key '
   'is that label under the reader formula.';
 
 -- ── 5. rule rows ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -263,9 +263,9 @@ BEGIN
      GROUP BY f.brand, f.family_key),
   rws AS (
     SELECT d.brand, d.family_key, d.model_key, d.curated, coalesce(d.sub_model_decoded, d.sub_model) AS spelling,
-           regexp_replace(translate(CASE WHEN x.rx IS NULL THEN lower(coalesce(d.sub_model_decoded, d.sub_model))
+           regexp_replace(replace(replace(replace(translate(CASE WHEN x.rx IS NULL THEN lower(coalesce(d.sub_model_decoded, d.sub_model))
                                          ELSE regexp_replace(lower(coalesce(d.sub_model_decoded, d.sub_model)), x.rx, ' ', 'g') END,
-                                    '×', 'x'), '[^[:alnum:]]+', '', 'g') AS k
+                                    '×', 'x'), '½', ' 1/2'), '¼', ' 1/4'), '¾', ' 3/4'), '[^[:alnum:]]+', '', 'g') AS k
       FROM public.model_name_decodes d JOIN famrx x ON x.brand = d.brand AND x.family_key = d.family_key),
   grp AS (
     SELECT r.brand, r.family_key, r.k, r.spelling, bool_or(r.curated) AS curated,
@@ -275,8 +275,8 @@ BEGIN
      GROUP BY r.brand, r.family_key, r.k, r.spelling),
   canon AS (  -- canonical_models spellings of the make, keyed the same way inside each family
     SELECT x.brand, x.family_key,
-           regexp_replace(translate(CASE WHEN x.rx IS NULL THEN lower(cs.s) ELSE regexp_replace(lower(cs.s), x.rx, ' ', 'g') END,
-                                    '×', 'x'), '[^[:alnum:]]+', '', 'g') AS k,
+           regexp_replace(replace(replace(replace(translate(CASE WHEN x.rx IS NULL THEN lower(cs.s) ELSE regexp_replace(lower(cs.s), x.rx, ' ', 'g') END,
+                                    '×', 'x'), '½', ' 1/2'), '¼', ' 1/4'), '¾', ' 3/4'), '[^[:alnum:]]+', '', 'g') AS k,
            (array_agg(cs.s ORDER BY cs.pri, cs.s COLLATE "C"))[1] AS spelling
       FROM famrx x
       JOIN public.canonical_models cm ON lower(cm.make) = lower(x.brand)
