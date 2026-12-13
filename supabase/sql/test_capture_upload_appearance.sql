@@ -27,6 +27,10 @@ INSERT INTO mock_deliveries VALUES
  ('wrong_size','u','g','1','1','storage_unconfirmed'),('held','u','h','2','2','insufficient_file_evidence'),
  ('retired','u','i','3','3','no_current_receipt'),('mismatch','u','j','4','4','no_current_receipt'),
  ('multi','u','k','5','5','storage_unconfirmed'),('bad','u','l','Z','6','insufficient_file_evidence');
+-- Six too early for the fixed 400. Replaying must not move this window.
+INSERT INTO mock_deliveries
+ SELECT 'page-' || n, 'u', n::text, NULL, NULL, CASE WHEN n > 6 THEN 'metadata_only' END
+ FROM generate_series(1,405) n;
 CREATE TABLE public.vehicle_images AS
  SELECT md5(item)::uuid id,md5(who)::uuid user_id,'capture_relay_ios'::text AS source,repeat(h,64) file_hash,
   'users/' || upper(md5(who)::uuid::text) || '/capture-relay/' || repeat(h,64) || '/file.jpg' storage_path,
@@ -47,10 +51,14 @@ INSERT INTO storage.objects
 INSERT INTO public.capture_upload_status(image_id,user_id,storage_path,created_at)
  SELECT id,user_id,storage_path,CASE WHEN id=md5('initial')::uuid THEN '2026-12-10'::timestamptz ELSE '2025-01-01' END
  FROM public.vehicle_images WHERE id IN (md5('initial')::uuid, md5('legacy')::uuid);
+INSERT INTO public.capture_upload_status(image_id,user_id,storage_path,created_at)
+ SELECT md5('page-' || n)::uuid,md5('u')::uuid,NULL,timestamptz '2026-12-09 00:00:00+00' + n * interval '1 second'
+ FROM generate_series(1,405) n;
 \ir ../migrations/20261213031954_capture_appearance.sql
+\ir ../migrations/20261213043410_capture_appearance_pages.sql
 INSERT INTO public.capture_upload_status(image_id,user_id,storage_path)
  SELECT id,CASE WHEN id=md5('mismatch')::uuid THEN md5('other')::uuid ELSE user_id END,storage_path
- FROM public.vehicle_images WHERE id NOT IN (md5('initial')::uuid,md5('legacy')::uuid)
+ FROM public.vehicle_images i WHERE NOT EXISTS (SELECT FROM public.capture_upload_status s WHERE s.image_id=i.id)
  ORDER BY id=md5('collision')::uuid;
 DO $$ BEGIN
  IF (SELECT count(*) FROM public.image_identities) <> 2
@@ -77,8 +85,10 @@ ROLLBACK;
 DO $$ BEGIN IF (SELECT count(*) FROM public.image_identities)<>2 THEN RAISE EXCEPTION 'rollback failure'; END IF; END $$;
 UPDATE public.capture_upload_status SET stage='classified' WHERE image_id=md5('missing')::uuid;
 \ir ../migrations/20261213031954_capture_appearance.sql
+\ir ../migrations/20261213043410_capture_appearance_pages.sql
 DO $$ BEGIN
- IF (SELECT count(*) FROM public.image_identities) <> 3 OR (SELECT count(*) FROM public.image_appearances) <> 5
+ IF (SELECT count(*) FROM public.capture_upload_status WHERE appearance_basis IS NULL) <> 7
+   OR (SELECT count(*) FROM public.image_identities) <> 3 OR (SELECT count(*) FROM public.image_appearances) <> 5
    OR (SELECT count(appearance_id) FROM public.capture_upload_status) <> 6 THEN
   RAISE EXCEPTION 'retry failure'; END IF;
 END $$;
