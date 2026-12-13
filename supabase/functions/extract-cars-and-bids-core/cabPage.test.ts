@@ -1,4 +1,4 @@
-import { balanced, cabCapturePredatesResult, cabLotPhotos, cabOtherLotPhotoKeys, cabPhotoSet, decode, easternToIso, parseCabDepth, parseEnd } from "./cabPage.ts";
+import { balanced, cabNoReserveBadge, cabCapturePredatesResult, cabLotPhotos, cabOtherLotPhotoKeys, cabPhotoSet, decode, easternToIso, parseCabDepth, parseEnd } from "./cabPage.ts";
 
 const eq = (a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
 
@@ -160,4 +160,14 @@ Deno.test("adjacent hidden label, closing bid and later agreement keep distinct 
   eq(read(end("Bid to")+notice), ["ended",8100,null]);
   eq(read(end("Bid to")+notice.replace("8,000","8,100")), ["reserve_not_met",8100,null]);
   eq(read(end("Sold for")+notice), ["sold",8100,null]);
+});
+
+Deno.test("no reserve comes only from this car's heading badge", () => {
+  const tag = '<span title="No reserve auctions" class="cnb-nr-tag ">No Reserve</span>';
+  const title = "<h1>Audi S5</h1>";
+  eq(cabNoReserveBadge(title + "<div><h2>" + tag + "Manual</h2></div>"), true);
+  eq(cabNoReserveBadge(title + "<h2>Manual</h2><p>Was there no reserve</p><h2>" + tag + "</h2>"), false);
+  eq(cabNoReserveBadge(title + '<div class="gallery-preview"><h2>' + tag + "</h2>"), false);
+  eq(cabNoReserveBadge(title + "<h2>No reserve</h2>"), false);
+  eq(cabNoReserveBadge("<h2>" + tag + "</h2>"), false);
 });

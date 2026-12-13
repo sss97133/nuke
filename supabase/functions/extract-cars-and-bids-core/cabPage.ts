@@ -282,3 +282,14 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
     photos, photoCountClaimed: num(html.match(/All Photos \(([\d,]+)\)/)?.[1]),
   };
 }
+
+// A sidebar card, footer promotion or member question can mention No Reserve.
+// Only the subject's own heading badge describes this auction's terms.
+export function cabNoReserveBadge(html: string): boolean {
+  const titleEnd = html.search(/<\/h1\s*>/i);
+  if (titleEnd < 0) return false;
+  const heading = html.slice(titleEnd, titleEnd + 1600)
+    .split(/class=["'][^"']*(?:gallery-preview|bid-bar|cnb-details-comments)/i, 1)[0]
+    .match(/<h2\b[^>]*>([\s\S]*?)<\/h2\s*>/i)?.[1];
+  return !!heading && /^\s*<span\b[^>]*\bclass=["']\s*cnb-nr-tag(?:\s+[^"']*)?["'][^>]*>\s*No\s+Reserve\s*<\/span\s*>/i.test(heading);
+}

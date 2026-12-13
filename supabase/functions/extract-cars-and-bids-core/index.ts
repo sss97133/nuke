@@ -29,7 +29,7 @@ import { loadCabObservation } from "./cabObservation.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEvent, auctionId } from "./targets.ts";
-import { cabCapturePredatesResult, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
+import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
 import { cleanCabText, extractCabFacets } from "./cabFacets.ts";
 import { mileageFromCabTitle } from "./titleMileage.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
@@ -204,7 +204,7 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
     }
 
     // 2. No Reserve flag
-    result.noReserve = /cnb-nr-tag/i.test(html) || /no\s+reserve/i.test(html);
+    result.noReserve = cabNoReserveBadge(html);
 
     // 3. dt/dd pairs — ALL vehicle facts
     // C&B has 2 <dl> blocks: quick-facts (Make/Model/Mileage/VIN/Title Status/Location/Seller)
