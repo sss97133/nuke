@@ -2,7 +2,7 @@ import { supabase } from '../supabase';
 import type { UniversalSearchResult } from '../../services/universalSearchService';
 import { buildMarketScopeUrl } from './marketScopeResolver';
 
-/** One row of `search_autocomplete` (reads `mv_search_suggest`; answers in a few ms). */
+/** One row of `search_autocomplete` (reads `search_suggest`; answers in a few ms). */
 export interface SearchSuggestRow {
   category: string;
   label: string;
@@ -16,7 +16,9 @@ const MAX_MODELS = 6;
 
 /**
  * Turn suggestion rows into the header search's existing market rows (type `tag` with `metadata.marketUrl`).
- * A model row opens the family or folded sub-model on the map, where its count of sales is the number shown.
+ * A model row opens the family or folded sub-model on the map. Its count is the map's tile count for that label
+ * (treemap_family_models). A family's landing header shows the same number; a sub-model's header can show more,
+ * because the map's drill also counts longer labels that start with it (Defender 90: tile 547, header 829).
  */
 export function suggestRowsToResults(rows: readonly SearchSuggestRow[], currentSearch = ''): UniversalSearchResult[] {
   const out: UniversalSearchResult[] = [];
@@ -85,7 +87,7 @@ export async function fetchSearchSuggestions(prefix: string, currentSearch = '')
 /** What the exact-make panel shows: the make's public-vehicle count and its top families by sales. */
 export interface MakeSuggestStats {
   make: string;
-  /** Public vehicles under the canonical make name (mv_vehicle_name_dictionary, exact as of the daily refresh). */
+  /** Public vehicles under the canonical make name (mv_vehicle_name_dictionary, as of the daily refresh). */
   total: number;
   /** Families and folded sub-models of the make, most sales first; count is sales; url is the map address. */
   topModels: Array<{ model: string; count: number; url: string }>;

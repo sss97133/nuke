@@ -53,7 +53,7 @@ function detectPlatform(url: string): { label: string; short: string } | null {
 /* ─── Make stats for browse intent ─── */
 interface MakeStats {
   make: string;
-  /** Public vehicles under the canonical make name, from the stored suggestion fold (mv_search_suggest). */
+  /** Public vehicles under the canonical make name, from the stored suggestion fold (search_suggest). */
   total: number;
   /** The make's families and folded sub-models, most sales first; count is sales, url the market map address. */
   topModels: Array<{ model: string; count: number; url: string }>;
