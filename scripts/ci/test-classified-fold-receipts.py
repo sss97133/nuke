@@ -12,6 +12,7 @@ import time
 
 PG = Path(os.environ.get("PG_BINDIR", "/opt/homebrew/opt/postgresql@17/bin"))
 MIGRATION = "supabase/migrations/20261213065524_classified_fold_receipts.sql"
+LIFETIME = "supabase/migrations/20261213065701_vehicle_events_listing_lifetime.sql"
 ROLLBACK = "supabase/rollbacks/20261213065524_classified_fold_receipts_down.sql"
 JOB = "select command from cron.job where jobname='classified-asks-live-fold'"
 STATE = " from platform_config where config_key='classified_asks_live_fold_state'"
@@ -210,6 +211,67 @@ def tests(env, ci_service=False):
           and snapshot == (sql("select config_value::text"+STATE), sql(SAVED)))
     run("-f", MIGRATION)
     check("reapply after rollback", sql(JOB) == command)
+
+    # A stale source consumes the first transaction before publication or cursor work.
+    sql("""alter table monitored_auctions add column is_in_soft_close boolean;
+        insert into monitored_auctions(is_live,auction_end_time) values(true,now()+interval '10 minutes')""")
+    run("-f", LIFETIME, error="A monitored lot is closing")
+    sql("""update monitored_auctions set is_live=false;
+        alter trigger classified_ask_sources_rule_widened on classified_ask_sources rename to drift""")
+    run("-f", LIFETIME, error="Check classified lifetime measurement")
+    sql("alter trigger drift on classified_ask_sources rename to classified_ask_sources_rule_widened")
+    check("no index on preflight failure", sql(
+        "select to_regclass('public.vehicle_events_listing_lifetime') is null") == "t")
+
+    # The existing 40 endings lived 10..49 hours. The other listings must
+    # not count. A rise from 24 to 39 hours invalidates the source sweep.
+    sample = """begin;
+        update platform_config set config_value=config_value||'{"enabled":true}'::jsonb
+          where config_key='classified_asks_live_fold';
+        update classified_ask_sources set measured_at=now();
+        update classified_ask_sources set measured_at=null, measured_endings=0,
+          fallback_live_hours=24, swept_at=now() where source_platform='craigslist';
+        select classified_asks_live_refold_stage(false)->'measured'->>'platform';
+        select measured_endings, measured_live_hours, live_hours, swept_at is null
+          from classified_ask_sources where source_platform='craigslist';
+        update classified_ask_sources set min_endings=41, lifetime_quantile=0.5
+          where source_platform='craigslist';
+        select classified_ask_sources_measure('craigslist')->>'hours';
+        select live_hours from classified_ask_sources where source_platform='craigslist';
+        rollback"""
+    expected = "craigslist\n40|39|39|t\n29\n24"
+    check("existing measurement, widening and fallback", sql(sample) == expected)
+    sql("create index vehicle_events_listing_lifetime on monitored_auctions(is_live)")
+    run("-f", LIFETIME, error="Conflicting lifetime index definition")
+    sql("drop index vehicle_events_listing_lifetime")
+
+    # An open writer prevents the first concurrent scan. A short lock
+    # timeout must cancel the build, then a retry must recover the index.
+    with sp.Popen(client, env=env, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as writer:
+        writer.stdin.write("begin; lock vehicle_events in row exclusive mode; select 'ready';\n")
+        writer.stdin.flush()
+        try:
+            check("writer holds its lock", writer.stdout.readline().strip() == "ready")
+            run("-c", "set lock_timeout='150ms'; set statement_timeout='5s'",
+                "-f", LIFETIME, error="canceling statement due to lock timeout")
+        finally:
+            writer.communicate("rollback;\n", timeout=5)
+    check("interrupted build leaves an invalid entry", sql(
+        "select not indisvalid from pg_index where indexrelid='vehicle_events_listing_lifetime'::regclass") == "t")
+    limits = run("-c", "set statement_timeout='9s'; set lock_timeout='1s'",
+                 "-f", LIFETIME, "-f", LIFETIME,
+                 "-c", "show statement_timeout; show lock_timeout")
+    check("replay preserves shorter limits and job", limits.endswith("9s\n1s") and sql(JOB) == command)
+    check("covered lifetime keeps the same results", sql(sample) == expected)
+    # Check the real aggregate can use just the index. Only the tiny fixture
+    # needs a planner preference to avoid scanning its few heap pages.
+    sql("vacuum (analyze) vehicle_events")
+    body = sql("select prosrc from pg_proc where oid='classified_ask_sources_measure(text)'::regprocedure")
+    start = body.index("SELECT count(*)")
+    query = body[start:body.index(";", start)].replace("INTO v_n, v_h", "")
+    query = query.replace("r.lifetime_quantile", "0.75").replace("p_platform", "'craigslist'")
+    plan = sql("set enable_seqscan=off; explain " + query)
+    check("index covers the nested percentile", "Index Only Scan using vehicle_events_listing_lifetime" in plan)
 
 
 if __name__ == "__main__":
