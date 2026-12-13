@@ -64,16 +64,21 @@ export async function inspectRetainedThread(db: Client, body: Request) {
     .select("listing_url,html,fetched_at,metadata").eq("id", snapshot_id).eq("html_sha256", html_sha256)
     .eq("platform", "carsandbids").eq("fetch_method", "firecrawl").eq("success", true).eq("http_status", 200), "capture");
   requireProof(s.html && await sha256Hex(s.html) === html_sha256, "digest");
+  // The target worker archives a trailing slash. The event and the page's
+  // own auction link use the canonical path. Keep the case-sensitive lot key.
+  const canonical = s.listing_url?.replace(/\/$/, "");
+  requireProof(canonical && !canonical.endsWith("/"), "capture URL");
+  const variants = [canonical, canonical + "/"];
   const a = await one(db.from("auction_events")
     .select("id,vehicle_id,source_listing_id,source_url,outcome,total_bids,auction_end_date,high_bid,winning_bid,duplicate_of")
-    .eq("source", "cars_and_bids").eq("source_url", s.listing_url), "auction");
-  requireProof(a.id === auction_id && a.vehicle_id === vehicle_id && !a.duplicate_of, "auction owner");
+    .eq("source", "cars_and_bids").in("source_url", variants), "auction");
+  requireProof(a.source_url === canonical && a.id === auction_id && a.vehicle_id === vehicle_id && !a.duplicate_of, "auction owner");
   const v = await one(db.from("vehicles").select("vin").eq("id", vehicle_id).eq("is_public", true)
     .eq("listing_kind", "vehicle").is("merged_into_vehicle_id", null).is("deleted_at", null), "vehicle");
-  const e = await one(db.from("vehicle_events").select("bid_count,event_status,duplicate_of_event_id")
-    .eq("source_platform", "cars_and_bids").eq("vehicle_id", vehicle_id).eq("source_url", s.listing_url)
+  const e = await one(db.from("vehicle_events").select("source_url,bid_count,event_status,duplicate_of_event_id")
+    .eq("source_platform", "cars_and_bids").eq("vehicle_id", vehicle_id).in("source_url", variants)
     .eq("source_listing_id", a.source_listing_id), "listing event");
-  requireProof(e.bid_count === a.total_bids && e.event_status === a.outcome && !e.duplicate_of_event_id, "listing result");
+  requireProof(e.source_url === canonical && e.bid_count === a.total_bids && e.event_status === a.outcome && !e.duplicate_of_event_id, "listing result");
   const page = readClosedDiscussion(s, a, v.vin);
   const expected = new Map(page.comments.map(c => [c.id, c.bidAmount]));
   const seen = new Set<string>();
