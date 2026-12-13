@@ -230,3 +230,18 @@ it('preserves different amounts on a Cars & Bids result', async () => {
   expect(container.textContent).toContain('$6,800');
   expect(container.textContent).toContain('$7,350');
 });
+
+it('keeps both venues but shows the closing figure only once within each sale', async () => {
+  fixture.rows = [
+    listing({ id: 'later', source_platform: 'cars_and_bids', source_url: 'https://carsandbids.com/auctions/3abcdefg/wagon',
+      event_status: 'sold', current_price: 20000, final_price: 20000, metadata: {} }),
+    listing({ id: 'earlier', source_platform: 'bat', source_url: 'https://bringatrailer.com/listing/wagon/',
+      event_status: 'sold', current_price: '19577.00', final_price: 19577, currency_code: 'USD' }),
+  ];
+  await render();
+  expect(container.textContent?.match(/19,577/g)).toHaveLength(1);
+  expect(container.textContent?.match(/20,000/g)).toHaveLength(1);
+  expect(container.textContent).toContain('20,000 (currency unrecorded)');
+  expect(container.textContent).not.toContain('Current Bid');
+  expect(container.querySelectorAll('a')).toHaveLength(2);
+});

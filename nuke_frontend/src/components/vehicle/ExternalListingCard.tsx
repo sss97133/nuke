@@ -232,9 +232,9 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
           const isActive = statusStr === 'active' || statusStr === 'live';
           const isScheduled = ['pending', 'upcoming', 'scheduled'].includes(statusStr);
           const isSold = statusStr === 'sold';
-          // The same C&B close can populate both fields. Collapse only within
+          // The same auction close can populate both fields. Collapse only within
           // this lot. Even equal amounts from different sales belong separately.
-          const repeatsClose = listing.source_platform === 'cars_and_bids' && isSold &&
+          const repeatsClose = isSold &&
             Number.isFinite(Number(listing.final_price)) && Number(listing.final_price) > 0 &&
             Number(listing.current_price) === Number(listing.final_price);
           // The canonical price currency is nullable (unknown), never a platform-based USD default.
