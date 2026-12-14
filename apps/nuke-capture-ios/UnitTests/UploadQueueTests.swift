@@ -51,6 +51,24 @@ final class UploadQueueTests: XCTestCase {
         XCTAssertNil(q.identityFollowups)
     }
 
+    func testStoredReceiptBatchIsBoundedAndCannotTakeAnotherTransfersTurn() throws {
+        var q = UploadQueueState()
+        q.enqueue(item("foreign", state: .uploaded, userID: "other"))
+        q.enqueue(item("waiting"))
+        q.enqueue(item("sending", state: .uploading))
+        q.enqueue(item("busy", state: .uploaded))
+        for i in 0..<90 { q.enqueue(item(String(i), state: .uploaded)) }
+        let first = try XCTUnwrap(q.nextStoredRetry(userID: "u", inFlight: ["busy"]))
+        XCTAssertEqual(first.assetID, "0")
+        let batch = q.storedReceiptBatch(startingWith: first, inFlight: ["busy"])
+        XCTAssertEqual(batch.map(\.assetID), (0..<8).map(String.init))
+        XCTAssertTrue(q.storedReceiptBatch(startingWith: first, inFlight: ["0"]).isEmpty)
+        XCTAssertEqual(q.nextStoredRetry(userID: "u", inFlight: ["busy"])?.assetID, "1")
+        XCTAssertTrue(q.complete(first, currentUserID: "u", dayKey: "day"))
+        XCTAssertTrue(q.storedReceiptBatch(startingWith: first, inFlight: []).isEmpty)
+        XCTAssertEqual(q.landedToday, 1)
+    }
+
     @MainActor
     func testSlowStoredRowCannotBlockFreshStagingOrMultiplyOnWake() async throws {
         let retries = StoredRowRetries()

@@ -124,6 +124,16 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         return item
     }
 
+    /// Keep the rotated item first. Only it can retry an INSERT this wake. A few more
+    /// storage acknowledgements can share a read without competing with new transfers.
+    func storedReceiptBatch(startingWith item: UploadItem, inFlight: Set<String>) -> [UploadItem] {
+        guard item.state == .uploaded, !inFlight.contains(item.assetID), items.contains(item) else { return [] }
+        let rest = items.lazy.filter {
+            $0.state == .uploaded && $0.userID == item.userID && $0.assetID != item.assetID && !inFlight.contains($0.assetID)
+        }.prefix(7)
+        return [item] + rest
+    }
+
     /// The transfer finished and the row is in: the item leaves the queue.
     @discardableResult
     mutating func complete(_ item: UploadItem, currentUserID: String?, dayKey: String, identityMethodVersion: String? = nil) -> Bool {
@@ -221,7 +231,7 @@ enum UploadResponseClass: Equatable {
     }
 }
 
-/// One old receipt attempt per resume, independent of fresh transfer callbacks. Overlapping
+/// One old row write retry per resume, independent of fresh transfer callbacks. Overlapping
 /// wakes for the same account share the bound, even if a request takes the full timeout.
 @MainActor
 final class StoredRowRetries {
@@ -380,7 +390,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
                 guard let item = state.nextStoredRetry(userID: userID, inFlight: insertsInFlight),
                       persist() else { return nil }
                 return item
-            }, retry: { [weak self] item in await self?.finishRow(item) })
+            }, retry: { [weak self] item in await self?.retryStoredRows(item) })
         }
         publish()
     }
@@ -437,6 +447,45 @@ final class BackgroundUploader: NSObject, ObservableObject {
         persist()
     }
 
+    private func retryStoredRows(_ first: UploadItem) async {
+        func mayContinue() -> Bool {
+            !Task.isCancelled && !SyncEngine.shared.isPaused && !SyncEngine.deviceTooHot &&
+            SupabaseService.currentUserId == first.userID
+        }
+        guard mayContinue() else { return }
+        let batch = state.storedReceiptBatch(startingWith: first, inFlight: insertsInFlight)
+        guard !batch.isEmpty else { return }
+        if batch.count > 1 {
+            do {
+                let confirmed = try await SupabaseService.confirmedStoredUploads(batch, userID: first.userID)
+                guard mayContinue() else { return }
+                for item in confirmed where !insertsInFlight.contains(item.assetID) {
+                    settleVerifiedRow(item)
+                }
+                // Sync may have flushed before the receipts arrived. Don't let a
+                // missing first row's write hold the other acknowledgements up.
+                if !confirmed.isEmpty {
+                    Task {
+                        guard SupabaseService.currentUserId == first.userID else { return }
+                        await LibraryInventory.shared.flushOutcomes()
+                    }
+                }
+                if confirmed.contains(first) { return }
+            } catch ImageLandingError.accountChanged {
+                return
+            } catch {
+                if SupabaseService.isAuthFailure(error) {
+                    if SupabaseService.currentUserId == first.userID { SyncEngine.shared.noteSessionRefused() }
+                    return
+                }
+                // A failed read proves nothing. Leave the normal single retry available.
+            }
+        }
+        guard mayContinue(), state.item(for: first.assetID) == first else { return }
+        await finishRow(first)
+        if SupabaseService.currentUserId == first.userID { await LibraryInventory.shared.flushOutcomes() }
+    }
+
     /// Re-entered on relaunch. Only this exact persisted item can consume the receipt.
     private func finishRow(_ item: UploadItem) async {
         guard item.state == .uploaded, state.item(for: item.assetID) == item,
@@ -455,6 +504,10 @@ final class BackgroundUploader: NSObject, ObservableObject {
             lastError = ImageLandingError.unconfirmed.localizedDescription
             return
         }
+        settleVerifiedRow(item)
+    }
+
+    private func settleVerifiedRow(_ item: UploadItem) {
         let before = state
         guard state.complete(item, currentUserID: SupabaseService.currentUserId, dayKey: Self.dayKey(Date()),
                              identityMethodVersion: LibraryIngest.identityMethodVersion) else { return }
