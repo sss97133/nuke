@@ -93,3 +93,35 @@ test('small pages resume at the same scope without truncating the report', async
   assert.equal(end.total.frames,201);
   assert.equal(end.reconciled,true);
 });
+
+test('backlog counts shared frames once and only credits scoped approved rows', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'library-backlog-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const args = ['--user',user,'--checkpoint',join(dir,'private.json')];
+  let calls = 0;
+  const r = await run([...args,'--backlog','--small'],sql => {
+    if (++calls === 1) return {...start,expected:3};
+    assert.match(sql,/image_stage_gaps\(ARRAY/);
+    assert.match(sql,/LIMIT 50\b/);
+    assert.match(sql,/state='on_vehicle' AND filed AND url AND NOT retired/);
+    return {...page([item,item,{...item,state:'held'}]),
+      outstanding:[['classifier','deep_reading'],['deep_reading']]};
+  });
+  assert.deepEqual(r.backlog,{approved_frames:2,frames_with_work:2,
+    stages:{classifier:1,deep_reading:2}});
+  const fail = () => { throw Error('unexpected query'); };
+  await assert.rejects(run([...args,'--status'],fail),/scope/);
+  assert.deepEqual((await run([...args,'--backlog','--status'],fail)).backlog,r.backlog);
+  assert.doesNotMatch(pageQuery(user,null,state()),/image_stage_gaps/);
+});
+
+test('missing stage results cannot turn into a zero backlog', () => {
+  const scoped = () => ({...state(),backlog:{approved_frames:0,frames_with_work:0,stages:{}}});
+  for (const outstanding of [null,undefined,[[]],[['constructor']],[['one','one']],[['one'],['two']]]) {
+    assert.throws(() => measure(scoped(),{...page([item]),outstanding}));
+  }
+  const empty = scoped();
+  measure(empty,{...page([{...item,state:'held'}]),outstanding:[]});
+  assert.equal(report(empty).backlog.approved_frames,0);
+  assert.equal(report(empty).backlog.frames_with_work,0);
+});

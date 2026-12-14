@@ -21,6 +21,38 @@ witness and box. Rendering, joining or reprocessing it adds no independent suppo
   cannot establish that the image was filed correctly or a particular subject was seen.
   Inspect individual failures and confirm the result in the consumer.
 
+## Measure a library or arrival window
+
+Start from the repository root in an environment configured for `scripts/data/q.sh`.
+Use a fresh private checkpoint for each measurement. This reads PostgreSQL records and
+calls the same gap function as the scheduler. It fetches no images and starts no work.
+
+```sh
+umask 077
+mkdir -p "$HOME/nuke-logs"
+run_dir="$(mktemp -d "$HOME/nuke-logs/photo-coverage.XXXXXXXX")"
+node scripts/photo-library-coverage.mjs --analysis --user "$USER_ID" \
+  --checkpoint "$run_dir/scan.json" --backlog --all > "$run_dir/result.json"
+```
+
+For a slice, add `--from YYYY-MM-DD --to YYYY-MM-DD` (UTC arrival dates, start inclusive,
+end exclusive). Inventory remains account-wide. Omit `--all` for one page. During a pass
+replace `--all` with `--status` and omit redirection to read progress without a database call.
+After an interruption rerun the original command with the same checkpoint and scope. Add
+`--small` for smaller pages after a timeout. Use only one writer per checkpoint.
+
+* `reconciled` compares the frame count with the fixed arrival population. Each page sees
+  live evidence. The inventory, active frames, current links and outstanding jobs can change
+  between pages. Refresh with a new checkpoint.
+* `dispositions` accounts for holds and unfiled arrivals. A held-only window has zero
+  approved frames. `backlog.frames_with_work` counts approved, active frames with URLs
+  that still have an eligible stage. Its per-stage counts can overlap. An empty queue
+  can coexist with a large backlog. A stage may legitimately close without a value.
+* `keyed_from_reading` counts frames with a current typed source link and witnesses.
+  `legacy_link_only` identifies older JSON links separately. Treat possible source drift
+  and `successful_receipt_without_link` as cases to investigate before repair.
+  Compare two passes with the same explicit arrival dates to follow a cohort.
+
 ## Project a retained component sighting
 
 Use Node with native TypeScript stripping (22.18+ or 24+) in a checkout with the usual
