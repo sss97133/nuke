@@ -19,7 +19,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { requireWriteAuth } from "../_shared/writeGuard.ts";
+import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { extractListings, normalizeInbound, type InboundEmail } from "./alertEmail.ts";
 
@@ -35,6 +35,9 @@ Deno.serve(async (req) => {
   const denied = await requireWriteAuth(req);
   if (denied) return denied;
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  // Caller class "service" (scripts/guardrails/edge-caller-classes.json): the inbox routine and webhooks call with the service key.
+  const notAdmin = await requireAdminOrService(req);
+  if (notAdmin) return notAdmin;
 
   try {
     const supabase = createClient(Deno.env.get("SUPABASE_URL")!, projectSecretKey()!);

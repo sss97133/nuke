@@ -272,7 +272,8 @@ const JS_REDIRECT_RE = /(?:window\.|document\.)?location(?:\.href)?\s*(?:=|\.rep
 
 /** Follow one tracking link to its final URL. Never fetches unsubscribe/opt-out/preference links. */
 export async function resolveRedirect(url: string, opts: ResolveOptions = {}): Promise<ResolvedLink> {
-  const fetchImpl = opts.fetchImpl ?? ((u: string, init?: RequestInit) => fetch(u, init));
+  // Tracking redirects must be read hop by hop (redirect:"manual"); archiveFetch caches and snapshots pages.
+  const fetchImpl = opts.fetchImpl ?? ((u: string, init?: RequestInit) => fetch(u, init)); // guardrail-allow: raw-fetch
   const maxHops = opts.maxHops ?? 5;
   const timeoutMs = opts.timeoutMs ?? 4000;
   let cur = url;
