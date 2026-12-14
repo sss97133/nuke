@@ -167,6 +167,15 @@ Deno.test("a repeat revision honors the claimed vehicle, digest and snapshot wit
     await run();
     eq(sent.pop(), pinned);
     eq(actions.pop(), ["resolve_revision_item", "landed_whole"]);
+    reply.result = { outcome: "reserve_not_met", amount: 12000 };
+    await run();
+    eq(sent.pop(), pinned);
+    eq(actions.pop(), ["resolve_revision_item", "landed_whole"]);
+    reply.result.buyer = "unexpected";
+    await run();
+    eq(sent.pop(), pinned);
+    eq(actions.pop(), ["release_revision_item", "wait"]);
+    reply.result = { outcome: "sold" };
     reply.snapshot_id = "another";
     await run();
     eq(sent.pop(), pinned);

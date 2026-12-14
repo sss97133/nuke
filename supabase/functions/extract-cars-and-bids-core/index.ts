@@ -1029,19 +1029,22 @@ Deno.serve(async (req) => {
           snapshot_id: insertedSnapshotId, vehicle_id: vehicleId, html_sha256: await sha256Hex(html) },
           { status: 409, headers: corsHeaders });
       }
+      const pinnedUnsold = !!pin && isEndedUnsold && !depth.postAuctionSale &&
+        vehicleData.high_bid === depth.amount && vehicleData.sale_price == null &&
+        vehicleData.winning_bid == null && vehicleData.sold_price == null && vehicleData.sale_date == null;
       // A fresh fetch may have been archived but cannot serve as its own
       // receipt. Only the exact retained post-close page may add a new lot.
       if (!vehicleId || !fromCache || !cachedSnapshot || body.retained_only !== true ||
           body.require_ended !== true || !body.retained_snapshot_id || !extracted.vin ||
           !extracted.lotNumber || !extracted.make || !extracted.model || vehicleData.vin !== extracted.vin ||
-          vehicleData.sale_price !== depth.amount || vehicleData.auction_end_date !== depth.endedAt) {
+          (!pinnedUnsold && vehicleData.sale_price !== depth.amount) || vehicleData.auction_end_date !== depth.endedAt) {
         throw new CabMatchConflict("C&B VIN-only match needs a verified retained close");
       }
       const digest = await sha256Hex(html);
       repeat = await proveCabRepeat(supabase, {
         vehicleId, url: listingUrlCanonical, lot: extracted.lotNumber, vin: extracted.vin,
         year: extracted.year, make: extracted.make, model: extracted.model, sellerType: extracted.sellerId,
-        depth, snapshot: cachedSnapshot, expectedSnapshot: body.retained_snapshot_id, digest,
+        depth, pinnedUnsold, snapshot: cachedSnapshot, expectedSnapshot: body.retained_snapshot_id, digest,
       });
       // Keep the content hash stable across replays and preserve all
       // testimony on the observation, including the later price and URL.

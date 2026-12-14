@@ -171,7 +171,9 @@ export function repeatRevision(url: string, pin: RepeatPin, held?: { refused: st
 function repeatLanded(pin: RepeatPin, out: any) {
   const c = out?.completeness;
   return out?.success === true && out.snapshot_id === pin.snapshot_id && out.vehicle_id === pin.vehicle_id &&
-    out.observation_id && out.repeat_event_id && out.created === false && out.result?.outcome === "sold" &&
+    out.observation_id && out.repeat_event_id && out.created === false &&
+    (out.result?.outcome === "sold" || (out.result?.outcome === "reserve_not_met" && out.result.amount > 0 &&
+      !out.result.buyer && !out.result.post_auction_sale)) &&
     c?.bids_landed > 0 && c.bids_landed === c.bids_claimed && c.photos_landed > 0 &&
     c.photos_landed === c.photos_claimed && c.comments_landed >= 0 && c.comments_landed === c.comments_claimed;
 }
