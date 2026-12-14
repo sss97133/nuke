@@ -5,6 +5,19 @@ import XCTest
 final class BrowseRailUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
 
+    func testBrowseLongPressPreview() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-explore.signals.upload", "NO"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-browse",
+                                 "NUKE_DEBUG_CARD_FRAME": "house"]
+        app.launch()
+        let card = app.otherElements["trading-card-house"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 25))
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Show more like this"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     func testVerticalRailSwipeKeepsSecondPhotoAndAccountIsolation() { checkRail(frame: "house", vertical: true) }
     func testHorizontalRailSwipeKeepsSecondPhotoAndAccountIsolation() { checkRail(frame: "creature", vertical: false) }
 
@@ -99,14 +112,22 @@ final class BrowseRailUITests: XCTestCase {
         let name = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", "Fixture", "Coupe")).firstMatch
         let previousY = name.frame.minY
         let start = save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
+        // The default flick can coast hundreds of points on a busy runner. End at rest
+        // so the test measures the 120-point drag from Save, not the deceleration.
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
+                    withVelocity: .slow, thenHoldForDuration: 0.5)
         noAction()
         XCTAssertLessThan(name.frame.minY, previousY - 40, "A vertical drag from an action must keep scrolling Browse")
         XCTAssertTrue(app.staticTexts["2 / 9"].exists, "A vertical drag must not page the photos")
-        // Return to the same visible card context before the next rail stroke; after a vertical fling
-        // its controls can be beneath the DEBUG account-switch overlay at the top of the screen.
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
-        // (The feed may sit at its top again rather than where the actions were scrolled into view.)
+        // Return over the center of the feed, clear of the account overlay and scroll indicator.
+        // Match the first held drag with room for pan slop and wait for the bars to settle.
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 160)),
+                   withVelocity: .slow, thenHoldForDuration: 0.5)
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            name.frame.minY >= previousY - 3
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 5), .completed, app.debugDescription)
         XCTAssertGreaterThanOrEqual(name.frame.minY, previousY - 3, "Browse must return to the same card context")
         XCTAssertTrue(app.staticTexts["2 / 9"].exists)
         noAction()
