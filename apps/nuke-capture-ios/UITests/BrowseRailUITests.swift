@@ -105,8 +105,17 @@ final class BrowseRailUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["2 / 9"].exists, "A vertical drag must not page the photos")
         // Return to the same visible card context before the next rail stroke; after a vertical fling
         // its controls can be beneath the DEBUG account-switch overlay at the top of the screen.
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
-        // (The feed may sit at its top again rather than where the actions were scrolled into view.)
+        // A fixed swipe can stop short on either layout. Measure the remaining displacement
+        // and drag in the gutter with room for pan slop, holding at the end to avoid momentum.
+        for _ in 0..<3 {
+            let remaining = previousY - name.frame.minY
+            if remaining <= 3 { break }
+            let from = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: app.frame.width - 12, dy: app.frame.height * 0.25))
+            let distance = min(remaining + 24, app.frame.height * 0.5)
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: distance)),
+                       withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
         XCTAssertGreaterThanOrEqual(name.frame.minY, previousY - 3, "Browse must return to the same card context")
         XCTAssertTrue(app.staticTexts["2 / 9"].exists)
         noAction()
