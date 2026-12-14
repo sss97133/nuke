@@ -74,6 +74,14 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var noReserve = false
     /// The lot's similar-sales band (market_pulse_live band_p10/p50/p90, band_comps); nil when the lot is not priced.
     var band: LiveAuction.Band? = nil
+    var qualifiers: [ListingQualifier] = []
+    /// The matching offer only. A vehicle-level title can describe another sale.
+    var offerTitleStatus: String? = nil
+
+    var displayedAmount: String {
+        if kind == .live, (amount ?? 0) <= 0 { return "Amount unavailable" }
+        return LiveBoardView.bidNumber(amount)
+    }
 
     /// The vehicle id a live lot's finish estimate is keyed by (the card id without its "live:" prefix).
     var lotId: String? {
@@ -158,7 +166,9 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         privateEbayAd: row.privateEbayAd, dealerEbayAd: row.dealerEbayAd,
                         ingestedAt: ProfileClock.date(row.seen_at),
                         listingTitle: row.title,
-                        condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
+                        condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+                        qualifiers: ListingQualifier.read(row),
+                        offerTitleStatus: NukeDisplay.text(row.title_status)?.lowercased())
     }
 }
 
@@ -349,7 +359,7 @@ private struct BrowseFeed: View {
     /// original cabinet's plate on the very next ordinary card.
     @ViewBuilder private func plate(at index: Int) -> some View {
         if finds.inserted.contains(feed[index].id) {
-            ExploreFindPlate(make: feed[index].make)
+            ExploreFindPlate(item: feed[index])
         } else if let c = openingCabinet(index),
                   let opened = cabinets.first(where: { $0.cabinet == c }) {
             CardCabinetPlate(cabinet: opened)
@@ -1144,8 +1154,8 @@ struct ExploreCardOverlay: View {
         TimelineView(ExploreClockSchedule(ends: item.endsAt)) { ctx in
             let now = ServerClock.now(ctx.date)
             HStack(alignment: .bottom) {
-                if let amt = item.amount {
-                    priceButton(amt, now: now)
+                if item.amount != nil {
+                    priceButton(now: now)
                 }
                 Spacer(minLength: NukeSpace.sm)
                 if let ends = item.endsAt {
@@ -1163,7 +1173,7 @@ struct ExploreCardOverlay: View {
 
     /// The price is a button: a tap opens the evidence behind it ("Why this range"; a live lot without that
     /// stack opens its bid reading). It looks like one: a chip with a chevron, not a number painted on a photo.
-    @ViewBuilder private func priceButton(_ amt: Double, now: Date) -> some View {
+    @ViewBuilder private func priceButton(now: Date) -> some View {
         let action: (() -> Void)? = onWhy ?? {
             guard let onDrill, hasBidReading, item.kind == .live else { return nil }
             return { onDrill(ExploreCardDrill(kind: .bid, item: item)) }
@@ -1173,16 +1183,16 @@ struct ExploreCardOverlay: View {
                 Haptics.drill(depth: 1)
                 action()
             } label: {
-                priceChip(amt, tappable: true, now: now)
+                priceChip(tappable: true, now: now)
             }
             .buttonStyle(ExplorePriceButtonStyle())
             .accessibilityHint(Text("Shows the evidence behind this price."))
         } else {
-            priceChip(amt, tappable: false, now: now)
+            priceChip(tappable: false, now: now)
         }
     }
 
-    private func priceChip(_ amt: Double, tappable: Bool, now: Date) -> some View {
+    private func priceChip(tappable: Bool, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Text(priceLabel(now: now))
@@ -1198,7 +1208,7 @@ struct ExploreCardOverlay: View {
                 ExplorePriceRailView(item: item, rail: rail, showsLabel: false)
             } else {
                 // No range to place it in: the amount stays small, under its label, never a headline.
-                Text(LiveBoardView.bidNumber(amt))
+                Text(item.displayedAmount)
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.white)
             }

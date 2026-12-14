@@ -64,7 +64,7 @@ struct ExploreCardDrill: Identifiable, Equatable {
         switch kind {
         case .source: return "Source, \(item.source)"
         case .clock: return "Time left, \(item.timeLeft(now: now) ?? "close time unknown")"
-        case .bid: return "\(item.amountLabel), \(LiveBoardView.bidNumber(item.amount))"
+        case .bid: return "\(item.amountLabel), \(item.displayedAmount)"
         case .county: return "Location, \(item.location ?? "not recorded")"
         }
     }
@@ -120,6 +120,76 @@ struct ExploreCardDrillSheet: View {
     }
 }
 
+/// The board supplies drive from the vehicle and offer evidence separately. Never infer condition from an asking price
+/// or treat a state, a seller rating or an odometer reading as a percentile.
+struct ListingQualifier: Equatable, Identifiable {
+    let label: String
+    let value: String
+    let decal: String
+    var id: String { label }
+
+    static func read(_ row: AskRow) -> [Self] {
+        var result: [Self] = []
+        if let note = row.odometerNote {
+            let text = row.odometer == "rolled_over" ? "ROLLOVER" : row.odometer == "broken" ? "ODO BROKEN" : "EXEMPT"
+            result.append(Self(label: "Odometer", value: note, decal: text))
+        }
+        let absent = NukeDisplay.text(row.condition)?.lowercased() == "no engine or transmission"
+        switch absent ? nil : row.drivetrain?.lowercased() {
+        case "4wd", "4x4", "4×4": result.append(Self(label: "Drive", value: "Four-wheel drive", decal: "4×4"))
+        case "awd": result.append(Self(label: "Drive", value: "All-wheel drive", decal: "AWD"))
+        default: break
+        }
+        switch absent ? nil : row.transmission?.lowercased() {
+        case "automatic": result.append(Self(label: "Transmission", value: "Automatic", decal: "AUTO"))
+        case "manual": result.append(Self(label: "Transmission", value: "Manual", decal: "MANUAL"))
+        default: break
+        }
+        if let region = row.region?.uppercased(), region.count == 2, region.allSatisfy({ $0.isASCII && $0.isLetter }) {
+            result.append(Self(label: "Region", value: region, decal: region))
+        }
+        return result
+    }
+}
+
+extension ExploreFeedItem {
+    /// A listing can include a trim after the recorded family. The artwork reader still
+    /// checks the vehicle, year, make and model against the identity snapshot.
+    var cardSubject: VehicleIdentityArtwork.Subject {
+        let family = position?.family.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let qualified = vehicleId != nil && position?.family_id != nil && !family.isEmpty
+            && model?.lowercased().hasPrefix(family.lowercased() + " ") == true
+        return .init(vehicleID: vehicleId?.uuidString, year: year, make: make, model: qualified ? family : model)
+    }
+
+    struct VenueAsks {
+        let family: String
+        let count: Int
+        let median: Double
+        let date: Date
+    }
+
+    func comparableAsks(at now: Date) -> VenueAsks? {
+        guard kind == .classified, let amount, amount > 0, let position,
+              let asks = position.asked, asks.thin == false, asks.n >= 10,
+              let year, asks.year_from == year, asks.year_to == year,
+              let family = NukeDisplay.text(position.family),
+              let median = asks.p50, median.isFinite, median > 0,
+              let date = ProfileClock.date(asks.as_of), (0...172800).contains(now.timeIntervalSince(date))
+        else { return nil }
+        guard let total = asks.askDistributionCount else { return nil }
+        return VenueAsks(family: "\(year) \(family)", count: total, median: median, date: date)
+    }
+
+    func venueAsks(at now: Date) -> VenueAsks? {
+        guard let group = comparableAsks(at: now), let asks = position?.asked,
+              let venue = asks.venues?[source], venue.n >= 10, venue.n <= group.count,
+              venue.n == asks.by_source?[source],
+              let median = venue.p50, median.isFinite, median > 0 else { return nil }
+        return VenueAsks(family: group.family, count: venue.n, median: median, date: group.date)
+    }
+}
+
 /// Source door: the house's mark and name, what kind of record this is, and the original listing.
 struct ExploreSourceSheet: View {
     let item: ExploreFeedItem
@@ -131,27 +201,54 @@ struct ExploreSourceSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    VehiclePopupIdentity(item: item)
-                    VStack(alignment: .leading, spacing: 14) {
+                    let now = ServerClock.now()
+                    let venue = EvidenceWords.source(label: item.source, url: listingURL)
+                    HStack(spacing: 12) {
                         if let url = item.sourceLogoURL {
-                            NukeSourceLogo(url: url, name: item.source, height: 40, plainFallback: true)
+                            NukeSourceLogo(url: url, name: item.source, height: 32, plainFallback: true, bare: true)
+                                .frame(maxWidth: 75)
                         }
-                        EvidenceSheetHeader(eyebrow: "Listing source",
-                                            title: EvidenceWords.source(label: item.source, url: listingURL),
-                                            detail: item.kind == .live ? "Auction lot" : "Classified listing")
+                        VStack(alignment: .leading) {
+                            Text(venue).font(.headline)
+                            Text(item.kind == .live ? "Auction lot" : "Classified listing").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    VehiclePopupIdentity(item: item)
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let place = NukeDisplay.text(item.location) { Label(place, systemImage: "mappin") }
+                        if item.postedWord == "posted", let date = item.postedAt, date <= now {
+                            LabeledContent("Posted", value: ExploreAnalytics.ago(date, now: now))
+                        } else if let date = item.ingestedAt, date <= now {
+                            LabeledContent("First seen by Nuke", value: ExploreAnalytics.ago(date, now: now))
+                        }
+                        if let price = item.amount, price > 0, !item.liveStatusUnavailable {
+                            LabeledContent(item.amountLabel, value: LiveBoardView.bidNumber(price))
+                        }
+                        if let disclosure = item.offerDisclosure {
+                            LabeledContent("Listing", value: disclosure)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        ForEach(item.qualifiers.filter { $0.label != "Region" || item.location == nil }) { detail in
+                            LabeledContent(detail.label, value: detail.value)
+                        }
+                        if let group = item.comparableAsks(at: now) {
+                            Divider()
+                            Text(group.family).font(.headline)
+                            LabeledContent("Median of \(group.count) asks", value: AskPlacement.dollars(group.median))
+                            if let subset = item.venueAsks(at: now), subset.count < group.count {
+                                LabeledContent("\(venue) only · \(subset.count) asks", value: AskPlacement.dollars(subset.median))
+                            }
+                            Text(group.date, style: .date).font(.caption).foregroundStyle(.secondary)
+                        }
                         if let link = listingURL {
                             Button {
                                 Haptics.drill(depth: 1)
                                 openURL(link)
                             } label: {
-                                VStack(spacing: 3) {
-                                    Label("Open original listing", systemImage: "arrow.up.right.square")
-                                    if let host = ExploreCardDrill.host(link) {
-                                        Text(host).font(.footnote)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 44)
+                                Label("Open original listing", systemImage: "arrow.up.right.square")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
                             }
+                            .accessibilityLabel(Text("Original listing, \(ExploreCardDrill.host(link) ?? venue)"))
                             .buttonStyle(.glassProminent)
                             .accessibilityIdentifier("source.open-listing")
                             .accessibilityHint(Text("Opens \(item.source) in the browser."))
@@ -168,7 +265,7 @@ struct ExploreSourceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
     }
 }
 
@@ -249,8 +346,7 @@ struct VehiclePopupIdentity: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VehicleIdentityArtworkReader(subject: .init(vehicleID: item.vehicleId?.uuidString,
-                                                    year: item.year, make: item.make, model: item.model)) { artwork in
+        VehicleIdentityArtworkReader(subject: item.cardSubject) { artwork in
             VStack(alignment: .leading, spacing: 12) {
                 if dynamicTypeSize.isAccessibilitySize {
                     identity(artwork)
@@ -294,7 +390,7 @@ struct VehiclePopupIdentity: View {
                                  artwork: artwork.make, allowsBundledFallback: artwork.allowsBundledMake)
             }
             if let model = NukeDisplay.text(item.model) {
-                VehicleModelIdentityView(model: model, artwork: artwork.model, height: 30, maxWidth: 240)
+                VehicleModelIdentityView(model: model, artwork: item.cardSubject.model == model ? artwork.model : nil, height: 30, maxWidth: 240)
                     .font(.headline)
             } else {
                 Text(item.title).font(.headline).fixedSize(horizontal: false, vertical: true)

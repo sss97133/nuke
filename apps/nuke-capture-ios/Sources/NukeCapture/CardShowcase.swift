@@ -54,15 +54,37 @@ struct CardShowcase: Equatable {
 }
 
 extension ExploreFeedItem {
+    var offerDisclosure: String? {
+        guard kind == .classified else { return nil }
+        var details = [String]()
+        if let status = offerTitleStatus, !CardFace.isPlaceholder(status) {
+            details.append(status == "missing" ? "no title" : "\(status) title")
+        }
+        if let value = NukeDisplay.text(condition), !CardFace.isPlaceholder(value) {
+            // Some forms report a clean title and salvage condition together.
+            // Keep each field's meaning, including the ad's verbatim warning.
+            let parts = value.components(separatedBy: " · ")
+            if parts.first?.lowercased() == "salvage" {
+                details.append("salvage condition")
+                details.append(contentsOf: parts.dropFirst())
+            } else {
+                details.append(value)
+            }
+        }
+        return details.isEmpty ? nil : details.joined(separator: " · ")
+    }
+
+    var drivetrainAbsent: Bool {
+        kind == .classified && NukeDisplay.text(condition)?.lowercased() == "no engine or transmission"
+    }
+
     /// An offer can be worth investigating without earning an acrylic
     /// holder. Only compare known, unexpired asks to two independently
     /// labelled distributions for exactly that family and model year.
-    /// The cover only calls out an outright low. Ties and other low prices
-    /// retain their percentiles inside price details.
-    func lowestAskCount(at now: Date) -> Int? {
-        guard let sample = position?.asked, sample.at_or_below == 0,
-              lowAsk(at: now) != nil, sample.n < Int.max else { return nil }
-        return sample.n + 1
+    /// A low-ask marker carries no absolute rank. The source totals can
+    /// describe a different population from the reported rank.
+    func showsLowAsk(at now: Date) -> Bool {
+        position?.asked?.at_or_below == 0 && lowAsk(at: now) != nil
     }
 
     func lowAsk(at now: Date) -> String? {
@@ -90,6 +112,10 @@ extension ExploreFeedItem {
                   let low = sample.p25, let median = sample.p50, let high = sample.p75,
                   high.isFinite, price < low, low <= median, median <= high else { return nil }
         }
-        return "\(atOrBelow) of \(asks.n) other asks at or below this price. Below the lower quartile of \(sales.n) recorded sales. Check the title, rust and running condition with the seller."
+        let note = offerTitleStatus == "missing"
+            ? "Ad reports no title. Check ownership papers and frame condition."
+            : "Check the title, rust and running condition with the seller."
+        let rank = asks.supportsAskRank ? "\(atOrBelow) of \(asks.n) sampled asks at or below this price. " : ""
+        return "\(rank)Below the lower quartile of \(sales.n) recorded sales. \(note)"
     }
 }
