@@ -442,6 +442,7 @@ test('batch source registry mismatch fails even when the returned source ID is a
 // ── project-cached: the walk over one vehicle's stored readings ─────────────────────────────────────────────────────
 // A stand-in for the database client: made-up rows in memory, the same filters the walk sends, and the edge function's
 // rule that the same claim is answered as a duplicate.
+import { receiptForKeyedResult } from '../photo-pipeline/stage-queue.mjs';
 import { projectCachedRun, currentReadingIds, readingIsPictureOfPicture, instantMicros, SINGLE_SLICE } from './image-property-projection.mjs';
 
 const VEHICLE = '77777777-7777-4777-8777-777777777777';
@@ -469,15 +470,22 @@ function standIn({ isPublic = () => true, failSourceQueryAt = 0, failInvokeAt = 
       if (table === 'observation_properties') return { data: f.in[1].map(key => ({ id: PROPERTY_IDS[key], property_key: key })), error: null };
       if (table === 'observation_witnesses') return { data: db.witnesses.filter(w => w.observation_id === f.eq.observation_id && w.image_id === f.eq.image_id), error: null };
       if (f.eq.id) return { data: db.rows.find(row => row.id === f.eq.id) ?? null, error: null };
+      if (f.eq['structured_data->>analysis_kind'] === 'image_property_projection') {
+        db.calls.prior++;
+        assert.equal(f.in[0], 'structured_data->>image_id');
+        assert.equal(f.eq.vehicle_id, undefined, 'look up by photo and analysis kind, not vehicle');
+        const prior = db.rows.filter(row => row.structured_data.analysis_kind === 'image_property_projection' &&
+          f.in[1].includes(row.structured_data.image_id));
+        return { count: prior.length, data: prior.slice(0, f.limit).map(row => {
+          const key = Object.keys(PROPERTY_IDS).find(k => PROPERTY_IDS[k] === row.property_id);
+          return { ...row, registry: key ? { id: row.property_id, property_key: key } : null,
+            witnesses: db.witnesses.filter(w => w.observation_id === row.id) };
+        }), error: null };
+      }
       if (f.in?.[0] === 'structured_data->>image_id') {   // every deep reading naming the photos, whatever its vehicle or currency
         if (++db.calls.readings === failReadingsQueryAt) return { data: null, error: { message: 'made-up failure' } };
         return { data: db.rows.filter(row => row.structured_data?.analysis_kind === f.eq['structured_data->>analysis_kind'] && f.in[1].includes(row.structured_data.image_id))
           .map(row => ({ id: row.id, vehicle_id: row.vehicle_id, kind: row.kind, is_superseded: row.is_superseded, ingested_at: row.ingested_at, image_id: row.structured_data.image_id })), error: null };
-      }
-      if (f.eq.extraction_method) {   // which claims a row already holds
-        db.calls.prior++;
-        return { data: db.rows.filter(row => row.extraction_method === f.eq.extraction_method && f.in[1].includes(row.structured_data.source_observation_id))
-          .map(row => ({ is_superseded: row.is_superseded, source_observation_id: row.structured_data.source_observation_id, property_key: row.structured_data.property_key })), error: null };
       }
       if (++db.calls.source === failSourceQueryAt) return { data: null, error: { message: 'made-up failure' } };
       const keep = row => row.vehicle_id === f.eq.vehicle_id && row.kind === f.eq.kind &&
@@ -508,6 +516,7 @@ function standIn({ isPublic = () => true, failSourceQueryAt = 0, failInvokeAt = 
           if (succeeded >= args.p_limit) break;
           if (refuseRelink(old)) { refused++; continue; }
           const successor = { ...old, id: id('5'), source_observation_id: old.structured_data.source_observation_id };
+          db.witnesses.push({ id: id('9'), observation_id: successor.id, image_id: successor.structured_data.image_id, witness_role: 'derived' });
           db.rows.push(successor); old.is_superseded = true; old.superseded_by = successor.id; succeeded++;
         }
         const left = untyped();
@@ -570,6 +579,61 @@ test('project-cached --single: a superseded projected row is left alone and coun
   db.rows.find(row => row.structured_data.property_key === 'image_visible_paint_stage').is_superseded = true;
   const { receipt, exitCode } = await walk(db, { apply: true, single: true });
   assert.deepEqual([receipt.already_projected, receipt.already_projected_superseded, receipt.inserted, receipt.failed, exitCode], [3, 1, 0, 0, 0]);
+});
+
+test('a keyed replay verifies each live child and leaves retractions untouched', async () => {
+  const db = standIn();
+  const parent = db.reading(at(1));
+  const options = { apply: true, single: true, imageIds: [parent.structured_data.image_id] };
+  await walk(db, options);
+  const children = db.rows.filter(r => r.source_observation_id === parent.id);
+  children[0].is_superseded = true;
+  const mixed = await walk(db, options);
+  assert.deepEqual([mixed.receipt.already_projected_verified, mixed.receipt.already_projected_superseded], [2, 1]);
+  const mixedReceipt = receiptForKeyedResult({ projection: mixed.receipt });
+  assert.deepEqual([mixedReceipt.outcome, mixedReceipt.detail.values, mixedReceipt.detail.source_observation_id], ['succeeded', 2, parent.id]);
+  for (const child of children) child.is_superseded = true;
+  const retracted = await walk(db, options);
+  assert.deepEqual([retracted.receipt.already_projected_verified, retracted.receipt.already_projected_superseded], [0, 3]);
+  const hold = receiptForKeyedResult({ projection: retracted.receipt });
+  assert.deepEqual([hold.outcome, hold.detail.skipped, hold.detail.values], ['policy_skip', 'projection_retracted', 0]);
+  assert.equal(db.calls.invoke, 3, 'no replay can resurrect a withdrawn property');
+});
+
+test('a keyed replay refuses stale, ambiguous, untyped or unwitnessed prior rows without inserting again', async () => {
+  for (const damage of [
+    (db, c) => { c.source_observation_id = null; },
+    (db, c) => { c.source_observation_id = c.id; },
+    (db, c) => { c.structured_data.source_observation_id = c.id; },
+    (db, c) => { c.structured_data.property_key = 'another_property'; },
+    (db, c) => { c.property_id = PROPERTY_IDS.image_visible_assembly_state; },
+    (db, c) => { c.structured_data.image_visible_rust_severity = 'pitting'; },
+    (db, c) => { c.vehicle_id = c.id; },
+    (db, c) => { db.rows.push({ ...c }); },
+    db => { db.witnesses.shift(); },
+    db => { db.witnesses[0].witness_role = 'support'; },
+    db => { db.witnesses[0].image_id = VEHICLE; },
+    db => { db.witnesses.push({ ...db.witnesses[0] }); },
+  ]) {
+    const db = standIn();
+    const parent = db.reading(at(1));
+    const options = { apply: true, single: true, imageIds: [parent.structured_data.image_id] };
+    await walk(db, options);
+    damage(db, db.rows.find(row => row.structured_data.property_key === 'image_visible_rust_severity'));
+    await assert.rejects(walk(db, options), /prior readback mismatch/, damage.toString());
+    assert.equal(db.calls.invoke, 3);
+  }
+});
+
+test('a capped prior lookup cannot hide a retraction and trigger another insert', async () => {
+  const db = standIn();
+  const parent = db.reading(at(1));
+  const options = { apply: true, single: true, imageIds: [parent.structured_data.image_id] };
+  await walk(db, options);
+  const child = db.rows.pop();
+  db.rows.push(...Array(1000).fill({ ...child, is_superseded: true }));
+  await assert.rejects(walk(db, options), /prior rows unavailable/);
+  assert.equal(db.calls.invoke, 3);
 });
 
 test('project-cached --single: judges the child row, not the source reading prose, and fails closed', async () => {
@@ -817,7 +881,7 @@ test('project-cached --single: rows landed before the typed key are re-landed as
   assert.ok(child().filter(r => r.is_superseded && r.superseded_by).every(r => current.some(c => c.id === r.superseded_by)), 'each old row points at its successor');
   const again = await walk(db, { pages: 3, apply: true, single: true });
   assert.deepEqual(again.receipt.typed_source, { succeeded: 0, refused: 0, held_source_not_current: 3, remaining: 0, calls: 1 }, 'a second run re-lands nothing');
-  assert.deepEqual([again.receipt.already_projected, again.receipt.already_projected_superseded], [9, 0], 'a re-landed row is not a retracted one');
+  assert.deepEqual([again.receipt.already_projected, again.receipt.already_projected_superseded, again.receipt.already_projected_verified], [9, 0, 9], 'a re-landed row is not a retracted one');
 });
 
 test('project-cached: the re-landing runs on the vehicle walk only, after an apply, and its failure fails the run', async () => {

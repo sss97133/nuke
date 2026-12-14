@@ -120,6 +120,9 @@ final class RemoteImageCache {
     /// Fetch (HTTP-cached) and decode once off the main thread, downsampled so the longest side is
     /// at most `maxPixel`; memoize the bitmap, costed by its decoded bytes.
     func image(_ url: URL, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel) async -> UIImage? {
+        #if DEBUG
+        if FixtureBackend.isActive, url == FixtureBackend.baseURL.appendingPathComponent("cover.jpg") { return nil }
+        #endif
         let k = key(url, maxPixel)
         if let hit = decoded.object(forKey: k) { return hit }
         // One fetch and decode per image however many ask: a card that scrolls in while its prefetch is still

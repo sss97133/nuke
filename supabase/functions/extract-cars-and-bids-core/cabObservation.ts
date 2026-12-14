@@ -14,6 +14,10 @@ export interface CabObservation {
   listingId: string | null;
   capturedAt: string;
   vehicleData: Record<string, unknown>;
+  keepVehicleUrls?: boolean;
+  // A later auction on an existing chassis contributes no vehicle projection.
+  repeatCaptureDigest?: string;
+  existingReceipt?: string;
 }
 
 /** Use the existing writer, then verify its persisted receipt before reporting a load. */
@@ -21,21 +25,31 @@ export async function loadCabObservation(supabase: any, capture: CabObservation,
   const clock = Date.parse(capture.capturedAt);
   if (!Number.isFinite(clock) || !capture.listingId) throw new Error("C&B observation needs its source ID and capture clock");
   const observedAt = capture.capturedAt;
+  const fields = Object.fromEntries(Object.entries(capture.vehicleData).filter(([key]) => !TEXT_FIELDS.has(key)));
   const input: ObservationInput = {
     vehicleId: capture.vehicleId,
     source: { platform: "cars-and-bids", url: capture.listingUrl, sourceIdentifier: capture.listingId, trustScore: 0.8 },
-    fields: Object.fromEntries(Object.entries(capture.vehicleData).filter(([key]) => !TEXT_FIELDS.has(key))),
+    fields,
     contentText: typeof capture.vehicleData.description === "string" ? capture.vehicleData.description : undefined,
     rawData: {
       source_captured_at: observedAt,
+      ...(capture.repeatCaptureDigest ? { html_sha256: capture.repeatCaptureDigest } : {}),
       import_metadata: capture.vehicleData.import_metadata ?? null,
     },
+    // The shared writer can fill empty columns in parallel with the receipt
+    // insert. Only the guarded vehicle update may project a pinned result.
+    ...(capture.repeatCaptureDigest ? { testimonyOnly: Object.keys(fields) } : capture.keepVehicleUrls ? { testimonyOnly: [
+      "listing_url", "discovery_url", "sale_price", "sold_price", "winning_bid", "high_bid",
+      "sale_date", "auction_end_date", "sale_status", "auction_outcome", "auction_status", "reserve_status", "bid_count",
+    ] } : {}),
     hashRawData: true,
     observedAt,
     observationKind: "listing",
     extractionMethod: "dom_parse",
   };
-  const result = await writer(supabase, input);
+  const result = (capture.keepVehicleUrls || capture.repeatCaptureDigest) && capture.existingReceipt
+    ? { observationId: capture.existingReceipt, duplicate: true, errors: [] }
+    : await writer(supabase, input);
   if (!result.observationId || result.errors.length) {
     throw new Error(`C&B observation load failed: ${result.errors.join("; ") || "no persisted receipt"}`);
   }

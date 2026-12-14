@@ -68,7 +68,7 @@ final class CardShowcaseTests: XCTestCase {
     /// The two owner examples are synthetic tests of the presentation, never listings.
     private func offer(_ family: String, _ year: Int, _ price: Int, spread: Int = 0, count: Int = 20,
                        cheaper: Int = 1, verified: String? = nil, includeSale: Bool = true) throws -> ExploreFeedItem {
-        let sample: [String: Any] = ["year_from": year - spread, "year_to": year, "n": count, "thin": false,
+        let sample: [String: Any] = ["year_from": year - spread, "year_to": year, "n": count, "by_source": ["Craigslist": count], "thin": false,
                                     "p25": 14000, "p50": 45000, "p75": 65000, "at_or_below": cheaper, "as_of": stamp]
         var position: [String: Any] = ["family": family, "family_id": id.uuidString, "basis": "asked", "asked": sample]
         if includeSale { position["sold"] = sample }
@@ -101,19 +101,19 @@ final class CardShowcaseTests: XCTestCase {
         var car = try offer("Corvette", 1972, 5500, count: 22, cheaper: 0)
         let expires = try XCTUnwrap(car.lowAskUntil)
         XCTAssertLessThan(expires, try XCTUnwrap(car.askExpires))
-        XCTAssertNil(car.lowestAskCount(at: expires))
+        XCTAssertFalse(car.showsLowAsk(at: expires))
         car.lowAskUntil = nil
         XCTAssertNil(car.lowAsk(at: now))
-        XCTAssertNil(car.lowestAskCount(at: now))
+        XCTAssertFalse(car.showsLowAsk(at: now))
     }
 
     func testOnlyAnOutrightLowGetsACoverCallout() throws {
         let low = try offer("Corvette", 1972, 5500, count: 22, cheaper: 0)
-        XCTAssertEqual(low.lowestAskCount(at: now), 23)
+        XCTAssertTrue(low.showsLowAsk(at: now))
         let tied = try offer("Mustang", 2025, 8000, count: 83, cheaper: 7)
         XCTAssertNotNil(tied.lowAsk(at: now))
-        XCTAssertNil(tied.lowestAskCount(at: now))
-        XCTAssertNil(low.lowestAskCount(at: now.addingTimeInterval(4 * 86400)))
+        XCTAssertFalse(tied.showsLowAsk(at: now))
+        XCTAssertFalse(low.showsLowAsk(at: now.addingTimeInterval(4 * 86400)))
     }
 
     func testOnlyComparableMilesAndActualAsks() throws {

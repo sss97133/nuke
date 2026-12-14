@@ -385,7 +385,9 @@ struct LedgerRefreshReceipt: Decodable, Equatable {
     struct HouseRow: Decodable, Equatable, Identifiable {
         let house: String?
         let sales: Int
-        let amount: Double
+        // A venue without measured sales supplies no amount. Keep its
+        // recorded count and the rest of the refresh receipt intact.
+        let amount: Double?
         var id: String { house ?? "other" }
     }
     struct Populations: Decodable, Equatable {
@@ -3602,7 +3604,7 @@ struct LedgerMapView: View {
             if total > 0 {
                 GeometryReader { geo in
                     HStack(spacing: 1) {
-                        ForEach(rows) { r in
+                        ForEach(rows.filter { $0.sales > 0 }) { r in
                             let share = CGFloat(r.sales) / CGFloat(total)
                             Rectangle()
                                 .fill(venueColor(r.house))

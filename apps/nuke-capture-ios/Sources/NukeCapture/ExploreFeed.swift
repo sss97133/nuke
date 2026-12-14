@@ -74,18 +74,62 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var noReserve = false
     /// The lot's similar-sales band (market_pulse_live band_p10/p50/p90, band_comps); nil when the lot is not priced.
     var band: LiveAuction.Band? = nil
+    var qualifiers: [ListingQualifier] = []
+    /// The matching offer only. A vehicle-level title can describe another sale.
+    var offerTitleStatus: String? = nil
+
+    var displayedAmount: String {
+        if kind == .live, (amount ?? 0) <= 0 { return "Amount unavailable" }
+        return LiveBoardView.bidNumber(amount)
+    }
 
     /// The vehicle id a live lot's finish estimate is keyed by (the card id without its "live:" prefix).
     var lotId: String? {
         kind == .live && id.hasPrefix("live:") ? String(id.dropFirst(5)) : nil
     }
 
+    /// Browse is a picture feed. Keep rejected offers in their original boards.
+    /// No gallery substitution: an image from another sale is not this offer's cover.
+    var canShowInBrowse: Bool {
+        guard let image, let url = URL(string: image, encodingInvalidCharacters: false),
+              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, !url.lastPathComponent.isEmpty, url.path != "/",
+              !["html", "htm", "pdf"].contains(url.pathExtension.lowercased()),
+              url != link else { return false }
+
+        // A public Nuke vehicle-data path carries its own vehicle key. Reject
+        // a conflicting key rather than illustrating one car with another.
+        if host == Config.supabaseURL.host,
+           let suffix = url.path.components(separatedBy: "/public/vehicle-data/vehicles/").dropFirst().first,
+           let key = suffix.split(separator: "/").first.flatMap({ UUID(uuidString: String($0)) }),
+           let vehicleId, key != vehicleId {
+            // market_pulse_live can resolve a BaT locator to the canonical vehicle in
+            // slot 0 while keeping that same lot's locator-owned cover in slot 8.
+            guard kind == .live, let link,
+                  link.absoluteString.wholeMatch(of: /^https:\/\/bringatrailer[.]com\/listing\/[^\/?#]+\/?/) != nil
+            else { return false }
+        }
+
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !name.isEmpty, name != "classified listing" else { return false }
+        // Both readers can return accessory lots as vehicles. Limit the
+        // fallback to explicit subjects; year, price and completeness are
+        // not evidence against a project. A car with accessories stays.
+        if make?.lowercased() == "parts and automobilia" { return false }
+        let heading = (NukeDisplay.text(model) ?? name).lowercased()
+        let subject = heading.prefix { $0 != "," }
+        let end = [subject.range(of: " w/"), subject.range(of: " with ")]
+            .compactMap { $0?.lowerBound }.min() ?? subject.endIndex
+        let primary = subject[..<end]
+        return !primary.contains("sunglasses") && !primary.hasSuffix("engine cover")
+    }
+
     /// Round-robin merge so neither population buries the other; order inside each
     /// population is kept as its read returned it. Rows without a photo are dropped —
     /// this is the picture feed; the lenses still list them.
     static func interleave(live: [ExploreFeedItem], classified: [ExploreFeedItem]) -> [ExploreFeedItem] {
-        let a = live.filter { ($0.image ?? "").isEmpty == false }
-        let b = classified.filter { ($0.image ?? "").isEmpty == false }
+        let a = live.filter(\.canShowInBrowse)
+        let b = classified.filter(\.canShowInBrowse)
         var out: [ExploreFeedItem] = []
         out.reserveCapacity(a.count + b.count)
         var seen = Set<String>()
@@ -158,7 +202,9 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         privateEbayAd: row.privateEbayAd, dealerEbayAd: row.dealerEbayAd,
                         ingestedAt: ProfileClock.date(row.seen_at),
                         listingTitle: row.title,
-                        condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
+                        condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+                        qualifiers: ListingQualifier.read(row),
+                        offerTitleStatus: NukeDisplay.text(row.title_status)?.lowercased())
     }
 }
 
@@ -227,7 +273,7 @@ enum ExploreFeedPaging {
     static func reconcileLive(_ items: [ExploreFeedItem], current: [String: ExploreFeedItem]) -> [ExploreFeedItem] {
         items.map { item in
             guard item.kind == .live else { return item }
-            if let fresh = current[item.id] { return fresh }
+            if let fresh = current[item.id], fresh.canShowInBrowse { return fresh }
             var unavailable = item
             unavailable.liveStatusUnavailable = true
             return unavailable
@@ -349,7 +395,7 @@ private struct BrowseFeed: View {
     /// original cabinet's plate on the very next ordinary card.
     @ViewBuilder private func plate(at index: Int) -> some View {
         if finds.inserted.contains(feed[index].id) {
-            ExploreFindPlate(make: feed[index].make)
+            ExploreFindPlate(item: feed[index])
         } else if let c = openingCabinet(index),
                   let opened = cabinets.first(where: { $0.cabinet == c }) {
             CardCabinetPlate(cabinet: opened)
@@ -1144,8 +1190,8 @@ struct ExploreCardOverlay: View {
         TimelineView(ExploreClockSchedule(ends: item.endsAt)) { ctx in
             let now = ServerClock.now(ctx.date)
             HStack(alignment: .bottom) {
-                if let amt = item.amount {
-                    priceButton(amt, now: now)
+                if item.amount != nil {
+                    priceButton(now: now)
                 }
                 Spacer(minLength: NukeSpace.sm)
                 if let ends = item.endsAt {
@@ -1163,7 +1209,7 @@ struct ExploreCardOverlay: View {
 
     /// The price is a button: a tap opens the evidence behind it ("Why this range"; a live lot without that
     /// stack opens its bid reading). It looks like one: a chip with a chevron, not a number painted on a photo.
-    @ViewBuilder private func priceButton(_ amt: Double, now: Date) -> some View {
+    @ViewBuilder private func priceButton(now: Date) -> some View {
         let action: (() -> Void)? = onWhy ?? {
             guard let onDrill, hasBidReading, item.kind == .live else { return nil }
             return { onDrill(ExploreCardDrill(kind: .bid, item: item)) }
@@ -1173,16 +1219,16 @@ struct ExploreCardOverlay: View {
                 Haptics.drill(depth: 1)
                 action()
             } label: {
-                priceChip(amt, tappable: true, now: now)
+                priceChip(tappable: true, now: now)
             }
             .buttonStyle(ExplorePriceButtonStyle())
             .accessibilityHint(Text("Shows the evidence behind this price."))
         } else {
-            priceChip(amt, tappable: false, now: now)
+            priceChip(tappable: false, now: now)
         }
     }
 
-    private func priceChip(_ amt: Double, tappable: Bool, now: Date) -> some View {
+    private func priceChip(tappable: Bool, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Text(priceLabel(now: now))
@@ -1198,7 +1244,7 @@ struct ExploreCardOverlay: View {
                 ExplorePriceRailView(item: item, rail: rail, showsLabel: false)
             } else {
                 // No range to place it in: the amount stays small, under its label, never a headline.
-                Text(LiveBoardView.bidNumber(amt))
+                Text(item.displayedAmount)
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.white)
             }

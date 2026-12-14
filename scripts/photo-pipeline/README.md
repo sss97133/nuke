@@ -1,0 +1,98 @@
+# Photo evidence
+
+Start with the retained readings. The PostgreSQL registry defines each question and its
+discriminator. A projection keeps the original observation, selector, quote digest, image
+witness and box. Rendering, joining or reprocessing it adds no independent support.
+
+## Operate the existing pipeline
+
+* Inventory library assets, filed vehicle photographs and external source URLs separately.
+  Reconcile them by stable asset identifiers or verified original bytes. Duplicate imports,
+  videos, edits and missing originals make ratios between those totals misleading.
+  See [source disposition](SOURCE_DISPOSITION.md) for retrieval and holds.
+* Check `v_job_health`, the live scope in `platform_config` and
+  `select assay_photo_reading_flow(false)`. Inspect reconciliation, pending age, claimable
+  work, reader heartbeat, refusals and successful receipts. The image stage reconciler and
+  the Mac subscription reader handle scoped arrivals. A thin pass cannot supply boxed parts.
+  The photo-keys Actions workflow is dispatch-only. Preserve existing spend and schedule holds.
+* Use `scripts/data/q.sh "select image_stage_coverage('$VEHICLE'::uuid)"` for witnessed
+  frames, keyed rows and claims after folding. Use `visual_work_gate_report` for work evidence.
+  A key, a connection and proof answer different questions. A complete stage receipt alone
+  cannot establish that the image was filed correctly or a particular subject was seen.
+  Inspect individual failures and confirm the result in the consumer.
+
+## Project a retained component sighting
+
+Use Node with native TypeScript stripping (22.18+ or 24+) in a checkout with the usual
+database environment. The command uses the existing ingest handler's validator. No model,
+new taxonomy, filing decision or bulk write is involved. Keep output private, including UUID
+cursors. From the repository root, set USER_ID and VEHICLE to the scoped owner and public
+vehicle UUIDs.
+
+```sh
+tool=scripts/photo-pipeline/project-components.mjs
+node "$tool" --user "$USER_ID" --vehicle "$VEHICLE"
+node "$tool" --user "$USER_ID" --vehicle "$VEHICLE" --private
+```
+
+Each page examines up to 50 current reviewed readings on the vehicle. Continue with
+`--after "$NEXT"` using the previous page's `next` until null. Keep the **incoming** cursor
+for each review and apply. A pass is a moving view. Start from the beginning to pick up
+later arrivals with lower UUIDs. The SQL returns only exact active display-name matches
+(case insensitive) from eligible readings. Unmatched labels are outside the held count.
+Inspect the actual original and selected region, subject position, filing and privacy
+before accepting a candidate. Reject guesses and negations. Multiple different subjects
+can share one frame. Competing regions for one subject stay out. Prior children, including
+withdrawals, stay out. A full fold requires reconciliation.
+
+For one approved public sighting, supply the review token and the same scope and cursor.
+Use an operator-private directory outside the checkout. The command verifies anonymous
+reader availability, reserves a single-use journal, invokes `ingest-observation` and checks
+the returned observation against the anonymous build log.
+
+```sh
+umask 077
+journal="$HOME/nuke-logs/retained-components"
+mkdir -p "$journal"
+NUKE_PHOTO_KEYS_APPLY=1 dotenvx run -q -- node "$tool" --user "$USER_ID" --vehicle "$VEHICLE" \
+  --apply "$TOKEN" --journal "$journal"
+```
+
+A changed candidate must be reviewed again. On timeout, duplicate or missing readback,
+stop and reconcile the journal against the parent, child and public fold before proceeding.
+Never erase a reservation to retry. Repeat the read-only plan and confirm the sighting
+is excluded. Open **Parts on the car** on the vehicle profile and follow the box back to
+the same photo. A sighting describes a position. It cannot establish purchase, installation,
+physical unit identity or agreement.
+
+## Reverse a cohort query
+
+For private investigation, bind the vehicle UUID and a registered subject key. Start at the
+subject, recover the original reading, then inspect other current subjects witnessed by the
+same image. Reapply the public reader's visibility rules for display.
+
+```sql
+WITH sightings AS (
+  SELECT w.image_id, o.id, o.source_observation_id, s.subject_key
+  FROM vehicle_observations o
+  JOIN subject_taxonomy s ON s.subject_id = o.component_subject_id
+  JOIN observation_witnesses w ON w.observation_id = o.id
+  WHERE o.vehicle_id = :vehicle AND o.extraction_method = 'retained_component_reading_v1'
+    AND component_reading_current(o.id)
+)
+SELECT a.image_id, a.id, a.source_observation_id, b.subject_key AS also_seen
+FROM sightings a LEFT JOIN sightings b ON b.image_id = a.image_id AND b.id <> a.id
+WHERE a.subject_key = :subject_key;
+```
+
+Count distinct vehicle IDs across vehicles, distinct frames for coverage and distinct
+independent evidence roots for corroboration. Report the scope and missing links.
+Do not sum overlapping memberships.
+
+## Regression tests
+
+`node --test scripts/photo-pipeline/project-components.test.mjs` covers planning, conflicts,
+replay and readback. The disposable PostgreSQL contracts
+`supabase/sql/test_component_supersession_currentness.sql` and
+`supabase/functions/ingest-observation/componentEvidencePostgres.test.ts` exercise intake and
+withdrawal. Run them only against their isolated fixtures.

@@ -399,6 +399,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
           : currentLotRead.status === 'unmatched' ? 'No additional matching lot provenance in this read.' : null;
 
   if (!vehicle || !doc || !masthead) return null;
+  const agreement = masthead.price?.reported_agreement;
   const asArtwork = !!masthead.model && vehicle.listing_kind !== 'non_vehicle_item';
   // A header token opens its line items (vehicle_facet_items). Identity variant kinds the reader has no token for
   // (series, package) are trim.
@@ -515,6 +516,11 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         <ZipOutlineContent location={zipItem} />
       </HeaderPopover>}
     </div>
+    {agreement && <Text role="body" as="p" className="vp-header-lead">
+      <a href={agreement.source.url ?? undefined} target="_blank" rel="noopener noreferrer" className="vp-header-lead__more">{agreement.source.label} ↗</a>
+      {' reports a post-auction agreement for '}
+      <ClaimView claim={agreement} role="body" format={value => formatMeasure(Number(value), agreement.unit ?? '')} />. Date unknown.
+    </Text>}
     {isMobile && specs && <div className="vp-header-specs">{specs}</div>}
     {lead && <Text role="body" as="p" className="vp-header-lead">{lead} <button type="button" className="vp-header-lead__more" onClick={() => explore('trim', trimLabel ?? 'trim')}>See the evidence</button></Text>}
   </>;

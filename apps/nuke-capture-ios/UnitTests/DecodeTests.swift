@@ -256,7 +256,8 @@ final class DecodeTests: XCTestCase {
            "by_house":[
              {"house":"bat","sales":152000,"amount":12500000000},
              {"house":"mecum","sales":128000,"amount":4800000000},
-             {"house":"cars_and_bids","sales":42000,"amount":1400000000}
+             {"house":"cars_and_bids","sales":42000,"amount":1400000000},
+             {"house":"Facebook Marketplace","sales":0,"amount":null}
            ]
          }}
         """
@@ -264,6 +265,9 @@ final class DecodeTests: XCTestCase {
         XCTAssertTrue(receipt.isConfirmedSaleMeasure)
         XCTAssertEqual(receipt.populations?.mapped_sales, 412300)
         XCTAssertEqual(receipt.populations?.by_house?.first?.house, "bat")
+        XCTAssertEqual(receipt.populations?.by_house?.first?.amount, 12500000000)
+        XCTAssertEqual(receipt.populations?.by_house?.last?.sales, 0)
+        XCTAssertNil(receipt.populations?.by_house?.last?.amount)
 
         let brandJSON = """
         [{"brand":"PORSCHE","sales":45000,"usd":4200000000,"sold_any":45000,"offered":56000,

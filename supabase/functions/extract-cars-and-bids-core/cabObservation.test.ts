@@ -152,3 +152,53 @@ Deno.test("opt-in raw evidence hashing distinguishes captures and keeps their ra
   eq(rows[0].extraction_metadata.raw, { note: "first" });
   eq(rows[1].extraction_metadata.raw, { note: "second" });
 });
+
+Deno.test("keep pinned listing URLs as testimony and recheck a prior receipt without writing twice", async () => {
+  const c = capture();
+  c.keepVehicleUrls = true;
+  c.vehicleData.listing_url = c.listingUrl;
+  c.vehicleData.discovery_url = c.listingUrl;
+  c.vehicleData.sale_price = 12500;
+  let input: ObservationInput;
+  const db = reader(() => persisted(input));
+  await loadCabObservation(db, c, async (_, body) => { input = body; return success(); });
+  for (const key of ["listing_url", "discovery_url", "sale_price", "sold_price", "sale_date", "high_bid",
+    "auction_outcome", "auction_status", "winning_bid", "sale_status", "auction_end_date", "reserve_status", "bid_count"]) {
+    ok(input!.testimonyOnly?.includes(key));
+  }
+  eq(input!.fields.sale_price, 12500);
+  eq(input!.fields.listing_url, c.listingUrl);
+  const never = async () => { throw Error("wrote twice"); };
+  c.existingReceipt = "receipt-1";
+  eq(await loadCabObservation(db, c, never), { observationId: "receipt-1", duplicate: true });
+  await refused(() => loadCabObservation(reader(() => ({...persisted(input), vehicle_id:"another"})), c, never), "does not match");
+});
+
+Deno.test("a repeat auction keeps every field on its hashed receipt without vehicle or field-evidence writes", async () => {
+  const c = capture();
+  c.repeatCaptureDigest = "ab".repeat(32);
+  Object.assign(c.vehicleData, { sale_price: 19000, listing_url: c.listingUrl, mileage: 92000, custom_field: "evidence" });
+  let row: any;
+  const tables = new Set<string>();
+  const db = { from(table: string) {
+    tables.add(table);
+    const q: any = {
+      select: () => q, eq: () => q,
+      insert(value: any) { row = { ...value, id: "receipt-1" }; return q; },
+      maybeSingle: () => ({ data: table === "observation_sources"
+        ? { id: "src", supported_observations: ["listing"] } : row }),
+    };
+    return q;
+  } };
+  const initial = await loadCabObservation(db, c);
+  eq(initial.observationId, "receipt-1");
+  eq(row.structured_data.sale_price, 19000);
+  eq(row.structured_data.listing_url, c.listingUrl);
+  eq(row.structured_data.custom_field, "evidence");
+  eq(row.extraction_metadata.raw.html_sha256, c.repeatCaptureDigest);
+  eq(row.content_text, c.vehicleData.description);
+  ok(!tables.has("vehicles") && !tables.has("field_evidence"));
+  c.existingReceipt = initial.observationId;
+  c.repeatCaptureDigest = "cd".repeat(32);
+  await refused(() => loadCabObservation(db, c), "receipt does not match");
+});

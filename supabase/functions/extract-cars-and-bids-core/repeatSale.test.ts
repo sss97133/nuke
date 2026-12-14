@@ -1,0 +1,242 @@
+import { inspectRepeatThread, proveCabRepeat, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
+import { sellerTypeRow } from "../_shared/sellerType.ts";
+import type { CabDepth } from "./cabPage.ts";
+
+const lot = "Ab12Cd34";
+const url = "https://carsandbids.com/auctions/" + lot + "/1993-ford-ranger-xlt";
+const old = url.replace(lot, "Ef56Gh78");
+const vin = "TESTABCD123456789";
+const closed = "2024-01-02T18:12:34Z";
+const fetched = "2026-07-08T11:23:00Z";
+const digest = "7e".repeat(32);
+const html = `<a href="${url}#" class="auctions-toggle nav-link"></a><h1>1993 Ford Ranger XLT</h1>
+  <dt>VIN</dt><dd>${vin}</dd><dt>Make</dt><dd><a>Ford</a></dd>
+  <dt>Model</dt><dd><a>Ranger</a><button>Watch</button></dd><dt>Seller Type</dt><dd>Private Party</dd>`;
+const capture = () => ({
+  url, lot, vehicleId: "owner", vin, year: 1993, make: "Ford", model: "Ranger XLT", sellerType: "private",
+  depth: {
+    outcome: "sold", endedAt: "2026-07-05T19:21:00Z", amount: 19000, bidCount: 1, commentCount: 1,
+    comments: [{ id: "b", bidAmount: 19000, postedAt: "2026-07-05T19:20:00Z" },
+      { id: "c", bidAmount: null, postedAt: "2026-07-05T19:19:00Z" }],
+    seller: { name: "fixture", profileUrl: "https://carsandbids.com/user/fixture" }, photos: ["image"], photoCountClaimed: 1,
+  } as CabDepth,
+  snapshot: { id: "archive", listing_url: url, platform: "carsandbids", http_status: 200, fetch_method: "firecrawl",
+    html, fetched_at: fetched, html_sha256: digest },
+  expectedSnapshot: "archive", digest,
+});
+
+const owner = { id: "owner", year: 1993, make: "Ford", model: "Ranger", vin,
+  listing_url: old, discovery_url: old.toLowerCase(), is_public: true, status: "active", listing_kind: "vehicle",
+  sale_date: closed.slice(0, 10), sale_price: 16000, sale_status: "sold" };
+const prior = { vehicle_id: "owner", source_url: old, source_listing_id: "Ef56Gh78" };
+const event = { ...prior, id: "previous", source_platform: "cars_and_bids", event_type: "auction", event_status: "sold", final_price: 16000, ended_at: closed };
+const auction = { ...prior, id: "lot", source: "cars_and_bids", outcome: "sold", winning_bid: 16000, auction_end_date: closed };
+type Tables = Record<string, Record<string, unknown>[]>;
+
+function reader(changes: Tables = {}, fail = "") {
+  const rows: Tables = { vehicles: [owner], vehicle_events: [event], auction_events: [auction], ...changes };
+  return { from(name: string) {
+    let found = rows[name] ?? [];
+    // Apply filters before the projection, as PostgREST does. Unselected
+    // columns must never be available to the evidence checks.
+    let fields: string[] = [];
+    const project = (row: Record<string, unknown>) => Object.fromEntries(fields.map(key => [key, row[key] ?? null]));
+    const q = {
+      select(columns: string) { fields = columns.split(",").map(key => key.trim()); return q; },
+      eq(key: string, value: unknown) { found = found.filter(row => row[key] === value); return q; },
+      is(key: string, value: unknown) { found = found.filter(row => (row[key] ?? null) === value); return q; },
+      in(key: string, values: unknown[]) { found = found.filter(row => values.includes(row[key])); return q; },
+      or() { found = found.filter(row => row.linked_by_user_id != null || row.user_confirmed === true); return q; },
+      ilike(key: string, pattern: string) {
+        found = found.filter(row => String(row[key]).toLowerCase().includes(pattern.slice(1, -1).toLowerCase()));
+        return q;
+      },
+      order() { return q; },
+      range(start: number, end: number) { return { data: found.slice(start, end + 1).map(project) }; },
+      limit(size: number) { return { data: found.slice(0, size).map(project), error: fail === name ? { message: "offline" } : null }; },
+    };
+    return q;
+  } };
+}
+async function refuses(promise: Promise<unknown>) {
+  try { await promise; } catch (e) { if (e instanceof Error && e.message.includes("C&B")) return; throw e; }
+  throw Error("unsafe admission");
+}
+
+Deno.test("VIN alone takes the guarded path even with an explicit parent; a matching discovery keeps the original path", async () => {
+  for (const supplied of [null, "owner"]) {
+    const match = await resolveCabMatch(reader(), url, vin, supplied);
+    if (!match.vinOnly || match.vehicleId !== "owner") throw Error("unsafe vehicle projection");
+    if ((await resolveCabMatch(reader(), old, vin, supplied)).vinOnly) throw Error("lost bound auction");
+  }
+  if ((await resolveCabMatch(reader({ vehicles: [] }), url, vin, null)).vehicleId) throw Error("invented owner");
+  await refuses(resolveCabMatch(reader(), url, vin, "other"));
+  await refuses(resolveCabMatch(reader({ vehicles: [{ ...owner, vin: vin.toLowerCase() }] }), url, vin, null));
+  await refuses(resolveCabMatch(reader({ vehicles: [owner, { ...owner, id: "second" }] }), url, vin, null));
+  await refuses(resolveCabMatch(reader({ vehicles: [owner, { id: "shell", discovery_url: url }] }), url, vin, null));
+  await refuses(resolveCabMatch(reader({}, "vehicles"), url, vin, null));
+});
+
+Deno.test("a second sold lot needs a complete, verified post-close page and its declared seller", async () => {
+  const input = capture();
+  const proof = await proveCabRepeat(reader(), input);
+  if (proof.declared !== "Private Party" || proof.existingReceipt) throw Error("bad admission");
+  const bat = "https://bringatrailer.com/listing/1993-ford-ranger/";
+  await proveCabRepeat(reader({
+    vehicles: [{ ...owner, listing_url: bat, discovery_url: bat }],
+    vehicle_events: [{ ...event, source_url: bat, source_platform: "bat" }],
+    auction_events: [{ ...auction, source_url: bat, source: "bat" }],
+  }), input);
+  for (const patch of [
+    { expectedSnapshot: "other" }, { digest: "ab".repeat(32) }, { lot: lot.toLowerCase() }, { sellerType: "dealer" },
+    { year: 1992 }, { model: "Explorer" }, { make: "Lincoln" }, { vin: "TESTABCD123456788" },
+  ]) await refuses(proveCabRepeat(reader(), { ...input, ...patch }));
+  for (const patch of [
+    { listing_url: url.toLowerCase() }, { fetched_at: "2026-07-05T19:40:00Z" }, { fetched_at: closed }, { platform: "other" }, { http_status: 404 },
+    { html: html.replace("Private Party", "unknown") }, { html: html.replace(url, old) + url },
+    { html: html.replace(vin, "other") + vin }, { html: html + "<dt>Model</dt><dd>Explorer</dd>" },
+  ]) await refuses(proveCabRepeat(reader(), { ...input, snapshot: { ...input.snapshot, ...patch } }));
+  for (const patch of [
+    { seller: null }, { outcome: "reserve_not_met" as const }, { endedAt: closed }, { bidCount: 2 },
+    { photoCountClaimed: 2 }, { commentCount: 2 }, { amount: 21000 },
+  ]) await refuses(proveCabRepeat(reader(), { ...input, depth: { ...input.depth, ...patch } }));
+});
+
+Deno.test("owners, incomplete prior results, held URLs, duplicate events and unreadable guards stop the intake", async () => {
+  const prospect = { vehicle_id: "other", source_url: url, source_listing_id: lot };
+  for (const changed of [
+    { ...owner, auction_outcome: "active" }, { ...owner, model: "Explorer" }, { ...owner, listing_url: url }, { ...owner, sale_date: null },
+    { ...owner, owner_id: "private" }, { ...owner, is_public: false }, { ...owner, merged_into_vehicle_id: "other" },
+    { ...owner, sold_price: 100 }, { ...owner, sale_status: "active" }, { ...owner, sale_price: 3 },
+  ]) await refuses(proveCabRepeat(reader({ vehicles: [changed] }), capture()));
+  for (const changed of [
+    { vehicles: [owner, { id: "other", listing_url: url.toLowerCase() + "/" }] },
+    { vehicle_events: [event, { ...event, ...prospect }] }, { auction_events: [auction, { ...auction, ...prospect }] },
+    { vehicle_events: [event, { ...event, source_url: url }] }, { vehicle_events: [{ ...event, identity_check: "mismatch" }] },
+    { vehicle_events: [{ ...event, source_suspect: ["vehicle_id"] }] }, { vehicle_events: [{ ...event, ended_at: fetched }] },
+    { auction_events: [{ ...auction, winning_bid: 99 }] }, { auction_events: [{ ...auction, duplicate_of: "old" }] },
+    { deal_jackets: [{ vehicle_id: "owner" }] },
+    { organization_vehicles: [{ vehicle_id: "owner", user_confirmed: true }] },
+    { record_quarantine: [{ tbl: "vehicles", row_id: "owner" }] }, { vehicle_contributors: [{ vehicle_id: "owner" }] },
+    { ownership_verifications: [{ vehicle_id: "owner" }] }, { vehicle_user_permissions: [{ vehicle_id: "owner", is_active: true }] },
+    { vehicle_observations: [{ kind: "listing", source_identifier: lot, vehicle_id: "other" }] },
+  ] as Tables[]) await refuses(proveCabRepeat(reader(changed), capture()));
+  for (const table of ["record_quarantine", "auction_events", "vehicle_events", "vehicle_observations"]) {
+    await refuses(proveCabRepeat(reader({}, table), capture()));
+  }
+});
+
+Deno.test("seller signal must be declared, accepted and read back against the new event", async () => {
+  const row = sellerTypeRow({ eventId: "new", basis: "declared", method: "cab_seller_type_label",
+    value: "private", field: "Seller Type", text: "Seller Type: Private Party" });
+  const saved = { ...row };
+  await verifyRepeatSeller(reader({ lot_quality_signal: [saved] }), row, 1);
+  await refuses(verifyRepeatSeller(reader({ lot_quality_signal: [saved] }), row, 0));
+  for (const patch of [{ event_id: "previous" }, { value: "dealer" }, { evidence: { ...row.evidence, basis: "inferred" } }]) {
+    await refuses(verifyRepeatSeller(reader({ lot_quality_signal: [{ ...saved, ...patch }] }), row, 1));
+  }
+  await refuses(verifyRepeatSeller(reader({ lot_quality_signal: [saved],
+    record_quarantine: [{ tbl: "vehicle_events", row_id: "new" }] }), row, 1));
+});
+
+Deno.test("a resumed sale requires its exact retained observation, seller, event and optional downstream lot", async () => {
+  const x = capture();
+  const observation = { id: "obs", vehicle_id: owner.id, kind: "listing", source_url: url, source_identifier: lot,
+    extraction_method: "dom_parse", observed_at: fetched, is_superseded: false };
+  const metadata = { seller_id: "private", seller_name: "fixture", auction_observation_id: "obs",
+    repeat_snapshot_id: x.snapshot.id, html_sha256: digest };
+  const current = { ...event, id: "new", source_url: url, source_listing_id: lot, ended_at: x.depth.endedAt,
+    sold_at: x.depth.endedAt, final_price: 19000, bid_count: 1, comment_count: 1, seller_identifier: "fixture",
+    seller_external_identity_id: "seller", metadata, extraction_method: "dom_parse",
+    extraction_source: "carsandbids_snapshot", extractor_version: "extract-cars-and-bids-core:3" };
+  const currentLot = { ...auction, id: "newLot", source_url: url, source_listing_id: lot, auction_end_date: x.depth.endedAt,
+    seller_name: "fixture", seller_type: "private", winning_bid: 19000, high_bid: 19000, total_bids: 1,
+    raw_data: { repeat_event_id: current.id, snapshot_fetched_at: fetched } };
+  const tables = { vehicle_events: [current, event], vehicle_observations: [observation] };
+  const first = await proveCabRepeat(reader(tables), x);
+  if (first.eventId !== "new" || first.auctionId || first.existingReceipt !== "obs") throw Error("wrong event checkpoint");
+  const second = await proveCabRepeat(reader({ ...tables, auction_events: [auction, currentLot] }), x);
+  if (second.auctionId !== "newLot" || second.sellerId !== "seller") throw Error("wrong lot checkpoint");
+  const sameCapture = "2026-07-08T07:23:00.001234-04:00";
+  const exact = { ...x, snapshot: { ...x.snapshot, fetched_at: "2026-07-08T11:23:00.001234+00:00" } };
+  const equivalent = {
+    ...tables, vehicle_observations: [{ ...observation, observed_at: sameCapture }],
+    auction_events: [auction, { ...currentLot, auction_end_date: "2026-07-05T19:21:00.000+00:00",
+      raw_data: { ...currentLot.raw_data, snapshot_fetched_at: sameCapture } }],
+  };
+  if ((await proveCabRepeat(reader(equivalent), exact)).auctionId !== "newLot") throw Error("lost exact microseconds");
+  await refuses(proveCabRepeat(reader(equivalent), { ...exact,
+    snapshot: { ...exact.snapshot, fetched_at: sameCapture.replace("1234", "1235") } }));
+  for (const patch of [
+    { metadata: null }, { metadata: { ...metadata, html_sha256: "00" } }, { metadata: { ...metadata, repeat_snapshot_id: "other" } },
+    { source_listing_id: lot.toLowerCase() }, { final_price: 1 }, { duplicate_of_event_id: "older" }, { bid_count: 2 },
+    { ended_at: "2026-07-05T19:21:00.000123Z" }, { seller_identifier: "other" },
+    { extraction_source: "other" }, { extraction_method: null }, { extractor_version: "other" },
+  ]) await refuses(proveCabRepeat(reader({ ...tables, vehicle_events: [event, { ...current, ...patch }] }), x));
+  for (const patch of [{ raw_data: {} }, { duplicate_of: "other" }, { high_bid: 2 }, { seller_type: "dealer" },
+    { raw_data: { ...currentLot.raw_data, snapshot_fetched_at: fetched.replace("Z", ".000001Z") } },
+    { raw_data: { ...currentLot.raw_data, snapshot_fetched_at: null } }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, auction_events: [auction, { ...currentLot, ...patch }] }), x));
+  }
+  for (const change of [
+    { vehicle_events: [event, current, { ...current, id: "third" }] },
+    { vehicle_events: [event, current, { ...current, id: "third", vehicle_id: "other" }] },
+    { vehicle_observations: [] }, { vehicle_observations: [{ ...observation, id: "other" }] },
+    { record_quarantine: [{ tbl: "vehicle_events", row_id: current.id }] },
+    { vehicle_events: [event], auction_events: [auction, currentLot] },
+  ] as Tables[]) await refuses(proveCabRepeat(reader({ ...tables, ...change }), x));
+  const signal = sellerTypeRow({ eventId: "new", value: "private", basis: "declared", method: "cab_seller_type_label",
+    field: "Seller Type", text: "Seller Type: Private Party" });
+  if (await verifyRepeatSeller(reader(), signal, "if-present")) throw Error("false receipt");
+  if (!await verifyRepeatSeller(reader({ lot_quality_signal: [{ ...signal }] }), signal, "if-present")) throw Error("lost seller");
+  await refuses(verifyRepeatSeller(reader(), signal, "required"));
+  await refuses(verifyRepeatSeller(reader({ lot_quality_signal: [{ ...signal, value: "dealer" }] }), signal, "if-present"));
+});
+
+Deno.test("resume only missing native posts and hold conflicting or unlinked bid testimony", async () => {
+  const bid = { id: "comment", vehicle_id: owner.id, auction_event_id: "lot2", platform: "cars_and_bids",
+    source_comment_id: "b", bid_amount: 19000 };
+  const msg = { ...bid, id: "text", source_comment_id: "c", bid_amount: null };
+  const linked = { ...bid, auction_comment_id: bid.id };
+  const check = (comments: Tables[string], bids: Tables[string] = [linked]) =>
+    inspectRepeatThread(reader({ auction_comments: comments, external_auction_bids: bids }), owner.id, "lot2", capture().depth);
+  if (await check([]) || await check([bid])) throw Error("incomplete discussion counted");
+  const done = await check([bid, msg]);
+  if (done?.bids_landed !== 1 || done.comments_landed !== 1) throw Error("missing complete receipt");
+  await refuses(check([bid], []));
+  await refuses(check([bid, bid]));
+  await refuses(check([{ ...bid, auction_event_id: "older" }]));
+  await refuses(check([{ ...bid, bid_amount: 19001 }]));
+});
+
+Deno.test("an earlier pinned unsold lot cannot turn a later unsold BaT appearance into a sale", async () => {
+  const x = capture();
+  x.depth.outcome = "reserve_not_met";
+  const input = { ...x, pinnedUnsold: true };
+  const page = "https://bringatrailer.com/listing/1993-ford-ranger-xlt";
+  const end = "2026-07-07T10:00:00Z";
+  const v = { ...owner, model: "Ranger XLT", listing_url: page, discovery_url: page,
+    sale_date: null, sale_price: null, sale_status: "ended", auction_outcome: "reserve_not_met",
+    auction_status: "ended", high_bid: 17000 };
+  const e = { ...event, source_platform: "bat", source_listing_id: page.slice(8), source_url: page,
+    event_status: "ended", final_price: null, current_price: 17000, bid_count: 7, ended_at: end };
+  const a = { ...auction, source: "bat", source_listing_id: null, source_url: page, outcome: "reserve_not_met",
+    winning_bid: null, high_bid: 17000, total_bids: 7, auction_end_date: end };
+  const db = (tables: Tables = {}) => reader({ vehicles: [v], vehicle_events: [e], auction_events: [a], ...tables });
+  const result = await proveCabRepeat(db(), input);
+  if (result.eventId || result.auctionId || result.existingReceipt) throw Error("adopted the later event");
+  await refuses(proveCabRepeat(db(), x));
+  for (const change of [{ auction_end_date: closed }, { sale_price: 1 }, { sale_date: "2026-07-07" }, { model: "Ranger" }, { owner_id: "claimed" }]) {
+    await refuses(proveCabRepeat(db({ vehicles: [{ ...v, ...change }] }), input));
+  }
+  for (const change of [{ event_status: "sold" }, { metadata: { post_auction_sale: true } }, { sold_at: end }, { current_price: 18900 }, { price_basis_conflict: true },
+    { duplicate_of_event_id: "other" }, { source_listing_id: "other" }, { identity_check: "mismatch" }]) {
+    await refuses(proveCabRepeat(db({ vehicle_events: [{ ...e, ...change }] }), input));
+  }
+  for (const change of [{ total_bids: 8 }, { source_listing_id: "other" }, { winning_bid: 17000 }, { outcome: "sold" }]) {
+    await refuses(proveCabRepeat(db({ auction_events: [{ ...a, ...change }] }), input));
+  }
+  await refuses(proveCabRepeat(db({ vehicle_events: [{ ...e, ended_at: closed }],
+    auction_events: [{ ...a, auction_end_date: closed }] }), input));
+  await refuses(proveCabRepeat(db({ vehicle_events: [e, event] }), input));
+});

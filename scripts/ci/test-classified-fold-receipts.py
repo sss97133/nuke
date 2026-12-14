@@ -283,6 +283,101 @@ def find_checks(run, sql):
     check("board rollback exact", sql("select pg_get_functiondef(oid) from pg_proc where proname='classified_ask_board_scoped'") == old)
 
 
+def cover_checks(run, sql, definitions):
+    up = "supabase/migrations/20261214011400_classified_listing_cover.sql"
+    down = "supabase/rollbacks/20261214011400_classified_listing_cover_down.sql"
+    before = sql(definitions)
+    vid = "'00000000-0000-4000-8000-000000000004'::uuid"
+    sql(f"""alter table vehicles add column vin text;
+        create view vehicle_images as select gen_random_uuid() id, {vid} vehicle_id,
+          'https://img/' || label image_url, label='old' is_primary,
+          case when label='old' then coalesce(current_setting('fixture.cdn',true),'https://www.ebay.com/itm/3')
+            else 'https://www.ebay.com/itm/4/' end source_url,
+          current_setting('fixture.hold',true)='superseded' is_superseded,
+          case current_setting('fixture.hold',true) when 'null' then null when 'sensitive' then true else false end is_sensitive,
+          current_setting('fixture.hold',true)='document' is_document, false is_duplicate,
+          current_setting('fixture.hold',true) vision_gate_status, null::text image_vehicle_match_status,
+          0 display_order,now() created_at from (values ('old'),('new')) x(label);
+        create function vehicle_image_privacy_withheld(uuid) returns boolean language sql stable
+          as 'select coalesce(current_setting(''fixture.hold'',true)=''private'',false)';
+        create function vehicle_image_gallery_eligible(vehicle_images) returns boolean language sql stable
+          as 'select ($1).is_document is not true and not vehicle_image_privacy_withheld(($1).id)'""")
+    run("-f", up, "-f", up)
+    def fixture(table, **overrides):
+        columns = sql(f"select string_agg(attname,',' order by attnum) from pg_attribute "
+                      f"where attrelid='{table}'::regclass and attnum>0 and not attisdropped").split(',')
+        fields = ','.join(overrides.get(k,k) + ' as ' + k for k in columns)
+        return f"alter table {table} rename to original_{table};create view {table} as select {fields} from original_{table};"
+    start = 'begin;' + fixture('vehicles', primary_image_url="'https://img/old'::text",
+                               model="coalesce(current_setting('fixture.model',true),model)")
+    read = f"select coalesce(card->>'image','held') from classified_asks_live_compute(array[{vid}]);rollback"
+    check("same vehicle, other listing primary loses", sql(start + read) == "https://img/new")
+    for condition in ["sensitive", "null", "superseded", "document", "review_needed", "private"]:
+        check("no cross-ad fallback " + condition, sql(start + f"set local fixture.hold='{condition}';" + read) == "held")
+    for model, result in [("Sunglasses", ""), ("Engine Cover", ""), ("Charger with engine cover", "https://img/new")]:
+        check("item screen " + model, sql(start + f"set local fixture.model='{model}';" + read) == result)
+    fb = start + fixture('vehicle_events', source_platform="'facebook_marketplace'::text",
+                         source_url="'https://www.facebook.com/marketplace/item/987654321'::text") + f"""
+        set local fixture.cdn='https://x.fbcdn.net/a';
+        create or replace view marketplace_listings as select {vid} vehicle_id,
+          '987654321'::text facebook_id, 9000::numeric current_price, 'project'::text description,
+          'https://www.facebook.com/marketplace/item/987654321/'::text url, now() last_seen_at,
+          'active'::text status, null::text image_url, array['https://x.fbcdn.net/a'] all_images,
+          null::numeric price, null::timestamptz first_seen_at;"""
+    check("CDN original on same gallery", sql(fb + read) == "https://img/old")
+    check("private primary withheld", sql(fb + "set local fixture.hold='private';" + read) == "held")
+    check("CDN other listing", sql(fb.replace("987654321/", "987654322/") + read) == "held")
+    comparison = "supabase/migrations/20261214011800_classified_ebay_comparison.sql"
+    restore = "supabase/rollbacks/20261214011800_classified_ebay_comparison_down.sql"
+    prior = sql(definitions)
+    pool = "begin;" + fixture("mv_family_year_prices", basis="'asked'::text", n="10",
+                             by_source="""'{"Craigslist":10}'::jsonb""", as_of="now()")
+    ranks = f"""select card#>>'{{position,asked,n}}',card#>>'{{position,asked,at_or_below}}',
+        card#>>'{{position,asked,by_source,Craigslist}}'
+        from classified_asks_live_compute(array[{vid}]);rollback"""
+    check("legacy eBay deduction hides tenth comparable", sql(pool + ranks) == "9||10")
+    run("-f", comparison, "-f", comparison)
+    check("excluded venue keeps ten asks and five at or below", sql(pool + ranks) == "10|5|10")
+    peer = f"""create or replace view marketplace_listings as select {vid} vehicle_id,
+        '987654321'::text facebook_id, 9000::numeric current_price, 'project'::text description,
+        'https://www.facebook.com/marketplace/item/987654321/'::text url, now() last_seen_at,
+        'active'::text status, null::text image_url, null::text[] all_images,
+        7500::numeric price, now()-interval '2 days' first_seen_at;"""
+    check("other ask for this vehicle prevents self comparison", sql(pool + peer + ranks) == "||")
+    for excluded in [peer.replace("2 days", "380 days"), peer.replace("'active'", "'blocked'")]:
+        check("ineligible cross-listing does not shrink the pool", sql(pool + excluded + ranks) == "10|5|10")
+    check("included source still excludes itself", sql(pool + fixture("vehicle_events",
+          source_platform="'craigslist'::text") + ranks) == "9||10")
+    pages = "supabase/migrations/20261214022200_classified_first_pages.sql"
+    clocks = """select vehicle_id,event_id,folded_at,witnessed_at,listed_at,live_until,current_price,
+        card-'image'-'position'-'merit' from classified_asks_live order by vehicle_id"""
+    sql(f"""create table saved_pages as select * from classified_asks_live;
+        create table page_input as select * from classified_asks_live_compute(array[{vid}]);
+        update classified_asks_live f set card=c.card||jsonb_build_object('image','https://img/stale'),
+          event_id=c.event_id,source_platform=c.source_platform,current_price=c.current_price,live_until=c.live_until,
+          witnessed_at=c.witnessed_at, family_id=c.family_id, listed_at=now()-interval '1 hour'
+        from page_input c where f.vehicle_id=c.vehicle_id""")
+    saved = sql(clocks)
+    run("-f", pages)
+    cards = "select vehicle_id,card from classified_asks_live order by vehicle_id"
+    refreshed = sql(cards)
+    check("stale public image replaced on the same listing",
+          sql(f"select card->>'image' from classified_asks_live where vehicle_id={vid}") == "https://img/new")
+    run("-f", pages)
+    check("first pages preserve clocks and unrelated terms", sql(clocks) == saved)
+    check("first pages idempotent", sql(cards) == refreshed)
+    sql("""update classified_asks_live f set card=s.card, sold_positioned=s.sold_positioned,
+        event_id=s.event_id,source_platform=s.source_platform,current_price=s.current_price,live_until=s.live_until,
+        witnessed_at=s.witnessed_at,family_id=s.family_id,listed_at=s.listed_at,
+        asked_positioned=s.asked_positioned,position_share=s.position_share,exit7=s.exit7
+        from saved_pages s where f.vehicle_id=s.vehicle_id""")
+    run("-f", restore, "-f", restore)
+    check("comparison rollback restores definition and access", sql(definitions) == prior)
+    run("-f", down, "-f", down)
+    check("cover function and grants restored", sql(definitions) == before)
+
+
+
 def project_terms_checks(run, sql, board, numeric, restore):
     private = "supabase/migrations/20261213143307_classified_private_seller_scope.sql"
     undo = "supabase/rollbacks/20261213143307_classified_private_seller_scope_down.sql"
@@ -443,6 +538,7 @@ def project_terms_checks(run, sql, board, numeric, restore):
           "drop policy readable_fixture on vehicle_card_claims;" + ordinary + ";rollback") == "||f|t")
     run("-f", frame_down, "-f", frame_down)
     check("exact frame rollback", sql(definitions) == before_frame)
+    cover_checks(run, sql, definitions)
     check("complete fold compiles", sql("""select count(*)>0 from classified_asks_live_compute(
         array['00000000-0000-4000-8000-000000000004'::uuid])""") == "t")
     run("-f", down, "-f", down)
@@ -468,7 +564,8 @@ def marketplace_screen_checks(run, sql, board):
         create view marketplace_listings as
           select vehicle_id,'987654321'::text as facebook_id,current_price,
                  coalesce(current_setting('fixture.text',true),'Rust free Charger project, no engine') description,
-                 card->>'url' as url,witnessed_at as last_seen_at,'active'::text as status
+                 card->>'url' as url,witnessed_at as last_seen_at,'active'::text as status,
+                 null::text image_url, null::text[] all_images, null::numeric price, null::timestamptz first_seen_at
           from classified_asks_live where vehicle_id in (select vehicle_id from vehicle_card_claims)""")
     snapshot = """select vehicle_id,event_id,folded_at,witnessed_at,live_until,
         md5((card-'marketplace_ask_screened')::text) from classified_asks_live order by vehicle_id"""

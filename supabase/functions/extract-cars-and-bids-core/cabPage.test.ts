@@ -1,4 +1,4 @@
-import { balanced, cabCapturePredatesResult, cabLotPhotos, cabOtherLotPhotoKeys, cabPhotoSet, decode, easternToIso, parseCabDepth, parseEnd } from "./cabPage.ts";
+import { balanced, cabNoReserveBadge, cabCapturePredatesResult, cabLotPhotos, cabOtherLotPhotoKeys, cabPhotoSet, decode, easternToIso, parseCabDepth, parseEnd } from "./cabPage.ts";
 
 const eq = (a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
 
@@ -117,4 +117,77 @@ Deno.test("gallery reader drops cards even when the bid bar comes after the rail
     eq(d.photos.map(keyOf), ["3yvlj0Do-EpLCSxj/edit/jAdnL.jpg", "3yvlj0Do-MIQ9Hac/edit/wgwPO.jpg", "exterior/3yvlj0Do--qXdYyQ/edit/6hJFo.jpg"]);
     eq(d.photos.every((u) => u.includes("/cdn-cgi/image/width=2080,quality=70/")), true);
   }
+});
+
+Deno.test("Sold After is a separate agreement with no known sale date, not the auction high bid", () => {
+  const d = parseCabDepth(page('<li class="ended">Sold After for <span class="bid-value">$16,000</span></li>')
+    .replace("February 11th at 2:14 PM EST", "December 8th at 7:38 PM UTC"), new Date("2026-12-13T00:00:00Z"));
+  eq([d.outcome, d.amount, d.endedAt, d.postAuctionSale],
+    ["ended", null, "2026-12-08T19:38:00.000Z", { kind: "post_auction_sale", price: 16000, occurred_at: null }]);
+});
+
+Deno.test("older native comment markup and a bid without an explicit sale", () => {
+  const d = parseCabDepth(page('<li class="ended">Bid to <span class="bid-value">$5,100</span></li>')
+    .replace(' id="comment-c1"', ''), new Date("2026-12-13T00:00:00Z"));
+  eq([d.comments[0].id, d.outcome, d.amount, d.postAuctionSale], ["c1", "ended", 5100, null]);
+});
+
+Deno.test("expanded album uses ordered seller filenames only with a complete matching preview and count", () => {
+  const img = (file: string) => `<img src="${M}/width=100/9004/photos/${file}.jpg?t=1">`;
+  const anchor = (file: string) => `<div class="gallery-preview">${img(file)}</div>`;
+  const make = (...files: string[]) => `<div class="gallery-thumbs ">${files.map((f, i) =>
+    `<button aria-label="View image ${i+1}" class="thumb"><div>${img(f)}</div></button>`).join("")}</div>`;
+  const preview = anchor("Corvette8") + "All Photos (3)";
+  const full = make("Corvette1", "Corvette6", "Corvette8");
+  const read = (h: string) => parseCabDepth(h, new Date("2026-12-13"), "37D7O1q0").photos.map(keyOf);
+  eq(read(preview + full + img("outside")), ["Corvette1.jpg","Corvette6.jpg","Corvette8.jpg"]);
+  eq(read(full), []);
+  for (const bad of [make("A","B","C"), make("A","Corvette8","A"), make("A","Corvette8"),
+    full.replace("image 2","image 4"), full + full, full + card("FOREIGN1",img("Corvette6"))]) {
+    eq(read(preview + bad), ["Corvette8.jpg"]);
+  }
+});
+
+Deno.test("a single cross-listed photo stays out without discarding the other numbered frames", () => {
+  const img = (n: number) => `<img src="${M}/width=100/set/photos/Frame${n}.jpg">`;
+  const order = Array.from({ length: 12 }, (_, i) => i + 1);
+  const album = '<div class="gallery-thumbs ">' + order.map(n =>
+    `<button aria-label="View image ${n}">${img(n)}</button>`).join("") + "</div>";
+  const preview = order.slice(0, 9);
+  const read = (frames: number[], others: number[], strip = album) => {
+    const page = '<div class="gallery-preview">' + frames.map(img).join("") + "</div>All Photos (12)" +
+      strip + card("FOREIGN1", others.map(img).join(""));
+    return parseCabDepth(page, new Date("2026-12-13"), "30RQpBAV").photos.map(keyOf);
+  };
+  const names = (nums: number[]) => nums.map(n => `Frame${n}.jpg`);
+  eq(read(preview, [10]), names(order.filter(n => n !== 10)));
+  eq(read(preview, [1]), names(order.slice(1)));
+  eq(read(preview, [10,11]), names(preview));
+  eq(read(preview.slice(1), [11]), names(preview.slice(1)));
+  eq(read([...preview.slice(1), 13], [13, 11]), names(preview.slice(1)));
+  eq(read(preview, [10], album.replace("image 11", "image 12")), names(preview));
+});
+
+Deno.test("adjacent hidden label, closing bid and later agreement keep distinct amounts", () => {
+  const end = (txt: string) => page(`<li class="ended"><span class="tag d-none">Auction Ended</span><span class="value">${txt} <span class="bid-value">$8,100</span></span></li>`);
+  const notice = '<li data-id="rNvY5AxP" class="system-comment"><div class="content"><div class="message"><p>Reserve not met, bid to $8,000</p></div></div></li>';
+  const read = (h: string) => {
+    const d = parseCabDepth(h, new Date("2026-12-13"), "r4BgkBox");
+    return [d.outcome, d.amount, d.postAuctionSale?.price ?? null];
+  };
+  eq(read(end("Sold After for")+notice), ["reserve_not_met",8000,8100]);
+  eq(read(end("Sold After for")+notice.replace("system-comment","comment")), ["ended",null,8100]);
+  eq(read(end("Bid to")+notice), ["ended",8100,null]);
+  eq(read(end("Bid to")+notice.replace("8,000","8,100")), ["reserve_not_met",8100,null]);
+  eq(read(end("Sold for")+notice), ["sold",8100,null]);
+});
+
+Deno.test("no reserve comes only from this car's heading badge", () => {
+  const tag = '<span title="No reserve auctions" class="cnb-nr-tag ">No Reserve</span>';
+  const title = "<h1>Audi S5</h1>";
+  eq(cabNoReserveBadge(title + "<div><h2>" + tag + "Manual</h2></div>"), true);
+  eq(cabNoReserveBadge(title + "<h2>Manual</h2><p>Was there no reserve</p><h2>" + tag + "</h2>"), false);
+  eq(cabNoReserveBadge(title + '<div class="gallery-preview"><h2>' + tag + "</h2>"), false);
+  eq(cabNoReserveBadge(title + "<h2>No reserve</h2>"), false);
+  eq(cabNoReserveBadge("<h2>" + tag + "</h2>"), false);
 });

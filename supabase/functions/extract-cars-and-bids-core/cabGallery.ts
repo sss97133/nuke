@@ -1,0 +1,136 @@
+import { insertMissingVehicleImages } from "../_shared/vehicleImageWrite.ts";
+import { cabPhotoKey } from "./cabPage.ts";
+
+type Client = Parameters<typeof insertMissingVehicleImages>[0];
+
+export type ArchivedGallery = {
+  source_observation_id: string;
+  snapshot_id: string;
+  html_sha256: string;
+  byUrl: Map<string, { category: string; photo_id: string | number | null }>;
+  preview: boolean;
+};
+
+function lotId(url: string | null): string | null {
+  return url?.match(/^https?:\/\/(?:www\.)?carsandbids\.com\/auctions\/([A-Za-z0-9]+)(?:[/?#]|$)/i)?.[1] ?? null;
+}
+
+// A listing is one sighting of a vehicle. Its gallery cannot retire any earlier
+// sighting, even a smaller render or a photo missing from this capture.
+export async function saveCabGallery(
+  db: Client,
+  vehicleId: string,
+  listingUrl: string,
+  images: string[],
+  claimed: number | null,
+  archive?: ArchivedGallery,
+  verifyOnly = false,
+) {
+  let inserted = 0;
+  let landed = 0;
+  try {
+    const lot = lotId(listingUrl);
+    if (!lot) throw new Error("Missing Cars & Bids auction identity");
+    const gallery = new Map<string, string>();
+    for (const url of images) {
+      if (!/^https:\/\/media\.carsandbids\.com\//i.test(url)) throw new Error("Unexpected Cars & Bids image origin");
+      const key = cabPhotoKey(url);
+      if (!gallery.has(key)) gallery.set(key, url);
+    }
+
+    // Only keys in this gallery need to be retained in memory. An existing
+    // render prevents a duplicate, even if superseded. Only active rows with
+    // unambiguous attribution to this exact case-sensitive lot count as landed.
+    const missing = new Map(gallery);
+    const attributed = new Set<string>();
+    let cursor: string | null = null;
+    let position = 0;
+    for (;;) {
+      let query = db.from("vehicle_images")
+        .select("id,image_url,is_superseded,superseded_by,position,display_order,imported:exif_data->>imported_from,listing:exif_data->>source_url,discovery:exif_data->>discovery_url")
+        .eq("vehicle_id", vehicleId).order("id").limit(500);
+      if (cursor) query = query.gt("id", cursor);
+      const { data, error } = await query;
+      if (error || !Array.isArray(data)) throw new Error(error?.message ?? "Missing vehicle image inventory");
+      if (!data.length) break;
+      for (const row of data) {
+        position = Math.max(position, (row.position ?? 0) + 1, (row.display_order ?? 0) + 1, 1);
+        if (!row.image_url || !/^https:\/\/media\.carsandbids\.com\//i.test(row.image_url)) continue;
+        const key = cabPhotoKey(row.image_url);
+        if (!gallery.has(key)) continue;
+        missing.delete(key);
+        const sources = [row.listing, row.discovery].filter(Boolean);
+        if (!row.is_superseded && !row.superseded_by && row.imported === "cars_and_bids" && sources.length &&
+          sources.every((url) => lotId(url) === lot)) attributed.add(key);
+      }
+      const last = data[data.length - 1].id;
+      if (!last || last === cursor) throw new Error("Image inventory cursor did not advance");
+      cursor = last;
+      if (data.length < 500) break;
+    }
+    landed = attributed.size;
+    if (verifyOnly) return { inserted, landed, error: null };
+    if (archive) {
+      // Only extend the proven, formerly capped gallery. Never fill a hole
+      // inside its first 300 or recreate a previously withdrawn association.
+      if (gallery.size <= 300 || [...gallery.keys()].slice(0, 300).some(key => !attributed.has(key)) ||
+        landed + missing.size !== gallery.size || images.some(url => !archive.byUrl.has(url))) {
+        throw new Error("Unproven archive gallery prefix or conflicting image attribution");
+      }
+      if (archive.preview) return { inserted, landed, error: null };
+    }
+
+    // Keep requests small, preserving order across batches. On a partial write
+    // return only confirmed receipts. Replaying skips the already retained keys.
+    const fresh = [...missing.values()];
+    for (let start = 0; start < fresh.length; start += 100) {
+      const rows = fresh.slice(start, start + 100).map((url, i) => ({
+        vehicle_id: vehicleId,
+        image_url: url,
+        source: "external_import",
+        source_url: url,
+        // Match BaT source-link intake. External links are not pending
+        // analysis, even on a reader that only checks processing status.
+        ai_processing_status: "skipped",
+        ai_scan_metadata: {
+          image_intake: {
+            version: 1,
+            producer: archive ? "ingest-observation:cab_archived_gallery_v1" : "extract-cars-and-bids-core",
+            mode: "source_link_only",
+            analysis_requested: false,
+            reason: "external_link_analysis_requires_explicit_request",
+          },
+        },
+        is_external: true,
+        approval_status: "auto_approved",
+        is_approved: true,
+        redaction_level: "none",
+        position: position + start + i,
+        display_order: position + start + i,
+        is_primary: position + start + i === 0,
+        exif_data: {
+          source_url: listingUrl,
+          discovery_url: listingUrl,
+          imported_from: "cars_and_bids",
+          photos_on_page: gallery.size,
+          photos_claimed: claimed,
+          ...(archive && {
+            ...archive.byUrl.get(url),
+            source_observation_id: archive.source_observation_id,
+            snapshot_id: archive.snapshot_id,
+            html_sha256: archive.html_sha256,
+          }),
+        },
+      }));
+      const result = await insertMissingVehicleImages(db, vehicleId, rows, { select: "id" });
+      if (result.error) throw new Error(result.error.message);
+      const received = result.data?.length ?? 0;
+      inserted += received;
+      landed += received;
+      if (received !== rows.length) throw new Error("Gallery changed during insert or missing image receipts");
+    }
+    return { inserted, landed, error: null };
+  } catch (error) {
+    return { inserted, landed, error: error instanceof Error ? error.message : String(error) };
+  }
+}

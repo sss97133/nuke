@@ -156,3 +156,33 @@ BEGIN
   ASSERT (SELECT trim = 'Sierra Classic (test)' FROM public.vehicle_nomenclature WHERE vehicle_id = a), 'rule change not folded';
   RAISE NOTICE 'gm_truck_nomenclature_decode contract: ok';
 END $test$;
+
+-- gm_truck_tick_skip_record (20261213204100): a yield is written down, work clears the count
+\ir ../migrations/20261213204100_gm_truck_tick_skip_record.sql
+\ir ../migrations/20261213204100_gm_truck_tick_skip_record.sql
+DO $$
+DECLARE r jsonb; s public.gm_truck_decode_state%ROWTYPE;
+BEGIN
+  ASSERT (SELECT command ~ 'gm_truck_nomenclature_tick_run_v1\(300, 4000\)' AND schedule = '2-59/5 * * * *'
+            FROM cron.job WHERE jobname = 'gm-truck-nomenclature-decode'), 'job runs the recording tick on the same minutes';
+  ASSERT (SELECT count(*) FROM cron.job WHERE jobname = 'gm-truck-nomenclature-decode') = 1;
+  ASSERT NOT has_function_privilege('anon', 'public.gm_truck_nomenclature_tick_run_v1(integer,integer)', 'EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated', 'public.gm_truck_tick_record_v1(jsonb)', 'EXECUTE');
+  ASSERT has_function_privilege('service_role', 'public.gm_truck_nomenclature_tick_run_v1(integer,integer)', 'EXECUTE');
+  r := public.gm_truck_tick_record_v1('{"skipped": "disk busy"}');
+  r := public.gm_truck_tick_record_v1('{"skipped": "disk busy"}');
+  SELECT * INTO s FROM public.gm_truck_decode_state WHERE id;
+  ASSERT s.skips_since_work = 2 AND s.skips_total = 2 AND s.last_skip_reason = 'disk busy' AND s.last_skip_at IS NOT NULL, 'two yields counted';
+  ASSERT (r ->> 'skips_since_work')::int = 2 AND r ->> 'skipped' = 'disk busy', 'the result still says skipped';
+  r := public.gm_truck_nomenclature_tick_run_v1(300, 4000);
+  SELECT * INTO s FROM public.gm_truck_decode_state WHERE id;
+  ASSERT NOT r ? 'skipped' AND s.skips_since_work = 0 AND s.skips_total = 2 AND s.last_work_at IS NOT NULL AND s.last_tick_at IS NOT NULL,
+    'a working tick clears the run of yields and keeps the total';
+  BEGIN
+    PERFORM public.gm_truck_tick_record_v1(NULL);
+    RAISE EXCEPTION 'a null result was recorded';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM = 'a null result was recorded' THEN RAISE; END IF;
+  END;
+END $$;
+

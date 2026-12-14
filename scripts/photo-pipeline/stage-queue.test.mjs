@@ -265,11 +265,18 @@ test('deep reading: every answer the intake can give is a typed receipt', () => 
 test('keyed values: the number written, or the projection\'s own reason', () => {
   const kctx = { reader: 'r', promptVersion: 'byok_image_properties_v1' };
   const of = (projection, error) => { const r = receiptForKeyedResult({ projection, error }, kctx); return [r.outcome, r.error_class ?? r.detail.skipped ?? null, r.detail.values ?? null]; };
-  const base = { source_rows: 1, eligible_claims: 0, inserted: 0, duplicates: 0, failed: 0, deferred: {} };
+  const base = { current_reading_ids: ['30000000-0000-4000-8000-000000000009'], source_rows: 1, eligible_claims: 0, inserted: 0, duplicates: 0, failed: 0, deferred: {} };
   assert.deepEqual(of({ ...base, eligible_claims: 3, inserted: 3, verified: 3 }), ['succeeded', null, 3]);
-  assert.deepEqual(of({ ...base, eligible_claims: 3, inserted: 1, duplicates: 2 }), ['succeeded', null, 3], 'a claim the database already held counts: it is keyed');
-  const already = receiptForKeyedResult({ projection: { ...base, already_projected: 3 } }, kctx);
+  assert.deepEqual(of({ ...base, eligible_claims: 3, inserted: 1, duplicates: 2, verified: 3 }), ['succeeded', null, 3], 'a claim the database already held counts: it is keyed');
+  const already = receiptForKeyedResult({ projection: { ...base, already_projected: 3, already_projected_verified: 3 } }, kctx);
   assert.deepEqual([already.outcome, already.detail.values, already.detail.already_there], ['succeeded', 3, true]);
+  assert.deepEqual(of({ ...base, already_projected: 2, already_projected_superseded: 2 }), ['policy_skip', 'projection_retracted', 0]);
+  assert.deepEqual(of({ ...base, already_projected: 2, already_projected_superseded: 1, already_projected_verified: 1,
+    inserted: 1, eligible_claims: 1, verified: 1 }), ['succeeded', null, 2], 'only verified prior and new rows count');
+  for (const incomplete of [{ already_projected: 3 }, { inserted: 1, eligible_claims: 1 }, { eligible_claims: 2 },
+    { current_reading_ids: [], already_projected: 1, already_projected_verified: 1 }]) {
+    assert.deepEqual(of({ ...base, ...incomplete }), ['unavailable', 'projection_incomplete', 0]);
+  }
   for (const why of ['receipt_document', 'no_known_scalar_values', 'source_requires_review', 'image_not_eligible', 'child_not_public', 'not_current_byok_testimony']) {
     assert.deepEqual(of({ ...base, deferred: { [why]: 1 } }), ['policy_skip', why, 0], why);
   }
@@ -288,7 +295,7 @@ test('keyed values: the number written, or the projection\'s own reason', () => 
     assert.equal(receiptForKeyedResult({ projection }, kctx).detail.source_observation_id, '30000000-0000-4000-8000-000000000009', JSON.stringify(projection));
   }
   // no current reading, more than one, or a projection that never ran: no reading is named
-  for (const projection of [base, { ...base, current_reading_ids: [] }, { ...base, current_reading_ids: ['a', 'b'] }, { ...base, current_reading_ids: [5] }, { ...base, current_reading_ids: 'a' }]) {
+  for (const projection of [{ ...base, current_reading_ids: undefined }, { ...base, current_reading_ids: [] }, { ...base, current_reading_ids: ['a', 'b'] }, { ...base, current_reading_ids: [5] }, { ...base, current_reading_ids: 'a' }]) {
     assert.ok(!('source_observation_id' in receiptForKeyedResult({ projection }, kctx).detail), JSON.stringify(projection));
   }
   assert.ok(!('source_observation_id' in receiptForKeyedResult({ error: 'boom' }, kctx).detail));
