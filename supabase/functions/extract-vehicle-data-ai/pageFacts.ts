@@ -63,7 +63,7 @@ export function htmlToText(html: string): string {
 }
 
 function metaContent(html: string, key: string): string | null {
-  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${key.replace(/[\\^$.*+?()[\]{}|:]/g, '\\key.replace(/[:.]/g, '\\$&')')}["'][^>]*>`, 'i')
+  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${key.replace(/[\\^$.*+?()[\]{}|:]/g, '\\$&')}["'][^>]*>`, 'i')
   const tag = html.match(re)?.[0]
   if (!tag) return null
   const v = tag.match(/content=["']([^"']*)["']/i)?.[1]
