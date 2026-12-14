@@ -13,10 +13,10 @@ const hash = text => createHash('sha256').update(text).digest('hex');
 const origin = 'https://qkgaybvrernstplzjaam.supabase.co';
 const ensure = (ok, message) => { if (!ok) throw Error(message); };
 
-export function queryFor({ user, vehicle, after = zero }) {
+export function queryFor({ user, vehicle, after = zero, cohorts = false }) {
   const values = { owner: user, vehicle, after };
   ensure(Object.values(values).every(x => typeof x === 'string' && uuid.test(x)), 'expected lowercase UUIDs');
-  return readFileSync(new URL('./project-components.sql', import.meta.url), 'utf8')
+  return readFileSync(new URL(cohorts ? './component-cohorts.sql' : './project-components.sql', import.meta.url), 'utf8')
     .replace(/:(owner|vehicle|after)::uuid/g, (_, key) => "'" + values[key] + "'::uuid");
 }
 
@@ -116,11 +116,61 @@ async function post(path, key, body) {
   throw Error(path.split('/').pop() + ' HTTP ' + (res?.status ?? 'unknown') + ', reconcile before retry');
 }
 
+// Intersections count frames. Several positions can share one source reading.
+// Preserve unresolved conditions separately from an explicit answer of "none".
+export function cohorts(page, includeSources = false) {
+  ensure(page.allowed === true && page.truncated === false && Array.isArray(page.sightings)
+    && page.sightings.length <= 400, 'cohort scope unavailable or truncated');
+  const frames = new Map(), groups = new Map();
+  for (const r of page.sightings) {
+    ensure(uuid.test(r.frame) && uuid.test(r.parent) && uuid.test(r.observation)
+      && typeof r.subject_key === 'string' && Array.isArray(r.frame_conditions), 'invalid sighting');
+    if (!frames.has(r.frame)) frames.set(r.frame, { parts: new Set(), axes: new Map() });
+    const frame = frames.get(r.frame);
+    frame.parts.add(r.subject_key);
+    if (!frame.axes.has(r.subject_key)) frame.axes.set(r.subject_key, new Map());
+    const axes = frame.axes.get(r.subject_key);
+    for (const axis of r.frame_conditions) {
+      ensure(uuid.test(axis.observation) && typeof axis.property === 'string'
+        && typeof axis.value === 'string', 'invalid frame condition');
+      if (!axes.has(axis.property)) axes.set(axis.property, new Set());
+      axes.get(axis.property).add(axis.value);
+    }
+    if (!groups.has(r.subject_key)) groups.set(r.subject_key, new Set());
+    groups.get(r.subject_key).add(r.frame);
+  }
+  const positions = [];
+  for (const [position, ids] of groups) {
+    const overlap = new Map(), withPosition = new Map();
+    for (const id of ids) {
+      const {parts, axes} = frames.get(id);
+      for (const other of parts) {
+        if (other !== position) withPosition.set(other, (withPosition.get(other) ?? 0) + 1);
+      }
+      for (const [property, values] of axes.get(position)) {
+        const conflict = values.size > 1;
+        const value = conflict ? null : [...values][0];
+        const key = JSON.stringify([property,value]);
+        if (!overlap.has(key)) overlap.set(key, { property, value, conflict, frames: 0 });
+        overlap.get(key).frames++;
+      }
+    }
+    positions.push({position, frames: ids.size, shares_frame_with: Object.fromEntries(withPosition),
+      frame_conditions: [...overlap.values()]});
+  }
+  return { frames: frames.size, positions, ...(includeSources ? { sightings: page.sightings } : {}) };
+}
+
 export async function main(argv, env = process.env) {
   const { values } = parseArgs({ args: argv, options: {
     user: { type: 'string' }, vehicle: { type: 'string' }, after: { type: 'string' },
-    private: { type: 'boolean' }, apply: { type: 'string' }, journal: { type: 'string' },
+    private: { type: 'boolean' }, cohorts: { type: 'boolean' }, apply: { type: 'string' }, journal: { type: 'string' },
   } });
+  if (values.cohorts) {
+    ensure(values.apply === undefined && values.after === undefined && values.journal === undefined,
+      'cohorts are read-only and use the whole bounded vehicle scope');
+    return cohorts(pageFor(values), values.private);
+  }
   const result = await plan(values, pageFor(values));
   if (values.apply === undefined) {
     if (values.private) result.summary.review = result.candidates.map(({ token, input, box }) =>
