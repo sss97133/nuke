@@ -12,6 +12,9 @@ import { writeObservation } from "../_shared/observationWriter.ts"
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
 import { writeVehicle } from './vehicleWrite.ts'
 import { dedicatedExtractorDeferral, normalizeExtractedData } from './normalize.ts'
+import { extractPageFacts, factsPreamble, htmlToText, imagesFromMarkdown, MAX_GALLERY_IMAGES, type PageFacts } from './pageFacts.ts'
+import { resolveListing } from './priceKinds.ts'
+import { askForJson } from './llmJson.ts'
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
@@ -247,8 +250,12 @@ Deno.serve(async (req) => {
       }
     }
 
-    const contentToAnalyze = rawText || extractTextFromHTML(rawHtml)
+    // The page's own declarations (title, declared ask, gallery) are read without the model and put first,
+    // so the 30k cut never drops them.
+    const pageFacts: PageFacts | null = rawHtml ? extractPageFacts(rawHtml) : null
+    const contentToAnalyze = (pageFacts ? factsPreamble(pageFacts) : '') + (rawText || htmlToText(rawHtml))
     const contentPreview = contentToAnalyze.substring(0, 30000) // Limit to 30k chars
+    const pageImages = pageFacts?.images.length ? pageFacts.images : imagesFromMarkdown(rawText)
 
     // Build AI prompt for extraction
     const prompt = buildExtractionPrompt(url, contentPreview, source)
@@ -262,6 +269,7 @@ Deno.serve(async (req) => {
 
     // Get LLM config with automatic fallback chain
     // Google first (cheapest), Anthropic fallback, OpenAI last resort
+    const callChain = async (reminder: string | null): Promise<string> => {
     let llmConfig;
     let llmResponse;
     const providerModels: [LLMProvider, string][] = [
@@ -298,11 +306,11 @@ Deno.serve(async (req) => {
             },
             {
               role: 'user',
-              content: prompt
+              content: reminder ? prompt + '\n\n' + reminder : prompt
             }
           ], {
             temperature: 0.1,
-            maxTokens: 2000
+            maxTokens: 3000
           }),
           new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error(`LLM timeout after 30s (${provider}/${model})`)), 30_000)
@@ -327,23 +335,11 @@ Deno.serve(async (req) => {
       throw lastError || new Error(`All LLM providers failed: ${failedProviders.join('; ')}`);
     }
 
-    // Parse response - handle both JSON and text responses
-    let extractedJson;
-    try {
-      extractedJson = JSON.parse(llmResponse.content);
-    } catch {
-      // Try to extract JSON from response text
-      const jsonMatch = llmResponse.content.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        try {
-          extractedJson = JSON.parse(jsonMatch[0]);
-        } catch {
-          throw new Error('Failed to parse extracted JSON from LLM response');
-        }
-      } else {
-        throw new Error('Failed to parse LLM response as JSON');
-      }
+    return llmResponse.content
     }
+
+    // Parse the reply; if it can't be read, ask once more before failing.
+    const extractedJson: Record<string, any> = await askForJson(callChain)
 
     // Check if LLM explicitly said no vehicle data found
     if (extractedJson.no_vehicle_data === true) {
@@ -359,6 +355,25 @@ Deno.serve(async (req) => {
 
     // Validate and normalize extracted data
     const normalized = normalizeExtractedData(extractedJson, url)
+
+    // === PRICE KINDS ===
+    // The model sorts each amount by kind; the page text has to back it (priceKinds.ts). Only a verified ask
+    // reaches price/asking_price; a bid is current_bid; a sold price needs a verified sold state.
+    const listing = resolveListing(extractedJson, contentPreview, pageFacts?.declaredAsking ?? null)
+    if (listing.dropped.length) console.log(`[extract-vehicle-data-ai] price kinds dropped: ${listing.dropped.join(' | ')}`)
+    normalized.price = listing.asking_price
+    normalized.asking_price = listing.asking_price
+    normalized.sold_price = listing.sold_price
+    normalized.current_bid = listing.current_bid
+    normalized.estimate_low = listing.estimate_low
+    normalized.estimate_high = listing.estimate_high
+    normalized.listing_state = listing.state
+    normalized.listing_prices = listing
+    // The gallery comes from the page (see pageFacts.ts); anything the model still lists is added after it.
+    normalized.image_urls = [...new Set([...pageImages, ...(Array.isArray(normalized.image_urls) ? normalized.image_urls : [])])]
+      .filter((u: unknown): u is string => typeof u === 'string' && /^https?:\/\//.test(u))
+      .slice(0, MAX_GALLERY_IMAGES)
+    normalized.images = normalized.image_urls
 
     // === HALLUCINATION GUARD ===
     // Check if the content actually contains vehicle-related keywords.
@@ -423,6 +438,10 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Keep the sorted amounts in step with the guard above.
+    if (!normalized.price || !normalized.asking_price) { normalized.price = null; normalized.asking_price = null; listing.asking_price = null }
+    if (!normalized.sold_price) listing.sold_price = null
+
     // === FIELD-LEVEL EXTRACTION HEALTH LOGGING ===
     const overallConfidence = extractedJson.confidence || 0.8
     const healthLogger = new ExtractionLogger(supabase, {
@@ -482,9 +501,15 @@ Deno.serve(async (req) => {
       }
 
       // A listing has at least one of price / mileage / VIN / location. None → article.
+      // A sold or ended listing is a listing: its state is verified against the page, so it counts as a signal.
+      if (pageFacts?.titleYear && normalized.year && pageFacts.titleYear !== normalized.year) {
+        console.log(`[extract-vehicle-data-ai] Title year ${pageFacts.titleYear} disagrees with extracted year ${normalized.year}`)
+        return skipResponse('title_year_mismatch', { year: normalized.year, title_year: pageFacts.titleYear })
+      }
       const hasListingSignals = Boolean(
-        normalized.price || normalized.asking_price || normalized.sold_price ||
-        normalized.mileage || normalized.vin || normalized.location
+        normalized.price || normalized.asking_price || normalized.sold_price || normalized.current_bid ||
+        normalized.mileage || normalized.vin || normalized.location ||
+        ['sold', 'auction_ended_sold', 'auction_ended_unsold'].includes(listing.state)
       )
       if (!hasListingSignals) {
         console.log(`[extract-vehicle-data-ai] No listing signals (price/mileage/VIN/location) — skipping save`)
@@ -520,7 +545,7 @@ Deno.serve(async (req) => {
 
         // Fire-and-forget observation write
         if (vehicleId) {
-          const obsSkip = new Set(["discovery_url", "discovery_source", "source", "listing_source", "profile_origin", "status", "is_public", "image_urls"]);
+          const obsSkip = new Set(["discovery_url", "discovery_source", "source", "listing_source", "profile_origin", "status", "is_public", "image_urls", "images", "listing_prices"]);
           const obsFields: Record<string, any> = {};
           for (const [k, v] of Object.entries(normalized)) {
             if (v != null && !obsSkip.has(k)) obsFields[k] = v;
@@ -574,7 +599,7 @@ Deno.serve(async (req) => {
           const cleanedUrls = normalized.image_urls.filter((u: string) =>
             !JUNK_IMAGE_PATTERNS.some((p) => p.test(u))
           );
-          const candidateUrls: string[] = cleanedUrls.slice(0, 50)
+          const candidateUrls: string[] = cleanedUrls.slice(0, MAX_GALLERY_IMAGES)
 
           // NEVER DELETE vehicle_images — testimony, trust-invariant rule 1.
           // (2026-07-02 DNA audit: the old delete+reinsert here destroyed accrued
@@ -656,6 +681,9 @@ Deno.serve(async (req) => {
         data: normalized,
         vehicle_id: vehicleId,
         images_saved: imagesInserted,
+        images_found: normalized.image_urls.length,
+        listing_state: listing.state,
+        price_kinds_dropped: listing.dropped,
         confidence: extractedJson.confidence || 0.8,
         source: source || sourceSlug || 'unknown',
         extractionMethod: 'ai'
@@ -699,10 +727,14 @@ Extract the following fields as JSON:
   "engine": "Engine description (e.g. '5.0L V8', '2.5L Flat-4', '6.2L Supercharged V8')",
   "engine_size": "Displacement if found (e.g. '5.7L', '3.0L')",
   "mileage": null,
-  "price": null,
   "asking_price": null,
+  "current_bid": null,
   "sold_price": null,
+  "estimate_low": null,
+  "estimate_high": null,
   "sold_date": null,
+  "listing_state": "for_sale | auction_live | sold | auction_ended_sold | auction_ended_unsold | unknown",
+  "state_evidence": "a short VERBATIM quote from the page that shows the listing_state (required for any state except for_sale and unknown)",
   "color": null,
   "exterior_color": null,
   "interior_color": null,
@@ -710,9 +742,7 @@ Extract the following fields as JSON:
   "drivetrain": "RWD, FWD, AWD, or 4WD",
   "body_style": "Coupe, Sedan, Convertible, Pickup, SUV, Wagon, Hatchback, etc.",
   "title_status": "Clean, Salvage, Rebuilt, etc. if mentioned",
-  "description": "Full description text from the listing",
-  "images": ["url1", "url2"],
-  "image_urls": ["url1", "url2"],
+  "description": "The listing's description, at most 600 characters",
   "location": "City, State",
   "seller": "Seller name",
   "listing_title": "Full listing title",
@@ -722,58 +752,26 @@ Extract the following fields as JSON:
 CRITICAL RULES:
 - If the page content does NOT contain vehicle listing data, return: {"no_vehicle_data": true, "confidence": 0}
 - Do NOT fabricate or invent ANY data. Only extract what is ACTUALLY PRESENT in the content.
-- NEVER guess or estimate prices. If no price/sale amount is explicitly stated, set price/asking_price/sold_price to null.
+- Every amount has exactly one KIND, and goes only in the field of that kind:
+  asking_price = what the seller asks for THIS vehicle now ("Total Price", "Asking", "For $X"). A struck-through earlier price is not the ask.
+  current_bid = the current or highest bid on a live or ended auction ("Current Bid", "High Bid").
+  sold_price = what THIS vehicle sold for, only if the page states it ("Sold For", "Hammer price", "Winning bid").
+  estimate_low / estimate_high = an auction estimate range.
+  A bid is NEVER an asking_price. A listing with only a bid has asking_price null.
+- Amounts in "related", "similar", "recently sold" or other-vehicle sections belong to OTHER vehicles. Use only THIS page's vehicle (the one in the title).
+- listing_state: for_sale (an ordinary for-sale listing), auction_live (bidding is open), sold (a for-sale listing now marked sold), auction_ended_sold, auction_ended_unsold (ended with no sale or reserve not met), unknown. A sold or ended listing is still a vehicle listing: extract it fully. Menu items like "Sold Inventory" do not make a listing sold: quote the sentence or badge about THIS vehicle.
+- NEVER guess or estimate prices. If no amount is explicitly stated, leave the price fields null.
 - NEVER use round numbers like 50000, 25000, 100000 as prices unless the page EXPLICITLY states that exact amount.
-- For auction results: look for "sold for $X", "hammer price", "winning bid", "high bid" for sold_price.
 - Use the SPECIFIC model name from the listing. "F-150" not "Truck". "911 Carrera" not "Car". "Camaro" not "Coupe".
 - NORMALIZE make names: "Chevy" → "Chevrolet", "Merc"/"MB" → "Mercedes-Benz", "VW" → "Volkswagen"
 - Extract VIN if present (17 characters, no I/O/Q)
 - Extract year from title, heading, or description
 - Extract mileage: handle "56k miles", "56,000 miles", "56000" formats
-- Extract all image URLs found on the page
 - Return null for missing fields, not empty strings or guessed values
 - Set confidence (0-1) based on data quality: 0.9+ = clear listing with all key fields, 0.5-0.9 = partial data, <0.5 = minimal data
 - Only include fields that are actually found in the content
 
 Return ONLY valid JSON, no other text.`
-}
-
-/**
- * Extract text content from HTML
- */
-function extractTextFromHTML(html: string): string {
-  // Remove "Pending Organization Assignments" HTML blocks first
-  html = html.replace(/<div[^>]*style="[^"]*padding:\s*12px[^"]*background:\s*rgb\(254,\s*243,\s*199\)[^"]*"[^>]*>[\s\S]*?REJECT<\/div>/gi, '');
-  
-  // Remove scripts and styles
-  let text = html.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
-  text = text.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
-  
-  // Extract from common content elements
-  const patterns = [
-    /<h1[^>]*>([^<]+)<\/h1>/gi,
-    /<h2[^>]*>([^<]+)<\/h2>/gi,
-    /<h3[^>]*>([^<]+)<\/h3>/gi,
-    /<p[^>]*>([^<]+)<\/p>/gi,
-    /<div[^>]*>([^<]+)<\/div>/gi,
-    /<span[^>]*>([^<]+)<\/span>/gi,
-    /<li[^>]*>([^<]+)<\/li>/gi
-  ]
-
-  let extracted = ''
-  for (const pattern of patterns) {
-    const matches = html.matchAll(pattern)
-    for (const match of matches) {
-      extracted += match[1] + ' '
-    }
-  }
-
-  // Fallback: strip all HTML
-  if (extracted.length < 500) {
-    extracted = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
-  }
-
-  return extracted.trim()
 }
 
 /**
