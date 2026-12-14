@@ -46,6 +46,7 @@ interface RepeatInput {
     id: string; listing_url: string; platform: string; http_status: number; fetch_method: string;
     fetched_at: string; html: string; html_sha256: string;
   };
+  pinnedUnsold?: boolean;
   expectedSnapshot: string;
   digest: string;
 }
@@ -85,7 +86,8 @@ function checkPage(input: RepeatInput) {
   const bids = depth.comments.filter(c => c.bidAmount != null);
   // The existing auction-close trigger suppresses party notifications
   // for historical results arriving more than one hour after the close.
-  if (depth.outcome !== "sold" || depth.postAuctionSale || !depth.endedAt ||
+  const unsold = input.pinnedUnsold === true && depth.outcome === "reserve_not_met" && !depth.buyer;
+  if ((!unsold && depth.outcome !== "sold") || depth.postAuctionSale || !depth.endedAt ||
       !(Math.min(Date.parse(s.fetched_at), Date.now()) > Date.parse(depth.endedAt) + 3600000) || !depth.amount || depth.amount <= 0 ||
       !bids.length || bids.length !== depth.bidCount || Math.max(...bids.map(c => c.bidAmount!)) !== depth.amount ||
       depth.comments.length - bids.length !== depth.commentCount ||
@@ -94,7 +96,7 @@ function checkPage(input: RepeatInput) {
       !depth.photos.length || depth.photos.length !== depth.photoCountClaimed) {
     throw new CabMatchConflict("Incomplete C&B repeat close");
   }
-  return { baseModel, declared, day: depth.endedAt.slice(0, 10) };
+  return { baseModel, declared, unsold, headline, day: depth.endedAt.slice(0, 10) };
 }
 
 async function absent(query: any, label: string) {
@@ -132,10 +134,12 @@ function verifyContinuation(x: RepeatInput, receipt: any, event: any, auction: a
   if (!event && !auction) return;
   const { vehicleId, lot, depth, snapshot, digest } = x;
   const sameClose = (clock: string) => sameClock(clock, depth.endedAt!);
+  const sold = depth.outcome === "sold";
   if (!receipt?.id || !event?.id || event.vehicle_id !== vehicleId ||
       event.source_listing_id !== lot || event.source_platform !== "cars_and_bids" ||
-      event.event_type !== "auction" || event.event_status !== "sold" || event.final_price !== depth.amount ||
-      !sameClose(event.sold_at) || !sameClose(event.ended_at) || event.bid_count !== depth.bidCount ||
+      event.event_type !== "auction" || event.event_status !== depth.outcome ||
+      (sold ? event.final_price !== depth.amount || !sameClose(event.sold_at)
+        : event.current_price !== depth.amount || event.final_price != null || event.sold_at != null) || !sameClose(event.ended_at) || event.bid_count !== depth.bidCount ||
       event.comment_count !== depth.commentCount || event.seller_identifier !== depth.seller?.name ||
       !event.seller_external_identity_id || event.metadata?.seller_id !== x.sellerType ||
       event.metadata.seller_name !== depth.seller?.name || event.extraction_method !== "dom_parse" ||
@@ -146,7 +150,7 @@ function verifyContinuation(x: RepeatInput, receipt: any, event: any, auction: a
     throw new CabMatchConflict("Unproven C&B repeat event");
   }
   if (auction && (!auction.id || auction.vehicle_id !== vehicleId || auction.source !== "cars_and_bids" ||
-      auction.source_listing_id !== lot || auction.outcome !== "sold" || auction.winning_bid !== depth.amount ||
+      auction.source_listing_id !== lot || auction.outcome !== depth.outcome || (sold ? auction.winning_bid !== depth.amount : auction.winning_bid != null) ||
       auction.high_bid !== depth.amount || !sameClose(auction.auction_end_date) || auction.total_bids !== depth.bidCount ||
       auction.seller_name !== depth.seller?.name || auction.seller_type !== x.sellerType ||
       auction.raw_data?.repeat_event_id !== event.id || !sameClock(auction.raw_data.snapshot_fetched_at, snapshot.fetched_at) ||
@@ -179,40 +183,62 @@ export async function inspectRepeatThread(db: DB, vehicleId: string, auction: st
   return seen.size === expected.size ? held : null;
 }
 
-// Narrow admission for one older settled native lot on one unclaimed chassis.
+// A retained unsold lot may precede a later unsold BaT appearance. No sale
+// price or sale clock can exist on either side. Require matching native URL,
+// high bid, exact close and participation on the established BaT record.
+function laterUnsold(v: any, e: any, a: any, day: string) {
+  const url = e.source_url;
+  return e.source_platform === "bat" && a.source === "bat" &&
+    /^https:\/\/bringatrailer\.com\/listing\/[a-z0-9-]+$/.test(url) &&
+    e.source_listing_id === url.slice(8) && (a.source_listing_id == null || a.source_listing_id === e.source_listing_id) &&
+    [v.listing_url, v.discovery_url, a.source_url].every(u => u === url) &&
+    e.event_type === "auction" && e.event_status === "ended" && a.outcome === "reserve_not_met" &&
+    v.auction_outcome === a.outcome && v.auction_status === "ended" && v.sale_status === "ended" &&
+    [v.sale_price, v.sold_price, v.winning_bid, v.sale_date, e.final_price, e.sold_at, a.winning_bid].every(x => x == null) &&
+    v.high_bid > 0 && v.high_bid === e.current_price && v.high_bid === a.high_bid &&
+    e.bid_count > 0 && e.bid_count === a.total_bids && !e.price_basis_conflict && !a.price_basis_conflict &&
+    !e.metadata?.post_auction_sale && (v.auction_end_date == null || sameClock(v.auction_end_date, e.ended_at)) &&
+    sameClock(e.ended_at, a.auction_end_date) && e.ended_at.slice(0, 10) > day && Date.parse(e.ended_at) < Date.now();
+}
+
+// Narrow admission for one established native lot on one unclaimed chassis.
 // More complex histories remain held. All lookups are read-only and bounded.
 export async function proveCabRepeat(db: DB, input: RepeatInput) {
   const { vehicleId, url, lot, vin, year, make, snapshot } = input;
-  const { baseModel, declared, day } = checkPage(input);
+  const { baseModel, declared, day, unsold, headline } = checkPage(input);
   const [v, events, auctions] = await Promise.all([
     unique(db.from("vehicles")
-      .select("id,vin,year,make,model,listing_url,discovery_url,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,owner_id,user_id,uploaded_by,ownership_verified,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status")
+      .select("id,vin,year,make,model,listing_url,discovery_url,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,owner_id,user_id,uploaded_by,ownership_verified,auction_end_date,high_bid,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status")
       .in("vin", [vin, vin.toLowerCase()]).is("deleted_at", null), "repeat vehicle"),
     episodes(db.from("vehicle_events")
-      .select("id,metadata,extraction_method,extraction_source,extractor_version,bid_count,comment_count,seller_identifier,seller_external_identity_id,vehicle_id,source_listing_id,source_url,source_platform,event_type,event_status,final_price,ended_at,sold_at,duplicate_of_event_id,merged_from_vehicle_id,identity_check,sale_truth_role,source_suspect")
+      .select("id,metadata,extraction_method,extraction_source,extractor_version,bid_count,comment_count,seller_identifier,seller_external_identity_id,vehicle_id,source_listing_id,source_url,source_platform,event_type,event_status,current_price,price_basis_conflict,final_price,ended_at,sold_at,duplicate_of_event_id,merged_from_vehicle_id,identity_check,sale_truth_role,source_suspect")
       .eq("vehicle_id", vehicleId), url),
     episodes(db.from("auction_events")
-      .select("id,raw_data,high_bid,total_bids,seller_name,seller_type,vehicle_id,source_listing_id,source_url,source,outcome,winning_bid,auction_end_date,duplicate_of,merged_from_vehicle_id")
+      .select("id,raw_data,high_bid,price_basis_conflict,total_bids,seller_name,seller_type,vehicle_id,source_listing_id,source_url,source,outcome,winning_bid,auction_end_date,duplicate_of,merged_from_vehicle_id")
       .eq("vehicle_id", vehicleId), url),
   ]);
   const { earlier: e, current: event } = events;
   const { earlier: a, current: auction } = auctions;
-  if (v.id !== vehicleId || v.vin !== vin || v.year !== year || fold(v.make) !== fold(make) || fold(v.model) !== baseModel ||
+  if (v.id !== vehicleId || v.vin !== vin || v.year !== year || fold(v.make) !== fold(make) || (unsold
+      ? headline !== year + " " + fold(make) + " " + fold(v.model) || fold(input.model) !== fold(v.model)
+      : fold(v.model) !== baseModel) ||
       v.status !== "active" || !v.is_public || v.listing_kind !== "vehicle" || v.deleted_at || v.merged_into_vehicle_id ||
       v.owner_id || v.user_id || v.uploaded_by || v.ownership_verified) {
     throw new CabMatchConflict("Protected or mismatched C&B repeat vehicle");
   }
   const prior = fold(e.source_url);
-  if (!prior || !e.source_listing_id || !["cars_and_bids", "bat"].includes(e.source_platform) ||
+  if (e.vehicle_id !== v.id || a.vehicle_id !== v.id || a.duplicate_of || e.duplicate_of_event_id ||
+      e.merged_from_vehicle_id || a.merged_from_vehicle_id || e.identity_check === "mismatch" ||
+      e.sale_truth_role === "duplicate" || e.source_suspect?.length) throw new CabMatchConflict("Held C&B anchor");
+  if (unsold) {
+    if (!laterUnsold(v, e, a, day)) throw new CabMatchConflict("Unproven later unsold auction for C&B");
+  } else if (!prior || !e.source_listing_id || !["cars_and_bids", "bat"].includes(e.source_platform) ||
       (e.source_platform === "cars_and_bids"
         ? !prior.startsWith("https://carsandbids.com/auctions/" + fold(e.source_listing_id) + "/") ||
           fold(e.source_listing_id) === fold(lot)
         : !prior.startsWith("https://bringatrailer.com/listing/")) ||
       a.source !== e.source_platform || a.source_listing_id !== e.source_listing_id ||
       [v.listing_url, v.discovery_url, a.source_url].some(u => fold(u) !== prior) ||
-      e.vehicle_id !== v.id || a.vehicle_id !== v.id || a.duplicate_of || e.duplicate_of_event_id ||
-      e.merged_from_vehicle_id || a.merged_from_vehicle_id || e.identity_check === "mismatch" ||
-      e.sale_truth_role === "duplicate" || e.source_suspect?.length ||
       (v.auction_outcome && v.auction_outcome !== "sold") || (v.auction_status && v.auction_status !== "sold") ||
       v.sale_status !== "sold" || e.event_type !== "auction" || e.event_status !== "sold" || a.outcome !== "sold" ||
       !(v.sale_price > 0) || a.winning_bid !== v.sale_price || e.final_price !== v.sale_price ||

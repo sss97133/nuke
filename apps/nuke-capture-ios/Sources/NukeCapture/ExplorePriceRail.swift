@@ -221,7 +221,7 @@ struct ExplorePriceRailView: View {
     }
 
     private var accessibility: String {
-        var parts = ["\(item.amountLabel), \(LiveBoardView.bidNumber(item.amount))"]
+        var parts = ["\(item.amountLabel), \(item.displayedAmount)"]
         if let caption = rail.caption { parts.append(caption) }
         if let range = rail.rangeText { parts.append(range) }
         return parts.joined(separator: ", ")
@@ -511,6 +511,11 @@ struct ExploreWhyContent: View {
                         if let url = why.item.link { Link("Open original listing", destination: url) }
                     }
                 } else {
+                    if let disclosure = why.item.offerDisclosure {
+                        Section("Listing") {
+                            Text(disclosure).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     if why.rail.hasBand || why.rail.rough != nil {
                         Section { ExploreRelationChart(item: why.item, rail: displayedWhy.rail) }
                     }
@@ -688,16 +693,13 @@ struct ExploreConfigSection: View {
     private var traits: ExploreVehicleTraits { .of(item) }
 
     var body: some View {
-        if !traits.isEmpty {
+        if traits.bed != nil || (traits.drive != nil && !item.drivetrainAbsent) {
             Section("Vehicle details") {
-                if let d = traits.drive {
+                if let d = traits.drive, !item.drivetrainAbsent {
                     LabeledContent(d.value.rawValue) { Text(d.origin).foregroundStyle(.secondary) }
                 }
                 if let b = traits.bed {
                     LabeledContent(b.value.rawValue) { Text(b.origin).foregroundStyle(.secondary) }
-                }
-                if let c = traits.condition {
-                    LabeledContent(c.origin, value: c.value)
                 }
             }
         }

@@ -57,6 +57,22 @@ final class CardZoneTests: XCTestCase {
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "counts", stat: f.counts.first), face: f), .reader)
     }
 
+    func testSalesDateRequiresTheCorrectFoldAndAUsableRefresh() throws {
+        let now = try XCTUnwrap(ProfileClock.date("2026-12-13T23:00:00Z"))
+        let stamp = "2026-12-13T07:31:44.907096+00:00"
+        func clock(_ raw: String, _ measure: String = "confirmed_sale_v1") -> String {
+            let receipt = LedgerRefreshReceipt(refreshed_at: raw, populations: .init(
+                measure: measure, public_records: nil, mapped_sales: nil, by_house: nil))
+            return CardZonePresentation.salesClock(receipt, now: now)
+        }
+        let date = try XCTUnwrap(ProfileClock.date(stamp))
+        XCTAssertEqual(clock(stamp), "Sales refreshed " + date.formatted(date: .abbreviated, time: .shortened))
+        for value in [clock(stamp, "inventory"), clock("unknown"), clock("2026-12-14T01:00:00Z"),
+                      CardZonePresentation.salesClock(nil, now: now)] {
+            XCTAssertEqual(value, "Sales refresh date unknown")
+        }
+    }
+
     func testPanelDatesReadAsDays() {
         XCTAssertNotNil(CardZonePanel.day("2026-12-02T23:06:56.992+00:00"))
         XCTAssertNotNil(CardZonePanel.day("2026-12-02T23:06:56Z"))

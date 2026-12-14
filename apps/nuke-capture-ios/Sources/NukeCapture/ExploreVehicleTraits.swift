@@ -151,7 +151,7 @@ enum ExploreCardCopy {
     /// The amount, small, always next to what it means. A parts verdict replaces the cohort phrase (and
     /// "loose match") on the card; the sheet still explains the cohort.
     static func inline(item: ExploreFeedItem, rail: ExplorePriceRail) -> String {
-        let amount = LiveBoardView.bidNumber(item.amount)
+        let amount = item.displayedAmount
         if ExploreUserNote.partsVerdict(for: item) {
             return amount + " · Worth more as parts"
         }

@@ -208,3 +208,35 @@ Deno.test("resume only missing native posts and hold conflicting or unlinked bid
   await refuses(check([{ ...bid, auction_event_id: "older" }]));
   await refuses(check([{ ...bid, bid_amount: 19001 }]));
 });
+
+Deno.test("an earlier pinned unsold lot cannot turn a later unsold BaT appearance into a sale", async () => {
+  const x = capture();
+  x.depth.outcome = "reserve_not_met";
+  const input = { ...x, pinnedUnsold: true };
+  const page = "https://bringatrailer.com/listing/1993-ford-ranger-xlt";
+  const end = "2026-07-07T10:00:00Z";
+  const v = { ...owner, model: "Ranger XLT", listing_url: page, discovery_url: page,
+    sale_date: null, sale_price: null, sale_status: "ended", auction_outcome: "reserve_not_met",
+    auction_status: "ended", high_bid: 17000 };
+  const e = { ...event, source_platform: "bat", source_listing_id: page.slice(8), source_url: page,
+    event_status: "ended", final_price: null, current_price: 17000, bid_count: 7, ended_at: end };
+  const a = { ...auction, source: "bat", source_listing_id: null, source_url: page, outcome: "reserve_not_met",
+    winning_bid: null, high_bid: 17000, total_bids: 7, auction_end_date: end };
+  const db = (tables: Tables = {}) => reader({ vehicles: [v], vehicle_events: [e], auction_events: [a], ...tables });
+  const result = await proveCabRepeat(db(), input);
+  if (result.eventId || result.auctionId || result.existingReceipt) throw Error("adopted the later event");
+  await refuses(proveCabRepeat(db(), x));
+  for (const change of [{ auction_end_date: closed }, { sale_price: 1 }, { sale_date: "2026-07-07" }, { model: "Ranger" }, { owner_id: "claimed" }]) {
+    await refuses(proveCabRepeat(db({ vehicles: [{ ...v, ...change }] }), input));
+  }
+  for (const change of [{ event_status: "sold" }, { metadata: { post_auction_sale: true } }, { sold_at: end }, { current_price: 18900 }, { price_basis_conflict: true },
+    { duplicate_of_event_id: "other" }, { source_listing_id: "other" }, { identity_check: "mismatch" }]) {
+    await refuses(proveCabRepeat(db({ vehicle_events: [{ ...e, ...change }] }), input));
+  }
+  for (const change of [{ total_bids: 8 }, { source_listing_id: "other" }, { winning_bid: 17000 }, { outcome: "sold" }]) {
+    await refuses(proveCabRepeat(db({ auction_events: [{ ...a, ...change }] }), input));
+  }
+  await refuses(proveCabRepeat(db({ vehicle_events: [{ ...e, ended_at: closed }],
+    auction_events: [{ ...a, auction_end_date: closed }] }), input));
+  await refuses(proveCabRepeat(db({ vehicle_events: [e, event] }), input));
+});

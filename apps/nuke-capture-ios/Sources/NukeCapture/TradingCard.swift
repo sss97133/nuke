@@ -409,12 +409,23 @@ struct TradingCardPrint {
     /// The level (doctrine zone `figure`): horsepower only. The year is the name's, displacement and cylinders the
     /// engine spec's (card_zone_datums: one owner per datum), so they never print here as a second copy.
     var headline: (value: String, label: String)? {
-        guard let v = face?.headlineValue, let l = face?.headlineLabel, l == "HP" else { return nil }
+        guard !item.drivetrainAbsent, let v = face?.headlineValue, let l = face?.headlineLabel, l == "HP" else { return nil }
         return (v, l)
     }
 
+    private func visibleSpec(_ stat: CardFace.Stat) -> Bool {
+        guard item.kind == .classified else { return true }
+        if let status = item.offerTitleStatus, !CardFace.isPlaceholder(status),
+           stat.field == "title_status" || stat.label == "Title" {
+            return stat.value.lowercased() == status
+        }
+        guard item.drivetrainAbsent else { return true }
+        return !["Engine", "Trans", "Cyl", "Drive", "Fuel", "Cond"].contains(stat.label)
+            && !["engine", "transmission", "cylinders", "drivetrain", "fuel", "condition"].contains(stat.field ?? "")
+    }
+
     var stats: [CardFace.Stat] {
-        let facts = face?.stats ?? []
+        let facts = (face?.stats ?? []).filter(visibleSpec)
         guard item.odometerNote != nil else { return facts }
         // Never reintroduce a rolled clock as vehicle mileage through the record spec.
         return facts.filter { $0.field != "mileage" && $0.label != "Miles" }
@@ -439,7 +450,8 @@ struct TradingCardPrint {
         let engine = printed.first { $0.label == "Engine" }?.value
         let engineText = face.headlineBasis == "listing.cylinders" ? "\(face.cylinders ?? 0) cyl" : engine
         return face.listingFacts(engineShown: engineText).filter { f in
-            !printed.contains { $0.field == f.field } && !Self.placeholder(f.value)
+            visibleSpec(f)
+                && !printed.contains { $0.field == f.field } && !Self.placeholder(f.value)
         }
     }
 
@@ -451,13 +463,18 @@ struct TradingCardPrint {
 
     var amount: String? {
         guard let a = item.amount else { return nil }
-        if a <= 0 { return isLive ? "No bids yet" : nil }
-        return LiveBoardView.bidNumber(a)
+        return a > 0 || isLive ? item.displayedAmount : nil
     }
-    /// The amount is a number (not "No bids yet" or missing): drawn large.
+    /// Draw only positive amounts large.
     var hasAmountNumber: Bool { (item.amount ?? 0) > 0 }
     /// The rail's phrase, unless the analysis line prints the range (one statement of it on the face).
-    var phrase: String? { item.liveStatusUnavailable || analysis != nil ? nil : rail?.phrase }
+    var phrase: String? {
+        guard !item.liveStatusUnavailable, analysis == nil else { return nil }
+        if let asks = item.comparableAsks(at: ServerClock.now()) {
+            return "\(AskPlacement.dollars(asks.median)) median · \(asks.count) asks"
+        }
+        return rail?.phrase
+    }
     /// What the listing says. "No reserve" is the state mark's word on an open lot, so it is not printed again here.
     /// The listing's own claims line, less every part a spec already prints ("20,474 mi" beside MILES 20,474). The
     /// date the row was seen is not printed: it is the crawler's clock, not the car's (Skylar, 2026-12-04).
@@ -572,12 +589,13 @@ struct TradingCard<Art: View>: View {
 
     var body: some View {
         let item = print.item
-        let subject = VehicleIdentityArtwork.Subject(vehicleID: item.vehicleId?.uuidString,
-                                                     year: item.year, make: item.make, model: item.model)
+        let subject = item.cardSubject
         if subject.vehicleID != nil, subject.year != nil,
            NukeDisplay.text(subject.make) != nil, NukeDisplay.text(subject.model) != nil {
             VehicleIdentityArtworkReader(subject: subject, batch: true) { artwork in
-                face(artwork: artwork)
+                // Keep the listing's full trim in text if the artwork identifies only its family.
+                face(artwork: subject.model == item.model ? artwork : VehicleIdentityArtwork(
+                    make: artwork.make, model: nil, allowsBundledMake: artwork.allowsBundledMake))
             }
         } else {
             face(artwork: subject.unlinkedArtwork)
@@ -644,11 +662,11 @@ struct TradingCard<Art: View>: View {
                                                                      notice: credit?.notice ?? CardPrintCredit.installedNotice,
                                                                      hasPrintRecord: issue != nil))
                                 if layout.faceWidth - layout.labelWidth >= 74,
-                                   let count = print.item.lowestAskCount(at: ServerClock.now()) {
-                                    kit.zone("analysis", Text("Lowest of \(count)")
+                                   print.item.showsLowAsk(at: ServerClock.now()) {
+                                    kit.zone("analysis", Text("Low ask")
                                         .font(.caption2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.75)
                                         .frame(maxWidth: .infinity, minHeight: layout.stripHeight)
-                                        .accessibilityLabel("Low ask. Lowest of \(count) asks. Compare asking prices and sales."))
+                                        .accessibilityLabel("Low ask. Compare asking prices and sales."))
                                 } else { Spacer(minLength: 0) }
                             }
                             .frame(width: faceWidth, height: layout.stripHeight)
@@ -677,9 +695,7 @@ struct TradingCard<Art: View>: View {
                                               sourceLink: tap.zone == "set" && print.productionTier != nil
                                                   ? CardProductionEvidence.sourceURL(print.foil?.productionUrl) : nil,
                                               listingURL: print.item.link,
-                                              identitySubject: .init(vehicleID: print.item.vehicleId?.uuidString,
-                                                                     year: print.item.year, make: print.item.make,
-                                                                     model: print.item.model),
+                                              identitySubject: print.item.cardSubject,
                                               imprintCredit: credit, printIssue: issue, showcase: print.showcase) {
                                     withAnimation(ExploreGlassMotion.curve) { openZone = nil }
                                 }
@@ -1613,7 +1629,7 @@ private struct StagesFrame: View {
                 panel(p, ink: ink, banded: banded, shown: ladderSpecs, engaged: e != nil)
                 // The bottom corners: the venue's mark, and the set words with the set mark.
                 HStack(spacing: k.mm(0.8)) {
-                    k.sourceMark(height: 2.4)
+                    k.sourceMark(height: 3.1)
                     Spacer(minLength: k.mm(1))
                     k.built(HStack(spacing: k.mm(0.8)) {
                         if k.prints("set") {
@@ -1896,6 +1912,8 @@ private struct TechFrame: View {
                     if k.prints("engagement"), let e {
                         CardEngagementRow(k: k, e: e, labelInk: p.ink.mix(with: .white, by: 0.5), stroke: metal.mid.opacity(0.55))
                             .frame(height: k.mm(8.8))
+                    } else if k.prints("specs"), !p.item.qualifiers.isEmpty, cells.isEmpty || p.item.odometerNote != nil {
+                        k.qualifierStrip(ink: .white).frame(height: k.mm(6))
                     } else if k.prints("specs"), !cells.isEmpty {
                         specCells(p).frame(height: k.mm(8.8))
                     }
@@ -1907,12 +1925,12 @@ private struct TechFrame: View {
                     k.zone("set", HStack(spacing: k.mm(0.8)) {
                         CardSetMark(k: k, size: 2.5)
                         if k.prints("set") {
-                            Text(NukeDisplay.joined([k.cohort?.cohortLabel, p.face?.cardNumber, p.productionSummary]) ?? "Rarity not rated")
+                            Text(k.setWords)
                                 .lineLimit(2).minimumScaleFactor(0.85).monospacedDigit()
                         }
                     })
                     Spacer(minLength: k.mm(1))
-                    k.sourceMark(height: 2.4)
+                    k.sourceMark(height: 3.1)
                 }
                 .font(k.font(1.4, .bold, width: .condensed))
                 .foregroundStyle(.white.opacity(0.78))
@@ -2190,7 +2208,8 @@ private struct HouseFrame: View {
             // too small for either (card_density_steps) has no row, and the art window takes its 10.4 mm.
             let cells = k.prints("specs") ? specs(p) : []
             let flavor = cells.isEmpty && k.prints("location") ? p.item.location : nil
-            let dy: CGFloat = cells.isEmpty && flavor == nil ? 10.4 : 0
+            let decals = k.prints("specs") && !p.item.qualifiers.isEmpty && (cells.isEmpty || p.item.odometerNote != nil)
+            let dy: CGFloat = cells.isEmpty && flavor == nil && !decals ? 10.4 : 0
             // The analysis line takes the art window's foot when there is one.
             let analysed = p.analysis != nil
             k.window(art, 3.6, 10.6, 55.8, (analysed ? 43.6 : 47.4) + dy)
@@ -2206,7 +2225,12 @@ private struct HouseFrame: View {
                         HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
                             Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2.4 : 4.0, .bold)).monospacedDigit()
                                 .lineLimit(1).minimumScaleFactor(0.6)
-                            if !k.densityStep.compact_analysis, let phrase = p.phrase {
+                            if !k.densityStep.compact_analysis, let group = p.item.comparableAsks(at: ServerClock.now()) {
+                                Text("\(AskPlacement.dollars(group.median)) median\n\(group.count) asks")
+                                    .font(k.font(1.85, .semibold)).foregroundStyle(CardInk.black.opacity(0.78))
+                                    .lineLimit(2).minimumScaleFactor(0.85)
+                                    .alignmentGuide(.firstTextBaseline) { $0[.lastTextBaseline] }
+                            } else if !k.densityStep.compact_analysis, let phrase = p.phrase {
                                 Text(phrase).font(k.font(1.7)).foregroundStyle(CardInk.black.opacity(0.62))
                                     .lineLimit(1).minimumScaleFactor(0.7)
                             }
@@ -2239,35 +2263,39 @@ private struct HouseFrame: View {
             .box(k, 40, 59 + dy, 19.4, 9.4, .trailing)
 
             k.doubleRule(CardInk.black.opacity(0.3)).box(k, 3.6, 68.8 + dy, 55.8, 0.6)
-            if let flavor {
+            if decals {
+                VStack(alignment: .leading, spacing: k.mm(0.6)) {
+                    k.qualifierStrip(ink: CardInk.black)
+                    if k.prints("location"), let location = p.item.location {
+                        k.zone("location", Text(location).font(k.font(1.9, .medium)).foregroundStyle(CardInk.black).lineLimit(1))
+                    }
+                }.box(k, 3.6, 70, 55.8, 9, .leading)
+            } else if let flavor {
                 k.zone("location", Label { Text(flavor) } icon: { Image(systemName: "mappin.and.ellipse") }
                     .font(k.font(1.8)).foregroundStyle(CardInk.black.opacity(0.68)).lineLimit(2))
                     .box(k, 3.6, 70, 55.8, 9, .leading)
             }
-            HStack(spacing: k.mm(0.8)) {
-                ForEach(Array(cells.enumerated()), id: \.offset) { _, s in
-                    k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: 0) {
-                        Text(s.value).font(k.font(2.1, .semibold)).lineLimit(1).minimumScaleFactor(0.55)
-                            .foregroundStyle(CardInk.black)
-                        Text(s.presentationLabel).font(k.font(1.4, .medium)).foregroundStyle(CardInk.black.opacity(0.55))
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(k.plate(Rectangle(), CardInk.paper.mix(with: p.ink, by: 0.07), raised: false,
-                                        keyline: CardInk.black.opacity(0.25))))
-                }
+            if !decals && !cells.isEmpty {
+                k.specLine(p.stats.isEmpty ? cells : p.stats, label: CardInk.black.opacity(0.65), value: CardInk.black)
+                    .box(k, 3.6, 70, 55.8, 9, .leading)
             }
-            .box(k, 3.6, 70, 55.8, 9)
 
             // The venue's mark (no "Photo" before it: the mark is the source) and the rarity: tier and cited
             // production, never the era's name; below the set's rank only its mark.
             HStack(spacing: k.mm(0.8)) {
-                k.sourceMark(height: 2.8)
+                k.sourceMark(height: 4.2)
+                if p.item.kind == .classified {
+                    let now = ServerClock.now()
+                    if p.item.postedWord == "posted", let date = p.item.postedAt, date <= now {
+                        k.source(Text("Posted " + ExploreAnalytics.ago(date, now: now)).lineLimit(1))
+                    } else if let date = p.item.ingestedAt, date <= now {
+                        k.source(Text("First seen " + ExploreAnalytics.ago(date, now: now)).lineLimit(1))
+                    }
+                }
                 Spacer(minLength: k.mm(1))
                 k.built(HStack(spacing: k.mm(0.6)) {
                     if k.prints("set") {
-                        Text(NukeDisplay.joined([k.cohort?.cohortLabel, p.face?.cardNumber,
-                                                 p.productionSummary])
-                             ?? "Rarity not rated")
+                        Text(k.setWords)
                             .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.trailing).monospacedDigit()
                     }
                     CardSetMark(k: k, size: 2.6)
@@ -2356,7 +2384,7 @@ private struct ArcaneFrame: View {
 
                 rulesBox(p, ink: ink)
                     .overlay(alignment: .bottomTrailing) {
-                        if k.prints("figure"), let hp = p.face?.horsepower, let tq = p.face?.torque {
+                        if k.prints("figure"), !p.item.drivetrainAbsent, let hp = p.face?.horsepower, let tq = p.face?.torque {
                             k.zone("pt", Text("\(hp)/\(tq)")
                                 .font(k.font(2.4, .bold, .serif)).monospacedDigit()
                                 .foregroundStyle(CardInk.black)
@@ -2379,7 +2407,7 @@ private struct ArcaneFrame: View {
                 .font(k.font(1.3, .semibold))
                 .foregroundStyle(.white.opacity(0.85))
                 .frame(minHeight: k.mm(3.2))
-                .padding(.trailing, k.prints("figure") && p.face?.horsepower != nil && p.face?.torque != nil ? k.mm(13) : 0)
+                .padding(.trailing, k.prints("figure") && !p.item.drivetrainAbsent && p.face?.horsepower != nil && p.face?.torque != nil ? k.mm(13) : 0)
             }
             .padding(.top, k.mm(3.8)).padding(.bottom, k.mm(3.2)).padding(.horizontal, k.mm(4.2))
             .frame(width: k.mm(63), height: k.mm(88), alignment: .top)
@@ -2837,19 +2865,14 @@ private extension CardKit {
         }
     }
 
-    /// The set words (doctrine: set): the cohort the data places the car in (never a name we gave it), the card number,
-    /// and the rarity with its cited production, or the rarity's honest absence.
+    /// Never present the growing catalogue as a production run.
     var setWords: String {
-        NukeDisplay.joined([cohort?.cohortLabel, print.face?.cardNumber,
-                            print.productionSummary])
-            ?? "Rarity not rated"
+        let number = print.face.flatMap { $0.vehicleId == print.item.vehicleId ? $0.cardNo : nil }
+        return NukeDisplay.joined([number.flatMap { $0 > 0 ? "Catalogue #\($0)" : nil }, print.builtLine]) ?? "Catalogue"
     }
 
-    /// The set words stay on one line. The shorter form retains the catalogue and rarity status. Wrapping put the second line on the bottom border (live
-    /// lot, Battle, 2026-12-04).
     func setText(_ alignment: TextAlignment) -> some View {
-        let short = NukeDisplay.joined([cohort?.cohortLabel, print.face?.cardNumber,
-                                        print.productionTier?.title ?? print.productionSummary]) ?? "Rarity not rated"
+        let short = print.builtLine ?? setWords
         return ViewThatFits(in: .horizontal) {
             Text(setWords).lineLimit(1).fixedSize()
             Text(short).lineLimit(1).fixedSize()
@@ -2872,6 +2895,20 @@ private extension CardKit {
             .overlay { if edge { windowEdge() } }
     }
 
+    func qualifierStrip(ink: Color) -> some View {
+        zone("source", HStack(spacing: mm(0.7)) {
+            ForEach(print.item.qualifiers) { fact in
+                Text(fact.decal)
+                    .font(font(2.1, .heavy, width: .condensed, italic: fact.label == "Drive"))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.horizontal, mm(0.9)).padding(.vertical, mm(0.5))
+                    .foregroundStyle(ink)
+                    .overlay(ChamferShape(cut: mm(0.7)).stroke(ink, lineWidth: max(1, mm(0.18))))
+                    .accessibilityLabel(Text("\(fact.label), \(fact.value)"))
+            }
+        }.accessibilityElement(children: .combine))
+    }
+
     /// Whole specs on one line, as many as fit, then "+n" for the rest (doctrine: specs, overflow to the panel).
     func specLine(_ all: [CardFace.Stat], label: Color, value: Color, size: CGFloat = 1.4) -> some View {
         ViewThatFits(in: .horizontal) {
@@ -2891,6 +2928,7 @@ private extension CardKit {
                 }
                 .lineLimit(1)
             }
+            zone("bar", Text("\(all.count) specs").font(font(size, .bold)).foregroundStyle(value))
         }
     }
 }
@@ -3034,6 +3072,13 @@ struct CardZoneTap: Equatable, Identifiable {
 
 /// A card's visual encoding is explained on demand; its first label names the vehicle information.
 enum CardZonePresentation {
+    /// This clock belongs to the confirmed sale fold, never to the tap.
+    static func salesClock(_ receipt: LedgerRefreshReceipt?, now: Date) -> String {
+        guard let receipt, receipt.isConfirmedSaleMeasure, let raw = receipt.refreshed_at,
+              let date = ProfileClock.date(raw), date <= now else { return "Sales refresh date unknown" }
+        return "Sales refreshed " + date.formatted(date: .abbreviated, time: .shortened)
+    }
+
     static func title(_ zone: String) -> String {
         switch CardZoneKey(rawValue: zone) {
         case .state: return "Listing status"
@@ -3250,6 +3295,8 @@ struct CardZonePanel: View {
     @State private var fieldDrill: SpecDrill?
     /// The make zone's reader (get_make_market_stats); nil until read or when the read fails.
     @State private var makeStats: MakeMarketStats?
+    @State private var makeModels: [LedgerNode] = []
+    @State private var salesReceipt: LedgerRefreshReceipt?
     /// Explore's search, when the panel sits inside Explore: a model row searches the make and model.
     @Environment(\.exploreSearch) private var exploreSearch
 
@@ -3355,7 +3402,9 @@ struct CardZonePanel: View {
             } else {
                 ProgressView("Reading source…").controlSize(.small)
             }
-            if let r = rule {
+            if tap.zone == "make" || tap.zone == "set" {
+                EmptyView()
+            } else if let r = rule {
                 DisclosureGroup("How this is shown") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(r.conversion).font(.footnote)
@@ -3445,7 +3494,19 @@ struct CardZonePanel: View {
         case .reader:
             VStack(alignment: .leading, spacing: 4) {
                 if tap.zone == "set", let vehicleId {
+                    if let face, face.vehicleId == vehicleId, let n = face.cardNo, let total = face.cardTotal, n > 0, total >= n {
+                        Text("Nuke recorded this car as #\(n) of \(total) in its make and model catalogue. The total grows as cars are added.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     CardProductionEvidencePanel(vehicle: vehicleId).id(vehicleId)
+                } else if tap.zone == "make" {
+                    if !makeModels.isEmpty {
+                        modelSales
+                    } else if let stats = makeStats, stats.line != nil || !stats.models().isEmpty {
+                        makeMarket(stats)
+                    } else {
+                        Text("No market figures available for this make.").font(.footnote)
+                    }
                 } else {
                     line("Source", CardZonePresentation.source(tap.zone))
                     if let link = sourceLink {
@@ -3456,7 +3517,7 @@ struct CardZonePanel: View {
                         .buttonStyle(.plain)
                     }
                 }
-                if tap.zone == "make", let stats = makeStats { makeMarket(stats) }
+
             }
         }
     }
@@ -3511,6 +3572,33 @@ struct CardZonePanel: View {
         return d?.formatted(date: .abbreviated, time: .omitted)
     }
 
+    private var modelSales: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Recorded sales · all years").font(.headline)
+            Text(CardZonePresentation.salesClock(salesReceipt, now: ServerClock.now()))
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("card-sales-clock")
+            Text("Model · sales · median price").font(.caption).foregroundStyle(.secondary)
+            ForEach(makeModels, id: \.name) { model in
+                let row = HStack {
+                    Text(model.name).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(model.count.formatted())
+                    if let median = model.median_price, median > 0 {
+                        Text(AskPlacement.dollars(median)).fontWeight(.semibold)
+                    }
+                }.monospacedDigit().frame(minHeight: 44).contentShape(Rectangle())
+                if let exploreSearch, let make = printed("make") {
+                    Button { close(); exploreSearch("\(make) \(model.name)") } label: { row }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("card-make-model")
+                        .accessibilityHint("Search this model in Explore")
+                } else { row }
+                Divider()
+            }
+        }
+    }
+
     /// The make's market from its reader: listings and share sold, then its most-listed models, each a search for the
     /// make and model in Explore when the panel sits there (otherwise plain rows).
     @ViewBuilder private func makeMarket(_ stats: MakeMarketStats) -> some View {
@@ -3543,15 +3631,28 @@ struct CardZonePanel: View {
         prov = nil
         provFailed = false
         makeStats = nil
+        makeModels = []
+        salesReceipt = nil
         let rules = await CardZoneRules.all()
         guard !Task.isCancelled, requested == readKey, account == SupabaseService.currentUserId else { return }
         rule = CardZoneRules.rule(tap.zone, frame: frame, in: rules)
         if tap.zone == "make", let make = printed("make"), !make.isEmpty {
-            let stats: MakeMarketStats? = try? await SupabaseService.client
-                .rpc("get_make_market_stats", params: ["p_make": make])
-                .execute().value
+            async let receipt = LedgerMap.refreshReceipt()
+            let models = (try? await LedgerMap.models(make: make)) ?? []
+            let clock = await receipt
             guard !Task.isCancelled, requested == readKey, account == SupabaseService.currentUserId else { return }
-            makeStats = stats
+            salesReceipt = clock
+            let subject = identitySubject?.model?.lowercased() ?? ""
+            let matches = models.filter { $0.count > 0 && !$0.name.isEmpty }
+            let current = matches.first { $0.name.lowercased() == subject }
+            makeModels = Array(([current].compactMap { $0 } + matches.filter { $0.name != current?.name }).prefix(5))
+            if makeModels.isEmpty {
+                let stats: MakeMarketStats? = try? await SupabaseService.client
+                    .rpc("get_make_market_stats", params: ["p_make": make])
+                    .execute().value
+                guard !Task.isCancelled, requested == readKey, account == SupabaseService.currentUserId else { return }
+                makeStats = stats
+            }
         }
         if case .record(let field) = source, let vid = vehicleId {
             do {

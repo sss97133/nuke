@@ -11,7 +11,7 @@ final class ExploreFindsTests: XCTestCase {
                      itemURL: String? = nil, year: Int = 1972, below: Int = 1) throws -> ExploreFeedItem {
         let stamp = now.addingTimeInterval(-3600).formatted(.iso8601)
         let slice: [String: Any] = ["year_from": year, "year_to": year, "thin": false, "as_of": stamp,
-                                    "n": 22, "at_or_below": below, "p25": 18125, "p50": 25000, "p75": 29100]
+                                    "n": 22, "by_source": ["Craigslist": 22], "at_or_below": below, "p25": 18125, "p50": 25000, "p75": 29100]
         var row: [String: Any] = [
             "event_id": "id\(n)", "vehicle_id": String(format: "00000000-0000-4000-8000-%012d", vehicle ?? n),
             "url": source == "ebay_motors" ? "https://www.ebay.com/itm/\(n)" : "https://www.craigslist.org/view/d/fixture/\(n)",

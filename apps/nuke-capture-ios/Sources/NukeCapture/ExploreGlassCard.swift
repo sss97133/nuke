@@ -60,7 +60,7 @@ struct ExploreGlassOverlay: View {
                     }
                     Spacer(minLength: 0)
                     HStack(alignment: .bottom, spacing: NukeSpace.sm) {
-                        if visible, let amt = item.amount { price(amt, now: now) }
+                        if visible, item.amount != nil { price(now: now) }
                         Spacer(minLength: 0)
                         if visible, let ends = item.endsAt { clock(ends: ends, now: now) }
                     }
@@ -86,7 +86,7 @@ struct ExploreGlassOverlay: View {
 
     /// The price is the one prominent control: a glass button that opens the evidence behind it. Without
     /// evidence to open it is a reading on clear glass, never dressed as a button.
-    @ViewBuilder private func price(_ amt: Double, now: Date) -> some View {
+    @ViewBuilder private func price(now: Date) -> some View {
         let action: (() -> Void)? = onWhy ?? {
             guard let onDrill, hasBidReading, item.kind == .live else { return nil }
             return { onDrill(ExploreCardDrill(kind: .bid, item: item)) }
@@ -97,7 +97,7 @@ struct ExploreGlassOverlay: View {
                 Haptics.drill(depth: 1)
                 action()
             } label: {
-                priceContent(amt, tappable: true, now: now)
+                priceContent(tappable: true, now: now)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(shape)
@@ -105,7 +105,7 @@ struct ExploreGlassOverlay: View {
             .glassEffectTransition(.matchedGeometry)
             .accessibilityHint(Text("Shows the evidence behind this price."))
         } else {
-            priceContent(amt, tappable: false, now: now)
+            priceContent(tappable: false, now: now)
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .glassEffect(.clear, in: rail?.hasBand == true ? AnyShape(RoundedRectangle(cornerRadius: 20, style: .continuous)) : AnyShape(Capsule()))
                 .glassEffectID("price", in: glass)
@@ -113,7 +113,7 @@ struct ExploreGlassOverlay: View {
         }
     }
 
-    private func priceContent(_ amt: Double, tappable: Bool, now: Date) -> some View {
+    private func priceContent(tappable: Bool, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Text(ExploreCardOverlay.priceLabel(item: item, now: now))
@@ -126,7 +126,7 @@ struct ExploreGlassOverlay: View {
             if let rail {
                 ExplorePriceRailView(item: item, rail: rail, showsLabel: false, onGlass: true)
             } else {
-                Text(LiveBoardView.bidNumber(amt)).font(.nukeBigNumber).foregroundStyle(.primary)
+                Text(item.displayedAmount).font(.nukeBigNumber).foregroundStyle(.primary)
             }
         }
         .frame(minHeight: NukeSize.minTap)
