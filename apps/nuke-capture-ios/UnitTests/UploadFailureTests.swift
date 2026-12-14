@@ -309,6 +309,98 @@ extension UploadFailureTests {
         }
     }
 
+    private func storedItem(_ row: VehicleImageRow) throws -> UploadItem {
+        UploadItem(assetID: row.exif_data.uuid, sha256: try XCTUnwrap(row.file_hash),
+                   storagePath: try XCTUnwrap(row.storage_path), fileName: "stage.bin", mimeType: row.mime_type,
+                   seenKey: "frame.heic|123", userID: row.user_id, row: try JSONEncoder().encode(row),
+                   privacyReceipt: nil, state: .uploaded)
+    }
+
+    func testRestartConfirmsMultipleStoredOriginalsInOneAccountReadAndRetainsUnprovenItems() async throws {
+        let client = captureClient
+        let rows = try (0..<8).map { try capture(client, asset: "fixture/\($0)") }
+        var q = UploadQueueState()
+        for row in rows { q.enqueue(try storedItem(row)) }
+        q = try JSONDecoder().decode(UploadQueueState.self, from: JSONEncoder().encode(q))
+        let first = try XCTUnwrap(q.nextStoredRetry(userID: account, inFlight: []))
+        let batch = q.storedReceiptBatch(startingWith: first, inFlight: [])
+        var replies = try rows.dropLast().map(receipt)
+        replies[1]["is_superseded"] = .bool(true)
+        replies[2]["user_id"] = .string(FixtureBackend.providerId)
+        replies[3]["file_hash"] = .string(String(repeating: "b", count: 64))
+        replies[4]["is_sensitive"] = .bool(true)
+        replies.append(replies[5]) // Ambiguous receipt
+        CaptureHTTP.stub([(200, try JSONEncoder().encode(Array(replies.reversed())))])
+        let confirmed = try await SupabaseService.confirmedStoredUploads(batch, userID: account, using: client) { self.account }
+        XCTAssertEqual(confirmed.map(\.assetID), ["fixture/0", "fixture/6"])
+        XCTAssertEqual(CaptureHTTP.requests.map { $0.0.httpMethod }, ["GET"])
+        let url = try XCTUnwrap(CaptureHTTP.requests.first?.0.url)
+        let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(params.first { $0.name == "user_id" }?.value, "eq.\(account)")
+        XCTAssertEqual(params.first { $0.name == "source" }?.value, "eq.\(Config.sourceTag)")
+        let ids = try XCTUnwrap(params.first { $0.name == "id" }?.value)
+        XCTAssertTrue(ids.hasPrefix("in.("))
+        for row in rows { XCTAssertTrue(ids.contains(try XCTUnwrap(row.id).uuidString)) }
+        for item in confirmed {
+            XCTAssertTrue(q.complete(item, currentUserID: account, dayKey: "day", identityMethodVersion: "method"))
+            XCTAssertFalse(q.complete(item, currentUserID: account, dayKey: "day"))
+        }
+        XCTAssertEqual(q.items.count, 6)
+        XCTAssertEqual(q.landedToday, 2)
+        XCTAssertEqual(q.identityFollowups?.count, 2)
+    }
+
+    func testStoredReceiptBacklogDrainsAcrossRestartsWithoutReplayingInserts() async throws {
+        let client = captureClient
+        var q = UploadQueueState()
+        for i in 0..<90 {
+            let row = try capture(client, asset: "fixture/\(i)")
+            q.enqueue(try storedItem(row))
+        }
+        for _ in 0..<12 {
+            q = try JSONDecoder().decode(UploadQueueState.self, from: JSONEncoder().encode(q))
+            let first = try XCTUnwrap(q.nextStoredRetry(userID: account, inFlight: []))
+            let batch = q.storedReceiptBatch(startingWith: first, inFlight: [])
+            let replies = try batch.map { try receipt($0.stagedRow()) }
+            CaptureHTTP.stub([(200, try JSONEncoder().encode(replies))])
+            let confirmed = try await SupabaseService.confirmedStoredUploads(batch, userID: account, using: client) { self.account }
+            XCTAssertEqual(CaptureHTTP.requests.map { $0.0.httpMethod }, ["GET"])
+            XCTAssertTrue(confirmed.contains(first))
+            for item in confirmed {
+                XCTAssertTrue(q.complete(item, currentUserID: account, dayKey: "day", identityMethodVersion: "method"))
+            }
+        }
+        XCTAssertTrue(q.items.isEmpty)
+        XCTAssertEqual(q.landedByUser?[account], 90)
+        XCTAssertEqual(q.identityFollowups?.count, 90)
+    }
+
+    func testStoredReadRequiresCurrentAccountAndDeterministicStagedID() async throws {
+        let client = captureClient, row = try capture(client)
+        var legacy = row, tampered = row
+        legacy.id = nil
+        tampered.id = UUID()
+        let owned = try storedItem(row)
+        var queued = owned
+        queued.state = .queued
+        let other = try storedItem(capture(client, user: FixtureBackend.providerId))
+        CaptureHTTP.stub([])
+        let excluded = try await SupabaseService.confirmedStoredUploads(
+            [try storedItem(legacy), try storedItem(tampered), queued, other], userID: account, using: client) { self.account }
+        XCTAssertTrue(excluded.isEmpty)
+        XCTAssertTrue(CaptureHTTP.requests.isEmpty)
+        CaptureHTTP.stub([(200, try JSONEncoder().encode([receipt(row)]))])
+        var checks = 0
+        do {
+            _ = try await SupabaseService.confirmedStoredUploads([owned], userID: account, using: client) {
+                checks += 1
+                return checks == 1 ? self.account : FixtureBackend.providerId
+            }
+            XCTFail("Session changed while awaiting the read")
+        } catch ImageLandingError.accountChanged { }
+        XCTAssertEqual(CaptureHTTP.requests.map { $0.0.httpMethod }, ["GET"])
+    }
+
     func testLegacyQueueReplaySanitizesClaimsAndChecksForLostResponse() async throws {
         let client = captureClient, row = try capture(client)
         var old = try JSONDecoder().decode(JSONObject.self, from: JSONEncoder().encode(row))
