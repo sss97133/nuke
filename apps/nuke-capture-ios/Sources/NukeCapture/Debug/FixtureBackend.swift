@@ -91,14 +91,14 @@ enum FixtureBackend {
         if name == "market_pulse_live" {
             return ok("""
             {"auctions":[["\(navigationVehicleId)",1973,"Fixture","Coupe",5000,"2099-11-27T12:00:00Z",
-              "2026-11-27T10:00:00Z",null,"http://[",false,
+              "2026-11-27T10:00:00Z",null,"https://fixture.nuke.invalid/cover.jpg",false,
               "https://bringatrailer.com/listing/fixture/","Fixture auction",null,null,null,null,null]]}
             """)
         }
         if scenario.hasPrefix("browse-partial-empty") { return ok(#"{"population":{},"asks":[]}"#) }
         return ok("""
         {"population":{},"asks":[{"event_id":"fixture-ask","source":"classified",
-         "title":"Fixture classified","ask":10000,"image":"http://["}]}
+         "title":"Fixture classified","ask":10000,"image":"https://fixture.nuke.invalid/cover.jpg"}]}
         """)
     }
 
@@ -110,7 +110,7 @@ enum FixtureBackend {
             guard scenario == "browse-paging-auction-failure" else { return ok(#"{"auctions":[]}"#) }
             let rows: String = (0..<41).map { index -> String in
                 let id = String(format: "00000000-0000-4000-8000-%012d", index + 1)
-                let image = index == 0 || index == 40 ? #""http://[""# : "null"
+                let image = index == 0 || index == 40 ? #""https://fixture.nuke.invalid/cover.jpg""# : "null"
                 let end = index == 40 ? "2099-11-28T12:00:00Z" : "2099-11-27T12:00:00Z"
                 return #"["\#(id)",1973,"Fixture","Coupe",5000,"\#(end)",null,null,\#(image),false,null,"Fixture auction \#(index)",null,null,null,null,null]"#
             }.joined(separator: ",")
@@ -137,7 +137,7 @@ enum FixtureBackend {
             let visible = scenario.hasSuffix("-ceiling")
                 ? (number == 0 && scenario != "browse-paging-live-failed-ceiling")
                 : (number == finalOffset || (number == 0 && !noFirstCard))
-            let image = visible ? #""http://[""# : "null"
+            let image = visible ? #""https://fixture.nuke.invalid/cover.jpg""# : "null"
             return #"{"event_id":"fixture-page-\#(number)","source":"classified","title":"Fixture page \#(number)","ask":10000,"image":\#(image)}"#
         }.joined(separator: ",")
         return ok("{\"population\":{},\"asks\":[\(rows)]}")
@@ -151,7 +151,7 @@ enum FixtureBackend {
             let end = iso.string(from: Date().addingTimeInterval(scenario == "browse-clock-boundary" ? 3612 : 2700))
             let updated = iso.string(from: Date().addingTimeInterval(-40))
             return ok("""
-            {"auctions":[["00000000-0000-4000-8000-000000000002",1973,"Fixture","Coupe",5000,"\(end)","\(updated)",null,"http://[",false,null,"Fixture freshness",null,null,null,null,null]]}
+            {"auctions":[["00000000-0000-4000-8000-000000000002",1973,"Fixture","Coupe",5000,"\(end)","\(updated)",null,"https://fixture.nuke.invalid/cover.jpg",false,null,"Fixture freshness",null,null,null,null,null]]}
             """)
         }
         let closing = iso.string(from: Date().addingTimeInterval(attempt == 1 ? 10 : 120))
@@ -165,7 +165,7 @@ enum FixtureBackend {
                 link = attempt == 1 ? #""https://bringatrailer.com/listing/old-episode""# : #""https://bringatrailer.com/listing/new-episode""#
             } else { link = "null" }
             let bid = scenario == "browse-episode-bid-change" && attempt > 1 ? 5500 : 5000
-            return #"["00000000-0000-4000-8000-0000000000\#(suffix)",1973,"Fixture","Coupe",\#(bid),"\#(end)",null,null,"http://[",false,\#(link),"\#(title)",null,null,null,null,null]"#
+            return #"["00000000-0000-4000-8000-0000000000\#(suffix)",1973,"Fixture","Coupe",\#(bid),"\#(end)",null,null,"https://fixture.nuke.invalid/cover.jpg",false,\#(link),"\#(title)",null,null,null,null,null]"#
         }
         if ["browse-clock-missing-then-extended", "browse-episode-gap"].contains(scenario), attempt == 2 {
             return ok(#"{"auctions":[]}"#)
@@ -1077,20 +1077,20 @@ enum FixtureBackend {
             return ok("""
             {"population":{},"asks":[{"event_id":"fixture-classified-social","vehicle_id":"\(navigationVehicleId)",
               "source":"craigslist","url":"https://example.craigslist.org/cto/d/fixture/1234567890.html", "title":"Fixture classified",
-              "ask":10000,"image":"http://["}]}
+              "ask":10000,"image":"https://fixture.nuke.invalid/cover.jpg"}]}
             """)
         case "market_pulse_live" where scenario == "social-browse":
             // The rail regression needs enough Browse content to scroll on either OS; other social fixtures stay unchanged.
             let scrollContext = ProcessInfo.processInfo.environment["NUKE_FIXTURE_RAIL_SCROLL_CONTEXT"] == "1" ? """
             ,["\(comparableVehicleId)",1974,"Fixture","Sedan",5000,"2099-11-27T12:00:00Z",
-              "2026-11-27T10:00:00Z",null,"http://[",false,
+              "2026-11-27T10:00:00Z",null,"https://fixture.nuke.invalid/cover.jpg",false,
               "https://bringatrailer.com/listing/fixture-context/","Fixture Sedan",null,null,null,null,null]
             """ : ""
-            // This deliberately malformed image URL renders the static fallback; the fixture
+            // The reserved fixture URL renders the static fallback. This fixture
             // must not leave an infinite loading animation or make an external image request.
             return ok("""
             {"auctions":[["\(navigationVehicleId)",1973,"Fixture","Coupe",5000,"2099-11-27T12:00:00Z",
-              "2026-11-27T10:00:00Z",null,"http://[",false,
+              "2026-11-27T10:00:00Z",null,"https://fixture.nuke.invalid/cover.jpg",false,
               "https://bringatrailer.com/listing/fixture/","Fixture Coupe",null,null,null,null,null]\(scrollContext)]}
             """)
         case "live_finish_estimates" where scenario == "social-browse" && args["p_vehicle_ids"] != nil:
@@ -1206,7 +1206,7 @@ enum FixtureBackend {
             // Use the static fallback instead of an endlessly loading fixture image.
             return ok("""
             {"auctions":[["\(navigationVehicleId)",1973,"Fixture","Coupe",5000,"2099-11-27T12:00:00Z",
-              "2026-11-27T10:00:00Z",null,"http://[",false,
+              "2026-11-27T10:00:00Z",null,"https://fixture.nuke.invalid/cover.jpg",false,
               "https://bringatrailer.com/listing/fixture/","Fixture Coupe",null,null,null,null,null]]}
             """)
         case "record_interaction" where scenario == "social-follow" && args["p_kind"] as? String == "follow":

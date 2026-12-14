@@ -88,12 +88,48 @@ struct ExploreFeedItem: Identifiable, Equatable {
         kind == .live && id.hasPrefix("live:") ? String(id.dropFirst(5)) : nil
     }
 
+    /// Browse is a picture feed. Keep rejected offers in their original boards.
+    /// No gallery substitution: an image from another sale is not this offer's cover.
+    var canShowInBrowse: Bool {
+        guard let image, let url = URL(string: image, encodingInvalidCharacters: false),
+              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, !url.lastPathComponent.isEmpty, url.path != "/",
+              !["html", "htm", "pdf"].contains(url.pathExtension.lowercased()),
+              url != link else { return false }
+
+        // A public Nuke vehicle-data path carries its own vehicle key. Reject
+        // a conflicting key rather than illustrating one car with another.
+        if host == Config.supabaseURL.host,
+           let suffix = url.path.components(separatedBy: "/public/vehicle-data/vehicles/").dropFirst().first,
+           let key = suffix.split(separator: "/").first.flatMap({ UUID(uuidString: String($0)) }),
+           let vehicleId, key != vehicleId {
+            // market_pulse_live can resolve a BaT locator to the canonical vehicle in
+            // slot 0 while keeping that same lot's locator-owned cover in slot 8.
+            guard kind == .live, let link,
+                  link.absoluteString.wholeMatch(of: /^https:\/\/bringatrailer[.]com\/listing\/[^\/?#]+\/?/) != nil
+            else { return false }
+        }
+
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !name.isEmpty, name != "classified listing" else { return false }
+        // Both readers can return accessory lots as vehicles. Limit the
+        // fallback to explicit subjects; year, price and completeness are
+        // not evidence against a project. A car with accessories stays.
+        if make?.lowercased() == "parts and automobilia" { return false }
+        let heading = (NukeDisplay.text(model) ?? name).lowercased()
+        let subject = heading.prefix { $0 != "," }
+        let end = [subject.range(of: " w/"), subject.range(of: " with ")]
+            .compactMap { $0?.lowerBound }.min() ?? subject.endIndex
+        let primary = subject[..<end]
+        return !primary.contains("sunglasses") && !primary.hasSuffix("engine cover")
+    }
+
     /// Round-robin merge so neither population buries the other; order inside each
     /// population is kept as its read returned it. Rows without a photo are dropped —
     /// this is the picture feed; the lenses still list them.
     static func interleave(live: [ExploreFeedItem], classified: [ExploreFeedItem]) -> [ExploreFeedItem] {
-        let a = live.filter { ($0.image ?? "").isEmpty == false }
-        let b = classified.filter { ($0.image ?? "").isEmpty == false }
+        let a = live.filter(\.canShowInBrowse)
+        let b = classified.filter(\.canShowInBrowse)
         var out: [ExploreFeedItem] = []
         out.reserveCapacity(a.count + b.count)
         var seen = Set<String>()
@@ -237,7 +273,7 @@ enum ExploreFeedPaging {
     static func reconcileLive(_ items: [ExploreFeedItem], current: [String: ExploreFeedItem]) -> [ExploreFeedItem] {
         items.map { item in
             guard item.kind == .live else { return item }
-            if let fresh = current[item.id] { return fresh }
+            if let fresh = current[item.id], fresh.canShowInBrowse { return fresh }
             var unavailable = item
             unavailable.liveStatusUnavailable = true
             return unavailable

@@ -216,7 +216,7 @@ enum ExploreFeedFreshness {
                          shown: Set<String>, cursor: Date?) -> [ExploreFeedItem] {
         let liveSplit = split(unseen: unseen(live, shown: shown), cursor: cursor)
         let askSplit = split(unseen: unseen(classified, shown: shown), cursor: cursor)
-        return sortByIngest(liveSplit.fresh + askSplit.fresh)
+        return sortByIngest((liveSplit.fresh + askSplit.fresh).filter(\.canShowInBrowse))
             + ExploreFeedItem.interleave(live: liveSplit.backlog, classified: askSplit.backlog)
     }
 
