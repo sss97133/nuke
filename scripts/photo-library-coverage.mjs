@@ -10,9 +10,10 @@
  * Usage:
  *   dotenvx run -- node scripts/photo-library-coverage.mjs [--user <uuid>] [--from 2017-01-01] [--to YYYY-MM-DD] [--json]
  *   node scripts/photo-library-coverage.mjs --analysis --user <uuid> --checkpoint <private-absolute-path>
- *     [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--all | --status] [--small]
+ *     [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--all | --status] [--small] [--backlog]
  * Analysis mode reads a single page by default via scripts/data/q.sh. --all resumes to the end.
- * --small requests 200 frames per page instead of 1,000. It can resume at the same cursor.
+ * --backlog also asks image_stage_gaps about approved frames. Stage counts can overlap.
+ * --small cuts pages from 1,000 to 200 (from 200 to 50 with --backlog) at the same cursor.
  * --status only reads the checkpoint. Use one writer per checkpoint and a new file to refresh.
  * Dates in analysis mode refer to UTC arrivals, inclusive start and exclusive end. The inventory
  * is always account-wide. Reconciled means every expected frame was counted, including holds.
@@ -150,12 +151,31 @@ export function header(user, from, to) {
     FROM limits`;
 }
 
+// Ask the scheduler which stages remain for these approved frames, including
+// jobs outside the current queue. Use the same page, ledger and MVCC snapshot
+// as the evidence counters. Only stage lists leave PostgreSQL, never image IDs.
+const gapCounts = `(
+  SELECT coalesce(jsonb_agg(per_frame.stages),'[]'::jsonb) FROM (
+    SELECT g.image_id,jsonb_agg(DISTINCT g.stage ORDER BY g.stage) AS stages
+    FROM image_stage_gaps(ARRAY(
+      SELECT id FROM measured WHERE state='on_vehicle' AND filed AND url AND NOT retired
+    )) g GROUP BY g.image_id
+  ) per_frame
+) AS outstanding`;
+
+function template(backlog) {
+  if (!backlog) return sql;
+  const end = 'FROM measured m;';
+  ensure(sql.trimEnd().endsWith(end), 'library query changed, review stage scope');
+  return sql.trimEnd().slice(0,-end.length) + ', ' + gapCounts + ' ' + end;
+}
+
 export function pageQuery(user, from, state) {
   const { salt, cursor:[stamp,id], start:{cutoff} } = state;
   ensure(uuid.test(user) && (!from || day(from)) && /^[a-f0-9]{64}$/.test(salt)
     && uuid.test(id) && time.test(stamp) && time.test(cutoff), 'invalid checkpoint cursor');
   const args = { owner:user, since:from ? from + 'T00:00:00Z' : '-infinity', cursor:stamp, id, salt, cutoff };
-  return sql.replace(/:(owner|since|cursor|id|salt|cutoff)\b/g, (_,k) => "'" + args[k] + "'");
+  return template(state.backlog).replace(/:(owner|since|cursor|id|salt|cutoff)\b/g, (_,k) => "'" + args[k] + "'");
 }
 
 export function measure(state, page, limit = 1000) {
@@ -167,12 +187,14 @@ export function measure(state, page, limit = 1000) {
       && JSON.stringify(cursor) !== JSON.stringify(state.cursor), 'cursor failed to advance');
     state.cursor = cursor;
   }
+  let activeOnPage = 0;
   for (const f of frames) {
     ensure(['url','filed','reading','completed','retired','receipt','receipt_link'].every(k => typeof f[k] === 'boolean')
       && ['subjects','keys','derived','legacy'].every(k => Number.isSafeInteger(f[k]) && f[k] >= 0)
       && f.derived + f.legacy <= f.keys && (!(f.derived || f.legacy) || f.reading), 'invalid frame');
     // Keep distinct frames, not a sum of joined observations. URL presence cannot prove byte recovery.
     const active = f.state === 'on_vehicle' && !f.retired && f.url && f.filed;
+    if (active) activeOnPage++;
     for (const counts of [state.total, group(state.sources,f.source), group(state.dispositions,f.state)]) {
       bump(counts,'frames');
       for (const k of ['url','filed','completed','retired','receipt']) if (f[k]) bump(counts,k);
@@ -197,6 +219,21 @@ export function measure(state, page, limit = 1000) {
       if (active && f.derived) asset.keyed = true;
     }
   }
+  if (state.backlog) {
+    const outstanding = page.outstanding;
+    ensure(Array.isArray(outstanding) && outstanding.length <= activeOnPage, 'missing or excessive backlog');
+    for (const stages of outstanding) {
+      ensure(Array.isArray(stages) && stages.length > 0 && new Set(stages).size === stages.length,
+        'invalid stage list');
+      for (const stage of stages) {
+        ensure(typeof stage === 'string' && /^[a-z][a-z0-9_]{0,62}$/.test(stage)
+          && !Object.hasOwn(Object.prototype,stage), 'invalid stage name');
+        bump(state.backlog.stages,stage);
+      }
+    }
+    state.backlog.approved_frames += activeOnPage;
+    state.backlog.frames_with_work += outstanding.length;
+  }
   state.pages++;
   state.exhausted = expected < limit;
 }
@@ -212,45 +249,47 @@ export function report(state) {
     if (a.keyed) bump(m,'keyed_from_reading');
   }
   return { start, from, to, pages, sampled_at, exhausted,
+    ...(state.backlog ? { backlog:state.backlog } : {}),
     reconciled: exhausted && start.undated === 0 && start.expected === (total.frames ?? 0),
     total, dispositions, sources, inventory_local_id_matches:matches };
 }
 
 export async function run(args, read = query) {
-  const { values: {user, from, to, checkpoint, all, status, small} } = parseArgs({args, options: {
+  const { values: {user, from, to, checkpoint, all, status, small, backlog} } = parseArgs({args, options: {
     user:{type:'string'}, from:{type:'string'}, to:{type:'string'}, checkpoint:{type:'string'}, all:{type:'boolean'}, status:{type:'boolean'}, small:{type:'boolean'},
+    backlog:{type:'boolean'},
   }});
   ensure(!(status && all), 'choose either --status or --all');
   const first = header(user,from,to);
   ensure(checkpoint && isAbsolute(checkpoint), 'provide an absolute --checkpoint in a private directory');
   const folder = lstatSync(dirname(checkpoint));
   ensure(folder.isDirectory() && folder.uid === process.getuid() && !(folder.mode & 0o077), 'owner-only directory required');
-  const scope = digest(JSON.stringify([1,sql,user,from,to]));
+  const scope = digest(JSON.stringify([1,template(backlog),user,from,to]));
   let state;
   if (existsSync(checkpoint)) {
     const file = lstatSync(checkpoint);
     ensure(file.isFile() && file.uid === process.getuid() && !(file.mode & 0o077), 'private checkpoint required');
     state = JSON.parse(readFileSync(checkpoint,'utf8'));
-    ensure(state.scope === scope, 'use a fresh checkpoint for a different scope or query');
+    ensure(state.scope === scope && Boolean(state.backlog) === Boolean(backlog), 'use a fresh checkpoint for a different scope or query');
     if (status) return report(state);
   } else {
     ensure(!status, 'no checkpoint yet');
     const start = read(first);
     ensure(time.test(start.cutoff) && Number.isSafeInteger(start.expected) && start.expected >= 0
       && Number.isSafeInteger(start.undated) && start.inventory, 'invalid library baseline');
-    state = {scope, start, from, to, total:{}, sources:{}, dispositions:{}, assets:{}, pages:0,
+    state = {scope, start, from, to, ...(backlog ? {backlog:{approved_frames:0,frames_with_work:0,stages:{}}} : {}), total:{}, sources:{}, dispositions:{}, assets:{}, pages:0,
       cursor:[start.cutoff,'ffffffff-ffff-ffff-ffff-ffffffffffff'], salt:randomBytes(32).toString('hex')};
   }
   while (!state.exhausted) {
     const statement = pageQuery(user,from,state);
-    const limit = small ? 200 : 1000;
+    const limit = backlog ? (small ? 50 : 200) : (small ? 200 : 1000);
     measure(state,read(statement.replace('LIMIT 1000','LIMIT ' + limit)),limit);
     state.sampled_at = new Date().toISOString();
     const out = report(state);
     const tmp = checkpoint + '.' + randomBytes(8).toString('hex');
     writeFileSync(tmp, JSON.stringify(state), { flag:'wx', mode:0o600, flush:true });
     renameSync(tmp,checkpoint);
-    console.error(JSON.stringify({pages:out.pages, expected:out.start.expected, ...out.total}));
+    console.error(JSON.stringify({pages:out.pages, expected:out.start.expected, ...out.total, backlog:out.backlog}));
     if (!all || state.exhausted) break;
     await pause(1250);
   }
