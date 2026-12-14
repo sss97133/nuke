@@ -284,8 +284,8 @@ def find_checks(run, sql):
 
 
 def cover_checks(run, sql, definitions):
-    up = "supabase/migrations/20261214011400_classified_offer_cover.sql"
-    down = "supabase/rollbacks/20261214011400_classified_offer_cover_down.sql"
+    up = "supabase/migrations/20261214011400_classified_listing_cover.sql"
+    down = "supabase/rollbacks/20261214011400_classified_listing_cover_down.sql"
     before = sql(definitions)
     vid = "'00000000-0000-4000-8000-000000000004'::uuid"
     sql(f"""alter table vehicles add column vin text;
