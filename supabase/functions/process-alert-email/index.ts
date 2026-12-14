@@ -23,6 +23,29 @@ import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.t
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { extractListings, normalizeInbound, type InboundEmail } from "./alertEmail.ts";
 
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | undefined;
+
+/** Small batches, sequential, each scoped to the ids this email queued. Failures are logged, never thrown. */
+async function drainQueuedRows(ids: string[]): Promise<void> {
+  const base = Deno.env.get("SUPABASE_URL");
+  const key = projectSecretKey();
+  for (let i = 0; i < ids.length; i += 10) {
+    const batch = ids.slice(i, i + 10);
+    try {
+      const res = await fetch(base + "/functions/v1/process-import-queue", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: batch, batch_size: batch.length }),
+        signal: AbortSignal.timeout(150_000),
+      });
+      const out = await res.json().catch(() => ({}));
+      console.log("[alert-email] drain batch " + batch.length + " -> HTTP " + res.status + " processed " + (out?.processed ?? "?"));
+    } catch (e) {
+      console.error("[alert-email] drain failed: " + String((e as Error)?.message ?? e).slice(0, 200));
+    }
+  }
+}
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -138,6 +161,22 @@ Deno.serve(async (req) => {
       .select("id, listing_url, status");
     if (insertError) console.error("[alert-email] Insert error: " + insertError.message);
 
+    // Event-driven drain: hand exactly the rows this email's listings sit in to process-import-queue,
+    // in the background, so each email lands its own listings and nothing polls. Rows already queued by an
+    // earlier email (deduped here) are included when they are still pending.
+    let drainIds: string[] = [];
+    if (!insertError) {
+      const { data: pendingRows } = await supabase.from("import_queue")
+        .select("id").in("listing_url", x.urls).eq("status", "pending").limit(50);
+      drainIds = (pendingRows ?? []).map((r: { id: string }) => r.id);
+    }
+    if (drainIds.length > 0) {
+      const drain = drainQueuedRows(drainIds);
+      const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+      if (runtime?.waitUntil) runtime.waitUntil(drain);
+      else await drain;
+    }
+
     const queuedCount = inserted?.length || 0;
     const dedupedCount = x.urls.length - queuedCount;
     console.log("[alert-email] Queued: " + queuedCount + ", Deduped: " + dedupedCount + " from " + sourceName);
@@ -164,6 +203,7 @@ Deno.serve(async (req) => {
       deduped: dedupedCount,
       urls: x.urls,
       queue_ids: (inserted ?? []).map((r: { id: string }) => r.id),
+      drain_requested: drainIds.length,
       tracking: x.tracking,
       hints: x.hints,
       ...(insertError ? { error: insertError.message } : {}),
