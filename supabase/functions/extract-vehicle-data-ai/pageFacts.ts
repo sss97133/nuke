@@ -36,8 +36,8 @@ export function htmlToText(html: string): string {
   html = html.replace(/<div[^>]*style="[^"]*padding:\s*12px[^"]*background:\s*rgb\(254,\s*243,\s*199\)[^"]*"[^>]*>[\s\S]*?REJECT<\/div>/gi, '')
 
   // Remove scripts and styles
-  let text = html.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
-  text = text.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+  let text = html.replace(/<script[^>]*>[\s\S]*?<\/script\s*[^>]*>/gi, '')
+  text = text.replace(/<style[^>]*>[\s\S]*?<\/style\s*[^>]*>/gi, '')
 
   // Extract from common content elements
   const patterns = [
@@ -63,7 +63,7 @@ export function htmlToText(html: string): string {
 }
 
 function metaContent(html: string, key: string): string | null {
-  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${key.replace(/[:.]/g, '\\$&')}["'][^>]*>`, 'i')
+  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${key.replace(/[\\^$.*+?()[\]{}|:]/g, '\\key.replace(/[:.]/g, '\\$&')')}["'][^>]*>`, 'i')
   const tag = html.match(re)?.[0]
   if (!tag) return null
   const v = tag.match(/content=["']([^"']*)["']/i)?.[1]
