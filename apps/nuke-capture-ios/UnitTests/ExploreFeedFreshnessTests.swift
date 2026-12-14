@@ -119,6 +119,22 @@ final class ExploreFeedFreshnessTests: XCTestCase {
         XCTAssertTrue(refreshed.first?.liveStatusUnavailable == true)
     }
 
+    func testBrowsePreservesLocatorCoverWhenBaTResolvesTheLotToACanonicalVehicle() throws {
+        let cover = Config.supabaseURL.absoluteString + "/storage/v1/object/public/vehicle-data/vehicles/"
+            + UUID().uuidString + "/images/car.jpg"
+        func lot(_ listing: String) throws -> ExploreFeedItem {
+            let row: [Any] = [UUID().uuidString, 1973, "Porsche", "911", 5000, "2030-01-01T00:00:00Z",
+                              NSNull(), NSNull(), cover, false, listing, "1973 Porsche 911"]
+            return .from(try JSONDecoder().decode(LiveAuction.self, from: JSONSerialization.data(withJSONObject: row)))
+        }
+        let resolved = try lot("https://bringatrailer.com/listing/1973-porsche-911/")
+        XCTAssertNotNil(resolved.vehicleId)
+        XCTAssertEqual(resolved.image, cover)
+        XCTAssertTrue(resolved.canShowInBrowse)
+        XCTAssertFalse(try lot("https://carsandbids.com/auctions/911").canShowInBrowse)
+        XCTAssertFalse(try lot("https://bringatrailer.com/model/911/").canShowInBrowse)
+    }
+
     func testBrowseRejectsExplicitAccessoriesAndMismatchedCoversWithoutLosingProjects() {
         let id = UUID()
         let root = Config.supabaseURL.absoluteString + "/storage/v1/object/public/vehicle-data/vehicles/"

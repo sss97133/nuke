@@ -94,7 +94,13 @@ struct ExploreFeedItem: Identifiable, Equatable {
         if host == Config.supabaseURL.host,
            let suffix = url.path.components(separatedBy: "/public/vehicle-data/vehicles/").dropFirst().first,
            let key = suffix.split(separator: "/").first.flatMap({ UUID(uuidString: String($0)) }),
-           let vehicleId, key != vehicleId { return false }
+           let vehicleId, key != vehicleId {
+            // market_pulse_live can resolve a BaT locator to the canonical vehicle in
+            // slot 0 while keeping that same lot's locator-owned cover in slot 8.
+            guard kind == .live, let link,
+                  link.absoluteString.wholeMatch(of: /^https:\/\/bringatrailer[.]com\/listing\/[^\/?#]+\/?/) != nil
+            else { return false }
+        }
 
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !name.isEmpty, name != "classified listing" else { return false }
