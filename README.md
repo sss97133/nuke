@@ -42,6 +42,18 @@ entity, and add a new source without redesigning what is already there. The seco
 arrived that way. Auction lots of artworks and automobilia landed as entities with their own
 observation log, and the vehicle tables were not redesigned.
 
+## From a photograph to a queryable part
+
+One photograph can witness several observations. One of those observations can support several
+cohorts. Preserve the region, source reading, registered subject and capture time so a query
+starting at the part can return to the exact frame. Count distinct vehicles for prevalence,
+photographs for coverage and independent sources for corroboration.
+
+[Run the retained component projection](scripts/photo-pipeline/README.md) to reuse an existing
+review without another model call. The test is a registered part on the profile that opens its
+source photo, with withdrawal removing its support. A classifier receipt alone proves only that
+stage ran.
+
 ## Nine layers
 
 Every path through the data runs through the same nine typed layers. A table in any layer is meant

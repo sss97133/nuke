@@ -151,6 +151,14 @@ message or a pull request.
 
 ## Reading photos
 
+For retained component sightings start with the [existing producer and runbook](scripts/photo-pipeline/README.md).
+Use the live registry and the original selector and box. Never key a partial phrase by substring.
+Carry multiple subjects on one frame separately through the fold. Reverse the query from the
+component or cohort to the observation and its original photograph. A derived row adds no
+independent witness. Test replay and withdrawal and show the actual profile action.
+Read the live eligibility, retrieval and schedule definitions before a run. Keep source inventory,
+disposition, qualified readings, cohort membership and verified reader output separate.
+
 Owner direction, 2026-11-10. A photo reading is finished when it is keyed in the model's own vocabulary
 with its photo as witness, not when it is stored. The data model asks: the questions for a photo come
 from registry rows (`observation_properties`), chosen by the vehicle, the job in hand and the view.
