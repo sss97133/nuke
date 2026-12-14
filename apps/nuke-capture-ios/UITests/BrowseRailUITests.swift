@@ -119,10 +119,16 @@ final class BrowseRailUITests: XCTestCase {
         noAction()
         XCTAssertLessThan(name.frame.minY, previousY - 40, "A vertical drag from an action must keep scrolling Browse")
         XCTAssertTrue(app.staticTexts["2 / 9"].exists, "A vertical drag must not page the photos")
-        // Return over the center of the feed, clear of the account overlay and scroll indicator.
-        // Match the first held drag with room for pan slop and wait for the bars to settle.
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 160)),
+        // A center drag can start inside the vertical photo collection. Return from the
+        // details below the art instead, outside both the pager and the feed scrollbar.
+        let art = app.descendants(matching: .any)["explore-card-pager"].firstMatch.frame
+        let origin = CGPoint(x: app.frame.midX, y: art.maxY + 28)
+        let distance = max(160, previousY - name.frame.minY + 32)
+        XCTAssertFalse(art.contains(origin))
+        XCTAssertLessThan(origin.y + distance, app.frame.maxY - 80)
+        let from = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: origin.x, dy: origin.y))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: distance)),
                    withVelocity: .slow, thenHoldForDuration: 0.5)
         let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             name.frame.minY >= previousY - 3
