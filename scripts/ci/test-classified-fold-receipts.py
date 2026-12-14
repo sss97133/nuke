@@ -348,6 +348,29 @@ def cover_checks(run, sql, definitions):
         check("ineligible cross-listing does not shrink the pool", sql(pool + excluded + ranks) == "10|5|10")
     check("included source still excludes itself", sql(pool + fixture("vehicle_events",
           source_platform="'craigslist'::text") + ranks) == "9||10")
+    pages = "supabase/migrations/20261214022200_classified_first_pages.sql"
+    clocks = """select vehicle_id,event_id,folded_at,witnessed_at,listed_at,live_until,current_price,
+        card-'image'-'position'-'merit' from classified_asks_live order by vehicle_id"""
+    sql(f"""create table saved_pages as select * from classified_asks_live;
+        create table page_input as select * from classified_asks_live_compute(array[{vid}]);
+        update classified_asks_live f set card=c.card||jsonb_build_object('image','https://img/stale'),
+          event_id=c.event_id,source_platform=c.source_platform,current_price=c.current_price,live_until=c.live_until,
+          witnessed_at=c.witnessed_at, family_id=c.family_id, listed_at=now()-interval '1 hour'
+        from page_input c where f.vehicle_id=c.vehicle_id""")
+    saved = sql(clocks)
+    run("-f", pages)
+    cards = "select vehicle_id,card from classified_asks_live order by vehicle_id"
+    refreshed = sql(cards)
+    check("stale public image replaced on the same listing",
+          sql(f"select card->>'image' from classified_asks_live where vehicle_id={vid}") == "https://img/new")
+    run("-f", pages)
+    check("first pages preserve clocks and unrelated terms", sql(clocks) == saved)
+    check("first pages idempotent", sql(cards) == refreshed)
+    sql("""update classified_asks_live f set card=s.card, sold_positioned=s.sold_positioned,
+        event_id=s.event_id,source_platform=s.source_platform,current_price=s.current_price,live_until=s.live_until,
+        witnessed_at=s.witnessed_at,family_id=s.family_id,listed_at=s.listed_at,
+        asked_positioned=s.asked_positioned,position_share=s.position_share,exit7=s.exit7
+        from saved_pages s where f.vehicle_id=s.vehicle_id""")
     run("-f", restore, "-f", restore)
     check("comparison rollback restores definition and access", sql(definitions) == prior)
     run("-f", down, "-f", down)
