@@ -11,6 +11,7 @@
  *   dotenvx run -- node scripts/photo-library-coverage.mjs [--user <uuid>] [--from 2017-01-01] [--to YYYY-MM-DD] [--json]
  *   node scripts/photo-library-coverage.mjs --analysis --user <uuid> --checkpoint <private-absolute-path>
  *     [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--all | --status] [--small] [--backlog]
+ *   node scripts/photo-library-coverage.mjs --legacy-sources --help
  * Analysis mode reads a single page by default via scripts/data/q.sh. --all resumes to the end.
  * --backlog also asks image_stage_gaps about approved frames. Stage counts can overlap.
  * --small cuts pages from 1,000 to 200 (from 200 to 50 with --backlog) at the same cursor.
@@ -99,9 +100,10 @@ async function monthlyCoverage() {
 // checkpoint is never silently moved forward. Keep checkpoints outside the repo.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute } from 'node:path';
+import { existsSync, lstatSync, realpathSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { IMAGE_PROPERTIES } from './lib/image-property-projection.mjs';
 import { parseArgs } from 'node:util';
 import { setTimeout as pause } from 'node:timers/promises';
 
@@ -298,9 +300,150 @@ export async function run(args, read = query) {
   return out;
 }
 
+const legacyHelp = `node scripts/photo-library-coverage.mjs --legacy-sources --user <uuid> --checkpoint <completed --analysis file>
+  [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--backlog] [--small] [--manifest <new absolute path>]
+
+Read-only preflight for legacy_link_only. Match the baseline options exactly.
+Reads vehicle and property indexes, then only candidate frames. Maximum 50,000
+filed frames, 500 vehicles and 2,000 candidate frames. --small uses 20 per page.
+A vehicle passes only if every candidate of the existing vehicle-wide writer is
+a validated legacy claim in this account and interval. A limit on successes
+doesn't constrain which rows that writer can attempt. Counts are live at the
+fixed arrival cutoff. Matching counts do not prove identical historical IDs.
+The optional private manifest contains evidence IDs and prospective hashes for
+passing vehicles only. Protect it like the checkpoint. No held IDs or values.
+An ID and witness alone cannot verify current image bytes. The report counts
+passing frames without either a source URL or a reading stamp separately.
+This is evidence for review only. The reads do not lock rows, audit all
+downstream consumers or authorize writes. Revalidate at any future write.`;
+
+class LegacyError extends Error {}
+function check(ok, reason) {
+  if (!ok) throw new LegacyError(reason);
+}
+
+function privateDestination(path) {
+  check(isAbsolute(path) && !existsSync(path), 'manifest requires a new absolute path');
+  const folder = lstatSync(dirname(path));
+  check(folder.isDirectory() && folder.uid === process.getuid() && !(folder.mode & 0o077), 'use a private directory');
+  for (let dir = realpathSync(dirname(path)); dir !== dirname(dir); dir = dirname(dir)) {
+    check(!existsSync(join(dir,'.git')), 'keep the manifest outside version control');
+  }
+}
+
+const holds = new Set(['scope','privacy','filing','duplicate_key','witness','source_changed','indirect','review',
+  'prior','cited','provenance','hash','payload']);
+const hash = /^[a-f0-9]{64}$/;
+const id = value => typeof value === 'string' && uuid.test(value);
+
+export async function legacySources(args, read = query) {
+  const { values: {user, from, to, checkpoint, backlog, small, manifest} } = parseArgs({args, options:{
+    user:{type:'string'}, from:{type:'string'}, to:{type:'string'}, checkpoint:{type:'string'},
+    backlog:{type:'boolean'}, small:{type:'boolean'}, manifest:{type:'string'},
+  }});
+  if (manifest !== undefined) privateDestination(manifest);
+  const baseline = await run(['--status','--user',user,'--checkpoint',checkpoint,
+    ...(from ? ['--from',from] : []), ...(to ? ['--to',to] : []), ...(backlog ? ['--backlog'] : [])], read);
+  const cutoff = baseline.start.cutoff;
+  const expected = baseline.total.legacy_link_only ?? 0;
+  check(baseline.reconciled && typeof cutoff === 'string' && time.test(cutoff)
+    && Number.isSafeInteger(expected) && expected >= 0, 'use a complete reconciled checkpoint');
+  const statement = name => readFileSync(new URL(name,import.meta.url),'utf8')
+    .replaceAll(':owner', "'" + user + "'").replaceAll(':cutoff', "'" + cutoff + "'")
+    .replaceAll(':since', "'" + (from ? from + 'T00:00:00Z' : '-infinity') + "'");
+  const discovery = statement('./photo-library-legacy.sql');
+  const detail = statement('./photo-library-legacy-claims.sql')
+    .replace(':props', "'" + JSON.stringify(IMAGE_PROPERTIES).replaceAll("'","''") + "'");
+  const discover = () => {
+    const {checked_at,writer,guards,notifies,properties,vehicles,owned,scopes} = read(discovery);
+    check(writer === '834c1203211d4733d2e8b084c696235a' && guards === 2 && notifies === false && properties === 3,
+      'review changed writer, triggers or registry');
+    check(Number.isSafeInteger(owned) && owned >= 0 && owned <= 50000 && Number.isSafeInteger(vehicles)
+      && vehicles >= 0 && vehicles <= 500 && Array.isArray(scopes) && scopes.length <= vehicles,
+      'discovery bounds exceeded or incomplete');
+    check(typeof checked_at === 'string' && time.test(checked_at), 'missing discovery clock');
+    return {checked_at,owned,scopes};
+  };
+  const first = discover();
+  const byFrame = new Map(), byVehicle = new Map();
+  for (const {vehicle,candidate_rows,fingerprint,images} of first.scopes) {
+    check(id(vehicle) && !byVehicle.has(vehicle) && Number.isSafeInteger(candidate_rows)
+      && candidate_rows > 0 && candidate_rows <= 501 && (candidate_rows === 501 ? fingerprint === null : hash.test(fingerprint))
+      && Array.isArray(images) && images.length > 0, 'invalid vehicle span');
+    byVehicle.set(vehicle,[]);
+    for (const image of images) {
+      check(id(image) && !byFrame.has(image), 'invalid or repeated candidate');
+      byFrame.set(image,vehicle);
+    }
+  }
+  check(byFrame.size <= first.owned && byFrame.size <= 2000, 'candidate bounds exceeded');
+  const images = [...byFrame.keys()], children = new Set(), frames = new Set();
+  const row_holds = {}, scope_holds = {}, passing = [], heldFrames = new Set(), unbound = new Set();
+  const size = small ? 20 : 60;
+  for (let i=0; i<images.length; i+=size) {
+    if (i) await pause(1250);
+    const page = images.slice(i,i+size);
+    const {sampled,classified,distinct_frames,claims} = read(detail.replace(':frames', "'{" + page.join(',') + "}'"));
+    check(sampled === page.length && classified === sampled && distinct_frames === sampled && Array.isArray(claims),
+      'frame scope or ledger changed');
+    for (const {vehicle,image,child,parent,witness,parent_witness,successor_hash,no_url_or_stamp,hold} of claims) {
+      check(page.includes(image) && byFrame.get(image) === vehicle && id(child) && !children.has(child) && id(parent)
+        && typeof no_url_or_stamp === 'boolean' && (holds.has(hold) || (hold === null && id(witness) && id(parent_witness)
+          && typeof successor_hash === 'string' && hash.test(successor_hash))), 'invalid or repeated legacy evidence');
+      children.add(child);
+      frames.add(image);
+      if (hold) { bump(row_holds,hold); heldFrames.add(image); }
+      byVehicle.get(vehicle).push({image,child,parent,witness,parent_witness,successor_hash,no_url_or_stamp,hold});
+    }
+  }
+  const last = discover();
+  check(first.owned === last.owned && JSON.stringify(first.scopes) === JSON.stringify(last.scopes),
+    'vehicle spans changed while sampling');
+  const matches = frames.size === expected && first.owned === (baseline.total.filed ?? 0);
+  let cleanFrames = 0, cleanRows = 0;
+  for (const {vehicle,candidate_rows,fingerprint} of first.scopes) {
+    const claims = byVehicle.get(vehicle);
+    // Compare the entire writer span, including rows excluded by *any* benchmark predicate.
+    if (!matches) bump(scope_holds,'baseline_changed');
+    else if (candidate_rows > 500) bump(scope_holds,'over_limit');
+    else if (candidate_rows !== claims.length || digest(claims.map(c=>c.child).sort().join(',')) !== fingerprint)
+      bump(scope_holds,'other_candidates');
+    else if (claims.some(c=>c.hold)) bump(scope_holds,'claim_hold');
+    else {
+      passing.push({vehicle,fingerprint,claims});
+      cleanFrames += new Set(claims.map(c=>c.image)).size;
+      cleanRows += claims.length;
+      for (const c of claims) if (c.no_url_or_stamp) unbound.add(c.image);
+    }
+  }
+  const summary = {cutoff,checked_at:last.checked_at,baseline_legacy_frames:expected,baseline_counts_match:matches,
+    candidate_frames:images.length,legacy_frames:frames.size,legacy_claims:children.size,row_holds,
+    frames_with_row_holds:heldFrames.size,passing_frames_without_url_or_stamp:unbound.size,
+    vehicles:first.scopes.length,scope_holds,passing_vehicles:passing.length,passing_frames:cleanFrames,
+    passing_claims:cleanRows,held_frames:frames.size-cleanFrames,held_claims:children.size-cleanRows,
+    manifest_written:Boolean(manifest && passing.length)};
+  if (summary.manifest_written) {
+    writeFileSync(manifest, JSON.stringify({version:1,summary,passing}), {flag:'wx',mode:0o600,flush:true});
+  }
+  return summary;
+}
+
 // Owner analysis by arrival time. The existing monthly report below uses capture time.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (args[0] === '--analysis') {
+  if (args[0] === '--legacy-sources') {
+    try {
+      if (args.length === 2 && args[1] === '--help') console.log(legacyHelp);
+      else {
+        const result = await legacySources(args.slice(1));
+        console.log(JSON.stringify(result,null,2));
+        if (!result.baseline_counts_match) process.exitCode = 1;
+      }
+    } catch (e) {
+      // Parser, filesystem and DB diagnostics can include private arguments.
+      console.error(e instanceof LegacyError ? e.message : 'legacy preflight failed, check options and private files or retry with --small');
+      process.exitCode = 1;
+    }
+  } else if (args[0] === '--analysis') {
     try {
       const result = await run(args.slice(1));
       process.stdout.write(JSON.stringify(result, null, 2) + '\n');
