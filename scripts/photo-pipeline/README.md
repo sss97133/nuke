@@ -67,23 +67,24 @@ physical unit identity or agreement.
 
 ## Reverse a cohort query
 
-For private investigation, bind the vehicle UUID and a registered subject key. Start at the
-subject, recover the original reading, then inspect other current subjects witnessed by the
-same image. Reapply the public reader's visibility rules for display.
+Run the same tool with the same owner and vehicle, with no review token or cursor.
 
-```sql
-WITH sightings AS (
-  SELECT w.image_id, o.id, o.source_observation_id, s.subject_key
-  FROM vehicle_observations o
-  JOIN subject_taxonomy s ON s.subject_id = o.component_subject_id
-  JOIN observation_witnesses w ON w.observation_id = o.id
-  WHERE o.vehicle_id = :vehicle AND o.extraction_method = 'retained_component_reading_v1'
-    AND component_reading_current(o.id)
-)
-SELECT a.image_id, a.id, a.source_observation_id, b.subject_key AS also_seen
-FROM sightings a LEFT JOIN sightings b ON b.image_id = a.image_id AND b.id <> a.id
-WHERE a.subject_key = :subject_key;
+```sh
+node "$tool" --user "$USER_ID" --vehicle "$VEHICLE" --cohorts
+node "$tool" --user "$USER_ID" --vehicle "$VEHICLE" --cohorts --private
 ```
+
+This read-only query starts with current positive sightings. For each position it
+counts distinct frames, other positions on those frames and the registered frame
+conditions linked to the **same parent and image**. For example, an alternator may
+appear in a frame that shows surface rust. Locate the rust separately before
+attributing it to a part. Missing answers contribute no value. A conflict stays
+visible and cannot vote for either state. The private form includes observation
+IDs, selectors and boxes for replay. A truncated fold stops the query.
+
+These are overlapping query results. They create no new permanent membership,
+independent corroboration or proof. For a held arrival with no vehicle yet, use
+`scripts/capture-sessions.mjs --held-evidence` to investigate candidates separately.
 
 Count distinct vehicle IDs across vehicles, distinct frames for coverage and distinct
 independent evidence roots for corroboration. Report the scope and missing links.
