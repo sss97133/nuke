@@ -21,6 +21,32 @@ witness and box. Rendering, joining or reprocessing it adds no independent suppo
   cannot establish that the image was filed correctly or a particular subject was seen.
   Inspect individual failures and confirm the result in the consumer.
 
+### Diagnose an empty queue with outstanding keys
+
+Start with the configured queue room and the last two lane scans. Run this read-only
+query through `scripts/data/q.sh` as a service operator.
+
+```sql
+select lane, last_run_at, last_scanned, last_enqueued, cursor_created_at, wrapped_at,
+       image_stage_stage_room('keyed_values') as cached_room,
+       image_stage_stage_room('deep_reading') as deep_room,
+       image_stage_backfill_cap_left('deep_reading') as deep_backfill_left
+from image_stage_reconciler_state;
+```
+
+Room counts free slots after queued and leased work. The Mac can take 60 cached
+photos per full run, in claims of at most 25. `image_stage_deep_reading.keyed_max_open`
+in `platform_config` controls that queue separately. With no override it shares
+`max_open`. Setting the shared limit to zero stops both refills. Cached projection
+uses existing readings and the original witnesses. Deep reading still has its own
+daily allowance and live reserve.
+
+A partially filled cached batch leaves the cursor before the first omitted key.
+When a stage has zero room the scan can move on to other work. Compare the next
+scan with `image_stage_work` and `image_stage_receipts` for the same image and stage.
+Verify the current source, admitted value and same-image witness before crediting a
+successful write. Use the backlog measurement below for work outside the queue.
+
 ## Measure a library or arrival window
 
 Start from the repository root in an environment configured for `scripts/data/q.sh`.
