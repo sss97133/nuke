@@ -322,10 +322,34 @@ def cover_checks(run, sql, definitions):
         create or replace view marketplace_listings as select {vid} vehicle_id,
           '987654321'::text facebook_id, 9000::numeric current_price, 'project'::text description,
           'https://www.facebook.com/marketplace/item/987654321/'::text url, now() last_seen_at,
-          'active'::text status, null::text image_url, array['https://x.fbcdn.net/a'] all_images;"""
+          'active'::text status, null::text image_url, array['https://x.fbcdn.net/a'] all_images,
+          null::numeric price, null::timestamptz first_seen_at;"""
     check("CDN original on same gallery", sql(fb + read) == "https://img/old")
     check("private primary withheld", sql(fb + "set local fixture.hold='private';" + read) == "held")
     check("CDN other listing", sql(fb.replace("987654321/", "987654322/") + read) == "held")
+    comparison = "supabase/migrations/20261214011800_classified_ebay_comparison.sql"
+    restore = "supabase/rollbacks/20261214011800_classified_ebay_comparison_down.sql"
+    prior = sql(definitions)
+    pool = "begin;" + fixture("mv_family_year_prices", basis="'asked'::text", n="10",
+                             by_source="""'{"Craigslist":10}'::jsonb""", as_of="now()")
+    ranks = f"""select card#>>'{{position,asked,n}}',card#>>'{{position,asked,at_or_below}}',
+        card#>>'{{position,asked,by_source,Craigslist}}'
+        from classified_asks_live_compute(array[{vid}]);rollback"""
+    check("legacy eBay deduction hides tenth comparable", sql(pool + ranks) == "9||10")
+    run("-f", comparison, "-f", comparison)
+    check("excluded venue keeps ten asks and five at or below", sql(pool + ranks) == "10|5|10")
+    peer = f"""create or replace view marketplace_listings as select {vid} vehicle_id,
+        '987654321'::text facebook_id, 9000::numeric current_price, 'project'::text description,
+        'https://www.facebook.com/marketplace/item/987654321/'::text url, now() last_seen_at,
+        'active'::text status, null::text image_url, null::text[] all_images,
+        7500::numeric price, now()-interval '2 days' first_seen_at;"""
+    check("other ask for this vehicle prevents self comparison", sql(pool + peer + ranks) == "||")
+    for excluded in [peer.replace("2 days", "380 days"), peer.replace("'active'", "'blocked'")]:
+        check("ineligible cross-listing does not shrink the pool", sql(pool + excluded + ranks) == "10|5|10")
+    check("included source still excludes itself", sql(pool + fixture("vehicle_events",
+          source_platform="'craigslist'::text") + ranks) == "9||10")
+    run("-f", restore, "-f", restore)
+    check("comparison rollback restores definition and access", sql(definitions) == prior)
     run("-f", down, "-f", down)
     check("cover function and grants restored", sql(definitions) == before)
 
@@ -518,7 +542,7 @@ def marketplace_screen_checks(run, sql, board):
           select vehicle_id,'987654321'::text as facebook_id,current_price,
                  coalesce(current_setting('fixture.text',true),'Rust free Charger project, no engine') description,
                  card->>'url' as url,witnessed_at as last_seen_at,'active'::text as status,
-                 null::text image_url, null::text[] all_images
+                 null::text image_url, null::text[] all_images, null::numeric price, null::timestamptz first_seen_at
           from classified_asks_live where vehicle_id in (select vehicle_id from vehicle_card_claims)""")
     snapshot = """select vehicle_id,event_id,folded_at,witnessed_at,live_until,
         md5((card-'marketplace_ask_screened')::text) from classified_asks_live order by vehicle_id"""
