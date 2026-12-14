@@ -289,7 +289,7 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
                     color: 'var(--surface-elevated)', fontSize: '11px',
                     fontWeight: 700
                   }}>
-                    {listing.event_status.toUpperCase().replace('_', ' ')}
+                    {statusStr === 'reserve_not_met' ? 'ENDED' : listing.event_status.toUpperCase().replace(/_/g, ' ')}
                   </div>
                   {reserveNotMet && (
                     <div style={{
@@ -334,7 +334,7 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
                 {!repeatsClose && listing.current_price !== null && listing.current_price !== undefined && (
                   <div>
                     <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '2px' }}>
-                      {currency ? (reserveNotMet ? 'High Bid' : 'Current Bid') : 'Recorded amount'}
+                      {reserveNotMet ? 'High Bid' : currency ? 'Current Bid' : 'Recorded amount'}
                     </div>
                     <div style={{ fontSize: '15px', fontWeight: 700 }}>
                       {recordedAmount(listing.current_price, currency)}

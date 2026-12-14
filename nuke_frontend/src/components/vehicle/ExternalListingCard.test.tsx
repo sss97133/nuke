@@ -245,3 +245,13 @@ it('keeps both venues but shows the closing figure only once within each sale', 
   expect(container.textContent).not.toContain('Current Bid');
   expect(container.querySelectorAll('a')).toHaveLength(2);
 });
+
+it.each(['reserve_not_met', 'ended'])('labels an unsold high bid once with no implied currency (%s)', async status => {
+  fixture.rows = [listing({ event_status: status, current_price: 127000, final_price: null,
+    metadata: status === 'ended' ? { reserve_status: 'rnm' } : {} })];
+  await render();
+  expect(container.textContent?.match(/RESERVE NOT MET/g)).toHaveLength(1);
+  expect(container.textContent).not.toMatch(/NOT_MET|Sold For|\$/);
+  expect(container.textContent).toContain('High Bid');
+  expect(container.textContent).toContain('127,000 (currency unrecorded)');
+});
