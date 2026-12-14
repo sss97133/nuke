@@ -23,12 +23,22 @@ final class BrowseChromeScrollUITests: XCTestCase {
         XCTAssertTrue(tab.exists && tab.isHittable, app.debugDescription)
         shot(app, "1-top")
 
-        app.swipeUp()
+        // Both fixture cards should be present before moving. Drag in the gutter, clear of the
+        // photo pager, and hold before lifting so the short feed cannot coast into the bottom.
+        let later = app.staticTexts["Fixture page 80"]
+        XCTAssertTrue(later.waitForExistence(timeout: 15), app.debugDescription)
+        let initialY = later.frame.minY
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.65))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.41))
+        lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.5)
+        let scrolledY = later.frame.minY
+        XCTAssertLessThan(scrolledY, initialY - 60, "Browse did not scroll past the top band")
         XCTAssertTrue(waitUntil { !(sections.exists && sections.isHittable) }, "top bar stayed after scrolling down")
         XCTAssertTrue(waitUntil { !(tab.exists && tab.isHittable) }, "tab bar stayed after scrolling down")
         shot(app, "2-scrolled-down")
 
         app.swipeDown()
+        XCTAssertTrue(waitUntil { later.frame.minY > scrolledY }, "Browse did not move back up")
         XCTAssertTrue(waitUntil { sections.exists && sections.isHittable }, "top bar did not come back on scroll up")
         XCTAssertTrue(waitUntil { tab.exists && tab.isHittable }, "tab bar did not come back on scroll up")
         shot(app, "3-scrolled-up")
