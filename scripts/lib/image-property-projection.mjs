@@ -233,6 +233,22 @@ export async function applyImagePropertyClaims(sb, claims, { runMs = 60000, mode
   }
 }
 
+const CHILD_COLUMNS = 'id,vehicle_id,property_id,structured_data,confidence_score,observed_at,ingested_at,source_identifier,extraction_method,agent_model,raw_source_ref,kind,is_superseded,source_observation_id,source:observation_sources!source_id(slug)';
+
+// Both a new insert and a replay must match the typed registry key, source reading and its complete scalar payload.
+function matchesProjection(row, claim, propertyId) {
+  const eventTime = instantMicros(row?.observed_at);
+  const ingestTime = instantMicros(row?.ingested_at);
+  return UUID.test(row?.id ?? '') && UUID.test(propertyId ?? '') && row.property_id === propertyId &&
+    row.is_superseded === false && row.kind === claim.kind && row.vehicle_id === claim.vehicle_id &&
+    row.source?.slug === claim.source_slug && row.source_identifier === claim.source_identifier &&
+    row.extraction_method === claim.extraction_method && row.agent_model === claim.agent_model &&
+    row.raw_source_ref === claim.raw_source_ref && row.source_observation_id === claim.structured_data.source_observation_id &&
+    eventTime !== null && ingestTime !== null && eventTime === instantMicros(claim.observed_at) && ingestTime >= eventTime &&
+    Object.entries(claim.structured_data).every(([key, value]) => row.structured_data?.[key] === value) &&
+    Number.isFinite(row.confidence_score) && row.confidence_score >= 0 && row.confidence_score <= 0.6;
+}
+
 /** Explicit compatibility mode; never selected after a failed batch. */
 async function applyImagePropertyClaimsLegacy(sb, claims, { runMs = 60000 } = {}) {
   const receipt = { inserted: 0, duplicates: 0, verified: 0, failed: 0, unattempted: claims.length };
@@ -263,30 +279,13 @@ async function applyImagePropertyClaimsLegacy(sb, claims, { runMs = 60000 } = {}
       }
       const id = result.data.observation_id;
       const row = await sb.from('vehicle_observations')
-        .select('id,vehicle_id,property_id,structured_data,confidence_score,observed_at,ingested_at,source_identifier,extraction_method,agent_model,raw_source_ref,kind,is_superseded,source_observation_id,source:observation_sources!source_id(slug)')
+        .select(CHILD_COLUMNS)
         .eq('id', id).maybeSingle().abortSignal(AbortSignal.timeout(timeout()));
       const witness = await sb.from('observation_witnesses').select('id')
         .eq('observation_id', id).eq('image_id', claim.structured_data.image_id)
         .eq('witness_role', 'derived').limit(2).abortSignal(AbortSignal.timeout(timeout()));
-      const eventTime = instantMicros(row.data?.observed_at);
-      const ingestTime = instantMicros(row.data?.ingested_at);
-      const expectedEventTime = instantMicros(claim.observed_at);
-      if (row.error || witness.error || !propertyIds.get(claim.property_key) ||
-          row.data?.property_id !== propertyIds.get(claim.property_key) ||
-          row.data.id !== id || row.data.is_superseded !== false || row.data.kind !== claim.kind ||
-          row.data.source?.slug !== claim.source_slug || row.data.source_identifier !== claim.source_identifier ||
-          row.data.extraction_method !== claim.extraction_method || row.data.agent_model !== claim.agent_model ||
-          row.data.raw_source_ref !== claim.raw_source_ref ||
-          // the source reading as the typed key, not only inside structured_data (migration 20261125211500)
-          row.data.source_observation_id !== claim.structured_data.source_observation_id ||
-          eventTime === null || ingestTime === null || expectedEventTime === null ||
-          eventTime !== expectedEventTime || ingestTime < eventTime ||
-          row.data.vehicle_id !== claim.vehicle_id ||
-          // This projection emits allowlisted scalar fields only; include all its
-          // retained provenance/unknown clocks, not just the result digest.
-          Object.entries(claim.structured_data).some(([key, value]) => row.data.structured_data?.[key] !== value) ||
-          !Number.isFinite(row.data.confidence_score) || row.data.confidence_score < 0 ||
-          row.data.confidence_score > 0.6 || witness.data?.length !== 1) {
+      if (row.error || witness.error || row.data?.id !== id || witness.data?.length !== 1 ||
+          !matchesProjection(row.data, claim, propertyIds.get(claim.property_key))) {
         receipt.failed++; receipt.reason = 'persistence_readback_mismatch'; break;
       }
       result.data.duplicate === true ? receipt.duplicates++ : receipt.inserted++;
@@ -326,6 +325,55 @@ export function currentReadingIds(pointers, readings, vehicleId) {
   return [...new Set([...chosen.values()].map(row => row.id))];
 }
 
+// Read each photo's projections through idx_vobs_image_id_analysis. A vehicle filter here can make the planner
+// walk every observation of the car once per frame. Check vehicle, source and property on the few rows returned.
+// Embed both FK reads so a replay needs one request and the child, registry and witnesses share a snapshot.
+async function priorProjections(sb, claims, held, signal, vehicleWalk) {
+  const ids = [...new Set(claims.map(c => c.structured_data.image_id))];
+  const parents = new Set(claims.map(c => c.structured_data.source_observation_id));
+  const byKey = new Map();
+  for (let i = 0; i < ids.length; i += 20) {
+    const prior = await sb.from('vehicle_observations')
+      .select(CHILD_COLUMNS + ',registry:observation_properties!property_id(id,property_key),witnesses:observation_witnesses!observation_id(id,observation_id,image_id,witness_role)', { count: 'exact' })
+      .eq('structured_data->>analysis_kind', 'image_property_projection')
+      .in('structured_data->>image_id', ids.slice(i, i + 20)).limit(1000).abortSignal(signal());
+    // A truncated response cannot tell us a key was never written (in particular, a retraction may be missing).
+    if (prior.error || !Array.isArray(prior.data) || prior.count !== prior.data.length) return { error: 'prior_rows_unavailable' };
+    for (const row of prior.data) {
+      const d = row.structured_data;
+      if (!parents.has(d.source_observation_id) && !parents.has(row.source_observation_id)) continue;
+      if (row.source_observation_id != null && row.source_observation_id !== d.source_observation_id) {
+        return { error: 'prior_readback_mismatch' };
+      }
+      const key = d.source_observation_id + ':' + d.property_key;
+      if (!byKey.has(key)) byKey.set(key, []);
+      // A superseded original and its typed successor are one live claim. No current row means withdrawn.
+      if (row.is_superseded !== true) byKey.get(key).push(row);
+    }
+  }
+  const missing = [];
+  for (const claim of claims) {
+    const key = claim.structured_data.source_observation_id + ':' + claim.property_key;
+    const rows = byKey.get(key);
+    byKey.delete(key);
+    if (!rows) { missing.push(claim); continue; }
+    held.already_projected++;
+    if (!rows.length) { held.already_projected_superseded++; continue; }
+    const row = rows[0];
+    // Only the vehicle walk runs the database's typed-successor repair below. Never credit an untyped original.
+    if (vehicleWalk && rows.length === 1 && row.source_observation_id === null) continue;
+    const derived = row.witnesses?.filter(w => w.witness_role === 'derived');
+    if (rows.length !== 1 || row.registry?.property_key !== claim.property_key ||
+        !matchesProjection(row, claim, row.registry.id) || derived?.length !== 1 ||
+        derived[0].image_id !== claim.structured_data.image_id || derived[0].observation_id !== row.id ||
+        !UUID.test(derived[0].id ?? '')) return { error: 'prior_readback_mismatch' };
+    held.already_projected_verified++;
+  }
+  // A current child claiming another property of this same parent is inconsistent with its closed answers.
+  if ([...byKey.values()].some(rows => rows.length)) return { error: 'prior_readback_mismatch' };
+  return { missing };
+}
+
 /**
  * project-cached: walk one vehicle's stored deep readings, newest first, and project their three values (dry run)
  * or land them. Returns { receipt, exitCode }; the receipt holds counts and fixed reason words only.
@@ -349,7 +397,7 @@ export async function projectCachedRun(sb, { vehicleId, limit = 100, pages = 1, 
   }
   const counts = { sampled_condition_rows: 0, source_rows: 0, eligible_claims: 0 };
   const landed = { inserted: 0, duplicates: 0, verified: 0, failed: 0, unattempted: 0 };
-  const held = { already_projected: 0, already_projected_superseded: 0, released_intent_only_clarification: 0 };
+  const held = { already_projected: 0, already_projected_verified: 0, already_projected_superseded: 0, released_intent_only_clarification: 0 };
   const deferred = {};
   const defer = why => { deferred[why] = (deferred[why] || 0) + 1; };
   const signal = () => AbortSignal.timeout(10000);
@@ -414,30 +462,9 @@ export async function projectCachedRun(sb, { vehicleId, limit = 100, pages = 1, 
       claims.push(...projected.claims);
     }
     if (single && claims.length) {
-      const parents = [...new Set(claims.map(claim => claim.structured_data.source_observation_id))];
-      const have = new Map();
-      let failed = false;
-      for (let i = 0; i < parents.length && !failed; i += 100) {
-        const prior = await sb.from('vehicle_observations')
-          .select('is_superseded,source_observation_id:structured_data->>source_observation_id,property_key:structured_data->>property_key')
-          .eq('vehicle_id', vehicleId).eq('extraction_method', 'cached_byok_property_projection_v1')
-          .in('structured_data->>source_observation_id', parents.slice(i, i + 100)).limit(1000).abortSignal(signal());
-        if (prior.error || !Array.isArray(prior.data)) { failed = true; break; }
-        for (const row of prior.data) {
-          const key = `${row.source_observation_id}:${row.property_key}`;
-          // true when the claim has a current row; a key whose every row is superseded was retracted (a row re-landed with
-          // its typed key leaves a superseded original beside a current successor, which is not a retraction)
-          have.set(key, have.get(key) === true || row.is_superseded !== true);
-        }
-      }
-      if (failed) { stop('prior_rows_unavailable'); break; }
-      claims = claims.filter(claim => {
-        const key = `${claim.structured_data.source_observation_id}:${claim.property_key}`;
-        if (!have.has(key)) return true;
-        held.already_projected++;
-        if (!have.get(key)) held.already_projected_superseded++;
-        return false;
-      });
+      const prior = await priorProjections(sb, claims, held, signal, !imageIds);
+      if (prior.error) { stop(prior.error); break; }
+      claims = prior.missing;
     }
     counts.sampled_condition_rows += result.data.length; counts.source_rows += sources.length; counts.eligible_claims += claims.length;
     if (apply && (claims.length || (pages === 1 && !single))) {

@@ -319,14 +319,24 @@ export function receiptForKeyedResult(result, { reader, promptVersion } = {}) {
   const ids = Array.isArray(p.current_reading_ids) ? p.current_reading_ids : [];
   const detail = { ...base, ...(ids.length === 1 && typeof ids[0] === 'string' ? { source_observation_id: ids[0] } : {}) };
   const deferred = p.deferred && typeof p.deferred === 'object' ? p.deferred : {};
-  const counts = { values: (p.inserted || 0) + (p.duplicates || 0), inserted: p.inserted || 0, duplicates: p.duplicates || 0, already_projected: p.already_projected || 0 };
+  const inserted = p.inserted ?? 0, duplicates = p.duplicates ?? 0;
+  const prior = p.already_projected ?? 0, verified = p.already_projected_verified ?? 0;
+  const withdrawn = p.already_projected_superseded ?? 0;
+  // already_projected is a replay guard. It includes retracted claims, which must neither be resent nor earn credit.
+  const counts = { values: inserted + duplicates + verified, inserted, duplicates, already_projected: prior,
+    already_projected_verified: verified, already_projected_superseded: withdrawn };
   if (p.failed > 0 || p.reason) {
     return { outcome: 'unavailable', error_class: 'projection_failed', retry_after_seconds: 900, detail: { ...detail, ...counts, reason: String(p.reason || 'ingest_failed').slice(0, 60) } };
   }
-  if (counts.values > 0) return { outcome: 'succeeded', detail: { ...detail, ...counts, deferred } };
-  // the photo already carries every value its reading yields (landed by hand, or by an earlier fire whose receipt was lost)
-  if (counts.already_projected > 0) return { outcome: 'succeeded', detail: { ...detail, ...counts, values: counts.already_projected, already_there: true, deferred } };
   if (!p.source_rows) return { outcome: 'unavailable', error_class: 'reading_not_found', retry_after_seconds: 900, detail: { ...detail, ...counts } };
+  if ([inserted, duplicates, prior, verified, withdrawn].some(n => !Number.isSafeInteger(n) || n < 0) ||
+      prior !== verified + withdrawn || inserted + duplicates !== (p.verified ?? 0) ||
+      inserted + duplicates !== p.eligible_claims || p.source_rows !== 1 || !OWNER_UUID.test(detail.source_observation_id)) {
+    return { outcome: 'unavailable', error_class: 'projection_incomplete', retry_after_seconds: 900, detail: { ...detail, ...counts, values: 0 } };
+  }
+  if (counts.values > 0) return { outcome: 'succeeded', detail: { ...detail, ...counts,
+    ...(inserted + duplicates === 0 ? { already_there: true } : {}), deferred } };
+  if (withdrawn > 0) return { outcome: 'policy_skip', detail: { ...detail, ...counts, skipped: 'projection_retracted', deferred } };
   // a check that could not be asked is not a decision about the photo: try again
   if (deferred.privacy_check_unavailable > 0) return { outcome: 'unavailable', error_class: 'privacy_check_unavailable', retry_after_seconds: 900, detail: { ...detail, ...counts, deferred } };
   // nothing is written for this photo, and the projection said why (its own words, most frequent first)
