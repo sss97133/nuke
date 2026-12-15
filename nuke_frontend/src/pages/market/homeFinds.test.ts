@@ -107,6 +107,66 @@ describe('a discovery always belongs to its source listing', () => {
     expect(descriptionFor(ad, history('No title. No drivetrain.', source), now)?.text).toBe('No title. … No drivetrain.');
   });
 
+  const marketplace = () => readClassified({ ...classified(1), source: 'facebook_marketplace', observation_id: null,
+    url: 'https://www.facebook.com/marketplace/item/77111/', title_status: null,
+    image: 'https://sample.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + id(1) + '/images/car.jpg',
+  }, now)!;
+
+  it('can cite one public Marketplace listing for this appearance without quoting the rest of the post', () => {
+    const ad = marketplace();
+    const meta = { extraction_method: 'fb_direct_input', source_url: ad.url, recorded_observed_at: iso(-1),
+      source_captured_at: null };
+    const seen = history('For parts only. Frame rot, motor needs work. Ask for Jane at 555 555 0100.', meta);
+    const matched = descriptionFor(ad, seen, now);
+    expect(matched).toMatchObject({ observation: id(4), captured: null, detail: 'For parts only.' });
+    expect(matched?.text).toBe('For parts only.');
+    expect(citation(ad, matched)).toContain('#listing-' + id(4));
+    expect(citation(ad, matched)).not.toMatch(/Jane|555|Frame rot/);
+    const identified = { ...ad, row: { ...ad.row, observation_id: id(41) } };
+    expect(descriptionFor(identified, seen, now)).toBeNull();
+    for (const change of [{ source_url: ad.url.replace('77111', '77112') }, { extraction_method: 'manual' },
+      { recorded_observed_at: iso(-3) }, { recorded_observed_at: iso(1) }, { ingested_at: iso(1) }, { ingested_at: iso(-2) },
+      { status: 'denied' }, { reader_truncated: true }]) {
+      expect(descriptionFor(ad, history('For parts only.', { ...meta, ...change }), now)).toBeNull();
+    }
+    const original = seen[0].source_descriptions[0];
+    const ambiguous = [{ ...seen[0], source_descriptions: [original, { ...original, source_observation_id: id(22) }] }];
+    expect(descriptionFor(ad, ambiguous, now)).toBeNull();
+  });
+
+  it('distinguishes a limited sale from a possible use, repair, negation, or private text', () => {
+    const ad = marketplace();
+    const check = (sentence: string) => descriptionFor(ad, history(sentence,
+      { extraction_method: 'fb_direct_input', source_url: ad.url }), now);
+    for (const s of ['Not for parts only.', 'I guess it could be used for parts.', 'Selling the whole truck, not a parts truck.',
+      'For parts or repair.', 'The motor needs work? No, it was fixed.', 'Ask for Jane about frame rot at 555 555 0100.',
+      'All it needs is paint. It runs.', 'Call 555 555 0100.']) {
+      expect(check(s)?.detail, s).toBeUndefined();
+      expect(check(s)?.text, s).toBeFalsy();
+    }
+    const repair = check('This truck needs a rear end, otherwise complete. Could be used for parts.');
+    expect(repair?.detail).toBe('This truck needs a rear end');
+    expect(repair?.text).toBe(repair?.detail);
+  });
+
+  it('uses the specific eBay private listing, with its linked observation and no imported contact details', () => {
+    const ad = readClassified({ ...classified(1), source: 'ebay_motors', url: 'https://www.ebay.com/itm/12345678901',
+      image: 'https://i.ebayimg.com/vehicle.jpg', price_kind: 'buy_it_now', asking_price: 4199.95, seller_type: 'private seller' }, now)!;
+    const source = { extraction_method: 'ebay_browse_api_v1', source_url: ad.url, source_observation_id: ad.row.observation_id };
+    const text = '<p>Project truck.</p><p>The engine is bad and needs to be replaced.</p><p>Call Jane at 555 555 0100.</p>';
+    const matched = descriptionFor(ad, history(text, source), now);
+    expect(ad.headline).toBe('$4,199.95 Buy It Now');
+    expect(citation(ad, matched)).toContain('$4,199.95 Buy It Now');
+    expect(readingList([clip(ad)])).toContain('$4,199.95 Buy It Now');
+    expect(matched?.detail).toBe('The engine is bad and needs to be replaced.');
+    expect(matched?.text).toBe(matched?.detail);
+    for (const change of [{ source_observation_id: id(77) }, { source_url: ad.url + '?extra' },
+      { extraction_method: 'ebay_browse_search_v1' }]) {
+      expect(descriptionFor(ad, history(text, { ...source, ...change }), now)).toBeNull();
+    }
+  });
+
+
   it('requires the ad observation and URL and never relabels a record time as a capture', () => {
     const ad = readClassified(classified(1), now)!;
     const source = { source_observation_id: ad.row.observation_id, source_url: ad.url,

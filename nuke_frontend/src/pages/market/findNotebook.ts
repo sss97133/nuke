@@ -142,7 +142,10 @@ export function useNotebook(viewer: string) {
     if (page.receipt && !page.receipt.observation && page.url === item.url) {
       const specs = client.getQueryData(['market-row-specs', item.id]);
       const match = descriptionFor(item, specs, page.savedAt);
-      if (match) page.receipt = { ...page.receipt, observation: match.observation };
+      if (match) {
+        const text = !previous && match.caution ? page.receipt.text + ' · “' + match.caution + '”' : page.receipt.text;
+        page.receipt = { ...page.receipt, text, observation: match.observation };
+      }
     }
     return write(item.key, page);
   };

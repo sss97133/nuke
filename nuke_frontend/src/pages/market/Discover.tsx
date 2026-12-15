@@ -6,7 +6,7 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import { Text } from '../../kit';
 import { Byline, Identity, NotebookView, Photo, Reader, Save, Terms, type Actions } from './FindReader';
-import { clockLabel, nameOf, type Find } from './homeFinds';
+import { clockLabel, nameOf, readsAccount, type Find } from './homeFinds';
 import { useNotebook } from './findNotebook';
 import { useDiscovery, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
 import { useFindsHistory, useNoteLook } from './useFinds';
@@ -112,7 +112,7 @@ function Shelf({ title, items, actions, positions }: {
     </div>
     <div className="df-rail" ref={rail}>
       {items.map((item, index) => {
-        const excerpt = item.kind === 'ask' ? item.source === 'craigslist' && !!item.row.observation_id : item.themes.includes('project');
+        const excerpt = item.kind === 'ask' ? readsAccount(item) : item.themes.includes('project');
         const hook = item.kind === 'ask' || item.years || item.themes.includes('miles') ? item.headline : null;
         return <article key={item.key} className="df-card">
         <button type="button" onClick={() => actions.open(item)} className="df-read">

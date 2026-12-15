@@ -7,7 +7,7 @@ import { useMarketRowSpecs } from './useMarketRowDetails';
 import { readPulseAuctions } from './useMarketPulse';
 import { useFindsHistory } from './useFinds';
 import type { Look } from './finds';
-import { arrange, descriptionFor, photoFor, readAuctions, readClassifieds, type Find } from './homeFinds';
+import { arrange, descriptionFor, photoFor, readAuctions, readClassifieds, readsAccount, type Find } from './homeFinds';
 
 const interval = 3 * 60_000;
 const options = { refetchInterval: interval, staleTime: 60_000, retry: false } as const;
@@ -79,8 +79,9 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
 // Share the exact RPC and per-vehicle query cache with Market. A card
 // does not ask for a description until it approaches the viewport.
 export function useListingExcerpt(item: Find | undefined, now: number, visible = true) {
-  const available = !!item && (item.kind === 'auction' || (item.source === 'craigslist' && !!item.row.observation_id));
+  const available = !!item && readsAccount(item);
   const specs = useMarketRowSpecs(item?.id || '', visible && available);
+  if (available && specs.isPending) return undefined;
   return item && available && specs.data ? descriptionFor(item, specs.data, now) : null;
 }
 

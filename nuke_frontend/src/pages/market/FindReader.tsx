@@ -9,7 +9,7 @@ import { ageOf, listingCautions, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
 import { useFindsHistory } from './useFinds';
-import { clockLabel, hour, money, nameOf, related, sourcePaths, type Excerpt, type Find } from './homeFinds';
+import { clockLabel, hour, money, nameOf, related, separatePartsOffer, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
 import { sourceName } from './useCapturedListings';
 import { useAdPhotos, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
@@ -201,23 +201,30 @@ function SaleDates({ sold }: { sold: NonNullable<AskPosition['sold']> }) {
   </>;
 }
 
-function AskEvidence({ item, now }: { item: Extract<Find, { kind: 'ask' }>; now: number }) {
+function AskEvidence({ item, now, evidence }: {
+  item: Extract<Find, { kind: 'ask' }>; now: number; evidence: Excerpt | null | undefined;
+}) {
   const { row } = item;
-  const comparison = askComparison(row, now);
+  const comparison = evidence === undefined || separatePartsOffer(item, evidence) ? null : askComparison(row, now);
+  const unconfirmed = !evidence && item.source !== 'craigslist';
   const terms = listingTerms(row);
   const { family, family_id: familyId, asked, sold } = row.position!;
   const market = buildMarketScopeUrl({ make: item.make, family: familyId, family_name: family });
   return <>
     <div className="df-place">{[row.city, row.region].filter(Boolean).join(', ')}</div>
     {terms && <p>{terms}</p>}
-    {!row.observation_id && <p>Only the search result is linked. Check the original ad for condition and terms.</p>}
+    {item.source === 'craigslist' && !row.observation_id && <p>Only the search result is linked. Check the original ad for condition and terms.</p>}
+    {unconfirmed && evidence === null && <p>Check the original ad for condition and terms.</p>}
     {comparison && asked && <div className="df-comparison">
-      <Text role="label">Other asking prices for the {row.year} {family}</Text>
-      <Text role="entity" as="p">{comparison}</Text>
-      <Text role="body">This ask is below {asked.n - asked.at_or_below!} of {asked.n} others. Condition and equipment vary.</Text>
+      {!unconfirmed && <>
+        <Text role="label">Other asking prices for the {row.year} {family}</Text>
+        <Text role="entity" as="p">{comparison}</Text>
+        <Text role="body">This ask is below {asked.n - asked.at_or_below!} of {asked.n} others. Condition and equipment vary.</Text>
+      </>}
       <details className="df-evidence">
         <summary>See price evidence</summary>
         <strong>Other classified ads</strong>
+        {unconfirmed && <p>{row.year} {family} · {comparison}</p>}
         <p>Middle half from {money(asked.p25!)} to {money(asked.p75!)}. The sample covers the 365 days through {time(Date.parse(asked.as_of))}.</p>
         <Sources sample={asked} />
         {sold && sold.n >= 10 && sold.p50 && sold.as_of === asked.as_of && <>
@@ -237,7 +244,8 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
   all: Find[];
 }) {
   const { book, open, now } = actions;
-  const account = useListingExcerpt(current, now);
+  const evidence = useListingExcerpt(current, now);
+  const account = evidence ?? null;
   // A refresh can remove a listing while someone is writing. Leave that
   // editor mounted with its original receipt, but retire the live terms.
   const [last, setLast] = useState(current);
@@ -263,13 +271,13 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
         {current && <Byline item={item} now={now} />}
         <h2><Identity item={item} /></h2>
         {current && <div className="df-dek">{item.headline}</div>}
-        {account && <figure className="df-excerpt">
+        {account?.text && <figure className="df-excerpt">
           <blockquote>“{account.text}”</blockquote>
-          <figcaption>{item.kind === 'ask' ? 'Seller on ' : ''}{sourceName(item.source)} · {account.captured
+          <figcaption>{item.source === 'craigslist' ? 'Seller on ' : ''}{sourceName(item.source)} · {account.captured
             ? 'Captured ' + time(Date.parse(account.captured)) : 'Recorded ' + time(Date.parse(account.recorded))}</figcaption>
         </figure>}
         {!current ? <p role="status">This listing left the current selection. Its availability is unknown. You can still save your note.</p>
-        : item.kind === 'ask' ? <AskEvidence item={item} now={now} /> : <>
+        : item.kind === 'ask' ? <AskEvidence item={item} now={now} evidence={evidence} /> : <>
           <div className="df-sale">{item.bid ? <strong>{money(item.bid)} bid</strong> : null}
             {item.noReserve && <span>No reserve</span>}<span>Scheduled close {time(item.end)}</span>
           </div>
@@ -290,7 +298,7 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
           <p>{sourceName(item.source)} · {item.kind === 'auction' ? 'Board updated' : 'Listing observed'} {time(item.observed)}</p>
           <a href={item.url} {...away}>{item.url}</a>
           {account && <>
-            <p>Excerpt recorded {time(Date.parse(account.recorded))}. Received {time(Date.parse(account.ingested))}.
+            <p>{account.text ? 'Excerpt' : 'Listing'} recorded {time(Date.parse(account.recorded))}. Received {time(Date.parse(account.ingested))}.
               {' '}Capture time {account.captured ? time(Date.parse(account.captured)) : 'unknown'}.</p>
             <p>Original event time and completeness unknown. Seller claims remain unverified.</p>
             <p>Extraction method {account.method ?? 'unknown'} · Extractor self-score {account.confidence ?? 'unknown'}</p>
