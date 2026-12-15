@@ -195,9 +195,14 @@ export type Description = {
 
 // Show only short, complete lines about the car. A phone number, contact
 // instruction or address is not a research excerpt. Keep the seller's words.
+function hasContactNumber(line: string) {
+  const digits = line.replace(/\b(?:zero|one|two|three|four|five|six|seven|eight|nine)\b/gi, '0');
+  return /(?:\d[\s().\u2010-\u2015-]*){7}/.test(digits);
+}
+
 function classifiedExcerpt(body: string) {
-  const lines = body.split(/\n+|(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s && s.length <= 145 &&
-    !/[<>@:$]|www\.|(?:\d[\s().-]*){7}|[a-z0-9]{12,}|\b(?:call|text|contact|email|address|phone|reach|message|ask for|street|avenue|drive|lane|blvd|zip|vin|cell|name is|located at|pick up at|apt|st|ave|rd|ln|dr)\b/i.test(s) &&
+  const lines = body.split(/\n+|(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s && s.length <= 145 && !hasContactNumber(s) &&
+    !/[<>@:$]|www\.|[a-z0-9]{12,}|\b(?:call|text|contact|email|address|phone|reach|message|ask for|street|avenue|drive|lane|blvd|zip|vin|cell|name is|located at|pick up at|apt|st|ave|rd|ln|dr)\b/i.test(s) &&
     !/\broad\b/i.test(s.replace(/\boff (?:the )?road since (?:19|20)\d\d\b/i,'')));
   const picked = lines.filter(s => /\b(?:since (?:19|20)\d\d|barn|stor(?:ed|age)|re-?home|project|restore[ds]?|engine turns|start it|no title|no radiator|does not start|sitting|tow|needs work|no drivetrain|not run|rust|wrecked)\b/i.test(s)).slice(0, 3);
   if (!picked.length) return null;

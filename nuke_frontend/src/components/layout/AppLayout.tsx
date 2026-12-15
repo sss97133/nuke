@@ -13,6 +13,8 @@ import { MobileBottomNav } from './MobileBottomNav';
 import { GlobalDropZone } from '../GlobalDropZone';
 import '../../styles/unified-design-system.css';
 
+// Keep the front page controls out of every other route's first paint.
+const DiscoverHeader = lazy(() => import('./DiscoverHeader'));
 const LazyNotificationCenter = lazy(() => import('../notifications/NotificationCenter'));
 
 interface AppLayoutProps {
@@ -39,6 +41,7 @@ const AppLayoutInner: React.FC<AppLayoutProps> = ({
   primaryAction,
   breadcrumbs
 }) => {
+  const Header = discovery ? DiscoverHeader : AppHeader;
   const { loading } = useSession();
   const [showNotifications, setShowNotifications] = useState(false);
 
@@ -153,10 +156,7 @@ const AppLayoutInner: React.FC<AppLayoutProps> = ({
 
         <UploadStatusBar />
 
-        <AppHeader
-          discovery={discovery}
-          onOpenNotifications={() => setShowNotifications(true)}
-        />
+        <Header onOpenNotifications={() => setShowNotifications(true)} />
 
         <main id="main-content" className={discovery ? 'discover-main' : 'main-content content-container'}>
           {!discovery && <VehicleTabBar />}

@@ -65,6 +65,7 @@ describe('a discovery always belongs to its source listing', () => {
     expect(descriptionFor(ad, [source], now)?.text).toBe('Has not run since 1981. … Barn stored.');
     expect(descriptionFor(ad, [{ ...source, content_text: 'Stored at 222 Main St. Off the road since 1990.' }], now)?.text)
       .toBe('Off the road since 1990.');
+    expect(descriptionFor(ad, [{ ...source, content_text: 'Project car 555 – five five five – 0100' }], now)).toBeNull();
     expect(descriptionFor(ad, [{ ...source, id: id(201) }], now)).toBeNull();
     expect(descriptionFor(ad, [{ ...source, source_url: classified(9).url }], now)).toBeNull();
     expect(descriptionFor(ad, [{ ...source, vehicle_id: id(9) }], now)).toBeNull();
