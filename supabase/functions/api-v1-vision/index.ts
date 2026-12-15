@@ -379,16 +379,17 @@ async function handleBatch(body: any, t0: number): Promise<Response> {
     return json({ error: "Max 100 images per batch" }, 400);
   }
 
+  let asked = 0;
+  let hostMisses = 0;
   const results = await Promise.all(
     images.map(async (img) => {
       if (!img.image_url) {
         return { image_url: img.image_url, error: "Missing image_url" };
       }
-      const yonoResult = await callYonoClassify(
-        img.image_url,
-        img.top_k ?? 5
-      );
-      if (yonoResult) {
+      asked++;
+      const answer = await askYonoClassify(img.image_url, img.top_k ?? 5);
+      if ("result" in answer) {
+        const yonoResult = answer.result;
         return {
           image_url: img.image_url,
           make: yonoResult.make,
@@ -401,17 +402,31 @@ async function handleBatch(body: any, t0: number): Promise<Response> {
           cost_usd: 0,
         };
       }
-      return { image_url: img.image_url, error: "Classification failed" };
+      if (answer.miss === "host") hostMisses++;
+      return {
+        image_url: img.image_url,
+        error: answer.miss === "host" ? "Not read: the photo model is unavailable" : "Classification failed",
+      };
     })
   );
 
+  // 200 says photos were read. With the model's host off none were, and a 200 there looks like finished work to the
+  // caller (found 2026-12-15: whole batches had been answered that way for days).
+  const unavailable = asked > 0 && hostMisses === asked;
   return json({
+    ...(unavailable
+      ? {
+        error: "The photo model is unavailable: no photo in this batch was read and nothing was charged. " +
+          "GET /api-v1-vision shows its status under sidecar_status.",
+        code: "vision_unavailable",
+      }
+      : {}),
     results,
     count: results.length,
     errors: results.filter((r: any) => "error" in r).length,
     cost_usd: 0,
     elapsed_ms: Date.now() - t0,
-  });
+  }, unavailable ? 503 : 200);
 }
 
 // ── YONO sidecar helpers ─────────────────────────────────────────────────
@@ -427,10 +442,15 @@ interface ClassifyResult {
   source: string;
 }
 
-async function callYonoClassify(
+// Why a photo has no answer: "host" when the model could not be asked (no connection, a timeout, the host's own 404
+// while it is switched off, a refused token, a gateway error), "photo" when it was asked and this photo gave nothing.
+type ClassifyMiss = "host" | "photo";
+const HOST_STATUSES = new Set([401, 403, 404, 408, 429, 502, 503, 504]);
+
+async function askYonoClassify(
   imageUrl: string,
   topK: number = 5
-): Promise<ClassifyResult | null> {
+): Promise<{ result: ClassifyResult } | { miss: ClassifyMiss }> {
   try {
     const resp = await fetch(`${SIDECAR_URL}/classify`, {
       method: "POST",
@@ -438,13 +458,21 @@ async function callYonoClassify(
       body: JSON.stringify({ image_url: imageUrl, top_k: topK }),
       signal: AbortSignal.timeout(CLASSIFY_TIMEOUT_MS),
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) return { miss: HOST_STATUSES.has(resp.status) ? "host" : "photo" };
     const data = await resp.json();
-    if (!data.make && !data.family) return null;
-    return data;
+    if (!data.make && !data.family) return { miss: "photo" };
+    return { result: data };
   } catch {
-    return null;
+    return { miss: "host" };
   }
+}
+
+async function callYonoClassify(
+  imageUrl: string,
+  topK: number = 5
+): Promise<ClassifyResult | null> {
+  const asked = await askYonoClassify(imageUrl, topK);
+  return "result" in asked ? asked.result : null;
 }
 
 interface AnalyzeResult {

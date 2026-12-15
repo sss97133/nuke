@@ -62,6 +62,8 @@ interface World {
   used?: number;
   /** the sidecar's answer to one photo; absent: the sidecar is down (404, as last documented) */
   yono?: (imageUrl: string) => unknown;
+  /** the sidecar's /classify answer to one photo; absent: its host is switched off (Modal's own 404) */
+  classify?: (imageUrl: string) => Response;
 }
 
 const yonoAnswer = (imageUrl: string) => ({
@@ -80,6 +82,9 @@ async function call(request: Request, world: World = {}) {
     const body = raw ? JSON.parse(raw) : undefined;
     seen.push({ method: req.method, url, body, authorization: req.headers.get("authorization") });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+    if (url.origin === "https://yono.test" && url.pathname === "/classify") {
+      return world.classify ? world.classify(body.image_url) : new Response("modal-http: invalid function call", { status: 404 });
+    }
     if (url.origin === "https://yono.test" && url.pathname === "/analyze") {
       return world.yono ? json(world.yono(body.image_url)) : new Response("Not Found", { status: 404 });
     }
@@ -206,4 +211,53 @@ Deno.test("the other routes still answer through authenticateRequest: an anonymo
   assertEquals(res.status, 401);
   assertEquals(body.error, "Invalid or missing authentication");
   assertEquals(seen.map((s) => s.url.pathname), ["/rest/v1/rpc/rate_limit_increment"]);
+});
+
+// /batch. 200 means photos were read; a host that is switched off is a 503 the caller can act on.
+const batch = (urls: (string | undefined)[]) =>
+  new Request("https://fn.test/api-v1-vision/batch", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${SECRET}` },
+    body: JSON.stringify({ images: urls.map((image_url) => ({ image_url })) }),
+  });
+const classified = () => Response.json({ make: "Ford", family: "american", confidence: 0.9, top5: [["Ford", 0.9]], is_vehicle: true, ms: 12 });
+const URLS = PHOTOS.map((p) => p.image_url);
+
+Deno.test("/batch with the model's host off: 503, every photo listed as not read, none called a success", WIRE, async () => {
+  const { res, body, seen } = await call(batch(URLS));
+  assertEquals(res.status, 503);
+  assertEquals([body.code, body.count, body.errors], ["vision_unavailable", 3, 3]);
+  // The SDK shows `error`, so it carries the sentence a person reads.
+  assert(body.error.includes("no photo in this batch was read"));
+  // deno-lint-ignore no-explicit-any
+  assert(body.results.every((r: any) => r.error === "Not read: the photo model is unavailable" && !("make" in r)));
+  assertEquals(sidecar(seen).length, 3);
+});
+
+Deno.test("/batch with the host up: 200, and one photo the model could not read is that photo's error", WIRE, async () => {
+  const { res, body } = await call(batch(URLS), {
+    classify: (u) => (u === URLS[1] ? Response.json({ detail: "Failed to classify" }, { status: 422 }) : classified()),
+  });
+  assertEquals(res.status, 200);
+  assertEquals([body.code, body.error, body.count, body.errors], [undefined, undefined, 3, 1]);
+  // deno-lint-ignore no-explicit-any
+  assertEquals(body.results.map((r: any) => r.make ?? r.error), ["Ford", "Classification failed", "Ford"]);
+});
+
+Deno.test("/batch with the host up and no readable photo: still 200, the photos failed, not the service", WIRE, async () => {
+  const { res, body } = await call(batch(URLS), { classify: () => Response.json({ detail: "Failed to classify" }, { status: 422 }) });
+  assertEquals([res.status, body.errors, body.code], [200, 3, undefined]);
+});
+
+Deno.test("/batch where the host drops out partway: 200, the photos it read are kept and the rest say why", WIRE, async () => {
+  const { res, body } = await call(batch(URLS), {
+    classify: (u) => (u === URLS[0] ? classified() : new Response("upstream", { status: 503 })),
+  });
+  assertEquals([res.status, body.errors], [200, 2]);
+  assertEquals(body.results[0].make, "Ford");
+  assertEquals(body.results[2].error, "Not read: the photo model is unavailable");
+});
+
+Deno.test("/batch with a photo that has no address beside one the host could not read: 503, the host is what failed", WIRE, async () => {
+  const { res, body } = await call(batch([undefined, URLS[0]]));
+  assertEquals([res.status, body.results[0].error], [503, "Missing image_url"]);
 });
