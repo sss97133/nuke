@@ -127,6 +127,11 @@ SELECT pg_temp.ok('agent of ' || coalesce(a, '-') || ' / ' || coalesce(b, '-') |
     ('https://claude.ai.evil.example/cb', 'My Agent', NULL, NULL),
     ('https://claude.ai@evil.example/cb', 'My Agent', NULL, NULL),
     ('http://localhost:54054/callback', 'Claude Code (nuke)', NULL, 'claude'),
+    ('http://127.0.0.1:3000/cb', 'ChatGPT', NULL, 'chatgpt'),
+    -- Anyone can register a client named "Claude". Only its return address says whose it is.
+    ('https://evil.example/cb', 'Claude', NULL, NULL),
+    ('http://localhost.evil.example/cb', 'Claude', NULL, NULL),
+    (NULL, 'Claude', NULL, NULL),
     ('https://www.cursor.com/agents/mcp/oauth/callback', 'Cursor', NULL, 'cursor'),
     ('http://localhost:1/cb', 'MCP CLI Proxy', NULL, NULL),
     (NULL, NULL, 'claude-cli claude-sonnet-5-5 subscription', 'claude'),
@@ -198,15 +203,20 @@ INSERT INTO public.vehicle_observations (vehicle_id, agent_model, submitted_by_u
   (pg_temp.u(101), 'codex-cli (requested gpt-6-astra)', NULL, 'image_analysis', false, NULL), (pg_temp.u(101), NULL, NULL, 'manual', false, NULL),
   (pg_temp.u(102), 'claude-sonnet-4-6-cron', NULL, 'vision-gate', false, NULL), (pg_temp.u(102), 'claude-opus-5-5', pg_temp.u(2), NULL, false, NULL),
   (pg_temp.u(102), 'claude-opus-5-5', pg_temp.u(3), NULL, false, NULL), (pg_temp.u(103), 'claude-opus-5-5', NULL, 'x', false, NULL),
-  -- What the connector writes: no model, and the signed-in caller in observer_raw.
+  -- What the connector writes: the signed-in caller, and from 20261215143000 the agent that was signed in, which beats
+  -- the model a caller names. An agent that is not in the list is not believed.
   (pg_temp.u(102), NULL, NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(2))),
+  (pg_temp.u(102), NULL, NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(2), 'agent', 'hal')),
+  (pg_temp.u(102), 'gpt-9', NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(2), 'agent', 'claude')),
   (pg_temp.u(102), NULL, NULL, NULL, false, '{"via":"mcp-connector","user_id":"not an id"}');
 SELECT public.agent_usage_tick(0, 10) ->> 'cars' AS n \gset
 SELECT pg_temp.ok('two cars folded: their people use agents; the third person does not', :'n' = '2' AND NOT EXISTS (SELECT FROM public.agent_vehicle_fact_folds WHERE vehicle_id = pg_temp.u(103)));
 SELECT pg_temp.ok('a projection and a superseded row are not the agent''s facts',
   (SELECT string_agg(agent || ' ' || facts, ', ' ORDER BY agent) FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(101)) = 'chatgpt 1, claude 2');
 SELECT pg_temp.ok('a fact from a connected assistant belongs to the person who signed it in',
-  (SELECT facts FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(102) AND model IS NULL AND filed_by = pg_temp.u(2)) = 1);
+  (SELECT facts FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(102) AND agent = 'other' AND model IS NULL AND filed_by = pg_temp.u(2)) = 2);
+SELECT pg_temp.ok('and to the agent the connector says was signed in',
+  (SELECT agent || ' ' || facts FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(102) AND model = 'gpt-9') = 'claude 1');
 INSERT INTO public.vehicle_observations (vehicle_id, agent_model) VALUES (pg_temp.u(101), 'claude-opus-4-8');
 INSERT INTO public.vehicle_live_metrics VALUES (pg_temp.u(101), now() + interval '1 second');
 SELECT public.agent_usage_tick(0, 10) ->> 'cars' AS n \gset
@@ -285,9 +295,10 @@ SELECT pg_temp.ok('an agent that does not exist is an error, not an empty page',
 -- 7. Person 2 sees their own; what Nuke's readers filed on their car is Nuke's, and another account's is nobody's here.
 SELECT set_config('test.auth_uid', pg_temp.u(2)::text, false);
 DROP TABLE seen; CREATE TEMP TABLE seen AS SELECT public.my_agent_usage(30, 'UTC') AS j;
-SELECT pg_temp.ok('their ChatGPT is connected and Claude filed one fact for them', (pg_temp.agent('chatgpt') ->> 'connected')::boolean
-  AND (pg_temp.agent('claude') #>> '{outputs,facts}')::int = 1 AND NOT (pg_temp.agent('claude') ->> 'connected')::boolean);
-SELECT pg_temp.ok('a connector fact that names no agent is theirs, under other agents', (pg_temp.agent('other') #>> '{outputs,facts}')::int = 1);
+SELECT pg_temp.ok('their ChatGPT is connected and Claude filed two facts for them', (pg_temp.agent('chatgpt') ->> 'connected')::boolean
+  AND (pg_temp.agent('claude') #>> '{outputs,facts}')::int = 2 AND NOT (pg_temp.agent('claude') ->> 'connected')::boolean);
+SELECT pg_temp.ok('a connector fact that names no agent is theirs, under other agents', (pg_temp.agent('other') #>> '{outputs,facts}')::int = 2);
+SELECT pg_temp.ok('a connection says where it signs in to', pg_temp.agent('chatgpt') #>> '{connections,0,returns_to}' = 'chatgpt.com');
 SELECT pg_temp.ok('Nuke''s own readers are named as Nuke', (pg_temp.agent('nuke') #>> '{outputs,facts}')::int = 2);
 SELECT pg_temp.ok('they see none of person 1''s photos or cars', (SELECT public.my_agent_outputs('claude') -> 'photos')::text !~ pg_temp.u(1004)::text
   AND (SELECT public.my_agent_outputs('claude') -> 'cars')::text !~ 'F-100');

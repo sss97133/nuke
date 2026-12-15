@@ -19,6 +19,8 @@
 -- Nuke sets no quota here. A person's own plan has its own limits; hitting one is recorded as outcome 'plan_limit'.
 -- Tables touched: api_usage_logs, image_pipeline_stages and image_stage_receipts (columns, a trigger); vehicles and
 -- auth.users only as the target of keys from the two new folds. No row of theirs changes except the two stage rules.
+-- Steps 1-6 are one transaction over new objects. Each later step locks a table other work writes to, so each is its
+-- own transaction: no two of those locks are ever held together. Every step can be run again.
 --
 -- Contract: supabase/sql/test_agent_usage.sql. Revert: supabase/sql/revert_20261215131500_agent_usage.sql.
 begin;
@@ -58,7 +60,7 @@ comment on table public.assistant_platforms is
   'Which AI agent did a piece of work, and how a person connects it to Nuke (grain: one agent product). Rule rows read by assistant_platform_key(), my_agent_usage() and the usage writers. Writer: migrations.';
 comment on column public.assistant_platforms.match_rank is 'Order the patterns are tried in; the lowest matching rank wins.';
 comment on column public.assistant_platforms.sign_in_hosts is 'Hosts the product''s own OAuth sign-in returns to. The strongest evidence of which agent connected; a client name is only what the client calls itself.';
-comment on column public.assistant_platforms.client_pattern is 'Case-insensitive regex on the OAuth client name, for agents that sign in through the person''s own machine (localhost).';
+comment on column public.assistant_platforms.client_pattern is 'Case-insensitive regex on the OAuth client name. Read only for a sign-in that returns to the person''s own machine (http://localhost): anyone can register a client named "Claude".';
 comment on column public.assistant_platforms.model_pattern is 'Case-insensitive regex on the model or reader name recorded on the work.';
 comment on column public.assistant_platforms.connect_url is 'Opens the agent''s own screen for adding a connector. NULL when the vendor documents none.';
 comment on column public.assistant_platforms.connect_prefilled is 'The link already carries Nuke''s name and address, so the person only confirms.';
@@ -105,11 +107,14 @@ grant select on public.assistant_platforms to anon, authenticated, service_role;
 
 create or replace function public.assistant_platform_key(p_redirect_uri text, p_client_name text, p_model text)
 returns text language sql stable set search_path to 'public', 'pg_temp' as $fn$
-  -- Where the sign-in returned to, else what the client calls itself, else the model named on the work. NULL: unknown.
+  -- Where the sign-in returned to; for a sign-in on the person's own machine, what the client calls itself; for a piece
+  -- of work, the model named on it. NULL: unknown.
   select coalesce(
     (select p.key from public.assistant_platforms p
       where lower(substring(p_redirect_uri from '^https://([^/:?#]+)')) = any (p.sign_in_hosts) order by p.match_rank limit 1),
-    (select p.key from public.assistant_platforms p where p_client_name ~* p.client_pattern order by p.match_rank limit 1),
+    (select p.key from public.assistant_platforms p
+      where p_redirect_uri ~ '^http://(localhost|127\.0\.0\.1|\[::1\])([:/]|$)' and p_client_name ~* p.client_pattern
+      order by p.match_rank limit 1),
     (select p.key from public.assistant_platforms p where p_model ~* p.model_pattern order by p.match_rank limit 1))
 $fn$;
 comment on function public.assistant_platform_key(text, text, text) is
@@ -117,7 +122,7 @@ comment on function public.assistant_platform_key(text, text, text) is
 revoke all on function public.assistant_platform_key(text, text, text) from public, anon, authenticated;
 grant execute on function public.assistant_platform_key(text, text, text) to service_role;
 
--- ---------------------------------------------------------------- 2. the usage row: its columns are in the last step (8)
+-- ---------------------------------------------------------------- 2. the usage row: its columns are in step 7
 
 -- ---------------------------------------------------------------- 3. photo receipt -> usage row
 create or replace function public.stage_receipt_usage_outcome(p_outcome text, p_error_class text)
@@ -263,9 +268,11 @@ begin
     v_car_start := clock_timestamp();
     delete from public.agent_vehicle_facts where vehicle_id = v_car;
     insert into public.agent_vehicle_facts (vehicle_id, agent, model, filed_by, facts, first_at, newest_at)
-    select v_car, coalesce(public.assistant_platform_key(null, null, g.agent_model), 'other'), g.agent_model, g.filed_by,
-           g.n, g.first_at, g.newest_at
+    -- The connector records which agent was signed in; a model name alone is what the work says about itself.
+    select v_car, coalesce(k.key, public.assistant_platform_key(null, null, g.agent_model), 'other'), g.agent_model, g.filed_by,
+           sum(g.n), min(g.first_at), max(g.newest_at)
       from (select o.agent_model,
+                   case when o.observer_raw ->> 'via' = 'mcp-connector' then o.observer_raw ->> 'agent' end as signed_in_agent,
                    coalesce(o.submitted_by_user_id,
                             case when o.observer_raw ->> 'via' = 'mcp-connector' and pg_input_is_valid(o.observer_raw ->> 'user_id', 'uuid')
                                  then (o.observer_raw ->> 'user_id')::uuid end) as filed_by,
@@ -273,7 +280,9 @@ begin
               from public.vehicle_observations o
              where o.vehicle_id = v_car and (o.agent_model is not null or o.observer_raw ->> 'via' = 'mcp-connector')
                and o.is_superseded is not true and coalesce(o.extraction_method, '') !~ 'projection'
-             group by 1, 2) g;
+             group by 1, 2, 3) g
+      left join public.assistant_platforms k on k.key = g.signed_in_agent
+     group by 2, 3, 4;
     select coalesce(sum(facts), 0)::integer into v_facts from public.agent_vehicle_facts where vehicle_id = v_car;
     insert into public.agent_vehicle_fact_folds (vehicle_id, folded_at, facts, ms)
     values (v_car, v_car_start, v_facts, (extract(epoch from clock_timestamp() - v_car_start) * 1000)::integer)
@@ -289,11 +298,11 @@ grant execute on function public.agent_usage_tick(integer, integer) to service_r
 
 -- ---------------------------------------------------------------- 5. connections
 create or replace function public.connected_assistants()
-returns table (connection_id text, agent text, agent_name text, client_name text, scope text, status text,
+returns table (connection_id text, agent text, agent_name text, client_name text, returns_to text, scope text, status text,
                connected_at timestamptz, last_seen_at timestamptz, expires_at timestamptz)
 language sql stable security definer set search_path to 'public', 'pg_temp' as $fn$
   select encode(sha256(convert_to('assistant-connection:' || s.session_id, 'UTF8')), 'hex'),
-         p.key, p.name, c.client_name, s.scope,
+         p.key, p.name, c.client_name, lower(substring(s.redirect_uri from '^https?://(\[[^]]*\]|[^/:?#]+)')), s.scope,
          case when s.revoked_at is not null or k.is_active is not true then 'disconnected'
               when s.refresh_expires_at is null or s.refresh_expires_at <= now() then 'expired'
               else 'connected' end,
@@ -308,7 +317,7 @@ language sql stable security definer set search_path to 'public', 'pg_temp' as $
    where s.user_id = (select auth.uid()) and s.completed_at is not null
 $fn$;
 comment on function public.connected_assistants() is
-  'The signed-in person''s AI agent connections, one row each (an oauth_login_sessions row that was issued a token). last_seen_at is the agent''s newest sign of life: a token refresh or a call. connection_id is a digest; no session id, token or hash leaves the database.';
+  'The signed-in person''s AI agent connections, one row each (an oauth_login_sessions row that was issued a token). last_seen_at is the agent''s newest sign of life: a token refresh or a call. returns_to is the host its sign-in came back to: the one thing about it a client cannot make up. connection_id is a digest; no session id, token or hash leaves the database.';
 revoke all on function public.connected_assistants() from public, anon;
 grant execute on function public.connected_assistants() to authenticated, service_role;
 
@@ -520,7 +529,7 @@ begin
 
   with conn as (
     select a.agent,
-           jsonb_agg(jsonb_build_object('id', a.connection_id, 'client', a.client_name, 'connected_at', a.connected_at,
+           jsonb_agg(jsonb_build_object('id', a.connection_id, 'client', a.client_name, 'returns_to', a.returns_to, 'connected_at', a.connected_at,
                                         'last_seen_at', a.last_seen_at, 'expires_at', a.expires_at)
                      order by a.last_seen_at desc) filter (where a.status = 'connected') as live,
            max(a.last_seen_at) as last_seen_at
@@ -682,30 +691,30 @@ comment on function public.my_agent_outputs(text, bigint, integer) is
 revoke all on function public.my_agent_outputs(text, bigint, integer) from public, anon;
 grant execute on function public.my_agent_outputs(text, bigint, integer) to authenticated;
 
--- ---------------------------------------------------------------- 7. the job
-do $job$
-begin
-  if not exists (select from cron.job where jobname = 'agent-usage-tick') then
-    perform cron.schedule('agent-usage-tick', '6-59/10 * * * *',
-      $c$SET client_min_messages = error; SET statement_timeout = '25s'; SET lock_timeout = '2s'; SELECT public.agent_usage_tick();$c$);
-  end if;
-end $job$;
+commit;
 
--- ---------------------------------------------------------------- 8. columns, keys and the trigger
--- Everything that locks a table other work writes to, last and in one round trip, so those writers wait milliseconds.
--- An open write on vehicles can hold its lock off for seconds: wait 2 s, let the queue behind us through, try again.
-do $locks$
-begin
+-- ---------------------------------------------------------------- 7. one busy table at a time
+-- Each block is its own transaction. An open write can hold its lock off for seconds: wait 2 s, let the queue behind us
+-- through, try again.
+set lock_timeout = '2s';
+do $stages$ begin
   for attempt in 1..10 loop
     begin
-      if not exists (select from pg_constraint where conname = 'agent_vehicle_fact_folds_vehicle_id_fkey') then
-        alter table public.agent_vehicle_facts
-          add constraint agent_vehicle_facts_vehicle_id_fkey foreign key (vehicle_id) references public.vehicles (id) on delete cascade,
-          add constraint agent_vehicle_facts_filed_by_fkey foreign key (filed_by) references auth.users (id) on delete cascade;
-        alter table public.agent_vehicle_fact_folds
-          add constraint agent_vehicle_fact_folds_vehicle_id_fkey foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
-      end if;
+      alter table public.image_pipeline_stages add column if not exists uses_model boolean not null default true;
+      comment on column public.image_pipeline_stages.uses_model is
+        'An AI model does this stage, so each attempt is usage somebody pays for. false: SQL or file headers alone.';
+      update public.image_pipeline_stages set uses_model = false where stage in ('keyed_values', 'exif') and uses_model;
+      return;
+    exception when lock_not_available or deadlock_detected then
+      if attempt = 10 then raise; end if;
+    end;
+    perform pg_sleep(2);
+  end loop;
+end $stages$;
 
+do $usage$ begin
+  for attempt in 1..10 loop
+    begin
       alter table public.api_usage_logs
         add column if not exists agent text references public.assistant_platforms (key),
         add column if not exists model text,
@@ -730,25 +739,72 @@ begin
       comment on column public.api_usage_logs.units is 'How many units were asked for.';
       comment on column public.api_usage_logs.units_done is 'How many came back with an answer.';
       comment on column public.api_usage_logs.outcome is 'done; failed (the model was asked and nothing was filed); plan_limit (the person''s own plan had reached its limit).';
-      comment on column public.api_usage_logs.paid_by is 'own_plan: the person''s AI subscription. nuke_plan: included in their Nuke plan. on_demand: past it, at listed prices. api: metered on their key. nuke: Nuke paid. NULL: not known.';
+      comment on column public.api_usage_logs.paid_by is 'own_plan: the person''s own account with the AI vendor; Nuke neither pays nor charges. nuke_plan: included in their Nuke plan. on_demand: past it, at listed prices. api: metered on their key. nuke: Nuke paid. NULL: not known.';
       comment on column public.api_usage_logs.input_tokens is 'Tokens the reader reported. NULL: not reported, never zero by default.';
       comment on column public.api_usage_logs.output_tokens is 'Tokens the reader reported. NULL: not reported, never zero by default.';
       comment on column public.api_usage_logs.list_cost_usd is 'What those tokens cost at the vendor''s list price. On own_plan nobody is billed this amount.';
       comment on column public.api_usage_logs.receipt_id is 'The photo read this row stands for. One usage row per receipt.';
-
-      drop trigger if exists image_stage_receipts_usage on public.image_stage_receipts;
-      create trigger image_stage_receipts_usage after insert on public.image_stage_receipts
-        referencing new table as new_receipts for each statement execute function public.image_stage_receipts_usage();
-
-      alter table public.image_pipeline_stages add column if not exists uses_model boolean not null default true;
-      comment on column public.image_pipeline_stages.uses_model is
-        'An AI model does this stage, so each attempt is usage somebody pays for. false: SQL or file headers alone.';
-      update public.image_pipeline_stages set uses_model = false where stage in ('keyed_values', 'exif') and uses_model;
       return;
     exception when lock_not_available or deadlock_detected then
       if attempt = 10 then raise; end if;
-      perform pg_sleep(2);
     end;
+    perform pg_sleep(2);
   end loop;
-end $locks$;
-commit;
+end $usage$;
+
+do $receipts$ begin
+  for attempt in 1..10 loop
+    begin
+      create or replace trigger image_stage_receipts_usage after insert on public.image_stage_receipts
+        referencing new table as new_receipts for each statement execute function public.image_stage_receipts_usage();
+      return;
+    exception when lock_not_available or deadlock_detected then
+      if attempt = 10 then raise; end if;
+    end;
+    perform pg_sleep(2);
+  end loop;
+end $receipts$;
+
+do $vehicles$ begin
+  for attempt in 1..10 loop
+    begin
+      if not exists (select from pg_constraint where conname = 'agent_vehicle_facts_vehicle_id_fkey') then
+        alter table public.agent_vehicle_facts
+          add constraint agent_vehicle_facts_vehicle_id_fkey foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+      end if;
+      if not exists (select from pg_constraint where conname = 'agent_vehicle_fact_folds_vehicle_id_fkey') then
+        alter table public.agent_vehicle_fact_folds
+          add constraint agent_vehicle_fact_folds_vehicle_id_fkey foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+      end if;
+      return;
+    exception when lock_not_available or deadlock_detected then
+      if attempt = 10 then raise; end if;
+    end;
+    perform pg_sleep(2);
+  end loop;
+end $vehicles$;
+
+do $users$ begin
+  for attempt in 1..10 loop
+    begin
+      if not exists (select from pg_constraint where conname = 'agent_vehicle_facts_filed_by_fkey') then
+        alter table public.agent_vehicle_facts
+          add constraint agent_vehicle_facts_filed_by_fkey foreign key (filed_by) references auth.users (id) on delete cascade;
+      end if;
+      return;
+    exception when lock_not_available or deadlock_detected then
+      if attempt = 10 then raise; end if;
+    end;
+    perform pg_sleep(2);
+  end loop;
+end $users$;
+reset lock_timeout;
+
+-- ---------------------------------------------------------------- 8. the job, once everything it reads is there
+do $job$
+begin
+  if not exists (select from cron.job where jobname = 'agent-usage-tick') then
+    perform cron.schedule('agent-usage-tick', '6-59/10 * * * *',
+      $c$SET client_min_messages = error; SET statement_timeout = '25s'; SET lock_timeout = '2s'; SELECT public.agent_usage_tick();$c$);
+  end if;
+end $job$;
