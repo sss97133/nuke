@@ -1,7 +1,8 @@
 // view_my_photos: hands the signed-in person's own stored photos to their agent as images, so the agent can look.
 // Read-only, and closed to everyone but an active admin by the connector's default gate: it exists to measure whether
 // an image block reaches the model, how many fit and how small a photo may be, before any photo queue is built on it.
-// It serves stored files only. A photo held only as HEIC is named and left out, never rendered (renders are billed).
+// It serves stored files only: the small JPEG the phone stores beside an original when there is one, else the original.
+// A photo held only as HEIC is named and left out, never rendered (renders are billed).
 // The account comes from the credential, never from an argument, and nothing here says what a photo shows.
 
 import { callerUserId, isServiceCaller } from "./callerRelay.ts";
@@ -30,7 +31,7 @@ export const OWN_PHOTO_TOOLS = [{
 
 export type ImageContent = { type: "image"; data: string; mimeType: string };
 export type PhotoResult = { content: Array<{ type: "text"; text: string } | ImageContent>; isError?: boolean };
-export type PhotoRow = { id: string; image_url: string | null; file_size: number | null };
+export type PhotoRow = { id: string; image_url: string | null; file_size: number | null; file_hash: string | null };
 export interface PhotoStore {
   /** The person's own rows among these ids: user_id = owner, not sensitive, not superseded. */
   rows(owner: string, ids: string[]): Promise<PhotoRow[]>;
@@ -45,6 +46,15 @@ export function imageType(b: Uint8Array): string | null {
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
   const at = (i: number) => String.fromCharCode(...b.subarray(i, i + 4));
   return at(0) === "RIFF" && at(8) === "WEBP" ? "image/webp" : null;
+}
+
+/**
+ * The small JPEG the phone stores beside an original (PhotoCopy.swift writes this path), from the row's owner and hash.
+ * Uploads never overwrite, so a different size or quality is a different name in both places.
+ */
+export function copyObject(owner: string, fileHash: string | null): { bucket: string; path: string } | null {
+  if (!UUID.test(owner) || !/^[0-9a-f]{64}$/.test(fileHash ?? "")) return null;
+  return { bucket: "vehicle-photos", path: `users/${owner.toLowerCase()}/capture-relay/${fileHash}/nuke-copy-1080-q70.jpg` };
 }
 
 /** Bucket and path of a file in this project's storage, or null for any other address. */
@@ -87,14 +97,19 @@ export async function viewMyPhotos(
     const row = rows.get(id);
     // One answer for missing, someone else's and withheld, so an id tells the caller nothing.
     if (!row) { skip("not one of your photos"); continue; }
-    const object = storedObject(row.image_url, supabaseUrl);
-    if (!object) { skip("no stored file"); continue; }
-    if ((row.file_size ?? 0) > MAX_PHOTO_BYTES) { skip("file too large"); continue; }
-    const bytes = await store.download(object.bucket, object.path);
-    if (!bytes) { skip("file could not be read"); continue; }
-    if (bytes.length > MAX_PHOTO_BYTES) { skip("file too large"); continue; }
-    const mimeType = imageType(bytes);
-    if (!mimeType) { skip("not a JPEG, PNG or WebP"); continue; }
+    const copy = copyObject(owner, row.file_hash);
+    let bytes = copy && await store.download(copy.bucket, copy.path);
+    let mimeType = bytes && bytes.length <= MAX_PHOTO_BYTES ? imageType(bytes) : null;
+    if (!bytes || !mimeType) {
+      const object = storedObject(row.image_url, supabaseUrl);
+      if (!object) { skip("no stored file"); continue; }
+      if ((row.file_size ?? 0) > MAX_PHOTO_BYTES) { skip("file too large"); continue; }
+      bytes = await store.download(object.bucket, object.path);
+      if (!bytes) { skip("file could not be read"); continue; }
+      if (bytes.length > MAX_PHOTO_BYTES) { skip("file too large"); continue; }
+      mimeType = imageType(bytes);
+      if (!mimeType) { skip("not a JPEG, PNG or WebP"); continue; }
+    }
     if (total + bytes.length > MAX_TOTAL_BYTES) { skip("reply is full; ask again for this one"); continue; }
     total += bytes.length;
     content.push({ type: "text", text: JSON.stringify({ image_id: id, bytes: bytes.length }) }, { type: "image", data: base64(bytes), mimeType });

@@ -6170,7 +6170,7 @@ function handleReadOwnerStatements(args: Record<string, unknown>, caller?: Calle
 function handleViewMyPhotos(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
   return viewMyPhotos(args, caller, {
     rows: async (owner, ids) => {
-      const { data, error } = await sb().from("vehicle_images").select("id, image_url, file_size")
+      const { data, error } = await sb().from("vehicle_images").select("id, image_url, file_size, file_hash")
         .in("id", ids).eq("user_id", owner).not("is_sensitive", "is", true).not("is_superseded", "is", true);
       if (error) throw new Error("Photos could not be read");
       return data ?? [];
