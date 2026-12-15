@@ -50,10 +50,11 @@ CREATE FUNCTION cron.schedule(job text, sched text, cmd text) RETURNS bigint LAN
   $$ INSERT INTO cron.job (jobname, schedule, command) VALUES (job, sched, cmd) RETURNING jobid $$;
 CREATE FUNCTION cron.unschedule(p_name text) RETURNS boolean LANGUAGE sql AS $$ DELETE FROM cron.job WHERE jobname = p_name RETURNING true $$;
 CREATE TABLE public.admin_users (id uuid DEFAULT gen_random_uuid(), user_id uuid NOT NULL, is_active boolean);
-CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, model text, year integer, deleted_at timestamptz, user_id uuid, merged_into_vehicle_id uuid);
-CREATE TABLE public.vehicle_live_metrics (vehicle_id uuid PRIMARY KEY, updated_at timestamptz);
-CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid, is_sensitive boolean, ai_scan_metadata jsonb);
-CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, agent_model text,
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, model text, year integer, deleted_at timestamptz, user_id uuid,
+  merged_into_vehicle_id uuid REFERENCES public.vehicles (id));
+CREATE TABLE public.vehicle_live_metrics (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id), updated_at timestamptz);
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid REFERENCES public.vehicles (id) ON DELETE RESTRICT, is_sensitive boolean, ai_scan_metadata jsonb);
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), agent_model text,
   submitted_by_user_id uuid, extraction_method text, is_superseded boolean, observer_raw jsonb, ingested_at timestamptz DEFAULT now());
 CREATE TABLE public.image_pipeline_stages (stage text PRIMARY KEY);
 INSERT INTO public.image_pipeline_stages VALUES ('classifier'), ('deep_reading'), ('keyed_values'), ('exif');
@@ -74,7 +75,7 @@ CREATE TABLE public.oauth_login_sessions (session_id text PRIMARY KEY, client_id
 CREATE TABLE public.user_external_profiles (user_id uuid NOT NULL, platform text NOT NULL, username text, verified boolean, created_at timestamptz);
 CREATE TABLE public.organizations (id uuid PRIMARY KEY, business_name text NOT NULL, name text);
 CREATE TABLE public.organization_contributors (organization_id uuid NOT NULL, user_id uuid, role text NOT NULL, status text, created_at timestamptz);
-CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid NOT NULL, user_id uuid NOT NULL, role text NOT NULL, is_active boolean,
+CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid NOT NULL REFERENCES public.vehicles (id) ON DELETE CASCADE, user_id uuid NOT NULL, role text NOT NULL, is_active boolean,
   created_at timestamptz, granted_at timestamptz, expires_at timestamptz, revoked_at timestamptz);
 CREATE TABLE public.user_sites (id uuid PRIMARY KEY, user_id uuid NOT NULL, name text, lat double precision NOT NULL, lon double precision NOT NULL,
   radius_m integer NOT NULL, confirmed_at timestamptz, created_at timestamptz);
@@ -255,7 +256,7 @@ SELECT pg_temp.ok('connected agents first, then those that worked, then those to
   FROM seen, jsonb_array_elements(j -> 'agents') WITH ORDINALITY t(a, o);
 SELECT pg_temp.ok('claude: asked, read, plan limit days, tokens: ' || (u - 'by_day')::text, (u ->> 'photos_asked')::int = 8 AND (u ->> 'photos_read')::int = 4
     AND (u ->> 'plan_limit_days')::int = 2 AND (u ->> 'input_tokens')::int = 2100 AND (u ->> 'list_cost_usd')::real = 0.11::real
-    AND u -> 'paid_by' = '["own_plan"]' AND (u ->> 'priced')::int = 1 AND (u ->> 'attempts')::int = 6)
+    AND u -> 'by_payer' = '[{"paid_by":"own_plan","photos_read":4,"calls":0,"list_cost_usd":0.110000}]' AND (u ->> 'priced')::int = 1 AND (u ->> 'attempts')::int = 6)
   FROM (SELECT pg_temp.agent('claude') -> 'usage' u) x;
 SELECT pg_temp.ok('its days add up to its total', (SELECT sum((d ->> 'photos_read')::int) FROM jsonb_array_elements(pg_temp.agent('claude') #> '{usage,by_day}') d) = 4);
 SELECT pg_temp.ok('work from before the window still counts as produced', (pg_temp.agent('claude') #>> '{outputs,photos_read}')::int = 5

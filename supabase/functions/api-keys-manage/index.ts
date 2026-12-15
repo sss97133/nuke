@@ -79,6 +79,7 @@ Deno.serve(async (req) => {
             .from("api_usage_logs")
             .select("*", { count: "exact", head: true })
             .eq("user_id", user.id)
+            .neq("resource", "photo") // a photo an AI agent read is usage, not an API request
             .gte("timestamp", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
 
           return {

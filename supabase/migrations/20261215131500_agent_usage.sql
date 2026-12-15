@@ -1,7 +1,7 @@
 -- Every piece of work an AI agent does for a person is a row: which agent, who paid, what came back.
 --
--- Before (2026-12-15): api_usage_logs held 15 rows in all. 15,287 photo reads done by a person's own Claude plan were
--- only in image_stage_receipts, with the agent named in free text; a connected assistant showed on the profile once per
+-- Before (2026-12-15): api_usage_logs held 15 rows in all. 15,287 attempts by a person's own Claude plan to read a photo
+-- were only in image_stage_receipts, with the agent named in free text; a connected assistant showed on the profile once per
 -- hourly login token (170 "API keys" for 5 connections), and nothing said which agent produced what.
 --
 -- 1. assistant_platforms: what counts as which agent (where its sign-in returns to, its client name, its model names)
@@ -551,9 +551,18 @@ begin
            sum(u.input_tokens) as input_tokens, sum(u.output_tokens) as output_tokens,
            sum(u.list_cost_usd) as list_cost_usd,
            count(*) filter (where u.list_cost_usd is not null) as priced,
-           count(*) filter (where u.outcome <> 'plan_limit') as attempts,
-           jsonb_agg(distinct u.paid_by) filter (where u.paid_by is not null) as paid_by
+           count(*) filter (where u.outcome <> 'plan_limit') as attempts
       from used u group by u.agent
+  ), payers as (
+    -- As an AI provider shows it: what the plan covered, what ran on demand, what was metered on a key.
+    select b.agent, jsonb_agg(jsonb_build_object('paid_by', b.paid_by, 'photos_read', b.photos_read, 'calls', b.calls,
+                                                 'list_cost_usd', b.list_cost_usd) order by b.photos_read desc, b.calls desc, b.paid_by) as by_payer
+      from (select u.agent, u.paid_by,
+                   coalesce(sum(u.units_done) filter (where u.unit = 'photo'), 0) as photos_read,
+                   coalesce(sum(u.units) filter (where u.unit = 'call'), 0) as calls,
+                   sum(u.list_cost_usd) as list_cost_usd
+              from used u group by u.agent, u.paid_by) b
+     group by b.agent
   ), ever as (
     select l.agent, coalesce(sum(l.units_done) filter (where l.unit = 'photo'), 0) as photos_read, max(l."timestamp") as last_at
       from public.api_usage_logs l where l.user_id = v_me and l.agent is not null group by l.agent
@@ -567,7 +576,7 @@ begin
      where v.user_id = v_me and v.deleted_at is null
      group by 1
   ), listed as (
-    select p.*, conn.live, conn.last_seen_at, days.by_day, period.*, ever.photos_read as photos_read_ever, facts.facts, facts.cars,
+    select p.*, conn.live, conn.last_seen_at, days.by_day, payers.by_payer, period.*, ever.photos_read as photos_read_ever, facts.facts, facts.cars,
            facts.newest_at as facts_newest_at,
            greatest(conn.last_seen_at, ever.last_at, facts.newest_at) as last_active_at,
            coalesce(jsonb_array_length(conn.live), 0) > 0 as connected
@@ -575,6 +584,7 @@ begin
       left join conn on conn.agent = p.key
       left join days on days.agent = p.key
       left join period on period.agent = p.key
+      left join payers on payers.agent = p.key
       left join ever on ever.agent = p.key
       left join facts on facts.agent = p.key
      where cardinality(p.connect_steps) > 0 or conn.live is not null or ever.agent is not null or facts.agent is not null
@@ -587,7 +597,7 @@ begin
            'last_active_at', r.last_active_at,
            'usage', case when r.by_day is not null then jsonb_build_object(
               'photos_asked', r.photos_asked, 'photos_read', r.photos_read, 'calls', r.calls,
-              'paid_by', coalesce(r.paid_by, '[]'::jsonb),
+              'by_payer', r.by_payer,
               'plan_limit_days', r.plan_limit_days, 'plan_limit_last_at', r.plan_limit_last_at,
               'input_tokens', r.input_tokens, 'output_tokens', r.output_tokens,
               'list_cost_usd', r.list_cost_usd, 'priced', r.priced, 'attempts', r.attempts,
