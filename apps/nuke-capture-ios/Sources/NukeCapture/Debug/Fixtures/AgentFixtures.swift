@@ -13,7 +13,7 @@ enum AgentFixtures {
     "tz": "America/Halifax",
     "days": 30,
     "from": "2026-11-16",
-    "as_of": "2026-12-15T10:05:52.103972-04:00",
+    "as_of": "2026-12-15T10:10:32.270692-04:00",
     "agents": [
         {
             "name": "Claude",
@@ -59,28 +59,28 @@ enum AgentFixtures {
                         "reads": 3,
                         "action": "classifier",
                         "failed": 2,
-                        "last_at": "2026-12-15T10:05:52.087745-04:00"
+                        "last_at": "2026-12-15T10:10:32.249317-04:00"
                     },
                     {
                         "calls": 0,
                         "reads": 2,
                         "action": "deep_reading",
                         "failed": 2,
-                        "last_at": "2026-12-15T10:05:52.084065-04:00"
+                        "last_at": "2026-12-15T10:10:32.24414-04:00"
                     },
                     {
                         "calls": 2,
                         "reads": 0,
                         "action": "submit_observation",
                         "failed": 1,
-                        "last_at": "2026-12-15T10:05:52.098807-04:00"
+                        "last_at": "2026-12-15T10:10:32.264243-04:00"
                     },
                     {
                         "calls": 1,
                         "reads": 0,
                         "action": "query_library",
                         "failed": 0,
-                        "last_at": "2026-12-15T10:05:52.098807-04:00"
+                        "last_at": "2026-12-15T10:10:32.264243-04:00"
                     }
                 ],
                 "reads_asked": 11,
@@ -88,7 +88,7 @@ enum AgentFixtures {
                 "list_cost_usd": 0.110000,
                 "output_tokens": 114,
                 "plan_limit_days": 2,
-                "plan_limit_last_at": "2026-12-15T10:05:52.084065-04:00"
+                "plan_limit_last_at": "2026-12-15T10:10:32.24414-04:00"
             },
             "connect": {
                 "url": "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Nuke&connectorUrl=https%3A%2F%2Fnuke.ag%2Fmcp",
@@ -101,7 +101,7 @@ enum AgentFixtures {
             "outputs": {
                 "cars": 1,
                 "facts": 3,
-                "newest_at": "2026-12-15T10:05:52.096174-04:00",
+                "newest_at": "2026-12-15T10:10:32.260492-04:00",
                 "photos_read": 5
             },
             "connected": true,
@@ -109,21 +109,21 @@ enum AgentFixtures {
                 {
                     "id": "5451b342a5526871196bace4e2f17d4a08458ac5683b43096fc71c6616568ee2",
                     "client": "Claude",
-                    "expires_at": "2027-03-05T10:05:52.098435-04:00",
+                    "expires_at": "2027-03-05T10:10:32.263814-04:00",
                     "returns_to": "claude.ai",
-                    "connected_at": "2026-11-25T10:05:52.098435-04:00",
-                    "last_seen_at": "2026-12-15T10:00:52.097999-04:00"
+                    "connected_at": "2026-11-25T10:10:32.263814-04:00",
+                    "last_seen_at": "2026-12-15T10:05:32.263225-04:00"
                 },
                 {
                     "id": "d8c0963ac0c98b4d1e6d6fc2a91ac809a7002acd7f5576ff7d80b532c25d194c",
                     "client": "Claude",
-                    "expires_at": "2027-02-23T10:05:52.098435-04:00",
+                    "expires_at": "2027-02-23T10:10:32.263814-04:00",
                     "returns_to": "claude.ai",
-                    "connected_at": "2026-11-15T10:05:52.098435-04:00",
-                    "last_seen_at": "2026-12-03T10:05:52.098435-04:00"
+                    "connected_at": "2026-11-15T10:10:32.263814-04:00",
+                    "last_seen_at": "2026-12-03T10:10:32.263814-04:00"
                 }
             ],
-            "last_active_at": "2026-12-15T10:05:52.098807-04:00",
+            "last_active_at": "2026-12-15T10:10:32.264243-04:00",
             "plan_usage_url": "https://claude.ai/settings/usage"
         },
         {
@@ -142,13 +142,13 @@ enum AgentFixtures {
                 {
                     "id": "19e5739286b5d0c3cc0cfcc19a02ef91b42af5ecf0a33a72a5db9a9901c598ed",
                     "client": "MCP CLI Proxy",
-                    "expires_at": "2027-03-05T10:05:52.098435-04:00",
+                    "expires_at": "2027-03-05T10:10:32.263814-04:00",
                     "returns_to": "localhost",
-                    "connected_at": "2026-12-06T10:05:52.098435-04:00",
-                    "last_seen_at": "2026-12-06T10:05:52.098435-04:00"
+                    "connected_at": "2026-12-06T10:10:32.263814-04:00",
+                    "last_seen_at": "2026-12-06T10:10:32.263814-04:00"
                 }
             ],
-            "last_active_at": "2026-12-06T10:05:52.098435-04:00",
+            "last_active_at": "2026-12-06T10:10:32.263814-04:00",
             "plan_usage_url": null
         },
         {
@@ -168,14 +168,68 @@ enum AgentFixtures {
             "outputs": {
                 "cars": 1,
                 "facts": 1,
-                "newest_at": "2026-12-15T10:05:52.092667-04:00",
+                "newest_at": "2026-12-15T10:10:32.255986-04:00",
                 "photos_read": 0
             },
             "connected": false,
             "connections": [
             ],
-            "last_active_at": "2026-12-15T10:05:52.092667-04:00",
+            "last_active_at": "2026-12-15T10:10:32.255986-04:00",
             "plan_usage_url": "https://chatgpt.com/codex/settings/usage"
+        },
+        {
+            "name": "Your code",
+            "agent": "api",
+            "usage": {
+                "calls": 0,
+                "reads": 18,
+                "by_day": [
+                    {
+                        "day": "2026-12-14",
+                        "calls": 0,
+                        "reads": 18,
+                        "plan_limit": false,
+                        "reads_asked": 20
+                    }
+                ],
+                "priced": 0,
+                "attempts": 20,
+                "by_payer": [
+                    {
+                        "calls": 0,
+                        "reads": 18,
+                        "paid_by": "api",
+                        "list_cost_usd": null
+                    }
+                ],
+                "by_action": [
+                    {
+                        "calls": 0,
+                        "reads": 18,
+                        "action": "batch",
+                        "failed": 2,
+                        "last_at": "2026-12-14T10:10:32.264603-04:00"
+                    }
+                ],
+                "reads_asked": 20,
+                "input_tokens": null,
+                "list_cost_usd": null,
+                "output_tokens": null,
+                "plan_limit_days": 0,
+                "plan_limit_last_at": null
+            },
+            "connect": null,
+            "outputs": {
+                "cars": 0,
+                "facts": 0,
+                "newest_at": null,
+                "photos_read": 0
+            },
+            "connected": false,
+            "connections": [
+            ],
+            "last_active_at": "2026-12-14T10:10:32.264603-04:00",
+            "plan_usage_url": null
         },
         {
             "name": "Cursor",
@@ -198,7 +252,7 @@ enum AgentFixtures {
             "connected": false,
             "connections": [
             ],
-            "last_active_at": "2026-09-07T10:05:52.098435-04:00",
+            "last_active_at": "2026-09-07T10:10:32.263814-04:00",
             "plan_usage_url": null
         },
         {
@@ -301,17 +355,23 @@ enum AgentFixtures {
 
     // MARK: UI runs
 
-    /// "1" the working account · "new" an account no agent has touched.
+    /// "1" the working account · "new" an account no agent has touched · "down" the reader fails · "denied" it refuses ·
+    /// "lapsed" it answers once and then refuses, as when the session can't be renewed.
     private static let mode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_AGENTS"]
     static var isOn: Bool { mode != nil }
     private static let lock = NSLock()
     private static var ended: Set<String> = []
+    private static var answered = false
+    private static let refusal = (401, Data(#"{"code":"42501","message":"permission denied for function","details":null,"hint":null}"#.utf8))
 
     static func reply(_ name: String, _ args: [String: Any]) -> (Int, Data)? {
         guard isOn else { return nil }
         switch name {
         case "my_agent_usage" where mode == "down": return (500, Data(#"{"message":"fixture: the reader is down"}"#.utf8))
-        case "my_agent_usage": return (200, usage(days: args["p_days"] as? Int ?? 30))
+        case "my_agent_usage" where mode == "denied", "my_agent_outputs" where mode == "lapsed": return refusal
+        case "my_agent_usage":
+            let again = lock.withLock { defer { answered = true }; return answered }
+            return mode == "lapsed" && again ? refusal : (200, usage(days: args["p_days"] as? Int ?? 30))
         case "my_agent_outputs": return (200, outputs(args))
         case "get_image_deep_analysis": return (200, Data("[]".utf8))
         // The rest of the profile's first screen, so the section sits where it would on a phone.
@@ -348,6 +408,11 @@ enum AgentFixtures {
             }
             let live = (agents[i]["connections"] as? [[String: Any]] ?? []).filter { !gone.contains($0["id"] as? String ?? "") }
             agents[i]["connections"] = live; agents[i]["connected"] = !live.isEmpty
+            if agents[i]["agent"] as? String == "api", var used = agents[i]["usage"] as? [String: Any] {
+                used["by_day"] = [["day": day(1), "reads": 18, "reads_asked": 20, "calls": 0, "plan_limit": false]]
+                used["by_action"] = [["action": "vision batch", "reads": 18, "calls": 0, "failed": 2, "last_at": NSNull()]]
+                agents[i]["usage"] = used
+            }
             guard agents[i]["agent"] as? String == "claude", var used = agents[i]["usage"] as? [String: Any] else { continue }
             let byDay: [[String: Any]] = (0..<days).reversed().compactMap { ago in
                 let reads = pattern[ago % pattern.count], limited = limitDays.contains(ago)
@@ -372,7 +437,7 @@ enum AgentFixtures {
             agents[i]["usage"] = used
             agents[i]["outputs"] = ["photos_read": photoCount, "facts": 3, "cars": 1]
         }
-        if mode == "new" { agents.removeAll { $0["agent"] as? String == "other" } }
+        if mode == "new" { agents.removeAll { $0["connect"] is NSNull } }
         read["agents"] = agents
         return data(moved(read, by: Date().timeIntervalSince(ProfileClock.date(read["as_of"] as? String)!)))
     }

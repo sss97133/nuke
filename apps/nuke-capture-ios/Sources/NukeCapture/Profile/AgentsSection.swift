@@ -34,12 +34,16 @@ struct AgentsSection: View {
         }
     }
 
-    /// What the rows count and what a square is, once for the whole section.
+    /// What the rows count and what a square is, once for the whole section. With neither on screen, what connecting does.
     static func footer(_ read: MyAgents) -> String {
-        guard !read.rows.isEmpty else { return "A connected agent reads your photos and files what it finds, on your own plan." }
-        guard read.window != nil, read.rows.contains(where: { ($0.usage?.reads_asked ?? 0) > 0 }) else { return "Counts are all time." }
-        let limit = read.rows.contains { ($0.usage?.plan_limit_days ?? 0) > 0 } ? " Orange means its plan ran out." : ""
-        return "Counts are all time; squares are photo reads a day for \(read.days ?? 30) days.\(limit)"
+        let counts = read.rows.contains { AgentWords.did($0) != nil }
+        let squares = read.window != nil && read.rows.contains { ($0.usage?.reads_asked ?? 0) > 0 }
+        let parts = [counts ? "counts are all time" : nil, squares ? "squares are photo reads a day for \(read.days ?? 30) days" : nil]
+        guard let words = NukeDisplay.joined(parts, separator: "; ") else {
+            return "A connected agent files what it finds about your cars, on your own plan."
+        }
+        let limit = squares && read.rows.contains { ($0.usage?.plan_limit_days ?? 0) > 0 } ? " Orange means its plan ran out." : ""
+        return AgentWords.plain(words) + "." + limit
     }
 }
 
@@ -51,6 +55,7 @@ private struct AgentRow: View {
     private var limitToday: Bool { AgentWords.hitLimit(agent, on: read.to) }
 
     var body: some View {
+        let words = AgentWords.lines(agent, days: read.days ?? 30)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -67,7 +72,7 @@ private struct AgentRow: View {
                         }
                     }
                     HStack(alignment: .firstTextBaseline) {
-                        Text(AgentWords.line(agent)).font(.caption)
+                        Text(words.what).font(.caption)
                         Spacer(minLength: 8)
                         if let age = VehicleFirstScreen.age(agent.last_active_at, now: Date()) {
                             Text(age).font(.caption2.monospacedDigit()).fixedSize()
@@ -79,9 +84,9 @@ private struct AgentRow: View {
                     AgentConnectButton(agent: agent, serverURL: read.serverURL, title: "Connect")
                 }
             }
-            if let none = AgentWords.noReads(agent, days: read.days ?? 30) {
-                Text(none).font(.caption2).foregroundStyle(.secondary)
-            } else if let usage = agent.usage, let window = read.window {
+            if let under = words.under {
+                Text(under).font(.caption2).foregroundStyle(.secondary)
+            } else if let usage = agent.usage, (usage.reads_asked ?? 0) > 0, let window = read.window {
                 AgentDaySquares(usage: usage, window: window, steps: read.steps)
             }
         }

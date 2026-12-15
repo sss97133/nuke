@@ -88,10 +88,8 @@ struct AgentPage: View {
 
             switch reads[days] {
             case .loaded(let read):
-                if let usage = read.agent(agent.agent)?.usage { used(usage, read) } else {
-                    let none = AgentWords.noReads(current, days: days)
-                    Text(none == AgentWords.notRecorded ? "Usage not recorded: Nuke hasn't seen any of its calls." : none ?? AgentWords.notRecorded)
-                        .font(.footnote).foregroundStyle(.secondary)
+                if let usage = read.agent(agent.agent)?.usage { used(usage, read) } else if let none = AgentWords.noReads(current, days: days) {
+                    Text(none).font(.footnote).foregroundStyle(.secondary)
                 }
             case .refused(let refusal):
                 AgentReadFailed(refusal: refusal, retry: reload)
@@ -149,9 +147,8 @@ struct AgentPage: View {
             }
         }
         VStack(alignment: .leading, spacing: 10) {
-            let payers = usage.by_payer ?? []
-            ForEach(Array(payers.enumerated()), id: \.offset) { _, payer in
-                RootedValueView(label: AgentWords.payer(payer.paid_by), value: AgentWords.paid(payer, among: payers.count), status: .recorded)
+            ForEach(Array(AgentWords.payers(usage).enumerated()), id: \.offset) { _, row in
+                RootedValueView(label: row.label, value: row.value, status: .recorded)
             }
             if let hit = usage.plan_limit_days, hit > 0 {
                 RootedValueView(label: "Plan limit hit", value: NukeDisplay.count(hit, "day"), status: .recorded,

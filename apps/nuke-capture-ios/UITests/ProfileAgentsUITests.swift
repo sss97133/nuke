@@ -42,13 +42,15 @@ final class ProfileAgentsUITests: XCTestCase {
         app.swipeUp(velocity: .slow)
         XCTAssertTrue(claude.label.contains("48 photos read · 3 facts on 1 car"), claude.label)
         XCTAssertTrue(claude.label.contains("Plan limit hit today"), claude.label)
+        let code = app.buttons["profile.agent.api"].firstMatch
+        XCTAssertTrue(code.label.contains("18 of 20 photo reads finished in 30 days"), code.label)
         keep("Profile with Agents", app)
         claude.tap()
 
         let reads = app.staticTexts["agent.reads"].firstMatch
         waitForForegroundAndElement(app, reads)
         XCTAssertTrue(reads.label.contains("photo reads finished"), reads.label)
-        for words in ["On your plan", "On demand", "Payer not recorded", "attempts priced", "Nothing was billed for reads on your plan"] {
+        for words in ["On your plan", "On demand", "The rest", "attempts priced", "Nothing was billed for reads on your plan"] {
             XCTAssertTrue(text(words, in: app).exists, words)
         }
         keep("Agent page", app)
@@ -118,6 +120,30 @@ final class ProfileAgentsUITests: XCTestCase {
         keep("Profile, agents not loaded", app)
         XCTAssertTrue(app.buttons["Try again"].firstMatch.exists, app.debugDescription)
         XCTAssertFalse(app.buttons["agent.connect.claude"].exists || app.buttons["profile.agent.claude"].exists)
+    }
+
+    /// Refused from the first read: the profile's one sign-in message, and nothing beside it.
+    func testARefusedReadIsTheProfilesOneSignInMessage() {
+        let app = launch("denied")
+        reach(text("Sign in to see your garage", in: app), in: app)
+        keep("Profile, read refused", app)
+        XCTAssertFalse(app.staticTexts["Agents"].exists || app.buttons["Try again"].exists, app.debugDescription)
+    }
+
+    /// The session can't be renewed once the profile is up: what is on screen stays, and the agent's page says why the rest won't load.
+    func testALapsedSessionKeepsWhatIsOnScreen() {
+        let app = launch("lapsed")
+        let claude = app.buttons["profile.agent.claude"].firstMatch
+        reach(claude, in: app)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        waitForForegroundAndElement(app, claude)
+        XCTAssertFalse(text("Sign in to see your garage", in: app).waitForExistence(timeout: 4), "a refused refresh is not a signed-out profile")
+        XCTAssertTrue(claude.exists)
+        claude.tap()
+        XCTAssertTrue(text("Your session has ended", in: app).waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["agent.reads"].firstMatch.exists, "the month already read stays")
+        keep("Agent page, session ended", app)
     }
 
     func testAServerWithoutTheReaderShowsNoSection() {

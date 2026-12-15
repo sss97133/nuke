@@ -115,8 +115,9 @@ struct MyAgent: Decodable, Identifiable {
 
     var id: String { agent }
     var isConnected: Bool { connected == true }
+    /// An agent there is no way to connect (the person's own code) is in the answer only because it was used.
     var hasWorked: Bool {
-        usage != nil || [outputs?.photos_read, outputs?.facts, outputs?.cars].contains { ($0 ?? 0) > 0 }
+        connect == nil || usage != nil || [outputs?.photos_read, outputs?.facts, outputs?.cars].contains { ($0 ?? 0) > 0 }
     }
 }
 
@@ -227,33 +228,36 @@ struct AgentWindow: Equatable {
 enum AgentWords {
     private static func some(_ n: Int?) -> Int? { n.flatMap { $0 > 0 ? $0 : nil } }
 
-    /// "5 photos read · 3 facts on 1 car", all time. Nil when it has done nothing: no zero is printed.
+    /// "5 photos read · 3 facts on 1 car", all time. Nil when nothing is counted yet: no zero is printed.
     static func did(_ a: MyAgent) -> String? {
         let photos = some(a.outputs?.photos_read).map { NukeDisplay.count($0, "photo") + " read" }
         let cars = some(a.outputs?.cars).map { " on " + NukeDisplay.count($0, "car") } ?? ""
         return NukeDisplay.joined([photos, some(a.outputs?.facts).map { NukeDisplay.count($0, "fact") + cars }])
     }
 
-    /// The row's second line. An agent Nuke doesn't know by name is told apart by its client and where it signs in.
-    static func line(_ a: MyAgent) -> String {
-        if let did = did(a) { return did }
+    /// The row's second line, and what stands under it when there are no squares to draw. Nothing is said twice. An agent
+    /// Nuke doesn't know by name is told apart by its client and where it signs in. One with no counts says what the window
+    /// holds, never that it made nothing: the server counts facts a few cars at a time.
+    static func lines(_ a: MyAgent, days: Int, now: Date = Date()) -> (what: String, under: String?) {
+        let none = noReads(a, days: days)
+        if let did = did(a) { return (did, none) }
         if a.agent == "other", let all = a.connections, let first = all.first {
-            return client(first, of: a) + (all.count > 1 ? " and \(all.count - 1) more" : "")
+            return (client(first, of: a) + (all.count > 1 ? " and \(all.count - 1) more" : ""), none)
         }
-        return "Nothing recorded yet"
+        guard let none else { return (reads(a.usage?.reads, of: a.usage?.reads_asked) + " in \(days) days", nil) }
+        // Active only before the window: something was recorded once, so it isn't "yet".
+        let before = ProfileClock.date(a.last_active_at).map { now.timeIntervalSince($0) > Double(days) * 86_400 } ?? false
+        return (before || some(a.usage?.calls) != nil ? none : "Nothing recorded yet", nil)
     }
 
     static func client(_ c: MyAgent.Connection, of a: MyAgent) -> String {
         NukeDisplay.joined([c.client ?? a.name, a.agent == "other" ? c.returns_to : nil]) ?? a.name
     }
 
-    static let notRecorded = "Usage not recorded"
-
     /// What stands where the squares would, when there are none to draw.
     static func noReads(_ a: MyAgent, days: Int) -> String? {
         guard some(a.usage?.reads_asked) == nil else { return nil }
-        if let calls = some(a.usage?.calls) { return NukeDisplay.count(calls, "call") + " in \(days) days" }
-        return some(a.outputs?.photos_read) != nil ? "No photo reads in \(days) days" : notRecorded
+        return (some(a.usage?.calls).map { NukeDisplay.count($0, "call") } ?? "No use recorded") + " in \(days) days"
     }
 
     static func hitLimit(_ a: MyAgent, on day: String?) -> Bool {
@@ -280,16 +284,25 @@ enum AgentWords {
             .formatted(Date.FormatStyle(locale: Locale(identifier: "en_US"), timeZone: .gmt).month(.abbreviated).day())
     }
 
-    static func payer(_ code: String?) -> String {
-        switch NukeDisplay.text(code) {
-        case nil: return "Payer not recorded"
+    static func payer(_ code: String) -> String {
+        switch code {
         case "own_plan": return "On your plan"
         case "nuke_plan": return "In your Nuke plan"
         case "on_demand": return "On demand"
         case "api": return "API"
         case "nuke": return "Paid by Nuke"
-        case let code?: return plain(code)
+        default: return plain(code)
         }
+    }
+
+    /// Who paid for what. Use with no known payer comes last and names none. Alone, its reads are already the line under
+    /// the squares, so only its calls are left to say.
+    static func payers(_ u: MyAgent.Usage) -> [(label: String, value: String)] {
+        let all = u.by_payer ?? []
+        let named = all.compactMap { p in NukeDisplay.text(p.paid_by).map { (payer($0), paid(p, among: all.count)) } }
+        let rest = all.filter { NukeDisplay.text($0.paid_by) == nil && (some($0.reads) ?? some($0.calls)) != nil }
+        if named.isEmpty { return rest.compactMap { some($0.calls).map { ("Calls", $0.formatted()) } } }
+        return named + rest.map { ("The rest", paid($0, among: all.count)) }
     }
 
     /// "4 reads · 12 calls · $1.84 list". No price beside the person's own plan, which is never billed for a read, nor
@@ -300,7 +313,7 @@ enum AgentWords {
                                    shown]) ?? "No finished reads"
     }
 
-    /// "First reads", "Deep reads", or the tool's own name in words: "Submit observation".
+    /// "First reads", "Deep reads", or its own name in words: "Submit observation", "Vision batch".
     static func action(_ code: String?) -> String {
         switch NukeDisplay.text(code) {
         case nil: return "Action not recorded"
@@ -356,9 +369,21 @@ enum AgentWords {
 // MARK: Reads and the one write
 
 enum MyAgentReaders {
+    /// Every signed-in account may call these three, so a 42501 is never about permission: the session couldn't be renewed
+    /// and the request went out signed out.
+    static func refused(_ refusal: JobRefusal) -> JobRefusal {
+        refusal.kind == .notPermitted ? JobReaders.sessionEnded(refusal.reader) : refusal
+    }
+
+    private static func call<T: Decodable>(_ reader: String, _ fetch: () async throws -> Data) async -> JobLoad<T> {
+        let answer: JobLoad<T> = await JobReaders.call(reader, fetch)
+        if case .refused(let refusal) = answer { return .refused(refused(refusal)) }
+        return answer
+    }
+
     static func usage(days: Int) async -> JobLoad<MyAgents> {
         struct P: Encodable { let p_days: Int; let p_tz: String }
-        return await JobReaders.call("my_agent_usage") {
+        return await call("my_agent_usage") {
             try await SupabaseService.client
                 .rpc("my_agent_usage", params: P(p_days: days, p_tz: TimeZone.current.identifier)).execute().data
         }
@@ -366,14 +391,14 @@ enum MyAgentReaders {
 
     static func outputs(agent: String, before: Int?) async -> JobLoad<AgentOutputs> {
         struct P: Encodable { let p_agent: String; let p_before: Int? }
-        return await JobReaders.call("my_agent_outputs") {
+        return await call("my_agent_outputs") {
             try await SupabaseService.client.rpc("my_agent_outputs", params: P(p_agent: agent, p_before: before)).execute().data
         }
     }
 
     /// True when this ended it; false when it had already ended (or isn't this account's).
     static func disconnect(_ connectionId: String) async -> JobLoad<Bool> {
-        await JobReaders.call("disconnect_assistant") {
+        await call("disconnect_assistant") {
             try await SupabaseService.client.rpc("disconnect_assistant", params: ["p_connection_id": connectionId]).execute().data
         }
     }
