@@ -134,6 +134,25 @@ it('says where the car is listed and what the listing waits on, only when the re
   expect(host.querySelector('.vp-header-listing')?.textContent?.trim()).toBe('Live');
 });
 
+it.each([
+  { unit: 'USD', value: 3499.99, shown: '$3,499.99' },
+  { unit: 'USD', value: 3499.5, shown: '$3,499.50' },
+  { unit: 'USD', value: 3500, shown: '$3,500' },
+  { unit: '', value: 3499.99, shown: '3,499.99' },
+])('carries a listing ask through to the profile as $shown', async ({ unit, value, shown }) => {
+  const header = fixture.read!.sections[0];
+  if (header.kind !== 'masthead' || !header.price) throw new Error('Missing fixture price');
+  const url = 'https://www.ebay.com/itm/123456789012';
+  header.price = { ...header.price, value, unit, source: { kind: 'listing', label: 'EBAY', url, method: 'ask' } };
+  header.priceLabel = unit ? 'Asking' : 'Asking · currency unrecorded';
+  fixture.publicViewer = true;
+  await renderLoaded();
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')?.textContent).toBe(shown);
+  openPrice();
+  expect(document.body.querySelector('a.k-claim__link')?.getAttribute('href')).toBe(url);
+  expect(document.body.querySelector('.k-claim__play-btn')).toBeNull();
+});
+
 it('retains exact lot enrichment without changing the price owner or its source observation clock', async () => {
   fixture.auctionRows = [auction()];
   await renderLoaded(); openPrice();
