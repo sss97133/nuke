@@ -449,10 +449,7 @@ struct ProfileView: View {
                 switch agents {
                 case .loaded(let read): AgentsSection(read: read, garage: garage, reload: loadAgents)
                 case .refused(let refusal):
-                    Section("Agents") {
-                        JobRefusalRow(refusal: refusal)
-                        Button("Retry") { Task { await loadAgents() } }.font(.footnote)
-                    }
+                    Section("Agents") { AgentReadFailed(refusal: refusal, retry: loadAgents) }
                 case .loading, nil: EmptyView()
                 }
             }

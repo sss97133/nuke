@@ -258,7 +258,7 @@ Standing rules the code carries:
   is said, never printed as 0. Days use the garage card's square (`DaySquares.swift`) on one scale for all agents. Photos
   come as ids and load only through `VehicleImageLoader.images(ids:)`, the gallery's gate; one the gate withholds keeps its
   tile and the agent's words, without pixels. Until the server has the reader the section does not show. Fixtures:
-  `NUKE_FIXTURE_AGENTS=1|new` (`Debug/Fixtures/AgentFixtures.swift`, which also holds the contract's samples).
+  `NUKE_FIXTURE_AGENTS=1|new|down` (`Debug/Fixtures/AgentFixtures.swift`, which also holds the contract's samples).
 - **Newest first.** Each sync pass leads with the last three days, newest first, ahead of the watermark window, and an
   original that lives only in iCloud goes to the backfill queue (the background job downloads it on Wi-Fi) instead of
   holding the watermark. On 2026-10-15 the owner's window sat in June; every open re-read the same 200 iCloud-only June

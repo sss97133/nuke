@@ -90,6 +90,20 @@ private struct AgentRow: View {
     }
 }
 
+/// An agent read that failed: the app's words for why, and the one way to ask again.
+struct AgentReadFailed: View {
+    let refusal: JobRefusal
+    let retry: () async -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NukeSpace.md) {
+            JobRefusalRow(refusal: refusal)
+            Button("Try again") { Task { await retry() } }.buttonStyle(NukePrimaryButtonStyle())
+        }
+        .padding(.vertical, NukeSpace.xs)
+    }
+}
+
 /// One agent's reads per day in the garage card's squares; a day its plan ran out is outlined.
 struct AgentDaySquares: View {
     let usage: MyAgent.Usage

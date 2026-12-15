@@ -310,6 +310,7 @@ enum AgentFixtures {
     static func reply(_ name: String, _ args: [String: Any]) -> (Int, Data)? {
         guard isOn else { return nil }
         switch name {
+        case "my_agent_usage" where mode == "down": return (500, Data(#"{"message":"fixture: the reader is down"}"#.utf8))
         case "my_agent_usage": return (200, usage(days: args["p_days"] as? Int ?? 30))
         case "my_agent_outputs": return (200, outputs(args))
         case "get_image_deep_analysis": return (200, Data("[]".utf8))
@@ -441,7 +442,7 @@ enum AgentFixtures {
               let n = Int(name.dropFirst("agent-photo-".count).prefix { $0.isNumber }) else { return nil }
         let size = CGSize(width: 480, height: 360)
         return UIGraphicsImageRenderer(size: size).pngData { context in
-            UIColor(hue: CGFloat((n * 37) % 100) / 100, saturation: 0.28, brightness: 0.62, alpha: 1).setFill()
+            UIColor(hue: CGFloat((n * 37) % 100) / 100, saturation: 0.28, brightness: 0.62, alpha: 1).setFill()  // native-first-allow: pixels of a drawn fixture photo, not UI
             context.fill(CGRect(origin: .zero, size: size))
             let symbol = ["car.side.fill", "engine.combustion.fill", "wrench.adjustable.fill", "steeringwheel"][n % 4]
             let mark = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 120))?

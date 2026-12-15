@@ -94,8 +94,7 @@ struct AgentPage: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             case .refused(let refusal):
-                JobRefusalRow(refusal: refusal)
-                Button("Try again") { Task { await reload() } }.font(.footnote)
+                AgentReadFailed(refusal: refusal, retry: reload)
             case .loading, nil:
                 loading("Loading \(days) days…")
             }
@@ -170,8 +169,7 @@ struct AgentPage: View {
     @ViewBuilder private var photosSection: some View {
         if let refusal = feed.refusal, feed.photos.isEmpty {
             Section("Photos and cars") {
-                JobRefusalRow(refusal: refusal)
-                Button("Try again") { Task { await feed.load(agent.agent) } }.font(.footnote)
+                AgentReadFailed(refusal: refusal) { await feed.load(agent.agent) }
             }
         } else if !feed.loaded, AgentWords.did(current) != nil {
             Section("Photos and cars") { loading("Loading what it did…") }
@@ -327,11 +325,7 @@ private struct AgentPhotosView: View {
         ScrollView {
             AgentPhotoGrid(photos: feed.photos, feed: feed, open: $open)
             if let refusal = feed.refusal {
-                VStack(alignment: .leading, spacing: 8) {
-                    JobRefusalRow(refusal: refusal)
-                    Button("Try again") { Task { await feed.load(agent.agent) } }.font(.footnote)
-                }
-                .padding()
+                AgentReadFailed(refusal: refusal) { await feed.load(agent.agent) }.padding()
             } else if feed.hasMore {
                 // Keyed by what is shown, so each page that lands asks for the next when its end is reached.
                 ProgressView().padding().id(feed.photos.count)

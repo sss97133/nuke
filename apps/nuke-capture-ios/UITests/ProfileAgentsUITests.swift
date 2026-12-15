@@ -110,4 +110,16 @@ final class ProfileAgentsUITests: XCTestCase {
         copy.tap()
         XCTAssertEqual(copy.label, "Copied")
     }
+
+    /// A failed read is said, with a way to ask again. It never looks like an account with no agents.
+    func testAFailedReadIsNeitherEmptyNorZero() {
+        let app = launch("down")
+        answerPhotoQuestion()
+        let header = app.staticTexts["Agents"].firstMatch
+        reach(header, in: app)
+        app.swipeUp(velocity: .slow)
+        keep("Profile, agents not loaded", app)
+        XCTAssertTrue(app.buttons["Try again"].firstMatch.exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["agent.connect.claude"].exists || app.buttons["profile.agent.claude"].exists)
+    }
 }
