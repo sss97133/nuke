@@ -58,8 +58,8 @@ struct MyAgent: Decodable, Identifiable {
             let calls: Int?
             let list_cost_usd: Double?
         }
-        /// What it was asked to do: a photo stage, or the connector tool it called. `failed` is attempts, and leaves
-        /// out those its plan's limit stopped.
+        /// What it was asked to do: a photo stage, or the connector tool it called. `failed` is photos or calls that did
+        /// not finish, leaving out those its plan's limit stopped.
         struct Action: Decodable {
             let action: String?
             let reads: Int?
@@ -69,7 +69,7 @@ struct MyAgent: Decodable, Identifiable {
         let reads: Int?
         let reads_asked: Int?
         let calls: Int?
-        /// Rows that were not stopped by a plan limit, failed ones included; `priced` of them carried a list price.
+        /// Photos tried, failed ones included, those its plan's limit stopped left out; `priced` of them carried a list price.
         let attempts: Int?
         let priced: Int?
         let input_tokens: Int?

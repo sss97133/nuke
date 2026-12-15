@@ -361,7 +361,7 @@ enum AgentFixtures {
                 ["action": action, "reads": reads, "calls": calls, "failed": failed, "last_at": NSNull()]
             }
             let limited = limitDays.filter { $0 < days }.count
-            used.merge(["by_day": byDay, "reads": reads, "reads_asked": sum("reads_asked"), "calls": 12, "attempts": reads + 14, "priced": reads - 3,
+            used.merge(["by_day": byDay, "reads": reads, "reads_asked": sum("reads_asked"), "calls": 12, "attempts": reads + 2, "priced": reads - 3,
                         "input_tokens": reads * 2_104, "output_tokens": reads * 117, "list_cost_usd": Double(reads) * 0.013,
                         "plan_limit_days": limited,
                         "by_action": [asked("classifier", reads: reads - deep, failed: 2), asked("deep_reading", reads: deep),
