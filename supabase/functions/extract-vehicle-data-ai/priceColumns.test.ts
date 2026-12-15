@@ -94,6 +94,9 @@ type Call = { table: string; op: "select" | "insert" | "update"; filters: Record
 interface Script {
   byVin?: { id: string } | null;
   byUrl?: { id: string } | null;
+  byListing?: { id: string } | null;
+  /** Insert answers 23505 and the vehicle exists only for lookups made after it. */
+  holderAfterRefusal?: { id: string };
   row?: Record<string, unknown> | null;
   insert?: Reply;
   update?: Reply;
@@ -105,6 +108,10 @@ function stubClient(script: Script) {
   const calls: Call[] = [];
   function reply(call: Call): Promise<Reply> {
     if (call.op === "insert") {
+      if (script.holderAfterRefusal) {
+        script.byListing = script.holderAfterRefusal;
+        return Promise.resolve({ data: null, error: { code: "23505", message: 'duplicate key value violates unique constraint "idx_vehicles_listing_url_unique"' } });
+      }
       if (script.throwOnInsert) throw new Error("connection reset by peer");
       return Promise.resolve(script.insert ?? { data: { id: "new-vehicle" }, error: null });
     }
@@ -114,6 +121,7 @@ function stubClient(script: Script) {
     }
     if ("vin" in call.filters) return Promise.resolve({ data: script.byVin ?? null, error: null });
     if ("discovery_url" in call.filters) return Promise.resolve({ data: script.byUrl ?? null, error: null });
+    if ("listing_url" in call.filters) return Promise.resolve({ data: script.byListing ?? null, error: null });
     if ("id" in call.filters) return Promise.resolve({ data: script.row ?? null, error: null });
     throw new Error(`unexpected query ${JSON.stringify(call)}`);
   }
@@ -124,6 +132,7 @@ function stubClient(script: Script) {
       const builder: any = {
         select() { return builder; },
         eq(column: string, value: unknown) { call.filters[column] = value; return builder; },
+        is() { return builder; },
         limit() { return builder; },
         insert(payload: Record<string, unknown>) { call.op = "insert"; call.payload = payload; return builder; },
         update(payload: Record<string, unknown>) { call.op = "update"; call.payload = payload; return builder; },
@@ -224,7 +233,7 @@ Deno.test("a new vehicle is created with the ask in asking_price and sale_price 
   equal(payload.sale_price, null);
   equal(payload.source, "craigslist");
   equal(payload.discovery_source, "craigslist");
-  equal(payload.extractor_version, "extract-vehicle-data-ai:1.3");
+  equal(payload.extractor_version, "extract-vehicle-data-ai:1.5");
   equal(normalized.sold_price, 31000); // still in the extraction, so the observation keeps it for a later sale writer
   equal(lines.log, ["[extract-vehicle-data-ai] Created vehicle: veh-1"]);
   equal(lines.error.length, 0);
@@ -306,4 +315,127 @@ Deno.test("with nothing to fill there is no update call and the log says Gap-fil
   assert(result.ok, "ok");
   equal(updates(calls).length, 0);
   equal(lines.log, ["[extract-vehicle-data-ai] Gap-filled 0 NULL fields on existing vehicle: veh-9"]);
+});
+
+// ---- amounts by kind, sold pages, duplicate listing_url ---------------------------------------------------
+
+import { listingStateColumns, listingStateRefresh } from "./priceColumns.ts";
+
+const resolved = (o: Record<string, unknown>) => ({ state: "for_sale", asking_price: null, current_bid: null, sold_price: null, ...o });
+
+Deno.test("a live auction's bid goes to high_bid and never to asking_price", () => {
+  equal(listingStateColumns(resolved({ state: "auction_live", current_bid: 326000 })),
+    { asking_price: null, sale_price: null, high_bid: 326000, sale_status: "auction_live" });
+});
+
+Deno.test("a sold page lands sold; the sold price is written only when the page stated one", () => {
+  equal(listingStateColumns(resolved({ state: "sold" })), { asking_price: null, sale_price: null, high_bid: null, sale_status: "sold" });
+  equal(listingStateColumns(resolved({ state: "auction_ended_sold", sold_price: 405825 })),
+    { asking_price: null, sale_price: 405825, high_bid: null, sale_status: "sold", auction_outcome: "sold" });
+  // a sold price without a sold state is never written (the state check in resolveListing drops it; this is the second lock)
+  equal(listingStateColumns(resolved({ state: "for_sale", sold_price: 9000 })).sale_price, null);
+});
+
+Deno.test("an ended auction with no sale is recorded as ended, with its last bid", () => {
+  equal(listingStateColumns(resolved({ state: "auction_ended_unsold", current_bid: 90000 })),
+    { asking_price: null, sale_price: null, high_bid: 90000, sale_status: "ended", auction_outcome: "ended" });
+});
+
+Deno.test("a new vehicle from a live auction is written with the bid in high_bid and no asking_price", async () => {
+  const { client, calls } = stubClient({});
+  const normalized = extraction({ price: null, sold_price: null, listing_prices: resolved({ state: "auction_live", current_bid: 326000 }) });
+  const result = await writeVehicle(client, { normalized, url: URL_1 }, stubLog().log);
+  assert(result.ok, "created");
+  const p = inserts(calls)[0].payload!;
+  equal(p.asking_price, null);
+  equal(p.high_bid, 326000);
+  equal(p.sale_status, "auction_live");
+  equal(p.extractor_version, "extract-vehicle-data-ai:1.5");
+});
+
+Deno.test("a new vehicle from a sold page is written sold, with the stated sale price", async () => {
+  const { client, calls } = stubClient({});
+  const normalized = extraction({ price: null, listing_prices: resolved({ state: "auction_ended_sold", sold_price: 405825 }) });
+  await writeVehicle(client, { normalized, url: URL_1 }, stubLog().log);
+  const p = inserts(calls)[0].payload!;
+  equal([p.sale_status, p.auction_outcome, p.sale_price, p.asking_price], ["sold", "sold", 405825, null]);
+});
+
+Deno.test("a duplicate listing_url resolves to the vehicle that holds it: no insert, no second vehicle", async () => {
+  const { client, calls } = stubClient({ byListing: { id: "veh-held" }, row: { id: "veh-held", mileage: null, extractor_version: "bat:1" } });
+  const result = await writeVehicle(client, { normalized: extraction(), url: URL_1 }, stubLog().log);
+  assert(result.ok, "resolved");
+  equal(result.vehicleId, "veh-held");
+  equal(inserts(calls).length, 0);
+});
+
+Deno.test("an insert the unique index refuses (23505) looks again and resolves to the holder", async () => {
+  const { client, calls } = stubClient({ holderAfterRefusal: { id: "veh-raced" }, row: { id: "veh-raced", mileage: 1 } });
+  const { lines, log } = stubLog();
+  const result = await writeVehicle(client, { normalized: extraction(), url: URL_1 }, log);
+  assert(result.ok, "resolved, not refused");
+  equal(result.vehicleId, "veh-raced");
+  equal(inserts(calls).length, 1);
+  assert(lines.log.some((m) => m.includes("resolved to existing vehicle veh-raced")), "says it resolved");
+});
+
+Deno.test("a 23505 with no holder found is still a refusal", async () => {
+  const { client } = stubClient({ insert: { data: null, error: { code: "23505", message: "duplicate key" } } });
+  const result = await writeVehicle(client, { normalized: extraction(), url: URL_1 }, stubLog().log);
+  assert(!result.ok, "refused");
+});
+
+Deno.test("re-extraction corrects the bid this extractor once wrote as an asking price", async () => {
+  const row = { id: "veh-bid", extractor_version: "extract-vehicle-data-ai:1.3", asking_price: "12500", high_bid: null, sale_status: "available", sale_price: null };
+  const { client, calls } = stubClient({ byUrl: { id: "veh-bid" }, row });
+  const normalized = extraction({ price: null, listing_prices: resolved({ state: "auction_live", current_bid: 12500 }) });
+  await writeVehicle(client, { normalized, url: URL_1 }, stubLog().log);
+  const patch = updates(calls)[0].payload!;
+  equal(patch.asking_price, null);
+  equal(patch.high_bid, 12500);
+  equal(patch.sale_status, "auction_live");
+  equal(patch.extractor_version, "extract-vehicle-data-ai:1.5");
+});
+
+Deno.test("another source's row is gap-filled and nothing more: its prices and status are not refreshed", () => {
+  const row = { id: "v", extractor_version: "extract-bat-core:4", asking_price: 5000, sale_status: "available" };
+  equal(listingStateRefresh(row, listingStateColumns(resolved({ state: "sold", sold_price: 1 })), "extract-vehicle-data-ai:1.4"), {});
+});
+
+Deno.test("a recorded sale is never rewritten by a re-extraction", () => {
+  const row = { id: "v", extractor_version: "extract-vehicle-data-ai:1.4", sale_status: "sold", sale_price: 30000, asking_price: null };
+  equal(listingStateRefresh(row, listingStateColumns(resolved({ state: "auction_ended_sold", sold_price: 99999 })), "extract-vehicle-data-ai:1.4"), {});
+});
+
+Deno.test("an unchanged listing refreshes nothing", () => {
+  const row = { id: "v", extractor_version: "extract-vehicle-data-ai:1.4", asking_price: "24750", sale_status: "available" };
+  equal(listingStateRefresh(row, listingStateColumns(resolved({ asking_price: 24750 })), "extract-vehicle-data-ai:1.4"), {});
+});
+
+Deno.test("a vehicle that sold since it was listed moves to sold with its stated price", () => {
+  const row = { id: "v", extractor_version: "extract-vehicle-data-ai:1.4", asking_price: 24750, sale_status: "available", sale_price: null };
+  equal(listingStateRefresh(row, listingStateColumns(resolved({ state: "sold", sold_price: 23000 })), "extract-vehicle-data-ai:1.4"),
+    { sale_status: "sold", sale_price: 23000, extractor_version: "extract-vehicle-data-ai:1.4" });
+});
+
+Deno.test("1.5: a bid copied into the legacy price column is cleared when the row is re-run", async () => {
+  const row = { id: "veh-bid", extractor_version: "extract-vehicle-data-ai:1.3", price: 12500, asking_price: null, high_bid: 12500, sale_status: "auction_live", sale_price: null };
+  const { client, calls } = stubClient({ byUrl: { id: "veh-bid" }, row });
+  const normalized = extraction({ price: 12500, listing_prices: resolved({ state: "auction_live", current_bid: 12500 }) });
+  await writeVehicle(client, { normalized, url: URL_1 }, stubLog().log);
+  const patch = updates(calls)[0].payload!;
+  equal("price" in patch && patch.price === null, true);
+  equal(patch.extractor_version, "extract-vehicle-data-ai:1.5");
+});
+
+Deno.test("1.5: the legacy price is left alone when it is not the bid, when the page states an ask, on a sale, or on another source's row", () => {
+  const live = listingStateColumns(resolved({ state: "auction_live", current_bid: 800000 }));
+  const base = { id: "v", extractor_version: "extract-vehicle-data-ai:1.3", asking_price: null, high_bid: 800000, sale_price: null };
+  equal(listingStateRefresh({ ...base, price: 750000 }, live, "extract-vehicle-data-ai:1.5").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000, asking_price: 800000 }, live, "extract-vehicle-data-ai:1.5").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000, sale_status: "sold" }, live, "extract-vehicle-data-ai:1.5").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000, extractor_version: "extract-bat-core:4" }, live, "extract-vehicle-data-ai:1.5"), {});
+  const ask = listingStateColumns(resolved({ asking_price: 800000 }));
+  equal(listingStateRefresh({ ...base, price: 800000, high_bid: null }, ask, "extract-vehicle-data-ai:1.5").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000 }, live, "extract-vehicle-data-ai:1.5").price, null);
 });

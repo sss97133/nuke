@@ -7,7 +7,9 @@
  * no row, and a client that throws all come back as { ok: false }.
  */
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts'
-import { listingPriceColumns } from './priceColumns.ts'
+import { listingPriceColumns, listingStateColumns, listingStateRefresh, type ListingStateColumns } from './priceColumns.ts'
+
+export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.5'
 import { insertRefusal } from './insertRefusal.ts'
 
 /** The slice of the supabase-js client this write uses. */
@@ -42,29 +44,31 @@ export async function writeVehicle(
   log: VehicleWriteLog = console,
 ): Promise<VehicleWriteResult> {
   try {
-    // Check for existing vehicle by URL or VIN
-    let existing: { id: string } | null = null
-    if (normalized.vin && normalized.vin.length >= 11) {
-      const { data } = await client
-        .from('vehicles')
-        .select('id')
-        .eq('vin', normalized.vin)
-        .limit(1)
-        .maybeSingle()
-      existing = data
+    // Check for an existing vehicle by VIN, then by either URL the vehicles table keeps unique. A vehicle another
+    // writer created holds listing_url without discovery_url, and an insert for it dies on idx_vehicles_listing_url_unique
+    // (23505): so the URL lookup covers both columns, and a refused insert looks again (below).
+    const findExisting = async (): Promise<{ id: string } | null> => {
+      if (normalized.vin && normalized.vin.length >= 11) {
+        const { data } = await client.from('vehicles').select('id').eq('vin', normalized.vin).limit(1).maybeSingle()
+        if (data) return data
+      }
+      if (url) {
+        const { data: byDiscovery } = await client.from('vehicles').select('id').eq('discovery_url', url).limit(1).maybeSingle()
+        if (byDiscovery) return byDiscovery
+        const { data: byListing } = await client.from('vehicles').select('id').eq('listing_url', url).is('deleted_at', null).limit(1).maybeSingle()
+        if (byListing) return byListing
+      }
+      return null
     }
-    if (!existing && url) {
-      const { data } = await client
-        .from('vehicles')
-        .select('id')
-        .eq('discovery_url', url)
-        .limit(1)
-        .maybeSingle()
-      existing = data
-    }
+    const existing = await findExisting()
 
     // Normalize make/model/transmission/drivetrain/VIN via shared canonical layer
     normalizeVehicleFields(normalized)
+
+    // Amounts sorted by kind (priceKinds.resolveListing) when the caller has them; otherwise the legacy ask-only rule.
+    const priceColumns = normalized.listing_prices
+      ? listingStateColumns(normalized.listing_prices)
+      : listingPriceColumns(normalized)
 
     // deno-lint-ignore no-explicit-any
     const vehiclePayload: Record<string, any> = {
@@ -83,7 +87,7 @@ export async function writeVehicle(
       body_style: normalized.body_style || null,
       // A price on an arbitrary page is an ask: asking_price only. This extractor never writes sale_price;
       // sold_price stays in the extraction and its observation. See priceColumns.ts.
-      ...listingPriceColumns(normalized),
+      ...priceColumns,
       description: normalized.description?.slice(0, 5000) || null,
       discovery_url: url,
       listing_url: url,
@@ -97,12 +101,14 @@ export async function writeVehicle(
       entry_type: 'contributor_data',
       // 1.3 (2026-07-02): gap-fill-only updates, domain-derived observation
       // platform, no-DELETE image dedupe (DNA audit §IV)
-      extractor_version: 'extract-vehicle-data-ai:1.3',
+      // 1.4 (2026-12-14): amounts sorted by kind, sold/ended pages land with their state, URL duplicates resolve
+      // 1.5 (2026-12-15): the legacy price column is no longer gap-filled from observations; a bid stored in it is cleared on re-run
+      extractor_version: EXTRACTOR_VERSION,
       status: 'active',
     }
 
-    if (existing) {
-      const vehicleId = existing.id
+    // Gap-fill an existing vehicle, and refresh the listing-state columns this extractor owns.
+    const applyToExisting = async (vehicleId: string): Promise<VehicleWriteResult> => {
       // GAP-FILL ONLY (Tetris discipline — _shared/batUpsertWithProvenance.ts):
       // fetch the existing row and fill only columns that are currently NULL.
       // Re-extractions never overwrite existing values. (2026-07-02 DNA audit:
@@ -125,6 +131,7 @@ export async function writeVehicle(
             updates[key] = val
           }
         }
+        if (normalized.listing_prices) Object.assign(updates, listingStateRefresh(existingRow, priceColumns as ListingStateColumns, vehiclePayload.extractor_version))
       }
       const attempted = Object.keys(updates)
       let gapFillError: string | null = null
@@ -143,6 +150,7 @@ export async function writeVehicle(
       }
       return { ok: true, vehicleId, action: 'gap_filled', filled: gapFillError ? [] : attempted, gapFillError }
     }
+    if (existing) return await applyToExisting(existing.id)
 
     const { data: inserted, error: insertErr } = await client
       .from('vehicles')
@@ -150,6 +158,15 @@ export async function writeVehicle(
       .select('id')
       .maybeSingle()
     if (insertErr) {
+      // A unique index refused the row: another vehicle already holds this VIN or URL. Resolve to that vehicle.
+      // Never merge and never mint a second one.
+      if (insertErr.code === '23505') {
+        const holder = await findExisting()
+        if (holder) {
+          log.log(`[extract-vehicle-data-ai] Insert hit a unique index; resolved to existing vehicle ${holder.id}`)
+          return await applyToExisting(holder.id)
+        }
+      }
       log.error(`[extract-vehicle-data-ai] Vehicle insert failed: ${insertErr.message}`)
       const refusal = insertRefusal(insertErr, normalized, url)
       return { ok: false, status: refusal.status, body: refusal.body }

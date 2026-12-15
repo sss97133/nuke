@@ -21,6 +21,64 @@ witness and box. Rendering, joining or reprocessing it adds no independent suppo
   cannot establish that the image was filed correctly or a particular subject was seen.
   Inspect individual failures and confirm the result in the consumer.
 
+### Diagnose an empty queue with outstanding keys
+
+Start with the configured queue room and the last two lane scans. Run this read-only
+query through `scripts/data/q.sh` as a service operator.
+
+```sql
+select lane, last_run_at, last_scanned, last_enqueued, cursor_created_at, wrapped_at,
+       image_stage_stage_room('keyed_values') as cached_room,
+       image_stage_stage_room('deep_reading') as deep_room,
+       image_stage_backfill_cap_left('deep_reading') as deep_backfill_left
+from image_stage_reconciler_state;
+```
+
+Room counts free slots after queued and leased work. The Mac can take 60 cached
+photos per full run, in claims of at most 25. `image_stage_deep_reading.keyed_max_open`
+in `platform_config` controls that queue separately. With no override it shares
+`max_open`. Setting the shared limit to zero stops both refills. Cached projection
+uses existing readings and the original witnesses. Deep reading still has its own
+daily allowance and live reserve.
+
+A partially filled cached batch leaves the cursor before the first omitted key.
+When a stage has zero room the scan can move on to other work. Compare the next
+scan with `image_stage_work` and `image_stage_receipts` for the same image and stage.
+Verify the current source, admitted value and same-image witness before crediting a
+successful write. Use the backlog measurement below for work outside the queue.
+
+## Measure a library or arrival window
+
+Start from the repository root in an environment configured for `scripts/data/q.sh`.
+Use a fresh private checkpoint for each measurement. This reads PostgreSQL records and
+calls the same gap function as the scheduler. It fetches no images and starts no work.
+
+```sh
+umask 077
+mkdir -p "$HOME/nuke-logs"
+run_dir="$(mktemp -d "$HOME/nuke-logs/photo-coverage.XXXXXXXX")"
+node scripts/photo-library-coverage.mjs --analysis --user "$USER_ID" \
+  --checkpoint "$run_dir/scan.json" --backlog --all > "$run_dir/result.json"
+```
+
+For a slice, add `--from YYYY-MM-DD --to YYYY-MM-DD` (UTC arrival dates, start inclusive,
+end exclusive). Inventory remains account-wide. Omit `--all` for one page. During a pass
+replace `--all` with `--status` and omit redirection to read progress without a database call.
+After an interruption rerun the original command with the same checkpoint and scope. Add
+`--small` for smaller pages after a timeout. Use only one writer per checkpoint.
+
+* `reconciled` compares the frame count with the fixed arrival population. Each page sees
+  live evidence. The inventory, active frames, current links and outstanding jobs can change
+  between pages. Refresh with a new checkpoint.
+* `dispositions` accounts for holds and unfiled arrivals. A held-only window has zero
+  approved frames. `backlog.frames_with_work` counts approved, active frames with URLs
+  that still have an eligible stage. Its per-stage counts can overlap. An empty queue
+  can coexist with a large backlog. A stage may legitimately close without a value.
+* `keyed_from_reading` counts frames with a current typed source link and witnesses.
+  `legacy_link_only` identifies older JSON links separately. Treat possible source drift
+  and `successful_receipt_without_link` as cases to investigate before repair.
+  Compare two passes with the same explicit arrival dates to follow a cohort.
+
 ## Project a retained component sighting
 
 Use Node with native TypeScript stripping (22.18+ or 24+) in a checkout with the usual
@@ -67,23 +125,24 @@ physical unit identity or agreement.
 
 ## Reverse a cohort query
 
-For private investigation, bind the vehicle UUID and a registered subject key. Start at the
-subject, recover the original reading, then inspect other current subjects witnessed by the
-same image. Reapply the public reader's visibility rules for display.
+Run the same tool with the same owner and vehicle, with no review token or cursor.
 
-```sql
-WITH sightings AS (
-  SELECT w.image_id, o.id, o.source_observation_id, s.subject_key
-  FROM vehicle_observations o
-  JOIN subject_taxonomy s ON s.subject_id = o.component_subject_id
-  JOIN observation_witnesses w ON w.observation_id = o.id
-  WHERE o.vehicle_id = :vehicle AND o.extraction_method = 'retained_component_reading_v1'
-    AND component_reading_current(o.id)
-)
-SELECT a.image_id, a.id, a.source_observation_id, b.subject_key AS also_seen
-FROM sightings a LEFT JOIN sightings b ON b.image_id = a.image_id AND b.id <> a.id
-WHERE a.subject_key = :subject_key;
+```sh
+node "$tool" --user "$USER_ID" --vehicle "$VEHICLE" --cohorts
+node "$tool" --user "$USER_ID" --vehicle "$VEHICLE" --cohorts --private
 ```
+
+This read-only query starts with current positive sightings. For each position it
+counts distinct frames, other positions on those frames and the registered frame
+conditions linked to the **same parent and image**. For example, an alternator may
+appear in a frame that shows surface rust. Locate the rust separately before
+attributing it to a part. Missing answers contribute no value. A conflict stays
+visible and cannot vote for either state. The private form includes observation
+IDs, selectors and boxes for replay. A truncated fold stops the query.
+
+These are overlapping query results. They create no new permanent membership,
+independent corroboration or proof. For a held arrival with no vehicle yet, use
+`scripts/capture-sessions.mjs --held-evidence` to investigate candidates separately.
 
 Count distinct vehicle IDs across vehicles, distinct frames for coverage and distinct
 independent evidence roots for corroboration. Report the scope and missing links.

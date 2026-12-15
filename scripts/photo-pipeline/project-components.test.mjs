@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { admit, inBuildLog, plan, queryFor } from './project-components.mjs';
+import { admit, cohorts, main, inBuildLog, plan, queryFor } from './project-components.mjs';
 
 const id = n => 'cccccccc-1111-4111-8111-' + String(n).padStart(12, '0');
 const scope = { user: id(1), vehicle: id(2) };
@@ -88,4 +88,31 @@ test('one frame can carry two subjects, and every admitted link must reach the s
     await assert.rejects(admit(a, send, () => log), /missing/);
     Object.assign(entry, saved);
   }
+});
+
+test('overlapping frame groups keep parts separate, conflicts visible and sources private', async () => {
+  const axis = value => ({ property: 'image_visible_rust_severity', value, observation: id(90) });
+  const a = { frame:id(1), parent:id(2), observation:id(3), subject_key:'engine.alternator',
+    frame_conditions:[axis('surface'),axis('surface')] };
+  const b = { ...a, subject_key:'engine.belt', parent:id(4), observation:id(5), frame_conditions:[] };
+  const c = { ...a, frame:id(6), observation:id(7), frame_conditions:[axis('surface'), axis('none')] };
+  const input = { allowed:true, truncated:false, sightings:[a,b,c] };
+  const report = cohorts(input);
+  assert.equal(report.frames,2);
+  assert.equal(report.positions[0].frames,2);
+  assert.deepEqual(report.positions[0].shares_frame_with, { 'engine.belt':1 });
+  assert.deepEqual(report.positions[0].frame_conditions.map(x => [x.value,x.conflict,x.frames]),
+    [['surface',false,1],[null,true,1]]);
+  assert.deepEqual(report.positions[1].frame_conditions,[]);
+  assert.doesNotMatch(JSON.stringify(report), /cccccccc/);
+  assert.deepEqual(cohorts(input,true).sightings,input.sightings);
+  assert.equal(cohorts({...input,sightings:[]}).frames,0);
+  assert.throws(() => cohorts({...input,truncated:true}));
+  assert.throws(() => cohorts({...input,allowed:false}));
+  for (const flag of ['--apply','--after','--journal']) {
+    await assert.rejects(main(['--cohorts',flag,id(1)]),/read-only/);
+  }
+  const sql = queryFor({...scope,cohorts:true});
+  assert.ok(sql.includes(scope.vehicle) && sql.includes(scope.user));
+  assert.match(sql,/component_reading_current/);
 });
