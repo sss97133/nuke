@@ -3,9 +3,10 @@
  *
  * Per frontend-doctrine §2a + IA assessment Step B, now wired to the unified
  * connections read model `v_user_connections` (CONNECTION_COCKPIT T1-7):
- * connected AI agents, api keys, registered agents, external accounts,
- * organizations, vehicle grants, sites, platform logins — one row per grant
- * edge, RLS-scoped to the signed-in user.
+ * api keys, registered agents, external accounts, organizations, vehicle
+ * grants, sites, platform logins — one row per grant edge, RLS-scoped to the
+ * signed-in user. Connected AI agents are left out: the Agents section below
+ * (UserAgents) names each one.
  *
  * Rows are grouped by kind into pills (count + status summary). Pills navigate
  * to the /settings hub where every connection surface is indexed. When the
@@ -37,7 +38,6 @@ interface KindGroup {
 
 const KIND_LABELS: Record<string, string> = {
   api_key: 'API Keys',
-  assistant: 'AI Agents',
   agent: 'Registered Agents',
   external_account: 'External Accounts',
   organization: 'Organizations',
@@ -46,7 +46,7 @@ const KIND_LABELS: Record<string, string> = {
   platform_login: 'Platform Logins',
 };
 
-const KIND_ORDER = ['assistant', 'external_account', 'vehicle', 'organization', 'agent', 'api_key', 'site', 'platform_login'];
+const KIND_ORDER = ['external_account', 'vehicle', 'organization', 'agent', 'api_key', 'site', 'platform_login'];
 
 // Connect-CTA fallback for users with zero connections (original seed pills).
 const EMPTY_CONNECTORS = [
@@ -95,6 +95,7 @@ const UserConnectionStateStrip: React.FC = () => {
     supabase
       .from('v_user_connections')
       .select('kind, counterparty_name, status, health')
+      .neq('kind', 'assistant')
       .then(({ data, error }) => {
         if (cancelled || error || !data) {
           if (!cancelled) setGroups([]);
