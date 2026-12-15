@@ -374,3 +374,68 @@ Deno.test("unknown sender with tracked links still gets generic listing detectio
   assertEquals(res.source, null);
   assertEquals(res.urls, ["https://www.mystery.example.com/vehicle/1967-chevelle-123"]);
 });
+
+// ─── ClassicCars.com "Pick of the Day" (Emma t.e2ma.net) -> journal article -> listing ───
+
+interface ArticleFixture extends Fixture {
+  articlePages: Record<string, string>;
+}
+
+/** Replays recorded tracking redirects, and serves the recorded article HTML for article page fetches. */
+function replayWithArticles(fx: ArticleFixture, log: string[]): FetchLike {
+  const base = replay(fx.redirects, log);
+  return async (url: string, init?: RequestInit) => {
+    // the site 301s the slash-less form to the canonical trailing-slash URL (recorded)
+    const file = fx.articlePages[url] ?? fx.articlePages[url.replace(/\/?$/, "/")];
+    if (file) {
+      log.push("ARTICLE " + url);
+      return new Response(await Deno.readTextFile(new URL("./fixtures/" + file, import.meta.url)), {
+        status: 200,
+        headers: { "content-type": "text/html; charset=UTF-8" },
+      });
+    }
+    return base(url, init);
+  };
+}
+
+async function classicCarsFixture(): Promise<ArticleFixture> {
+  const raw = JSON.parse(await Deno.readTextFile(new URL("./fixtures/classiccars-pick-of-the-day.json", import.meta.url)));
+  return { ...raw, html: raw.html ?? "" } as ArticleFixture;
+}
+
+Deno.test("ClassicCars Pick of the Day: journal articles are followed once each to their listing", async () => {
+  const fx = await classicCarsFixture();
+  const log: string[] = [];
+  const res = await extractListings(fx, { fetchImpl: replayWithArticles(fx, log) });
+  assertEquals(res.source?.slug, "classiccars");
+  assertEquals(res.urls[0], "https://classiccars.com/listings/view/2130868/2006-chrysler-crossfire-for-sale-in-marina-del-rey-california-90292");
+  assertEquals(res.urls.length, 3);
+  assertEquals(res.articles, { found: 3, fetched: 3, failed: 0, capped: 0, listings: 3 });
+  // three tracking links land on each article, but each article is fetched once
+  const articleFetches = log.filter((u) => u.startsWith("ARTICLE "));
+  assertEquals(articleFetches.length, 3);
+  assertEquals(new Set(articleFetches).size, 3);
+  // each listing records the tracking link that led to its article
+  for (const u of res.urls) assert(res.resolvedFrom[u].startsWith("https://t.e2ma.net/click/"));
+  // the search page ("Click here!") and journal category pages are not listings
+  assertFalse(res.urls.some((u) => u.includes("/listings/find/") || u.includes("/category/")));
+});
+
+Deno.test("ClassicCars: before the article follow, the mail's links match no listing pattern", async () => {
+  const fx = await classicCarsFixture();
+  const log: string[] = [];
+  const res = await extractListings(fx, { fetchImpl: replay(fx.redirects, log) });
+  // without serving the articles the fetch fails, so nothing is queued and the failure is counted
+  assertEquals(res.urls, []);
+  assertEquals(res.articles.found, 3);
+  assertEquals(res.articles.failed, 3);
+});
+
+Deno.test("article follow is opt-in: only sources with articlePatterns declare them", () => {
+  const withArticles = SOURCES.filter((s) => s.articlePatterns?.length).map((s) => s.slug);
+  assertEquals(withArticles, ["classiccars"]);
+  const cc = SOURCES.find((s) => s.slug === "classiccars")!;
+  assert(cc.articlePatterns!.some((p) => p.test("https://journal.classiccars.com/2026/12/14/pick-of-the-day-2006-chrysler-crossfire-limited")));
+  assertFalse(cc.articlePatterns!.some((p) => p.test("https://journal.classiccars.com/category/pick-of-the-day")));
+  assertFalse(cc.articlePatterns!.some((p) => p.test("https://classiccars.com/listings/view/2130868/x")));
+});

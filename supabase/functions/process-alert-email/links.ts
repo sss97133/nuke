@@ -360,3 +360,39 @@ export async function resolveTrackingLinks(urls: string[], opts: ResolveOptions 
   await Promise.all(Array.from({ length: Math.min(concurrency, todo.length) }, worker));
   return out;
 }
+
+// ─── Article pages (opt-in per source) ────────────────────────────
+
+export interface ArticleFetch {
+  url: string;
+  status: "ok" | "skipped" | "unsafe" | "error";
+  httpStatus?: number;
+  html: string;
+  error?: string;
+}
+
+/**
+ * Fetch one source article page (GET, redirects followed, timeout, size cap) so its listing
+ * links can be read. Never fetches unsubscribe/opt-out/preference links or non-public hosts.
+ */
+export async function fetchArticlePage(url: string, opts: ResolveOptions & { maxBytes?: number } = {}): Promise<ArticleFetch> {
+  const fetchImpl = opts.fetchImpl ?? ((u: string, init?: RequestInit) => fetch(u, init)); // guardrail-allow: raw-fetch
+  if (isSkippedLink(url)) return { url, status: "skipped", html: "" };
+  if (!isFetchableUrl(url)) return { url, status: "unsafe", html: "" };
+  try {
+    const res = await fetchImpl(url, {
+      method: "GET",
+      redirect: "follow",
+      headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
+    });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return { url, status: "error", httpStatus: res.status, html: "", error: "HTTP " + res.status };
+    }
+    const html = await readHead(res, opts.maxBytes ?? 1_500_000);
+    return { url, status: "ok", httpStatus: res.status, html };
+  } catch (e) {
+    return { url, status: "error", html: "", error: String((e as Error)?.message ?? e).slice(0, 120) };
+  }
+}
