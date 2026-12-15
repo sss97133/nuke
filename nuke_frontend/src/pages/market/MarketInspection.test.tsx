@@ -151,3 +151,29 @@ it('withholds the result for an equal-price replacement in the paired window', a
   expect(get('.market-record')).toBeNull();
   expect(host.textContent).not.toContain('Copy view');
 });
+
+it.each(['before', 'after'])('keeps the cursor if the route resolves %s the next Enter', async timing => {
+  const change = vi.fn();
+  const render = async (inspection = initialInspection) => {
+    await act(async () => {
+      root.render(<MemoryRouter><QueryClientProvider client={client}>
+        <MarketLine brand={make} familyKey={null} scopeLabel={make} range="1m" onRange={vi.fn()}
+          inspection={inspection} onInspect={change} />
+      </QueryClientProvider></MemoryRouter>);
+      await import('./MarketInspection');
+    });
+    await flush();
+  };
+  // The rightmost day is still settling. Start two keys to its left, open
+  // a bar, then step to the last settled day before the route has caught up.
+  await render();
+  await key('ArrowLeft');
+  await key('ArrowLeft');
+  await key(' ');
+  expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ pin: { day: offsetDay(day, -1), view: 'day' } }));
+  await key('ArrowRight');
+  if (timing === 'before') await render(change.mock.calls[0][0]);
+  await key('Enter');
+  expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ pin: { day, view: 'window' } }));
+  if (timing === 'after') expect(calls()).toHaveLength(0);
+});

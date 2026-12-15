@@ -289,7 +289,18 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
   const [preview, setPreview] = useState<number | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(640);
-  useEffect(() => setPreview(null), [range, brand, familyKey, measure, house, exclude, committed?.day]);
+  const pendingPoint = useRef<{ day: string; index: number } | null>(null);
+  useEffect(() => {
+    pendingPoint.current = null;
+    setPreview(null);
+  }, [range, brand, familyKey, measure, house, exclude]);
+  useEffect(() => {
+    const pending = pendingPoint.current;
+    pendingPoint.current = null;
+    // Keep an arrow or drag that has already moved past our own navigation.
+    // Back, Forward and other changes should follow the URL as usual.
+    setPreview(i => pending && pending.day === committed?.day && i !== pending.index ? i : null);
+  }, [committed?.day]);
   useEffect(() => setLocal(previous => ({ ...previous, house: null })), [brand, familyKey]);
 
   const pts = useMemo(() => data ? visiblePoints(data, range, venue ?? data) : [], [data, range, venue]);
@@ -362,8 +373,11 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
     const choices = buckets(data, venue, range, day);
     const choice = choices.find(c => c.view === (bar ? weekly ? 'week' : 'day' : 'window'));
     if (!choice) return; // Still settling, or too little history for this line point.
-    setPreview(null);
+    // Keep the cursor here until the router supplies the committed day.
+    // Clearing it now would start the next arrow at the chart's far edge.
+    setPreview(index);
     if (committed?.day !== day || committed.view !== choice.view) {
+      if (committed?.day !== day) pendingPoint.current = { day, index };
       changeView({ ...freshInspection(selected), pin: { day, view: choice.view } });
     }
   };
