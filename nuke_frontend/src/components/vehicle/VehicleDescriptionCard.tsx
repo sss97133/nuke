@@ -4,6 +4,19 @@ import { FaviconIcon } from '../common/FaviconIcon';
 import { listingDescriptionsFromSpecs, listingDescriptionText, type ListingDescription } from './listingDescriptions';
 import { CollapsibleWidget } from '../ui/CollapsibleWidget';
 
+function startsWithMarketFont(line: string) {
+  if (!line.startsWith('@font-face')) return false;
+  const rule = line.slice(0, 512).split('}', 1)[0];
+  if (!/font-family:\s*["']Market Sans["']/.test(rule)) return false;
+  const font = rule.match(/src:\s*url\(["']?([^)"'\s]+)/)?.[1];
+  if (!font) return false;
+  try {
+    return new URL(font).origin === 'https://ir.ebaystatic.com';
+  } catch {
+    return false;
+  }
+}
+
 // Some plain-text eBay imports put the entire page stylesheet on line
 // one. Fold only recognized templates, never search through seller prose
 // for a last brace. The original text remains available without a write.
@@ -11,9 +24,8 @@ function ListingText({ text }: { text: string }) {
   const end = text.indexOf('\n');
   if (end < 0) return <>{text}</>;
   const line = text.slice(0, end).trim();
-  const market = line.startsWith('@font-face') && line.includes('Market Sans') && line.includes('ir.ebaystatic.com/');
   const dealer = /^\.ebay-description,\s*\.name h1\s*\{\s*font-family:/i.test(line);
-  if ((!market && !dealer) || !line.endsWith('}')) return <>{text}</>;
+  if (!line.endsWith('}') || (!dealer && !startsWithMarketFont(line))) return <>{text}</>;
 
   // The navigation line, when present, ends at the repeated gallery label.
   const controls = text.slice(end + 1, end + 2049).match(

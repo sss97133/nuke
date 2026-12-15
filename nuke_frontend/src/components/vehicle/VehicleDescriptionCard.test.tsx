@@ -126,6 +126,8 @@ it('keeps the complete description, original observation and literal seller mark
 it.each([
   [pageStyles + copy, 'user_input'],
   [pageStyles, null],
+  [pageStyles.replace('https://ir.ebaystatic.com/font.woff', 'https://other.example/ir.ebaystatic.com/font.woff') + copy, null],
+  [pageStyles.replace('https://ir.ebaystatic.com/font.woff', 'missing') + copy, null],
   ['@font-face { font-family: an example; }\n' + copy, null],
   ['Seller wrote ' + pageStyles + copy, null],
   [pageStyles.trim() + ' The owner wrote this on the first line.\n' + copy, null],
