@@ -27,7 +27,7 @@ struct GuideSearch: View {
                             HStack {
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(event.title).font(.didot(23,relativeTo:.title3))
-                                    Text(IslandDay.label(event.day) + "  ·  " + event.hour + "  ·  " + event.place.name)
+                                    Text(IslandDay.label(event.day) + "  ·  " + event.listedStart + "  ·  " + event.place.name)
                                         .font(.footnote).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -235,6 +235,9 @@ struct GuidePlans: View {
                     Spacer()
                     Text("Saved").font(.subheadline)
                     SaveAction(event:event).padding(.trailing,-9)
+                }
+                if event.isParty {
+                    Text("Festival hours. Set time unconfirmed.").font(.footnote).foregroundStyle(.secondary)
                 }
                 if saved.time != event.when {
                     Text("Time changed from \(saved.time)").foregroundStyle(Color.roomRed).font(.footnote)

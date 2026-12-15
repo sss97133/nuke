@@ -10,6 +10,11 @@ import Foundation
         precondition(rows.count == Set(rows.map(\.id)).count)
         let two = rows.filter { ["Black Coffee", "Peggy Gou"].contains($0.title) }
         precondition(two.count == 2)
+        precondition(two.allSatisfy { $0.subtitle.contains("Set time unconfirmed") && $0.listedStart == "Event " + $0.hour })
+        let gou = two.first { $0.title == "Peggy Gou" }!
+        precondition(gou.when == "From 20:00" && gou.programmeTime == "Festival · From 20:00 · Set time unconfirmed")
+        precondition(two.first { $0.title == "Black Coffee" }!.programmeTime == "Festival · 12:00 – 21:00 · Set time unconfirmed")
+        precondition(rows.filter { !$0.isParty }.allSatisfy { $0.programmeTime == $0.when && $0.listedStart == $0.hour })
         let now = IslandDay.clock("2026-12-15","10:00")!
         try checkRetry(now:now)
         let late = rows.first { $0.id == "barry-nye@2026-12-31" }!
@@ -88,6 +93,18 @@ import Foundation
         let showing = rows.first { $0.id == "dune-3@2026-12-18" }!
         precondition(showing.hour == "19:50" && showing.programme.price == 6 && !showing.programme.offersTables)
         let evening = rows.filter { $0.day == current && $0.eveningStart }
+        let flamands = evening.filter { $0.place.area == "Flamands" }
+        let dinnerAtHotel = flamands.first { $0.place.id == "langosteria" }!
+        let tapas = flamands.first { $0.place.id == "cabane" }!
+        precondition(dinnerAtHotel.key != tapas.key && dinnerAtHotel.place.orgId == tapas.place.orgId)
+        precondition(dinnerAtHotel.when == "18:00 – 23:00" && dinnerAtHotel.programme.article != nil)
+        precondition(tapas.when == "17:30 – 20:00" && tapas.programme.basis == "hours")
+        var coast = GuideBrief(from:current,through:current,people:2,period:"evening",tastes:["sunset"],area:"Flamands")
+        precondition(GuideMatch.ordered(flamands,coast,now:now).first?.event.id == tapas.id)
+        coast.tastes = ["dinner"]
+        precondition(GuideMatch.ordered(flamands,coast,now:now).first?.event.id == dinnerAtHotel.id)
+        let market = rows.first { $0.id == "saint-jean-noel@2026-12-20" }!
+        precondition(market.when == "09:00 – 13:00" && market.programme.basis == "reported" && !market.programme.offersTables)
         let preview = evening.first { $0.programme.id == "schoettel-preview" }!
         precondition(preview.place.id == "tropical" && preview.programme.basis == "reported" && preview.hour == "18:00")
         precondition(preview.finished(IslandDay.clock(current,"21:00")!))

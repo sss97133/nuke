@@ -78,6 +78,9 @@ struct GuideMap: View {
                                             VStack(alignment:.leading,spacing:4) {
                                                 Text(event.place.name).font(.didot(25,relativeTo:.title2))
                                                 Text(event.when + "   " + event.title).font(.subheadline)
+                                                if event.isParty {
+                                                    Text("Festival hours. Set time unconfirmed.").font(.caption).foregroundStyle(.secondary)
+                                                }
                                                 if event.place.latitude == nil {
                                                     Text(event.place.address ?? "Location to check").font(.caption).foregroundStyle(.secondary)
                                                 }
@@ -130,7 +133,7 @@ struct GuideMap: View {
                                             Text(place.name).font(.subheadline.weight(.semibold))
                                                 .lineLimit(1).minimumScaleFactor(0.73)
                                             if selection != nil {
-                                                Text(active?.hour ?? event.hour).font(.footnote.weight(.medium)).monospacedDigit()
+                                                Text((active ?? event).listedStart).font(.footnote.weight(.medium)).monospacedDigit()
                                             }
                                         }.frame(maxWidth:selection == nil ? 118:215)
                                             .padding(.horizontal,12).frame(minHeight:42).glassEffect(.regular,in:Capsule())

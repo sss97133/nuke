@@ -7,6 +7,7 @@ struct GuideDetail: View {
     var brief: GuideBrief?
     var nested = false
     @Environment(GuideStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var size
     @Environment(\.dismiss) private var dismiss
     @State private var showSource = false
     @State private var showConsult = false
@@ -74,9 +75,12 @@ struct GuideDetail: View {
                         Button { store.showMap(event) } label: {
                             HStack {
                                 Image(systemName:"mappin.and.ellipse").foregroundStyle(Color.roomRed)
-                                Text(event.place.name).font(.body.weight(.medium))
-                                Spacer()
-                                Text(event.place.area).font(.subheadline).foregroundStyle(.secondary)
+                                let layout = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout())
+                                layout {
+                                    Text(event.place.name).font(.body.weight(.medium))
+                                    if size < .xxxLarge { Spacer() }
+                                    Text(event.place.area).font(.subheadline).foregroundStyle(.secondary)
+                                }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,size >= .xxxLarge ? 10:0)
                                 Image(systemName:"chevron.right").font(.caption)
                             }.frame(minHeight:60).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityIdentifier("event.map")
@@ -89,10 +93,11 @@ struct GuideDetail: View {
                         }.padding(.vertical,13)
                     }
                     Divider()
-                    HStack {
+                    let scheduleHeader = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout())
+                    scheduleHeader {
                         Eyebrow(IslandDay.label(event.day,"EEEE, d MMMM"))
-                        Spacer()
-                        Text("Island time").font(.caption).foregroundStyle(.secondary)
+                        if size < .xxxLarge { Spacer() }
+                        Text(event.isParty ? "Festival · Island time":"Island time").font(.caption).foregroundStyle(.secondary)
                     }.padding(.vertical,17)
                     if let steps = p.steps {
                         ForEach(steps.indices,id:\.self) { i in
@@ -104,7 +109,7 @@ struct GuideDetail: View {
                     } else {
                         Text(event.when).font(.title2.weight(.medium)).monospacedDigit()
                         if event.isParty {
-                            Text("Festival hours. Artist set time unconfirmed.").font(.footnote).foregroundStyle(.secondary).padding(.top,6)
+                            Text("Artist set time unconfirmed.").font(.footnote).foregroundStyle(.secondary).padding(.top,6)
                         }
                     }
                     if let price = event.priceLine { Text(price).font(.headline).padding(.top,12) }
@@ -206,7 +211,7 @@ struct EvidenceView: View {
                     VStack(alignment:.leading,spacing:12) {
                         Eyebrow(p.label)
                         Text(event.title).font(.didot(31))
-                        Text(IslandDay.label(event.day,"d MMMM yyyy") + " · " + event.when).font(.body)
+                        Text(IslandDay.label(event.day,"d MMMM yyyy") + " · " + event.programmeTime).font(.body)
                         if let check = p.checked ?? store.edition?.checked {
                             Text("Programme checked " + IslandDay.label(check,"d MMMM yyyy") + ". Availability can change.").font(.footnote).foregroundStyle(.secondary)
                         }

@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// The booking boundary is separate. These checks finish on review and never send.
 final class GuideProofTests: XCTestCase {
@@ -154,8 +155,48 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(summary.waitForExistence(timeout: 4))
         XCTAssertTrue(summary.label.contains("Peggy Gou"))
         XCTAssertTrue(summary.label.contains("4 guests"))
+        XCTAssertTrue(summary.label.contains("Festival · From 20:00 · Set time unconfirmed"))
+        XCTAssertTrue(app.buttons["enquiry.copy"].exists)
         XCTAssertTrue(app.buttons["enquiry.send"].exists)
         capture("Peggy review")
+    }
+
+    func testLargeReviewStartsWithTheDetails() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = peggy
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue]
+        app.launch()
+        tap("event.ask")
+        let review = app.buttons["enquiry.review"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout:4))
+        capture("Large enquiry")
+        if !review.isHittable { app.swipeUp() }
+        tap("enquiry.review")
+        let summary = app.staticTexts["enquiry.summary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout:4))
+        XCTAssertGreaterThan(summary.frame.minY,app.navigationBars.firstMatch.frame.maxY)
+        XCTAssertLessThan(summary.frame.minY,app.frame.midY)
+        XCTAssertTrue(summary.label.contains("2 guests"))
+        capture("Large review")
+        tap("enquiry.edit")
+        XCTAssertTrue(review.waitForExistence(timeout:4))
+        XCTAssertTrue(app.switches["enquiry.table"].firstMatch.isHittable)
+    }
+
+    func testFindTheMagazineRestaurantInFlamands() {
+        tap("Search the island")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:4))
+        field.tap()
+        field.typeText("Langosteria 28")
+        tap("find.langosteria-dinner@2026-12-28")
+        XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["18:00 – 23:00"].firstMatch.exists)
+        capture("Langosteria")
+        tap("event.map")
+        XCTAssertTrue(app.buttons["Open Dinner at Cheval Blanc"].firstMatch.waitForExistence(timeout:5))
+        capture("Flamands")
     }
 
     func testReadingRoomCanCloseWhileBottomDrawerIsVisible() {

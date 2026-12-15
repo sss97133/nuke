@@ -1,5 +1,27 @@
 import SwiftUI
 
+struct GuestBudget: View {
+    @Binding var amount: String
+    let editing: FocusState<Bool>.Binding
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let stacked = size >= .xxxLarge
+        let layout = stacked ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout())
+        layout {
+            Text("Limit per guest")
+            if !stacked { Spacer() }
+            HStack {
+                TextField("Any amount",text:$amount).keyboardType(.numberPad)
+                    .multilineTextAlignment(stacked ? .leading:.trailing)
+                    .focused(editing).frame(maxWidth:stacked ? .infinity:145)
+                    .accessibilityLabel("Maximum euros per guest")
+                Text("EUR").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 struct Consultation: View {
     var evening = false
     var startingWith: GuideEvent? = nil
@@ -75,13 +97,7 @@ struct Consultation: View {
                     ForEach(Array(Set(store.events.map(\.place.area))).sorted(),id:\.self) { Text($0).tag($0) }
                 }.pickerStyle(.menu).frame(maxWidth:.infinity,alignment:.leading)
                 Toggle("We need a table",isOn:$draft.table).tint(.roomRed)
-                HStack {
-                    Text("Limit per guest")
-                    Spacer()
-                    TextField("Any amount",text:$budget).keyboardType(.numberPad).multilineTextAlignment(.trailing)
-                        .focused($editing).frame(maxWidth:145).accessibilityLabel("Maximum euros per guest")
-                    Text("EUR").font(.caption).foregroundStyle(.secondary)
-                }
+                GuestBudget(amount:$budget,editing:$editing)
                 if !budgetValid { Text("Enter a whole amount in euros.").font(.caption).foregroundStyle(Color.roomRed) }
                 Text("A menu price may exclude drinks and extras. If a price is missing, we’ll flag it for checking.")
                     .font(.footnote).foregroundStyle(.secondary)
