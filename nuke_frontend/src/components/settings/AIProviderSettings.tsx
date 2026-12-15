@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useToast } from '../../hooks/useToast';
-import ClaudeSubscriptionSettings from './ClaudeSubscriptionSettings';
+import AiCreditSettings from './AiCreditSettings';
 
 interface AIProvider {
   id?: string;
@@ -168,7 +168,7 @@ const AIProviderSettings: React.FC = () => {
   return (
     <div className="card">
       <div style={{ marginBottom: '16px' }}>
-        <ClaudeSubscriptionSettings />
+        <AiCreditSettings />
       </div>
       <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
