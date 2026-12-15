@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
+import { isDay, offsetDay } from './marketRecords';
+import { buckets, freshInspection, initialInspection, withoutVenue, type Inspection } from './paceSelection';
 import './MarketLine.css';
+
+const MarketInspection = lazy(() => import('./MarketInspection'));
 
 // A point comes from the same settled vehicle fold for the combined and venue
 // lines. One row per vehicle_id can hide resales. Never call it transaction volume.
@@ -22,7 +26,7 @@ type Endpoints = {
   n30Start: number | null; n30End: number | null; usd30Start: number | null; usd30End: number | null;
   changeN: number | null; changeUsd: number | null; enough: boolean;
 };
-type Venue = { house: string; days: PacePoint[]; weeks: PacePoint[]; ranges: Partial<Record<MarketRange, Endpoints>> };
+export type Venue = { house: string; days: PacePoint[]; weeks: PacePoint[]; ranges: Partial<Record<MarketRange, Endpoints>> };
 type Prices = { house: string | null; through: string; n: number; usd: number; median: number; withoutTwo: number };
 export type PaceRange = Endpoints & {
   sample: PaceSample | null;
@@ -56,10 +60,14 @@ function sampleOf(raw: unknown, end: unknown): PaceSample | null {
 
 function points(raw: unknown): PacePoint[] {
   if (!Array.isArray(raw)) return [];
-  return raw.flatMap((r) => {
-    if (!Array.isArray(r) || typeof r[0] !== 'string') return [];
-    return [{ day: r[0], n: num(r[1]) ?? 0, usd: num(r[2]) ?? 0, paceN: num(r[3]), paceUsd: num(r[4]) }];
-  });
+  const parsed: PacePoint[] = [];
+  for (const r of raw) {
+    if (!Array.isArray(r) || !isDay(r[0]) || r[0] <= (parsed.at(-1)?.day ?? '')) return [];
+    const n = num(r[1]), usd = num(r[2]);
+    if (n == null || usd == null || !Number.isSafeInteger(n) || !Number.isSafeInteger(usd) || n < 0 || usd < 0) return [];
+    parsed.push({ day: r[0], n, usd, paceN: num(r[3]), paceUsd: num(r[4]) });
+  }
+  return parsed;
 }
 
 function endpoints(r: Record<string, unknown>): Endpoints {
@@ -153,7 +161,7 @@ export function useMarketPace(brand: string | null, familyKey: string | null) {
   }, [brand, familyKey, key]);
   // Never label a previous scope with the newly selected make or family.
   return { data: state?.key === key ? state.data : null, loading: state?.key !== key,
-    retry: () => setAttempt((n) => n + 1) };
+    retry: () => { cache.delete(scopeKey(brand, familyKey)); setAttempt(n => n + 1); } };
 }
 
 /** The points a range draws: daily up to a year, weekly beyond; settling days included (shaded), before the start not. */
@@ -218,7 +226,7 @@ function PaceContext({ data, r, range, measure, venue }: {
   return (
     <details className="market-line__sample">
       <summary>
-        <span>{count(e.n30End)} priced vehicle records</span>
+        <span>Latest 30 days · {count(e.n30End)} priced vehicle records</span>
         {mix && <span className="market-line__mix">{mix}</span>}
         {dollars && prices && <span className="market-line__mix">{preciseChange(prices.latest.withoutTwo / prices.earlier.withoutTwo - 1)} without the top two in each period</span>}
         <span className="market-line__limits">Online market coverage unknown</span>
@@ -265,27 +273,40 @@ const GAP = 6;
 /** Plot heights: a phone keeps the map in reach under the line. */
 const heights = (width: number) => (width < 520 ? { H_LINE: 96, H_VOL: 24 } : { H_LINE: 150, H_VOL: 36 });
 
-export default function MarketLine({ brand, familyKey, scopeLabel, range, onRange }: {
+export default function MarketLine({ brand, familyKey, scopeLabel, range, onRange, inspection, onInspect, broaderScope }: {
+  broaderScope?: boolean; inspection?: Inspection | null; onInspect?: (view: Inspection) => void;
   brand: string | null; familyKey: string | null; scopeLabel: string; range: MarketRange; onRange: (r: MarketRange) => void;
 }) {
   const { data, loading, retry } = useMarketPace(brand, familyKey);
-  const [measure, setMeasure] = useState<PaceMeasure>('sales');
-  const [house, setHouse] = useState<string | null>(null);
-  const venue = data?.venues.find(v => v.house === house && v.ranges[range]) ?? null;
-  const [pin, setPin] = useState<number | null>(null);
+  const [local, setLocal] = useState(initialInspection);
+  const selected = onInspect ? inspection ?? initialInspection : local;
+  const { measure, house, exclude, pin: committed } = selected;
+  const changeView = onInspect ?? setLocal;
+  const setHouse = (name: string | null) => changeView({ ...freshInspection(selected), house: name, exclude: false });
+  const source = data?.venues.find(v => v.house === house && v.ranges[range]) ?? null;
+  const venue = useMemo(() => data && source && exclude ? withoutVenue(data, source, range) : source,
+    [data, source, exclude, range]);
+  const [preview, setPreview] = useState<number | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(640);
-  useEffect(() => {
+  useEffect(() => setPreview(null), [range, brand, familyKey, measure, house, exclude, committed?.day]);
+  useEffect(() => setLocal(previous => ({ ...previous, house: null })), [brand, familyKey]);
+
+  const pts = useMemo(() => data ? visiblePoints(data, range, venue ?? data) : [], [data, range, venue]);
+  const active = useMemo(() => committed ? pts.findIndex(p => p.day === committed.day) : -1, [pts, committed]);
+  const pin = preview ?? (active >= 0 ? active : null);
+  const weekly = range === '5y' || range === 'all';
+  const anniversary = weekly && committed?.view === 'window' && committed.day === data?.ranges[range]?.start;
+  const invalid = !!(data && onInspect && (!inspection || (house && !venue) || (committed && active < 0 && !anniversary)));
+  useLayoutEffect(() => {
     const el = boxRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (!el) return;
+    if (el.clientWidth) setWidth(Math.max(240, el.clientWidth));
+    if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(([e]) => setWidth(Math.max(240, Math.round(e.contentRect.width))));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [data != null]);
-  useEffect(() => setPin(null), [range, brand, familyKey, measure, house]);
-  useEffect(() => setHouse(null), [brand, familyKey]);
-
-  const pts = useMemo(() => data ? visiblePoints(data, range, venue ?? data) : [], [data, range, venue]);
+  }, [data != null, invalid]);
   const traces = useMemo(() => data && !venue ? data.venues.map(v => ({
     house: v.house, points: visiblePoints(data, range, v),
   })) : [], [data, range, venue]);
@@ -325,29 +346,74 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
     const rect = el.getBoundingClientRect();
     return Math.max(0, Math.min(pts.length - 1, Math.round((clientX - rect.left) / geo.step)));
   }, [geo, pts.length]);
-  const dragging = useRef(false);
+  const bars = useMemo(() => {
+    if (!geo) return null;
+    const bw = Math.max(1, geo.step - (geo.step > 4 ? 1 : 0));
+    return pts.map((p, i) => {
+      const h = (vol(p) / geo.vmax) * H_VOL;
+      return h > 0 ? <rect key={p.day} className="market-line__bar" x={geo.x(i) - bw / 2}
+        y={H_LINE + GAP + H_VOL - h} width={bw} height={h} /> : null;
+    });
+  }, [pts, geo, vol, H_LINE, H_VOL]);
+
+  const commit = (index: number | null, bar: boolean) => {
+    if (!data || !onInspect || index === null || !pts[index]) return;
+    const day = pts[index].day;
+    const choices = buckets(data, venue, range, day);
+    const choice = choices.find(c => c.view === (bar ? weekly ? 'week' : 'day' : 'window'));
+    if (!choice) return; // Still settling, or too little history for this line point.
+    setPreview(null);
+    if (committed?.day !== day || committed.view !== choice.view) {
+      changeView({ ...freshInspection(selected), pin: { day, view: choice.view } });
+    }
+  };
+  const drag = useRef<{ id: number; bar: boolean } | null>(null);
+  const cancel = () => { drag.current = null; setPreview(null); };
   const onDown = (e: React.PointerEvent) => {
-    dragging.current = true;
+    if (e.button !== 0 || drag.current || !geo) return;
+    drag.current = { id: e.pointerId, bar: e.clientY - e.currentTarget.getBoundingClientRect().top >= H_LINE + GAP };
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-    setPin(indexAt(e.clientX));
+    setPreview(indexAt(e.clientX));
   };
   const onMove = (e: React.PointerEvent) => {
-    if (dragging.current || e.pointerType === 'mouse') setPin(indexAt(e.clientX));
+    if (drag.current ? drag.current.id === e.pointerId : e.pointerType === 'mouse') setPreview(indexAt(e.clientX));
   };
-  const onUp = () => { dragging.current = false; };
+  const onUp = (e: React.PointerEvent) => {
+    if (!drag.current || e.pointerId !== drag.current.id) return;
+    const { bar } = drag.current;
+    drag.current = null;
+    commit(indexAt(e.clientX), bar);
+  };
   const onKey = (e: React.KeyboardEvent) => {
     if (!pts.length) return;
+    const cur = pin ?? pts.length - 1;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
-      const cur = pin ?? pts.length - 1;
-      setPin(Math.max(0, Math.min(pts.length - 1, cur + (e.key === 'ArrowLeft' ? -1 : 1))));
-    } else if (e.key === 'Escape') setPin(null);
+      setPreview(Math.max(0, Math.min(pts.length - 1, cur + (e.key === 'ArrowLeft' ? -1 : 1))));
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      commit(pin ?? pts.findIndex(p => p.day === data?.lastSettled), e.key === ' ');
+    } else if (e.key === 'Escape') {
+      cancel();
+      if (committed) changeView({ ...freshInspection(selected), pin: null });
+    }
   };
+
+  const representedFrom = committed ? offsetDay(committed.day,
+    committed.view === 'out' ? -30 : committed.view === 'window' ? -29 : committed.view === 'week' ? -6 : 0) : '';
+  const firstInView = useMemo(() => representedFrom ? pts.findIndex(p => p.day >= representedFrom) : -1,
+    [pts, representedFrom]);
 
   if (!data && !loading) return (
     <section className="market-line__retry" aria-label={`${scopeLabel} market line`}>
       <span role="status">{scopeLabel} · Chart unavailable</span>
       <button type="button" onClick={retry}>Retry chart</button>
+    </section>
+  );
+  if (invalid) return (
+    <section className="market-line__retry">
+      <span role="status">{committed ? dayLabel(committed.day, true) + ' · ' : ''}This selection is outside the available chart.{weekly && ' Weekly dates move with the latest results.'}</span>
+      <button type="button" onClick={() => changeView(initialInspection)}>Reset chart</button>
     </section>
   );
   const r = data?.ranges[range];
@@ -361,8 +427,8 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
   const change = reported != null && base && now != null ? now / base - 1 : reported;
   const displayedChange = measure === 'usd' && change != null ? preciseChange(change) : changeText(change);
   const pinned = pin != null ? pts[pin] : null;
+  const unavailableRange = (key: MarketRange) => exclude && (key === 'all' || key === '5y');
   const pinnedSettling = !!(pinned && data?.settlingFrom && pinned.day >= data.settlingFrom);
-  const weekly = range === '5y' || range === 'all';
   const tone = (name: string) => 'market-line__ink-' + data?.houses.indexOf(name);
   const total = measure === 'usd' ? r?.usd30End : r?.n30End;
   const share = (v: Venue) => {
@@ -372,7 +438,8 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
   };
 
   return (
-    <section className="market-line" aria-label={`${scopeLabel} market line`}>
+    <section className="market-line" aria-busy={loading && !!onInspect} aria-label={`${scopeLabel} market line`}>
+      {broaderScope && <div className="market-line__scope">{scopeLabel} · All model years and variants</div>}
       <div className="market-line__head">
         <div className="market-line__face" aria-live="polite">
           {pinned ? <>
@@ -393,16 +460,16 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
         <div className="market-line__controls">
           <div className="market-line__seg" role="group" aria-label="Measure">
             {(['sales', 'usd'] as const).map((m) => (
-              <button key={m} type="button" aria-pressed={measure === m} onClick={() => setMeasure(m)}>{m === 'sales' ? 'Records' : 'Dollars'}</button>
+              <button key={m} type="button" aria-pressed={measure === m} onClick={() => changeView({ ...selected, measure: m })}>{m === 'sales' ? 'Records' : 'Dollars'}</button>
             ))}
           </div>
           <select className="market-line__range" aria-label="Chart range" value={range}
             onChange={event => { if (isMarketRange(event.currentTarget.value)) onRange(event.currentTarget.value); }}>
-            {MARKET_RANGES.map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
+            {MARKET_RANGES.map(x => <option key={x.key} value={x.key} disabled={unavailableRange(x.key)}>{x.label}</option>)}
           </select>
           <div className="market-line__seg" role="group" aria-label="Range">
             {MARKET_RANGES.map((x) => (
-              <button key={x.key} type="button" aria-pressed={range === x.key} onClick={() => onRange(x.key)}>{x.label}</button>
+              <button key={x.key} type="button" aria-pressed={range === x.key} disabled={unavailableRange(x.key)} onClick={() => onRange(x.key)}>{x.label}</button>
             ))}
           </div>
         </div>
@@ -410,19 +477,32 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
       {data && r && data.venues.length > 0 && (
         <div className="market-line__legend" role="group" aria-label={`Venue share of latest ${data.windowDays} days in ${measure === 'usd' ? 'dollars' : 'records'}`}>
           <button type="button" aria-pressed={!venue} onClick={() => setHouse(null)}>Combined</button>
-          {data.venues.map(v => <button key={v.house} className={tone(v.house)} type="button" aria-label={v.house + ' ' + share(v)} aria-pressed={venue === v}
+          {data.venues.map(v => <button key={v.house} className={tone(v.house)} type="button"
+            data-omitted={exclude && house === v.house || undefined}
+            aria-label={v.house + ' ' + share(v) + (exclude && house === v.house ? ' excluded' : '')} aria-pressed={venue === v}
             disabled={!v.ranges[range]} onClick={() => setHouse(venue === v ? null : v.house)}>
             {v.house === 'Bring a Trailer' ? <><span className="market-line__full">Bring a Trailer</span><abbr title="Bring a Trailer">BaT</abbr></> : v.house}
             <span className="market-line__share">{share(v)}</span>
           </button>)}
         </div>
       )}
+      {exclude && house && <div className="market-line__exclusion">
+        <strong>Without {house}</strong>
+        <span>Daily ranges only</span>
+        <button type="button" onClick={() => setHouse(null)}>Restore</button>
+      </div>}
       <div ref={boxRef} className="market-line__plot" tabIndex={0} role="img"
-        aria-label={`${scopeLabel} · ${venue?.house ?? 'Measured auctions'} · ${paceText(latest, measure)}${change != null && e?.enough ? `, ${displayedChange} over ${range.toUpperCase()}` : ''}. Arrow keys read each ${weekly ? 'week' : 'day'}.`}
-        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onBlur={() => setPin(null)}
-        onPointerLeave={(e) => { if (e.pointerType === 'mouse' && !dragging.current) setPin(null); }} onKeyDown={onKey}>
+        aria-label={`${scopeLabel} · ${venue?.house ?? 'Measured auctions'} · ${paceText(latest, measure)}${change != null && e?.enough ? `, ${displayedChange} over ${range.toUpperCase()}` : ''}. Arrow keys read each ${weekly ? 'week' : 'day'}. Enter opens the rolling window, Space opens the bar.`}
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={cancel} onBlur={cancel}
+        onPointerLeave={(e) => { if (e.pointerType === 'mouse' && !drag.current) setPreview(null); }} onKeyDown={onKey}>
         {geo ? (
           <svg width={width} height={H_LINE + GAP + H_VOL} viewBox={`0 0 ${width} ${H_LINE + GAP + H_VOL}`} aria-hidden="true">
+            {committed && active >= 0 && firstInView >= 0 &&
+              (committed.view !== 'out' || pts[firstInView]?.day === representedFrom) && (
+                <rect className="market-line__selection" x={Math.max(0, geo.x(firstInView) - geo.step / 2)}
+                  y="0" height={H_LINE + GAP + H_VOL}
+                  width={Math.max(3, (committed.view === 'out' ? 1 : active - firstInView + 1) * geo.step)} />
+            )}
             {geo.settleIdx >= 0 && (
               <rect className="market-line__settling" x={Math.max(0, geo.x(geo.settleIdx) - geo.step / 2)} y={0}
                 width={width - Math.max(0, geo.x(geo.settleIdx) - geo.step / 2)} height={H_LINE + GAP + H_VOL} />
@@ -438,11 +518,7 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
             <path className={`market-line__path ${venue ? tone(venue.house) : ''}`} d={geo.path} />
             {geo.lines.map(line => <path key={line.house} data-venue={line.house}
               className={`market-line__trace ${tone(line.house)}`} d={line.path} />)}
-            {pts.map((p, i) => {
-              const h = (vol(p) / geo.vmax) * H_VOL;
-              const bw = Math.max(1, geo.step - (geo.step > 4 ? 1 : 0));
-              return h > 0 ? <rect key={p.day} className="market-line__bar" x={geo.x(i) - bw / 2} y={H_LINE + GAP + H_VOL - h} width={bw} height={h} /> : null;
-            })}
+            {bars}
             {pin != null && pts[pin] && (
               <g>
                 <line className="market-line__cross" x1={geo.x(pin)} x2={geo.x(pin)} y1={0} y2={H_LINE + GAP + H_VOL} />
@@ -457,6 +533,13 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
         <span>{venue?.house ?? (data?.venues.length ? `Auction mix · ${data.windowDays}-day ${measure === 'usd' ? 'dollars' : 'records'}` : data?.houses.join(', '))}{data?.settlingFrom ? ` · settling from ${dayLabel(data.settlingFrom)}` : ''}</span>
         <span>{pts.length ? dayLabel(pts[pts.length - 1].day, true) : ''}</span>
       </div>
+      {onInspect && data?.asOf && data.lastSettled && r && (
+        <Suspense fallback={<div className="market-line__loading" />}>
+          <MarketInspection data={data} range={range} venue={venue} scopeLabel={scopeLabel}
+            brand={brand} familyKey={familyKey} selected={selected} points={pts}
+            onChange={onInspect} onRefresh={retry} />
+        </Suspense>
+      )}
       {r && data && <PaceContext data={data} r={r} range={range} measure={measure} venue={venue} />}
     </section>
   );
