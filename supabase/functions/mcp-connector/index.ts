@@ -1,5 +1,6 @@
 import { ACCOUNTING_TOOLS, ACCOUNTING_TOOL_NAME, callAccounting } from "./accountingTools.ts";
 import { callOwnerStatement, type CallerContext, OWNER_STATEMENT_TOOLS, READ_OWNER_STATEMENTS, RECORD_OWNER_STATEMENT } from "./ownerStatements.ts";
+import { OWN_PHOTO_TOOLS, VIEW_MY_PHOTOS, viewMyPhotos } from "./ownPhotos.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -283,8 +284,14 @@ interface ToolContent {
   text: string;
 }
 
+interface ImageToolContent {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
 interface ToolResult {
-  content: ToolContent[];
+  content: Array<ToolContent | ImageToolContent>;
   isError?: boolean;
 }
 
@@ -321,6 +328,7 @@ interface ToolDef {
 const TOOLS: ToolDef[] = [
   ...ACCOUNTING_TOOLS,
   ...OWNER_STATEMENT_TOOLS,
+  ...OWN_PHOTO_TOOLS,
   // ── Schema Discovery ──────────────────────────────────────────────────
   {
     name: "describe_platform",
@@ -6157,6 +6165,23 @@ function handleReadOwnerStatements(args: Record<string, unknown>, caller?: Calle
   return callOwnerStatement(READ_OWNER_STATEMENTS, args, caller, ownerStatementRpc) as Promise<ToolResult>;
 }
 
+// ── The signed-in person's own photos, as images ──
+
+function handleViewMyPhotos(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  return viewMyPhotos(args, caller, {
+    rows: async (owner, ids) => {
+      const { data, error } = await sb().from("vehicle_images").select("id, image_url, file_size")
+        .in("id", ids).eq("user_id", owner).not("is_sensitive", "is", true).not("is_superseded", "is", true);
+      if (error) throw new Error("Photos could not be read");
+      return data ?? [];
+    },
+    download: async (bucket, path) => {
+      const { data, error } = await sb().storage.from(bucket).download(path);
+      return error || !data ? null : new Uint8Array(await data.arrayBuffer());
+    },
+  }, SUPABASE_URL);
+}
+
 // =============================================================================
 // TOOL DISPATCH
 // =============================================================================
@@ -6164,6 +6189,7 @@ function handleReadOwnerStatements(args: Record<string, unknown>, caller?: Calle
 const TOOL_HANDLERS: Record<string, (args: Record<string, unknown>, caller?: CallerContext) => Promise<ToolResult>> = {
   record_owner_statement: handleRecordOwnerStatement,
   read_owner_statements: handleReadOwnerStatements,
+  view_my_photos: handleViewMyPhotos,
   describe_platform: handleDescribePlatform,
   describe_schema: handleDescribeSchema,
   get_pipeline_registry: handleGetPipelineRegistry,
@@ -6609,9 +6635,9 @@ Deno.serve(reportUsage(async (req: Request) => {
   if (body.method === "initialize") {
     baseHeaders["Mcp-Session-Id"] = crypto.randomUUID();
   }
-  // A person's private statements are never stored by an intermediary.
+  // A person's private statements and photos are never stored by an intermediary.
   const privateResult = body.method === "tools/call" &&
-    (body.params?.name === RECORD_OWNER_STATEMENT || body.params?.name === READ_OWNER_STATEMENTS);
+    (body.params?.name === RECORD_OWNER_STATEMENT || body.params?.name === READ_OWNER_STATEMENTS || body.params?.name === VIEW_MY_PHOTOS);
 
   // MCP Streamable HTTP: check Accept header to decide response format.
   // If client prefers text/event-stream (SSE), wrap response in SSE format.

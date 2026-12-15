@@ -20,10 +20,12 @@ const entry = slice("Deno.serve(reportUsage(async (req: Request)");
 const moduleSource = `
 const ACCOUNTING_TOOLS = [];
 const OWNER_STATEMENT_TOOLS = [];
+const OWN_PHOTO_TOOLS = [];
 type CallerContext = { userId?: string; scopes?: string[]; oauthToken?: string; apiKey?: string; agent?: string };
 const ACCOUNTING_TOOL_NAME = 'accounting_books';
 const RECORD_OWNER_STATEMENT = 'record_owner_statement';
 const READ_OWNER_STATEMENTS = 'read_owner_statements';
+const VIEW_MY_PHOTOS = 'view_my_photos';
 const callAccounting = async () => (globalThis as any).__accountingResult;
 const SUPABASE_URL = "https://example.supabase.co";
 const SERVICE_ROLE_KEY = "sb_secret_test_key";
