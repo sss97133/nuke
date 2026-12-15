@@ -61,15 +61,16 @@ function UsageDashboard({ userId }: { userId: string }) {
     const daysBack = Number(timeRange.slice(0, -1));
     const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const start = new Date(today.getTime() - (daysBack - 1) * 86400000);
+    // The same table records each photo an AI agent read (resource 'photo'). Those are not API requests; the profile shows them.
     const count = (since?: string) => {
-      const query = supabase.from('api_usage_logs').select('id', { count: 'exact', head: true }).eq('user_id', userId);
+      const query = supabase.from('api_usage_logs').select('id', { count: 'exact', head: true }).eq('user_id', userId).neq('resource', 'photo');
       return since ? query.gte('timestamp', since) : query;
     };
     void (async () => {
       const responses = await Promise.allSettled([
         count(), count(today.toISOString()), count(new Date(now.getTime() - 7 * 86400000).toISOString()),
         supabase.from('api_usage_logs').select('id, resource, action, resource_id, timestamp')
-          .eq('user_id', userId).gte('timestamp', start.toISOString())
+          .eq('user_id', userId).neq('resource', 'photo').gte('timestamp', start.toISOString())
           .order('timestamp', { ascending: false }).order('id', { ascending: false }).limit(101),
         supabase.from('api_keys').select('id, name, last_used_at, rate_limit_remaining')
           .eq('user_id', userId).eq('is_active', true),
