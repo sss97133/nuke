@@ -7,7 +7,7 @@ import { useOrderBook, type OrderBookRead } from './orderBookReader';
 import AnalyticalHeading from './AnalyticalHeading';
 import { expressionFromParams, measures, stackBackParams } from './bidExpression';
 import { MODEL_YEAR_BAND, cohortReadings } from './cohortMeasurements';
-import { formatMeasure, usePlotWidth } from './stackFormat';
+import { formatMeasure, sourceAmount, usePlotWidth } from './stackFormat';
 import './stackExplore.css';
 
 const performanceMeasures = [
@@ -50,8 +50,13 @@ export function VehiclePerformance({ vehicleId, facet }: { vehicleId: string; fa
   const vehicleYear = selected?.vehicleYear ?? read.vehicle.year;
   const scopeLabel = effectiveScope === 'make' ? read.vehicle.make : modelLabel;
   const end = lot.auction_end_date ? Date.parse(lot.auction_end_date) : NaN;
-  const olderSale = read.lots.find(l => l.id !== lot.id && l.outcome === 'sold' && l.auction_end_date && Date.parse(l.auction_end_date) < end && Number(l.winning_bid) > 0);
-  const change = lot.outcome === 'sold' && Number(lot.winning_bid) > 0 && olderSale ? 100 * (Number(lot.winning_bid) / Number(olderSale.winning_bid) - 1) : null;
+  // The reader orders this vehicle's BaT lots by close, newest first. A
+  // recorded winning bid alone cannot tell us whether the buyer paid.
+  const previous = read.lots.find(l => l.id !== lot.id && l.outcome === 'sold' && l.auction_end_date &&
+    Date.parse(l.auction_end_date) < end && l.source_url.replace(/\/$/, '') !== lot.source_url.replace(/\/$/, '') &&
+    Number.isFinite(Number(l.winning_bid)) && Number(l.winning_bid) > 0);
+  const change = previous && lot.outcome === 'sold' && Number.isFinite(Number(lot.winning_bid)) && Number(lot.winning_bid) > 0
+    ? 100 * (Number(lot.winning_bid) / Number(previous.winning_bid) - 1) : null;
   const broad = facet ? cohortReadings(study.data, read, scope, 'bids', period) : null;
   const broadIds = new Set(broad?.result.groups.flatMap(group => group.members.map(member => member.vehicleId)) ?? []);
   const readableFacets = facet ? configurations.data!.filter(row => broadIds.has(row.id)) : [];
@@ -94,9 +99,18 @@ export function VehiclePerformance({ vehicleId, facet }: { vehicleId: string; fa
       {measured.length > 0 && <span>{new Set(measured.map(item => item.analysis.result.rankValues.length)).size === 1
         ? `${measured[0].analysis.result.rankValues.length} measured peer auctions`
         : measured.map(item => `${item.label}: ${item.analysis.result.rankValues.length} peers`).join(' · ')} · percentile · study {dayLabel(study.data.readAt)}</span>}
-      {!facet && change !== null && <span className="vp-performance__change"><strong>{change >= 0 ? '+' : ''}{change.toFixed(1)}%</strong> resale change since {olderSale!.auction_end_date?.slice(0,4)}</span>}
+      {!facet && previous && change !== null && <span className="vp-performance__change">Winning bid <strong>{change >= 0 ? '+' : ''}{change.toFixed(1)}%</strong> vs {dayLabel(previous.auction_end_date)}</span>}
     </div>
     <details className="vp-performance__reference"><summary>Comparison settings & evidence</summary>
+      {previous && change !== null && <div className="vp-performance__bids">
+        <strong>Winning bids · Bring a Trailer</strong>
+        {[previous, lot].map(auction => <a key={auction.id} href={auction.source_url} target="_blank" rel="noreferrer">
+          <time dateTime={auction.auction_end_date!}>{dayLabel(auction.auction_end_date)}</time>
+          <strong>{sourceAmount(Number(auction.winning_bid))} ↗</strong>
+        </a>)}
+        <p>Both auctions are marked sold. The bids alone don’t establish that either purchase went through.
+          The comparison excludes fees, maintenance, modifications and inflation.</p>
+      </div>}
       <label>Reference <select aria-label="Performance comparison scope" value={effectiveScope} onChange={event => setScope(event.target.value)}>
         <option value="vehicleYear" disabled={!vehicleYear || !selected?.model}>{vehicleYear} {modelLabel}</option>
         <option value="modelYears" disabled={!vehicleYear || !selected?.model}>{bandLabel}</option>
@@ -111,7 +125,6 @@ export function VehiclePerformance({ vehicleId, facet }: { vehicleId: string; fa
       <table className="vp-performance__evidence-table"><thead><tr><th>Measure</th><th>This episode</th><th>Peer median</th><th>Measured / eligible</th></tr></thead><tbody>{analyses.map(({measure,label,analysis})=><tr key={label}><th scope="row">{label}</th><td>{analysis.reading === null ? 'Unmeasured' : formatMeasure(measure,analysis.reading)}</td><td>{analysis.result.median === null ? 'Unmeasured' : formatMeasure(measure,analysis.result.median)}</td><td>{analysis.result.rankValues.length}/{analysis.result.eligibleLots}</td></tr>)}</tbody></table>
       {facet && <p>{matchingN} matching current labels / {knownFacets.length} known / {readableFacets.length} readable {scopeLabel} reference vehicles. Unknown labels are excluded. Recorded configuration share is not factory rarity, and current labels do not prove equipment or location at sale.</p>}
       {facet && configurations.dataUpdatedAt > 0 && <p>Current labels read {dayLabel(new Date(configurations.dataUpdatedAt).toISOString())}; source capture clocks are not supplied by this metadata reader.</p>}
-      {change !== null && <p>Resale change compares the two recorded sold episodes in nominal USD. Fees, maintenance, modifications and inflation are not included; this is not an investment return.</p>}
       <p>{study.data.selection} Lot record updated: {dayLabel(lot.updated_at)} (a write clock, not proof of a fresh source capture).</p>
       {facet && <p>Factory production totals and configuration premiums are not established by this auction study.</p>}
       <Link to={inspect}>Open full auction stack →</Link>
