@@ -218,10 +218,10 @@ Deno.serve(async (req) => {
           { mode: "slow", maxWaitSeconds: NEVER_AUTO_UPGRADE_SECONDS },
         );
       } catch (e) {
-        // No subscription, no key of their own, no platform key.
+        // No key of their own and no platform key.
         return json({
           error: "no_credential",
-          reply: "Connect your Claude subscription or add an Anthropic API key in Settings → Connected Agents, and I'll run on your own plan.",
+          reply: "I have nothing to run on. Add an Anthropic API key in Settings → AI access, and I'll run on that.",
           detail: String(e instanceof Error ? e.message : e),
         }, 402);
       }
@@ -232,7 +232,8 @@ Deno.serve(async (req) => {
       if (run.needsFunding) {
         return json({
           error: "needs_funding",
-          reply: "Your Claude subscription is rate-limited right now and there's no key or balance to fall back on. Wait it out, or add an API key in Settings → Connected Agents.",
+          // The platform key ran out of the person's prepaid balance, which a new account starts without.
+          reply: "There isn't enough credit to run this. Add credit or your own Anthropic API key in Settings → AI access.",
           source: run.source, retry_after_seconds: run.retryAfterSeconds, actions,
         }, 402);
       }
