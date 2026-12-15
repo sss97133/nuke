@@ -435,6 +435,26 @@ def national_project_checks(run, sql):
         ("Parts truck. Only moves in reverse. May need transmission work.", "project", "parts", "reverse_only"),
         ("No motor no transmission parts truck or put together.", "donor", "options", "missing_pair"),
         ("For parts only. No frame rot. Rear end was fixed.", "open", "parts_only", ""),
+        ("Project car. Runs and drives. Window frame is shot.", "open", "project", "running"),
+        ("Project truck. Frame needs work for the convertible top.", "open", "project", ""),
+        ("Not saying the frame is shot.", "", "", ""),
+        ("Door frame rot. Runs well.", "", "", ""),
+        ("Windshield frame rust. Runs well.", "", "", ""),
+        ("No frame repairs required. Drives great.", "", "", ""),
+        ("Project truck. Needs frame work for the convertible top.", "open", "project", ""),
+        ("Frame needs work? No.", "", "", ""),
+        ("Needs frame work. Update: no longer needs frame work.", "", "", ""),
+        ("Starter motor needs work. Good vehicle.", "", "", ""),
+        ("Bad wiper motor. Window motor needs replacement.", "", "", ""),
+        ("Project car. Frame is shot? No.", "open", "project", ""),
+        ("Parts car. Frame rot repaired.", "open", "parts", ""),
+        ("Body rust and the frame is shot.", "donor", "", "frame"),
+        ("Frame needs welding to pass inspection.", "donor", "", "frame"),
+        ("Needs frame repair. Update: frame repaired.", "", "", ""),
+        ("If it needs frame work, I will pass.", "", "", ""),
+        ("Frame work completed.", "", "", ""),
+        ("Frame needs no repairs.", "", "", ""),
+        ("Project car. No frame rot or other damage.", "open", "project", ""),
     ]
     values = ",".join("(%d,'%s')" % (i, body.replace("'", "''")) for i, (body, *_) in enumerate(cases, 1))
     # Each region gets room, including asks outside any price or taste cohort.
@@ -451,7 +471,7 @@ def national_project_checks(run, sql):
             case when i=29 then 'https://www.craigslist.org/view/d/repair/abcd'
                  when i=30 then 'https://www.ebay.com/itm/123456789012'
                  else 'https://www.facebook.com/marketplace/item/912345678'||i||'/' end as url,
-            (array['NC','FL','VA','AL','DC','AK','NY','GA'])[1+(i-1)/5] as st
+            (array['NC','FL','VA','AL','DC','AK','NY','GA','TX','MA','NM','CA'])[1+(i-1)/5] as st
           from (values """ + values + """) t(i,ad);
         create view public.candidate with (security_invoker=true) as
           select *,case when current_setting('fixture.broken',true)='yes' then i else 0 end fault
@@ -470,7 +490,7 @@ def national_project_checks(run, sql):
         create table public.project_reports as select c.*,s.observation_source_id
           from candidate c join classified_ask_sources s on s.source_platform=src;
         alter table project_reports enable row level security;
-        create policy test_read on project_reports for select using(fault<>1);
+        create policy test_read on project_reports for select using(fault<>1 and fault<41);
         create function public.observation_is_public(text,jsonb) returns boolean language sql immutable
             as 'select not ($2 ? ''hidden'')';
         create view public.vehicle_observations with (security_invoker=true) as
@@ -518,7 +538,7 @@ def national_project_checks(run, sql):
                       "r#>>'{coverage,by_call,project}',jsonb_array_length(r->'rows') " +
                       "from (select " + call + ",p_limit=>1) r) q;rollback;")
         check("coverage precedes paging " + role,
-              summary == f"8|40|40|{len(expected.splitlines())}|1|1|{sum(c[1] == 'project' for c in cases)}|1")
+              summary == f"12|60|60|{len(expected.splitlines())}|1|1|{sum(c[1] == 'project' for c in cases)}|1")
     broken = setup.replace("begin;", "begin;set local fixture.broken='yes';")
     check("withdrawn, conflicting, stale, private and ambiguous evidence suppressed",
           sql(broken + "set local role anon;" + rows + "rollback;") == "")

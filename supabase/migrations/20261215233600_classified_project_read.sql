@@ -20,7 +20,7 @@ BEGIN
   SELECT prosrc INTO STRICT src FROM pg_proc WHERE oid=target AND NOT prosecdef
     AND provolatile='s' AND pg_get_userbyid(proowner)='postgres'
     AND proconfig=ARRAY['search_path=public, pg_temp','plan_cache_mode=force_custom_plan'];
-  IF md5(src)='ff4281ab4a98bc62c21f8a43910305b6' THEN RETURN; END IF;
+  IF md5(src)='6fc23909bc100f7157f7edea46708f44' THEN RETURN; END IF;
   IF md5(src)<>'e135b64a026ddc8c98a31ef77cf67775' OR strpos(src,anchor)=0 THEN
     RAISE EXCEPTION 'Unexpected classifieds reader before project change';
   END IF;
@@ -180,20 +180,29 @@ BEGIN
                      '|the car |engine )?(starts|runs|running)|ran great|hard to start|does not drive|doesn''?t drive|won''?t move'
                      '|ran when (last )?parked|not tried to start|engine runs (rough|bad|poorly))\M'
           AND txt !~ '\m(runs|running|starts|drives)( (strong|great|well))? *[?]' AS runs,
-        txt ~ '\m(frame rot|rotted (out )?frame|frame (is )?(shot|rotted|rusted out)|significant frame (and body )?rust'
-              '|frame rust|frame reinforcement|under car rusted out|frame needs (work|repairs?|welding))\M'
+        -- Require a complete chassis clause. A window frame, a convertible
+        -- top or a question about rust cannot decide the use of the car.
+        (txt ~ '(^|[.,(;!:-]) *(the )?(frame rot( repair)?|rotted (out )?frame|frame (is )?(shot|rotted|rusted out)'
+               '|significant frame (and body )?rust|frame rust) *([.,!);:]|$)'
+          OR txt ~ '\mand (the )?frame is shot *([.,!);]|$)'
+          OR txt ~ '(^|[.,(;!:-]) *((it )?needs (some )?frame (work|repairs?|welding)'
+                   '|(the )?frame needs (some )?(work|repairs?|welding))'
+                   '( for (a )?(sticker|inspection)| to pass (state )?inspection)? *([.,!);]|$)'
+          OR txt ~ '(^|[.,(;!:-]|[)] ) *under car rusted out\M')
           AND txt !~ '\m(no|without|never|fixed|repaired|minor|light|surface|little|no signs? of|no significant|no major'
                      '|no visible|no known|free of|check for|looking for|without any|no evidence of) (frame|rust|rot|rotted)\M'
-                     '|\m(frame|rot|rust) (was |is |has been )?(fixed|repaired|treated|surface only|not bad|removed)\M'
-                     '|\mframe (is )?(solid|rust free)\M'
+                     '|\m(frame( work| repairs?)?|rot|rust) (was |is |has been )?(already |now )?'
+                     '(fixed|repaired|treated|surface only|not bad|removed|done|completed)\M'
+                     '|\m(frame (is )?(solid|rust free)|no longer needs frame (work|repairs?|welding))\M'
           AND txt !~ '\m(frame rot|frame rust|frame is shot|rotted frame) *(is |was )?([?]|none|not present|repaired|addressed)' AS structure,
         txt ~ '\m(cannot be road worthy|can''?t pass inspection|won''?t pass inspection|will not pass inspection'
               '|failed inspection)\M.{0,70}\mrust\M' AS inspection,
         txt ~ '\m(airbags? deployed|collision damage|flood (damage|car)|caught in (the |a )?flood)\M'
           AND txt !~ '\m(no|without|never|repaired) (airbags?|collision|flood)\M' AS impact,
-        txt ~ '\m(needs (a |an )?(new )?(engine|motor)([.!;,]|$| locked up)|engine is bad\M|blown (motor|engine'
-              '|head gasket)|engine (is )?knocking|bad (engine|motor)([.!;,]|$)|engine has no oil pressure and is knocking'
-              '|(motor|engine) needs (work|replacement|a rebuild|to be replaced))'
+        (txt ~ '\m(needs (a |an )?(new )?(engine|motor)([.!;,]|$| locked up)|engine is bad\M|blown (motor|engine'
+              '|head gasket)|engine (is )?knocking|bad (engine|motor)([.!;,]|$)|engine has no oil pressure and is knocking)'
+          OR txt ~ '(^|[.,(;!:-]) *(the )?([0-9]{1,3}([.][0-9]+)?l? |v[0-9]+ )?(motor|engine) needs '
+              '(work|replacement|a rebuild|to be replaced) *([.,!);]|$)')
           AND txt !~ '\m(no|not|doesn''?t|never|if (it|the)|might|maybe|think (the car has|it)|apparently|probably) (a '
                      '|an )?(blown|bad|needs|engine|motor)\M|\m(engine|motor) (was |has been |already )?(replaced|repaired|fixed)\M'
           AND txt !~ '\m(think|suspect|maybe|might be|could be|possibly|probably)\M.{0,30}\m(bad (engine|motor)|needs (a '
@@ -327,7 +336,7 @@ BEGIN
     RETURN v_out;
   END IF;
 $project$ || anchor);
-  IF md5(replacement)<>'ff4281ab4a98bc62c21f8a43910305b6' THEN
+  IF md5(replacement)<>'6fc23909bc100f7157f7edea46708f44' THEN
     RAISE EXCEPTION 'Unexpected classifieds project branch';
   END IF;
   EXECUTE replace(pg_get_functiondef(target),src,replacement);
