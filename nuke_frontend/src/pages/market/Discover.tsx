@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -54,10 +54,8 @@ function Feature({ items, actions, picked, select }: {
   </section>;
 }
 
-function Snippet({ item, now }: { item: Find; now: number }) {
-  const ref = useRef<HTMLSpanElement>(null);
+function useNearViewport(ref: RefObject<HTMLElement | null>) {
   const [visible, setVisible] = useState(false);
-  const detail = useListingExcerpt(item, now, visible)?.detail;
   useEffect(() => {
     if (!ref.current || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(([entry]) => {
@@ -68,7 +66,14 @@ function Snippet({ item, now }: { item: Find; now: number }) {
     }, { rootMargin: '320px 0px' });
     observer.observe(ref.current);
     return () => observer.disconnect();
-  }, []);
+  }, [ref]);
+  return visible;
+}
+
+function Snippet({ item, now }: { item: Find; now: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const visible = useNearViewport(ref);
+  const detail = useListingExcerpt(item, now, visible)?.detail;
   return <span ref={ref} className={detail ? 'df-snippet' : undefined}>{detail && '“' + detail + '”'}</span>;
 }
 
@@ -76,6 +81,9 @@ function Shelf({ title, items, actions, positions }: {
   title: string; items: Find[]; actions: Actions; positions: Record<string, number>;
 }) {
   const rail = useRef<HTMLDivElement>(null);
+  // Keep the text, controls and reserved space. Once a row approaches,
+  // native lazy loading handles horizontal movement within it.
+  const showPhotos = useNearViewport(rail) || typeof IntersectionObserver === 'undefined';
   const [edge, setEdge] = useState({ left: true, right: true });
   useLayoutEffect(() => {
     const el = rail.current!;
@@ -108,7 +116,7 @@ function Shelf({ title, items, actions, positions }: {
         const hook = item.kind === 'ask' || item.years || item.themes.includes('miles') ? item.headline : null;
         return <article key={item.key} className="df-card">
         <button type="button" onClick={() => actions.open(item)} className="df-read">
-          <span className="df-thumb"><Photo item={item} priority={index < 4 && item.kind === 'ask'} /></span>
+          <span className="df-thumb">{showPhotos && <Photo item={item} priority={index < 4 && item.kind === 'ask'} />}</span>
           {hook && <span className="df-card-headline">{hook}</span>}
           <span className="df-identity"><Identity item={item} /></span>
           <span className="df-info">

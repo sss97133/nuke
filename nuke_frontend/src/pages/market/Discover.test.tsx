@@ -88,6 +88,42 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it('sets photo request options before a URL can start a download on return', async () => {
+  const assign = HTMLImageElement.prototype.setAttribute;
+  const starts: string[][] = [];
+  vi.spyOn(HTMLImageElement.prototype, 'setAttribute').mockImplementation(function (this: HTMLImageElement, name, value) {
+    if (/^src(set)?$/i.test(name) && this.classList.contains('df-photo')) {
+      starts.push([name.toLowerCase(), this.getAttribute('loading') ?? '', this.getAttribute('referrerpolicy') ?? '',
+        this.getAttribute('fetchpriority') ?? '', this.hasAttribute('sizes') ? 'sized' : '']);
+    }
+    assign.call(this, name, value);
+  });
+  await draw();
+  expect(starts).toContainEqual(['src', 'lazy', 'no-referrer', '', '']);
+  expect(starts).toContainEqual(['srcset', 'eager', 'no-referrer', 'high', 'sized']);
+  expect(starts.every(([, loading, policy]) => loading && policy === 'no-referrer')).toBe(true);
+});
+
+it('keeps offscreen row text available and starts its photos only once the row approaches', async () => {
+  const notify = new Map<Element, (visible: boolean) => void>();
+  vi.stubGlobal('IntersectionObserver', class {
+    observe: (target: Element) => void;
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+      this.observe = target => { notify.set(target, visible => callback([{ isIntersecting: visible }])); };
+    }
+    disconnect() {}
+  });
+  await draw();
+  const row = host.querySelector('.df-shelf .df-rail')!;
+  expect(host.querySelector('.df-feature img.df-photo')).not.toBeNull();
+  expect(row.querySelector('.df-read')?.textContent).toContain('F-100');
+  expect(row.querySelector('img.df-photo')).toBeNull();
+  await act(() => notify.get(row)!(false));
+  expect(row.querySelector('img.df-photo')).toBeNull();
+  await act(() => notify.get(row)!(true));
+  expect(row.querySelector('img.df-photo')?.getAttribute('src')).toContain('truck-2.jpg');
+});
+
 it('offers the local notebook during a slow first read, even before a response', async () => {
   vi.useFakeTimers();
   client.clear();

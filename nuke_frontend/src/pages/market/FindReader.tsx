@@ -31,14 +31,17 @@ export function Photo({ item, large = false, priority = false, preview = false }
   const src = failed === preferred ? fallback : preferred;
   const responsive = large && !failed && item.kind === 'auction';
   if (failed === fallback) return <span className="df-no-photo">{item.year}<small>Photo unavailable</small></span>;
+  // React 18 sets attributes in order. Chromium can start a request as
+  // soon as it sees the URL on a warm visit, before loading="lazy" is set.
   return <>
     {preview && !loaded && !failed && small !== item.photo &&
-      <img className="df-preview" src={small} alt="" referrerPolicy="no-referrer" onError={() => setLoaded(true)} />}
+      <img className="df-preview" alt="" referrerPolicy="no-referrer" src={small} onError={() => setLoaded(true)} />}
     <img className={'df-photo' + (portrait ? ' df-portrait' : '')} width={large ? 1200 : 600}
-    height={large ? 800 : 400} alt={nameOf(item)} src={src} loading={priority ? 'eager' : 'lazy'}
-    srcSet={responsive ? optimizeImageUrl(item.photo, 'medium') + ' 600w, ' + preferred + ' 1200w' : undefined}
-    sizes={responsive ? '(max-width: 850px) 90vw, 735px' : undefined}
+    height={large ? 800 : 400} alt={nameOf(item)} loading={priority ? 'eager' : 'lazy'}
     {...(priority && large && { fetchpriority: 'high' })} decoding="async" referrerPolicy="no-referrer"
+    sizes={responsive ? '(max-width: 850px) 90vw, 735px' : undefined}
+    srcSet={responsive ? optimizeImageUrl(item.photo, 'medium') + ' 600w, ' + preferred + ' 1200w' : undefined}
+    src={src}
     onLoad={e => { setLoaded(true); setPortrait(e.currentTarget.naturalWidth < e.currentTarget.naturalHeight); }}
     onError={() => setFailed(src)} />
   </>;
