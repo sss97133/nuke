@@ -4,11 +4,16 @@ import XCTest
 final class ProfileAgentsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    private func launch(_ mode: String) -> XCUIApplication {
+    /// No mode: the fixture answers as a server without the reader does.
+    private func launch(_ mode: String?) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
-        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "profile", "NUKE_FIXTURE_SCENARIO": "navigation-garage", "NUKE_FIXTURE_AGENTS": mode]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "profile", "NUKE_FIXTURE_SCENARIO": "navigation-garage"]
+        app.launchEnvironment["NUKE_FIXTURE_AGENTS"] = mode
         app.launch()
+        // A fresh simulator asks for the photo library over the profile.
+        let no = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Don’t Allow"]
+        if no.waitForExistence(timeout: 3) { no.tap() }
         return app
     }
 
@@ -16,12 +21,6 @@ final class ProfileAgentsUITests: XCTestCase {
         _ = element.waitForExistence(timeout: 12)
         for _ in 0..<swipes where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(waitForHittable(element), app.debugDescription)
-    }
-
-    /// A fresh simulator asks for the photo library over the profile.
-    private func answerPhotoQuestion() {
-        let no = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Don’t Allow"]
-        if no.waitForExistence(timeout: 3) { no.tap() }
     }
 
     private func keep(_ name: String, _ app: XCUIApplication) {
@@ -37,7 +36,6 @@ final class ProfileAgentsUITests: XCTestCase {
     /// Row → page → a day, a range, a photo with what was said, the car, and Disconnect only after its confirmation.
     func testAnAgentsRowOpensWhatItUsedAndMade() {
         let app = launch("1")
-        answerPhotoQuestion()
         keep("Profile, first screen", app)
         let claude = app.buttons["profile.agent.claude"].firstMatch
         reach(claude, in: app)
@@ -114,12 +112,17 @@ final class ProfileAgentsUITests: XCTestCase {
     /// A failed read is said, with a way to ask again. It never looks like an account with no agents.
     func testAFailedReadIsNeitherEmptyNorZero() {
         let app = launch("down")
-        answerPhotoQuestion()
         let header = app.staticTexts["Agents"].firstMatch
         reach(header, in: app)
         app.swipeUp(velocity: .slow)
         keep("Profile, agents not loaded", app)
         XCTAssertTrue(app.buttons["Try again"].firstMatch.exists, app.debugDescription)
         XCTAssertFalse(app.buttons["agent.connect.claude"].exists || app.buttons["profile.agent.claude"].exists)
+    }
+
+    func testAServerWithoutTheReaderShowsNoSection() {
+        let app = launch(nil)
+        reach(app.staticTexts["Builder history"].firstMatch, in: app)
+        XCTAssertFalse(app.staticTexts["Agents"].firstMatch.waitForExistence(timeout: 2))
     }
 }
