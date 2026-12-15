@@ -129,6 +129,7 @@ Deno.serve(async (req) => {
         urls_found: 0,
         queued: 0,
         tracking: x.tracking,
+        articles: x.articles,
         message: "No listing URLs found in email",
       });
     }
@@ -205,6 +206,7 @@ Deno.serve(async (req) => {
       queue_ids: (inserted ?? []).map((r: { id: string }) => r.id),
       drain_requested: drainIds.length,
       tracking: x.tracking,
+        articles: x.articles,
       hints: x.hints,
       ...(insertError ? { error: insertError.message } : {}),
     });

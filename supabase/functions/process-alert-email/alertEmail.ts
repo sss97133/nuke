@@ -11,6 +11,7 @@ import {
   isJunkUrl,
   isSkippedLink,
   SKIP_LABEL_RE,
+  fetchArticlePage,
   resolveTrackingLinks,
   trimUrl,
   urlsFromText,
@@ -73,6 +74,18 @@ export function parseYearMakeModel(
 
 // ─── Extraction ───────────────────────────────────────────────────
 
+export interface ArticleSummary {
+  /** distinct article pages the source's resolved links landed on */
+  found: number;
+  fetched: number;
+  failed: number;
+  capped: number;
+  listings: number;
+}
+
+/** Max article pages fetched per email (each article is fetched once). */
+export const MAX_ARTICLE_FETCHES = 6;
+
 const GENERIC_LISTING_RE = /(?:listing|vehicle|auction|item|detail|classified|\/cars\/|\/auto\/|\/motors\/|\/for-sale\/)/i;
 const NOT_A_LISTING_RE = /\/(?:blogs?|news|stories|articles?|magazine|press|about|careers|help|support|faq|terms|privacy|contact)(?:[/?#-]|$)/i;
 
@@ -95,6 +108,8 @@ export interface ExtractResult {
   tracking: TrackingSummary;
   /** final URLs (query stripped) that were reachable but matched no listing pattern, for debugging */
   unmatched: string[];
+  /** Article pages followed (opt-in sources only): fetched count, listing links found on them. */
+  articles: ArticleSummary;
   hints: Partial<{ year: number; make: string; model: string; price: number; title: string }>;
 }
 
@@ -157,8 +172,45 @@ export async function extractListings(email: InboundEmail, opts: ResolveOptions 
     }
   }
 
+  // 3b. opt-in article follow: for a known source, a resolved link that is that source's article page
+  // (e.g. a ClassicCars.com journal "Pick of the Day") is fetched once, and the listing links on it are kept.
+  const articles: ArticleSummary = { found: 0, fetched: 0, failed: 0, capped: 0, listings: 0 };
+  if (source?.articlePatterns?.length) {
+    const isListing = (u: string) => source.urlPatterns.some((p) => p.test(u)) && (!source.contextGate || source.contextGate(u, ctx));
+    const pages: { url: string; from?: string }[] = [];
+    for (const { url, from } of finals) {
+      const probe = cleanUrl(url);
+      if (isListing(probe) || !source.articlePatterns.some((p) => p.test(probe))) continue;
+      const page = cleanUrl(url, { dropQuery: true });
+      if (!pages.some((p) => p.url === page)) pages.push({ url: page, from });
+    }
+    articles.found = pages.length;
+    for (const page of pages) {
+      if (articles.fetched >= MAX_ARTICLE_FETCHES) {
+        articles.capped++;
+        continue;
+      }
+      articles.fetched++;
+      const got = await fetchArticlePage(page.url, { fetchImpl: opts.fetchImpl });
+      if (got.status !== "ok") {
+        articles.failed++;
+        continue;
+      }
+      for (const { url: href, label } of hrefsFromHtml(got.html)) {
+        const probe = cleanUrl(href);
+        if (isSkippedLink(probe) || SKIP_LABEL_RE.test(label) || isJunkUrl(probe) || !isListing(probe)) continue;
+        const keep = cleanUrl(href, { dropQuery: source.dropQuery });
+        if (!urls.includes(keep)) {
+          urls.push(keep);
+          resolvedFrom[keep] = page.from ?? page.url;
+          articles.listings++;
+        }
+      }
+    }
+  }
+
   // 4. hints: a subject-derived title/year/make/price only describes a single-listing mail
   const hints = urls.length === 1 ? (source?.parseHints ? source.parseHints(email.subject, email.text) : parseYearMakeModel(email.subject, email.text)) : {};
 
-  return { source, detectedBy: det.by, tag: det.tag, urls, resolvedFrom, tracking, unmatched, hints };
+  return { source, detectedBy: det.by, tag: det.tag, urls, resolvedFrom, tracking, unmatched, hints, articles };
 }

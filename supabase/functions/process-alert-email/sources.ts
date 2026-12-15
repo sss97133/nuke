@@ -27,6 +27,12 @@ export interface SourceConfig {
   urlPatterns: RegExp[];
   /** Drop the whole query string from matched URLs (it never identifies the listing). */
   dropQuery?: boolean;
+  /**
+   * Opt-in: pages of this source that are not listings themselves but link the listing
+   * (e.g. a ClassicCars.com "Pick of the Day" journal article). When a resolved link lands on
+   * such a page, the page is fetched once and its links are matched against urlPatterns.
+   */
+  articlePatterns?: RegExp[];
   /** Extra gate for sources whose lot URLs mix vehicles with other departments. */
   contextGate?: (url: string, ctx: DetectContext) => boolean;
   /** Optional: extract year/make/model/price from subject or body (single-listing mail only). */
@@ -162,6 +168,9 @@ export const SOURCES: SourceConfig[] = [
     senderPatterns: [dom("classiccars.com")],
     urlPatterns: [/^https?:\/\/(?:www\.)?classiccars\.com\/listings\/view\/\d+/i],
     dropQuery: true,
+    // "Pick of the Day" mail links the journal article (journal.classiccars.com/YYYY/MM/DD/<slug>/),
+    // and the article links exactly one listing (checked on the 2026-12-12..14 articles).
+    articlePatterns: [/^https?:\/\/journal\.classiccars\.com\/\d{4}\/\d{2}\/\d{2}\/[^/?#\s]+\/?(?:[?#]|$)/i],
   },
   {
     slug: "facebook",
