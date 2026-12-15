@@ -69,6 +69,7 @@ struct HouseBar: View {
     @Environment(GuideStore.self) private var store
     var overPhoto = false
     var library = false
+    var narrow = false
     var body: some View {
         HStack {
             if library {
@@ -78,7 +79,7 @@ struct HouseBar: View {
             }
             Spacer()
             VStack(spacing:3) {
-                Image("LOfficielWordmark").renderingMode(.template).resizable().scaledToFit().frame(width:156)
+                Image("LOfficielWordmark").renderingMode(.template).resizable().scaledToFit().frame(width:narrow ? 112:156)
                 Text("ST BARTH").font(.system(size:9,weight:.semibold)).tracking(3.8).padding(.leading,4)
             }.foregroundStyle(overPhoto ? Color.white:Color.roomInk)
                 .accessibilityElement(children:.ignore).accessibilityLabel("L’Officiel St Barth")
@@ -112,58 +113,107 @@ struct EditionPhoto: View {
     }
 }
 
+extension CGSize {
+    // Both panes need room for controls inside the iPhone's safe insets.
+    var fitsGuideColumns: Bool { width >= 600 && width > height }
+}
+
 struct GuideDayView: View {
     @Environment(GuideStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.colorScheme) private var scheme
     @State private var offsetHigh = false
 
     var body: some View {
         GeometryReader { geo in
-            let top = geo.safeAreaInsets.top
-            let coverHeight = min(475, max(325,geo.size.width * 1.04))
-            let canShowCover = geo.size.height >= 500 && !size.isAccessibilitySize
-            ScrollViewReader { reader in
-                ScrollView {
-                    VStack(spacing:0) {
-                        if store.compact || !canShowCover {
-                            compact(top:top).id("top")
-                        } else {
-                            cover(top:top).frame(height:coverHeight).id("top")
-                        }
-                        programme(canShowCover:canShowCover)
-                    }.frame(maxWidth:.infinity,alignment:.leading)
-                }
-                .refreshable { await store.refresh(force:true) }
-                .onScrollGeometryChange(for:Bool.self) { g in
-                    g.contentOffset.y > coverHeight - top - 40
-                } action: { _, raised in offsetHigh = raised }
-                .overlay(alignment:.top) {
-                    if offsetHigh {
-                        HStack(spacing:10) {
-                            Button { store.sheet = .calendar } label: {
-                                Label(IslandDay.label(store.day),systemImage:"calendar")
-                                    .font(.subheadline.weight(.semibold))
-                            }.buttonStyle(.glass).controlSize(.large).tint(.primary)
-                            GlassButton("Back to the cover","arrow.up") {
-                                withAnimation(reduceMotion ? nil:.smooth) { reader.scrollTo("top",anchor:.top) }
-                            }
-                        }.padding(.top,top + 4)
-                    }
-                }
-                .onChange(of:store.day) { reader.scrollTo("top", anchor:.top) }
-                .onChange(of:store.compact) { reader.scrollTo("top", anchor:.top) }
-                .background(Color.roomBackground).ignoresSafeArea(edges:.top)
+            if geo.size.fitsGuideColumns {
+                wideDay(geo.size)
+            } else {
+                singleDay(geo)
             }
         }
     }
 
-    private func cover(top:CGFloat) -> some View {
+    private func wideDay(_ bounds:CGSize) -> some View {
+        let photo = !store.compact && !size.isAccessibilitySize
+        return HStack(spacing:0) {
+            ScrollView {
+                compact(top:6,sidebar:true,photo:photo)
+                    .frame(minHeight:bounds.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .environment(\.colorScheme,photo ? .dark:scheme)
+            .background {
+                if photo {
+                    coverImage
+                        .overlay { LinearGradient(colors:[.clear,.black.opacity(0.52)],startPoint:.top,endPoint:.bottom) }
+                        .ignoresSafeArea(edges:[.top,.leading,.bottom])
+                }
+            }
+            .frame(width:max(294,bounds.width * 0.455))
+            Divider()
+            ScrollViewReader { reader in
+                ScrollView {
+                    programme(canShowCover:false).id("top")
+                }
+                .refreshable { await store.refresh(force:true) }
+                .onChange(of:store.day) { reader.scrollTo("top",anchor:.top) }
+                .onChange(of:store.eveningOnly) { reader.scrollTo("top",anchor:.top) }
+            }
+        }.background(Color.roomBackground)
+    }
+
+    private func singleDay(_ geo:GeometryProxy) -> some View {
+        let top = geo.safeAreaInsets.top
+        let coverHeight = min(475, max(325,geo.size.width * 1.04))
+        let canShowCover = geo.size.height >= 500 && !size.isAccessibilitySize
+        return ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing:0) {
+                    if store.compact || !canShowCover {
+                        compact(top:top).id("top")
+                    } else {
+                        cover(top:top).frame(height:coverHeight).id("top")
+                    }
+                    programme(canShowCover:canShowCover)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+            .refreshable { await store.refresh(force:true) }
+            .onScrollGeometryChange(for:Bool.self) { g in
+                g.contentOffset.y > coverHeight - top - 40
+            } action: { _, raised in offsetHigh = raised }
+            .overlay(alignment:.top) {
+                if offsetHigh {
+                    HStack(spacing:10) {
+                        Button { store.sheet = .calendar } label: {
+                            Label(IslandDay.label(store.day),systemImage:"calendar")
+                                .font(.subheadline.weight(.semibold))
+                        }.buttonStyle(.glass).controlSize(.large).tint(.primary)
+                        GlassButton("Back to the cover","arrow.up") {
+                            withAnimation(reduceMotion ? nil:.smooth) { reader.scrollTo("top",anchor:.top) }
+                        }
+                    }.padding(.top,top + 4)
+                }
+            }
+            .onChange(of:store.day) { reader.scrollTo("top", anchor:.top) }
+            .onChange(of:store.compact) { reader.scrollTo("top", anchor:.top) }
+            .background(Color.roomBackground).ignoresSafeArea(edges:.top)
+        }
+    }
+
+    private var coverImage: some View {
         ZStack {
             EditionPhoto(url:store.hero)
             LinearGradient(stops:[.init(color:.black.opacity(0.39),location:0),
                 .init(color:.black.opacity(0.16),location:0.29),.init(color:.clear,location:0.49),
                 .init(color:.black.opacity(0.59),location:1)],startPoint:.top,endPoint:.bottom)
+        }
+    }
+
+    private func cover(top:CGFloat) -> some View {
+        ZStack {
+            coverImage
             VStack(spacing:0) {
                 HouseBar(overPhoto:true).padding(.top,top+5)
                 Spacer()
@@ -188,27 +238,29 @@ struct GuideDayView: View {
         }
     }
 
-    private func compact(top:CGFloat) -> some View {
+    private func compact(top:CGFloat,sidebar:Bool = false,photo:Bool = false) -> some View {
         VStack(spacing:18) {
-            HouseBar()
+            HouseBar(overPhoto:photo,narrow:sidebar)
+            if sidebar { Spacer(minLength:0) }
             HStack(alignment:.center) {
                 Button { store.sheet = .calendar } label: {
                     VStack(alignment:.leading,spacing:5) {
                         Text(IslandDay.label(store.day,"EEEE, d MMMM yyyy").uppercased())
-                            .font(.caption2.weight(.semibold)).tracking(1).foregroundStyle(.secondary)
+                            .font(.caption2.weight(.semibold)).tracking(1)
+                            .foregroundStyle(photo ? Color.white:Color.secondary)
                         Text(store.dayTitle).font(.didot(35)).tracking(-1.1)
                             .minimumScaleFactor(0.7).lineLimit(size.isAccessibilitySize ? nil:1)
                     }
                 }.buttonStyle(.plain)
                 Spacer(minLength:4)
-                if !size.isAccessibilitySize { DayArrows() }
+                if !size.isAccessibilitySize && !sidebar { DayArrows() }
             }.padding(.horizontal,21)
             HStack {
                 EveningSwitch()
                 Spacer()
-                if size.isAccessibilitySize { DayArrows() }
+                if size.isAccessibilitySize || sidebar { DayArrows() }
             }.padding(.horizontal,21)
-        }.padding(.top,top+5).padding(.bottom,5)
+        }.padding(.top,top+5).padding(.bottom,sidebar ? 14:5)
     }
 
     @ViewBuilder private func programmeTitle(canShowCover:Bool) -> some View {

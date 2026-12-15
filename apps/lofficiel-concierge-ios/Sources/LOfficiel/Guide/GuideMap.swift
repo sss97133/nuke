@@ -29,7 +29,9 @@ struct GuideMap: View {
 
     var body: some View {
         GeometryReader { geo in
-            VStack(spacing:0) {
+            let wide = geo.size.fitsGuideColumns
+            let layout = wide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:0))
+            layout {
                 map
                     .overlay(alignment:.top) { top.padding(.top,geo.safeAreaInsets.top+6) }
                     .overlay(alignment:.bottomTrailing) { controls }
@@ -41,6 +43,7 @@ struct GuideMap: View {
                                 .background(.regularMaterial,in:Capsule()).padding(.leading,10).padding(.bottom,33)
                         }
                     }
+                    .frame(width:wide ? geo.size.width * 0.5:nil)
                 if let pin = store.directoryPin {
                     HStack {
                         Button { store.sheet = .place(pin) } label: {
@@ -100,7 +103,7 @@ struct GuideMap: View {
                                 }
                             }.padding(.horizontal,20)
                         }
-                    }.frame(height:geo.size.height < 500 ? 113:min(250,geo.size.height*0.34))
+                    }.frame(height:wide ? nil:min(250,geo.size.height*0.34))
                 }
             }.ignoresSafeArea(edges:.top).background(Color.roomBackground)
         }

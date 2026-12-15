@@ -32,10 +32,84 @@ final class GuideProofTests: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let attachment = XCTAttachment(screenshot:app.screenshot())
+        let attachment = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    func testLandscapeKeepsTonightAndTheMapUsable() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        device.orientation = .portrait
+        tap("Choose a date")
+        tap("Today")
+        tap("guide.evening")
+        device.orientation = .landscapeLeft
+        let first = app.buttons["guide.row.schoettel-preview@2026-12-15"].firstMatch
+        let second = app.buttons["guide.row.casa-live@2026-12-15"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout:4))
+        capture("Wide tonight")
+        XCTAssertGreaterThan(app.frame.width,app.frame.height)
+        let bar = app.tabBars.buttons["Guide"].firstMatch
+        XCTAssertTrue(first.isHittable && second.isHittable)
+        XCTAssertLessThan(second.frame.maxY,bar.frame.minY)
+        XCTAssertLessThan(app.buttons["guide.evening"].firstMatch.frame.midX,first.frame.minX)
+        app.tabBars.buttons["Map"].firstMatch.tap()
+        let open = app.buttons["Open Sunset tapas at Cheval Blanc"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout:5))
+        capture("Wide map")
+        XCTAssertTrue(open.isHittable)
+        XCTAssertLessThan(open.frame.maxY,bar.frame.minY)
+        let search = app.buttons["Search the island"].firstMatch
+        let style = app.buttons["Change map style"].firstMatch
+        XCTAssertLessThan(search.frame.maxY,style.frame.minY)
+        XCTAssertLessThan(style.frame.maxX,open.frame.minX)
+        open.tap()
+        let time = app.staticTexts["17:30 – 20:00"].firstMatch
+        let ask = app.buttons["event.ask"].firstMatch
+        XCTAssertTrue(time.waitForExistence(timeout:5))
+        capture("Wide tapas")
+        XCTAssertLessThan(time.frame.maxY,ask.frame.minY)
+        XCTAssertGreaterThan(time.frame.minX,app.frame.midX - 60)
+        device.orientation = .portrait
+        XCTAssertTrue(time.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertLessThan(time.frame.maxY,ask.frame.minY)
+        capture("Tapas after rotation")
+    }
+
+    func testLandscapeAtLargeType() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = peggy
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue]
+        app.launch()
+        device.orientation = .landscapeRight
+        let venue = app.buttons["event.map"].firstMatch
+        let ask = app.buttons["event.ask"].firstMatch
+        XCTAssertTrue(venue.wait(for:\.isHittable,toEqual:true,timeout:4))
+        capture("Wide type")
+        XCTAssertGreaterThan(app.frame.width,app.frame.height)
+        XCTAssertGreaterThan(venue.frame.midX,app.frame.midX)
+        let hours = app.staticTexts["From 20:00"].firstMatch
+        let notice = app.staticTexts["Artist set time unconfirmed."].firstMatch
+        XCTAssertTrue(hours.isHittable && notice.isHittable)
+        XCTAssertLessThan(hours.frame.maxY,notice.frame.minY)
+        XCTAssertTrue(app.frame.contains(notice.frame))
+        let right = app.coordinate(withNormalizedOffset:CGVector(dx:0.72,dy:0.75))
+        let up = app.coordinate(withNormalizedOffset:CGVector(dx:0.72,dy:0.18))
+        // SwiftUI can report the off-screen link as hittable before a scroll.
+        for _ in 0..<6 {
+            if app.frame.contains(ask.frame) && ask.isHittable { break }
+            right.press(forDuration:0.12,thenDragTo:up)
+        }
+        capture("Wide actions")
+        XCTAssertTrue(app.frame.contains(ask.frame) && ask.isHittable)
+        ask.tap()
+        XCTAssertTrue(app.buttons["enquiry.review"].firstMatch.waitForExistence(timeout:4))
+        capture("Wide enquiry")
     }
 
     func testTonightDoesNotReplaceHolidayStay() {
