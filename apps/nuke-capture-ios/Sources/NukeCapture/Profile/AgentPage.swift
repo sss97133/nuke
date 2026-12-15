@@ -120,7 +120,7 @@ struct AgentPage: View {
         } footer: {
             if case .loaded(let read)? = reads[days], let usage = read.agent(agent.agent)?.usage,
                let note = NukeDisplay.joined([AgentWords.unbilled(usage),
-                                              (usage.plan_limit_days ?? 0) > 0 ? "Orange means its plan ran out that day." : nil], separator: " ") {
+                                              (usage.plan_limit_days ?? 0) > 0 && (usage.reads_asked ?? 0) > 0 ? "Orange means its plan ran out that day." : nil], separator: " ") {
                 Text(note)
             }
         }
@@ -151,7 +151,7 @@ struct AgentPage: View {
                 RootedValueView(label: row.label, value: row.value, status: .recorded)
             }
             if let hit = usage.plan_limit_days, hit > 0 {
-                RootedValueView(label: "Plan limit hit", value: NukeDisplay.count(hit, "day"), status: .recorded,
+                RootedValueView(label: "Plan limit hit", value: AgentWords.count(hit, "day"), status: .recorded,
                                 decay: AgentWords.last(usage.plan_limit_last_at))
             }
             if let tokens = AgentWords.tokens(usage) { RootedValueView(label: "Tokens", value: tokens, status: .recorded) }
@@ -170,11 +170,13 @@ struct AgentPage: View {
             }
         } else if !feed.loaded, AgentWords.did(current) != nil {
             Section("Photos and cars") { loading("Loading what it did…") }
-        } else if !feed.photos.isEmpty {
+        } else if !feed.photos.isEmpty || feed.hasMore {
             Section {
-                AgentPhotoGrid(photos: Array(feed.photos.prefix(Self.photosHere)), feed: feed, open: $open)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
+                if !feed.photos.isEmpty {
+                    AgentPhotoGrid(photos: Array(feed.photos.prefix(Self.photosHere)), feed: feed, open: $open)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                }
                 if feed.photos.count > Self.photosHere || feed.hasMore {
                     NavigationLink { AgentPhotosView(agent: agent, feed: feed) } label: {
                         Text("All photos").font(.footnote).foregroundStyle(Color.accentColor)
@@ -183,7 +185,7 @@ struct AgentPage: View {
                     .accessibilityIdentifier("agent.photos.all")
                 }
             } header: {
-                Text("Photos it read · \((current.outputs?.photos_read ?? feed.photos.count).formatted())")
+                Text("Photos it read · \(AgentWords.count(current.outputs?.photos_read ?? feed.photos.count))")
             }
         }
     }
@@ -215,7 +217,7 @@ struct AgentPage: View {
             size: .row, photoURL: NukeImage.thumb(own?.image_url, width: 300), maxPixel: 300,
             name: NukeDisplay.text(car.vehicle) ?? NukeDisplay.text(own?.title) ?? "Vehicle record",
             year: own?.year, make: own?.make, model: own?.model,
-            detail: NukeDisplay.joined([car.facts.map { NukeDisplay.count($0, "fact") }, VehicleFirstScreen.age(car.newest_at, now: Date())]),
+            detail: NukeDisplay.joined([car.facts.map { AgentWords.count($0, "fact") }, VehicleFirstScreen.age(car.newest_at, now: Date())]),
             vehicleId: car.vehicle_id)
     }
 
@@ -259,8 +261,8 @@ struct AgentPage: View {
     private func end(_ connection: MyAgent.Connection) async {
         switch await MyAgentReaders.disconnect(connection.id) {
         case .loading: return
-        case .refused(let refusal): endNote = refusal.text; return
-        case .loaded(let done): endNote = done ? nil : "That sign-in had already ended."
+        case .refused: endNote = "It is still connected: the request failed."; return
+        case .loaded(let done): endNote = done ? "That sign-in has ended." : "That sign-in had already ended."
         }
         ended.insert(connection.id)
         await reload()
@@ -304,7 +306,7 @@ private struct AgentPhotoGrid: View {
                     AnalyzedGridCell(url: NukeImage.thumb(row?.thumbnail_url ?? row?.image_url, width: 200))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(photo.readings.lazy.compactMap(\.sentence).first ?? "Photo")
+                .accessibilityLabel(photo.name())
                 .accessibilityHint("Shows what the agent read")
                 .accessibilityIdentifier("agent.photo.\(photo.id.uuidString.lowercased())")
             }
@@ -324,8 +326,8 @@ private struct AgentPhotosView: View {
             if let refusal = feed.refusal {
                 AgentReadFailed(refusal: refusal) { await feed.load(agent.agent) }.padding()
             } else if feed.hasMore {
-                // Keyed by what is shown, so each page that lands asks for the next when its end is reached.
-                ProgressView().padding().id(feed.photos.count)
+                // Keyed by the cursor, so each page that lands asks for the next when its end is reached.
+                ProgressView().padding().id(feed.next)
                     .onAppear { Task { await feed.load(agent.agent) } }
             }
         }
@@ -338,7 +340,7 @@ private struct AgentPhotosView: View {
 }
 
 private extension AgentPhotoFeed {
-    /// The photo as the app's one analysis viewer takes it. No gallery row: no pixels, and the viewer says so.
+    /// The photo as the app's one analysis viewer takes it.
     func analyzed(_ photo: AgentPhoto) -> AnalyzedPhoto {
         let row = rows[photo.id]
         return AnalyzedPhoto(id: photo.id, url: row?.image_url, thumb: row?.thumbnail_url, vehicle_id: photo.vehicleId,

@@ -256,10 +256,11 @@ Standing rules the code carries:
   order and adds up nothing itself. Two counts stay apart in words: `usage.reads` is photo reads in the window (one photo
   can be read twice), `outputs.photos_read` is distinct photos, all time. `usage` null means no usage row in the window and
   is said, never printed as 0. Days use the garage card's square (`DaySquares.swift`) on one scale for all agents. Photos
-  come as ids and load only through `VehicleImageLoader.images(ids:)`, the gallery's gate; one the gate withholds keeps its
-  tile and the agent's words, without pixels. A count the server hasn't made yet is left out, never read as nothing made.
+  come as ids and load only through `VehicleImageLoader.own(ids:)`: `vehicle_images` by id where `user_id` is the viewer and
+  the row is neither sensitive nor superseded. Never the gallery's gate, which is the visitors' test and holds back every
+  photo not on a car yet; an id that doesn't come back draws no tile. A photo opened here shows this agent's own reads only. A count the server hasn't made yet is left out, never read as nothing made.
   Until the server has the reader the section does not show; a first read refused with 42501 is the profile's one sign-in
-  message, and a later refusal leaves what is on screen. Fixtures: `NUKE_FIXTURE_AGENTS=1|new|down|denied|lapsed`
+  message, and a later refusal leaves what is on screen. Fixtures: `NUKE_FIXTURE_AGENTS=1|new|down|denied|lapsed|stuck`
   (`Debug/Fixtures/AgentFixtures.swift`, which also holds the contract's samples).
 - **Newest first.** Each sync pass leads with the last three days, newest first, ahead of the watermark window, and an
   original that lives only in iCloud goes to the backfill queue (the background job downloads it on Wi-Fi) instead of

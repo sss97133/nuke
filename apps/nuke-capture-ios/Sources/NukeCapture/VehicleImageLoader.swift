@@ -123,11 +123,15 @@ enum VehicleImageLoader {
         return try await rows(key("image", idString)) { gated().eq("id", value: idString).limit(1) }
     }
 
-    /// Rows by id, through the same gate, in no set order. An id the gate withholds is absent.
-    static func images(ids: [UUID]) async throws -> [VehicleGalleryImage] {
+    /// The signed-in person's own photos by id, in no set order. Not the gallery's gate: that is the visitors' test, and it
+    /// holds back every photo not on a car yet. An id that isn't theirs, is sensitive or was superseded is absent.
+    static func own(ids: [UUID]) async throws -> [VehicleGalleryImage] {
         guard !ids.isEmpty else { return [] }
-        let viewer = SupabaseService.currentUserId
-        let photos: [VehicleGalleryImage] = try await gated()
+        guard let viewer = SupabaseService.currentUserId else { throw CancellationError() }
+        let photos: [VehicleGalleryImage] = try await SupabaseService.client.from("vehicle_images").select(columns(signedIn: true))
+            .eq("user_id", value: viewer.lowercased())
+            .not("is_sensitive", operator: .is, value: "true")
+            .not("is_superseded", operator: .is, value: "true")
             .in("id", values: ids.map { $0.uuidString.lowercased() }).execute().value
         guard !Task.isCancelled, SupabaseService.currentUserId == viewer else { throw CancellationError() }
         return photos

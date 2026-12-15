@@ -52,10 +52,11 @@ final class MyAgentsTests: XCTestCase {
             return [words.what, words.under]
         }
         XCTAssertEqual(try lines("claude"), ["5 photos read · 3 facts on 1 car", nil], "its squares are drawn")
-        XCTAssertEqual(try lines("other"), ["MCP CLI Proxy · localhost", "No use recorded in 30 days"], "an unknown client is told apart by where it signs in")
-        XCTAssertEqual(try lines("chatgpt"), ["1 fact on 1 car", "No use recorded in 30 days"])
+        XCTAssertEqual(try lines("other"), ["MCP CLI Proxy · localhost", "No photo reads recorded in 30 days"], "an unknown client is told apart by where it signs in")
+        XCTAssertEqual(try lines("chatgpt"), ["1 fact on 1 car", "No photo reads recorded in 30 days"])
         XCTAssertEqual(try lines("api"), ["18 of 20 photo reads finished in 30 days", nil], "photos sent through the API aren't in Nuke, so its use is what it did")
         XCTAssertTrue(AgentWords.hitLimit(try XCTUnwrap(read.agent("claude")), on: read.to))
+        XCTAssertEqual(AgentsSection.coverage(read), "2 of 5 agents connected", "the person's own code is not an agent to connect")
         XCTAssertEqual(AgentsSection.footer(read),
                        "Counts are all time; squares are photo reads a day for 30 days. Orange means its plan ran out.")
     }
@@ -70,6 +71,7 @@ final class MyAgentsTests: XCTestCase {
         XCTAssertEqual(tiles[1].readings.filter(\.hasWords).map(\.id), [4], "the deep read said nothing here; the first read did")
         let deep = try XCTUnwrap(tiles[2].readings.first)
         XCTAssertEqual(deep.values.map { "\($0.label): \($0.value)" }, ["Scene: Undercarriage", "Rust: Surface rust"])
+        XCTAssertEqual(tiles[1].car, "1966 Ford F-100", "the car is named where the photo opens it")
     }
 
     func testALaterPageAddsToATileAlreadyShown() throws {
@@ -101,7 +103,7 @@ final class MyAgentsTests: XCTestCase {
         XCTAssertEqual(read.rows.map { AgentWords.lines($0, days: 30).what }, ["Nothing recorded yet", "Nothing recorded yet"])
         XCTAssertTrue(read.rows.allSatisfy { AgentWords.lines($0, days: 30).under == nil }, "said once")
         XCTAssertEqual(AgentWords.client(try XCTUnwrap(code.connections?.first), of: code), "Your code")
-        XCTAssertEqual(AgentWords.noReads(code, days: 30), "No use recorded in 30 days")
+        XCTAssertEqual(AgentWords.noReads(code, days: 30), "No photo reads recorded in 30 days")
         XCTAssertTrue(AgentWords.payers(usage).isEmpty)
         XCTAssertFalse(AgentWords.hitLimit(code, on: nil))
         XCTAssertNil(AgentWords.tokens(usage))
@@ -117,20 +119,21 @@ final class MyAgentsTests: XCTestCase {
             """.utf8))
         XCTAssertEqual(photos.photos.items.count, 1)
         XCTAssertFalse(try XCTUnwrap(photos.photos.items.first).hasWords)
+        let tile = try XCTUnwrap(AgentPhoto.fold(photos.photos.items).first)
+        XCTAssertNil(tile.car)
+        XCTAssertEqual(tile.name(), "Photo, not on a car yet")
         XCTAssertNil(photos.cars)
     }
 
     func testAnEmptyWindowIsSaidWithItsOwnDays() throws {
-        XCTAssertEqual(AgentWords.noReads(try agent(), days: 30), "No use recorded in 30 days")
-        XCTAssertEqual(AgentWords.noReads(try agent(outputs: #"{"photos_read":12,"facts":0,"cars":0}"#), days: 7), "No use recorded in 7 days")
+        XCTAssertEqual(AgentWords.noReads(try agent(), days: 30), "No photo reads recorded in 30 days")
+        XCTAssertEqual(AgentWords.noReads(try agent(outputs: #"{"photos_read":12,"facts":0,"cars":0}"#), days: 7), "No photo reads recorded in 7 days")
 
-        let now = Date(timeIntervalSince1970: 1_800_000_000)   // 2027-01-15
         func what(_ active: String) throws -> String {
-            AgentWords.lines(try agent(outputs: #"{"photos_read":0,"facts":0,"cars":0,"newest_at":null}"#, connected: true, active: active), days: 30, now: now).what
+            AgentWords.lines(try agent(outputs: #"{"photos_read":0,"facts":0,"cars":0,"newest_at":null}"#, connected: true, active: active), days: 30).what
         }
         XCTAssertEqual(try what("null"), "Nothing recorded yet")
-        XCTAssertEqual(try what(#""2027-01-14T00:00:00Z""#), "Nothing recorded yet", "signed in yesterday; facts not counted yet are left out")
-        XCTAssertEqual(try what(#""2026-11-01T00:00:00Z""#), "No use recorded in 30 days", "used before the window, so something was recorded once")
+        XCTAssertEqual(try what(#""2027-01-14T00:00:00Z""#), "No photo reads recorded in 30 days", "its sign-in was used, so not \"nothing yet\"")
         let calls = AgentWords.lines(try agent(usage: #"{"reads":0,"reads_asked":0,"calls":12}"#), days: 30)
         XCTAssertEqual([calls.what, calls.under], ["12 calls in 30 days", nil], "the same count is not repeated where squares would be")
         XCTAssertEqual(AgentWords.noReads(try agent(usage: #"{"reads":0,"reads_asked":0,"calls":1204}"#), days: 30), "1,204 calls in 30 days")
@@ -166,6 +169,7 @@ final class MyAgentsTests: XCTestCase {
         XCTAssertEqual(AgentWords.paid(try XCTUnwrap(usage.by_payer?.first), among: 2), "4 reads · 3 calls", "no price beside a plan that wasn't billed")
         XCTAssertEqual(AgentWords.price(0.004), "under $0.01")
         XCTAssertNil(AgentWords.price(0))
+        XCTAssertEqual([0.125, 0.375, 2.125, 1204.5].map(AgentWords.price), ["$0.13", "$0.38", "$2.13", "$1,204.50"], "half a cent rounds up, as on the web")
 
         func paidBy(_ payer: String) throws -> MyAgent.Usage {
             try XCTUnwrap(agent(usage: #"{"attempts":3,"priced":3,"list_cost_usd":1.5,"by_payer":[{"paid_by":"\#(payer)","reads":3,"list_cost_usd":1.5}]}"#).usage)
@@ -184,6 +188,7 @@ final class MyAgentsTests: XCTestCase {
         }
         XCTAssertEqual(try words(#"{"action":"deep_reading","reads":0,"calls":0,"failed":0}"#), "Deep reads: None finished", "every one met the plan's limit")
         XCTAssertEqual(try words(#"{"action":"classifier","reads":0,"failed":1204}"#), "First reads: 1,204 failed")
+        XCTAssertEqual(try words(#"{"action":"receipt_ocr","reads":2}"#), "Receipt reads: 2")
         XCTAssertEqual(try words(#"{"action":null,"calls":1}"#), "Action not recorded: 1 call")
         XCTAssertEqual(try words(#"{"action":"vision batch","reads":18,"failed":2}"#), "Vision batch: 18 · 2 failed", "an action it doesn't know keeps its own name")
         XCTAssertEqual(try words(#"{"action":"vehicles create","calls":4}"#), "Vehicles create: 4 calls")
@@ -222,8 +227,23 @@ final class MyAgentsTests: XCTestCase {
         let read = try sample(), usage = try XCTUnwrap(read.agent("claude")?.usage), window = try XCTUnwrap(read.window)
         XCTAssertEqual(AgentWords.day(window.end, of: usage), "Dec 15: 4 of 9 photo reads finished, plan limit hit")
         XCTAssertEqual(AgentWords.day(window.end - 1, of: usage), "Dec 14: no photo reads")
+        let stopped = try XCTUnwrap(agent(usage: #"{"by_day":[{"day":"2026-12-13","reads":0,"reads_asked":0,"calls":1,"plan_limit":true}]}"#).usage)
+        XCTAssertEqual(AgentWords.day(window.end - 2, of: stopped), "Dec 13: no photo reads, plan limit hit")
         XCTAssertEqual(AgentWords.reads(1284, of: 1284), "1,284 photo reads")
         XCTAssertEqual(AgentWords.reads(1, of: nil), "1 photo read")
+    }
+
+    func testTheFooterExplainsOnlyWhatARowDraws() throws {
+        func footer(_ usage: String) throws -> String {
+            AgentsSection.footer(try JobReaders.decode(MyAgents.self, from: Data("""
+                {"from":"2026-11-16","to":"2026-12-15","days":30,"agents":[{"agent":"claude","name":"Claude","connected":true,"usage":\(usage)},
+                  {"agent":"grok","name":"Grok","usage":{"reads":1,"reads_asked":1}}]}
+                """.utf8)))
+        }
+        XCTAssertEqual(try footer(#"{"reads":0,"reads_asked":0,"calls":3,"plan_limit_days":2}"#), "Squares are photo reads a day for 30 days.",
+                       "the agent that hit its limit draws no square, so no orange is on screen")
+        XCTAssertEqual(try footer(#"{"reads":1,"reads_asked":4,"plan_limit_days":2}"#),
+                       "Squares are photo reads a day for 30 days. Orange means its plan ran out.")
     }
 
     // MARK: Squares

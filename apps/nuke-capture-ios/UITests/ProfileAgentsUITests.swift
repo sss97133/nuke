@@ -44,6 +44,7 @@ final class ProfileAgentsUITests: XCTestCase {
         XCTAssertTrue(claude.label.contains("Plan limit hit today"), claude.label)
         let code = app.buttons["profile.agent.api"].firstMatch
         XCTAssertTrue(code.label.contains("18 of 20 photo reads finished in 30 days"), code.label)
+        XCTAssertTrue(app.staticTexts["2 of 5 agents connected"].exists, app.debugDescription)
         keep("Profile with Agents", app)
         claude.tap()
 
@@ -68,7 +69,19 @@ final class ProfileAgentsUITests: XCTestCase {
         XCTAssertTrue(text("The engine bay of a fixture car.", in: app).waitForExistence(timeout: 10), app.debugDescription)
         keep("A photo and what the agent said", app)
         XCTAssertTrue(text("Surface rust", in: app).exists, "the same photo's deep read sits with its first read: \(app.debugDescription)")
+        XCTAssertTrue(app.buttons["1973 Fixture Coupe"].exists, "the photo names the car it opens")
+        XCTAssertFalse(text("Another reader", in: app).exists)
         app.buttons["Done"].firstMatch.tap()
+        app.buttons["agent.photo.20000000-0000-4000-8000-000000001002"].firstMatch.tap()
+        XCTAssertTrue(text("Not on a car yet", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        keep("A photo on no car yet", app)
+        app.buttons["Done"].firstMatch.tap()
+        app.buttons["agent.photo.20000000-0000-4000-8000-000000001003"].firstMatch.tap()
+        XCTAssertTrue(text("No answers recorded for this read.", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(text("Another reader", in: app).exists, "its own read, or that it has none: never another reader's")
+        keep("A read with no answers", app)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["agent.photo.20000000-0000-4000-8000-000000001004"].exists, "an id whose row stays back draws no tile")
 
         let car = app.buttons["agent.car.00000000-0000-4000-8000-00000000c001"].firstMatch
         reach(car, in: app)
@@ -89,8 +102,40 @@ final class ProfileAgentsUITests: XCTestCase {
         // The question's own button is the one that can be tapped; the rows behind it can't.
         app.buttons.matching(NSPredicate(format: "label == %@", "Disconnect")).allElementsBoundByIndex.first { $0.isHittable }?.tap()
         XCTAssertTrue(header.waitForNonExistence(timeout: 10), "one sign-in ended, the other stays")
+        XCTAssertTrue(text("That sign-in has ended.", in: app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(disconnect.waitForExistence(timeout: 5))
         XCTAssertEqual(writes.label.components(separatedBy: "disconnect_assistant").count, 2, "the writer ran once: \(writes.label)")
+    }
+
+    /// No photo reads in the range is said for the range, and the plan's own page is still one tap away.
+    func testAnAgentWithNoReadsStillOpensItsPlan() {
+        let app = launch("1")
+        let chatgpt = app.buttons["profile.agent.chatgpt"].firstMatch
+        reach(chatgpt, in: app)
+        XCTAssertTrue(chatgpt.label.contains("No photo reads recorded in 30 days"), chatgpt.label)
+        chatgpt.tap()
+        let plan = app.buttons["What's left on your plan"].firstMatch
+        waitForForegroundAndElement(app, plan)
+        app.buttons["7 days"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["No photo reads recorded in 7 days"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(plan.exists)
+        keep("Agent page, no reads", app)
+    }
+
+    /// The request to end a sign-in fails: the sign-in stays, and the page says so.
+    func testAFailedDisconnectSaysItIsStillConnected() {
+        let app = launch("stuck")
+        let claude = app.buttons["profile.agent.claude"].firstMatch
+        reach(claude, in: app)
+        claude.tap()
+        let disconnect = app.buttons.matching(NSPredicate(format: "label == %@", "Disconnect")).firstMatch
+        reach(disconnect, in: app, swipes: 12)
+        disconnect.tap()
+        XCTAssertTrue(text("What it filed stays.", in: app).waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label == %@", "Disconnect")).allElementsBoundByIndex.first { $0.isHittable }?.tap()
+        XCTAssertTrue(text("It is still connected: the request failed.", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(text("Sign-ins · 2", in: app).exists)
+        keep("Disconnect failed", app)
     }
 
     /// An account no agent has touched gets one row of names; a platform that takes no address in its link gets the steps.

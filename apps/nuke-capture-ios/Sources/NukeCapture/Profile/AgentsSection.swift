@@ -27,22 +27,32 @@ struct AgentsSection: View {
                 }
                 if !others.isEmpty { AgentConnectRow(agents: others, serverURL: read.serverURL) }
             } header: {
-                Text("Agents")
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Agents")
+                    Spacer(minLength: NukeSpace.sm)
+                    Text(Self.coverage(read)).font(.caption).monospacedDigit()
+                }
             } footer: {
                 Text(Self.footer(read))
             }
         }
     }
 
+    /// "2 of 5 agents connected", of those there is a way to connect.
+    static func coverage(_ read: MyAgents) -> String {
+        let on = read.agents.filter(\.isConnected).count
+        return "\(on) of \(AgentWords.count(read.agents.filter { $0.connect != nil || $0.isConnected }.count, "agent")) connected"
+    }
+
     /// What the rows count and what a square is, once for the whole section. With neither on screen, what connecting does.
     static func footer(_ read: MyAgents) -> String {
         let counts = read.rows.contains { AgentWords.did($0) != nil }
-        let squares = read.window != nil && read.rows.contains { ($0.usage?.reads_asked ?? 0) > 0 }
-        let parts = [counts ? "counts are all time" : nil, squares ? "squares are photo reads a day for \(read.days ?? 30) days" : nil]
+        let drawn = read.window == nil ? [] : read.rows.filter { ($0.usage?.reads_asked ?? 0) > 0 }
+        let parts = [counts ? "counts are all time" : nil, !drawn.isEmpty ? "squares are photo reads a day for \(read.days ?? 30) days" : nil]
         guard let words = NukeDisplay.joined(parts, separator: "; ") else {
             return "A connected agent files what it finds about your cars, on your own plan."
         }
-        let limit = squares && read.rows.contains { ($0.usage?.plan_limit_days ?? 0) > 0 } ? " Orange means its plan ran out." : ""
+        let limit = drawn.contains { ($0.usage?.plan_limit_days ?? 0) > 0 } ? " Orange means its plan ran out." : ""
         return AgentWords.plain(words) + "." + limit
     }
 }
@@ -130,8 +140,8 @@ struct AgentDaySquares: View {
                           heat: heat, outlines: outlines)
             .accessibilityElement()
             .accessibilityLabel(AgentWords.reads(usage.reads, of: usage.reads_asked)
-                                + " on \(NukeDisplay.count(heat.count, "day")) of the last \(window.count)"
-                                + ((usage.plan_limit_days ?? 0) > 0 ? ". Plan limit hit on \(NukeDisplay.count(usage.plan_limit_days ?? 0, "day"))" : ""))
+                                + " on \(AgentWords.count(heat.count, "day")) of the last \(window.count)"
+                                + ((usage.plan_limit_days ?? 0) > 0 ? ". Plan limit hit on \(AgentWords.count(usage.plan_limit_days ?? 0, "day"))" : ""))
     }
 }
 

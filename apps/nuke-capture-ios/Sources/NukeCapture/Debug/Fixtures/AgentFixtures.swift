@@ -356,7 +356,7 @@ enum AgentFixtures {
     // MARK: UI runs
 
     /// "1" the working account · "new" an account no agent has touched · "down" the reader fails · "denied" it refuses ·
-    /// "lapsed" it answers once and then refuses, as when the session can't be renewed.
+    /// "lapsed" it answers once and then refuses, as when the session can't be renewed · "stuck" a sign-in can't be ended.
     private static let mode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_AGENTS"]
     static var isOn: Bool { mode != nil }
     private static let lock = NSLock()
@@ -373,7 +373,8 @@ enum AgentFixtures {
             let again = lock.withLock { defer { answered = true }; return answered }
             return mode == "lapsed" && again ? refusal : (200, usage(days: args["p_days"] as? Int ?? 30))
         case "my_agent_outputs": return (200, outputs(args))
-        case "get_image_deep_analysis": return (200, Data("[]".utf8))
+        // The photo's merged read: an agent's page shows that agent's own, so these words never appear there.
+        case "get_image_deep_analysis": return (200, Data(#"[{"narrative":"Another reader's verdict."}]"#.utf8))
         // The rest of the profile's first screen, so the section sits where it would on a phone.
         case "get_user_contribution_calendar": return (200, calendar())
         case "get_user_profile_photos": return (200, recentPhotos())
@@ -382,6 +383,7 @@ enum AgentFixtures {
     }
 
     static func disconnect(_ args: [String: Any]) -> (Int, Data) {
+        if mode == "stuck" { return (500, Data(#"{"message":"fixture: the writer is down"}"#.utf8)) }
         let id = args["p_connection_id"] as? String ?? ""
         return (200, Data(lock.withLock { ended.insert(id).inserted } ? "true".utf8 : "false".utf8))
     }
@@ -456,8 +458,8 @@ enum AgentFixtures {
     }
 
     private static let photoCount = 48
-    /// This photo is read, and the gallery's gate withholds it.
-    private static let withheld = 4
+    /// Read, but on no car yet · read, with nothing recorded of what it answered · read, then superseded, so its row stays back.
+    private static let carless = 2, wordless = 3, withheld = 4
     private static func image(_ n: Int) -> String { String(format: "20000000-0000-4000-8000-%012d", 1000 + n) }
     private static func tile(_ n: Int) -> String { "https://fixture.nuke.invalid/agent-photo-\(n).png" }
 
@@ -473,11 +475,11 @@ enum AgentFixtures {
         let views = [("front three-quarter", "body_exterior"), ("engine bay", "engine_bay"), ("underside", "undercarriage"), ("cabin", "body_interior")]
         let page: [[String: Any]] = stride(from: 49, through: 1, by: -1).filter { $0 < before }.prefix(limit).map { id in
             let n = max(1, 49 - id), view = views[n % views.count]
-            let deep = id == 49 || n % 5 == 2
+            let deep = id == 49 || n % 5 == 2 || n == wordless
             return ["id": id, "at": stamp(minutesAgo: (49 - id) * 47 + 5), "stage": deep ? "deep_reading" : "classifier",
-                    "model": "claude-sonnet-5-5", "image_id": image(n), "vehicle_id": FixtureBackend.navigationVehicleId,
-                    "vehicle": "1973 Fixture Coupe", "said": deep ? NSNull() : "The \(view.0) of a fixture car.",
-                    "answers": deep ? ["scene_type": view.1, "rust_severity": "surface"] : NSNull()]
+                    "model": "claude-sonnet-5-5", "image_id": image(n), "vehicle_id": n == carless ? NSNull() : FixtureBackend.navigationVehicleId,
+                    "vehicle": n == carless ? NSNull() : "1973 Fixture Coupe", "said": deep ? NSNull() : "The \(view.0) of a fixture car.",
+                    "answers": deep && n != wordless ? ["scene_type": view.1, "rust_severity": "surface"] : NSNull()]
         }
         var read: [String: Any] = ["agent": "claude", "name": "Claude", "photos": page,
                                    "next_before": page.count == limit ? page.last?["id"] ?? NSNull() : NSNull(), "cars": NSNull()]
@@ -485,7 +487,8 @@ enum AgentFixtures {
         return data(read)
     }
 
-    /// The profile's own row, and gallery rows by id, only through the gallery's own gate.
+    /// The profile's own row, and photo rows by id, only as the person's own: theirs, not sensitive, not superseded. The
+    /// gallery's gate is refused, because live it would hold back every photo not on a car yet.
     static func rows(_ url: URL) -> (Int, Data)? {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard isOn, let ids = items.first(where: { $0.name == "id" })?.value else { return nil }
@@ -493,8 +496,10 @@ enum AgentFixtures {
             return (200, data([["id": FixtureBackend.clientId, "username": "fixture_client", "full_name": "Fixture Person"]]))
         }
         guard url.path == "/rest/v1/vehicle_images", ids.hasPrefix("in.(") else { return nil }
-        guard items.contains(where: { $0.name == "vehicle_image_gallery_eligible" && $0.value == "eq.true" }) else {
-            return (400, Data(#"{"message":"agent photos need the gallery gate"}"#.utf8))
+        let asked = Dictionary(items.map { ($0.name, $0.value ?? "") }) { $1 }
+        guard asked["user_id"] == "eq.\(FixtureBackend.clientId)", asked["is_sensitive"] == "not.is.true",
+              asked["is_superseded"] == "not.is.true", asked["vehicle_image_gallery_eligible"] == nil else {
+            return (400, Data(#"{"message":"agent photos are read as the person's own"}"#.utf8))
         }
         let rows = (1...photoCount).filter { $0 != withheld && ids.lowercased().contains(image($0)) }
             .map { ["id": image($0), "image_url": tile($0)] }

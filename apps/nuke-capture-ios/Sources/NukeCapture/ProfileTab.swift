@@ -590,16 +590,19 @@ struct ProfileView: View {
         catch { if affiliations.isEmpty { affiliationsFailure = ReadFailure.text(error) } }
     }
 
-    /// The reader answers for the signed-in account, so it is asked only when this is that account's profile.
+    /// The reader answers for the signed-in account, so it is asked only when this is that account's profile. An answer on
+    /// screen outlives a refresh that fails: after an hour away the first request can go out before the session is renewed,
+    /// and that must not turn a loaded profile into its sign-in state.
     private func loadAgents() async {
         guard isOwn, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { agents = nil; return }
         let answer = await MyAgentReaders.usage(days: 30)
         guard !Task.isCancelled, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { return }
         guard case .refused(let refusal) = answer else { agents = answer; return }
+        if case .loaded = agents { return }
         switch refusal.kind {
         case .readerPending: agents = nil
         case .signInNeeded, .notPermitted, .signInRefused: agents = nil; signInNeeded = true
-        case .failed, .unavailable: if case .loaded = agents {} else { agents = answer }
+        case .failed, .unavailable: agents = answer
         }
     }
 
