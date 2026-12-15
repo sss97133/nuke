@@ -132,6 +132,30 @@ function ShelfSpace() {
   </div>;
 }
 
+function NoStories({ loading, unavailable, retry }: {
+  loading: boolean; unavailable: boolean; retry: () => void;
+}) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!loading) return;
+    const timer = window.setTimeout(() => setSlow(true), 3000);
+    return () => clearTimeout(timer);
+  }, [loading]);
+  if (loading && !slow) return <>
+    <div className="df-placeholder" role="status" aria-label="Loading stories"><div /><div /></div>
+    <ShelfSpace />
+  </>;
+  return <div className="df-empty">
+    <h1 aria-live="polite">{loading ? 'Listings are taking longer than usual.' :
+      unavailable ? 'We couldn’t load the latest listings.' : 'We couldn’t find a current listing.'}</h1>
+    {(loading || unavailable) && <p>You can still save a lead or revisit your notes in this browser.</p>}
+    {!loading && <button type="button" className="df-primary" onClick={retry}>Try again</button>}
+    {loading || unavailable ?
+      <PrefetchLink className={loading ? 'df-primary' : 'df-link'} to="/?tab=notebook">Open notebook <ArrowRight /></PrefetchLink>
+      : <PrefetchLink className="df-link" to="/search">Search the archive <ArrowRight /></PrefetchLink>}
+  </div>;
+}
+
 type Visit = { interests: Look[]; openingAds: string[]; story: string; top: number; offsets: Record<string, number> };
 
 function FrontPage({ viewer }: { viewer: string }) {
@@ -187,17 +211,12 @@ function FrontPage({ viewer }: { viewer: string }) {
         {classifieds.isLoading && <ShelfSpace />}
         {sections.map(s => <Shelf key={s.theme} title={s.title} items={s.items} actions={actions} positions={offsets} />)}
         {(board.isError || classifieds.isError) && <div className="df-retry">
-          {board.isError ? 'Auction stories' : 'Classifieds'} couldn’t load.
+          {board.isError && classifieds.isError ? 'Listings couldn’t refresh.' :
+            (board.isError ? 'Auction stories' : 'Classifieds') + ' couldn’t load.'}
           <button type="button" onClick={retry}>Try again</button>
         </div>}
-      </> : board.isLoading || classifieds.isLoading ? <>
-        <div className="df-placeholder" role="status" aria-label="Loading stories"><div /><div /></div>
-        <ShelfSpace />
-      </> : <div className="df-empty">
-        <h1>We couldn’t find a current listing.</h1>
-        <button type="button" className="df-primary" onClick={retry}>Try again</button>
-        <PrefetchLink className="df-link" to="/search">Search the archive <ArrowRight /></PrefetchLink>
-      </div>}
+      </> : <NoStories loading={board.isLoading || classifieds.isLoading}
+        unavailable={board.isError || classifieds.isError || board.isPaused || classifieds.isPaused} retry={retry} />}
     <footer className="df-footer">
       <PrefetchLink to="/?tab=market">Market</PrefetchLink>
       <PrefetchLink to="/map">Map</PrefetchLink>

@@ -65,7 +65,7 @@ describe('discovery response', () => {
   it('caches a successful public projection with the fixed RPC only', async () => {
     const r = await invoke('GET', { pool: 'auctions' });
     expect(r.status).toBe(200);
-    expect(r.headers['Cache-Control']).toContain('s-maxage=90');
+    expect(r.headers['Cache-Control']).toBe('public, max-age=0, s-maxage=90, stale-while-revalidate=60, stale-if-error=1200');
     expect(r.upstream).toHaveBeenCalledOnce();
     expect(r.upstream).toHaveBeenCalledWith('https://test.example/rest/v1/rpc/market_pulse_live', expect.objectContaining({
       headers: { 'Content-Type': 'application/json', apikey: 'publishable' },

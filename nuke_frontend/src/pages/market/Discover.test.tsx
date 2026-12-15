@@ -79,11 +79,40 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await act(() => root.unmount());
   client.clear();
   host.remove();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('offers the local notebook during a slow first read, even before a response', async () => {
+  vi.useFakeTimers();
+  client.clear();
+  api.rpc.mockImplementation(() => ({ abortSignal: () => new Promise(() => {}) }));
+  await draw();
+  expect(host.querySelector('.df-placeholder')).not.toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(3100));
+  expect(host.textContent).toContain('taking longer');
+  await click('.df-empty a');
+  expect(host.querySelector('.df-notebook h1')?.textContent).toBe('Notebook');
+  expect(host.textContent).toContain('Add a lead');
+  expect(api.rpc).toHaveBeenCalledTimes(2);
+});
+
+it('distinguishes an interrupted first read from a successful empty board', async () => {
+  vi.useFakeTimers();
+  client.clear();
+  api.rpc.mockImplementation(() => ({ abortSignal: async () => ({ error: new Error('timeout') }) }));
+  await draw();
+  await act(() => vi.advanceTimersByTimeAsync(25));
+  expect(host.querySelector('.df-empty h1')?.textContent).toContain('couldn’t load');
+  expect(host.querySelector('.df-empty a')?.getAttribute('href')).toBe('/?tab=notebook');
+  expect(api.rpc).toHaveBeenCalledTimes(2);
+  await act(async () => { prime('', []); await vi.advanceTimersByTimeAsync(25); });
+  expect(host.querySelector('.df-empty h1')?.textContent).toContain('couldn’t find');
+  expect(host.querySelector('.df-empty a')?.getAttribute('href')).toBe('/search');
 });
 
 it('changes photos for deliberate horizontal swipes only', async () => {

@@ -25,7 +25,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
     if (!read.ok) throw Error('HTTP ' + read.status);
     const data = publicBoard(pool, await read.json(), Date.now());
-    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=90, stale-while-revalidate=60');
+    // On an upstream interruption the CDN can keep a recent successful
+    // read. It keeps its original clock. The client still expires each
+    // offer, its price sample and the auction board against wall time.
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=90, stale-while-revalidate=60, stale-if-error=1200');
     return res.status(200).json(data);
   } catch (error) {
     console.error('Discovery read failed', pool, error instanceof Error ? error.name : 'unknown');
