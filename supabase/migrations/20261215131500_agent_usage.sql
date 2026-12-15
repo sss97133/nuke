@@ -218,7 +218,7 @@ create table if not exists public.agent_vehicle_facts (
 comment on table public.agent_vehicle_facts is
   'Fold: how many facts each agent filed on a car (grain: vehicle x agent x model as recorded x account it filed under). Counts vehicle_observations rows that name an agent_model or came through a connected assistant, are not superseded, and were not made from a reading already stored (a projection or a copy). Only cars of people who use agents. Writer: agent_usage_tick. Reader: my_agent_usage, my_agent_outputs.';
 comment on column public.agent_vehicle_facts.model is 'agent_model exactly as the row recorded it; self-reported by whoever filed it. NULL: not recorded.';
-comment on column public.agent_vehicle_facts.filed_by is 'The account the fact was filed for: submitted_by_user_id, or the signed-in caller the connector recorded. NULL: filed with Nuke''s service key.';
+comment on column public.agent_vehicle_facts.filed_by is 'The account the fact was filed for: submitted_by_user_id, or the signed-in caller the connector or the events API recorded. NULL: filed with Nuke''s service key.';
 create table if not exists public.agent_vehicle_fact_folds (
   vehicle_id uuid primary key,
   folded_at timestamptz not null,
@@ -278,24 +278,26 @@ begin
     v_car_start := clock_timestamp();
     delete from public.agent_vehicle_facts where vehicle_id = v_car;
     insert into public.agent_vehicle_facts (vehicle_id, agent, model, filed_by, facts, first_at, newest_at)
-    -- The connector records which agent was signed in; a model name alone is what the work says about itself.
+    -- The two doors a connected assistant files through, the connector and the events API, record who was signed in and with
+    -- which agent; a model name alone is what the work says about itself.
     select v_car, coalesce(k.key, public.assistant_platform_key(null, null, g.agent_model), 'other'), g.agent_model, g.filed_by,
            sum(g.n), min(g.first_at), max(g.newest_at)
       from (select o.agent_model,
-                   case when o.observer_raw ->> 'via' = 'mcp-connector' then o.observer_raw ->> 'agent' end as signed_in_agent,
+                   case when d.signed_in then o.observer_raw ->> 'agent' end as signed_in_agent,
                    coalesce(o.submitted_by_user_id,
-                            case when o.observer_raw ->> 'via' = 'mcp-connector' and pg_input_is_valid(o.observer_raw ->> 'user_id', 'uuid')
+                            case when d.signed_in and pg_input_is_valid(o.observer_raw ->> 'user_id', 'uuid')
                                  then (o.observer_raw ->> 'user_id')::uuid end) as filed_by,
                    count(*)::integer as n, min(o.ingested_at) as first_at, max(o.ingested_at) as newest_at
               from public.vehicle_observations o
-             where o.vehicle_id = v_car and (o.agent_model is not null or o.observer_raw ->> 'via' = 'mcp-connector')
+             cross join lateral (select coalesce(o.observer_raw ->> 'via' in ('mcp-connector', 'api-v1-events'), false) as signed_in) d
+             where o.vehicle_id = v_car and (o.agent_model is not null or d.signed_in)
                and o.is_superseded is not true
                -- Made from a reading already stored: the fact was counted when it was read.
                and o.source_observation_id is null and coalesce(o.extraction_method, '') !~ 'projection'
                and o.structured_data ->> 'answer_basis' is distinct from 'stored_reading'
              group by 1, 2, 3) g
       left join public.assistant_platforms k on k.key = g.signed_in_agent
-     -- A connector fact names its filer in jsonb, which a deleted account leaves behind.
+     -- Such a fact names its filer in jsonb, which a deleted account leaves behind.
      where g.filed_by is null or exists (select from auth.users u where u.id = g.filed_by)
      group by 2, 3, 4;
     select coalesce(sum(facts), 0)::integer into v_facts from public.agent_vehicle_facts where vehicle_id = v_car;
@@ -556,11 +558,11 @@ begin
       from public.connected_assistants() a
      group by a.agent
   ), used as (
-    -- A read is one photo sent to the agent once; a call is one tool or API request.
-    select l.agent, l."timestamp" as at, (l."timestamp" at time zone v_tz)::date as day, l.unit, l.units, l.units_done,
+    -- A read is one photo sent to the agent once; a call is one tool or API request. A row of no units is a step of one.
+    select l.agent, l.action, l."timestamp" as at, (l."timestamp" at time zone v_tz)::date as day, l.unit, l.units, l.units_done,
            l.outcome, l.paid_by, l.input_tokens, l.output_tokens, l.list_cost_usd
       from public.api_usage_logs l
-     where l.user_id = v_me and l.agent is not null and l."timestamp" >= v_from
+     where l.user_id = v_me and l.agent is not null and l."timestamp" >= v_from and l.units > 0
   ), days as (
     select d.agent, jsonb_agg(jsonb_build_object('day', d.day, 'reads_asked', d.reads_asked, 'reads', d.reads,
                                                  'calls', d.calls, 'plan_limit', d.plan_limit) order by d.day) as by_day
@@ -581,7 +583,7 @@ begin
            sum(u.input_tokens) as input_tokens, sum(u.output_tokens) as output_tokens,
            sum(u.list_cost_usd) as list_cost_usd,
            count(*) filter (where u.list_cost_usd is not null) as priced,
-           count(*) filter (where u.outcome <> 'plan_limit') as attempts
+           count(*) filter (where u.unit = 'photo' and u.outcome <> 'plan_limit') as attempts
       from used u group by u.agent
   ), payers as (
     -- As an AI provider shows it: what the plan covered, what ran on demand, what was metered on a key.
@@ -592,6 +594,16 @@ begin
                    coalesce(sum(u.units) filter (where u.unit = 'call'), 0) as calls,
                    sum(u.list_cost_usd) as list_cost_usd
               from used u group by u.agent, u.paid_by) b
+     group by b.agent
+  ), asked as (
+    -- What it was asked to do: a photo stage, or the tool it called.
+    select b.agent, jsonb_agg(jsonb_build_object('action', b.action, 'reads', b.reads, 'calls', b.calls, 'failed', b.failed, 'last_at', b.last_at)
+                              order by b.reads desc, b.calls desc, b.action) as by_action
+      from (select u.agent, u.action,
+                   coalesce(sum(u.units_done) filter (where u.unit = 'photo'), 0) as reads,
+                   coalesce(sum(u.units) filter (where u.unit = 'call'), 0) as calls,
+                   count(*) filter (where u.outcome = 'failed') as failed, max(u.at) as last_at
+              from used u group by u.agent, u.action) b
      group by b.agent
   ), ever as (
     -- A photo read twice (first read, deep reading) is two reads and one photo.
@@ -609,7 +621,7 @@ begin
      where v.user_id = v_me and v.deleted_at is null
      group by 1
   ), listed as (
-    select p.*, conn.live, conn.last_seen_at, days.by_day, payers.by_payer, period.*, ever.photos_read as photos_read_ever, facts.facts, facts.cars,
+    select p.*, conn.live, conn.last_seen_at, days.by_day, payers.by_payer, asked.by_action, period.*, ever.photos_read as photos_read_ever, facts.facts, facts.cars,
            facts.newest_at as facts_newest_at,
            greatest(conn.last_seen_at, ever.last_at, facts.newest_at) as last_active_at,
            coalesce(jsonb_array_length(conn.live), 0) > 0 as connected
@@ -618,6 +630,7 @@ begin
       left join days on days.agent = p.key
       left join period on period.agent = p.key
       left join payers on payers.agent = p.key
+      left join asked on asked.agent = p.key
       left join ever on ever.agent = p.key
       left join facts on facts.agent = p.key
      where cardinality(p.connect_steps) > 0 or conn.live is not null or ever.agent is not null or facts.agent is not null
@@ -630,7 +643,7 @@ begin
            'last_active_at', r.last_active_at,
            'usage', case when r.by_day is not null then jsonb_build_object(
               'reads_asked', r.reads_asked, 'reads', r.reads, 'calls', r.calls,
-              'by_payer', r.by_payer,
+              'by_payer', r.by_payer, 'by_action', r.by_action,
               'plan_limit_days', r.plan_limit_days, 'plan_limit_last_at', r.plan_limit_last_at,
               'input_tokens', r.input_tokens, 'output_tokens', r.output_tokens,
               'list_cost_usd', r.list_cost_usd, 'priced', r.priced, 'attempts', r.attempts,
@@ -760,7 +773,7 @@ do $usage$ begin
       comment on column public.api_usage_logs.agent is 'assistant_platforms.key of the agent that did the work. NULL: recorded before agents were named.';
       comment on column public.api_usage_logs.model is 'Model as the reader recorded it. NULL: not recorded.';
       comment on column public.api_usage_logs.unit is 'What units counts: photos, or calls.';
-      comment on column public.api_usage_logs.units is 'How many units were asked for.';
+      comment on column public.api_usage_logs.units is 'How many units were asked for. 0: a step of a call (a handshake, one Nuke function passing the call to another), not a call; no reader counts it.';
       comment on column public.api_usage_logs.units_done is 'How many came back with an answer.';
       comment on column public.api_usage_logs.outcome is 'done; failed (the model was asked and nothing was filed); plan_limit (the person''s own plan had reached its limit).';
       comment on column public.api_usage_logs.paid_by is 'own_plan: the person''s own account with the AI vendor; Nuke neither pays nor charges. nuke_plan: included in their Nuke plan. on_demand: past it, at listed prices. api: metered on their key. nuke: Nuke paid. NULL: not known.';

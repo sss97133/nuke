@@ -226,6 +226,8 @@ INSERT INTO public.vehicle_observations (vehicle_id, agent_model, submitted_by_u
   (pg_temp.u(102), NULL, NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(2), 'agent', 'hal')),
   (pg_temp.u(102), 'gpt-9', NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(2), 'agent', 'claude')),
   (pg_temp.u(102), NULL, NULL, NULL, false, '{"via":"mcp-connector","user_id":"not an id"}'),
+  -- What the events API writes from 20261215143000: the same two things, and often no model.
+  (pg_temp.u(102), NULL, NULL, 'external_agent_api', false, jsonb_build_object('via', 'api-v1-events', 'user_id', pg_temp.u(2), 'agent', 'grok')),
   -- The account it was filed for is gone: nobody's fact here, and it must not stop the fold.
   (pg_temp.u(102), NULL, NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(9), 'agent', 'claude'));
 -- Copies of a reading already stored, by what the row says of itself and by its typed source.
@@ -242,6 +244,8 @@ SELECT pg_temp.ok('a fact from a connected assistant belongs to the person who s
   (SELECT facts FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(102) AND agent = 'other' AND model IS NULL AND filed_by = pg_temp.u(2)) = 2);
 SELECT pg_temp.ok('and to the agent the connector says was signed in',
   (SELECT agent || ' ' || facts FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(102) AND model = 'gpt-9') = 'claude 1');
+SELECT pg_temp.ok('a fact through the events API too, with nobody named as its model',
+  (SELECT facts FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(102) AND agent = 'grok' AND model IS NULL AND filed_by = pg_temp.u(2)) = 1);
 INSERT INTO public.vehicle_observations (vehicle_id, agent_model) VALUES (pg_temp.u(101), 'claude-opus-4-8');
 INSERT INTO public.vehicle_live_metrics VALUES (pg_temp.u(101), now() + interval '1 second');
 SELECT public.agent_usage_tick(0, 10) ->> 'cars' AS n \gset
@@ -270,6 +274,13 @@ INSERT INTO public.oauth_login_sessions (session_id, client_id, redirect_uri, sc
   ('s-proxy-earlier', 'c3', 'http://localhost:2/cb', 'read', now() - interval '95 days', pg_temp.u(1), pg_temp.u(508), 'h6', now() - interval '5 days', NULL),
   ('s-unfinished', 'c1', 'https://claude.ai/api/mcp/auth_callback', 'read', NULL, pg_temp.u(1), NULL, NULL, NULL, NULL),
   ('s-other', 'c4', 'https://chatgpt.com/cb', 'read', now() - interval '1 day', pg_temp.u(2), pg_temp.u(505), 'h4', now() + interval '80 days', NULL);
+-- What Claude asked the connector for, as 20261215143000 writes it: two observations, one of them refused; a search nobody
+-- reported the result of; and the handshake before them, which is a step and counts nothing.
+INSERT INTO public.api_usage_logs (user_id, api_key_id, resource, action, agent, unit, units, units_done, outcome, paid_by) VALUES
+  (pg_temp.u(1), pg_temp.u(502), 'mcp-connector', 'submit_observation', 'claude', 'call', 1, 1, 'done', 'own_plan'),
+  (pg_temp.u(1), pg_temp.u(502), 'mcp-connector', 'submit_observation', 'claude', 'call', 1, 0, 'failed', 'own_plan'),
+  (pg_temp.u(1), pg_temp.u(502), 'mcp-connector', 'query_library', 'claude', 'call', 1, NULL, NULL, 'own_plan'),
+  (pg_temp.u(1), pg_temp.u(502), 'mcp-connector', 'initialize', 'claude', 'call', 0, 0, 'done', 'own_plan');
 
 SET ROLE authenticated;
 SELECT set_config('test.auth_uid', pg_temp.u(1)::text, false);
@@ -298,10 +309,17 @@ SELECT pg_temp.ok('connected agents first, then those that worked, then those to
   FROM seen, jsonb_array_elements(j -> 'agents') WITH ORDINALITY t(a, o);
 SELECT pg_temp.ok('claude: asked, read, plan limit days, tokens: ' || (u - 'by_day')::text, (u ->> 'reads_asked')::int = 11 AND (u ->> 'reads')::int = 5
     AND (u ->> 'plan_limit_days')::int = 2 AND (u ->> 'input_tokens')::int = 2108 AND (u ->> 'list_cost_usd')::real = 0.11::real
-    AND u -> 'by_payer' = '[{"paid_by":"own_plan","reads":4,"calls":0,"list_cost_usd":0.110000},{"paid_by":null,"reads":1,"calls":0,"list_cost_usd":null}]'
+    AND (u ->> 'calls')::int = 3
+    AND u -> 'by_payer' = '[{"paid_by":"own_plan","reads":4,"calls":3,"list_cost_usd":0.110000},{"paid_by":null,"reads":1,"calls":0,"list_cost_usd":null}]'
     AND (u ->> 'priced')::int = 1 AND (u ->> 'attempts')::int = 9)
   FROM (SELECT pg_temp.agent('claude') -> 'usage' u) x;
-SELECT pg_temp.ok('its days add up to its total', (SELECT sum((d ->> 'reads')::int) = 5 AND sum((d ->> 'reads_asked')::int) = 11 FROM jsonb_array_elements(pg_temp.agent('claude') #> '{usage,by_day}') d));
+SELECT pg_temp.ok('what it was asked to do, photo stages and tools, without the handshake (reads, calls, failed): ' || did,
+    did = 'classifier 3/0/2, deep_reading 2/0/2, submit_observation 0/2/1, query_library 0/1/0' AND dated)
+  FROM (SELECT string_agg(format('%s %s/%s/%s', a ->> 'action', a ->> 'reads', a ->> 'calls', a ->> 'failed'), ', ' ORDER BY o) AS did,
+               bool_and((a ->> 'last_at') IS NOT NULL) AS dated
+          FROM jsonb_array_elements(pg_temp.agent('claude') #> '{usage,by_action}') WITH ORDINALITY t(a, o)) x;
+SELECT pg_temp.ok('its days add up to its total', (SELECT sum((d ->> 'reads')::int) = 5 AND sum((d ->> 'reads_asked')::int) = 11 AND sum((d ->> 'calls')::int) = 3
+  FROM jsonb_array_elements(pg_temp.agent('claude') #> '{usage,by_day}') d));
 SELECT pg_temp.ok('produced counts work from before the window, and a photo read twice once', (pg_temp.agent('claude') #>> '{outputs,photos_read}')::int = 5
   AND (pg_temp.agent('claude') #>> '{outputs,facts}')::int = 3);
 SELECT pg_temp.ok('an agent that only filed facts shows them, and its usage as not seen', pg_temp.agent('chatgpt') -> 'usage' = 'null'
@@ -364,4 +382,4 @@ SELECT pg_temp.ok('usage rows after', (SELECT count(*) FROM public.api_usage_log
 SELECT pg_temp.ok('reverted: the view is the old one, the trigger and the job are gone, the usage rows stay',
   md5(pg_get_viewdef('public.v_user_connections'::regclass)) = 'd7cc43c7b1349a81c2d6c670462e09a2'
   AND NOT EXISTS (SELECT FROM pg_trigger WHERE tgname = 'image_stage_receipts_usage') AND NOT EXISTS (SELECT FROM cron.job)
-  AND (SELECT count(*) FROM public.api_usage_logs) = 16);
+  AND (SELECT count(*) FROM public.api_usage_logs) = 20);
