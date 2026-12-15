@@ -12,6 +12,7 @@ import { useUserProfile } from './UserProfileContext';
 const UserDossierPanel = React.lazy(() => import('./UserDossierPanel'));
 const UserBriefing = React.lazy(() => import('./UserBriefing'));
 const UserConnectionStateStrip = React.lazy(() => import('./UserConnectionStateStrip'));
+const UserAgents = React.lazy(() => import('./UserAgents'));
 const UserActivityFeed = React.lazy(() => import('./UserActivityFeed'));
 const ColumnDivider = React.lazy(() => import('../vehicle-profile/ColumnDivider'));
 
@@ -90,6 +91,13 @@ const UserWorkspaceContent: React.FC = () => {
           <React.Suspense fallback={null}>
             <UserConnectionStateStrip />
           </React.Suspense>
+
+          {/* Agents: connect an AI plan, see what each agent used and made (visitors: null, no heading, no request) */}
+          {userId && isOwnProfile && (
+            <React.Suspense fallback={null}>
+              <UserAgents userId={userId} isOwnProfile={isOwnProfile} />
+            </React.Suspense>
+          )}
 
           {/* Books — the owner's door to the accounting office (visitors: null, no heading, no request) */}
           {userId && isOwnProfile && (
