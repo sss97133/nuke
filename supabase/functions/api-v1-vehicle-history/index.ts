@@ -6,7 +6,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { buildDossier, resolveVehicle } from "../_shared/dossier.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
@@ -23,7 +23,7 @@ function jsonResponse(data: any, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -61,7 +61,7 @@ Deno.serve(async (req) => {
       }
       const laborRate = parseFloat(url.searchParams.get("labor_rate") || "85");
       const dossier = await buildDossier(supabase, vehicleRow, { laborRate });
-      await logApiUsage(supabase, userId, "vehicle-history", "dossier", vehicleRow.id);
+      await logApiUsage(req, supabase, userId, "vehicle-history", "dossier", vehicleRow.id);
       return jsonResponse(dossier);
     }
 
@@ -127,7 +127,7 @@ Deno.serve(async (req) => {
       },
     };
 
-    await logApiUsage(supabase, userId, "vehicle-history", "list", vehicle.id);
+    await logApiUsage(req, supabase, userId, "vehicle-history", "list", vehicle.id);
 
     return jsonResponse(response);
 
@@ -136,6 +136,6 @@ Deno.serve(async (req) => {
     const details = error instanceof Error ? error.message : (typeof error === 'object' ? JSON.stringify(error) : String(error));
     return jsonResponse({ error: "Internal server error", details }, 500);
   }
-});
+}));
 
-// authenticateRequest and logApiUsage imported from _shared/apiKeyAuth.ts
+// authenticateRequest and logApiUsage imported from _shared/apiUsage.ts

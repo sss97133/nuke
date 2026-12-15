@@ -27,6 +27,8 @@ const SLUG = "2004-land-rover-range-rover-38";
 const URL_NOSLASH = `https://bringatrailer.com/listing/${SLUG}`;
 const LOT_ID = "de6f3368-9e80-41a0-aa55-8a42f61d1838";
 const VEH_ID = "49bf7c61-5885-49ed-8190-fe679a75605f";
+const PERSON = "00000000-0000-0000-0000-0000000000aa";
+const USAGE = "00000000-0000-4000-8000-0000000000b1";
 const lot = {
   id: LOT_ID, vehicle_id: VEH_ID, source: "bat", source_url: URL_NOSLASH, outcome: "live",
   auction_end_date: "2026-10-07T15:56:00+00:00", updated_at: "2026-10-07T06:36:02.604+00:00", high_bid: 11250, total_bids: 14,
@@ -48,7 +50,8 @@ async function call(request: Request, opts: { keyAnswer?: unknown; vehicles?: un
     switch (u.pathname) {
       case "/rest/v1/rpc/rate_limit_increment": return json(1);
       case "/rest/v1/rpc/check_api_key_rate_limit":
-        return json(opts.keyAnswer ?? { allowed: true, remaining: 998, reset_at: "2026-10-07T08:00:00Z", user_id: "00000000-0000-0000-0000-0000000000aa", scopes: ["read"] });
+        return json(opts.keyAnswer ?? { allowed: true, remaining: 998, reset_at: "2026-10-07T08:00:00Z", user_id: PERSON, scopes: ["read"], usage_id: USAGE, agent: "api" });
+      case "/rest/v1/rpc/finish_api_usage": return json(true);
       case "/rest/v1/vehicles": return json(opts.vehicles ?? [{ id: VEH_ID }]);
       case "/rest/v1/auction_events": return json([lot]);
       case "/rest/v1/rpc/live_lot_temperature_at": return json(readerResult);
@@ -68,7 +71,7 @@ const withKey = { Authorization: `Bearer ${SERVICE_KEY}` };
 const forecastUrl = (q: string) => `https://fn.test/api-v1-vehicle-auction/forecast?${q}`;
 const reads = (seen: Seen[]) => seen.filter((s) => s.path === "/rest/v1/vehicles" || s.path === "/rest/v1/auction_events" || s.path.endsWith("/live_lot_temperature_at"));
 
-Deno.test("a url forecast: the vehicle hop, the lot read, the reader call, the usage log, in that order, in PostgREST's own terms", WIRE, async () => {
+Deno.test("a url forecast: the vehicle hop, the lot read, the reader call, in that order, in PostgREST's own terms", WIRE, async () => {
   const q = `url=${encodeURIComponent(URL_NOSLASH + "/")}&bid=11250&bidders=12&at=2026-10-07T06:59:30Z&ends_at=2026-10-07T15:56:00Z&extensions=0`;
   const { res, body, seen } = await call(new Request(forecastUrl(q), { headers: withKey }));
   same(res.status, 200);
@@ -82,7 +85,6 @@ Deno.test("a url forecast: the vehicle hop, the lot read, the reader call, the u
     "GET /rest/v1/vehicles",
     "GET /rest/v1/auction_events",
     "POST /rest/v1/rpc/live_lot_temperature_at",
-    "POST /rest/v1/api_usage_logs",
   ]);
   // the same list shape the Stack A page already sends for source_url (nuke_frontend/src/pages/stacks/orderBookReader.ts)
   same(seen[0].params, { select: "id", bat_auction_url: `in.(${URL_NOSLASH},${URL_NOSLASH}/)`, limit: "5" });
@@ -93,7 +95,6 @@ Deno.test("a url forecast: the vehicle hop, the lot read, the reader call, the u
     p_auction_event_id: LOT_ID, p_bid: 11250, p_bidders: 12, p_at: "2026-10-07T06:59:30.000Z",
     p_ends_at: "2026-10-07T15:56:00.000Z", p_extensions: 0,
   });
-  same(seen[3].body, { user_id: "service-role", resource: "vehicle-auction", action: "forecast", resource_id: LOT_ID, timestamp: (seen[3].body as { timestamp: string }).timestamp });
 });
 
 Deno.test("a lot id skips the lookups a poller does not need", WIRE, async () => {
@@ -112,10 +113,19 @@ Deno.test("an API key is judged by check_api_key_rate_limit, and its rate limit 
   same((check.body as { p_endpoint: string }).p_endpoint, "vehicle-auction");
   assert(/^sha256_[0-9a-f]{64}$/.test((check.body as { p_key_hash: string }).p_key_hash), "the key itself is never sent, its hash is");
   assert(!JSON.stringify(seen).includes("testkey"), "the raw key appears in no request body or path");
-  same(seen.find((s) => s.path === "/rest/v1/api_usage_logs")!.body, {
-    user_id: "00000000-0000-0000-0000-0000000000aa", resource: "vehicle-auction", action: "forecast", resource_id: LOT_ID,
-    timestamp: (seen.find((s) => s.path === "/rest/v1/api_usage_logs")!.body as { timestamp: string }).timestamp,
-  });
+  // The limiter opened this call's usage row; the route reports on that row and writes no second one.
+  const reports = seen.filter((s) => s.path.endsWith("/finish_api_usage")).map((s) => s.body as Record<string, unknown>);
+  same(reports.map((r) => [r.p_usage_id, r.p_outcome, r.p_action, r.p_resource_id]), [[USAGE, "done", "forecast", LOT_ID]]);
+  assert(!seen.some((s) => s.path === "/rest/v1/api_usage_logs"), "the call is not written twice");
+});
+
+Deno.test("a key whose call opened no row is logged by the route, as before", WIRE, async () => {
+  const { res, seen } = await call(new Request(forecastUrl(`lot=${LOT_ID}&bid=11250`), { headers: { "X-API-Key": "nk_live_testkey" } }),
+    { keyAnswer: { allowed: true, remaining: 998, user_id: PERSON, scopes: ["read"] } });
+  same(res.status, 200);
+  const log = seen.find((s) => s.path === "/rest/v1/api_usage_logs")!.body as Record<string, unknown>;
+  same([log.user_id, log.resource, log.action, log.resource_id], [PERSON, "vehicle-auction", "forecast", LOT_ID]);
+  assert(!seen.some((s) => s.path.endsWith("/finish_api_usage")), "there is no row to report on");
 });
 
 Deno.test("an exhausted key is 429 with its Retry-After, and nothing is read", WIRE, async () => {

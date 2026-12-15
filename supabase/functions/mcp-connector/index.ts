@@ -15,6 +15,7 @@ import {
   type WriteTier,
 } from "../_shared/scopeGrammar.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { noteUsage, openUsage, reportUsage, type UsageNote } from "../_shared/apiUsage.ts";
 import { serviceInvoker } from "./advisor/instant_ingest.ts";
 import { callerRelayHeaders, scopedObservation, scopedPhotoIngest } from "./callerRelay.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
@@ -103,11 +104,19 @@ interface AuthResult {
   scopes?: string[];
   /** The raw opaque OAuth bearer of this request. Only the owner-statement tools use it: the database hashes it to find the speaker. */
   oauthToken?: string;
+  /** assistant_platforms.key of the agent this credential belongs to, as the limiter found it. Never an argument. */
+  agent?: string;
   error?: string;
   status?: number;
 }
 
-async function authenticate(req: Request): Promise<AuthResult> {
+/** What a request asks for, as its usage row names it: the tool, or the protocol method of a step that is not a call. */
+function askedFor(body: JsonRpcRequest): string {
+  if (body.method !== "tools/call") return String(body.method ?? "");
+  return typeof body.params?.name === "string" ? body.params.name : "call";
+}
+
+async function authenticate(req: Request, asked: string): Promise<AuthResult> {
   const authHeader = req.headers.get("Authorization");
   let apiKey = req.headers.get("X-API-Key");
   let opaqueOAuth = false;
@@ -134,7 +143,7 @@ async function authenticate(req: Request): Promise<AuthResult> {
     const sb = getSupabase();
     const { data, error } = await sb.rpc("check_api_key_rate_limit", {
       p_key_hash: keyHash,
-      p_endpoint: "mcp-connector",
+      p_endpoint: `mcp-connector:${asked}`,
     });
     if (error) {
       return { ok: false, error: "Auth service unavailable", status: 503 };
@@ -146,6 +155,7 @@ async function authenticate(req: Request): Promise<AuthResult> {
           : "Invalid API key";
       return { ok: false, error: msg, status: data?.error === "rate_limit_exceeded" ? 429 : 401 };
     }
+    openUsage(req, sb, data);
     if (opaqueOAuth && (!data.user_id || !data.key_id || !Array.isArray(data.scopes) || !data.scopes.length)) return { ok: false, error: "Invalid OAuth credential", status: 401 };
     // API-key scopes: honor a `scopes` array from the rate-limit RPC if present, else default to
     // autonomous-observations (read + write:observations). Canonical needs an explicit grant.
@@ -153,6 +163,7 @@ async function authenticate(req: Request): Promise<AuthResult> {
       ? data.scopes.map((s: unknown) => String(s))
       : ["read", "write:observations"];
     return { ok: true, userId: data.user_id || `agent:${data.agent_registration_id || "anon"}`, scopes: keyScopes,
+      ...(typeof data.agent === "string" ? { agent: data.agent } : {}),
       ...(opaqueOAuth && apiKey ? { oauthToken: apiKey } : {}) };
   }
 
@@ -283,6 +294,12 @@ function toolOk(data: unknown): ToolResult {
 
 function toolErr(msg: string): ToolResult {
   return { content: [{ type: "text", text: JSON.stringify({ error: msg }) }], isError: true };
+}
+
+/** What a reply says about its call for the usage row. A tool that failed still answers HTTP 200. */
+function replyUsage(response: JsonRpcResponse | null): UsageNote {
+  const failed = response?.error !== undefined || (response?.result as ToolResult | undefined)?.isError === true;
+  return failed ? { outcome: "failed" } : {};
 }
 
 // =============================================================================
@@ -6324,7 +6341,7 @@ initAdvisorHandlers({
   invokeFunction: serviceInvoker(SUPABASE_URL, SERVICE_ROLE_KEY),
 });
 
-Deno.serve(async (req: Request) => {
+Deno.serve(reportUsage(async (req: Request) => {
   // CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS });
@@ -6420,7 +6437,7 @@ Deno.serve(async (req: Request) => {
     const apiKey = req.headers.get("X-API-Key");
     let advisorAuth: AuthResult | undefined;
     if (authHeader || apiKey) {
-      const auth = await authenticate(req);
+      const auth = await authenticate(req, askedFor(body));
       if (!auth.ok) {
         return new Response(
           JSON.stringify(rpcError(body.id, -32000, auth.error || "Unauthorized")),
@@ -6455,6 +6472,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const response = await handleAdvisorJsonRpc(body, { publicCaller });
+    noteUsage(req, replyUsage(response));
     if (response === null) {
       return new Response(null, { status: 202, headers: CORS });
     }
@@ -6541,7 +6559,7 @@ Deno.serve(async (req: Request) => {
       if (denied) return denied;
     } else if (authHeader || apiKey) {
       // If auth is provided, always validate it (so a bad key fails fast even on read tools).
-      const auth = await authenticate(req);
+      const auth = await authenticate(req, askedFor(body));
       if (!auth.ok) {
         return new Response(
           JSON.stringify(rpcError(body.id, -32000, auth.error || "Unauthorized")),
@@ -6569,7 +6587,7 @@ Deno.serve(async (req: Request) => {
       if (privilegedOnly && !(await isPrivilegedCaller(auth))) {
         return toolRefused(body.id, 403, `Tool '${named ? toolName : "?"}' answers only an administrator's credential for now.`);
       }
-      caller = { userId: auth.userId, scopes: auth.scopes, oauthToken: auth.oauthToken,
+      caller = { userId: auth.userId, scopes: auth.scopes, oauthToken: auth.oauthToken, ...(auth.agent ? { agent: auth.agent } : {}),
         ...(apiKey && !auth.oauthToken && auth.userId !== "service-role" ? { apiKey } : {}) };
     } else if (!isPublic) {
       // No auth + a tool that is not public → trigger OAuth flow via 401 + WWW-Authenticate.
@@ -6579,6 +6597,7 @@ Deno.serve(async (req: Request) => {
 
   // Route to MCP handler (full catalog or ChatGPT allowlist — not advisor)
   const response = await handleJsonRpc(body, isChatGptSurface(req), caller);
+  noteUsage(req, replyUsage(response));
 
   // Notifications get 202 (no body)
   if (response === null) {
@@ -6612,4 +6631,4 @@ Deno.serve(async (req: Request) => {
     status: 200,
     headers: { ...baseHeaders, "Content-Type": "application/json", ...(privateResult ? { "Cache-Control": "no-store" } : {}) },
   });
-});
+}));

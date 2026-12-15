@@ -25,7 +25,7 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
@@ -411,7 +411,7 @@ async function captureUnknownProperties(
   return result;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: RESPONSE_HEADERS });
   }
@@ -554,6 +554,9 @@ Deno.serve(async (req) => {
     extraction_method: "external_agent_api",
     raw_source_ref: envelope.submission_hash ?? null,
     agent_model: envelope.agent?.version ?? null,
+    // An event filed with a key names the agent the key belongs to and its person: agent_usage_tick credits the fact from
+    // these. The service key names nobody.
+    ...(auth.agent ? { observer_raw: { via: "api-v1-events", user_id: auth.userId, agent: auth.agent } } : {}),
   };
 
   // 7. Call ingest-observation internally (Hard Rule #4: internal Supabase
@@ -673,7 +676,7 @@ Deno.serve(async (req) => {
   });
 
   // 10. Log API usage
-  await logApiUsage(supabase, auth.userId, "events", "create", observationId);
+  await logApiUsage(req, supabase, auth.userId, "events", "create", observationId);
 
   return jsonResponse(
     {
@@ -693,4 +696,4 @@ Deno.serve(async (req) => {
     201,
     auth.headers || {},
   );
-});
+}));

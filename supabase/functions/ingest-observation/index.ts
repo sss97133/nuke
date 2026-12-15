@@ -255,6 +255,17 @@ async function deriveArchivedSale(supabase: any, selectors: ObservationInput) {
   return { ok: true as const, input, receipt };
 }
 
+/**
+ * What the duplicate check compares: the input without what its carrier began to add on 2026-12-15. The connector already
+ * sent {via, user_id} and now names the agent; the events API sent nothing. So the same observation sent again, by the
+ * person's other agent or after that day, is a replay.
+ */
+function withoutCarrier(input: ObservationInput): ObservationInput {
+  const { agent: _agent, ...observer } = input.observer_raw ?? {};
+  if (observer.via === "api-v1-events") return { ...input, observer_raw: undefined };
+  return observer.via === "mcp-connector" ? { ...input, observer_raw: observer } : input;
+}
+
 // deno-lint-ignore no-explicit-any
 async function allowShareVerdict(supabase: any, req: Request, input: ObservationInput): Promise<boolean> {
   const detail = (input.structured_data as Record<string, unknown> | undefined)?.kind_detail;
@@ -379,22 +390,22 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     if (input.mode === FINANCIAL_EVIDENCE_MODE) {
       const action = (input as unknown as { action?: string }).action ?? "submit";
       if ('owner_user_id' in input || action === 'contexts' || action === 'correct' || action === 'original') {
-        const options = { apiKeys: { endpoint: 'ingest-observation', requiredScopes: [] } };
+        const options = { apiKeys: { endpoint: 'ingest-observation:accounting_books', requiredScopes: [] } };
         const identity = await authenticateWriter(req, options);
         const result = identity.ok ? await delegatedFinancialEvidence(supabase, identity.caller, input, async () => {
-          const current = await authenticateWriter(req, options);
+          const current = await authenticateWriter(req, { apiKeys: { ...options.apiKeys, endpoint: 'ingest-observation:recheck' } });
           return current.ok ? current.caller : null;
         }) : { status: 401, body: { error: 'Accounting sign-in required' } };
         return new Response(JSON.stringify(result.body), { status: result.status, headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
       }
-      const options = { apiKeys: { endpoint: "ingest-observation", requiredScopes: [["read", "tax_read", "projection_read"].includes(action) ? "read" : "write"] } };
+      const options = { apiKeys: { endpoint: "ingest-observation:accounting_books", requiredScopes: [["read", "tax_read", "projection_read"].includes(action) ? "read" : "write"] } };
       const identity = await authenticateWriter(req, options);
       const actor = identity.ok ? financialActor(identity.caller, action) : null;
       if (!actor) return new Response(
         JSON.stringify({ error: "Financial evidence requires your account and matching scope" }),
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       const result = await ingestFinancialEvidence(supabase, actor, input, async () => {
-        const current = await authenticateWriter(req, options);
+        const current = await authenticateWriter(req, { apiKeys: { ...options.apiKeys, endpoint: "ingest-observation:recheck" } });
         return current.ok && financialActor(current.caller, action) === actor;
       }, identity.ok && identity.caller.kind === "api_key"
         ? { kind: "api_key", agent_id: identity.caller.agentId }
@@ -984,6 +995,18 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     });
     if (denied) return denied;
 
+    // Who filed a fact and with which agent is read from observer_raw via, user_id and agent (agent_usage_tick). The
+    // connector and the events API state them and call with the service key; anyone signed in may call here, and from
+    // them it would be a claim about somebody else's account.
+    const observer = input.observer_raw;
+    if (observer && typeof observer === "object" && ("via" in observer || "agent" in observer)) {
+      const writer = await authenticateWriter(req);
+      if (!writer.ok || writer.caller.kind !== "service_role") {
+        const { via: _via, agent: _agent, ...own } = observer;
+        input.observer_raw = own;
+      }
+    }
+
     if (input.source_comment_id !== undefined &&
         (typeof input.source_comment_id !== "string" ||
          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.source_comment_id) ||
@@ -1121,7 +1144,7 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     // Bug fix 2026-05-24: previously two observations with same source/kind but different
     // vehicle_id collapsed into one row; cross-vehicle reuse of an observation_id was
     // returned to callers. See ISSUES.md "[MEDIUM] ingest-observation dedup ignores vehicle_id".
-    const contentHash = await observationContentHash(input);
+    const contentHash = await observationContentHash(withoutCarrier(input));
 
     // Check for duplicate
     const protectedColumns = "id,vehicle_id,ingested_at,structured_data,source_snapshot_id,kind,is_superseded,source_id,extraction_method,extractor_id,raw_source_ref,source_identifier,source_url,observed_at,observed_at_basis,source_event_time_precision,source_event_at,subject_type,subject_id";
