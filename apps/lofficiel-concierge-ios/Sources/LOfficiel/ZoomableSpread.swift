@@ -59,18 +59,10 @@ struct ZoomableSpread: View {
         GeometryReader { geo in
             let rect = fittedRect(in: geo.size)
             ZStack {
-                CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 1400)) { image in
+                CachedAsyncImage(url: MagazineService.pageURL(slug: issue.slug, page: n), retryLabel: "Reload page \(n)") { image in
                     image.resizable().scaledToFit()
                 } placeholder: {
-                    // The stage must never sit black while the full page paints.
-                    // A tiny (fast-loading) render of the SAME page, blurred, is
-                    // the page's own colour field — it fills instantly, then the
-                    // sharp image lands over it.
-                    CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 96)) { low in
-                        low.resizable().scaledToFit().blur(radius: 14).opacity(0.9)
-                    } placeholder: {
-                        Color.roomBackground.overlay(ProgressView().tint(Color.roomInkSoft))
-                    }
+                    Color.roomBackground.overlay(ProgressView().tint(Color.roomInkSoft))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -172,22 +164,19 @@ struct ZoomableSpread: View {
 struct SpreadRest: View {
     let issue: MagazineService.Issue
     let pages: [Int]
+    var onTurn: (Int) -> Void
     var onDescend: (_ page: Int) -> Void
     var onGrid: () -> Void
     var onTapChrome: () -> Void
-
-    @GestureState private var touch: CGPoint = .zero
 
     var body: some View {
         GeometryReader { geo in
             HStack(spacing: 0) {
                 ForEach(pages, id: \.self) { n in
-                    CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 1400)) { img in
+                    CachedAsyncImage(url: MagazineService.pageURL(slug: issue.slug, page: n), retryLabel: "Reload page \(n)") { img in
                         img.resizable().scaledToFit()
                     } placeholder: {
-                        CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 96)) { low in
-                            low.resizable().scaledToFit().blur(radius: 14).opacity(0.9)
-                        } placeholder: { Color.roomBackground }
+                        Color.roomBackground.overlay(ProgressView().tint(Color.roomInkSoft))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -195,17 +184,18 @@ struct SpreadRest: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
             .gesture(
-                SpatialTapGesture().onEnded { _ in onTapChrome() }
+                SpatialTapGesture().onEnded { tap in
+                    if tap.location.x < 64 { onTurn(-1) }
+                    else if tap.location.x > geo.size.width - 64 { onTurn(1) }
+                    else { onTapChrome() }
+                }
             )
-            // A single-finger tracker gives the pinch a rough centroid → which page.
             .simultaneousGesture(
-                DragGesture(minimumDistance: 0).updating($touch) { v, s, _ in s = v.location }
-            )
-            .simultaneousGesture(
-                MagnificationGesture()
+                MagnifyGesture()
                     .onEnded { value in
-                        if value > 1.2 { onDescend(pageUnder(x: touch.x, width: geo.size.width)) }
-                        else if value < 0.8 { onGrid() }
+                        if value.magnification > 1.2 {
+                            onDescend(pageUnder(x: value.startAnchor.x * geo.size.width, width: geo.size.width))
+                        } else if value.magnification < 0.8 { onGrid() }
                     }
             )
         }

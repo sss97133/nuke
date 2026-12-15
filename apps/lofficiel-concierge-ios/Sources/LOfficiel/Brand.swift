@@ -1,15 +1,8 @@
-// Brand.swift — the one switch for the magazine-linked surfaces.
-//
-// The island app (hub, map, feed, villa pages, Requests, header) is brand-neutral and depends on
-// none of the gated files. Gated while off (2026-12-10), kept on disk until the owner decides:
-//   MagazineService, MagazineShelfView, ReaderView, ZoomableSpread, LoupeView, FaceStrip,
-//   Boutique, Closet, AnalystDock, NavSheets, IslandMapView, ConciergeAgent, ConciergeService,
-//   Inquiry, Theme's magazine copy. The hub's only door to them is the Reading room mark.
+// L’Officiel edition. Keep the unbranded operations and data browser available.
 import Foundation
 
 enum Brand {
-    /// Off: no reading room, magazine shelf, boutique or closet, and no magazine copy.
-    static let magazineEnabled = false
+    static let magazineEnabled = true
 }
 
 /// The device identity requests are keyed on. Same storage key as before, so existing

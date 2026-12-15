@@ -168,6 +168,7 @@ struct ReaderView: View {
 
     @State private var dragY: CGFloat = 0
     @State private var portraitDock = true
+    @State private var closing = false
     @State private var chromeShown = true
     @State private var interaction = 0           // bumps to reschedule the auto-hide
     @State private var showContents = false
@@ -219,7 +220,6 @@ struct ReaderView: View {
                         .scaleEffect(1 - min(dragY, 320) / 1600, anchor: .center)
                         .offset(y: max(0, dragY))
                         .opacity(Double(1 - min(dragY, 320) / 560))
-                        .overlay(edgeTurnZones)
                         .simultaneousGesture(model.zoomed ? nil : dismissDrag)
                     if wide {
                         AnalystDock(model: model, rail: true, onOpenBoutique: { org, name in boutique = BoutiqueRef(org: org, name: name) })
@@ -272,7 +272,7 @@ struct ReaderView: View {
             // to a nav overlay (Contents/Grid) so the overlay owns the full screen
             // — a system sheet would otherwise float above the overlay.
             .sheet(isPresented: Binding(
-                get: { portraitDock && !wide && !showContents && !showGrid && boutique == nil },
+                get: { !closing && portraitDock && !wide && !showContents && !showGrid && boutique == nil },
                 // BUG FIX: the guard conditions above drive this binding false as a
                 // SIDE EFFECT of an overlay (Contents / Grid / Boutique) taking the
                 // screen — and the old `set: { portraitDock = $0 }` PERSISTED that
@@ -281,7 +281,9 @@ struct ReaderView: View {
                 // page → no dock, ever). Dismissal is disabled anyway
                 // (`interactiveDismissDisabled`), so the only legitimate write is
                 // the restore.
-                set: { if $0 { portraitDock = true } })) {
+                set: { if $0 { portraitDock = true } }), onDismiss: {
+                    if closing { dismiss() }
+                }) {
                 AnalystDock(model: model, onOpenBoutique: { org, name in boutique = BoutiqueRef(org: org, name: name) })
                     // The resting detent is DERIVED, not chosen: it is exactly the
                     // space the page cannot occupy. The dock therefore rests LARGER
@@ -315,14 +317,20 @@ struct ReaderView: View {
         .task { await debugAutoExitIfRequested() }
     }
 
-    /// DEBUG-only: proves the ⌄ exit path (dismiss()) works without depending on
-    /// a scripted tap landing on the small button. Never ships.
+    /// In portrait the dock owns the active presentation. Let it leave first,
+    /// then close the containing full-screen reader in the sheet's onDismiss.
+    private func closeReader() {
+        if portraitDock && !model.wide && !showContents && !showGrid && boutique == nil {
+            closing = true
+        } else { dismiss() }
+    }
+
     private func debugAutoExitIfRequested() async {
         #if DEBUG
         guard let s = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_AUTOEXIT"],
               let secs = Double(s) else { return }
         try? await Task.sleep(for: .seconds(secs))
-        dismiss()
+        closeReader()
         #endif
     }
 
@@ -370,6 +378,7 @@ struct ReaderView: View {
                     ForEach(model.pagerEntries, id: \.self) { sel in
                         SpreadRest(
                             issue: issue, pages: pagesFor(sel),
+                            onTurn: { model.advance($0) },
                             onDescend: { model.descend(to: $0) },
                             onGrid: { Haptics.detent(); withAnimation(.easeOut(duration: 0.25)) { showGrid = true } },
                             onTapChrome: { withAnimation { chromeShown.toggle() }; if chromeShown { bump() } })
@@ -385,37 +394,16 @@ struct ReaderView: View {
         .onAppear { prefetchNeighbors() }
     }
 
-    /// Warm the pages around the current one so a turn lands on cached bytes: the
-    /// next/prev few at full res, a wider band as thumbnails (near-free at ~11 KB).
+    /// Warm one spread each way. Thumbnails use the same bytes as the page.
     private func prefetchNeighbors() {
         let n = model.page, count = issue.pageCount
-        var full: [URL?] = [], thumb: [URL?] = []
-        for d in 1...3 { for p in [n + d, n - d] where p >= 1 && p <= count {
-            full.append(MagazineService.pageRenderURL(slug: issue.slug, page: p, width: 1400)) } }
-        for d in 1...8 { for p in [n + d, n - d] where p >= 1 && p <= count {
-            thumb.append(MagazineService.pageRenderURL(slug: issue.slug, page: p, width: 200)) } }
-        RemoteImageCache.shared.prefetch(full + thumb)
+        let nearby = [n + 1, n + 2, n - 1, n - 2].filter { $0 >= 1 && $0 <= count }
+        RemoteImageCache.shared.prefetch(nearby.map { MagazineService.pageURL(slug: issue.slug, page: $0) })
     }
 
     private func pagesFor(_ sel: Int) -> [Int] {
         if sel <= 1 { return [1] }
         return sel + 1 <= issue.pageCount ? [sel, sel + 1] : [sel]
-    }
-
-    /// Thin left/right tap targets that turn the page (Haptic tick). Taps only —
-    /// they never swallow the pinch/pan drags that pass through.
-    private var edgeTurnZones: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: 64).contentShape(Rectangle())
-                .onTapGesture { model.advance(-1) }
-            Spacer()
-            Color.clear.frame(width: 64).contentShape(Rectangle())
-                .onTapGesture { model.advance(1) }
-        }
-        // Turns belong to spread rest AND only when the drawer isn't covering the
-        // page (an expanded analyst drawer must not let an edge tap — e.g. near the
-        // Back button — turn the book).
-        .allowsHitTesting(!model.zoomed && model.rung == .spread && (model.wide || model.detent != Self.expandedDetent))
     }
 
     // ─── Chrome: top controls + the live scrubber, auto-hiding ───────────────
@@ -426,7 +414,8 @@ struct ReaderView: View {
             // to the shelf and must never disappear (the owner had to quit the app
             // to get back). Only the scrubber auto-hides for immersion.
             HStack(alignment: .top, spacing: 10) {
-                chromeButton("chevron.down") { Haptics.select(); dismiss() }
+                chromeButton("chevron.down") { Haptics.select(); closeReader() }
+                    .accessibilityLabel("Close issue").accessibilityIdentifier("reader.close")
                 Spacer()
                 VStack(spacing: 1) {
                     Text(issueChrome).font(.avenir(8, .semibold)).kerning(1.4)
@@ -570,7 +559,7 @@ struct ReaderView: View {
             }
             .onEnded { v in
                 if dragY > 130 || v.predictedEndTranslation.height > 340 {
-                    Haptics.select(); dismiss()
+                    Haptics.select(); closeReader()
                 } else {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragY = 0 }
                 }

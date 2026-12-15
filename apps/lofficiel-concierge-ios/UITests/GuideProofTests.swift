@@ -1,0 +1,170 @@
+import XCTest
+
+/// The booking boundary is separate. These checks finish on review and never send.
+final class GuideProofTests: XCTestCase {
+    private let app = XCUIApplication()
+    private let black = "super-black-coffee@2026-12-28"
+    private let peggy = "super-peggy-gou@2026-12-31"
+
+    override func setUp() {
+        continueAfterFailure = false
+        app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-28"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+    }
+
+    private func tap(_ id: String) {
+        precondition(id != "enquiry.send")
+        let button = app.buttons[id].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), id)
+        // SwiftUI reports content underneath a pinned action bar as hittable.
+        // Bring the source link above the bar before interacting with it.
+        let ask = app.buttons["event.ask"].firstMatch
+        if !button.isHittable || id == "event.evidence" && ask.exists && button.frame.maxY >= ask.frame.minY - 16 {
+            app.swipeUp()
+        }
+        if id == "event.evidence" && ask.exists {
+            XCTAssertLessThan(button.frame.midY,ask.frame.minY)
+        }
+        button.tap()
+    }
+
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot:app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testTonightDoesNotReplaceHolidayStay() {
+        tap("guide.consult")
+        tap("consult.people-Increment")
+        tap("taste.dinner")
+        tap("consult.results")
+        let dates = app.staticTexts["match.dates"].firstMatch
+        XCTAssertTrue(dates.waitForExistence(timeout:4))
+        let original = dates.label
+        XCTAssertTrue(original.contains("28 Dec") && original.contains("3 Jan") && original.contains("3 guests"))
+        tap("consult.edit")
+        tap("Close")
+        tap("Choose a date")
+        tap("Today")
+        tap("guide.evening")
+        XCTAssertTrue(app.buttons["guide.row.bonito@2026-12-15"].firstMatch.waitForExistence(timeout:4))
+        XCTAssertFalse(app.buttons["guide.row.camellia@2026-12-15"].exists)
+        capture("Tonight")
+        app.tabBars.buttons["Map"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["guide.evening"].firstMatch.waitForExistence(timeout:4))
+        capture("Tonight map")
+        app.tabBars.buttons["Guide"].firstMatch.tap()
+        tap("guide.consult")
+        let kept = app.staticTexts["consult.kept"].firstMatch
+        XCTAssertTrue(kept.waitForExistence(timeout:4))
+        XCTAssertTrue(kept.label.contains(original))
+        tap("consult.people-Decrement")
+        tap("taste.music")
+        tap("consult.results")
+        XCTAssertTrue(dates.waitForExistence(timeout:4))
+        XCTAssertTrue(dates.label.contains("15 Dec") && dates.label.contains("2 guests") && !dates.label.contains("–"))
+        capture("Tonight for two")
+        tap("match.bonito@2026-12-15")
+        tap("event.ask")
+        tap("enquiry.review")
+        let summary = app.staticTexts["enquiry.summary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout:4))
+        XCTAssertTrue(summary.label.contains("2 guests") && summary.label.contains("Bonito"))
+        capture("Bonito review")
+        tap("enquiry.close")
+        XCTAssertTrue(summary.waitForNonExistence(timeout:4))
+        app.tabBars.buttons["Plans"].firstMatch.tap()
+        tap("plans.consult")
+        tap("consult.results")
+        XCTAssertTrue(dates.waitForExistence(timeout:4))
+        XCTAssertEqual(dates.label,original)
+        capture("Restored stay")
+    }
+
+    func testCompareFromEventPreservesSelection() {
+        tap("guide.row." + black)
+        capture("Compare directly")
+        tap("event.compare")
+        tap("consult.results")
+        tap("consult.compare")
+        XCTAssertTrue(app.buttons["compare." + black].firstMatch.waitForExistence(timeout:4))
+        tap("compare." + peggy)
+        tap("compare.apply")
+        XCTAssertTrue(app.buttons["match." + black].firstMatch.waitForExistence(timeout:4))
+        XCTAssertTrue(app.buttons["match." + peggy].exists)
+        XCTAssertTrue(app.buttons["All matches"].exists)
+    }
+
+    func testSearchSourceAndMapForSameEvent() {
+        tap("Search the island")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout:4))
+        search.tap()
+        search.typeText("Peggy")
+        tap("find." + peggy)
+        tap("guide.save." + peggy)
+        let saved = app.buttons["guide.save." + peggy].firstMatch
+        XCTAssertTrue(saved.label.contains("Remove from plans"))
+        capture("Saved from search")
+        tap("event.evidence")
+        XCTAssertTrue(app.navigationBars["Gyp Sea Beach"].firstMatch.waitForExistence(timeout:5))
+        capture("Peggy sources")
+        tap("source.close")
+        tap("event.map")
+        XCTAssertTrue(app.buttons["Open Peggy Gou"].firstMatch.waitForExistence(timeout:5))
+        capture("Peggy on the map")
+        app.tabBars.buttons["Plans"].firstMatch.tap()
+        XCTAssertTrue(saved.waitForExistence(timeout:5))
+        XCTAssertTrue(saved.label.contains("Remove from plans"))
+        capture("Peggy in plans")
+    }
+
+    func testTasteChangesRecommendationForSamePair() {
+        tap("guide.consult")
+        tap("consult.people-Increment")
+        tap("consult.people-Increment")
+        tap("taste.music")
+        tap("taste.deep")
+        tap("consult.results")
+        tap("consult.compare")
+        tap("compare." + black)
+        tap("compare." + peggy)
+        tap("compare.apply")
+        let first = app.buttons["match." + black].firstMatch
+        let second = app.buttons["match." + peggy].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        XCTAssertLessThan(first.frame.minY,second.frame.minY)
+        capture("Deep house")
+        tap("consult.edit")
+        tap("taste.deep")
+        tap("taste.disco")
+        tap("consult.results")
+        XCTAssertTrue(second.waitForExistence(timeout: 4))
+        XCTAssertLessThan(second.frame.minY,first.frame.minY)
+        XCTAssertTrue(app.buttons["All matches"].exists)
+        capture("Disco")
+        tap("match." + peggy)
+        tap("event.ask")
+        tap("enquiry.review")
+        let summary = app.staticTexts["enquiry.summary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 4))
+        XCTAssertTrue(summary.label.contains("Peggy Gou"))
+        XCTAssertTrue(summary.label.contains("4 guests"))
+        XCTAssertTrue(app.buttons["enquiry.send"].exists)
+        capture("Peggy review")
+    }
+
+    func testReadingRoomCanCloseWhileBottomDrawerIsVisible() {
+        app.tabBars.buttons["Magazine"].firstMatch.tap()
+        tap("issue.lofficiel-stbarth-02")
+        XCTAssertTrue(app.buttons["reader.close"].firstMatch.waitForExistence(timeout:5))
+        capture("Reading room")
+        tap("reader.close")
+        XCTAssertTrue(app.buttons["issue.lofficiel-stbarth-02"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["reader.close"].firstMatch.waitForNonExistence(timeout: 4))
+    }
+}

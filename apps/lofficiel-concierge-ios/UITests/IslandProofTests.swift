@@ -17,6 +17,7 @@ final class IslandProofTests: XCTestCase {
         continueAfterFailure = true
         app = XCUIApplication()
         app.launchEnvironment["LOFFICIEL_UITEST"] = "1"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "operations"
         app.launchArguments += ["-mapImagery", "NO"]   // the default map, not a toggle left on by an earlier run
     }
 
