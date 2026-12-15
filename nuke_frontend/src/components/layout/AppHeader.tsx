@@ -1,5 +1,6 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { Bookmark, Menu, Search, X } from 'lucide-react';
 import { PrefetchLink } from '../PrefetchLink';
 import { useHeaderHeight } from './hooks/useHeaderHeight';
 import { useSession } from './hooks/useSession';
@@ -15,6 +16,7 @@ import ActivityLauncher from './ActivityLauncher';
 import './AppHeader.css';
 
 interface AppHeaderProps {
+  discovery?: boolean;
   onOpenNotifications: () => void;
 }
 
@@ -35,6 +37,7 @@ const SIGNED_IN_NAV_LINKS = [{ label: 'Work', to: '/work' }, { label: 'Messages'
  * [NUKE wordmark]  [nav links]  [command input (1fr)]  [upload + user]
  */
 export const AppHeader: React.FC<AppHeaderProps> = ({
+  discovery = false,
   onOpenNotifications,
 }) => {
   const headerRef = useRef<HTMLDivElement>(null);
@@ -49,18 +52,41 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const location = useLocation();
 
   const [showUserDropdown, setShowUserDropdown] = useState(false);
+  const [panel, setPanel] = useState<'search' | 'menu' | null>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { setPanel(null); }, [location]);
+  useEffect(() => {
+    if (!discovery || !panel) return;
+    const dismiss = (event: Event) => {
+      if (!headerRef.current?.contains(event.target as Node)) setPanel(null);
+    };
+    if (panel === 'search') headerRef.current?.querySelector('input')?.focus();
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [discovery, panel]);
 
   // Global Cmd+K — focus the command input
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        if (document.querySelector('dialog[open]')) return;
         e.preventDefault();
+        if (discovery) {
+          setPanel('search');
+          headerRef.current?.querySelector('input')?.focus();
+          return;
+        }
         document.dispatchEvent(new CustomEvent('nuke:focus-command'));
       }
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, []);
+  }, [discovery]);
 
   const isActive = (to: string) => {
     if (to.includes('?tab=')) {
@@ -72,6 +98,49 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     return location.pathname.startsWith(to);
   };
 
+  if (discovery) {
+    const book = new URLSearchParams(location.search).get('tab') === 'notebook';
+    const links = [{ label: 'Discover', to: '/' }, NAV_LINKS[0], { label: 'Map', to: '/map' }, NAV_LINKS[1], NAV_LINKS[3]];
+    return (
+      <div className="discover-bar" ref={headerRef} onKeyDown={e => {
+        if (e.key !== 'Escape' || !panel) return;
+        (panel === 'menu' ? menuButton : searchButton).current?.focus();
+        setPanel(null);
+      }}>
+        <div className="discover-width discover-bar-row">
+          <PrefetchLink className="discover-mark" to="/" aria-label={(brand?.name || 'Nuke') + ' home'}
+            onClick={() => window.scrollTo(0, 0)}>{brand?.name || 'NUKE'}</PrefetchLink>
+          <nav aria-label="Main navigation">
+            {links.map(({ label, to }) => <PrefetchLink key={to} to={to}
+              aria-current={to === '/' && !book ? 'page' : undefined}>{label}</PrefetchLink>)}
+          </nav>
+          <button type="button" ref={searchButton} aria-expanded={panel === 'search'}
+            aria-label="Search" title="Search (⌘ K)" onClick={() => setPanel(panel === 'search' ? null : 'search')}>
+            {panel === 'search' ? <X /> : <Search />}
+          </button>
+          <PrefetchLink to="/?tab=notebook" aria-label="Notebook" className="discover-book-link" aria-current={book ? 'page' : undefined}>
+            <Bookmark fill={book ? 'currentColor' : 'none'} /><span>Notebook</span>
+          </PrefetchLink>
+          <GlobalUploadIndicator />
+          {session ? <>
+            <ActivityLauncher userId={userId} onOpenNotifications={onOpenNotifications} />
+            <UserArea session={session} userProfile={userProfile} unreadCount={unreadCount} onClick={() => setShowUserDropdown(true)} />
+          </> : <PrefetchLink className="discover-login" to="/login">Sign in</PrefetchLink>}
+          <button type="button" ref={menuButton} aria-label="Menu" aria-expanded={panel === 'menu'}
+            onClick={() => setPanel(panel === 'menu' ? null : 'menu')}>{panel === 'menu' ? <X /> : <Menu />}</button>
+          {panel === 'menu' && <nav aria-label="All sections" className="discover-menu">
+            {[...links, ...NAV_LINKS.slice(4), ...(session ? SIGNED_IN_NAV_LINKS : [{ label: 'Sign in', to: '/login' }]),
+              { label: 'Add a vehicle', to: '/vehicle/add' }].map(({ label, to }) =>
+              <PrefetchLink key={to} to={to}>{label}</PrefetchLink>)}
+            {themeCtx && <button type="button" onClick={themeCtx.toggleTheme}>Use {themeCtx.theme === 'dark' ? 'light' : 'dark'} theme</button>}
+          </nav>}
+        </div>
+        {panel === 'search' && <div className="discover-width discover-search"><HeaderSearch /></div>}
+        {session && <UserDropdown isOpen={showUserDropdown} onClose={() => setShowUserDropdown(false)}
+          session={session} isAdmin={isAdmin} unreadCount={unreadCount} onOpenNotifications={onOpenNotifications} />}
+      </div>
+    );
+  }
   return (
     <div className="header-wrapper" ref={headerRef}>
       <div className="header">

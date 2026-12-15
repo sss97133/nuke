@@ -1,0 +1,121 @@
+import { useEffect, useState } from 'react';
+import { getVehicleProfileUrl } from '../../hooks/usePageTitle';
+import { keyFor, nameOf, profileFromKey, type Find } from './homeFinds';
+import { sourceLink, sourceName } from './useCapturedListings';
+import { listingFacts } from './listingLabels';
+
+export type Page = {
+  key: string;
+  title: string;
+  note: string;
+  url: string;
+  savedAt: number;
+  source?: string;
+  receipt?: { text: string; observed: number };
+};
+
+export function noteUrl(text: string) {
+  try {
+    const url = new URL(text);
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
+  } catch { /* Incomplete note or invalid link. */ }
+  return null;
+}
+
+// Suggestions stay on this device. A person looking for help and open to
+// selling has not offered a verified vehicle, price or deadline to Nuke.
+export function cues(text: string) {
+  const help = /\b(?:looking for (?:someone|help|a shop)|need(?:s|ing)? (?:some )?help|help (?:wanted|with)|who can (?:help|finish))\b/i.test(text);
+  const excludes = /\b(?:no longer|not|never|won[’']t|don[’']t|wouldn[’']t|isn[’']t|can[’']t|no plans to)\b[^.!?\n]{0,30}\b(?:sell|selling|for sale)\b/i.test(text);
+  const conditional = !excludes && /\b(?:would (?:also )?(?:consider|be willing to)|willing to|open to|might|may|could)\s+(?:also )?sell(?:ing)?\b/i.test(text);
+  const parked = text.match(/\b(?:off (?:the )?road|parked|in storage) since ((?:19|20)\d{2})\b/i)?.[0];
+  return [help && 'Help wanted', conditional && 'Would consider selling', parked].filter(Boolean) as string[];
+}
+
+function receiptText(f: Find) {
+  return f.kind === 'auction' ? f.title :
+    [f.headline, listingFacts(f.row).title, f.row.condition, f.row.city, f.row.region].filter(Boolean).join(' · ');
+}
+
+export function clip(f: Find, note = ''): Page {
+  return { key: f.key, title: nameOf(f), note, url: f.url, source: f.source, savedAt: Date.now(),
+    receipt: { text: receiptText(f), observed: f.observed } };
+}
+
+// Never derive a citation from a saved page. It can contain private text.
+export function citation(f: Find, excerpt: { at: string; detail?: string } | null) {
+  return [
+    f.kind === 'auction' ? f.title : nameOf(f) + ' · ' + receiptText(f),
+    sourceName(f.source) + ' · Observed ' + new Date(f.observed).toISOString(),
+    excerpt?.detail && '“' + excerpt.detail + '” · Captured ' + excerpt.at,
+    f.url, getVehicleProfileUrl(f.id),
+  ].filter(Boolean).join('\n');
+}
+
+export function readingList(pages: Page[]) {
+  return pages.map(p => [
+    p.title, 'Saved ' + new Date(p.savedAt).toISOString(),
+    p.note && '\n' + p.note + '\n',
+    p.source && sourceName(p.source),
+    p.receipt && p.receipt.text + ' · Observed ' + new Date(p.receipt.observed).toISOString(),
+    p.url, profileFromKey(p.key) && getVehicleProfileUrl(p.key.split('.')[1]),
+  ].filter(Boolean).join('\n')).join('\n\n—\n\n');
+}
+
+function valid(page: Page) {
+  if (!page || typeof page.key !== 'string' || typeof page.title !== 'string' || !page.title.trim() ||
+      typeof page.url !== 'string' || typeof page.note !== 'string' ||
+      !Number.isFinite(page.savedAt) || !Number.isFinite(new Date(page.savedAt).getTime())) return false;
+  if (page.receipt && (typeof page.receipt.text !== 'string' || !Number.isFinite(page.receipt.observed) ||
+      !Number.isFinite(new Date(page.receipt.observed).getTime()))) return false;
+  if (page.key.startsWith('note.')) return !page.source && (!page.url || !!noteUrl(page.url));
+  const [kind, id, event] = page.key.split('.');
+  return !!profileFromKey(page.key) && !!page.source && (page.source === 'bat') === (kind === 'lot') &&
+    !!sourceLink(page.source, page.url) && page.key === keyFor(id, page.url, kind === 'ask' ? event : undefined);
+}
+
+export function pagesFrom(text: string | null): Page[] {
+  const saved = JSON.parse(text || '[]');
+  if (!Array.isArray(saved)) throw Error('Unreadable notebook');
+  return saved.filter(valid);
+}
+
+// Only an explicit save goes into persistent storage. Never store a bid,
+// availability, the listing body, or an expiring thumbnail as a current fact.
+export function useNotebook(viewer: string) {
+  const key = 'nuke:discovery-notes:1:' + viewer;
+  const [pages, setPages] = useState<Page[]>(() => {
+    try { return pagesFrom(localStorage.getItem(key)); } catch { return []; }
+  });
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const update = (e: StorageEvent) => {
+      if (e.key === key || !e.key) {
+        try { setPages(pagesFrom(e.newValue)); }
+        catch { setError('This notebook could not be read.'); }
+      }
+    };
+    window.addEventListener('storage', update);
+    return () => window.removeEventListener('storage', update);
+  }, [key]);
+
+  const write = (target: string, page?: Page) => {
+    try {
+      const current = pagesFrom(localStorage.getItem(key)).filter(p => p.key !== target);
+      if (page) {
+        if (!valid(page)) throw Error('Invalid entry');
+        current.unshift(page);
+      }
+      localStorage.setItem(key, JSON.stringify(current));
+      setPages(current);
+      setError('');
+      return true;
+    } catch {
+      setError('Couldn’t save changes in this browser. Check storage and try again.');
+      return false;
+    }
+  };
+  return { pages, error, save: (page: Page) => write(page.key, page), remove: (page: Page) => write(page.key) };
+}
+
+export type Notebook = ReturnType<typeof useNotebook>;
