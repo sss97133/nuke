@@ -1,0 +1,216 @@
+// MyAgentsTests.swift — the profile's Agents section: both contract samples decode whole, an answer full of nulls
+// decodes and prints no zero, and the words, day squares and photo tiles follow the rows.
+
+import XCTest
+@testable import NukeCapture
+
+final class MyAgentsTests: XCTestCase {
+    private func sample() throws -> MyAgents { try JobReaders.decode(MyAgents.self, from: Data(AgentFixtures.usageSample.utf8)) }
+    private func outputs() throws -> AgentOutputs { try JobReaders.decode(AgentOutputs.self, from: Data(AgentFixtures.outputsSample.utf8)) }
+
+    /// One agent around the parts a test cares about.
+    private func agent(_ key: String = "claude", usage: String = "null", outputs: String = "null", connected: Bool = false,
+                       connections: String = "[]") throws -> MyAgent {
+        try JobReaders.decode(MyAgent.self, from: Data("""
+            {"agent":"\(key)","name":"Agent","connected":\(connected),"usage":\(usage),"outputs":\(outputs),"connections":\(connections)}
+            """.utf8))
+    }
+
+    // MARK: The contract's samples
+
+    func testUsageSampleDecodesWhole() throws {
+        let read = try sample()
+        XCTAssertEqual(read.agents.map(\.agent), ["claude", "other", "chatgpt", "cursor", "grok"], "the server's order, nobody dropped")
+        XCTAssertEqual(read.days, 30)
+        XCTAssertEqual(read.window?.count, 30)
+        XCTAssertEqual(read.serverURL, "https://nuke.ag/mcp")
+
+        let claude = try XCTUnwrap(read.agent("claude")), usage = try XCTUnwrap(claude.usage)
+        XCTAssertEqual([usage.reads, usage.reads_asked, usage.attempts, usage.priced, usage.plan_limit_days], [5, 11, 9, 1, 2])
+        XCTAssertEqual(usage.by_day?.map(\.reads), [1, 4])
+        XCTAssertEqual(usage.by_payer?.map(\.paid_by), ["own_plan", nil])
+        XCTAssertEqual(usage.by_action?.map { "\(AgentWords.action($0.action)): \(AgentWords.asked($0))" },
+                       ["First reads: 3 · 2 failed", "Deep reads: 2 · 2 failed", "Submit observation: 2 calls · 1 failed", "Query library: 1 call"])
+        XCTAssertEqual(claude.connections?.count, 2, "each sign-in of the same agent")
+        XCTAssertEqual(claude.connections?.first?.returns_to, "claude.ai")
+        XCTAssertNotNil(claude.connect?.oneTap)
+        XCTAssertNil(try XCTUnwrap(read.agent("chatgpt")?.connect).oneTap, "its page takes no address in the link")
+    }
+
+    func testRowsAreConnectedOrWorkedAndTheRestShareOneRow() throws {
+        let read = try sample()
+        XCTAssertEqual(read.rows.map(\.agent), ["claude", "other", "chatgpt"])
+        XCTAssertEqual(read.connectable.map(\.agent), ["cursor", "grok"], "Cursor's ended sign-in did nothing, so it is offered again")
+    }
+
+    func testSampleRowsInWords() throws {
+        let read = try sample()
+        func line(_ key: String) throws -> String { AgentWords.line(try XCTUnwrap(read.agent(key))) }
+        XCTAssertEqual(try line("claude"), "5 photos read · 3 facts on 1 car")
+        XCTAssertEqual(try line("other"), "MCP CLI Proxy · localhost", "an unknown client is told apart by where it signs in")
+        XCTAssertEqual(try line("chatgpt"), "1 fact on 1 car")
+        XCTAssertTrue(AgentWords.hitLimit(try XCTUnwrap(read.agent("claude")), on: read.to))
+        XCTAssertEqual(AgentsSection.footer(read),
+                       "Counts are all time; squares are photo reads a day for 30 days. Orange means its plan ran out.")
+    }
+
+    func testOutputsSampleFoldsTwoReadsOfOnePhotoIntoOneTile() throws {
+        let read = try outputs()
+        XCTAssertEqual(read.next_before, 4)
+        XCTAssertEqual(read.cars?.items.map(\.facts), [3])
+        XCTAssertEqual(read.photos.items.map(\.id), [24, 13, 5, 4])
+        let tiles = AgentPhoto.fold(read.photos.items)
+        XCTAssertEqual(tiles.map { $0.readings.map(\.id) }, [[24], [13, 4], [5]])
+        XCTAssertEqual(tiles[1].readings.filter(\.hasWords).map(\.id), [4], "the deep read said nothing here; the first read did")
+        let deep = try XCTUnwrap(tiles[2].readings.first)
+        XCTAssertEqual(deep.values.map { "\($0.label): \($0.value)" }, ["Scene: Undercarriage", "Rust: Surface rust"])
+    }
+
+    func testALaterPageAddsToATileAlreadyShown() throws {
+        let all = try outputs().photos.items
+        let tiles = AgentPhoto.fold([all[3]], into: AgentPhoto.fold(Array(all.prefix(3))))
+        XCTAssertEqual(tiles.map { $0.readings.map(\.id) }, [[24], [13, 4], [5]])
+        XCTAssertEqual(AgentPhoto.fold(all, into: tiles).map { $0.readings.count }, [1, 2, 1], "a page read twice adds nothing")
+    }
+
+    // MARK: Nulls
+
+    func testNullHeavyAnswerDecodesAndPrintsNoZero() throws {
+        let read = try JobReaders.decode(MyAgents.self, from: Data("""
+            {"from":null,"to":null,"days":null,"server_url":null,"as_of":null,"agents":[
+              {"agent":"claude","name":"Claude","connected":null,"usage":null,"outputs":null,"connect":null,"connections":null,
+               "last_active_at":null,"plan_usage_url":null},
+              {"agent":"api","name":"Your code","connected":true,"connections":[{"id":"x","client":null,"returns_to":null,"connected_at":null,
+               "last_seen_at":null,"expires_at":null}],"outputs":{"photos_read":null,"facts":null,"cars":null},
+               "usage":{"reads":null,"reads_asked":null,"calls":null,"attempts":null,"priced":null,"by_day":null,"by_payer":null,
+                        "input_tokens":null,"output_tokens":null,"list_cost_usd":null,"plan_limit_days":null,"plan_limit_last_at":null}},
+              {"name":"no key, so it can't be shown"}]}
+            """.utf8))
+        XCTAssertEqual(read.agents.map(\.agent), ["claude", "api"], "one unreadable agent doesn't cost the others")
+        XCTAssertEqual(read.rows.map(\.agent), ["api"])
+        XCTAssertTrue(read.connectable.isEmpty, "nothing to open, so nothing is offered")
+        XCTAssertNil(read.window)
+
+        let code = try XCTUnwrap(read.rows.first), usage = try XCTUnwrap(code.usage)
+        XCTAssertEqual(AgentWords.line(code), "Nothing recorded yet")
+        XCTAssertEqual(AgentWords.client(try XCTUnwrap(code.connections?.first), of: code), "Your code")
+        XCTAssertEqual(AgentWords.noReads(code, days: 30), AgentWords.notRecorded)
+        XCTAssertFalse(AgentWords.hitLimit(code, on: nil))
+        XCTAssertNil(AgentWords.tokens(usage))
+        XCTAssertNil(AgentWords.priced(usage))
+        XCTAssertNil(AgentWords.unbilled(usage))
+        XCTAssertNil(usage.by_action, "a reader older than the field still answers")
+        XCTAssertEqual(AgentsSection.footer(read), "Counts are all time.")
+
+        let photos = try JobReaders.decode(AgentOutputs.self, from: Data("""
+            {"agent":"claude","photos":[{"id":1,"at":null,"model":null,"stage":null,"said":null,"answers":null,"vehicle":null,"vehicle_id":null,
+              "image_id":"20000000-0000-4000-8000-000000001012"}],"cars":null,"next_before":null}
+            """.utf8))
+        XCTAssertEqual(photos.photos.items.count, 1)
+        XCTAssertFalse(try XCTUnwrap(photos.photos.items.first).hasWords)
+        XCTAssertNil(photos.cars)
+    }
+
+    func testNullUsageSaysWhichKindOfNothing() throws {
+        XCTAssertEqual(AgentWords.noReads(try agent(), days: 30), "Usage not recorded")
+        XCTAssertEqual(AgentWords.noReads(try agent(outputs: #"{"photos_read":12,"facts":0,"cars":0}"#), days: 7), "No photo reads in 7 days",
+                       "Nuke has seen this one read photos, just not lately")
+        XCTAssertEqual(AgentWords.noReads(try agent(usage: #"{"reads":0,"reads_asked":0,"calls":1204}"#), days: 30), "1,204 calls in 30 days")
+        XCTAssertNil(AgentWords.noReads(try agent(usage: #"{"reads":0,"reads_asked":6}"#), days: 30), "asked and stopped: the squares show it")
+    }
+
+    // MARK: Words
+
+    func testPayersInPlainWords() {
+        XCTAssertEqual(["own_plan", "nuke_plan", "on_demand", "api", "nuke", nil].map(AgentWords.payer),
+                       ["On your plan", "In your Nuke plan", "On demand", "API", "Paid by Nuke", "Payer not recorded"])
+        XCTAssertEqual(AgentWords.payer("team_plan"), "Team plan", "a payer newer than this build is still named")
+    }
+
+    func testPriceSaysWhatItCoversAndWhatWasBilled() throws {
+        let usage = try XCTUnwrap(sample().agent("claude")?.usage)
+        XCTAssertEqual(AgentWords.price(usage.list_cost_usd), "$0.11", "cents survive")
+        XCTAssertEqual(AgentWords.tokens(usage), "2,108 in · 114 out")
+        XCTAssertEqual(AgentWords.priced(usage), "1 of 9 attempts priced")
+        XCTAssertEqual(AgentWords.unbilled(usage), "Nothing was billed for reads on your plan.")
+        XCTAssertEqual(AgentWords.paid(try XCTUnwrap(usage.by_payer?.first), among: 2), "4 reads · 3 calls", "no price beside a plan that wasn't billed")
+        XCTAssertEqual(AgentWords.price(0.004), "under $0.01")
+        XCTAssertNil(AgentWords.price(0))
+
+        func paidBy(_ payer: String) throws -> MyAgent.Usage {
+            try XCTUnwrap(agent(usage: #"{"attempts":3,"priced":3,"list_cost_usd":1.5,"by_payer":[{"paid_by":"\#(payer)","reads":3,"list_cost_usd":1.5}]}"#).usage)
+        }
+        XCTAssertEqual(AgentWords.unbilled(try paidBy("own_plan")), "Nothing was billed.")
+        XCTAssertNil(AgentWords.unbilled(try paidBy("api")), "an API call is billed, so nothing is claimed")
+        let api = try XCTUnwrap(try paidBy("api").by_payer?.first)
+        XCTAssertEqual(AgentWords.paid(api, among: 2), "3 reads · $1.50 list")
+        XCTAssertEqual(AgentWords.paid(api, among: 1), "3 reads", "one payer's price is the total, said once")
+    }
+
+    func testAnActionThatFinishedNothingPrintsNoZero() throws {
+        func words(_ json: String) throws -> String {
+            let a = try JobReaders.decode(MyAgent.Usage.Action.self, from: Data(json.utf8))
+            return "\(AgentWords.action(a.action)): \(AgentWords.asked(a))"
+        }
+        XCTAssertEqual(try words(#"{"action":"deep_reading","reads":0,"calls":0,"failed":0}"#), "Deep reads: None finished", "every one met the plan's limit")
+        XCTAssertEqual(try words(#"{"action":"classifier","reads":0,"failed":1204}"#), "First reads: 1,204 failed")
+        XCTAssertEqual(try words(#"{"action":null,"calls":1}"#), "Action not recorded: 1 call")
+    }
+
+    func testTheLastLimitReadsAsWords() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), iso = ISO8601DateFormatter()
+        XCTAssertEqual(AgentWords.last(iso.string(from: now.addingTimeInterval(-300)), now: now), "last 5m ago")
+        XCTAssertEqual(AgentWords.last(iso.string(from: now), now: now), "just now")
+        XCTAssertNil(AgentWords.last(nil, now: now))
+    }
+
+    func testPlanLimitTodayIsOnlyToday() throws {
+        let read = try sample(), claude = try XCTUnwrap(read.agent("claude"))
+        XCTAssertTrue(AgentWords.hitLimit(claude, on: "2026-12-15"))
+        XCTAssertTrue(AgentWords.hitLimit(claude, on: "2026-12-12"))
+        XCTAssertFalse(AgentWords.hitLimit(claude, on: "2026-12-14"))
+        XCTAssertFalse(AgentWords.hitLimit(try XCTUnwrap(read.agent("chatgpt")), on: read.to))
+    }
+
+    func testATappedDayReadsItsOwnNumbers() throws {
+        let read = try sample(), usage = try XCTUnwrap(read.agent("claude")?.usage), window = try XCTUnwrap(read.window)
+        XCTAssertEqual(AgentWords.day(window.end, of: usage), "Dec 15: 4 of 9 photo reads finished, plan limit hit")
+        XCTAssertEqual(AgentWords.day(window.end - 1, of: usage), "Dec 14: no photo reads")
+        XCTAssertEqual(AgentWords.reads(1284, of: 1284), "1,284 photo reads")
+        XCTAssertEqual(AgentWords.reads(1, of: nil), "1 photo read")
+    }
+
+    // MARK: Squares
+
+    func testThirtyDaysAreOneRowAndNinetyAreWeekColumns() throws {
+        let month = try XCTUnwrap(AgentWindow(from: "2026-11-16", to: "2026-12-15"))
+        XCTAssertEqual([month.rows, month.first, month.square("2026-11-16"), month.square("2026-12-15")], [1, 0, 0, 29])
+        XCTAssertNil(month.square("2026-11-15"))
+        let quarter = try XCTUnwrap(AgentWindow(from: "2026-09-17", to: "2026-12-15"))
+        XCTAssertEqual([quarter.count, quarter.rows, quarter.first], [90, 7, 3], "2026-09-17 is a Thursday, so Monday to Wednesday stay blank")
+        XCTAssertEqual(quarter.square("2026-09-21"), 7, "the next Monday opens the second column")
+        XCTAssertNil(AgentWindow(from: "2026-12-15", to: "2026-11-16"))
+    }
+
+    func testATapFindsTheDayUnderIt() throws {
+        let width: CGFloat = 29.84 * 10   // ten points a cell
+        let month = try XCTUnwrap(AgentWindow(from: "2026-11-16", to: "2026-12-15"))
+        XCTAssertEqual(month.day(at: CGPoint(x: 4, y: -5), width: width), month.start, "a strip is tapped anywhere near it")
+        XCTAssertEqual(month.day(at: CGPoint(x: 295, y: 12), width: width), month.end)
+        let quarter = try XCTUnwrap(AgentWindow(from: "2026-09-17", to: "2026-12-15"))
+        XCTAssertNil(quarter.day(at: CGPoint(x: 4, y: 4), width: width), "the blank Monday before the window")
+        XCTAssertEqual(quarter.day(at: CGPoint(x: 4, y: 34), width: width), quarter.start)
+        XCTAssertEqual(quarter.day(at: CGPoint(x: 14, y: 4), width: width), quarter.start + 4)
+        XCTAssertNil(quarter.day(at: CGPoint(x: 200, y: 4), width: width), "past the last week")
+    }
+
+    func testOneScaleForEveryAgent() throws {
+        let read = try JobReaders.decode(MyAgents.self, from: Data("""
+            {"from":"2026-12-09","to":"2026-12-15","days":7,"agents":[
+              {"agent":"claude","name":"Claude","usage":{"by_day":[{"day":"2026-12-14","reads":100},{"day":"2026-12-15","reads":80}]}},
+              {"agent":"grok","name":"Grok","usage":{"by_day":[{"day":"2026-12-14","reads":1},{"day":"2026-12-15","reads":2}]}}]}
+            """.utf8))
+        XCTAssertEqual(read.steps, [2, 80, 100])
+        XCTAssertEqual([1, 2, 80, 100].map { DayHeat.heat($0, steps: read.steps) }, [3, 3, 4, 5], "a quiet agent stays pale beside a busy one")
+    }
+}

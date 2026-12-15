@@ -412,6 +412,7 @@ enum FixtureBackend {
         if scenario == "research-photo", path == "/rest/v1/vehicle_images" {
             return ResearchPhotoFixtures.imageRow(url)
         }
+        if let rows = AgentFixtures.rows(url) { return rows }
         if scenario.hasPrefix("zip-area-"), path == "/functions/v1/map-vehicles" { return zipAreaPage(request) }
         if scenario == "zip-search-controls", path == "/functions/v1/map-vehicles" {
             guard let data = FixtureURLProtocol.body(of: request),
@@ -604,6 +605,7 @@ enum FixtureBackend {
             let name = String(path.dropFirst("/rest/v1/rpc/".count))
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             if let response = CardProductionFixtures.reply(name, args) { return response }
+            if let response = AgentFixtures.reply(name, args) { return response }
             if scenario == "map-timing-record", name == "map_sale_timing" {
                 let selected = args["p_bucket"] as? Int == 2
                 let records = selected ? #"[{"id":"00000000-0000-4000-8000-00000000e275","title":"Fixture truck","source":"fixture","listing_url":"","group_day":"2026-11-24","outcome":"sold"}]"# : "[]"
@@ -1060,6 +1062,7 @@ enum FixtureBackend {
 
     private static func writer(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         switch name {
+        case "disconnect_assistant": return AgentFixtures.disconnect(args)
         case "record_my_research_signals" where ResearchActivityFixtures.capturesPanels:
             return ResearchActivityFixtures.receive(args)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
@@ -1286,6 +1289,10 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
         }
         if FixtureBackend.scenario == "research-photo", request.url == ResearchPhotoFixtures.assetURL {
             deliver(status: 200, data: ResearchPhotoFixtures.png, contentType: "image/png")
+            return
+        }
+        if let png = AgentFixtures.png(request.url) {
+            deliver(status: 200, data: png, contentType: "image/png")
             return
         }
         if let (bytes, mime) = WorkingConceptFixtures.asset(request.url) {

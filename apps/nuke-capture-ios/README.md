@@ -250,6 +250,15 @@ Standing rules the code carries:
   stalling relations, warmest first: "only show active orgs. its annoying that evening side projects surface to top
   billing." Membership still
   decides permissions and the contributor gate (`fetchActiveOrgMemberships`).
+- **Agents: what each one used and made.** Owner direction, 2026-12-15: "user profile should be able to connect
+  subscriptions and see their usage and outputs, all the agents." The own profile's section (`Profile/AgentsSection.swift`,
+  `AgentPage.swift`, models and words in `MyAgents.swift`) renders `my_agent_usage` and `my_agent_outputs` in the server's
+  order and adds up nothing itself. Two counts stay apart in words: `usage.reads` is photo reads in the window (one photo
+  can be read twice), `outputs.photos_read` is distinct photos, all time. `usage` null means no usage row in the window and
+  is said, never printed as 0. Days use the garage card's square (`DaySquares.swift`) on one scale for all agents. Photos
+  come as ids and load only through `VehicleImageLoader.images(ids:)`, the gallery's gate; one the gate withholds keeps its
+  tile and the agent's words, without pixels. Until the server has the reader the section does not show. Fixtures:
+  `NUKE_FIXTURE_AGENTS=1|new` (`Debug/Fixtures/AgentFixtures.swift`, which also holds the contract's samples).
 - **Newest first.** Each sync pass leads with the last three days, newest first, ahead of the watermark window, and an
   original that lives only in iCloud goes to the backfill queue (the background job downloads it on Wi-Fi) instead of
   holding the watermark. On 2026-10-15 the owner's window sat in June; every open re-read the same 200 iCloud-only June

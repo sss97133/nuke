@@ -123,6 +123,16 @@ enum VehicleImageLoader {
         return try await rows(key("image", idString)) { gated().eq("id", value: idString).limit(1) }
     }
 
+    /// Rows by id, through the same gate, in no set order. An id the gate withholds is absent.
+    static func images(ids: [UUID]) async throws -> [VehicleGalleryImage] {
+        guard !ids.isEmpty else { return [] }
+        let viewer = SupabaseService.currentUserId
+        let photos: [VehicleGalleryImage] = try await gated()
+            .in("id", values: ids.map { $0.uuidString.lowercased() }).execute().value
+        guard !Task.isCancelled, SupabaseService.currentUserId == viewer else { throw CancellationError() }
+        return photos
+    }
+
     /// A source photo must still belong to this vehicle and pass the current viewer's gallery gate.
     /// Do not use the short-lived gallery cache here: a withdrawn or moved source needs a fresh read.
     static func currentSourceImage(id: UUID, vehicleId: String) async throws -> VehicleGalleryImage? {

@@ -189,18 +189,22 @@ struct AnalyzedPhotosView: View {
 }
 
 /// One square cell in the contact sheet. Remote thumb only — full-res lives in
-/// the evidence viewer.
-private struct AnalyzedGridCell: View {
+/// the evidence viewer. No url means no pixels to wait for, so it never spins.
+struct AnalyzedGridCell: View {
     let url: URL?
 
     var body: some View {
         Color(.secondarySystemFill)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                CachedAsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    ProgressView().scaleEffect(0.7)
+                if let url {
+                    CachedAsyncImage(url: url) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        ProgressView().scaleEffect(0.7)
+                    }
+                } else {
+                    Image(systemName: "eye.slash").foregroundStyle(.tertiary)
                 }
             }
             .clipped()
@@ -216,6 +220,9 @@ private struct AnalyzedGridCell: View {
 /// the SAME evidence surface — one analysis view, never a parallel one.
 struct AnalyzedEvidenceView: View {
     let photo: AnalyzedPhoto
+    /// What one agent read in this photo, newest first. When any of it has words, those are the analysis shown and the
+    /// merged deep read is not fetched, so nothing prints twice.
+    var agentReadings: [AgentReading] = []
     @Environment(\.dismiss) private var dismiss
 
     // The deep verdict (get_image_deep_analysis). Loads after the view appears;
@@ -246,14 +253,21 @@ struct AnalyzedEvidenceView: View {
 
                 VStack(spacing: 0) {
                     // A screen-sized render (2048 px), not the raw original.
-                    CachedAsyncImage(url: NukeImage.thumb(photo.url, width: 2048)) { image in
-                        image.resizable().scaledToFit()
-                    } placeholder: {
-                        ProgressView().tint(.white)
+                    Group {
+                        if let url = NukeImage.thumb(photo.url, width: 2048) {
+                            CachedAsyncImage(url: url) { image in
+                                image.resizable().scaledToFit()
+                            } placeholder: {
+                                ProgressView().tint(.white)
+                            }
+                        } else {
+                            Label("Nuke's gallery doesn't show this photo.", systemImage: "eye.slash")
+                                .font(.footnote).foregroundStyle(.white.opacity(0.6))
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    EvidenceRail(photo: photo, deep: deep,
+                    EvidenceRail(photo: photo, agentReadings: agentReadings.filter(\.hasWords), deep: deep,
                                  isLoading: !deepLoaded, readFailed: deepReadFailed,
                                  onRetry: { deepRetryAttempt += 1 }, movedTo: movedTo,
                                  onReassign: photo.vehicle_id == nil ? nil : { Task { await openReassign() } })
@@ -387,6 +401,7 @@ struct AnalyzedEvidenceView: View {
     /// stays nil; the rail reports the read outcome separately.
     private func loadDeep() async {
         struct P: Encodable { let p_image_id: String }
+        guard !agentReadings.contains(where: \.hasWords) else { deepLoaded = true; return }
         let viewer = SupabaseService.currentUserId
         deep = nil
         deepLoaded = false
@@ -414,6 +429,8 @@ struct AnalyzedEvidenceView: View {
 /// scoped empty state after a successful read, never inferring analysis is pending.
 private struct EvidenceRail: View {
     let photo: AnalyzedPhoto
+    /// One agent's reads that have words, newest first.
+    var agentReadings: [AgentReading] = []
     /// The deep verdict when available; loading/failure are separate from emptiness.
     var deep: ImageDeepAnalysis? = nil
     var isLoading = false
@@ -449,7 +466,7 @@ private struct EvidenceRail: View {
     }
 
     private var hasAnyAtoms: Bool {
-        !readings.isEmpty || !componentList.isEmpty || hasDepth
+        !agentReadings.isEmpty || !readings.isEmpty || !componentList.isEmpty || hasDepth
     }
 
     var body: some View {
@@ -486,6 +503,9 @@ private struct EvidenceRail: View {
                 }
 
                 if hasAnyAtoms {
+                    ForEach(Array(agentReadings.enumerated()), id: \.element.id) { i, read in
+                        agentRead(read, next: i + 1 < agentReadings.count ? agentReadings[i + 1] : nil)
+                    }
                     ForEach(readings, id: \.field) { reading in
                         if let words = reading.field.words(for: reading.value) {
                             LabeledContent(reading.field.rawValue, value: words)
@@ -593,6 +613,26 @@ private struct EvidenceRail: View {
         }
         .frame(maxHeight: 280)
         .background(Color.black)
+    }
+
+    private func readBy(_ read: AgentReading?) -> String? {
+        read.flatMap { NukeDisplay.joined([$0.model, ProfileClock.day($0.at)]) }
+    }
+
+    /// One agent's read: its sentence, its answers in the rail's words, then which model read it and when, said once
+    /// for reads that share both.
+    private func agentRead(_ read: AgentReading, next: AgentReading?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let sentence = read.sentence {
+                Text(sentence).font(.subheadline).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(read.values, id: \.label) { answer in
+                LabeledContent(answer.label, value: answer.value).font(.subheadline).foregroundStyle(.white)
+            }
+            if let by = readBy(read), by != readBy(next) {
+                Text(by).font(.system(.caption2, design: .monospaced)).foregroundStyle(.white.opacity(0.45))
+            }
+        }
     }
 
     /// The deep verdict, rendered as the back side of the work order. Each block

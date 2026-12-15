@@ -1,0 +1,113 @@
+import XCTest
+
+/// The Agents section on the account's own profile, against the fixture backend (AgentFixtures).
+final class ProfileAgentsUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
+
+    private func launch(_ mode: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "profile", "NUKE_FIXTURE_SCENARIO": "navigation-garage", "NUKE_FIXTURE_AGENTS": mode]
+        app.launch()
+        return app
+    }
+
+    private func reach(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 6) {
+        _ = element.waitForExistence(timeout: 12)
+        for _ in 0..<swipes where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(waitForHittable(element), app.debugDescription)
+    }
+
+    /// A fresh simulator asks for the photo library over the profile.
+    private func answerPhotoQuestion() {
+        let no = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Don’t Allow"]
+        if no.waitForExistence(timeout: 3) { no.tap() }
+    }
+
+    private func keep(_ name: String, _ app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name; shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func text(_ words: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", words, words)).firstMatch
+    }
+
+    /// Row → page → a day, a range, a photo with what was said, the car, and Disconnect only after its confirmation.
+    func testAnAgentsRowOpensWhatItUsedAndMade() {
+        let app = launch("1")
+        answerPhotoQuestion()
+        keep("Profile, first screen", app)
+        let claude = app.buttons["profile.agent.claude"].firstMatch
+        reach(claude, in: app)
+        app.swipeUp(velocity: .slow)
+        XCTAssertTrue(claude.label.contains("48 photos read · 3 facts on 1 car"), claude.label)
+        XCTAssertTrue(claude.label.contains("Plan limit hit today"), claude.label)
+        keep("Profile with Agents", app)
+        claude.tap()
+
+        let reads = app.staticTexts["agent.reads"].firstMatch
+        waitForForegroundAndElement(app, reads)
+        XCTAssertTrue(reads.label.contains("photo reads finished"), reads.label)
+        for words in ["On your plan", "On demand", "Payer not recorded", "attempts priced", "Nothing was billed for reads on your plan"] {
+            XCTAssertTrue(text(words, in: app).exists, words)
+        }
+        keep("Agent page", app)
+        let month = reads.label
+        app.buttons["90 days"].firstMatch.tap()
+        let moved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND label != %@", month), object: reads)
+        XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 10), .completed, "90 days states its own total and dates")
+        keep("Agent page, 90 days", app)
+
+        app.swipeUp(velocity: .slow)
+        let first = app.buttons["agent.photo.20000000-0000-4000-8000-000000001001"].firstMatch
+        reach(first, in: app)
+        keep("Agent photos", app)
+        first.tap()
+        XCTAssertTrue(text("The engine bay of a fixture car.", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        keep("A photo and what the agent said", app)
+        XCTAssertTrue(text("Surface rust", in: app).exists, "the same photo's deep read sits with its first read: \(app.debugDescription)")
+        app.buttons["Done"].firstMatch.tap()
+
+        let car = app.buttons["agent.car.00000000-0000-4000-8000-00000000c001"].firstMatch
+        reach(car, in: app)
+        car.tap()
+        XCTAssertTrue(app.staticTexts["350 V8 Crate"].firstMatch.waitForExistence(timeout: 15), "the car's own page")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        let disconnect = app.buttons.matching(NSPredicate(format: "label == %@", "Disconnect")).firstMatch
+        reach(disconnect, in: app, swipes: 8)
+        keep("Sign-ins", app)
+        let header = text("Sign-ins · 2", in: app)
+        let writes = app.descendants(matching: .any)["fixture.writes"]
+        XCTAssertTrue(header.exists, app.debugDescription)
+        disconnect.tap()
+        XCTAssertTrue(text("What it filed stays.", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(writes.label.contains("disconnect_assistant"), "asking ends nothing")
+        keep("Disconnect confirmation", app)
+        // The question's own button is the one that can be tapped; the rows behind it can't.
+        app.buttons.matching(NSPredicate(format: "label == %@", "Disconnect")).allElementsBoundByIndex.first { $0.isHittable }?.tap()
+        XCTAssertTrue(header.waitForNonExistence(timeout: 10), "one sign-in ended, the other stays")
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 5))
+        XCTAssertEqual(writes.label.components(separatedBy: "disconnect_assistant").count, 2, "the writer ran once: \(writes.label)")
+    }
+
+    /// An account no agent has touched gets one row of names; a platform that takes no address in its link gets the steps.
+    func testAnUnusedAgentConnectsFromOneRow() {
+        let app = launch("new")
+        let chatgpt = app.buttons["agent.connect.chatgpt"].firstMatch
+        reach(chatgpt, in: app)
+        XCTAssertFalse(app.buttons["profile.agent.claude"].exists, "nothing recorded, so no row and no zero")
+        XCTAssertTrue(app.buttons["agent.connect.claude"].exists && app.buttons["agent.connect.grok"].exists)
+        keep("Profile with no agent yet", app)
+        chatgpt.tap()
+        let copy = app.buttons["agent.copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["https://nuke.ag/mcp"].exists)
+        XCTAssertTrue(text("Press the plus", in: app).exists && app.buttons["agent.open"].exists)
+        keep("Connect sheet", app)
+        copy.tap()
+        XCTAssertEqual(copy.label, "Copied")
+    }
+}

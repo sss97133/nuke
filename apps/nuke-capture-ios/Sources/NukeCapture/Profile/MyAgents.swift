@@ -1,0 +1,427 @@
+// MyAgents.swift — what each AI agent used and made for the signed-in person. Own account only:
+//   my_agent_usage(p_days, p_tz)                   one entry per agent, in the server's order
+//   my_agent_outputs(p_agent, p_before, p_limit)   the reads it finished, newest first, and its cars
+//   disconnect_assistant(p_connection_id)          ends one sign-in; called only after the confirmation
+//
+// Two counts that look alike: `usage.reads` is reads in the chosen window (one photo can be read twice);
+// `outputs.photos_read` is distinct photos, all time. `usage` null means no usage row in the window: the words say
+// so, and no 0 is printed.
+
+import Foundation
+import Supabase
+
+// MARK: The readers' shapes
+
+struct MyAgents: Decodable {
+    /// The window's first and last day ("yyyy-MM-dd") in the zone the app asked for.
+    let from: String?
+    let to: String?
+    let days: Int?
+    let serverURL: String?
+    let agents: [MyAgent]
+
+    private enum CodingKeys: String, CodingKey { case from, to, days, serverURL = "server_url", agents }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        from = try c.decodeIfPresent(String.self, forKey: .from)
+        to = try c.decodeIfPresent(String.self, forKey: .to)
+        days = try c.decodeIfPresent(Int.self, forKey: .days)
+        serverURL = try c.decodeIfPresent(String.self, forKey: .serverURL)
+        agents = try c.decode(LossyList<MyAgent>.self, forKey: .agents).items
+    }
+
+    /// Connected, or has something to show for itself. An ended sign-in that did nothing is neither.
+    var rows: [MyAgent] { agents.filter { $0.isConnected || $0.hasWorked } }
+    /// Never used and not connected: offered in one row.
+    var connectable: [MyAgent] { agents.filter { !$0.isConnected && !$0.hasWorked && $0.connect != nil } }
+
+    var window: AgentWindow? { AgentWindow(from: from, to: to) }
+    /// One scale for every agent's squares.
+    var steps: [Int] { DayHeat.steps(agents.flatMap { $0.usage?.by_day ?? [] }.map { $0.reads ?? 0 }) }
+
+    func agent(_ key: String) -> MyAgent? { agents.first { $0.agent == key } }
+}
+
+struct MyAgent: Decodable, Identifiable {
+    struct Usage: Decodable {
+        struct Day: Decodable {
+            let day: String
+            let reads: Int?
+            let reads_asked: Int?
+            let calls: Int?
+            let plan_limit: Bool?
+        }
+        struct Payer: Decodable {
+            let paid_by: String?
+            let reads: Int?
+            let calls: Int?
+            let list_cost_usd: Double?
+        }
+        /// What it was asked to do: a photo stage, or the connector tool it called. `failed` is attempts, and leaves
+        /// out those its plan's limit stopped.
+        struct Action: Decodable {
+            let action: String?
+            let reads: Int?
+            let calls: Int?
+            let failed: Int?
+        }
+        let reads: Int?
+        let reads_asked: Int?
+        let calls: Int?
+        /// Rows that were not stopped by a plan limit, failed ones included; `priced` of them carried a list price.
+        let attempts: Int?
+        let priced: Int?
+        let input_tokens: Int?
+        let output_tokens: Int?
+        let list_cost_usd: Double?
+        let plan_limit_days: Int?
+        let plan_limit_last_at: String?
+        let by_day: [Day]?
+        let by_payer: [Payer]?
+        /// Most reads first, then most calls.
+        let by_action: [Action]?
+    }
+    struct Connect: Decodable {
+        let url: String?
+        let steps: [String]?
+        let prefilled: Bool?
+        /// The platform takes Nuke's name and address in its link: nothing to copy or read first.
+        var oneTap: URL? { prefilled == true ? WebLink.url(url) : nil }
+    }
+    struct Connection: Decodable, Identifiable {
+        let id: String
+        let client: String?
+        /// The host it signs in to: the one thing a client can't make up.
+        let returns_to: String?
+        let connected_at: String?
+        let last_seen_at: String?
+    }
+    struct Outputs: Decodable {
+        let photos_read: Int?
+        let facts: Int?
+        let cars: Int?
+    }
+
+    let agent: String
+    let name: String
+    let connected: Bool?
+    let usage: Usage?
+    let outputs: Outputs?
+    let connect: Connect?
+    let connections: [Connection]?
+    let last_active_at: String?
+    let plan_usage_url: String?
+
+    var id: String { agent }
+    var isConnected: Bool { connected == true }
+    var hasWorked: Bool {
+        usage != nil || [outputs?.photos_read, outputs?.facts, outputs?.cars].contains { ($0 ?? 0) > 0 }
+    }
+}
+
+struct AgentOutputs: Decodable {
+    struct Car: Decodable, Identifiable {
+        let vehicle_id: String
+        let vehicle: String?
+        let facts: Int?
+        let newest_at: String?
+        var id: String { vehicle_id }
+    }
+    let photos: LossyList<AgentReading>
+    /// On the first page only.
+    let cars: LossyList<Car>?
+    let next_before: Int?
+}
+
+/// One read an agent finished on one photo.
+struct AgentReading: Decodable, Identifiable, Equatable {
+    let id: Int
+    let at: String?
+    let model: String?
+    let image_id: UUID
+    let vehicle_id: UUID?
+    /// The first read's own sentence.
+    let said: String?
+    /// What its closed questions were answered with; one it couldn't answer is left out by the server.
+    let answers: [String: String]?
+
+    private static let fields: [(key: String, field: PhotoReadingField)] = [
+        ("scene_type", .scene), ("build_phase", .phase), ("intent", .intent),
+        ("paint_state", .paint), ("rust_severity", .rust), ("completeness", .assembly),
+    ]
+
+    /// The answers in the photo viewer's words; a key or code it doesn't know reads as plain words, never dropped.
+    var values: [(label: String, value: String)] {
+        let answers = (answers ?? [:]).compactMapValues(NukeDisplay.text)
+        let known = Self.fields.compactMap { f in
+            answers[f.key].map { (f.field.rawValue, f.field.words(for: $0) ?? AgentWords.plain($0)) }
+        }
+        let other = answers.filter { a in !Self.fields.contains { $0.key == a.key } }
+            .sorted { $0.key < $1.key }.map { (AgentWords.plain($0.key), AgentWords.plain($0.value)) }
+        return known + other
+    }
+    var sentence: String? { NukeDisplay.text(said) }
+    var hasWords: Bool { sentence != nil || !values.isEmpty }
+}
+
+/// One photo and every read the agent finished on it, newest first: two reads of a photo are one tile.
+struct AgentPhoto: Identifiable {
+    let id: UUID
+    var readings: [AgentReading]
+    var vehicleId: UUID? { readings.lazy.compactMap(\.vehicle_id).first }
+
+    static func fold(_ readings: [AgentReading], into photos: [AgentPhoto] = []) -> [AgentPhoto] {
+        var out = photos
+        var at = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($1.id, $0) })
+        for r in readings {
+            if let i = at[r.image_id] {
+                if !out[i].readings.contains(where: { $0.id == r.id }) { out[i].readings.append(r) }
+            } else {
+                at[r.image_id] = out.count
+                out.append(AgentPhoto(id: r.image_id, readings: [r]))
+            }
+        }
+        return out
+    }
+}
+
+// MARK: The window in day squares
+
+/// The reader's days, oldest first: one row up to a month, else Monday-first week columns as on the garage card.
+struct AgentWindow: Equatable {
+    private static let grid = 30
+    let start: Int
+    let end: Int
+
+    init?(from: String?, to: String?) {
+        guard let from, let to, let a = BuildBarcode.epochDay(from), let b = BuildBarcode.epochDay(to),
+              a <= b, b - a < 366 else { return nil }
+        (start, end) = (a, b)
+    }
+
+    var count: Int { end - start + 1 }
+    var rows: Int { count > Self.grid ? 7 : 1 }
+    var columns: Int { Self.grid }
+    /// The first day's square: its weekday in week columns, else 0.
+    var first: Int { rows == 1 ? 0 : GarageAxis.weekday(start) }
+
+    func square(_ day: String) -> Int? {
+        guard let at = BuildBarcode.epochDay(day), at >= start, at <= end else { return nil }
+        return at - start + first
+    }
+
+    /// The day under a tap, as an epoch day; nil outside the window.
+    func day(at point: CGPoint, width: CGFloat) -> Int? {
+        let unit = width / (CGFloat(columns) - 0.16)
+        guard unit > 0, point.x >= 0 else { return nil }
+        let row = rows == 1 ? 0 : Int((point.y / unit).rounded(.down))
+        guard (0..<rows).contains(row) else { return nil }
+        let at = start + Int(point.x / unit) * rows + row - first
+        return at >= start && at <= end ? at : nil
+    }
+}
+
+// MARK: Words
+
+enum AgentWords {
+    private static func some(_ n: Int?) -> Int? { n.flatMap { $0 > 0 ? $0 : nil } }
+
+    /// "5 photos read · 3 facts on 1 car", all time. Nil when it has done nothing: no zero is printed.
+    static func did(_ a: MyAgent) -> String? {
+        let photos = some(a.outputs?.photos_read).map { NukeDisplay.count($0, "photo") + " read" }
+        let cars = some(a.outputs?.cars).map { " on " + NukeDisplay.count($0, "car") } ?? ""
+        return NukeDisplay.joined([photos, some(a.outputs?.facts).map { NukeDisplay.count($0, "fact") + cars }])
+    }
+
+    /// The row's second line. An agent Nuke doesn't know by name is told apart by its client and where it signs in.
+    static func line(_ a: MyAgent) -> String {
+        if let did = did(a) { return did }
+        if a.agent == "other", let all = a.connections, let first = all.first {
+            return client(first, of: a) + (all.count > 1 ? " and \(all.count - 1) more" : "")
+        }
+        return "Nothing recorded yet"
+    }
+
+    static func client(_ c: MyAgent.Connection, of a: MyAgent) -> String {
+        NukeDisplay.joined([c.client ?? a.name, a.agent == "other" ? c.returns_to : nil]) ?? a.name
+    }
+
+    static let notRecorded = "Usage not recorded"
+
+    /// What stands where the squares would, when there are none to draw.
+    static func noReads(_ a: MyAgent, days: Int) -> String? {
+        guard some(a.usage?.reads_asked) == nil else { return nil }
+        if let calls = some(a.usage?.calls) { return NukeDisplay.count(calls, "call") + " in \(days) days" }
+        return some(a.outputs?.photos_read) != nil ? "No photo reads in \(days) days" : notRecorded
+    }
+
+    static func hitLimit(_ a: MyAgent, on day: String?) -> Bool {
+        day != nil && (a.usage?.by_day ?? []).contains { $0.day == day && $0.plan_limit == true }
+    }
+
+    /// "1,284 photo reads", or "5 of 11 photo reads finished" when some were asked for and not finished.
+    static func reads(_ reads: Int?, of asked: Int?) -> String {
+        let done = reads ?? 0
+        if let asked, asked > done { return "\(done.formatted()) of \(NukeDisplay.count(asked, "photo read")) finished" }
+        return NukeDisplay.count(done, "photo read")
+    }
+
+    /// One tapped day: "Dec 12: 1 of 2 photo reads finished, plan limit hit".
+    static func day(_ epochDay: Int, of u: MyAgent.Usage) -> String {
+        let name = dayName(epochDay)
+        guard let d = u.by_day?.first(where: { BuildBarcode.epochDay($0.day) == epochDay }) else { return "\(name): no photo reads" }
+        return "\(name): " + reads(d.reads, of: d.reads_asked) + (d.plan_limit == true ? ", plan limit hit" : "")
+    }
+
+    /// "Dec 12". A calendar day has no clock, so it is never moved into the phone's zone.
+    static func dayName(_ epochDay: Int) -> String {
+        Date(timeIntervalSince1970: Double(epochDay) * 86_400)
+            .formatted(Date.FormatStyle(locale: Locale(identifier: "en_US"), timeZone: .gmt).month(.abbreviated).day())
+    }
+
+    static func payer(_ code: String?) -> String {
+        switch NukeDisplay.text(code) {
+        case nil: return "Payer not recorded"
+        case "own_plan": return "On your plan"
+        case "nuke_plan": return "In your Nuke plan"
+        case "on_demand": return "On demand"
+        case "api": return "API"
+        case "nuke": return "Paid by Nuke"
+        case let code?: return plain(code)
+        }
+    }
+
+    /// "4 reads · 12 calls · $1.84 list". No price beside the person's own plan, which is never billed for a read, nor
+    /// for a lone payer, whose price is the total below.
+    static func paid(_ p: MyAgent.Usage.Payer, among payers: Int) -> String {
+        let shown = payers > 1 && p.paid_by != "own_plan" ? price(p.list_cost_usd).map { $0 + " list" } : nil
+        return NukeDisplay.joined([some(p.reads).map { NukeDisplay.count($0, "read") }, some(p.calls).map { NukeDisplay.count($0, "call") },
+                                   shown]) ?? "No finished reads"
+    }
+
+    /// "First reads", "Deep reads", or the tool's own name in words: "Submit observation".
+    static func action(_ code: String?) -> String {
+        switch NukeDisplay.text(code) {
+        case nil: return "Action not recorded"
+        case "classifier": return "First reads"
+        case "deep_reading": return "Deep reads"
+        case let code?: return plain(code)
+        }
+    }
+
+    /// "3 · 2 failed" beside the name of a read; "2 calls · 1 failed" beside a tool's.
+    static func asked(_ a: MyAgent.Usage.Action) -> String {
+        NukeDisplay.joined([some(a.reads)?.formatted(), some(a.calls).map { NukeDisplay.count($0, "call") },
+                            some(a.failed).map { "\($0.formatted()) failed" }]) ?? "None finished"
+    }
+
+    /// "2,108 in · 114 out". Shown with the price: an unpriced read reports no tokens, so alone it reads as a total.
+    static func tokens(_ u: MyAgent.Usage) -> String? {
+        guard some(u.priced) != nil else { return nil }
+        return NukeDisplay.joined([some(u.input_tokens).map { $0.formatted() + " in" }, some(u.output_tokens).map { $0.formatted() + " out" }])
+    }
+
+    static func price(_ usd: Double?) -> String? {
+        guard let usd, usd > 0, usd.isFinite else { return nil }
+        return usd < 0.01 ? "under $0.01" : "$" + usd.formatted(.number.precision(.fractionLength(2)).locale(Locale(identifier: "en_US")))
+    }
+
+    /// How much of the work the list price covers: "207 of 212 attempts priced".
+    static func priced(_ u: MyAgent.Usage) -> String? {
+        guard let priced = some(u.priced), price(u.list_cost_usd) != nil else { return nil }
+        return (u.attempts.flatMap { $0 >= priced ? "\(priced.formatted()) of \(NukeDisplay.count($0, "attempt"))" : nil }
+            ?? NukeDisplay.count(priced, "attempt")) + " priced"
+    }
+
+    /// A list price is not a bill: the person's own plan covers its reads.
+    static func unbilled(_ u: MyAgent.Usage) -> String? {
+        let payers = u.by_payer ?? []
+        guard priced(u) != nil, payers.contains(where: { $0.paid_by == "own_plan" }) else { return nil }
+        return payers.count == 1 ? "Nothing was billed." : "Nothing was billed for reads on your plan."
+    }
+
+    /// "last 3d ago", or "just now".
+    static func last(_ iso: String?, now: Date = Date()) -> String? {
+        VehicleFirstScreen.age(iso, now: now).map { $0.hasSuffix("ago") ? "last \($0)" : $0 }
+    }
+
+    /// "rust_severity" → "Rust severity".
+    static func plain(_ code: String) -> String {
+        let words = code.replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+}
+
+// MARK: Reads and the one write
+
+enum MyAgentReaders {
+    static func usage(days: Int) async -> JobLoad<MyAgents> {
+        struct P: Encodable { let p_days: Int; let p_tz: String }
+        return await JobReaders.call("my_agent_usage") {
+            try await SupabaseService.client
+                .rpc("my_agent_usage", params: P(p_days: days, p_tz: TimeZone.current.identifier)).execute().data
+        }
+    }
+
+    static func outputs(agent: String, before: Int?) async -> JobLoad<AgentOutputs> {
+        struct P: Encodable { let p_agent: String; let p_before: Int? }
+        return await JobReaders.call("my_agent_outputs") {
+            try await SupabaseService.client.rpc("my_agent_outputs", params: P(p_agent: agent, p_before: before)).execute().data
+        }
+    }
+
+    /// True when this ended it; false when it had already ended (or isn't this account's).
+    static func disconnect(_ connectionId: String) async -> JobLoad<Bool> {
+        await JobReaders.call("disconnect_assistant") {
+            try await SupabaseService.client.rpc("disconnect_assistant", params: ["p_connection_id": connectionId]).execute().data
+        }
+    }
+}
+
+/// The photos one agent read. Each page of ids is joined to the gallery's own gated rows before it shows, so a tile
+/// with no row is a photo the gallery withholds, never one still loading.
+@MainActor
+final class AgentPhotoFeed: ObservableObject {
+    @Published private(set) var photos: [AgentPhoto] = []
+    @Published private(set) var rows: [UUID: VehicleGalleryImage] = [:]
+    @Published private(set) var cars: [AgentOutputs.Car] = []
+    @Published private(set) var loaded = false
+    @Published private(set) var refusal: JobRefusal?
+    private var next: Int?
+    private var busy = false
+
+    var hasMore: Bool { next != nil }
+
+    /// The first page, then each next one. The server drops private photos after cutting a page, so one can come back
+    /// short or empty: follow the cursor until something new shows, never the count.
+    func load(_ agent: String) async {
+        guard !busy, !loaded || hasMore else { return }
+        busy = true
+        defer { busy = false }
+        refusal = nil
+        let shown = photos.count
+        for _ in 0..<5 where photos.count == shown {
+            let page: AgentOutputs
+            switch await MyAgentReaders.outputs(agent: agent, before: next) {
+            case .loading: return
+            case .refused(let r): if !Task.isCancelled { refusal = r }; return
+            case .loaded(let p): page = p
+            }
+            let ids = Set(page.photos.items.map(\.image_id)).subtracting(rows.keys)
+            do {
+                let found = try await VehicleImageLoader.images(ids: Array(ids))
+                guard !Task.isCancelled else { return }
+                for row in found { rows[row.id] = row }
+            } catch {
+                if !Task.isCancelled { refusal = JobReaders.refusal("vehicle_images", error) }
+                return
+            }
+            if !loaded { cars = page.cars?.items ?? [] }
+            photos = AgentPhoto.fold(page.photos.items, into: photos)
+            next = page.next_before
+            loaded = true
+            if next == nil { return }
+        }
+    }
+}
