@@ -119,7 +119,7 @@ struct GuideDetail: View {
                     Divider().padding(.top,18)
                     Button { showSource = true } label: {
                         HStack {
-                        Text(p.basis == "hours" ? "See published hours" : p.tickets == true ? "See the festival tickets" : "See the programme").font(.subheadline.weight(.medium))
+                        Text(p.basis == "hours" ? "See published hours" : p.tickets == true ? "See ticket details" : "See the programme").font(.subheadline.weight(.medium))
                             Image(systemName:"arrow.up.right").font(.caption)
                             Spacer()
                             if let checked = p.checked ?? store.edition?.checked {

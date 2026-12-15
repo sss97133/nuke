@@ -85,6 +85,15 @@ import Foundation
         let music = GuideBrief(from:sunday.day,through:sunday.day,people:2,tastes:["music"])
         precondition(GuideMatch.evaluate(sunday,music,now:now).fit == .check)
         precondition(sunday.hour == "18:00" && sunday.place.area == "Gustavia")
+        let showing = rows.first { $0.id == "dune-3@2026-12-18" }!
+        precondition(showing.hour == "19:50" && showing.programme.price == 6 && !showing.programme.offersTables)
+        let evening = rows.filter { $0.day == current && $0.eveningStart }
+        let preview = evening.first { $0.programme.id == "schoettel-preview" }!
+        precondition(preview.place.id == "tropical" && preview.programme.basis == "reported" && preview.hour == "18:00")
+        precondition(preview.finished(IslandDay.clock(current,"21:00")!))
+        precondition(evening.first { $0.place.id == "casa-coloniale" }?.programme.start == nil)
+        precondition(n.first { $0.programme.id == "bagatelle-voyage" }?.programme.start == nil)
+        precondition(rows.filter { $0.day == "2026-12-27" && $0.place.id == "nao" }.map(\.hour) == ["11:00"])
         let insecure = String(decoding:raw,as:UTF8.self).replacingOccurrences(of:"https:",with:"http:")
         let document = try JSONSerialization.jsonObject(with:raw) as! [String:Any]
         for invalid in [document.merging(["places":[]]){ _,b in b },document.merging(["programmes":[]]){ _,b in b },document.merging(["revision":1]){ _,b in b }] {

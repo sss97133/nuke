@@ -1,7 +1,7 @@
 {
   "version": 1,
   "checked": "2026-12-15",
-  "revision": 2026121507,
+  "revision": 2026121508,
   "cover": "https://letoiny.com/wp-content/uploads/2024/12/hero-le-toiny-st-barth-scaled.jpg",
   "bay": "https://nikkibeach.com/saint-barth/wp-content/uploads/sites/5/2024/11/Nikki-Beach-Saint-Barth212.jpg",
   "places": [
@@ -247,6 +247,55 @@
       "id": "parade",
       "name": "Carnival parade",
       "area": "Gustavia"
+    },
+    {
+      "id": "tropical",
+      "name": "Tropical Hôtel",
+      "area": "Saint-Jean",
+      "address": "Les Hauts de Saint-Jean, Saint-Barthélemy",
+      "orgId": "f32d272d-7887-4eb8-b0f8-f4ee33e02450",
+      "latitude": 17.901405,
+      "longitude": -62.835233
+    },
+    {
+      "id": "casa-coloniale",
+      "name": "Casa Coloniale",
+      "area": "Gustavia",
+      "address": "26 rue Samuel Fahlberg, Gustavia",
+      "orgId": "0db05902-0689-40d6-a107-0dd1e86f7938",
+      "latitude": 17.895048,
+      "longitude": -62.849513
+    },
+    {
+      "id": "arawak",
+      "name": "Arawak Café",
+      "area": "Gustavia",
+      "address": "Carré d’Or, Gustavia",
+      "orgId": "e5bb7c67-0443-4615-98ad-065b20334fa0",
+      "latitude": 17.8987745,
+      "longitude": -62.8501117
+    },
+    {
+      "id": "cantina",
+      "name": "La Cantina",
+      "area": "Gustavia",
+      "address": "Rue du Bord de Mer, Gustavia",
+      "orgId": "2d1f9c37-cdff-448e-b39f-065fb5dc506e",
+      "latitude": 17.896432,
+      "longitude": -62.84908
+    },
+    {
+      "id": "abyss",
+      "name": "Abyss at Le Barthélemy",
+      "area": "Grand Cul-de-Sac",
+      "address": "Le Barthélemy Hotel & Spa, Grand Cul-de-Sac",
+      "orgId": "c6904a66-405b-41c8-af76-b77d6b3fe4af"
+    },
+    {
+      "id": "cine-ajoe",
+      "name": "Ciné AJOE",
+      "area": "Lorient",
+      "address": "1148 route de Lorient, Lorient, Saint-Barthélemy"
     }
   ],
   "programmes": [
@@ -1554,7 +1603,10 @@
         "live"
       ],
       "description": "A DJ and live percussion accompany dinner in Gustavia. Ask the restaurant about the time and terms of each seating.",
-      "source": "https://www.zumarestaurant.com/en/saint-barth/whats-on/new-years-eve-at-zuma-saint-barth"
+      "source": "https://www.zumarestaurant.com/en/saint-barth/whats-on/new-years-eve-at-zuma-saint-barth",
+      "more": [
+        "https://stbarthexperience.com/events/zuma-reveillon-du-nouvel-an"
+      ]
     },
     {
       "id": "sail",
@@ -1663,6 +1715,7 @@
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
+        "https://stbarthexperience.com/events/la-guerite-festival-rufus-du-sol-dj-set-reveillon",
         "https://stbarthexperience.com/events/la-guerite-festival",
         "https://rufusdusol.com/djsets"
       ]
@@ -1701,13 +1754,16 @@
         "dance",
         "beach"
       ],
-      "description": "A daytime date in the festive programme at NAŌ. Confirm the performance time and entry terms before making plans.",
+      "description": "A day on Saint-Jean Bay with Crisologo also on the bill. The published hours cover the beach programme. Ask NAŌ about set times and admission.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
+        "https://stbarthexperience.com/events/nao-beach-marten-lou",
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
         "https://www.nao-restaurants.com/en/saint-barthelemy"
-      ]
+      ],
+      "start": "11:00",
+      "end": "19:00"
     },
     {
       "id": "nao-jamie-jones",
@@ -1722,13 +1778,16 @@
         "dance",
         "beach"
       ],
-      "description": "A daytime date in the festive programme at NAŌ. Confirm the performance time and entry terms before making plans.",
+      "description": "A day on Saint-Jean Bay with Crisologo also on the bill. The published hours cover the beach programme. Ask NAŌ about set times and admission.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
+        "https://stbarthexperience.com/events/nao-beach-jamie-jones",
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
         "https://www.nao-restaurants.com/en/saint-barthelemy"
-      ]
+      ],
+      "start": "11:00",
+      "end": "19:00"
     },
     {
       "id": "nao-martinez",
@@ -1743,13 +1802,16 @@
         "dance",
         "beach"
       ],
-      "description": "A daytime date in the festive programme at NAŌ. Confirm the performance time and entry terms before making plans.",
+      "description": "A day on Saint-Jean Bay with Crisologo also on the bill. The published hours cover the beach programme. Ask NAŌ about set times and admission.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
+        "https://stbarthexperience.com/events/nao-beach-the-martinez-brothers",
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
         "https://www.nao-restaurants.com/en/saint-barthelemy"
-      ]
+      ],
+      "start": "11:00",
+      "end": "19:00"
     },
     {
       "id": "nao-kaytranada",
@@ -1764,13 +1826,16 @@
         "dance",
         "beach"
       ],
-      "description": "A daytime date in the festive programme at NAŌ. Confirm the performance time and entry terms before making plans.",
+      "description": "A day on Saint-Jean Bay with Crisologo also on the bill. The published hours cover the beach programme. Ask NAŌ about set times and admission.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
+        "https://stbarthexperience.com/events/nao-beach-kaytranada",
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
         "https://www.nao-restaurants.com/en/saint-barthelemy"
-      ]
+      ],
+      "start": "11:00",
+      "end": "19:00"
     },
     {
       "id": "petite-cedric",
@@ -1958,10 +2023,11 @@
       "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
-      "start": "19:00",
       "more": [
+        "https://stbarthexperience.com/events/bagatelle-white-party",
         "https://bagatelle.com/venues/st-barths/"
-      ]
+      ],
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
     },
     {
       "id": "bagatelle-jack",
@@ -1980,10 +2046,11 @@
       "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
-      "start": "19:00",
       "more": [
+        "https://stbarthexperience.com/events/bagatelle-jack-e",
         "https://bagatelle.com/venues/st-barths/"
-      ]
+      ],
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
     },
     {
       "id": "bagatelle-nico",
@@ -2002,10 +2069,11 @@
       "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
-      "start": "19:00",
       "more": [
+        "https://stbarthexperience.com/events/bagatelle-nico-bernardini",
         "https://bagatelle.com/venues/st-barths/"
-      ]
+      ],
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
     },
     {
       "id": "bagatelle-greg",
@@ -2024,10 +2092,11 @@
       "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
-      "start": "19:00",
       "more": [
+        "https://stbarthexperience.com/events/bagatelle-greg-cerrone",
         "https://bagatelle.com/venues/st-barths/"
-      ]
+      ],
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
     },
     {
       "id": "bagatelle-wild",
@@ -2046,10 +2115,11 @@
       "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
-      "start": "19:00",
       "more": [
+        "https://stbarthexperience.com/events/bagatelle-into-the-wild",
         "https://bagatelle.com/venues/st-barths/"
-      ]
+      ],
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
     },
     {
       "id": "bagatelle-voyage",
@@ -2068,10 +2138,11 @@
       "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
-      "start": "19:00",
       "more": [
+        "https://stbarthexperience.com/events/bagatelle-le-grand-voyage",
         "https://bagatelle.com/venues/st-barths/"
-      ]
+      ],
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
     },
     {
       "id": "ti-nye",
@@ -2092,7 +2163,8 @@
       "basis": "reported",
       "start": "20:30",
       "more": [
-        "https://letistbarth-sbh.com/"
+        "https://letistbarth-sbh.com/",
+        "https://stbarthexperience.com/events/le-ti-st-barth-reveillon-du-nouvel-an"
       ],
       "article": "https://www.lofficielstbarth.com/night/the-story-of-le-ti",
       "articleTitle": "The story of Le Ti"
@@ -2100,25 +2172,23 @@
     {
       "id": "lecafe-nye",
       "venue": "lecafe",
-      "title": "Studio 54",
+      "title": "New Year’s Eve at Le Café",
       "days": [
         "2026-12-31"
       ],
       "period": "evening",
       "tags": [
         "dinner",
-        "dance",
-        "disco",
-        "live",
         "celebration"
       ],
-      "description": "A disco theme with live music and a DJ. Ask about the menu, dress and access to the party.",
+      "description": "A festive menu on rue Jeanne d’Arc. The two published listings describe the theme differently. Check the name of the party and the entertainment with Le Café.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
-      "start": "20:00",
       "more": [
+        "https://stbarthexperience.com/events/le-cafe-reveillon-du-nouvel-an-a-night-at-le-cafe-studio-31",
         "https://www.lecafe.fr/saint-barthelemy-restaurant"
-      ]
+      ],
+      "check": "One report gives 20:00. Confirm the seating time."
     },
     {
       "id": "sella-nye",
@@ -2676,6 +2746,227 @@
       "basis": "reported",
       "noTable": true,
       "check": "Route to confirm."
+    },
+    {
+      "id": "schoettel-preview",
+      "venue": "tropical",
+      "title": "The Soul of St Barth",
+      "days": [
+        "2026-12-15"
+      ],
+      "period": "evening",
+      "tags": [
+        "culture"
+      ],
+      "description": "Carole Schoettel presents new paintings at Tropical Hôtel with Artists in St Barth and Sibarth. An early stop in Saint-Jean before dinner. Check admission with the hotel.",
+      "source": "https://stbarthexperience.com/events/the-soul-of-st-barth-nouvelles-peintures-de-carole-schoettel",
+      "basis": "reported",
+      "start": "18:00",
+      "end": "21:00",
+      "noTable": true,
+      "more": [
+        "https://en.tropical-saintbarth.com/access-contact"
+      ]
+    },
+    {
+      "id": "casa-live",
+      "venue": "casa-coloniale",
+      "title": "Live music at Casa Coloniale",
+      "days": [
+        "2026-12-15"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dinner",
+        "live"
+      ],
+      "description": "Share tapas on the harbour. The restaurant opens at 18:00. The Tuesday music listing gives neither a performer nor a set time. Ask before making the trip.",
+      "source": "https://stbarthexperience.com/events/live-music-a-casa-coloniale",
+      "basis": "reported",
+      "more": [
+        "https://www.casacoloniale.com/"
+      ]
+    },
+    {
+      "id": "arawak-collage",
+      "venue": "arawak",
+      "title": "Vision board workshop",
+      "days": [
+        "2026-12-16"
+      ],
+      "period": "evening",
+      "tags": [
+        "culture"
+      ],
+      "description": "Make a collage of your plans for the coming year with Les Audacieuses St Barth. Meet at Arawak Café in Carré d’Or.",
+      "source": "https://stbarthexperience.com/events/atelier-vision-board-a-l-arawak-cafe",
+      "basis": "reported",
+      "start": "19:00",
+      "end": "21:00",
+      "noTable": true,
+      "check": "Registration required."
+    },
+    {
+      "id": "aqua-nite",
+      "venue": "toiny",
+      "title": "Aqua Nite",
+      "days": [
+        "2026-12-16"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "music",
+        "live"
+      ],
+      "description": "Dinner at La Table, with a singer, dancers and a show built around water and light. The time shown is for dinner. Ask when the performance begins.",
+      "source": "https://stbarthexperience.com/events/le-toiny-aqua-nite-16-decembre",
+      "basis": "reported",
+      "start": "19:30",
+      "more": [
+        "https://letoiny.com/"
+      ]
+    },
+    {
+      "id": "dune-3",
+      "venue": "cine-ajoe",
+      "title": "Dune · Troisième partie",
+      "days": [
+        "2026-12-18"
+      ],
+      "period": "evening",
+      "tags": [
+        "culture"
+      ],
+      "description": "An open-air screening in Lorient. The cinema lists a €6 ticket. Check the language and any weather updates with Ciné AJOE before leaving.",
+      "source": "https://www.cine-ajoe.fr/event-details/dune-troisieme-partie",
+      "start": "19:50",
+      "end": "22:21",
+      "price": 6,
+      "tickets": true
+    },
+    {
+      "id": "billie",
+      "venue": "cine-ajoe",
+      "title": "Billie à la croisée des mondes",
+      "days": [
+        "2027-01-15"
+      ],
+      "period": "evening",
+      "tags": [
+        "culture"
+      ],
+      "description": "A Friday film at the open-air cinema in Lorient. Check the cinema’s page for admission and the language of the screening.",
+      "source": "https://www.cine-ajoe.fr/event-details/billie-a-la-croisee-des-mondes",
+      "start": "19:50",
+      "end": "21:39",
+      "tickets": true,
+      "check": "Tickets had not opened when checked on 15 December."
+    },
+    {
+      "id": "cantina-noel",
+      "venue": "cantina",
+      "title": "Christmas lotto",
+      "days": [
+        "2026-12-22"
+      ],
+      "period": "unknown",
+      "tags": [
+        "celebration"
+      ],
+      "description": "A Christmas gathering on the Gustavia waterfront. La Cantina takes registrations in advance. Ask for the start time and participation terms.",
+      "source": "https://stbarthexperience.com/events/loto-de-noel-a-la-cantina",
+      "basis": "reported",
+      "noTable": true,
+      "check": "Registration required."
+    },
+    {
+      "id": "abyss-eve",
+      "venue": "abyss",
+      "title": "Christmas Eve at Abyss",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration"
+      ],
+      "description": "A Christmas dinner on the lagoon at Grand Cul-de-Sac. Ask the restaurant to confirm the festive menu, seating time and price.",
+      "source": "https://stbarthexperience.com/events/le-barthelemy-diner-de-noel-au-restaurant-abyss",
+      "basis": "reported",
+      "more": [
+        "https://lebarthelemyhotel.com/en/dining/dinner"
+      ]
+    },
+    {
+      "id": "nikki-christmas",
+      "venue": "nikki",
+      "title": "Christmas lunch",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "music",
+        "dance",
+        "beach",
+        "celebration"
+      ],
+      "description": "A long lunch on Saint-Jean beach, with a Christmas menu and DJs. Check the lunch seating separately from the hours of the party.",
+      "source": "https://stbarthexperience.com/events/nikki-beach-dejeuner-de-noel",
+      "basis": "reported",
+      "start": "12:00",
+      "end": "19:00",
+      "more": [
+        "https://nikkibeach.com/saint-barth/"
+      ]
+    },
+    {
+      "id": "bagatelle-christmas",
+      "venue": "bagatelle",
+      "title": "Christmas Party",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "evening",
+      "tags": [
+        "celebration",
+        "dance"
+      ],
+      "description": "The first night of Bagatelle’s festive programme in Gustavia. Ask the restaurant about dinner service, entry and dress.",
+      "source": "https://stbarthexperience.com/events/bagatelle-christmas-party",
+      "basis": "reported",
+      "start": "19:30",
+      "more": [
+        "https://bagatelle.com/venues/st-barths/"
+      ]
+    },
+    {
+      "id": "nao-ameme",
+      "venue": "nao",
+      "title": "AMÉMÉ",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach",
+        "deep"
+      ],
+      "description": "Afro-house on the sand at Saint-Jean, with Crisologo also on the bill. The hours cover the beach programme. Confirm set times and entry with NAŌ.",
+      "source": "https://stbarthexperience.com/events/nao-beach-ameme",
+      "basis": "reported",
+      "start": "11:00",
+      "end": "19:00",
+      "more": [
+        "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+        "https://www.nao-restaurants.com/en/saint-barthelemy"
+      ]
     }
   ]
 }
