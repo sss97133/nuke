@@ -9,7 +9,7 @@
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts'
 import { listingPriceColumns, listingStateColumns, listingStateRefresh, type ListingStateColumns } from './priceColumns.ts'
 
-export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.4'
+export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.5'
 import { insertRefusal } from './insertRefusal.ts'
 
 /** The slice of the supabase-js client this write uses. */
@@ -102,6 +102,7 @@ export async function writeVehicle(
       // 1.3 (2026-07-02): gap-fill-only updates, domain-derived observation
       // platform, no-DELETE image dedupe (DNA audit §IV)
       // 1.4 (2026-12-14): amounts sorted by kind, sold/ended pages land with their state, URL duplicates resolve
+      // 1.5 (2026-12-15): the legacy price column is no longer gap-filled from observations; a bid stored in it is cleared on re-run
       extractor_version: EXTRACTOR_VERSION,
       status: 'active',
     }

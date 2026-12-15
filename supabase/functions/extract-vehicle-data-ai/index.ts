@@ -545,7 +545,9 @@ Deno.serve(async (req) => {
 
         // Fire-and-forget observation write
         if (vehicleId) {
-          const obsSkip = new Set(["discovery_url", "discovery_source", "source", "listing_source", "profile_origin", "status", "is_public", "image_urls", "images", "listing_prices"]);
+          // "price" is skipped: the observation gap-fill copies every field onto the vehicles column of the same name,
+          // and vehicles.price is the legacy mixed column. A bid read before 1.4 landed there (dR LIVE Ram and 458).
+          const obsSkip = new Set(["price", "discovery_url", "discovery_source", "source", "listing_source", "profile_origin", "status", "is_public", "image_urls", "images", "listing_prices"]);
           const obsFields: Record<string, any> = {};
           for (const [k, v] of Object.entries(normalized)) {
             if (v != null && !obsSkip.has(k)) obsFields[k] = v;
