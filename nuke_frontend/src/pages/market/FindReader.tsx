@@ -9,13 +9,12 @@ import { ageOf, listingFacts, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { citation, clip, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
 import { useFindsHistory } from './useFinds';
-import { clockLabel, hour, money, nameOf, profileFromKey, related, type Find } from './homeFinds';
+import { clockLabel, hour, money, nameOf, profileFromKey, related, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
 import { sourceName } from './useCapturedListings';
-import { useAdPhotos } from './useDiscovery';
+import { useAdPhotos, useListingExcerpt } from './useDiscovery';
 import type { AskPricePopulation } from './useAskBoard';
 
-export type Account = { text: string; detail?: string; at: string } | null;
 export type Actions = { open: (f: Find) => void; book: Notebook; now: number };
 const time = (ms: number) => new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 const away = { target: '_blank', rel: 'noreferrer noopener' } as const;
@@ -46,7 +45,7 @@ export function Photo({ item, large = false, priority = false, preview = false }
 }
 
 function Gallery({ item }: { item: Find }) {
-  const photos = useAdPhotos(item);
+  const { photos, loading } = useAdPhotos(item);
   const [picked, setPicked] = useState('');
   const index = Math.max(0, photos.indexOf(picked));
   const more = photos.length > 1;
@@ -59,6 +58,9 @@ function Gallery({ item }: { item: Find }) {
     image.referrerPolicy = 'no-referrer';
     image.src = next;
   }, [next]);
+  if (!photos.length) return <div className="df-cover df-gallery" role="status" aria-label="Listing photos">
+    <span className="df-no-photo"><small>{loading ? 'Loading photos…' : 'No eligible photos available'}</small></span>
+  </div>;
   return <div className={'df-cover' + (more ? ' df-gallery' : '')}
     onTouchStart={e => { start.current = e.touches.length === 1 ? e.touches[0].clientX : 0; }}
     onTouchEnd={e => {
@@ -66,7 +68,7 @@ function Gallery({ item }: { item: Find }) {
       const gap = e.changedTouches[0].clientX - start.current;
       if (Math.abs(gap) > 60) move(gap < 0 ? 1 : -1);
     }}>
-    <Photo key={photos[index]} item={{ ...item, photo: photos[index] }} large priority preview={index === 0} />
+    <Photo key={photos[index]} item={{ ...item, photo: photos[index] }} large priority preview={photos[index] === item.photo} />
     {more && <div className="df-controls">
       <button type="button" onClick={() => move(-1)} aria-label="Previous photo"><ChevronLeft /></button>
       <span aria-live="polite">{index + 1} / {photos.length}</span>
@@ -163,7 +165,7 @@ function Note({ item, book }: { item: Find; book: Notebook }) {
   </div>;
 }
 
-function ResearchLinks({ item, account }: { item: Find; account: Account }) {
+function ResearchLinks({ item, account }: { item: Find; account: Excerpt | null }) {
   const [copied, setCopied] = useState<'copied' | 'manual' | null>(null);
   const text = citation(item, account);
   return <>
@@ -218,11 +220,12 @@ function AskEvidence({ item, now }: { item: Extract<Find, { kind: 'ask' }>; now:
   </>;
 }
 
-export function Reader({ item: current, findKey, waiting, actions, close, back, account, all }: {
+export function Reader({ item: current, findKey, waiting, actions, close, back, all }: {
   item?: Find; findKey: string; waiting: boolean; actions: Actions; close: () => void; back?: () => void;
-  account: Account; all: Find[];
+  all: Find[];
 }) {
   const { book, open, now } = actions;
+  const account = useListingExcerpt(current, now);
   // A refresh can remove a listing while someone is writing. Leave that
   // editor mounted with its original receipt, but retire the live terms.
   const [last, setLast] = useState(current);
@@ -248,7 +251,8 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
         {current && <div className="df-dek">{item.headline}</div>}
         {account && <figure className="df-excerpt">
           <blockquote>“{account.text}”</blockquote>
-          <figcaption>{item.kind === 'ask' ? 'Seller on ' : ''}{sourceName(item.source)} · Captured {time(Date.parse(account.at))}</figcaption>
+          <figcaption>{item.kind === 'ask' ? 'Seller on ' : ''}{sourceName(item.source)} · {account.captured
+            ? 'Captured ' + time(Date.parse(account.captured)) : 'Recorded ' + time(Date.parse(account.recorded))}</figcaption>
         </figure>}
         {!current ? <p role="status">This listing left the current selection. Its availability is unknown. You can still save your note.</p>
         : item.kind === 'ask' ? <AskEvidence item={item} now={now} /> : <>
@@ -266,12 +270,21 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
         </div>
         {book.error && <p role="alert">{book.error}</p>}
         <ResearchLinks item={item} account={account} />
-        {item.kind === 'auction' && <details className="df-evidence">
-          <summary>Listing title and source</summary>
-          <p>“{item.title}”</p>
-          <p>{sourceName(item.source)} · Board updated {time(item.observed)}</p>
+        <details className="df-evidence">
+          <summary>{item.kind === 'auction' ? 'Listing title and source' : 'Listing source'}</summary>
+          {item.kind === 'auction' && <p>“{item.title}”</p>}
+          <p>{sourceName(item.source)} · {item.kind === 'auction' ? 'Board updated' : 'Listing observed'} {time(item.observed)}</p>
           <a href={item.url} {...away}>{item.url}</a>
-        </details>}
+          {account && <>
+            <p>Excerpt recorded {time(Date.parse(account.recorded))}. Received {time(Date.parse(account.ingested))}.
+              {' '}Capture time {account.captured ? time(Date.parse(account.captured)) : 'unknown'}.</p>
+            <p>Original event time and completeness unknown. Seller claims remain unverified.</p>
+            <p>Extraction method {account.method ?? 'unknown'} · Extractor self-score {account.confidence ?? 'unknown'}</p>
+            <PrefetchLink className="df-link" to={'/vehicle/' + item.id + '/observation/' + account.observation}>
+              Inspect the observation <ArrowRight />
+            </PrefetchLink>
+          </>}
+        </details>
         <Note item={item} book={book} />
         {next && next.items.length > 0 && <section className="df-related">
           <h3>{next.title}</h3>

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { clip, cues, noteUrl, pagesFrom, readingList } from './findNotebook';
+import { citation, clip, cues, noteUrl, pagesFrom, readingList } from './findNotebook';
 import { arrange, descriptionFor, hour, profileFromKey, readAuctions, readClassified, readClassifieds, readLot, related } from './homeFinds';
 import type { AskRow } from './useAskBoard';
 import type { LiveAuction } from './useMarketPulse';
@@ -47,28 +47,46 @@ describe('a discovery always belongs to its source listing', () => {
     }
   });
 
-  it('isolates episodes of the same car, marks family testimony and keeps intact quoted sentences', () => {
+  function history(text: string, changes: Record<string, unknown> = {}) {
+    return [{ field: 'description', value: 'Ignore the canonical summary.', source_descriptions: [{
+      status: 'preserved', source_completeness: 'unknown', source_event_time_status: 'unknown', reader_truncated: false,
+      source_observation_id: id(4), source_url: lot(1).listingUrl + '/', recorded_observed_at: iso(-2),
+      source_captured_at: iso(-3), ingested_at: iso(-1), extraction_method: 'html_description_capture', confidence: 1,
+      text: text + ' The exterior color is blue and the cabin has several upholstered seats and a period radio with an antenna.',
+      ...changes,
+    }] }];
+  }
+
+  it('uses the public description history and preserves the capture basis for just this auction', () => {
     const f = readLot(lot(1), now, now)!;
-    const source = { id: id(4), vehicle_id: f.id, source_url: f.url + '/', observed_at: iso(-2),
-      content_text: 'The car moved to St. Louis in 1998. The family then moved west. The paint is blue.' };
-    expect(descriptionFor(f, [source], now)?.text).toBe('The car moved to St. Louis in 1998. The family then moved west.');
-    for (const change of [{ source_url: lot(2).listingUrl }, { vehicle_id: id(3) }, { observed_at: iso(1) },
-      { content_text: 'Call 555 555 0100.' }, { content_text: '<a href="#">More.</a>' }]) {
-      expect(descriptionFor(f, [{ ...source, ...change }], now)).toBeNull();
+    const text = 'The car moved to St. Louis in 1998. The family then moved west.';
+    const excerpt = descriptionFor(f, history(text), now);
+    expect(excerpt).toMatchObject({ text, observation: id(4), recorded: iso(-2), captured: iso(-3), ingested: iso(-1), confidence: 1 });
+    expect(citation(f, excerpt)).toContain('/observation/' + id(4));
+    for (const change of [{ source_url: lot(2).listingUrl }, { extraction_method: 'manual' },
+      { recorded_observed_at: iso(1) }, { ingested_at: iso(1) }, { ingested_at: null },
+      { reader_truncated: true }, { status: 'oversized' }, { source_event_time_status: undefined },
+      { source_completeness: null }, { text: 'Short.' }]) {
+      expect(descriptionFor(f, history(text, change), now)).toBeNull();
     }
+    for (const bad of ['Call 555 555 0100.', '<a href="#">More.</a>']) expect(descriptionFor(f, history(bad), now)).toBeNull();
+    expect(descriptionFor(f, [{ field: 'description', value: text }], now)).toBeNull();
   });
 
-  it('requires the ad observation as well as subject and URL, skipping contact lines', () => {
+  it('requires the ad observation and URL and never relabels a record time as a capture', () => {
     const ad = readClassified(classified(1), now)!;
-    const source = { id: ad.row.observation_id!, vehicle_id: ad.id, source_url: ad.url, observed_at: iso(-2),
-      content_text: 'Has not run since 1981.\nCall about this project at 555 555 0100.\nBarn stored.' };
-    expect(descriptionFor(ad, [source], now)?.text).toBe('Has not run since 1981. … Barn stored.');
-    expect(descriptionFor(ad, [{ ...source, content_text: 'Stored at 222 Main St. Off the road since 1990.' }], now)?.text)
+    const source = { source_observation_id: ad.row.observation_id, source_url: ad.url,
+      source_captured_at: null, extraction_method: 'html_parse', confidence: 0.45 };
+    const text = 'Has not run since 1981.\nCall about this project at 555 555 0100.\nBarn stored.';
+    const excerpt = descriptionFor(ad, history(text, source), now);
+    expect(excerpt).toMatchObject({ text: 'Has not run since 1981. … Barn stored.', captured: null, confidence: 0.45 });
+    expect(citation(ad, excerpt)).toContain('Capture time unknown');
+    expect(descriptionFor(ad, history('Stored at 222 Main St. Off the road since 1990.', source), now)?.text)
       .toBe('Off the road since 1990.');
-    expect(descriptionFor(ad, [{ ...source, content_text: 'Project car 555 – five five five – 0100' }], now)).toBeNull();
-    expect(descriptionFor(ad, [{ ...source, id: id(201) }], now)).toBeNull();
-    expect(descriptionFor(ad, [{ ...source, source_url: classified(9).url }], now)).toBeNull();
-    expect(descriptionFor(ad, [{ ...source, vehicle_id: id(9) }], now)).toBeNull();
+    expect(descriptionFor(ad, history('Project car 555 – five five five – 0100.', source), now)).toBeNull();
+    for (const change of [{ source_observation_id: id(201) }, { source_url: classified(9).url }, { extraction_method: 'manual' }]) {
+      expect(descriptionFor(ad, history(text, { ...source, ...change }), now)).toBeNull();
+    }
   });
 
   it('retains real projects and disclosed issues, removes parts, unwanted seller types and expired offers', () => {

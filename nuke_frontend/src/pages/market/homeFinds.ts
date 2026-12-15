@@ -1,4 +1,5 @@
 import { titleFacts } from '../../lib/discoveryBoard';
+import { listingDescriptionsFromSpecs, listingDescriptionText } from '../../components/vehicle/listingDescriptions';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
 import { currentLead, rankFinds, type Look } from './finds';
 import { listingAgeLabel, tidyName } from './listingLabels';
@@ -189,8 +190,15 @@ export function related(f: Find, all: Find[]) {
   return { title: 'From the same era', items: era.slice(0, 3) };
 }
 
-export type Description = {
-  id: string; vehicle_id: string; source_url: string | null; observed_at: string; content_text: string | null;
+export type Excerpt = {
+  text: string;
+  detail?: string;
+  observation: string;
+  recorded: string;
+  captured: string | null;
+  ingested: string;
+  confidence: number | null;
+  method: string | null;
 };
 
 // Show only short, complete lines about the car. A phone number, contact
@@ -209,15 +217,25 @@ function classifiedExcerpt(body: string) {
   return { detail: picked[0], text: picked.join(' … ') };
 }
 
-export function descriptionFor(f: Find, rows: Description[], now: number) {
-  const row = rows.find(r => r.vehicle_id === f.id && Date.parse(r.observed_at) <= now &&
+// The vehicle reader gates the subject, public visibility and knowledge
+// clocks. Keep its qualifications and additionally match this exact ad.
+export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | null {
+  const row = listingDescriptionsFromSpecs(specs).find(r =>
+    Date.parse(r.recorded_observed_at || '') <= now && Date.parse(r.ingested_at || '') <= now &&
     sourceLink(f.source, r.source_url)?.replace(/\/$/, '') === f.url.replace(/\/$/, '') &&
-    (f.kind === 'auction' || (f.source === 'craigslist' && !!f.row.observation_id && r.id === f.row.observation_id)));
-  if (!row?.content_text) return null;
-  const body = decodeHtmlEntities(row.content_text).trim();
+    (f.kind === 'auction' ? r.extraction_method === 'html_description_capture'
+      : f.source === 'craigslist' && r.extraction_method === 'html_parse' && r.source_observation_id === f.row.observation_id));
+  if (!row?.recorded_observed_at || !row.ingested_at) return null;
+  const receipt = {
+    observation: row.source_observation_id, recorded: row.recorded_observed_at, ingested: row.ingested_at,
+    captured: row.source_captured_at && Date.parse(row.source_captured_at) <= now ? row.source_captured_at : null,
+    confidence: Number.isFinite(row.confidence) ? row.confidence : null,
+    method: row.extraction_method,
+  };
+  const body = decodeHtmlEntities(listingDescriptionText(row.text)).trim();
   if (f.kind === 'ask') {
     const snippet = classifiedExcerpt(body);
-    return snippet ? { ...snippet, at: row.observed_at } : null;
+    return snippet ? { ...snippet, ...receipt } : null;
   }
   // Never push links, contact information or incomplete fragments into the feature.
   const sentences = body.slice(0, 1000).match(/.*?[.!?](?<!\bSt\.)(?=\s+[A-Z“"]|$)/g) || [];
@@ -226,7 +244,7 @@ export function descriptionFor(f: Find, rows: Description[], now: number) {
   if (!copy || copy.length > 550 || /<|@|https?:|(?:\d[\s().-]*){7}/i.test(copy)) return null;
   const detail = first.find(s => /\b(inherit\w+|mother|father|family|non-running|since|purchased|acquired|restored|original owner)\b/i.test(s) && s.length <= 160)
     ?? first.find(s => s.length <= 160);
-  return { text: copy, detail, at: row.observed_at };
+  return { text: copy, detail, ...receipt };
 }
 
 export function clockLabel(item: Find, now: number) {

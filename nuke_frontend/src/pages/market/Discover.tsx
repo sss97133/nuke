@@ -1,28 +1,28 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import { Text } from '../../kit';
-import { Byline, Identity, NotebookView, Photo, Reader, Save, Terms, type Account, type Actions } from './FindReader';
+import { Byline, Identity, NotebookView, Photo, Reader, Save, Terms, type Actions } from './FindReader';
 import { clockLabel, nameOf, type Find } from './homeFinds';
 import { useNotebook } from './findNotebook';
-import { useDescriptions, useDiscovery } from './useDiscovery';
+import { useDiscovery, useListingExcerpt } from './useDiscovery';
 import { useFindsHistory, useNoteLook } from './useFinds';
 import type { Look } from './finds';
 import { sourceName } from './useCapturedListings';
 import './Discover.css';
 
-function Feature({ items, actions, quote, picked, select }: {
-  items: Find[]; actions: Actions; quote: (item: Find) => Account; picked: string; select: (key: string) => void;
+function Feature({ items, actions, picked, select }: {
+  items: Find[]; actions: Actions; picked: string; select: (key: string) => void;
 }) {
   const { open, book, now } = actions;
   const start = useRef<{ x: number; y: number } | null>(null);
   const position = Math.max(0, items.findIndex(x => x.key === picked));
   const move = (offset: number) => select(items[(position + offset + items.length) % items.length].key);
   const item = items[position];
-  const detail = quote(item)?.detail;
+  const detail = useListingExcerpt(item, now)?.detail;
   return <section className="df-feature" aria-label="Featured stories">
     <button className="df-feature-photo" type="button" onClick={() => open(item)} aria-label={'Read about ' + nameOf(item)}
       onTouchStart={e => {
@@ -42,8 +42,8 @@ function Feature({ items, actions, quote, picked, select }: {
         <Byline key={item.key} item={item} now={now} />
         <h1>{item.headline}</h1>
         <div className="df-identity"><Identity item={item} /></div>
-        {item.kind === 'ask' ? <div className="df-info"><Terms item={item} /></div>
-          : <p className="df-intro">{detail && '“' + detail + '”'}</p>}
+        {item.kind === 'ask' && <div className="df-info"><Terms item={item} /></div>}
+        {(item.kind === 'auction' || detail) && <p className="df-intro">{detail && '“' + detail + '”'}</p>}
       </div>
       <div className="df-feature-foot">
         <div className="df-actions">
@@ -62,8 +62,26 @@ function Feature({ items, actions, quote, picked, select }: {
   </section>;
 }
 
-function Shelf({ title, items, actions, quote, positions }: {
-  title: string; items: Find[]; actions: Actions; quote: (item: Find) => Account; positions: Record<string, number>;
+function Snippet({ item, now }: { item: Find; now: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  const detail = useListingExcerpt(item, now, visible)?.detail;
+  useEffect(() => {
+    if (!ref.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: '320px 0px' });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return <span ref={ref} className={detail ? 'df-snippet' : undefined}>{detail && '“' + detail + '”'}</span>;
+}
+
+function Shelf({ title, items, actions, positions }: {
+  title: string; items: Find[]; actions: Actions; positions: Record<string, number>;
 }) {
   const rail = useRef<HTMLDivElement>(null);
   const [edge, setEdge] = useState({ left: true, right: true });
@@ -94,7 +112,7 @@ function Shelf({ title, items, actions, quote, positions }: {
     </div>
     <div className="df-rail" ref={rail}>
       {items.map((item, index) => {
-        const detail = quote(item)?.detail;
+        const excerpt = item.kind === 'ask' ? item.source === 'craigslist' && !!item.row.observation_id : item.themes.includes('project');
         const hook = item.kind === 'ask' || item.years || item.themes.includes('miles') ? item.headline : null;
         return <article key={item.key} className="df-card">
         <button type="button" onClick={() => actions.open(item)} className="df-read">
@@ -103,7 +121,7 @@ function Shelf({ title, items, actions, quote, positions }: {
           <span className="df-identity"><Identity item={item} /></span>
           <span className="df-info">
             <Terms item={item} />
-            {detail && <span className="df-snippet">“{detail}”</span>}
+            {excerpt && <Snippet item={item} now={actions.now} />}
             <span className="df-time">{sourceName(item.source)} · {clockLabel(item, actions.now)}</span>
           </span>
         </button>
@@ -152,8 +170,6 @@ function FrontPage({ viewer }: { viewer: string }) {
     window.scrollTo(0, saved[page]);
     return () => { saved[page] = window.scrollY; };
   }, [notebook]);
-  const stories = sections.flatMap(s => s.theme === 'classified' ? s.items : s.theme === 'project' ? s.items.slice(0, 6) : []);
-  const quote = useDescriptions(viewer, notebook ? [] : [...lead, ...stories], current, now);
   const waiting = key.startsWith('ask.') ? classifieds.isLoading : board.isLoading;
   const open = (item: Find) => {
     if (!key) client.setQueryData<Visit>(visitKey, { interests, story, top: window.scrollY, offsets: { ...offsets } });
@@ -176,9 +192,9 @@ function FrontPage({ viewer }: { viewer: string }) {
     {book.error && !key && <p role="alert">{book.error}</p>}
     {notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
       lead.length ? <>
-        <Feature items={lead} actions={actions} quote={quote} picked={story} select={setStory} />
+        <Feature items={lead} actions={actions} picked={story} select={setStory} />
         {classifieds.isLoading && <ShelfSpace />}
-        {sections.map(s => <Shelf key={s.theme} title={s.title} items={s.items} actions={actions} quote={quote} positions={offsets} />)}
+        {sections.map(s => <Shelf key={s.theme} title={s.title} items={s.items} actions={actions} positions={offsets} />)}
         {(board.isError || classifieds.isError) && <div className="df-retry">
           {board.isError ? 'Auction stories' : 'Classifieds'} couldn’t load.
           <button type="button" onClick={retry}>Try again</button>
@@ -199,7 +215,7 @@ function FrontPage({ viewer }: { viewer: string }) {
       <Text role="caption">Nuke</Text>
     </footer>
     {key && <Reader item={current} findKey={key} waiting={waiting} actions={actions} all={all}
-      account={current ? quote(current) : null} close={close} back={depth > 1 ? () => navigate(-1) : undefined} />}
+      close={close} back={depth > 1 ? () => navigate(-1) : undefined} />}
   </div>;
 }
 

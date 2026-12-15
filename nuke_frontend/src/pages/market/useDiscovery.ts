@@ -3,10 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { discoveryRequests, publicBoard, type Pool } from '../../lib/discoveryBoard';
 import type { AskRow } from './useAskBoard';
+import { useMarketRowSpecs } from './useMarketRowDetails';
 import { readPulseAuctions } from './useMarketPulse';
 import { useFindsHistory } from './useFinds';
 import type { Look } from './finds';
-import { arrange, descriptionFor, photoFor, readAuctions, readClassifieds, type Description, type Find } from './homeFinds';
+import { arrange, descriptionFor, photoFor, readAuctions, readClassifieds, type Find } from './homeFinds';
 
 const interval = 3 * 60_000;
 const options = { refetchInterval: interval, staleTime: 60_000, retry: false } as const;
@@ -63,40 +64,12 @@ export function useDiscovery(viewer: string, returning?: Look[]) {
     retry: () => { void board.refetch(); void classifieds.refetch(); } };
 }
 
-// Keep the projection bounded and listing-specific, even when the same
-// vehicle appeared at auction more than once.
-async function descriptions(ids: string[], classified: boolean, signal: AbortSignal) {
-  const query = supabase.from('vehicle_observations')
-    .select('id,vehicle_id,source_url,observed_at,content_text')
-    .eq('kind','listing').eq('is_superseded',false).is('submitted_by_user_id',null)
-    .order('observed_at', { ascending: false }).limit(32)
-    .abortSignal(AbortSignal.any([signal, AbortSignal.timeout(5500)]));
-  const { data, error } = await (classified
-    ? query.in('id', ids).eq('extraction_method','html_parse')
-    : query.in('vehicle_id', ids).eq('extraction_method','html_description_capture')
-      .like('source_url','https://bringatrailer.com/listing/%'));
-  if (error) throw error;
-  return (data || []) as Description[];
-}
-
-function useQuotes(viewer: string, ids: string[], classified: boolean) {
-  return useQuery({ queryKey: ['discover', viewer, 'text', classified, ids], enabled: !!ids.length,
-    staleTime: interval, retry: false, queryFn: ({ signal }) => descriptions(ids, classified, signal) });
-}
-
-function observation(f: Find) {
-  return f.kind === 'ask' && f.source === 'craigslist' ? f.row.observation_id : null;
-}
-
-export function useDescriptions(viewer: string, featured: Find[], open: Find | undefined, now: number) {
-  const ids = featured.filter(f => f.kind === 'auction').map(f => f.id).sort();
-  const asks = featured.flatMap(f => observation(f) || []).sort();
-  const extra = open && (open.kind === 'auction' ? open.id : observation(open));
-  const first = useQuotes(viewer, ids, false);
-  const classified = useQuotes(viewer, asks, true);
-  const detail = useQuotes(viewer, extra && !ids.includes(extra) && !asks.includes(extra) ? [extra] : [], open?.kind === 'ask');
-  const rows = [...(first.data || []), ...(classified.data || []), ...(detail.data || [])];
-  return (f: Find) => descriptionFor(f, rows, now);
+// Share the exact RPC and per-vehicle query cache with Market. A card
+// does not ask for a description until it approaches the viewport.
+export function useListingExcerpt(item: Find | undefined, now: number, visible = true) {
+  const available = !!item && (item.kind === 'auction' || (item.source === 'craigslist' && !!item.row.observation_id));
+  const specs = useMarketRowSpecs(item?.id || '', visible && available);
+  return item && available && specs.data ? descriptionFor(item, specs.data, now) : null;
 }
 
 // The classified capture retained its listing URL on the photos. Some
@@ -108,6 +81,8 @@ export function useAdPhotos(item: Find) {
     queryFn: async ({ signal }) => {
       const { data, error } = await supabase.from('vehicle_images_public')
         .select('vehicle_id,source_url,image_url').eq('vehicle_id',item.id).eq('source_url',item.url)
+        .eq('vehicle_image_gallery_eligible', true)
+        .not('is_document','is',true).not('is_superseded','is',true)
         .not('is_duplicate','is',true).is('is_sensitive',false)
         .order('position',{ ascending: true, nullsFirst: false }).order('id').limit(32)
         .abortSignal(AbortSignal.any([signal, AbortSignal.timeout(5500)]));
@@ -116,5 +91,10 @@ export function useAdPhotos(item: Find) {
         photoFor(row.image_url, item.source, item.id)) || []);
     },
   });
-  return [...new Set([item.photo, ...(photos.data || [])])];
+  if (item.source !== 'craigslist') return { photos: [item.photo], loading: false };
+  // Never splice the board thumbnail back into a filtered gallery.
+  const urls = [...new Set(photos.data || [])];
+  const cover = urls.indexOf(item.photo);
+  if (cover > 0) urls.unshift(...urls.splice(cover, 1));
+  return { photos: urls, loading: photos.isLoading };
 }

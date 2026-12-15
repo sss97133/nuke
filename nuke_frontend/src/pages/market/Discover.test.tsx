@@ -42,12 +42,18 @@ function prime(id = '', auctions = [lot(1), lot(2)]) {
   const key = ['discover', visitor(id)];
   client.setQueryData([...key, 'board'], { syncedAt: now, auctions });
   client.setQueryData([...key, 'classifieds'], []);
-  client.setQueryData([...key, 'text', false, [lot(1).id]], [
-    { id: 'one', vehicle_id: lot(1).id, source_url: lot(1).listingUrl, observed_at: at, content_text: quote }]);
-  client.setQueryData([...key, 'text', false, [lot(2).id]], []);
+  client.setQueryData(['market-row-specs', lot(1).id], [{ field: 'description', source_descriptions: [{
+    status: 'preserved', source_completeness: 'unknown', source_event_time_status: 'unknown', reader_truncated: false,
+    source_observation_id: lot(5).id, source_url: lot(1).listingUrl, recorded_observed_at: at, ingested_at: at,
+    source_captured_at: null, extraction_method: 'html_description_capture', confidence: 1,
+    text: quote + ' The truck is finished in blue and has an automatic transmission with an optional radio in the dashboard.',
+  }] }]);
+  client.setQueryData(['market-row-specs', lot(2).id], []);
 }
 
 beforeEach(() => {
+  api.rpc.mockReset();
+  api.from.mockReset();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('scrollTo', vi.fn());
@@ -87,6 +93,9 @@ it('delivers a sourced story without intent, then permits a deliberate open, sav
   expect(sessionStorage.length).toBe(0);
   await click('.df-feature .df-primary');
   expect(host.querySelector('dialog blockquote')?.textContent).toContain(quote);
+  expect(host.querySelector('dialog figcaption')?.textContent).toContain('Recorded');
+  expect(host.querySelector('dialog .df-evidence')?.textContent).toContain('Capture time unknown');
+  expect(host.querySelector('dialog a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + lot(1).id + '/observation/' + lot(5).id);
   expect(host.querySelector('dialog a.df-primary')?.getAttribute('href')).toBe(lot(1).listingUrl);
   await click('dialog .df-save');
   expect(JSON.parse(localStorage.getItem(notebook())!)[0].url).toBe(lot(1).listingUrl);
@@ -150,6 +159,35 @@ it('keeps an open note editable if the lot leaves the board while writing', asyn
   expect(host.querySelector('dialog #find-note')).toBe(editor);
   expect(host.querySelector('dialog')?.textContent).toContain('availability is unknown');
   expect(host.querySelector('dialog')?.textContent).not.toMatch(/bid|Ends in/i);
+});
+
+it.each([true, false])('applies gallery eligibility before opening an ad, including when a board cover was removed (%s)', async (hasPhoto) => {
+  const sample = { n: 20, thin: false, p25: 8500, p50: 14000, p75: 19000, at_or_below: 1,
+    as_of: at, year_from: 1975, year_to: 1975, by_source: {} };
+  const until = new Date(now + 3600000).toISOString();
+  const row = {
+    year: 1975, make: 'Ford', model: 'F-100', source: 'craigslist', vehicle_id: lot(3).id, event_id: lot(4).id,
+    url: 'https://www.craigslist.org/view/d/ford/example1', asking_price: 5200,
+    image: 'https://images.craigslist.org/excluded.jpg', first_seen_at: at, witnessed_at: at, live_until: until, low_ask_until: until,
+    position: { family: 'F-Series', family_id: lot(5).id, basis: 'asked', asked: sample, sold: sample },
+  };
+  client.setQueryData(['discover', visitor(), 'classifieds'], [row]);
+  const photo = { vehicle_id: row.vehicle_id, source_url: row.url, image_url: 'https://images.craigslist.org/eligible.jpg' };
+  const data = [{ ...photo, vehicle_id: lot(9).id }, { ...photo, source_url: 'https://www.craigslist.org/view/d/ford/example2' }];
+  if (hasPhoto) data.push(photo);
+  const filter = vi.fn().mockReturnThis();
+  api.from.mockReturnValue({ select: filter, eq: filter, not: filter, is: filter, order: filter, limit: filter,
+    abortSignal: () => Promise.resolve({ data, error: null }) });
+  await draw();
+  await click('.df-shelf .df-read');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(api.from).toHaveBeenCalledWith('vehicle_images_public');
+  expect(filter).toHaveBeenCalledWith('vehicle_image_gallery_eligible', true);
+  expect(filter).toHaveBeenCalledWith('source_url', row.url);
+  expect(filter).toHaveBeenCalledWith('vehicle_id', row.vehicle_id);
+  const photos = Array.from(host.querySelectorAll<HTMLImageElement>('dialog .df-cover img')).map(i => i.src);
+  expect(photos).toEqual(hasPhoto ? [photo.image_url] : []);
+  if (!hasPhoto) expect(host.querySelector('dialog .df-cover')?.textContent).toContain('No eligible photos');
 });
 
 it('separates guest and signed-in notebooks and reports denied storage without claiming success', async () => {

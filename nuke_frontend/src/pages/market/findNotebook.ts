@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getVehicleProfileUrl } from '../../hooks/usePageTitle';
-import { keyFor, nameOf, profileFromKey, type Find } from './homeFinds';
+import { keyFor, nameOf, profileFromKey, type Excerpt, type Find } from './homeFinds';
 import { sourceLink, sourceName } from './useCapturedListings';
 import { listingFacts } from './listingLabels';
 
@@ -43,12 +43,15 @@ export function clip(f: Find, note = ''): Page {
 }
 
 // Never derive a citation from a saved page. It can contain private text.
-export function citation(f: Find, excerpt: { at: string; detail?: string } | null) {
+export function citation(f: Find, excerpt: Excerpt | null) {
+  const profile = getVehicleProfileUrl(f.id);
   return [
     f.kind === 'auction' ? f.title : nameOf(f) + ' · ' + receiptText(f),
     sourceName(f.source) + ' · Observed ' + new Date(f.observed).toISOString(),
-    excerpt?.detail && '“' + excerpt.detail + '” · Captured ' + excerpt.at,
-    f.url, getVehicleProfileUrl(f.id),
+    excerpt?.detail && '“' + excerpt.detail + '”',
+    excerpt && 'Recorded ' + excerpt.recorded + ' · Capture time ' + (excerpt.captured ?? 'unknown'),
+    excerpt && 'Original event time and completeness unknown.',
+    f.url, profile, excerpt && profile + '/observation/' + excerpt.observation,
   ].filter(Boolean).join('\n');
 }
 
