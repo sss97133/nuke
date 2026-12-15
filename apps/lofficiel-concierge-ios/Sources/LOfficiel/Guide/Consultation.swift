@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct Consultation: View {
+    var evening = false
+    var startingWith: GuideEvent? = nil
     @Environment(GuideStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var draft = GuideBrief(from:IslandDay.key(.now),through:IslandDay.key(.now),people:2)
@@ -10,20 +12,41 @@ struct Consultation: View {
     @State private var budget = ""
     @FocusState private var editing: Bool
     private var budgetValid: Bool { budget.isEmpty || (1...999999).contains(Int(budget) ?? 0) }
+    private var temporary: Bool { evening || startingWith != nil }
+    private var initial: GuideBrief {
+        if evening { return store.eveningBrief }
+        if let startingWith { return store.briefForEvent(startingWith) }
+        return store.suggestedBrief
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
-                Text("What suits us?").font(.didot(41)).tracking(-1.3)
-                Text("Choose what matters for this stay. Change any detail to compare another evening.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                Text(evening ? (draft.from == store.today ? "Tonight" : "One evening") : "What suits us?")
+                    .font(.didot(41)).tracking(-1.3)
+                if evening {
+                    Text("Evening starts · " + IslandDay.label(draft.from,"EEEE, d MMM yyyy"))
+                        .font(.headline).accessibilityIdentifier("consult.evening")
+                } else if let startingWith {
+                    Text("Start with \(startingWith.title) on \(IslandDay.label(startingWith.day)). Choose a second date in your matches.")
+                        .font(.subheadline)
+                } else {
+                    Text("Choose what matters for this stay. Change any detail to compare another evening.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                if temporary, let current = store.currentStay {
+                    Text("Your stay is unchanged · " + current.caption)
+                        .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("consult.kept")
+                }
                 Divider()
                 dates
-                Picker("Starts",selection:$draft.period) {
-                    Text("Any time").tag("any")
-                    Text("Daytime").tag("day")
-                    Text("Evening").tag("evening")
-                }.pickerStyle(.segmented)
+                if !evening {
+                    Picker("Starts",selection:$draft.period) {
+                        Text("Any time").tag("any")
+                        Text("Daytime").tag("day")
+                        Text("Evening").tag("evening")
+                    }.pickerStyle(.segmented)
+                }
                 Divider()
                 Eyebrow("What sounds good?")
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:143),spacing:9)],spacing:9) {
@@ -65,8 +88,14 @@ struct Consultation: View {
                     Text("These choices stay on this phone until you send a request.").font(.footnote).foregroundStyle(.secondary)
                     Spacer()
                     Button("Reset") {
-                        store.apply(nil)
-                        draft = store.suggestedBrief; budget = ""
+                        if temporary {
+                            draft = GuideBrief(from:initial.from, through:initial.through, people:2, period:evening ? "evening":"any")
+                        } else {
+                            store.apply(nil)
+                            draft = store.suggestedBrief
+                        }
+                        compared = Set([startingWith?.id].compactMap { $0 })
+                        budget = ""
                     }.buttonStyle(.glass)
                 }
             }.padding(.horizontal,21).padding(.bottom,24)
@@ -76,7 +105,7 @@ struct Consultation: View {
             Button {
                 editing = false
                 draft.maximum = Int(budget)
-                store.apply(draft)
+                if !temporary { store.apply(draft) }
                 showChoices = true
             } label: {
                 Label("See my matches",systemImage:"arrow.right")
@@ -89,7 +118,8 @@ struct Consultation: View {
         }
         .onAppear {
             guard !loaded else { return }
-            draft = store.suggestedBrief
+            draft = initial
+            if let startingWith { compared = [startingWith.id] }
             budget = draft.maximum.map(String.init) ?? ""
             loaded = true
         }
@@ -117,8 +147,10 @@ struct Consultation: View {
             Stepper(value:$draft.people,in:1...40) {
                 Text("\(draft.people) " + (draft.people == 1 ? "guest":"guests")).font(.headline)
             }.accessibilityIdentifier("consult.people")
-            DatePicker("First day",selection:selection(true), in:IslandDay.calendar.startOfDay(for:store.now)...,displayedComponents:.date)
-            DatePicker("Last day",selection:selection(false),in:(IslandDay.date(draft.from) ?? store.now)...,displayedComponents:.date)
+            if !evening {
+                DatePicker("First day",selection:selection(true), in:IslandDay.calendar.startOfDay(for:store.now)...,displayedComponents:.date)
+                DatePicker("Last day",selection:selection(false),in:(IslandDay.date(draft.from) ?? store.now)...,displayedComponents:.date)
+            }
         }
     }
 }
@@ -141,11 +173,11 @@ struct MatchResults: View {
         let pick = firstPick(matches)
         ScrollView {
             VStack(alignment:.leading,spacing:15) {
-                Text(brief.caption).font(.didot(29))
+                Text(brief.caption).font(.didot(29)).accessibilityIdentifier("match.dates")
                 if !brief.criteria.isEmpty { Text(brief.criteria).font(.subheadline).foregroundStyle(.secondary) }
                 HStack {
                     Button { choosing = true } label: {
-                        Label("Compare two",systemImage:"arrow.left.arrow.right")
+                        Label(compared.count == 1 ? "Choose a second date" : "Compare two",systemImage:"arrow.left.arrow.right")
                     }.accessibilityIdentifier("consult.compare").buttonStyle(.glass).tint(.primary)
                     Spacer()
                     if !comparison.isEmpty { Button("All matches") { compared.removeAll() } }
@@ -272,15 +304,20 @@ struct ComparePicker: View {
     }
 
     private func choices() -> [GuideEvent] {
-        var seen = Set<String>()
-        var top = [GuideEvent](), other = [GuideEvent]()
-        for result in ranked {
-            let event = result.event
-            guard !event.finished(store.now), event.matches(query) else { continue }
-            if selected.contains(event.id) || seen.insert(event.programme.id).inserted {
+        // Keep the first selection visible even if it is outside the brief,
+        // then show dates from the same programme before the general list.
+        let visible = ranked.map(\.event).filter { !$0.finished(store.now) && $0.matches(query) }
+        let pinned = visible.filter { draft.contains($0.id) }
+        let series = Set(pinned.compactMap(\.programme.series))
+        var seen = Set(pinned.map(\.programme.id))
+        var related = [GuideEvent](), top = [GuideEvent](), other = [GuideEvent]()
+        for event in visible where !draft.contains(event.id) {
+            if let name = event.programme.series, series.contains(name) {
+                related.append(event)
+            } else if seen.insert(event.programme.id).inserted {
                 top.append(event)
             } else { other.append(event) }
         }
-        return top + other
+        return pinned + related + top + other
     }
 }

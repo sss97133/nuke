@@ -2,13 +2,14 @@ import SwiftUI
 
 enum GuideTab: Hashable { case guide, map, magazine, plans }
 enum GuideSheet: Identifiable {
-    case calendar, search, consult, operations, inbox, shelf
+    case calendar, search, consult, evening, operations, inbox, shelf
     case event(String), place(IslandPin)
     var id: String {
         switch self {
         case .calendar: "calendar"
         case .search: "search"
         case .consult: "consult"
+        case .evening: "evening"
         case .operations: "island"
         case .inbox: "inbox"
         case .shelf: "shelf"
@@ -32,6 +33,7 @@ final class GuideStore {
     var sheet: GuideSheet?
     var day = IslandDay.key(.now)
     var area = ""
+    private(set) var eveningOnly = false
     var directoryPin: IslandPin?
     var mapFocus: String?
     var compact = false
@@ -54,13 +56,25 @@ final class GuideStore {
     #if DEBUG
     static var testing: Bool { ProcessInfo.processInfo.environment["LOFFICIEL_GUIDE_TEST"] == "1" }
     #endif
-    var areas: [String] {
-        Array(Set(events.filter { $0.day == day }.map(\.place.area))).sorted()
+    var today: String { IslandDay.key(now) }
+    private var periodEvents: [GuideEvent] {
+        events.filter { $0.day == day && (!eveningOnly || $0.eveningStart) }
     }
+    var areas: [String] { Array(Set(periodEvents.map(\.place.area))).sorted() }
     var dayEvents: [GuideEvent] {
-        events.filter { $0.day == day && (area.isEmpty || $0.place.area == area) }
+        periodEvents.filter { area.isEmpty || $0.place.area == area }
     }
-    var firstUpcoming: String? { events.first { $0.day > day }?.day }
+    var firstUpcoming: String? { events.first { $0.day > day && (!eveningOnly || $0.eveningStart) }?.day }
+    var dayTitle: String {
+        guard eveningOnly else { return IslandDay.title(day) }
+        if day.suffix(5) == "12-31" { return "New Year’s Eve" }
+        return day == today ? "Tonight in St Barth" : IslandDay.label(day,"EEEE") + " night"
+    }
+    func changePeriod() {
+        eveningOnly.toggle()
+        mapFocus = nil
+        if !areas.contains(area) { area = "" }
+    }
     var hero: URL? {
         guard let edition else { return nil }
         return dayEvents.contains { $0.place.id == "toiny" } ? edition.cover : edition.bay
@@ -137,6 +151,7 @@ final class GuideStore {
         if followsToday, day != IslandDay.key(time) { select(IslandDay.key(time)) }
     }
     func showMap(_ event: GuideEvent) {
+        if !event.eveningStart { eveningOnly = false }
         select(event.day)
         if area != event.place.area { area = "" }
         mapFocus = event.id
@@ -147,16 +162,23 @@ final class GuideStore {
     func hasSaved(_ id: String) -> Bool { saved.contains { $0.id == id } }
     func removeSaved(_ id: String) {
         saved.removeAll { $0.id == id }
-        defaults.set(try? JSONEncoder().encode(saved),forKey:Self.saveKey)
+        saveChoices()
     }
     func toggle(_ event: GuideEvent) {
         if hasSaved(event.id) { removeSaved(event.id) }
         else {
             saved.append(SavedDate(event))
             saved.sort { ($0.day, $0.time) < ($1.day, $1.time) }
-            defaults.set(try? JSONEncoder().encode(saved),forKey:Self.saveKey)
+            saveChoices()
         }
         Haptics.select()
+    }
+
+    private func saveChoices() {
+        #if DEBUG
+        if Self.testing { return }
+        #endif
+        defaults.set(try? JSONEncoder().encode(saved),forKey:Self.saveKey)
     }
     func apply(_ value: GuideBrief?) {
         brief = value
@@ -166,14 +188,24 @@ final class GuideStore {
         if let value { defaults.set(try? JSONEncoder().encode(value), forKey:Self.briefKey) }
         else { defaults.removeObject(forKey:Self.briefKey) }
     }
+    // Reopening a saved stay should never substitute the week currently
+    // on screen. Browsing one evening is a separate, temporary consultation.
+    var currentStay: GuideBrief? { brief?.remaining(on:today) }
     var suggestedBrief: GuideBrief {
-        let start = max(day,IslandDay.key(now))
-        if let brief, brief.through >= start, brief.from <= start { return brief }
-        var fresh = GuideBrief(from:start, through:IslandDay.shift(start,6),people:brief?.people ?? 2)
-        fresh.tastes = brief?.tastes ?? []
-        fresh.maximum = brief?.maximum
-        fresh.area = area
-        return fresh
+        let start = max(day,today)
+        return currentStay ?? GuideBrief(from:start,through:IslandDay.shift(start,6),people:2,area:area)
+    }
+    var eveningBrief: GuideBrief { suggestedBrief.evening(max(day,today),area:area) }
+    var consultation: GuideSheet { eveningOnly && day >= today ? .evening : .consult }
+    func briefForEvent(_ event: GuideEvent) -> GuideBrief {
+        if let stay = currentStay, stay.from <= event.day && event.day <= stay.through { return stay }
+        let start = max(today,event.day)
+        var value = suggestedBrief
+        value.from = start
+        value.through = IslandDay.shift(start,6)
+        value.area = ""
+        value.period = "any"
+        return value
     }
     func refresh(force: Bool = false) async {
         #if DEBUG

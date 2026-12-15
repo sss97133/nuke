@@ -24,6 +24,7 @@
 		3D896ED13D80FE87F49288A0 /* MagazineService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AC1D0F292DDD79C3A364A85 /* MagazineService.swift */; };
 		3F7C0B94ED4A00B5E7D95137 /* TopBarProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 172077689E7B396AE9320FDB /* TopBarProbeTests.swift */; };
 		412FC63541FC5F59A59AE3ED /* RootedValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93B36C20363AB4C91D1F67FD /* RootedValue.swift */; };
+		41C0EB55789F02251A4B1702 /* RequestState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89F39BA1E373B19F1537563A /* RequestState.swift */; };
 		4264271FEB4A3937890450B2 /* UnitDossier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700F126D898F88DE7BABD611 /* UnitDossier.swift */; };
 		48BF9574489A51D33B2A76E8 /* RemoteImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6974F309DDA5292EFD3552E /* RemoteImage.swift */; };
 		4ABD730DAD1714C33E96065D /* Consultation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9936E3AE8A8E469F8047913C /* Consultation.swift */; };
@@ -127,6 +128,7 @@
 		77FCEFC324E8F1AF2A268034 /* IslandStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandStore.swift; sourceTree = "<group>"; };
 		7AC9B215F879F186439A4FA8 /* HouseModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseModel.swift; sourceTree = "<group>"; };
 		8965D4FA2598C635FF5995F8 /* DarkroomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarkroomView.swift; sourceTree = "<group>"; };
+		89F39BA1E373B19F1537563A /* RequestState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestState.swift; sourceTree = "<group>"; };
 		9104C102E02B82B83F5AED5C /* Datum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Datum.swift; sourceTree = "<group>"; };
 		91A017FC444873129A982DEF /* GuideProofTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideProofTests.swift; sourceTree = "<group>"; };
 		93B36C20363AB4C91D1F67FD /* RootedValue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootedValue.swift; sourceTree = "<group>"; };
@@ -287,6 +289,7 @@
 				5618F105AA41AE17AB941785 /* IslandLive.swift */,
 				0D063938FB8037A741C1BCA4 /* IslandModels.swift */,
 				E801113BF61DED5EE7B490B5 /* Requests.swift */,
+				89F39BA1E373B19F1537563A /* RequestState.swift */,
 				700F126D898F88DE7BABD611 /* UnitDossier.swift */,
 				09210752E9CEC07533BA2759 /* WhatsNew.swift */,
 			);
@@ -461,6 +464,7 @@
 				022CC72AC87520EA5F99DCC0 /* NetworkMonitor.swift in Sources */,
 				1D4E6DF1324FA435681FC8A5 /* ReaderView.swift in Sources */,
 				48BF9574489A51D33B2A76E8 /* RemoteImage.swift in Sources */,
+				41C0EB55789F02251A4B1702 /* RequestState.swift in Sources */,
 				E78AEBB8152058851354873F /* Requests.swift in Sources */,
 				AA0DBA41CC6E541B37DE071A /* RequestsView.swift in Sources */,
 				412FC63541FC5F59A59AE3ED /* RootedValue.swift in Sources */,
@@ -605,7 +609,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1797362617;
+				CURRENT_PROJECT_VERSION = 1797364388;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -685,7 +689,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1797362617;
+				CURRENT_PROJECT_VERSION = 1797364388;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;

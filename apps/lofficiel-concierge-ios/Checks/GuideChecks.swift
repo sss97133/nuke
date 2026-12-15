@@ -1,7 +1,7 @@
 import Foundation
 
 /// Runs without a simulator or network. From apps/lofficiel-concierge-ios:
-/// swiftc Sources/LOfficiel/Guide/GuideProgramme.swift Checks/GuideChecks.swift -o /tmp/guide-checks && /tmp/guide-checks
+/// swiftc Sources/LOfficiel/Guide/GuideProgramme.swift Sources/LOfficiel/Island/RequestState.swift Checks/GuideChecks.swift -o /tmp/guide-checks && /tmp/guide-checks
 @main struct GuideChecks {
     static func main() throws {
         let raw = try Data(contentsOf: URL(fileURLWithPath:"Resources/IslandEdition.json"))
@@ -11,14 +11,33 @@ import Foundation
         let two = rows.filter { ["Black Coffee", "Peggy Gou"].contains($0.title) }
         precondition(two.count == 2)
         let now = IslandDay.clock("2026-12-15","10:00")!
+        try checkRetry(now:now)
         let late = rows.first { $0.id == "barry-nye@2026-12-31" }!
         precondition(late.openingDay == "2027-01-01" && late.start == IslandDay.clock("2027-01-01","00:00"))
         precondition(late.sortKey > "23:59" && late.when.contains("1 Jan 2027"))
         precondition(!late.finished(IslandDay.clock("2027-01-01","00:05")!))
         var b = GuideBrief(from:"2026-12-27", through:"2026-12-31", people:4)
+        let current = "2026-12-15"
+        precondition(b.remaining(on:current) == b)
+        precondition(b.remaining(on:"2026-12-29")?.from == "2026-12-29")
+        precondition(b.remaining(on:"2027-01-01") == nil)
+        let night = b.evening(current,area:"Gustavia")
+        precondition(night.from == current && night.through == current && night.people == 4 && night.area == "Gustavia")
+        precondition(night.period == "evening" && b.period == "any")
+        precondition(late.eveningStart && !two.first { $0.title == "Black Coffee" }!.eveningStart)
+        let meal = GuideBrief(from:b.from,through:b.through,people:4,tastes:["dinner","music"])
+        precondition(GuideMatch.ordered(two,meal,now:now).allSatisfy { $0.fit == .check && $0.explanation.contains("Dinner isn’t listed.") })
+        let mealHere = rows.first { $0.id == "bonito@2026-12-15" }!
+        var dinner = meal.evening(current,area:"Gustavia")
+        precondition(GuideMatch.evaluate(mealHere,dinner,now:now).fit == .suitable)
+        let dinnerOnly = rows.first { $0.id == "zuma@2026-12-15" }!
+        precondition(GuideMatch.evaluate(dinnerOnly,dinner,now:now).checks.contains("Music isn’t listed."))
+        dinner.tastes.insert("relaxed")
+        precondition(GuideMatch.evaluate(mealHere,dinner,now:now).fit == .check)
         func result() -> [GuideMatch] { GuideMatch.ordered(two,b,now:now) }
         b.tastes = ["music","deep"]
         precondition(result().first?.event.title == "Black Coffee")
+        precondition(result().last?.fit == .check)
         b.tastes = ["disco","celebration"]
         precondition(result().first?.event.title == "Peggy Gou")
         b.tastes = ["music"]
@@ -73,6 +92,40 @@ import Foundation
             precondition((try? IslandEdition.decode(data)) == nil)
         }
         precondition((try? IslandEdition.decode(Data(insecure.utf8))) == nil)
-        print("PASS • \(rows.count) dates across \(e.programmes.count) programmes • schedule, fit, bounds, local time, provenance")
+        print("PASS • \(rows.count) dates across \(e.programmes.count) programmes • schedule, fit, bounds, local time, provenance, receipt recovery")
+    }
+
+    static func checkRetry(now: Date) throws {
+        let id = UUID()
+        var lost = IslandRequest(id:id,kind:"island_event",subject:"Peggy Gou",context:[:],
+                                 createdAt:now,status:"unsent",pendingMessage:"For four")
+        let booking = IslandStatus.Placement(desk_event:"super-peggy-gou@2026-12-31",desk_place:"Gyp Sea Beach",
+                                             desk_title:"Peggy Gou",desk_day:"2026-12-31",desk_start:"20:00",
+                                             desk_arrival_day:"2026-12-31",desk_arrival_time:"22:30")
+        let confirmed = IslandStatus(id:id,status:"order_confirmed",updated_at:now.addingTimeInterval(60),
+                                     house_reply:"See you at 22:30",house_reply_at:now,context:booking)
+        var recovered = lost
+        precondition(recovered.apply(confirmed) && recovered.pendingMessage == nil)
+        precondition(recovered.placement?.contains("22:30") == true && recovered.houseReply == confirmed.house_reply)
+        var retry = lost
+        retry.status = "sending"
+        precondition(!retry.apply(confirmed))
+        retry.acknowledge("order_confirmed")
+        precondition(retry.serverUpdatedAt == nil && retry.apply(confirmed))
+        precondition(retry == recovered)
+        let earlier = IslandStatus(id:id,status:"requested",updated_at:now,house_reply:nil,house_reply_at:nil,context:nil)
+        precondition(!retry.apply(earlier) && retry == recovered)
+        let other = IslandStatus(id:UUID(),status:"closed",updated_at:now.addingTimeInterval(90),house_reply:nil,house_reply_at:nil,context:nil)
+        precondition(!retry.apply(other) && retry == recovered)
+
+        // A pre-upgrade device stored its local retry time under updatedAt.
+        // It must not suppress the earlier, authoritative confirmation.
+        lost.status = "order_confirmed"
+        var legacy = try JSONSerialization.jsonObject(with:JSONEncoder().encode(lost)) as! [String:Any]
+        legacy["updatedAt"] = now.addingTimeInterval(3600).timeIntervalSinceReferenceDate
+        var restored = try JSONDecoder().decode(IslandRequest.self,from:JSONSerialization.data(withJSONObject:legacy))
+        precondition(restored.serverUpdatedAt == nil && restored.apply(confirmed) && restored == recovered)
+        let saved = try JSONDecoder().decode(IslandRequest.self,from:JSONEncoder().encode(restored))
+        precondition(saved == recovered)
     }
 }

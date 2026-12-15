@@ -201,12 +201,12 @@ struct GuidePlans: View {
                     HStack {
                         VStack(alignment:.leading,spacing:6) {
                             Text("Ask for advice").font(.didot(25))
-                            Text(store.brief?.caption ?? "Tell us about your stay").foregroundStyle(.secondary).font(.subheadline)
+                            Text(store.currentStay?.caption ?? "Tell us about your stay").foregroundStyle(.secondary).font(.subheadline)
                         }
                         Spacer()
                         Image(systemName:"arrow.up.right")
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).padding(21)
+                }.buttonStyle(.plain).padding(21).accessibilityIdentifier("plans.consult")
                 Divider().padding(.horizontal,21)
                 Button { store.sheet = .operations } label: {
                     HStack {

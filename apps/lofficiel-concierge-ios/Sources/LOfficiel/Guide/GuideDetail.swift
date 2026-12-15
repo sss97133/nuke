@@ -20,10 +20,14 @@ struct GuideDetail: View {
                                        description:Text("This date is no longer in the current selection. Check with the desk."))
             }
         }.background(Color.roomBackground).navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .toolbarBackground(.hidden,for:.navigationBar)
             .toolbarVisibility(.hidden,for:.navigationBar)
             .sheet(isPresented:$showSource) {
                 if let event = store.event(id) { EvidenceView(event:event) }
-            }.sheet(isPresented:$showConsult) { NavigationStack { Consultation() } }
+            }.sheet(isPresented:$showConsult) {
+                NavigationStack { Consultation(startingWith:store.event(id)) }
+            }
     }
 
     /// Share a dated house link only after this edition was read from the web.
@@ -132,31 +136,32 @@ struct GuideDetail: View {
                             }.padding(.vertical,17)
                         }
                     }
-                    if let myBrief = brief ?? store.brief {
+                    if let myBrief = brief ?? store.currentStay {
                         let match = GuideMatch.evaluate(event,myBrief,now:store.now)
                         Eyebrow(match.verdict).padding(.top,24)
                         Text(match.explanation).font(.subheadline).padding(.top,6)
                     }
-                    if upcoming {
-                        Button { showConsult = true } label: {
-                            Label("Compare other dates", systemImage:"calendar").padding(.vertical,15)
-                        }.font(.subheadline.weight(.medium))
-                    } else {
+                    if !upcoming {
                         Text("This event has passed.").foregroundStyle(.secondary).padding(.vertical,12)
                     }
                 }.padding(.horizontal,21)
             }.padding(.bottom,10)
-        }.safeAreaInset(edge:.bottom) {
+        }.ignoresSafeArea(.container,edges:nested ? .top : [])
+        .safeAreaInset(edge:.bottom) {
             VStack(spacing:10) {
                 HStack(spacing:11) {
                     SaveAction(event:event).padding(4).glassEffect()
+                    if upcoming && brief == nil {
+                        GlassButton("Compare other dates","arrow.left.arrow.right") { showConsult = true }
+                            .accessibilityIdentifier("event.compare")
+                    }
                     if let request {
                         Button { store.sheet = .inbox } label: {
                             Text(RequestLadder.label(request.status) + " · View request").font(.headline)
                                 .frame(maxWidth:.infinity,minHeight:34)
                         }.buttonStyle(.glass).controlSize(.large)
                     } else if upcoming {
-                        NavigationLink { GuideEnquiry(event:event,brief:brief ?? store.suggestedBrief) } label: {
+                        NavigationLink { GuideEnquiry(event:event,brief:brief ?? store.briefForEvent(event)) } label: {
                             Text(p.tickets == true ? "Ask about tickets" : "Ask L’Officiel")
                                 .font(.headline).frame(maxWidth:.infinity,minHeight:34)
                         }.accessibilityIdentifier("event.ask").buttonStyle(.glassProminent)
@@ -231,7 +236,9 @@ struct EvidenceView: View {
                     }.padding(.horizontal,21)
                 }.padding(.bottom,24)
             }.navigationTitle(event.place.name).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement:.cancellationAction) { GuideClose() } }
+                .toolbar { ToolbarItem(placement:.cancellationAction) {
+                    GuideClose().accessibilityIdentifier("source.close")
+                } }
         }
     }
 }

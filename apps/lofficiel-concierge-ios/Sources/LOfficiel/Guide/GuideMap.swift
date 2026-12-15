@@ -7,7 +7,6 @@ struct GuideMap: View {
     @Environment(GuideStore.self) private var store
     @State private var camera: MapCameraPosition = .automatic
     @State private var imagery = true
-    @State private var focus: String?
     @State private var selection: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -56,6 +55,7 @@ struct GuideMap: View {
                 } else if addresses.isEmpty {
                     VStack(spacing:10) {
                         Text("No listed events here").font(.didot(24))
+                        if store.eveningOnly { EveningSwitch() }
                         Button("Change date") { store.sheet = .calendar }.buttonStyle(.glass)
                     }.frame(minHeight:155)
                 } else {
@@ -63,7 +63,8 @@ struct GuideMap: View {
                         HStack {
                             AreaPicker()
                             Spacer()
-                            Button("Full programme") { store.tab = .guide }.font(.subheadline.weight(.medium))
+                            if store.eveningOnly { EveningSwitch() }
+                            else { Button("Full programme") { store.tab = .guide }.font(.subheadline.weight(.medium)) }
                         }.padding(.horizontal,20)
                         ScrollView {
                             VStack(alignment:.leading,spacing:0) {
@@ -102,6 +103,7 @@ struct GuideMap: View {
         }
         .onAppear { frameDay() }
         .onChange(of:store.day) { frameDay() }
+        .onChange(of:store.eveningOnly) { frameDay() }
         .onChange(of:store.area) { frameDay() }
         .onChange(of:store.mapFocus) { frameDay() }
         .onChange(of:store.directoryPin) { frameDay() }
@@ -126,8 +128,13 @@ struct GuideMap: View {
                                     if selected {
                                         HStack(spacing:7) {
                                             Text(place.name).font(.subheadline.weight(.semibold))
-                                            Text(active?.hour ?? event.hour).font(.footnote.weight(.medium)).monospacedDigit()
-                                        }.padding(.horizontal,13).frame(minHeight:42).glassEffect(.regular,in:Capsule())
+                                                .lineLimit(1).minimumScaleFactor(0.73)
+                                            if selection != nil {
+                                                Text(active?.hour ?? event.hour).font(.footnote.weight(.medium)).monospacedDigit()
+                                            }
+                                        }.frame(maxWidth:selection == nil ? 118:215)
+                                            .padding(.horizontal,12).frame(minHeight:42).glassEffect(.regular,in:Capsule())
+                                            .fixedSize(horizontal:true,vertical:false)
                                     }
                                     Circle().fill(selected ? Color.roomRed:Color.roomInk)
                                         .frame(width:selected ? 15:12,height:selected ? 15:12)
@@ -148,7 +155,7 @@ struct GuideMap: View {
             GlassButton("Choose a date","calendar") { store.sheet = .calendar }
             Spacer()
             Button { store.sheet = .calendar } label: {
-                Label(IslandDay.label(store.day),systemImage:"chevron.down").font(.subheadline.weight(.semibold))
+                Label(IslandDay.label(store.day),systemImage:store.eveningOnly ? "moon.fill":"chevron.down").font(.subheadline.weight(.semibold))
             }.buttonStyle(.glass).tint(.primary).controlSize(.large)
             Spacer()
             GlassButton("Search the island","magnifyingglass") { store.sheet = .search }
@@ -181,7 +188,7 @@ struct GuideMap: View {
             let north = lat.max() ?? 17.925, south = lat.min() ?? 17.875
             let east = lon.max() ?? -62.79, west = lon.min() ?? -62.88
             camera = .region(.init(center:.init(latitude:(north+south)/2,longitude:(east+west)/2),
-                                  span:.init(latitudeDelta:max(0.012,2.1*(north-south)),longitudeDelta:max(0.013,1.52*(east-west)))))
+                                  span:.init(latitudeDelta:max(0.012,2.1*(north-south)),longitudeDelta:max(0.013,1.92*(east-west)))))
         }
     }
 }

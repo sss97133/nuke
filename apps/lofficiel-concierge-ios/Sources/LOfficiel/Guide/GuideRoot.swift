@@ -17,6 +17,7 @@ struct GuideRoot: View {
             case .calendar: GuideCalendar()
             case .search: NavigationStack { GuideSearch() }
             case .consult: NavigationStack { Consultation() }
+            case .evening: NavigationStack { Consultation(evening:true) }
             case .event(let id): NavigationStack { GuideDetail(id:id) }
             case .operations: NavigationStack { HubView().toolbar {
                 ToolbarItem(placement:.cancellationAction) { GuideClose() }
@@ -166,14 +167,19 @@ struct GuideDayView: View {
                 HouseBar(overPhoto:true).padding(.top,top+5)
                 Spacer()
                 VStack(alignment:.leading,spacing:4) {
-                    Button { store.sheet = .calendar } label: {
-                        HStack(spacing:6) {
-                            Text(IslandDay.label(store.day,"EEEE  d  MMMM  yyyy").uppercased())
-                                .font(.system(size:11,weight:.semibold)).tracking(1.65)
-                            Image(systemName:"chevron.down").font(.caption2.weight(.bold))
-                        }.frame(minHeight:30).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    Text(IslandDay.title(store.day)).font(.didot(46)).tracking(-1.6)
+                    HStack(spacing:6) {
+                        Button { store.sheet = .calendar } label: {
+                            HStack(spacing:5) {
+                                Text(IslandDay.label(store.day,"EEEE  d  MMMM  yyyy").uppercased())
+                                    .font(.system(size:11,weight:.semibold)).tracking(1.25)
+                                    .minimumScaleFactor(0.82)
+                                Image(systemName:"chevron.down").font(.caption2.weight(.bold))
+                            }.frame(minHeight:44).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        Spacer(minLength:0)
+                        EveningSwitch().environment(\.colorScheme,.dark)
+                    }
+                    Text(store.dayTitle).font(.didot(46)).tracking(-1.6)
                         .minimumScaleFactor(0.61).lineLimit(1)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,21)
                     .padding(.bottom,19).foregroundStyle(.white)
@@ -189,12 +195,17 @@ struct GuideDayView: View {
                     VStack(alignment:.leading,spacing:5) {
                         Text(IslandDay.label(store.day,"EEEE, d MMMM yyyy").uppercased())
                             .font(.caption2.weight(.semibold)).tracking(1).foregroundStyle(.secondary)
-                        Text(IslandDay.title(store.day)).font(.didot(35)).tracking(-1.1)
+                        Text(store.dayTitle).font(.didot(35)).tracking(-1.1)
                             .minimumScaleFactor(0.7).lineLimit(size.isAccessibilitySize ? nil:1)
                     }
                 }.buttonStyle(.plain)
                 Spacer(minLength:4)
-                DayArrows()
+                if !size.isAccessibilitySize { DayArrows() }
+            }.padding(.horizontal,21)
+            HStack {
+                EveningSwitch()
+                Spacer()
+                if size.isAccessibilitySize { DayArrows() }
             }.padding(.horizontal,21)
         }.padding(.top,top+5).padding(.bottom,5)
     }
@@ -207,21 +218,25 @@ struct GuideDayView: View {
         let reported = events.filter { $0.programme.basis == "reported" }
         let regular = events.filter { $0.programme.basis == "hours" }
         VStack(alignment:.leading,spacing:0) {
-            HStack(spacing:11) {
+            let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout(spacing:9))
+            layout {
                 Button {
                     withAnimation(reduceMotion ? nil:.smooth) { store.compact.toggle() }
                 } label: {
                     HStack(spacing:5) {
-                        Eyebrow("Programme")
+                        Eyebrow(store.eveningOnly ? "Evening":"Programme")
                         Image(systemName:store.compact ? "chevron.down":"chevron.up").font(.caption2.weight(.semibold))
                     }.frame(minHeight:48)
                 }.accessibilityLabel(store.compact ? "Show the cover":"Compact programme")
-                Spacer(minLength:0)
+                if !size.isAccessibilitySize { Spacer(minLength:0) }
                 AreaPicker()
-                Button { store.sheet = .consult } label: {
+                Button { store.sheet = store.consultation } label: {
                     Text("Match me").font(.footnote.weight(.semibold)).minimumScaleFactor(0.8).lineLimit(1)
                 }.accessibilityIdentifier("guide.consult").buttonStyle(.glass).tint(.primary)
             }.padding(.vertical,4)
+            if store.eveningOnly && !events.isEmpty {
+                Text("Evening starts · Island time").font(.footnote).foregroundStyle(.secondary).padding(.bottom,12)
+            }
             if !timed.isEmpty { GuideList(events:timed) }
             if !other.isEmpty {
                 Eyebrow("Time unconfirmed",color:.secondary).padding(.vertical,17)
@@ -237,11 +252,14 @@ struct GuideDayView: View {
             }
             if events.isEmpty {
                 VStack(alignment:.leading,spacing:14) {
-                    Text("No listings checked for this date.").font(.didot(24))
+                    Text(store.eveningOnly ? "No evening starts listed." : "No listings checked for this date.").font(.didot(24))
+                    if store.eveningOnly {
+                        Button("Show the full day") { store.changePeriod() }.buttonStyle(.glass)
+                    }
                     if let day = store.firstUpcoming {
                         Button("See " + IslandDay.label(day)) { store.select(day) }.buttonStyle(.glass)
                     }
-                    Button("Ask for ideas") { store.sheet = .consult }
+                    Button("Ask for ideas") { store.sheet = store.consultation }
                 }.padding(.vertical,22)
             }
             if let edition = store.edition {
@@ -261,13 +279,24 @@ struct GuideDayView: View {
                 HStack {
                     VStack(alignment:.leading,spacing:6) {
                         Text("What suits us?").font(.didot(28))
-                        Text(store.brief?.caption ?? "Compare plans for your stay").font(.subheadline).foregroundStyle(.secondary)
+                        Text(store.currentStay?.caption ?? "Compare plans for your stay").font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName:"arrow.up.right").font(.title3)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).padding(.vertical,24)
+            }.buttonStyle(.plain).padding(.vertical,24).accessibilityIdentifier("guide.stay")
         }.padding(.horizontal,21).padding(.bottom,24)
+    }
+}
+
+struct EveningSwitch: View {
+    @Environment(GuideStore.self) private var store
+    var body: some View {
+        Button { store.changePeriod() } label: {
+            Label(store.eveningOnly ? "All day" : store.day == store.today ? "Tonight" : "Evening",
+                  systemImage:store.eveningOnly ? "sun.max" : "moon")
+                .font(.footnote.weight(.semibold))
+        }.buttonStyle(.glass).tint(.primary).accessibilityIdentifier("guide.evening")
     }
 }
 
@@ -372,8 +401,8 @@ struct GuideCalendar: View {
                         set:{ store.select(IslandDay.key($0)); dismiss() }), displayedComponents:.date)
                         .datePickerStyle(.graphical).environment(\.timeZone,IslandDay.zone)
                     HStack {
-                        Button("Today") { store.select(IslandDay.key(.now)); dismiss() }.buttonStyle(.glass)
-                        Button("Tomorrow") { store.select(IslandDay.shift(IslandDay.key(.now),1)); dismiss() }.buttonStyle(.glass)
+                        Button("Today") { store.select(store.today); dismiss() }.buttonStyle(.glass)
+                        Button("Tomorrow") { store.select(IslandDay.shift(store.today,1)); dismiss() }.buttonStyle(.glass)
                     }
                     Eyebrow("Dates with listings").padding(.top,12)
                     ForEach(Array(Set(store.events.map(\.day))).sorted().filter { $0 >= IslandDay.key(store.now) },id:\.self) { key in
@@ -383,7 +412,7 @@ struct GuideCalendar: View {
                             HStack {
                                 Text(IslandDay.label(key,"EEE d MMM")).font(.subheadline.weight(.medium))
                                 Spacer()
-                                let events = store.events.filter { $0.day == key }
+                                let events = store.events.filter { $0.day == key && (!store.eveningOnly || $0.eveningStart) }
                                 Text(events.first(where:{ $0.isParty })?.title ?? "\(events.count) listed")
                                     .foregroundStyle(.secondary).font(.subheadline)
                             }.frame(minHeight:44).contentShape(Rectangle())

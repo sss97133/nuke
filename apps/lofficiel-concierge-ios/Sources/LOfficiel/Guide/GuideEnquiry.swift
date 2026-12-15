@@ -127,6 +127,14 @@ struct GuideEnquiry: View {
                             .accessibilityIdentifier("enquiry.review").buttonStyle(.glassProminent).controlSize(.large)
                     } else {
                         Text(summary).font(.body).lineSpacing(5).accessibilityIdentifier("enquiry.summary")
+                        if let event {
+                            let fit = GuideMatch.evaluate(event,visibleBrief,now:store.now)
+                            let caveats = fit.exclusions + fit.checks
+                            if !caveats.isEmpty {
+                                Label(caveats.joined(separator:" "),systemImage:"info.circle")
+                                    .font(.subheadline).accessibilityIdentifier("enquiry.checks")
+                            }
+                        }
                         if let event { Text("Includes the published link to \(event.place.name).").font(.footnote).foregroundStyle(.secondary) }
                         Divider()
                         Text("Only the L’Officiel desk receives your enquiry. The host still needs to confirm space.")
@@ -157,6 +165,10 @@ struct GuideEnquiry: View {
         }.scrollDismissesKeyboard(.interactively)
             .background(Color.roomBackground).navigationTitle("Concierge").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button("Close enquiry",systemImage:"xmark") { store.sheet = nil }
+                        .labelStyle(.iconOnly).accessibilityIdentifier("enquiry.close").disabled(sending)
+                }
                 ToolbarItemGroup(placement:.keyboard) { Spacer(); Button("Done") { editing = false } }
             }
             .interactiveDismissDisabled(sending)

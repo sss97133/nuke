@@ -195,6 +195,9 @@ struct GuideEvent: Hashable, Identifiable {
         ([title, place.name, place.area, day, programme.series ?? "", programme.articleTitle ?? "", IslandDay.label(day, "d MMMM EEEE")] + programme.tags).joined(separator:" ")
     }
     var image: URL? { programme.photo ?? place.photo }
+    // Doors announced at midnight belong to the advertised evening.
+    // An afternoon set that runs late still starts in the daytime.
+    var eveningStart: Bool { programme.period == "evening" }
     func finished(_ now: Date) -> Bool {
         if let end { return now >= end }
         // A missing finish is not a claim that the event lasts until midnight.
@@ -215,6 +218,22 @@ struct GuideBrief: Codable, Equatable {
     var maximum: Int?
     var area = ""
     var table = false
+    func remaining(on today: String) -> Self? {
+        guard through >= today, from <= through,
+              IslandDay.date(from) != nil, IslandDay.date(through) != nil else { return nil }
+        var result = self
+        result.from = max(today,from)
+        return result
+    }
+
+    func evening(_ date: String, area selected: String) -> Self {
+        var value = self
+        value.from = date
+        value.through = date
+        value.period = "evening"
+        value.area = selected
+        return value
+    }
     static let interests = [
         ("deep","Deep & Afro-house"), ("disco","Disco & techno"), ("music","Music"),
         ("dance","Dancing"), ("dinner","Dinner"), ("lunch","Lunch"), ("celebration","Celebration"),
@@ -316,6 +335,24 @@ struct GuideMatch: Identifiable {
         let hits = GuideBrief.interests.filter { b.tastes.contains($0.0) && p.tags.contains($0.0) }
         if !b.tastes.isEmpty && hits.isEmpty { m.exclusions.append("No stated interest in common.") }
         if b.tastes.contains("family") && !p.tags.contains("family") { m.exclusions.append("Family access unconfirmed.") }
+        // A DJ is not evidence of dinner, or of a quiet room. A partial
+        // match stays available for discussion without becoming our pick.
+        if !hits.isEmpty {
+            let meals = b.tastes.intersection(["lunch","dinner"])
+            if !meals.isEmpty && meals.isDisjoint(with:p.tags) {
+                m.checks.append(meals.count == 2 ? "No meal is listed." : meals.contains("lunch") ? "Lunch isn’t listed." : "Dinner isn’t listed.")
+            }
+            if b.tastes.contains("relaxed") && !p.tags.contains("relaxed") {
+                m.checks.append("Check whether the setting suits a slower pace.")
+            }
+            if b.tastes.contains("music") && Set(["music","disco","deep"]).isDisjoint(with:p.tags) {
+                m.checks.append("Music isn’t listed.")
+            }
+            let sounds = b.tastes.intersection(["deep","disco"])
+            if !sounds.isEmpty && sounds.isDisjoint(with:p.tags) {
+                m.checks.append("The listing doesn’t mention your preferred sound.")
+            }
+        }
         m.relevance = hits.reduce(0) { $0 + (["deep","disco"].contains($1.0) ? 3 : 1) }
         if !hits.isEmpty { m.reasons.append("For " + hits.map { $0.1.lowercased() }.joined(separator:", ") + ".") }
         if m.reasons.isEmpty && m.exclusions.isEmpty { m.reasons.append("Within your dates.") }
