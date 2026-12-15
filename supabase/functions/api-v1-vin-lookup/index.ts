@@ -6,7 +6,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { decodeOneVin } from "../_shared/nhtsa-vin.ts";
 import { decodeVin as decodeVinLocally } from "../_shared/vin-decoder.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
@@ -27,7 +27,7 @@ function jsonResponse(data: any, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -220,7 +220,7 @@ Deno.serve(async (req) => {
     };
 
     // Log API usage
-    await logApiUsage(supabase, userId, "vin-lookup", "get", vehicle.id);
+    await logApiUsage(req, supabase, userId, "vin-lookup", "get", vehicle.id);
 
     return jsonResponse(response);
 
@@ -231,6 +231,6 @@ Deno.serve(async (req) => {
       500
     );
   }
-});
+}));
 
-// authenticateRequest and logApiUsage imported from _shared/apiKeyAuth.ts
+// authenticateRequest and logApiUsage imported from _shared/apiUsage.ts

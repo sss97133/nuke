@@ -68,6 +68,7 @@ Deno.serve(async (req) => {
           last_used_at, expires_at, created_at
         `)
         .eq("user_id", user.id)
+        .neq("key_prefix", "oauth") // a connected assistant's hourly token, not a key they made: connected_assistants() lists those
         .order("created_at", { ascending: false });
 
       if (error) throw error;
@@ -78,8 +79,8 @@ Deno.serve(async (req) => {
           const { count } = await supabase
             .from("api_usage_logs")
             .select("*", { count: "exact", head: true })
-            .eq("user_id", user.id)
-            .neq("resource", "photo") // a photo an AI agent read is usage, not an API request
+            .eq("api_key_id", key.id)
+            .gt("units", 0) // a row of 0 units is a step of a request
             .gte("timestamp", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
 
           return {

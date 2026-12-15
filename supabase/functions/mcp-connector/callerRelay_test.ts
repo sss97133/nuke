@@ -48,6 +48,9 @@ Deno.test("submit_observation: owner_confirmed stays for the owner, is dropped f
   assert(stranger.ownerConfirmedDropped && !("owner_confirmed" in sd) && sd.a === 1, "a stranger kept the owner's sign-off");
   assert(!("submitted_by_user_id" in stranger.body), "a stranger named another person as submitter");
   assert(JSON.stringify(stranger.body.observer_raw) === JSON.stringify({ via: "mcp-connector", user_id: STRANGER }), "the stranger was not recorded");
+  // The agent is the one the sign-in belongs to; an argument that names another is content, not credit.
+  const named = await scopedObservation(rpc, { ...ownerLogin, agent: "claude" }, { ...args, agent: "chatgpt", observer_raw: { agent: "chatgpt" } });
+  assert(JSON.stringify(named.body.observer_raw) === JSON.stringify({ via: "mcp-connector", user_id: OWNER, agent: "claude" }), "the agent was not the sign-in's");
   assert((args.structured_data as Record<string, unknown>).owner_confirmed === true, "the caller's arguments were mutated");
   const owner = await scopedObservation(rpc, ownerLogin, args);
   assert(!owner.ownerConfirmedDropped && (owner.body.structured_data as Record<string, unknown>).owner_confirmed === true, "the owner lost the sign-off");

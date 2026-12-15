@@ -10,6 +10,8 @@
 -- 3. finish_api_usage(row, ...): the function that served the call says what came back, once.
 -- 4. check_api_key_rate_limit: same decisions, same answers, plus usage_id and agent on an allowed call.
 -- 5. assay_agent_usage(): fails when a key was used, or a photo was read, and no row says so. Job agent-usage-watch.
+-- 6. my_agent_usage: an API call is listed as its function and its action ('vision batch', 'vehicles create'). A tool and a
+--    photo stage already say what they are.
 --
 -- The readers are in 20261215131500_agent_usage.sql, which this needs: they count no row of 0 units and list what was
 -- asked. Tables touched: api_usage_logs (one index, rows from now on), platform_config (one row).
@@ -248,6 +250,22 @@ revoke all on function public.assay_agent_usage(boolean) from public, anon, auth
 grant execute on function public.assay_agent_usage(boolean) to service_role;
 
 select cron.schedule('agent-usage-watch', '43 * * * *', $job$SET statement_timeout = '20s'; SELECT public.assay_agent_usage();$job$);
+
+-- ---------------------------------------------------------------- what was asked, by its whole name
+-- One line of a reader that 20261215131500_agent_usage.sql defines: the rest of it stays that file's.
+do $names$
+declare
+  v_fn constant regprocedure := 'public.my_agent_usage(integer, text)'::regprocedure;
+  v_from constant text := $t$select l.agent, l.action, l."timestamp" as at,$t$;
+  v_to constant text := $t$select l.agent, case when l.action = 'call' then l.resource when l.resource in ('photo', 'mcp-connector', 'ingest-observation') then l.action else l.resource || ' ' || l.action end as action, l."timestamp" as at,$t$;
+  v_def constant text := pg_get_functiondef(v_fn);
+begin
+  if position(v_to in v_def) > 0 then return; end if;
+  if length(v_def) - length(replace(v_def, v_from, '')) <> length(v_from) then
+    raise exception 'my_agent_usage drifted from 20261215131500_agent_usage.sql; rebuild this step on it';
+  end if;
+  execute replace(v_def, v_from, v_to);
+end $names$;
 commit;
 
 -- ---------------------------------------------------------------- usage by key

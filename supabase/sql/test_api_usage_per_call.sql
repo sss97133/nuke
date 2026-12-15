@@ -26,6 +26,7 @@ CREATE FUNCTION pg_temp.limiter() RETURNS text LANGUAGE sql AS $$
   SELECT md5(prosrc) || ' ' || proacl::text FROM pg_proc WHERE oid = 'public.check_api_key_rate_limit(text, text)'::regprocedure $$;
 SELECT pg_temp.ok('the revert holds the limiter production ran', pg_temp.limiter() LIKE '712d683e0b5586bbfef0b0f0833a534e %');
 SELECT pg_temp.limiter() AS limiter_before \gset
+SELECT md5(prosrc) AS reader_before FROM pg_proc WHERE oid = 'public.my_agent_usage(integer, text)'::regprocedure \gset
 
 -- 1: own script (506), Claude signed in (502), a local proxy (504). 2: ChatGPT (505). 512 spent, 513 expired, 514 off,
 -- 515 belongs to nobody.
@@ -89,7 +90,7 @@ SELECT pg_temp.ok(want || ' / got ' || coalesce(pg_temp.row(a), 'no row'), pg_te
     ('h504', 'mcp-connector:query_library', 'mcp-connector query_library other call 1 - - -'),
     ('h506', 'mcp-connector:find_asset', 'mcp-connector find_asset api call 1 - - api'),
     ('h506', NULL, 'api call api call 1 - - api'),
-    ('h506', 'ingest-observation', 'ingest-observation call api call 1 - - api'),
+    ('h506', 'ingest-observation:accounting_books', 'ingest-observation accounting_books api call 1 - - api'),
     ('h502', 'mcp-connector:no such tool'' <b>', 'mcp-connector nosuchtoolb claude call 1 - - own_plan'),
     ('h502', 'mcp-connector:' || repeat('x', 300), 'mcp-connector ' || repeat('x', 80) || ' claude call 1 - - own_plan'),
     -- Steps of a call: an assistant saying hello, and the same request asked about again.
@@ -172,6 +173,11 @@ SELECT pg_temp.ok('their own code: photos as photos, calls as calls: ' || (SELEC
   (SELECT usage ->> 'reads' = '18' AND usage ->> 'reads_asked' = '23' AND usage ->> 'calls' = '4' FROM seen WHERE agent = 'api'));
 SELECT pg_temp.ok('what Claude was asked, with no hello in it', (SELECT bool_and(x ->> 'action' !~ 'initialize|ping|/|recheck') AND count(*) FILTER (WHERE x ->> 'action' = 'submit_vehicle_event') = 1
   FROM seen, jsonb_array_elements(usage -> 'by_action') x WHERE agent = 'claude'));
+-- A call is named by its function and what it was asked: "batch" alone would not say of what.
+SELECT pg_temp.ok('what their own code was asked: ' || (SELECT string_agg(x ->> 'action', ', ' ORDER BY x ->> 'action') FROM seen, jsonb_array_elements(usage -> 'by_action') x WHERE agent = 'api'),
+  (SELECT string_agg(x ->> 'action', ', ' ORDER BY x ->> 'action') = 'accounting_books, api, events, find_asset, vision, vision batch' FROM seen, jsonb_array_elements(usage -> 'by_action') x WHERE agent = 'api'));
+SELECT pg_temp.ok('a photo stage and a tool keep their own names', (SELECT count(*) = 2 FROM seen, jsonb_array_elements(usage -> 'by_action') x
+  WHERE agent = 'claude' AND x ->> 'action' IN ('classifier', 'submit_vehicle_event')));
 SELECT set_config('test.auth_uid', '', false);
 RESET ROLE; SET ROLE dm_contract_deployer;
 
@@ -211,6 +217,7 @@ SELECT pg_temp.ok('a watch with no date says so first, and then asks about every
 -- 10. The revert puts the limiter back as it was, and keeps the rows.
 SELECT count(*) AS n FROM public.api_usage_logs \gset
 \ir revert_20261215143000_api_usage_per_call.sql
+SELECT pg_temp.ok('the profile reader is back as it was', (SELECT md5(prosrc) = :'reader_before' FROM pg_proc WHERE oid = 'public.my_agent_usage(integer, text)'::regprocedure));
 SELECT pg_temp.ok('reverted: ' || pg_temp.limiter(), pg_temp.limiter() = :'limiter_before'
   AND to_regprocedure('public.open_api_usage(uuid, text)') IS NULL AND to_regprocedure('public.assay_agent_usage(boolean)') IS NULL
   AND to_regclass('public.api_usage_logs_key_time_idx') IS NULL AND (SELECT string_agg(jobname, ',') FROM cron.job) = 'agent-usage-tick'

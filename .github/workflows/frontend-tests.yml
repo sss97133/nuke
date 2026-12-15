@@ -36,6 +36,8 @@ jobs:
           supabase/functions/mcp-connector/accountingTools.test.ts
           supabase/functions/mcp-connector/ownerStatements.test.ts
           supabase/functions/mcp-connector/oauth_test.ts
+          supabase/functions/mcp-connector/callerRelay_test.ts
+          supabase/functions/_shared/apiUsage.test.ts
           supabase/functions/oauth-server/oauthPolicy.test.ts
           supabase/functions/oauth-server/http.test.ts
           supabase/functions/api-keys-manage/scopeValidation.test.ts

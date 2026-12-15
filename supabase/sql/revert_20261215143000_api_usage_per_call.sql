@@ -1,6 +1,6 @@
 -- Undoes 20261215143000_api_usage_per_call.sql: the limiter goes back to the body it had before it, and what the migration
 -- added goes away. Usage rows already written stay: they are what happened. Functions that report a result find nothing to
--- report to and carry on (apiKeyAuth.ts and the connector treat it as best effort).
+-- report to and carry on (_shared/apiUsage.ts treats it as best effort).
 begin;
 set local statement_timeout = '60s';
 set local lock_timeout = '2s';
@@ -85,7 +85,15 @@ BEGIN
   );
 END;
 $function$;
-comment on function public.check_api_key_rate_limit(text, text) is null;
+comment on function public.check_api_key_rate_limit(text, text) is
+  'Atomic rate-limit check + decrement. Contract matches _shared/apiKeyAuth.ts: error codes invalid_key|key_inactive|key_expired|rate_limit_exceeded; success returns allowed/remaining/reset_at/scopes/user_id/agent_registration_id/key_id; rate_limit_exceeded includes retry_after seconds.';
+do $names$ begin
+  if to_regprocedure('public.my_agent_usage(integer, text)') is not null then
+    execute replace(pg_get_functiondef('public.my_agent_usage(integer, text)'::regprocedure),
+      $t$select l.agent, case when l.action = 'call' then l.resource when l.resource in ('photo', 'mcp-connector', 'ingest-observation') then l.action else l.resource || ' ' || l.action end as action, l."timestamp" as at,$t$,
+      $t$select l.agent, l.action, l."timestamp" as at,$t$);
+  end if;
+end $names$;
 drop function if exists public.assay_agent_usage(boolean);
 drop function if exists public.finish_api_usage(uuid, text, text, text, text, integer, integer, text, integer);
 drop function if exists public.open_api_usage(uuid, text);
