@@ -392,6 +392,112 @@ function primeAd(recency: { dated: number; days_730: number } | null) {
   }]);
 }
 
+function preservedOffer(phrase: string) {
+  return [{ field: 'description', source_descriptions: [{
+    status: 'preserved', source_completeness: 'unknown', source_event_time_status: 'unknown', reader_truncated: false,
+    source_observation_id: lot(9).id, source_url: 'https://www.facebook.com/marketplace/item/123456/',
+    recorded_observed_at: at, ingested_at: at, source_captured_at: null, extraction_method: 'fb_direct_input',
+    text: phrase + ' Call 555 555 0100. Ask for Jane. The paint is original. The truck has been parked for six months and needs work.',
+  }] }];
+}
+
+it('keeps a short repair disclosure and its exact source with a saved offer', async () => {
+  primeAd(null);
+  client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('Frame rot.'));
+  await draw();
+  const shelf = host.querySelector('.df-shelf .df-read')!;
+  expect(shelf.textContent).toContain('Frame rot.');
+  expect(shelf.textContent).not.toContain('Jane');
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('dialog blockquote')?.textContent).toBe('“Frame rot.”');
+  expect(host.querySelector('dialog')?.textContent).toContain('$5,200 asking');
+  expect(host.querySelector('dialog')?.textContent).not.toMatch(/Only the search|Jane|555/);
+  expect(host.querySelector('dialog a[href*="#listing-"]')?.getAttribute('href')).toBe('/vehicle/' + lot(3).id + '#listing-' + lot(9).id);
+  await click('dialog .df-save');
+  const pages = pagesFrom(localStorage.getItem(notebook()));
+  expect(pages).toHaveLength(1);
+  const output = readingList(pages);
+  expect(output).toContain('Frame rot.');
+  expect(output).toContain('#listing-' + lot(9).id);
+  expect(output).toContain('/observation/' + lot(9).id);
+  expect(output).not.toMatch(/Jane|555|been parked/);
+});
+
+it('does not present a price comparison while checking a Marketplace ad, and reuses its evidence', async () => {
+  primeAd(null);
+  let deliver!: (data: { data: ReturnType<typeof preservedOffer>; error: null }) => void;
+  api.rpc.mockReturnValue(new Promise(resolve => { deliver = resolve; }));
+  await draw();
+  expect(api.rpc).not.toHaveBeenCalled();
+  await click('.df-shelf .df-read');
+  expect(api.rpc).toHaveBeenCalledWith('get_vehicle_specs', { p_vehicle_id: lot(3).id });
+  expect(host.querySelector('dialog .df-comparison')).toBeNull();
+  await act(async () => {
+    deliver({ data: preservedOffer('This truck needs a rear end, otherwise complete. Could be used for parts.'), error: null });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('This truck needs a rear end');
+  expect(host.querySelector('dialog .df-comparison')?.textContent).toContain('median');
+  await click('dialog .df-save');
+  expect(readingList(pagesFrom(localStorage.getItem(notebook())))).toContain('This truck needs a rear end');
+  expect(api.rpc).toHaveBeenCalledTimes(1);
+});
+
+it('does not reintroduce a parts-only offer after the classified reader withdraws its comparison', async () => {
+  primeAd(null);
+  const classified = ['discover', visitor(), 'classifieds'];
+  client.setQueryData(classified, (rows: object[] = []) => rows.map(row =>
+    ({ ...row, condition: 'for parts only', position: null, low_ask_until: null })));
+  await draw('/?find=ask.' + lot(3).id + '.' + lot(4).id);
+  expect(host.querySelector('.df-shelf[aria-label="From the classifieds"]')).toBeNull();
+  const dialog = host.querySelector('dialog')!;
+  expect(dialog.textContent).toContain('availability is unknown');
+  expect(dialog.textContent).not.toMatch(/median|5,200/);
+  expect(dialog.querySelector('a')?.getAttribute('href')).toBe('/vehicle/' + lot(3).id);
+  expect(api.rpc).not.toHaveBeenCalledWith('get_vehicle_specs', { p_vehicle_id: lot(3).id });
+});
+
+it('keeps a structured parts-car condition even when the matched account is unavailable', async () => {
+  primeAd(null);
+  const classified = ['discover', visitor(), 'classifieds'];
+  client.setQueryData(classified, (rows: object[] = []) => rows.map(row => ({ ...row, condition: 'parts car' })));
+  client.setQueryData(['market-row-specs', lot(3).id], []);
+  await draw();
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('dialog')?.textContent).toContain('parts car');
+  expect(host.querySelector('dialog')?.textContent).not.toMatch(/Only the search|below/);
+  expect(host.querySelector('dialog a[href*="#listing-"]')).toBeNull();
+  expect(host.querySelector('dialog a[href^="https://www.facebook.com/"]')).not.toBeNull();
+});
+
+it('does not reprice a past save or insert a later quote into its terms', async () => {
+  primeAd(null);
+  client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('This truck needs a rear end.'));
+  await draw();
+  await click('.df-shelf .df-read');
+  await click('dialog .df-save');
+  const [original] = pagesFrom(localStorage.getItem(notebook()));
+  expect(original.receipt?.text).toContain('needs a rear end');
+  await act(async () => {
+    client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('Frame rot.'));
+    client.setQueryData(['discover', visitor(), 'classifieds'], (rows: object[] = []) =>
+      rows.map(row => ({ ...row, asking_price: 2400 })));
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('Frame rot.');
+  expect(host.querySelector('dialog .df-dek')?.textContent).toContain('$2,400');
+  const editor = host.querySelector<HTMLTextAreaElement>('#find-note')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Check the paperwork.');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.df-note-controls button');
+  const [saved] = pagesFrom(localStorage.getItem(notebook()));
+  expect(saved.receipt).toEqual(original.receipt);
+  expect(saved.note).toBe('Check the paperwork.');
+});
+
+
 it.each([100, 650])('avoids a moving first card when classifieds win the race by %i ms', async (delay) => {
   vi.useFakeTimers();
   try {
@@ -425,6 +531,7 @@ it.each([
   { recency: null, expected: null },
 ])('distinguishes all prices from known sale dates ($recency)', async ({ recency, expected }) => {
   primeAd(recency);
+  client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('This truck needs a rear end.'));
   await draw();
   await click('.df-shelf .df-read');
   const evidence = host.querySelector('dialog .df-comparison details')?.textContent;

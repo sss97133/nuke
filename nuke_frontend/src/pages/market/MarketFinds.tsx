@@ -5,7 +5,7 @@ import { ListingSummary, listingTerms } from './ListingSummary';
 import { Text } from '../../kit';
 import { readAskBoard, type AskRow } from './useAskBoard';
 import { sourceLink, sourceName } from './useCapturedListings';
-import { listingAgeLabel, listingFacts, tidyName } from './listingLabels';
+import { listingAgeLabel, listingFacts, listingPrice, tidyName } from './listingLabels';
 import { currentLead, rankFinds, subject } from './finds';
 import { useFindsHistory, useNoteLook } from './useFinds';
 import './MarketFinds.css';
@@ -142,7 +142,7 @@ function Comparison({ row, now }: { row: AskRow; now: number }) {
     .filter(Boolean).join(' · ');
   return <div className="market-find__proof" aria-label="Asking price comparison" role="group">
     <div>
-      <Text role="label">{row.year} {p.family} · {dollars(row.asking_price!)} asking</Text>
+      <Text role="label">{row.year} {p.family} · {listingPrice(row)}</Text>
       {asks.at_or_below != null && <Text role="body" as="div">
         {asks.at_or_below === 0 ? 'Lowest of ' + (asks.n + 1) : 'Below ' + (asks.n - asks.at_or_below) + ' of ' + asks.n} asks
       </Text>}

@@ -2,7 +2,7 @@ import { titleFacts } from '../../lib/discoveryBoard';
 import { listingDescriptionsFromSpecs, listingDescriptionText } from '../../components/vehicle/listingDescriptions';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
 import { currentLead, rankFinds, type Look } from './finds';
-import { listingAgeLabel, tidyName } from './listingLabels';
+import { listingAgeLabel, listingPrice, tidyName } from './listingLabels';
 import type { AskRow } from './useAskBoard';
 import { sourceLink } from './useCapturedListings';
 import type { LiveAuction } from './useMarketPulse';
@@ -124,8 +124,9 @@ export function readClassified(row: AskRow, now: number): Ask | null {
   if (!photo || !url || !url.startsWith('https:') || parts.test(new URL(url).pathname.replace(/[-_]/g, ' '))) return null;
   const make = tidyName(row.make), model = tidyName(row.model);
   const title = nameOf({ year, make, model });
+  const headline = listingPrice(row);
   return { kind: 'ask', key: keyFor(id, url, event_id), id, year, make, model, photo, url, source,
-    title, themes: ['classified'], observed: Date.parse(row.witnessed_at!), headline: money(row.asking_price!) + ' asking', row };
+    title, themes: ['classified'], observed: Date.parse(row.witnessed_at!), headline, row };
 }
 
 export function readAuctions(auctions: LiveAuction[], syncedAt: number | null, now: number) {
@@ -205,6 +206,8 @@ export function related(f: Find, all: Find[]) {
 export type Excerpt = {
   text: string;
   detail?: string;
+  // Only short, verbatim condition phrases can travel with a saved ask.
+  caution?: string;
   observation: string;
   recorded: string;
   captured: string | null;
@@ -212,6 +215,24 @@ export type Excerpt = {
   confidence: number | null;
   method: string | null;
 };
+
+export function readsAccount(f: Find) {
+  return f.kind === 'auction' || f.source === 'facebook_marketplace' ||
+    (['craigslist', 'ebay_motors'].includes(f.source) && !!f.row.observation_id);
+}
+
+// Select literal words from the published listing. Never put free-form
+// Marketplace text or eBay templates on a shelf or in a saved receipt.
+function conditionQuote(body: string) {
+  const lines = body.split(/\n+|(?<=[.!?])\s+/).map(s => s.trim());
+  for (const line of lines) {
+    if (/^(?:the )?(?:engine|motor|transmission) (?:is bad and )?needs (?:to be replaced|replacement|a rebuild|work)[.!]?$/i.test(line)) return line;
+    if (/^(?:does not run|non[- ]?running|no title|frame rot|no (?:motor|engine)(?: or transmission)?)[.!]?$/i.test(line)) return line;
+    if (/\b(?:not|unless|but|if|maybe|except)\b/i.test(line)) continue;
+    const clause = line.replace(/^(?:the )?(?:main |major )?(?:problem|issue) is[;:,] +/i, '').split(', ', 1)[0];
+    if (/^(?:(?:(?:this|the) (?:truck|car|vehicle)|it) )?needs (?:an? )?(?:new )?(?:rear end|engine|motor|transmission|frame|rebuild)[.!]?$/i.test(clause)) return clause;
+  }
+}
 
 // Show only short, complete lines about the car. A phone number, contact
 // instruction or address is not a research excerpt. Keep the seller's words.
@@ -251,11 +272,22 @@ function storyDetail(lot: Auction, lines: string[]) {
 // The vehicle reader gates the subject, public visibility and knowledge
 // clocks. Keep its qualifications and additionally match this exact ad.
 export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | null {
-  const row = listingDescriptionsFromSpecs(specs).find(r =>
+  const matches = listingDescriptionsFromSpecs(specs).filter(r =>
     Date.parse(r.recorded_observed_at || '') <= now && Date.parse(r.ingested_at || '') <= now &&
-    sourceLink(f.source, r.source_url)?.replace(/\/$/, '') === f.url.replace(/\/$/, '') &&
-    (f.kind === 'auction' ? r.extraction_method === 'html_description_capture'
-      : f.source === 'craigslist' && r.extraction_method === 'html_parse' && r.source_observation_id === f.row.observation_id));
+    sourceLink(f.source, r.source_url)?.replace(/\/$/, '') === f.url.replace(/\/$/, ''));
+  const row = matches.find(r => {
+    if (f.kind === 'auction') return r.extraction_method === 'html_description_capture';
+    const same = r.source_observation_id === f.row.observation_id;
+    if (f.source === 'craigslist') return same && r.extraction_method === 'html_parse';
+    if (f.source === 'ebay_motors') return same && r.extraction_method === 'ebay_browse_api_v1';
+    // The Marketplace board can lack the observation pointer. Use only a
+    // single public account of the exact item recorded since this witness.
+    // Never use URL matching as a fallback for a conflicting pointer.
+    if (f.source !== 'facebook_marketplace' || r.extraction_method !== 'fb_direct_input') return false;
+    if (f.row.observation_id != null) return same;
+    const recorded = Date.parse(r.recorded_observed_at || '');
+    return matches.length === 1 && recorded >= f.observed && Date.parse(r.ingested_at || '') >= recorded;
+  });
   if (!row?.recorded_observed_at || !row.ingested_at) return null;
   const receipt = {
     observation: row.source_observation_id, recorded: row.recorded_observed_at, ingested: row.ingested_at,
@@ -265,6 +297,12 @@ export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | 
   };
   const body = decodeHtmlEntities(listingDescriptionText(row.text)).trim();
   if (f.kind === 'ask') {
+    if (f.source !== 'craigslist') {
+      // The classified reader owns price eligibility. This short quote is
+      // seller testimony only, never a classification of the offer.
+      const caution = conditionQuote(body);
+      return caution ? { text: caution, detail: caution, caution, ...receipt } : { text: '', ...receipt };
+    }
     const snippet = classifiedExcerpt(body);
     return snippet ? { ...snippet, ...receipt } : null;
   }
