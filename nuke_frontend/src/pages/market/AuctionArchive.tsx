@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import edition from 'virtual:discovery-archive';
 import { PrefetchLink } from '../../components/PrefetchLink';
@@ -26,13 +28,10 @@ function headline({ lot, earlier, angle }: ArchiveStory) {
 }
 
 function context({ lot, earlier, angle }: ArchiveStory) {
-  // The outcome columns cannot tell us whether the purchase completed.
-  // This account belongs only to the linked BaT relisting, in its prose.
-  if (earlier?.id === '5d3946cc-00fd-4c55-bfba-907cf58563e8' && lot.id === '02f5373c-a9e2-4f64-9c2a-5a70eecae5ed' &&
-    earlier.sourceUrl.endsWith('/2011-land-rover-range-rover-27') && lot.sourceUrl.endsWith('/2011-land-rover-range-rover-27-2')) {
-    return <>The <a href={lot.sourceUrl} target="_blank" rel="noreferrer">second listing</a> says the first deal fell through over an air conditioning problem. It was repaired before the next auction.</>;
-  }
-  if (earlier) return 'Two auctions for the same vehicle record. The later one drew more bids and closed lower.';
+  // The study establishes both opening bids. It has no evidence of delivery
+  // or a reason for the second auction. Leave that question with the source.
+  if (earlier) return <>The same car drew opening bids of {money(earlier.bids[0])} and {money(lot.bids[0])}. What happened after the first auction?{' '}
+    <a href={lot.sourceUrl} target="_blank" rel="noreferrer">Read the second listing<ArrowUpRight size={16} /></a></>;
   if (angle === 'finish') return 'The final six bids took it from ' + money(lot.bids[lot.bids.length - 6]) + ' to ' + money(hammer(lot)) + '.';
   if (angle === 'raise') return 'The penultimate bid was ' + money(lot.bids[lot.bids.length - 2]) + '. The last bidder went to ' + money(hammer(lot)) + '.';
   return 'Bidding opened at ' + money(lot.bids[0]) + ' and closed at ' + money(hammer(lot)) + '.';
@@ -76,9 +75,11 @@ function gap(seconds: number) {
   return (seconds / 3600).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' hr';
 }
 
-function Playback({ lot, started }: { lot: ArchiveLot; started: boolean }) {
+function Playback({ lot, started, resume, remember }: {
+  lot: ArchiveLot; started: boolean; resume?: number; remember: (position: number) => void;
+}) {
   const end = lot.bids.length - 1;
-  const [position, setPosition] = useState(started ? 0 : end);
+  const [position, setPosition] = useState(started ? 0 : resume ?? end);
   const [playing, setPlaying] = useState(started);
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -87,6 +88,21 @@ function Playback({ lot, started }: { lot: ArchiveLot; started: boolean }) {
     }
   }, [started]);
   const select = (i: number) => { setPlaying(false); setPosition(i); };
+  // The bars and the keyboard-accessible slider operate on the very same
+  // bid. Wait for a tap or deliberate horizontal motion so scrolling past
+  // the chart doesn't change the selected bid.
+  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
+  const scrub = (e: PointerEvent<HTMLDivElement>) => {
+    const start = drag.current;
+    if (!start || e.pointerId !== start.id) return;
+    const dx = Math.abs(e.clientX - start.x);
+    const dy = Math.abs(e.clientY - start.y);
+    if (dy > 6 && dy > dx) { drag.current = null; return; }
+    if (e.type === 'pointerup') drag.current = null;
+    else if (dx < 5) return;
+    const { left, width } = e.currentTarget.getBoundingClientRect();
+    if (width > 0) select(Math.min(end, Math.max(0, Math.floor((e.clientX - left) * lot.bids.length / width))));
+  };
   useEffect(() => {
     if (!playing) return;
     const timer = window.setTimeout(() => {
@@ -101,7 +117,7 @@ function Playback({ lot, started }: { lot: ArchiveLot; started: boolean }) {
       <MakeIdentity make={lot.make} />
       <time dateTime={lot.end}>{day(lot.end)}</time>
     </div>
-    <span>{position === end ? 'Winning bid' : position === 0 ? 'Opening bid' : label}</span>
+    <span>{position === end ? 'Winning bid' : position === 0 ? 'Opening bid' : 'Bid amount'}</span>
     <strong>{money(lot.bids[position])}</strong>
     <p>{position > 0 ? '+' + money(lot.bids[position] - lot.bids[position - 1]) +
       ' · ' + gap(lot.gaps[position - 1]) + ' after the previous bid' : 'First recorded bid'}</p>
@@ -116,10 +132,22 @@ function Playback({ lot, started }: { lot: ArchiveLot; started: boolean }) {
       </div>
       <span>{label}</span>
     </div>
-    <Bars lot={lot} max={hammer(lot)} position={position} />
+    <div className="df-scrub" onPointerDown={e => {
+      if (!e.isPrimary || e.button !== 0) { drag.current = null; return; }
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    }} onPointerMove={scrub} onPointerUp={scrub} onLostPointerCapture={() => { drag.current = null; }}>
+      <Bars lot={lot} max={hammer(lot)} position={position} />
+    </div>
     <input type="range" min={0} max={end} value={position} onChange={event => select(Number(event.target.value))}
       aria-label="Bid position" aria-valuetext={label + ', ' + money(lot.bids[position])} />
-    <small>One step per bid · USD</small>
+    <div className="df-playback-source">
+      <small>One step per bid · USD</small>
+      <PrefetchLink className="df-link" onClick={() => { setPlaying(false); remember(position); }}
+        to={'/stacks/order-book/' + lot.vehicleId + '?lot=' + lot.id + '&layer=log'}>
+        Bid log <ArrowRight size={15} />
+      </PrefetchLink>
+    </div>
   </section>;
 }
 
@@ -132,9 +160,13 @@ function savePage(story: ArchiveStory): Page {
     } };
 }
 
-function Study({ story, viewer }: { story: ArchiveStory; viewer: string }) {
+type Cursor = { id: string; position: number; top: number };
+
+function Study({ story, viewer, cursor, remember }: {
+  story: ArchiveStory; viewer: string; cursor?: Cursor; remember: (cursor: Cursor) => void;
+}) {
   const { lot, earlier } = story;
-  const [play, pick] = useState({ lot, run: 0 });
+  const [play, pick] = useState({ lot: earlier && earlier.id === cursor?.id ? earlier : lot, run: 0 });
   const book = useNotebook(viewer);
   const saved = book.pages.some(p => p.key === keyFor(lot.vehicleId, lot.sourceUrl));
   return <div className="df-study">
@@ -158,15 +190,21 @@ function Study({ story, viewer }: { story: ArchiveStory; viewer: string }) {
       </div>
       {book.error && <p role="alert">{book.error}</p>}
     </div>
-    <Playback key={play.run} lot={play.lot} started={play.run > 0} />
+    <Playback key={play.run} lot={play.lot} started={play.run > 0} resume={cursor?.position}
+      remember={position => remember({ position, id: play.lot.id, top: window.scrollY })} />
   </div>;
 }
 
 export function AuctionArchive({ selected, viewer }: { selected: string | null; viewer: string }) {
   const index = selected === null ? 0 : edition.stories.findIndex(s => s.lot.id === selected);
   const story = edition.stories[index];
+  // Only restore this history entry on Back from the log. A fresh visit
+  // starts at the winning bid, with no second persistent reading history.
+  const client = useQueryClient();
+  const visit = ['discover', viewer, 'archive', useLocation().key, selected];
+  const cursor = client.getQueryData<Cursor>(visit);
   usePageTitle(story ? story.lot.title + ' · Auction archive' : 'Auction archive');
-  useLayoutEffect(() => { window.scrollTo(0, 0); }, [index]);
+  useLayoutEffect(() => { window.scrollTo(0, cursor?.top ?? 0); }, [index, cursor]);
   return <div className="discover-width df df-archive">
     <nav aria-label="Auction archive">
       <PrefetchLink to="/" className="df-link"><ChevronLeft />Discover</PrefetchLink>
@@ -174,7 +212,8 @@ export function AuctionArchive({ selected, viewer }: { selected: string | null; 
       <PrefetchLink to="/?tab=notebook" className="df-link"><Bookmark />Notebook</PrefetchLink>
     </nav>
     {story ? <>
-      <Study key={story.lot.id} story={story} viewer={viewer} />
+      <Study key={story.lot.id} story={story} viewer={viewer} cursor={cursor}
+        remember={position => client.setQueryData(visit, position)} />
       <h2>More from the archive</h2>
     </> : <h1>This auction is outside the current selection.</h1>}
     <div className="df-more-auctions">

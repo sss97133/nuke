@@ -125,8 +125,17 @@ it('can explore a retained auction without either live read and preserve its sou
   expect(api.rpc).not.toHaveBeenCalled();
   expect(host.querySelector('.df-study-text h2')?.textContent).toBe(latest.title);
   expect(host.querySelectorAll('.df-bid-bars rect')).toHaveLength(latest.bids.length);
+  const log = () => host.querySelector('.df-playback a')?.getAttribute('href');
+  expect(log()).toBe('/stacks/order-book/' + latest.vehicleId + '?lot=' + latest.id + '&layer=log');
   if (earlier) {
+    const copy = host.querySelector('.df-study-text p')!;
+    expect(copy.querySelector('a')?.href).toBe(latest.sourceUrl);
+    for (const auction of [earlier, latest]) {
+      expect(copy.textContent).toContain('$' + auction.bids[0].toLocaleString('en-US'));
+    }
+    expect(copy.textContent).not.toMatch(/fell through|repaired|air conditioning/i);
     await click('.df-lot-row button');
+    expect(log()).toBe('/stacks/order-book/' + earlier.vehicleId + '?lot=' + earlier.id + '&layer=log');
     expect(host.querySelectorAll('.df-bid-bars rect')).toHaveLength(earlier.bids.length);
     expect(host.querySelector('[aria-label="Pause"]')).not.toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(620));

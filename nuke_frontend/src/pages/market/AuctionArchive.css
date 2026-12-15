@@ -61,6 +61,7 @@
 .df.df-archive nav > a:last-child { justify-content: flex-end; }
 .df-archive .df-study-text > p { font-size: 17px; line-height: 1.45; color: var(--text-secondary); margin: 14px 0 21px; }
 .df-archive p a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.df-archive .df-study-text > p a { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .df-archive .df-study small, .df-archive .df-mini-auctions small { display: block; font-size: 13px; color: var(--text-secondary); }
 .df .df-lot-row { margin-bottom: 8px; }
 .df .df-lot-row button, .df .df-lot-row > span {
@@ -100,6 +101,9 @@
   touch-action: pan-y;
 }
 .df-playback-foot { margin-top: 16px; }
+.df-scrub { touch-action: pan-y pinch-zoom; cursor: ew-resize; user-select: none; }
+.df-playback-source { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.df .df-playback-source .df-link { font-size: 14px; white-space: nowrap; gap: 4px; min-height: 44px; }
 .df-playback-foot .df-controls button:nth-child(2) { border-radius: 50%; background: var(--text); color: var(--surface); }
 .df-playback-foot .df-controls button:disabled { opacity: .35; cursor: default; }
 .df-archive > h2 { font-size: clamp(23px, 2.4vw, 32px); letter-spacing: -.04em; }
