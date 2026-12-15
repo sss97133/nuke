@@ -68,17 +68,22 @@ struct AgentsSection: View {
 private struct AgentRow: View {
     let agent: MyAgent
     let read: MyAgents
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var limitToday: Bool { AgentWords.hitLimit(agent, on: read.to) }
 
     var body: some View {
         let words = AgentWords.lines(agent, days: read.days ?? 30)
+        // Two columns of the largest text break inside words, so each pair stacks there.
+        let stacked = typeSize.isAccessibilitySize
+        let pair = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        let whole = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+            whole {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline) {
+                    pair {
                         Text(agent.name).font(.subheadline.weight(.medium))
-                        Spacer(minLength: 8)
+                        if !stacked { Spacer(minLength: 8) }
                         if agent.isConnected {
                             HStack(spacing: 4) {
                                 Circle().fill(limitToday ? Color.orange : .green).frame(width: 6, height: 6)
@@ -88,9 +93,9 @@ private struct AgentRow: View {
                             .accessibilityLabel(limitToday ? "Connected. Plan limit hit today." : "Connected")
                         }
                     }
-                    HStack(alignment: .firstTextBaseline) {
+                    pair {
                         Text(words.what).font(.caption)
-                        Spacer(minLength: 8)
+                        if !stacked { Spacer(minLength: 8) }
                         if let age = VehicleFirstScreen.age(agent.last_active_at, now: Date()) {
                             Text(age).font(.caption2.monospacedDigit()).fixedSize()
                         }
@@ -107,6 +112,7 @@ private struct AgentRow: View {
                 AgentDaySquares(usage: usage, window: window, steps: read.steps)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 2)
         .contentShape(Rectangle())
     }

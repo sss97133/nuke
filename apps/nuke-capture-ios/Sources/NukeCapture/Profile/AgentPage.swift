@@ -23,6 +23,7 @@ struct AgentPage: View {
     @State private var endNote: String?
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let ranges = [7, 30, 90]
     private static let photosHere = 9
@@ -226,8 +227,11 @@ struct AgentPage: View {
     @ViewBuilder private var signInsSection: some View {
         if !connections.isEmpty || endNote != nil {
             Section(connections.count > 1 ? "Sign-ins · \(connections.count)" : "Sign-in") {
+                // Beside the largest text, "Disconnect" breaks inside the word, so it goes under.
+                let stacked = typeSize.isAccessibilitySize
+                let row = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout())
                 ForEach(connections) { connection in
-                    HStack {
+                    row {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(AgentWords.client(connection, of: current)).font(.subheadline.weight(.medium))
                             Text(lastSeen(connection)).font(.caption).foregroundStyle(.secondary)
@@ -235,7 +239,7 @@ struct AgentPage: View {
                                 Text("Connected \(day)").font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        Spacer(minLength: 8)
+                        if !stacked { Spacer(minLength: 8) }
                         Button(role: .destructive) { ending = connection } label: {
                             Text("Disconnect").font(.footnote).frame(minHeight: NukeSize.minTap).contentShape(Rectangle())
                         }
