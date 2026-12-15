@@ -1,0 +1,145 @@
+/* The public archive uses the discovery shell and its theme in both modes. */
+.df .df-archive-preview, .df-study {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: clamp(24px, 5vw, 72px);
+  align-items: center;
+  margin: clamp(22px, 3vw, 54px) 0;
+  color: var(--text);
+}
+.df .df-archive-preview, .df-playback {
+  background: var(--bg);
+  border-radius: var(--radius-lg);
+  padding: clamp(24px, 4vw, 56px);
+}
+.df .df-archive-preview { text-decoration: none; }
+.df .df-archive-preview h2, .df .df-study h1 {
+  font: 745 clamp(32px, 4.3vw, 64px)/1.01 var(--font-family);
+  letter-spacing: -.06em;
+  text-wrap: balance;
+  margin: 14px 0;
+}
+.df .df-archive-preview p, .df .df-study h2 {
+  font: 595 clamp(17px, 1.8vw, 23px)/1.25 var(--font-family);
+  letter-spacing: -.026em;
+}
+.df .df-archive-preview .df-link { margin-top: 15px; }
+.df-archive-label, .df-playback > span, .df-playback .df-playback-top,
+.df-mini-auctions small, .df-mini-auctions > div > div, .df-playback p, .df-playback-foot {
+  font-size: 14px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.df .df-mini-auctions { display: grid; gap: 20px; }
+.df-mini-auctions > div > div:not(.df-bid-bars), .df-playback-top, .df-playback-foot,
+.df-archive nav, .df-lot-row, .df .df-lot-row button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.df-mini-auctions strong { font-size: 19px; color: var(--text); letter-spacing: -.025em; }
+.df-bid-bars {
+  display: block;
+  width: 100%;
+  height: clamp(115px, 13vw, 196px);
+  margin: 25px 0 3px;
+  fill: var(--border);
+}
+.df-bid-bars .is-past { fill: var(--action); }
+.df-bid-bars .is-here { fill: var(--text); }
+.df-mini-auctions .df-bid-bars { height: 54px; margin: 8px 0 5px; }
+.df-mini-auctions .df-bid-bars rect { fill: var(--action); }
+.df-mini-auctions > div:first-child:not(:only-of-type) .df-bid-bars rect { fill: var(--text-secondary); }
+.df .df-discovery-status { margin: 22px auto 42px; gap: 4px 20px; flex-flow: row wrap; justify-content: center; }
+.df-stream { display: flow-root; min-height: 100svh; }
+.df .df-discovery-status h1 { width: 100%; font: 500 15px/1.35 var(--font-family); color: var(--text-secondary); letter-spacing: 0; }
+.df .df-archive-label { font-weight: 580; }
+.df.df-archive { max-width: 1100px; padding-bottom: 85px; }
+.df-archive nav { margin-top: 15px; font-size: 15px; font-weight: 620; }
+.df-archive nav > a { flex: 1; }
+.df.df-archive nav > a:last-child { justify-content: flex-end; }
+.df-archive .df-study-text > p { font-size: 17px; line-height: 1.45; color: var(--text-secondary); margin: 14px 0 21px; }
+.df-archive p a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.df-archive .df-study-text > p a { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.df-archive .df-study small, .df-archive .df-mini-auctions small { display: block; font-size: 13px; color: var(--text-secondary); }
+.df .df-lot-row { margin-bottom: 8px; }
+.df .df-lot-row button, .df .df-lot-row > span {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg);
+  flex-wrap: wrap;
+}
+.df .df-lot-row button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent); }
+.df .df-lot-row a { min-height: 44px; display: inline-flex; align-items: center; gap: 2px; color: var(--accent); font-weight: 620; }
+.df-study-text > .df-actions { flex-wrap: wrap; margin-top: 18px; column-gap: 18px; }
+.df-playback-top { margin-bottom: 29px; }
+.df-playback-top .make-identity { font-size: 20px; color: var(--text); }
+.df-playback-top .sx-make-wordmark { max-width: 118px; max-height: 30px; }
+.df-playback > strong {
+  display: block;
+  font: 700 clamp(38px, 5vw, 58px)/1.2 var(--font-family);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.045em;
+}
+.df .df-playback input[type=range] {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  accent-color: var(--action);
+  appearance: auto;
+  touch-action: pan-y;
+}
+.df-playback-foot { margin-top: 16px; }
+.df-scrub { touch-action: pan-y pinch-zoom; cursor: ew-resize; user-select: none; }
+.df-playback-source { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.df .df-playback-source .df-link { font-size: 14px; white-space: nowrap; gap: 4px; min-height: 44px; }
+.df-playback-foot .df-controls button:nth-child(2) { border-radius: 50%; background: var(--text); color: var(--surface); }
+.df-playback-foot .df-controls button:disabled { opacity: .35; cursor: default; }
+.df-archive > h2 { font-size: clamp(23px, 2.4vw, 32px); letter-spacing: -.04em; }
+.df-more-auctions { display: grid; grid-template-columns: 1fr 1fr; column-gap: 38px; margin-bottom: 25px; }
+.df-more-auctions a {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  padding: 20px 0;
+  text-decoration: none;
+  gap: 4px 10px;
+}
+.df-more-auctions span { font-size: 14px; color: var(--text-secondary); }
+.df-more-auctions strong { font-size: 19px; letter-spacing: -.025em; }
+.df-more-auctions svg { grid-area: 1/2/3/3; color: var(--accent); }
+.df-archive summary { cursor: pointer; color: var(--accent); padding-block: 14px; font-weight: 600; }
+.df-archive details p { margin: 8px 0 18px; max-width: 74ch; }
+@media (max-width: 850px) {
+  .df .df-archive-preview, .df .df-study { grid-template-columns: minmax(0,1fr); gap: 18px; }
+  .df-study h1 { text-wrap: pretty; }
+  .df-more-auctions { grid-template-columns: minmax(0,1fr); }
+  .df-mini-auctions { gap: 12px; }
+  .df .df-archive-preview .df-link { margin-top: 2px; }
+  .df .df-study-text > p { margin: 12px 0; font-size: 16px; }
+  .df-archive nav { margin-top: 0; }
+  .df-playback-top { margin-bottom: 18px; }
+}
+@media (max-width: 440px) {
+  .df .df-archive-preview, .df-playback { padding: 20px; }
+  .df .df-archive-preview h2, .df .df-study h1 { margin: 10px 0; }
+  .df-archive nav > a { flex: initial; }
+  .df-archive nav > a:last-child { display: none; }
+  .df .df-lot-row button { padding: 8px; gap: 4px; font-size: 13px; }
+  .df .df-study .df-actions { margin-top: 10px; column-gap: 12px; }
+  .df .df-study .df-actions > * { font-size: 14px; }
+  .df .df-study .df-actions > .df-primary { padding: 0 14px; }
+}

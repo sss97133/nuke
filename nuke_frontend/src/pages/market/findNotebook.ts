@@ -12,8 +12,12 @@ export type Page = {
   url: string;
   savedAt: number;
   source?: string;
-  receipt?: { text: string; observed: number; observation?: string };
+  receipt?: { text: string; observed: number; observation?: string; archive?: { id: string; earlier?: string } };
 };
+
+export function archivePath(id: string) {
+  return '/?tab=archive&lot=' + encodeURIComponent(id);
+}
 
 export function noteUrl(text: string) {
   try {
@@ -59,12 +63,14 @@ export function citation(f: Find, excerpt: Excerpt | null) {
 export function readingList(pages: Page[]) {
   return pages.map(p => {
     const record = savedObservation(p.key, p.receipt?.observation);
+    const archive = p.receipt?.archive;
     return [
       p.title, 'Saved ' + new Date(p.savedAt).toISOString(),
       p.note && '\n' + p.note + '\n',
       p.source && sourceName(p.source),
       p.receipt && p.receipt.text + ' · Observed ' + new Date(p.receipt.observed).toISOString(),
-      p.url, profileFromKey(p.key) && getVehicleProfileUrl(p.key.split('.')[1]),
+      archive?.earlier, p.url, profileFromKey(p.key) && getVehicleProfileUrl(p.key.split('.')[1]),
+      archive && CANONICAL_APP_ORIGIN + archivePath(archive.id),
       record && CANONICAL_APP_ORIGIN + record,
     ].filter(Boolean).join('\n');
   }).join('\n\n—\n\n');
@@ -76,6 +82,9 @@ function valid(page: Page) {
       !Number.isFinite(page.savedAt) || !Number.isFinite(new Date(page.savedAt).getTime())) return false;
   if (page.receipt && (typeof page.receipt.text !== 'string' || !Number.isFinite(page.receipt.observed) ||
       !Number.isFinite(new Date(page.receipt.observed).getTime()))) return false;
+  const archive = page.receipt?.archive;
+  if (archive != null && (page.source !== 'bat' || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(archive.id) ||
+      (archive.earlier !== undefined && !sourceLink('bat', archive.earlier)))) return false;
   if (page.key.startsWith('note.')) return !page.source && (!page.url || !!noteUrl(page.url));
   const [kind, id, event] = page.key.split('.');
   return !!profileFromKey(page.key) && !!page.source && (page.source === 'bat') === (kind === 'lot') &&

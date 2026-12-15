@@ -73,6 +73,25 @@ describe('a discovery always belongs to its source listing', () => {
     expect(descriptionFor(f, [{ field: 'description', value: text }], now)).toBeNull();
   });
 
+  it('follows the subject of the headline while keeping whole sentences and the original order in the reader', () => {
+    const family = readLot(lot(1), now, now)!;
+    const father = 'The current owner’s father bought the car new at a dealership near his home, kept it for many years and left the keys to his daughter when he retired and moved away.';
+    const power = 'Power comes from a small V8.';
+    expect(father.length).toBeGreaterThan(160);
+    expect(descriptionFor(family, history(father + ' ' + power), now)?.detail).toBe(father);
+    const two = 'The seller acquired it in 1990. The family has kept the original paperwork.';
+    expect(descriptionFor(family, history(two), now)).toMatchObject({
+      detail: 'The family has kept the original paperwork.', text: two,
+    });
+    const project = readLot(lot(1, '1964 Ford Galaxie Project'), now, now)!;
+    const parked = 'It has not run since 1982.';
+    expect(descriptionFor(project, history('The seller acquired it in 1990. ' + parked), now)?.detail).toBe(parked);
+    const miles = readLot(lot(1, '4,100-Mile 1964 Ford Galaxie'), now, now)!;
+    const odo = 'The odometer shows just over four thousand miles.';
+    expect(descriptionFor(miles, history('The seller acquired it in 1990. ' + odo), now)?.detail).toBe(odo);
+    expect(descriptionFor(family, history(father + ' Call 555 555 0100.'), now)).toBeNull();
+  });
+
   it('requires the ad observation and URL and never relabels a record time as a capture', () => {
     const ad = readClassified(classified(1), now)!;
     const source = { source_observation_id: ad.row.observation_id, source_url: ad.url,

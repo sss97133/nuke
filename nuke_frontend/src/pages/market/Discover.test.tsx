@@ -9,6 +9,7 @@ import type { LiveAuction } from './useMarketPulse';
 import { clip, pagesFrom, readingList } from './findNotebook';
 import { readLot } from './homeFinds';
 import { usePhotoSwipe } from './useDiscovery';
+import edition from 'virtual:discovery-archive';
 
 const viewer = vi.hoisted(() => ({ id: '' }));
 const api = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
@@ -95,10 +96,69 @@ it('offers the local notebook during a slow first read, even before a response',
   expect(host.querySelector('.df-placeholder')).not.toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(3100));
   expect(host.textContent).toContain('taking longer');
+  expect(host.querySelector('.df-archive-preview')?.textContent).toContain(edition.stories[0].lot.title);
   await click('.df-empty a');
   expect(host.querySelector('.df-notebook h1')?.textContent).toBe('Notebook');
   expect(host.textContent).toContain('Add a lead');
   expect(api.rpc).toHaveBeenCalledTimes(2);
+});
+
+it('retains the archive under the reader’s finger if current listings arrive late', async () => {
+  vi.useFakeTimers();
+  client.clear();
+  api.rpc.mockImplementation(() => ({ abortSignal: () => new Promise(() => {}) }));
+  await draw();
+  await act(() => vi.advanceTimersByTimeAsync(2100));
+  const origin = host.querySelector('.df-archive-preview')!;
+  expect(origin).not.toBeNull();
+  await act(async () => { prime(); await vi.advanceTimersByTimeAsync(35); });
+  expect(host.querySelectorAll('.df-archive-preview')).toHaveLength(1);
+  expect(host.querySelector('.df-archive-preview')).toBe(origin);
+  expect(host.querySelector('.df-feature')).not.toBeNull();
+  expect(host.textContent).toContain('Latest listings');
+});
+it('can explore a retained auction without either live read and preserve its sources on a guest page', async () => {
+  vi.useFakeTimers();
+  client.clear();
+  const { earlier, lot: latest } = edition.stories[0];
+  await draw('/?tab=archive');
+  expect(api.rpc).not.toHaveBeenCalled();
+  expect(host.querySelector('.df-study-text h2')?.textContent).toBe(latest.title);
+  expect(host.querySelectorAll('.df-bid-bars rect')).toHaveLength(latest.bids.length);
+  const log = () => host.querySelector('.df-playback a')?.getAttribute('href');
+  expect(log()).toBe('/stacks/order-book/' + latest.vehicleId + '?lot=' + latest.id + '&layer=log');
+  if (earlier) {
+    const copy = host.querySelector('.df-study-text p')!;
+    expect(copy.querySelector('a')?.href).toBe(latest.sourceUrl);
+    for (const auction of [earlier, latest]) {
+      expect(copy.textContent).toContain('$' + auction.bids[0].toLocaleString('en-US'));
+    }
+    expect(copy.textContent).not.toMatch(/fell through|repaired|air conditioning/i);
+    await click('.df-lot-row button');
+    expect(log()).toBe('/stacks/order-book/' + earlier.vehicleId + '?lot=' + earlier.id + '&layer=log');
+    expect(host.querySelectorAll('.df-bid-bars rect')).toHaveLength(earlier.bids.length);
+    expect(host.querySelector('[aria-label="Pause"]')).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(620));
+    await click('[aria-label="Pause"]');
+    expect(Number(host.querySelector<HTMLInputElement>('input[type=range]')!.value)).toBeGreaterThan(0);
+  }
+  await click('.df-study button.df-primary');
+  expect(api.rpc).not.toHaveBeenCalled();
+  const entries = pagesFrom(localStorage.getItem('nuke:discovery-notes:1:' + visitor('')));
+  const output = readingList(entries);
+  expect(entries).toHaveLength(1);
+  expect(output).toContain(latest.sourceUrl);
+  expect(output).toContain('/?tab=archive&lot=' + latest.id);
+  if (earlier) expect(output).toContain(earlier.sourceUrl);
+  entries[0].receipt!.archive!.earlier = 'https://example.net/listing/other';
+  expect(pagesFrom(JSON.stringify(entries))).toEqual([]);
+});
+
+it('does not silently replace an older saved archive link with a different story', async () => {
+  await draw('/?tab=archive&lot=old');
+  expect(host.querySelector('h1')?.textContent).toContain('outside the current selection');
+  expect(host.querySelector('.df-study')).toBeNull();
+  expect(api.rpc).not.toHaveBeenCalled();
 });
 
 it('distinguishes an interrupted first read from a successful empty board', async () => {

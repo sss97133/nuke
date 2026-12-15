@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -12,6 +12,7 @@ import { useDiscovery, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
 import { useFindsHistory, useNoteLook } from './useFinds';
 import type { Look } from './finds';
 import { sourceName } from './useCapturedListings';
+import { ArchivePreview, AuctionArchive } from './AuctionArchive';
 import './Discover.css';
 
 function Feature({ items, actions, picked, select }: {
@@ -135,28 +136,17 @@ function ShelfSpace() {
 function NoStories({ loading, unavailable, retry }: {
   loading: boolean; unavailable: boolean; retry: () => void;
 }) {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    if (!loading) return;
-    const timer = window.setTimeout(() => setSlow(true), 3000);
-    return () => clearTimeout(timer);
-  }, [loading]);
-  if (loading && !slow) return <>
-    <div className="df-placeholder" role="status" aria-label="Loading stories"><div /><div /></div>
-    <ShelfSpace />
-  </>;
-  return <div className="df-empty">
+  return <div className="df-empty df-discovery-status">
     <h1 aria-live="polite">{loading ? 'Listings are taking longer than usual.' :
       unavailable ? 'We couldn’t load the latest listings.' : 'We couldn’t find a current listing.'}</h1>
-    {(loading || unavailable) && <p>You can still save a lead or revisit your notes in this browser.</p>}
-    {!loading && <button type="button" className="df-primary" onClick={retry}>Try again</button>}
+    {!loading && <button type="button" className="df-link" onClick={retry}>Try again</button>}
     {loading || unavailable ?
-      <PrefetchLink className={loading ? 'df-primary' : 'df-link'} to="/?tab=notebook">Open notebook <ArrowRight /></PrefetchLink>
-      : <PrefetchLink className="df-link" to="/search">Search the archive <ArrowRight /></PrefetchLink>}
+      <PrefetchLink className="df-link" to="/?tab=notebook">Open notebook <ArrowRight /></PrefetchLink>
+      : <PrefetchLink className="df-link" to="/search">Search cars <ArrowRight /></PrefetchLink>}
   </div>;
 }
 
-type Visit = { interests: Look[]; openingAds: string[]; story: string; top: number; offsets: Record<string, number> };
+type Visit = { interests: Look[]; openingAds: string[]; story: string; top: number; offsets: Record<string, number>; archiveFirst: boolean };
 
 function FrontPage({ viewer }: { viewer: string }) {
   const navigate = useNavigate();
@@ -176,6 +166,16 @@ function FrontPage({ viewer }: { viewer: string }) {
   const noteLook = useNoteLook();
   const book = useNotebook(viewer);
   const { board, classifieds, lead, sections, all, now, retry, interests, openingAds, reset } = useDiscovery(viewer, visit);
+  const [archiveFirst, setArchiveFirst] = useState(!!visit?.archiveFirst);
+  const loading = board.isLoading || classifieds.isLoading;
+  // Give the current boards the first slot. Once a reader can see the
+  // archive, append any late arrivals below it without taking it away.
+  useEffect(() => {
+    if (archiveFirst || notebook || lead.length) return;
+    if (!loading) { setArchiveFirst(true); return; }
+    const timer = window.setTimeout(() => setArchiveFirst(true), 2000);
+    return () => clearTimeout(timer);
+  }, [archiveFirst, lead.length, loading, notebook]);
   const current = all.find(x => x.key === key);
   usePageTitle(current ? nameOf(current) : notebook ? 'Notebook' : 'Discover');
   const pageTop = useRef({ home: notebook ? 0 : visit?.top ?? 0, book: notebook ? visit?.top ?? 0 : 0 });
@@ -186,8 +186,11 @@ function FrontPage({ viewer }: { viewer: string }) {
     return () => { saved[page] = window.scrollY; };
   }, [notebook]);
   const waiting = key.startsWith('ask.') ? classifieds.isLoading : board.isLoading;
+  const remember = () => {
+    client.setQueryData<Visit>(visitKey, { interests, openingAds, story, top: window.scrollY, offsets: { ...offsets }, archiveFirst });
+  };
   const open = (item: Find) => {
-    if (!key) client.setQueryData<Visit>(visitKey, { interests, openingAds, story, top: window.scrollY, offsets: { ...offsets } });
+    if (!key) remember();
     noteLook({ ...item, family: item.kind === 'ask' ? item.row.position?.family_id : null });
     params.set('find', item.key);
     const direct = !!key && depth === 0;
@@ -205,19 +208,30 @@ function FrontPage({ viewer }: { viewer: string }) {
 
   return <div className="discover-width df">
     {book.error && !key && <p role="alert">{book.error}</p>}
-    {notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
-      lead.length ? <>
-        <Feature items={lead} actions={actions} picked={story} select={setStory} />
-        {classifieds.isLoading && <ShelfSpace />}
-        {sections.map(s => <Shelf key={s.theme} title={s.title} items={s.items} actions={actions} positions={offsets} />)}
-        {(board.isError || classifieds.isError) && <div className="df-retry">
-          {board.isError && classifieds.isError ? 'Listings couldn’t refresh.' :
-            (board.isError ? 'Auction stories' : 'Classifieds') + ' couldn’t load.'}
-          <button type="button" onClick={retry}>Try again</button>
-        </div>}
-      </> : <NoStories loading={board.isLoading || classifieds.isLoading}
-        unavailable={board.isError || classifieds.isError || board.isPaused || classifieds.isPaused} retry={retry} />}
+    <div className="df-stream">
+      {!notebook && archiveFirst && <ArchivePreview onOpen={remember} />}
+      {notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
+        lead.length ? <>
+          {archiveFirst && <h2 aria-live="polite">Latest listings</h2>}
+          <Feature items={lead} actions={actions} picked={story} select={setStory} />
+          {classifieds.isLoading && <ShelfSpace />}
+          {sections.map((s, i) => <Fragment key={s.theme}>
+            <Shelf title={s.title} items={s.items} actions={actions} positions={offsets} />
+            {!archiveFirst && i === Math.min(1, sections.length - 1) && <ArchivePreview onOpen={remember} />}
+          </Fragment>)}
+          {(board.isError || classifieds.isError) && <div className="df-retry">
+            {board.isError && classifieds.isError ? 'Listings couldn’t refresh.' :
+              (board.isError ? 'Auction stories' : 'Classifieds') + ' couldn’t load.'}
+            <button type="button" onClick={retry}>Try again</button>
+          </div>}
+        </> : archiveFirst ? <NoStories loading={loading}
+          unavailable={board.isError || classifieds.isError || board.isPaused || classifieds.isPaused} retry={retry} /> : <>
+          <div className="df-placeholder" role="status" aria-label="Loading stories"><div /><div /></div>
+          <ShelfSpace />
+        </>}
+    </div>
     <footer className="df-footer">
+      <PrefetchLink to="/?tab=archive" onClick={remember}>Auction archive</PrefetchLink>
       <PrefetchLink to="/?tab=market">Market</PrefetchLink>
       <PrefetchLink to="/map">Map</PrefetchLink>
       <PrefetchLink to="/?tab=feed">Feed</PrefetchLink>
@@ -231,5 +245,9 @@ function FrontPage({ viewer }: { viewer: string }) {
 
 export default function Discover() {
   const { key } = useFindsHistory();
-  return key ? <FrontPage key={key} viewer={key} /> : null;
+  const params = new URLSearchParams(useLocation().search);
+  if (!key) return null;
+  return params.get('tab') === 'archive' ?
+    <AuctionArchive key={key} viewer={key} selected={params.get('lot')} /> :
+    <FrontPage key={key} viewer={key} />;
 }
