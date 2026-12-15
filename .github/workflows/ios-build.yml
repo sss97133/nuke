@@ -30,6 +30,19 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: macos-26
+    # 2026-12-15: run 49603077706 hit the 120 minutes with no failure in it (the UI suite alone took 6,147 s), so the
+    # suite runs as two halves at once. Both read the one class list in LONG_UI_TESTS: the first runs only those, the
+    # second everything else, so a new or renamed test class always runs. Move classes between them to keep them even.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - half: long-ui
+            flag: -only-testing
+          - half: rest
+            flag: -skip-testing
+    env:
+      LONG_UI_TESTS: NavigationUITests JobFlowUITests MapSearchControlsUITests BrowsePagingUITests
     # Run 46923438873 passed all 104 tests, then hit 75 minutes as Xcode reported the result.
     # Allow the full suite to finish and retain failure evidence on a slow runner.
     # 2026-12-04: main's run 47232162309 took 83 of 90 minutes (UI suite 4,181 s for 123 tests), and run
@@ -76,12 +89,15 @@ jobs:
       - name: Build and test
         run: |
           set -euo pipefail
+          select=()
+          for c in $LONG_UI_TESTS; do select+=("${{ matrix.flag }}:NukeCaptureUITests/$c"); done
           xcodebuild test \
             -project NukeCapture-iOS.xcodeproj \
             -scheme NukeCapture-iOS \
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.name }}" \
             -derivedDataPath "$RUNNER_TEMP/dd" \
             -resultBundlePath "$RUNNER_TEMP/ios-tests.xcresult" \
+            "${select[@]}" \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning: unre|Test Case|Executed|BUILD|TEST" || true
           grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
@@ -92,7 +108,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-test-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ios-test-failure-${{ matrix.half }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/xcodebuild.log
             ${{ runner.temp }}/ios-tests.xcresult
