@@ -1,7 +1,7 @@
 {
   "version": 1,
   "checked": "2026-12-15",
-  "revision": 2026121508,
+  "revision": 2026121509,
   "cover": "https://letoiny.com/wp-content/uploads/2024/12/hero-le-toiny-st-barth-scaled.jpg",
   "bay": "https://nikkibeach.com/saint-barth/wp-content/uploads/sites/5/2024/11/Nikki-Beach-Saint-Barth212.jpg",
   "places": [
@@ -296,6 +296,36 @@
       "name": "Ciné AJOE",
       "area": "Lorient",
       "address": "1148 route de Lorient, Lorient, Saint-Barthélemy"
+    },
+    {
+      "id": "langosteria",
+      "name": "Langosteria",
+      "area": "Flamands",
+      "address": "Cheval Blanc St-Barth, Baie des Flamands, Saint-Barthélemy",
+      "orgId": "0358df78-bfd9-4f9e-9475-c795a484c89e",
+      "latitude": 17.91914,
+      "longitude": -62.85449,
+      "mapSource": "https://www.openstreetmap.org/node/12469032667",
+      "photo": "https://www.datocms-assets.com/63762/1796048037-langosteria-st-barth.jpg?auto=format&fit=max&w=1200"
+    },
+    {
+      "id": "cabane",
+      "name": "La Cabane",
+      "area": "Flamands",
+      "address": "Cheval Blanc St-Barth, Baie des Flamands, Saint-Barthélemy",
+      "orgId": "0358df78-bfd9-4f9e-9475-c795a484c89e",
+      "latitude": 17.919849,
+      "longitude": -62.853907,
+      "mapSource": "https://st-barth.shop/fr/commerces/cheval-blanc"
+    },
+    {
+      "id": "super-u-saint-jean",
+      "name": "Super U Saint-Jean",
+      "area": "Saint-Jean",
+      "address": "Rue de Vendôme, Saint-Jean, Saint-Barthélemy",
+      "latitude": 17.902039,
+      "longitude": -62.846198,
+      "mapSource": "https://st-barth.shop/fr/evenements/rencontre-du-pere-noel-et-marche-de-noel-e1b2e5da"
     }
   ],
   "programmes": [
@@ -2967,6 +2997,241 @@
         "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
         "https://www.nao-restaurants.com/en/saint-barthelemy"
       ]
+    },
+    {
+      "id": "langosteria-lunch",
+      "venue": "langosteria",
+      "title": "Seafood lunch at Cheval Blanc",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17",
+        "2027-01-18"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch"
+      ],
+      "description": "For lunch at a table in Flamands, try Langosteria’s Italian seafood menu. For a table on the sand, look at La Cabane at the same hotel. The map shows Cheval Blanc.",
+      "source": "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/",
+      "start": "12:00",
+      "end": "15:30",
+      "basis": "hours",
+      "checked": "2026-12-15",
+      "article": "https://www.lofficielstbarth.com/food/langosteria-cheval-blanc-st-barth",
+      "articleTitle": "A New Market, a Proven Partnership · Yasmine Zouaoui",
+      "more": [
+        "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/langosteria-stbarth/"
+      ]
+    },
+    {
+      "id": "langosteria-dinner",
+      "venue": "langosteria",
+      "title": "Dinner at Cheval Blanc",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17",
+        "2027-01-18"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner"
+      ],
+      "description": "An evening for Italian seafood in Flamands. Yasmine Zouaoui traces the route from the Paris collaboration to Langosteria’s first restaurant outside Europe. The map shows Cheval Blanc.",
+      "source": "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/",
+      "start": "18:00",
+      "end": "23:00",
+      "basis": "hours",
+      "checked": "2026-12-15",
+      "article": "https://www.lofficielstbarth.com/food/langosteria-cheval-blanc-st-barth",
+      "articleTitle": "A New Market, a Proven Partnership · Yasmine Zouaoui",
+      "more": [
+        "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/langosteria-stbarth/"
+      ]
+    },
+    {
+      "id": "cabane-lunch",
+      "venue": "cabane",
+      "title": "Beach lunch at Cheval Blanc",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17",
+        "2027-01-18"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "beach",
+        "relaxed"
+      ],
+      "description": "Lunch on the sand at Flamands. The kitchen serves through the afternoon. At 17:30 the menu changes to tapas and cocktails.",
+      "source": "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/la-cabane/",
+      "start": "12:00",
+      "end": "17:30",
+      "basis": "hours",
+      "checked": "2026-12-15",
+      "photo": "https://images.prismic.io/lvmh-chevalblanc/Z9vo4TiBA97GisrB_WebRGB-ChevalBlancSt-Barth-LaCabaneLunch-OliverFly.jpg?auto=format&fit=max&w=1200",
+      "more": [
+        "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/"
+      ]
+    },
+    {
+      "id": "cabane-sunset",
+      "venue": "cabane",
+      "title": "Sunset tapas at Cheval Blanc",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17",
+        "2027-01-18"
+      ],
+      "period": "evening",
+      "tags": [
+        "sunset",
+        "beach",
+        "relaxed"
+      ],
+      "description": "Meet on Flamands Beach for a drink and tapas to share. Service ends at 20:00. For a full dinner at the hotel, look at Langosteria.",
+      "source": "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/la-cabane/",
+      "start": "17:30",
+      "end": "20:00",
+      "basis": "hours",
+      "checked": "2026-12-15",
+      "photo": "https://images.prismic.io/lvmh-chevalblanc/Z9vntTiBA97Gisn9_WebRGB-ChevalBlancSt-Barth-BarLaCabane-OliverFly.jpg?auto=format&fit=max&w=1200",
+      "more": [
+        "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/"
+      ]
+    },
+    {
+      "id": "saint-jean-noel",
+      "venue": "super-u-saint-jean",
+      "title": "Christmas market and a visit from Santa",
+      "days": [
+        "2026-12-20"
+      ],
+      "period": "day",
+      "tags": [
+        "family"
+      ],
+      "description": "A Sunday morning in Saint-Jean with local makers, a Christmas craft workshop and photos with Santa. Look for the stands in the covered car park.",
+      "source": "https://st-barth.shop/fr/evenements/rencontre-du-pere-noel-et-marche-de-noel-e1b2e5da",
+      "start": "09:00",
+      "end": "13:00",
+      "basis": "reported",
+      "checked": "2026-12-15",
+      "noTable": true,
+      "photo": "https://st-barth.shop/uploads/publications/aee15355-760f-4fb1-84e2-662425e81be4/7b9ed8ea-1cbc-42f0-bb0a-c3ad0c340757.jpg",
+      "artwork": "https://st-barth.shop/uploads/publications/aee15355-760f-4fb1-84e2-662425e81be4/7b9ed8ea-1cbc-42f0-bb0a-c3ad0c340757.jpg"
     }
   ]
 }

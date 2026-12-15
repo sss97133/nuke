@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The review sheet is the only path from a local preference to an attributed request.
 /// It submits to L’Officiel’s existing inbox. It never writes to a venue booking system.
@@ -10,6 +11,8 @@ struct GuideEnquiry: View {
     @FocusState private var editing: Bool
     @State private var wantsAlternatives = false
     @State private var reviewed = false
+    @State private var copied = false
+    @Environment(\.dynamicTypeSize) private var size
     @State private var sending = false
     @State private var result: IslandRequest?
     @State private var requests = RequestStore.shared
@@ -51,7 +54,8 @@ struct GuideEnquiry: View {
         let b = visibleBrief
         var text = [subject]
         if let event {
-            text.append(event.when + " · \(b.people) " + (b.people == 1 ? "guest":"guests"))
+            text.append(event.programmeTime)
+            text.append("\(b.people) " + (b.people == 1 ? "guest":"guests"))
         }
         if !direct {
             if event != nil { text.append(b.caption) }
@@ -98,14 +102,8 @@ struct GuideEnquiry: View {
                             Toggle("Ask for a table",isOn:$draft.table).tint(.roomRed)
                                 .accessibilityIdentifier("enquiry.table")
                         }
-                        HStack {
-                            Text("Limit per guest")
-                            Spacer()
-                            TextField("Any amount",text:$budget).keyboardType(.numberPad).multilineTextAlignment(.trailing)
-                                .focused($editing).frame(maxWidth:145).accessibilityLabel("Maximum euros per guest")
-                                .onChange(of:budget) { draft.maximum = Int(budget) }
-                            Text("EUR").font(.caption).foregroundStyle(.secondary)
-                        }
+                        GuestBudget(amount:$budget,editing:$editing)
+                            .onChange(of:budget) { draft.maximum = Int(budget) }
                         if !valid { Text("Enter a whole amount in euros.").font(.caption).foregroundStyle(Color.roomRed) }
                         if let event {
                             Toggle("Suggest alternatives for this stay",isOn:$wantsAlternatives).tint(.roomRed)
@@ -127,6 +125,12 @@ struct GuideEnquiry: View {
                             .accessibilityIdentifier("enquiry.review").buttonStyle(.glassProminent).controlSize(.large)
                     } else {
                         Text(summary).font(.body).lineSpacing(5).accessibilityIdentifier("enquiry.summary")
+                        Button(copied ? "Copied" : "Copy details",systemImage:copied ? "checkmark":"doc.on.doc") {
+                            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier:summary]], options:[.localOnly:true])
+                            copied = true
+                        }
+                        .accessibilityIdentifier("enquiry.copy").buttonStyle(.glass)
+                        .accessibilityHint("Copy the details and personal note on this device without sending.")
                         if let event {
                             let fit = GuideMatch.evaluate(event,visibleBrief,now:store.now)
                             let caveats = fit.exclusions + fit.checks
@@ -137,11 +141,12 @@ struct GuideEnquiry: View {
                         }
                         if let event { Text("Includes the published link to \(event.place.name).").font(.footnote).foregroundStyle(.secondary) }
                         Divider()
-                        Text("Only the L’Officiel desk receives your enquiry. The host still needs to confirm space.")
+                        Text("The L’Officiel desk may take time to reply. Confirm urgent plans with the host. An enquiry doesn’t reserve a place.")
                             .font(.subheadline)
-                        HStack {
-                            Button("Edit") { reviewed = false }.buttonStyle(.glass)
-                            Spacer()
+                        let stack = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:12)) : AnyLayout(HStackLayout())
+                        stack {
+                            Button("Edit") { copied = false; reviewed = false }.buttonStyle(.glass).accessibilityIdentifier("enquiry.edit")
+                            if size < .xxxLarge { Spacer() }
                             Button(sending ? "Sending…" : "Send to L’Officiel") {
                                 #if DEBUG
                                 if GuideStore.testing { return }
@@ -162,7 +167,11 @@ struct GuideEnquiry: View {
                     Text("Replies are linked to this phone. Find them in Plans → Requests.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).padding(21)
-        }.scrollDismissesKeyboard(.interactively)
+        }
+            // The editor can finish far down the page. A new review must begin
+            // with the proposed details, even when the note fills the screen.
+            .id((result ?? duplicate) != nil ? "receipt" : reviewed ? "review" : "edit")
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.roomBackground).navigationTitle("Concierge").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {

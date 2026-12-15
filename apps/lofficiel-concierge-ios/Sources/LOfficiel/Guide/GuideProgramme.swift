@@ -187,9 +187,13 @@ struct GuideEvent: Hashable, Identifiable {
     }
     var priceLine: String? { cost.map { $0 + " per person" } }
     var isParty: Bool { programme.series == "Super Island" }
+    // Keep 'when' comparable with times saved by earlier versions. A change to
+    // the wording must never trigger a change of time in a reader's plans.
+    var listedStart: String { isParty ? "Event " + hour : hour }
+    var programmeTime: String { isParty ? "Festival · " + when + " · Set time unconfirmed" : when }
     var subtitle: String {
         let parts = [place.name, programme.nextDay == true ? when : programme.series ?? place.area, cost, programme.basis == "reported" ? "Reported" : nil].compactMap { $0 }
-        return parts.joined(separator: "  ·  ")
+        return parts.joined(separator: "  ·  ") + (isParty ? "\nEvent start · Set time unconfirmed" : "")
     }
     var terms: String {
         ([title, place.name, place.area, day, programme.series ?? "", programme.articleTitle ?? "", IslandDay.label(day, "d MMMM EEEE")] + programme.tags).joined(separator:" ")
