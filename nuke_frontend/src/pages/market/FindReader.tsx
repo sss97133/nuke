@@ -13,7 +13,7 @@ import { clockLabel, hour, money, nameOf, profileFromKey, related, type Excerpt,
 import { sourceLogoInk } from './sourceLogoInk';
 import { sourceName } from './useCapturedListings';
 import { useAdPhotos, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
-import type { AskPricePopulation } from './useAskBoard';
+import type { AskPosition, AskPricePopulation } from './useAskBoard';
 
 export type Actions = { open: (f: Find) => void; book: Notebook; now: number };
 const time = (ms: number) => new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
@@ -184,6 +184,21 @@ function Sources({ sample }: { sample: AskPricePopulation }) {
   return <div className="df-sources">{sources.map(([name, count]) => name + ' (' + count + ')').join(' · ')}</div>;
 }
 
+// The median includes prices with no sale date. Only the dated subset
+// contributes to the date range and the recent sales count.
+function SaleDates({ sold }: { sold: NonNullable<AskPosition['sold']> }) {
+  const { first_on: first, last_on: last, n, recency } = sold;
+  const through = sold.as_of.slice(0, 10);
+  const valid = recency && Number.isSafeInteger(recency.dated) && Number.isSafeInteger(recency.days_730)
+    && recency.days_730 >= 0 && recency.days_730 <= recency.dated && recency.dated <= n;
+  const dates = first && last && first <= last && last <= through && (!valid || recency.dated > 0);
+  return <>
+    {dates && <p>Known sale dates · {first === last ? first : first + ' – ' + last}</p>}
+    {valid && <p>{recency.dated} dated{recency.dated < n && ' · ' + (n - recency.dated) + ' undated'}
+      <br />{recency.days_730} in the 730 days through {through}.</p>}
+  </>;
+}
+
 function AskEvidence({ item, now }: { item: Extract<Find, { kind: 'ask' }>; now: number }) {
   const { row } = item;
   const comparison = askComparison(row, now);
@@ -205,8 +220,8 @@ function AskEvidence({ item, now }: { item: Extract<Find, { kind: 'ask' }>; now:
         <Sources sample={asked} />
         {sold && sold.n >= 10 && sold.p50 && sold.as_of === asked.as_of && <>
           <strong>Recorded sales</strong>
-          <p>{money(sold.p50)} median across {sold.n} sales{sold.first_on && sold.last_on
-            ? ' from ' + sold.first_on + ' to ' + sold.last_on : ''}.</p>
+          <p>{money(sold.p50)} median across {sold.n} sales.</p>
+          <SaleDates sold={sold} />
           <Sources sample={sold} />
         </>}
         <PrefetchLink className="df-link" to={market}>Explore the {family} market <ArrowRight /></PrefetchLink>

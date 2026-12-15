@@ -190,6 +190,35 @@ it('keeps an open note editable if the lot leaves the board while writing', asyn
   expect(host.querySelector('dialog')?.textContent).not.toMatch(/bid|Ends in/i);
 });
 
+it.each([
+  { recency: { dated: 17, days_730: 5 }, expected: '17 dated · 3 undated' },
+  { recency: { dated: 20, days_730: 5 }, expected: '20 dated' },
+  { recency: { dated: 21, days_730: 5 }, expected: null },
+  { recency: { dated: 3, days_730: 5 }, expected: null },
+  { recency: null, expected: null },
+])('distinguishes all prices from known sale dates ($recency)', async ({ recency, expected }) => {
+  const sample = { n: 20, thin: false, p25: 8500, p50: 14000, p75: 19000, at_or_below: 1,
+    as_of: at, year_from: 1975, year_to: 1975, by_source: {} };
+  const until = new Date(now + 3600000).toISOString();
+  const sold = { ...sample, recency, first_on: '2003-01-05', last_on: at.slice(0, 10) };
+  client.setQueryData(['discover', visitor(), 'classifieds'], [{
+    year: 1975, make: 'Ford', model: 'F-100', source: 'facebook_marketplace', vehicle_id: lot(3).id, event_id: lot(4).id,
+    url: 'https://www.facebook.com/marketplace/item/123456/', asking_price: 5200,
+    image: 'https://sample.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + lot(3).id + '/images/car.jpg',
+    first_seen_at: at, witnessed_at: at, live_until: until, low_ask_until: until,
+    position: { family: 'F-Series', family_id: lot(5).id, basis: 'asked', asked: sample, sold },
+  }]);
+  await draw();
+  await click('.df-shelf .df-read');
+  const evidence = host.querySelector('dialog .df-comparison details')?.textContent;
+  expect(evidence).toContain('$14,000 median across 20 sales.');
+  expect(evidence).toContain('Known sale dates · 2003-01-05 – ' + at.slice(0, 10));
+  if (expected) {
+    expect(evidence).toContain(expected);
+    expect(evidence).toContain('5 in the 730 days through ' + at.slice(0, 10));
+  } else expect(evidence).not.toMatch(/dated|730 days/);
+});
+
 it.each([true, false])('applies gallery eligibility before opening an ad, including when a board cover was removed (%s)', async (hasPhoto) => {
   const sample = { n: 20, thin: false, p25: 8500, p50: 14000, p75: 19000, at_or_below: 1,
     as_of: at, year_from: 1975, year_to: 1975, by_source: {} };
