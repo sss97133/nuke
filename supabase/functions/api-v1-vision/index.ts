@@ -40,7 +40,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, noteUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { cloudAnalyze } from "../_shared/visionFallback.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
@@ -76,7 +76,7 @@ function sidecarHeaders(): Record<string, string> {
   };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -137,6 +137,7 @@ Deno.serve(async (req) => {
 
   // GET /api-v1-vision — info
   if (req.method === "GET" && (!path || path === "")) {
+    noteUsage(req, { action: "info" });
     // Check sidecar health for live status
     let health: Record<string, unknown> | null = null;
     try {
@@ -179,15 +180,19 @@ Deno.serve(async (req) => {
     });
   }
 
+  // The route names the call here and not in `endpoint` above: that is also the bucket of the anonymous limiter, and a
+  // path is the caller's own text.
+  if (path === "classify" || path === "analyze" || path === "batch") noteUsage(req, { action: path });
+
   try {
     const body = await req.json().catch(() => ({}));
 
     if (path === "classify") {
-      return await handleClassify(body, supabase, userId, t0);
+      return await handleClassify(req, body, supabase, userId, t0);
     } else if (path === "analyze") {
-      return await handleAnalyze(body, supabase, userId, t0);
+      return await handleAnalyze(req, body, supabase, userId, t0);
     } else if (path === "batch") {
-      return await handleBatch(body, t0);
+      return await handleBatch(req, body, t0);
     } else {
       return json(
         {
@@ -200,16 +205,18 @@ Deno.serve(async (req) => {
     const msg = err instanceof Error ? err.message : String(err);
     return json({ error: msg }, 500);
   }
-});
+}));
 
 // ── /classify ─────────────────────────────────────────────────────────────
 
-async function handleClassify(body: any, supabase: any, userId: string | null, t0: number): Promise<Response> {
+async function handleClassify(req: Request, body: any, supabase: any, userId: string | null, t0: number): Promise<Response> {
   const { image_url, top_k = 5 } = body;
   if (!image_url) return json({ error: "Missing image_url" }, 400);
+  noteUsage(req, { unit: "photo" }); // one photo: read when the answer is a 200
 
   const yonoResult = await callYonoClassify(image_url, top_k);
   if (yonoResult) {
+    noteUsage(req, { model: "yono" });
     return json({
       make: yonoResult.make,
       family: yonoResult.family ?? null,
@@ -228,6 +235,7 @@ async function handleClassify(body: any, supabase: any, userId: string | null, t
   // YONO down → BYOK cloud fallback (the caller's connected provider; they pay).
   const fb = await cloudAnalyze(supabase, userId, image_url);
   if (fb) {
+    noteUsage(req, { model: `${fb.provider}/${fb.model}` });
     return json({
       make: fb.make,
       family: null,
@@ -263,6 +271,7 @@ async function handleClassify(body: any, supabase: any, userId: string | null, t
 // This is the consumer API: nuke.vision.analyze(photoUrl)
 
 async function handleAnalyze(
+  req: Request,
   body: any,
   supabase: any,
   userId: string | null,
@@ -270,6 +279,7 @@ async function handleAnalyze(
 ): Promise<Response> {
   const { image_url, include_comps = false } = body;
   if (!image_url) return json({ error: "Missing image_url" }, 400);
+  noteUsage(req, { unit: "photo" }); // one photo: read when the answer is a 200
 
   // Run classify and analyze in parallel against YONO sidecar (both free)
   const [classifyResult, analyzeResult] = await Promise.all([
@@ -287,6 +297,7 @@ async function handleAnalyze(
   if (!classifyResult && !analyzeResult) {
     const fb = await cloudAnalyze(supabase, userId, image_url);
     if (fb) {
+      noteUsage(req, { model: `${fb.provider}/${fb.model}` });
       let fbComps: unknown[] | null = null;
       if (include_comps && fb.make && fb.is_vehicle) fbComps = await fetchComps(fb.make, supabase);
       return json({
@@ -330,6 +341,7 @@ async function handleAnalyze(
   else if (classifyResult) source = "yono_classify_only";
   else if (analyzeResult) source = "yono_analyze_only";
   else statusCode = 503; // Both services unavailable
+  if (statusCode === 200) noteUsage(req, { model: "yono" });
 
   return json({
     // Classification
@@ -369,7 +381,7 @@ async function handleAnalyze(
 
 // ── /batch ────────────────────────────────────────────────────────────────
 
-async function handleBatch(body: any, t0: number): Promise<Response> {
+async function handleBatch(req: Request, body: any, t0: number): Promise<Response> {
   const images: Array<{ image_url: string; top_k?: number }> =
     body.images ?? [];
   if (!Array.isArray(images) || images.length === 0) {
@@ -413,6 +425,12 @@ async function handleBatch(body: any, t0: number): Promise<Response> {
   // 200 says photos were read. With the model's host off none were, and a 200 there looks like finished work to the
   // caller (found 2026-12-15: whole batches had been answered that way for days).
   const unavailable = asked > 0 && hostMisses === asked;
+  const errors = results.filter((r: any) => "error" in r).length;
+  const read = results.length - errors;
+  // The photos are what was asked for. A batch in which no entry had an address is a failed call about none.
+  noteUsage(req, asked > 0
+    ? { unit: "photo", units: asked, unitsDone: read, ...(read > 0 ? { model: "yono" } : {}) }
+    : { outcome: "failed" });
   return json({
     ...(unavailable
       ? {
@@ -423,7 +441,7 @@ async function handleBatch(body: any, t0: number): Promise<Response> {
       : {}),
     results,
     count: results.length,
-    errors: results.filter((r: any) => "error" in r).length,
+    errors,
     cost_usd: 0,
     elapsed_ms: Date.now() - t0,
   }, unavailable ? 503 : 200);
@@ -557,7 +575,7 @@ async function fetchComps(
   }
 }
 
-// authenticateRequest imported from _shared/apiKeyAuth.ts
+// authenticateRequest imported from _shared/apiUsage.ts
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {

@@ -8,7 +8,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
@@ -64,7 +64,7 @@ interface BatchResult {
   }>;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -275,7 +275,7 @@ Deno.serve(async (req) => {
     }
 
     // Log batch operation
-    await logApiUsage(supabase, userId, "batch", "ingest", `${result.created}/${result.vehicles.length}`);
+    await logApiUsage(req, supabase, userId, "batch", "ingest", `${result.created}/${result.vehicles.length}`);
 
     return new Response(
       JSON.stringify({
@@ -293,7 +293,7 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}));
 
 async function insertObservations(
   supabase: any,
@@ -373,4 +373,4 @@ async function insertStagedObservations(
   }
 }
 
-// authenticateRequest and logApiUsage imported from _shared/apiKeyAuth.ts
+// authenticateRequest and logApiUsage imported from _shared/apiUsage.ts

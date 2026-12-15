@@ -30,6 +30,7 @@ export default function DeveloperDashboard() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [keys, setKeys] = useState<ApiKeyInfo[]>([]);
+  const [listFailed, setListFailed] = useState(false);
   // loading starts true only when there is no cached session (new/incognito user)
   const [loading, setLoading] = useState(!session);
   const [newKeyName, setNewKeyName] = useState('');
@@ -62,9 +63,10 @@ export default function DeveloperDashboard() {
       headers: { Authorization: `Bearer ${token}` },
     });
 
-    if (!error && data?.keys) {
-      setKeys(data.keys);
-    }
+    // api-keys-manage answers { data: [...] }. A list that could not be read is not an empty one.
+    const read = !error && Array.isArray(data?.data);
+    if (read) setKeys(data.data);
+    setListFailed(!read);
     setLoading(false);
   };
 
@@ -80,10 +82,10 @@ export default function DeveloperDashboard() {
       headers: { Authorization: `Bearer ${token}` },
     });
 
-    if (err || !data?.key) {
+    if (err || !data?.data?.key) {
       setError('Failed to create key');
     } else {
-      setNewKey(data.key);
+      setNewKey(data.data.key);
       setNewKeyName('');
       fetchKeys();
     }
@@ -130,11 +132,11 @@ export default function DeveloperDashboard() {
       {/* Stats Row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginBottom: 24 }}>
         <div style={{ background: 'var(--surface)', border: '2px solid var(--border)', padding: 12 }}>
-          <div style={{ fontSize: 'var(--fs-11, 11px)', fontWeight: 700, fontFamily: "'Courier New', monospace" }}>{activeKeys.length}</div>
+          <div style={{ fontSize: 'var(--fs-11, 11px)', fontWeight: 700, fontFamily: "'Courier New', monospace" }}>{listFailed ? '–' : activeKeys.length}</div>
           <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-8, 8px)' }}>Active Keys</div>
         </div>
         <div style={{ background: 'var(--surface)', border: '2px solid var(--border)', padding: 12 }}>
-          <div style={{ fontSize: 'var(--fs-11, 11px)', fontWeight: 700, fontFamily: "'Courier New', monospace" }}>{totalRequests.toLocaleString()}</div>
+          <div style={{ fontSize: 'var(--fs-11, 11px)', fontWeight: 700, fontFamily: "'Courier New', monospace" }}>{listFailed ? '–' : totalRequests.toLocaleString()}</div>
           <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-8, 8px)' }}>Requests (24h)</div>
         </div>
         <div style={{ background: 'var(--surface)', border: '2px solid var(--border)', padding: 12 }}>
@@ -199,7 +201,7 @@ export default function DeveloperDashboard() {
           <tbody>
             {keys.length === 0 && (
               <tr>
-                <td colSpan={5} style={{ padding: 16, textAlign: 'center', color: 'var(--text-secondary)' }}>No API keys yet</td>
+                <td colSpan={5} style={{ padding: 16, textAlign: 'center', color: 'var(--text-secondary)' }}>{listFailed ? 'Your keys could not be read' : 'No API keys yet'}</td>
               </tr>
             )}
             {keys.map(key => (

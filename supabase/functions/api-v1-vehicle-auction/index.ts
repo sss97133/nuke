@@ -8,7 +8,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { FORECAST_SEGMENT, handleForecast } from "./forecast.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
@@ -25,7 +25,7 @@ function jsonResponse(data: any, status = 200, extraHeaders: Record<string, stri
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     if (vin === FORECAST_SEGMENT) {
       return await handleForecast(req, supabase, {
         headers: { ...corsHeaders, ...(auth.headers ?? {}) },
-        logUsage: (resourceId) => logApiUsage(supabase, userId, "vehicle-auction", "forecast", resourceId),
+        logUsage: (resourceId) => logApiUsage(req, supabase, userId, "vehicle-auction", "forecast", resourceId),
       });
     }
 
@@ -143,7 +143,7 @@ Deno.serve(async (req) => {
       },
     };
 
-    await logApiUsage(supabase, userId, "vehicle-auction", "get", vehicle.id);
+    await logApiUsage(req, supabase, userId, "vehicle-auction", "get", vehicle.id);
 
     return jsonResponse(response);
 
@@ -154,6 +154,6 @@ Deno.serve(async (req) => {
       500
     );
   }
-});
+}));
 
-// authenticateRequest and logApiUsage imported from _shared/apiKeyAuth.ts
+// authenticateRequest and logApiUsage imported from _shared/apiUsage.ts
