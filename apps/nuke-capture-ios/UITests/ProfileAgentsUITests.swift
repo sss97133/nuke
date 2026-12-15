@@ -19,7 +19,11 @@ final class ProfileAgentsUITests: XCTestCase {
 
     private func reach(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 6) {
         _ = element.waitForExistence(timeout: 12)
-        for _ in 0..<swipes where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
+        // A row with a sliver on screen is hittable, but a tap lands on its middle: that has to be on screen too.
+        let bottom = app.windows.firstMatch.frame.maxY - 40
+        for _ in 0..<swipes where !(element.exists && element.isHittable && element.frame.midY < bottom) {
+            app.swipeUp(velocity: .slow)
+        }
         XCTAssertTrue(waitForHittable(element), app.debugDescription)
     }
 
