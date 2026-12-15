@@ -80,14 +80,16 @@ export default function DeveloperSignup() {
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
 
-      if (keyResponse.error || !keyResponse.data?.key) {
+      // api-keys-manage answers { data: { key, ... } }, and shows the key this once.
+      const created = keyResponse.data?.data;
+      if (keyResponse.error || !created?.key) {
         setError('Account created but failed to generate API key. Go to Settings > API Keys.');
         setStep('signup');
         setLoading(false);
         return;
       }
 
-      setApiKey(keyResponse.data.key);
+      setApiKey(created.key);
       setStep('done');
     } catch (err: any) {
       setError(err.message || 'Signup failed');
