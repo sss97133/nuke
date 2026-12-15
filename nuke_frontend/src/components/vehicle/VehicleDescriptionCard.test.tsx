@@ -84,3 +84,55 @@ it.each([false,true])('renders retained HTML safely and deduplicates a matching 
  expect(fixture.update).not.toHaveBeenCalled();
  expect(listingDescriptionText('Odometer < 5000; literal <script>text</script>.')).toBe('Odometer < 5000; literal <script>text</script>.');
 });
+
+const pageStyles = '@font-face { font-family: "Market Sans"; src: url(https://ir.ebaystatic.com/font.woff) } ' +
+  '@media print { .gallery { margin: 0 } }\n';
+const gallery = 'Visit eBay Store\n\n123456789101112of12\n\nFull size photosVideo\n\nFull size photosVideo\n\n';
+const copy = '1970 coupe\n\nA tribute built from a different model.\n\nSeller notes {repaired in 1986}.';
+
+it('opens a listing on the car, with the original layout separately readable and the full edit value intact', async () => {
+  const raw = pageStyles + gallery + copy;
+  fixture.single.mockResolvedValue({ data: { description: raw, description_source: null }, error: null });
+  fixture.rpc.mockResolvedValue({ data: [], error: null });
+  await render(true);
+  const layout = container.querySelector('details');
+  expect(layout?.open).toBe(false);
+  expect(layout?.querySelector('textarea')?.value).toBe(pageStyles + gallery);
+  expect(layout?.nextSibling?.textContent).toBe(copy);
+  const edit = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Edit')!;
+  await act(async () => edit.click());
+  expect(container.querySelector('textarea')?.value).toBe(raw);
+  expect(fixture.update).not.toHaveBeenCalled();
+});
+
+it('keeps the complete description, original observation and literal seller markup for a retained source', async () => {
+  const styles = '.ebay-description,.name h1{ font-family:helvetica; font-weight:100 } .name{ margin:0 }\n';
+  const prose = copy + ' Literal <script>example</script> and every final word.';
+  const raw = styles + prose;
+  const retained = { ...entry, text: raw };
+  fixture.single.mockResolvedValue({ data: { description: raw, description_source: 'external_import' }, error: null });
+  fixture.rpc.mockResolvedValue({ data: specs(retained), error: null });
+  await render();
+  const layout = container.querySelector('details textarea')!;
+  expect((layout as HTMLTextAreaElement).value).toBe(styles);
+  expect(layout.closest('details')?.nextSibling?.textContent).toBe(prose);
+  expect(container.querySelector('script,style')).toBeNull();
+  expect(container.querySelectorAll('textarea')).toHaveLength(1);
+  expect(container.querySelector('a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + id + '/observation/' + sourceId);
+  expect(retained.text).toBe(raw);
+  expect(fixture.update).not.toHaveBeenCalled();
+});
+
+it.each([
+  [pageStyles + copy, 'user_input'],
+  [pageStyles, null],
+  ['@font-face { font-family: an example; }\n' + copy, null],
+  ['Seller wrote ' + pageStyles + copy, null],
+  [pageStyles.trim() + ' The owner wrote this on the first line.\n' + copy, null],
+])('leaves manual or ambiguous text intact (%#)', async (description, source) => {
+  fixture.single.mockResolvedValue({ data: { description, description_source: source }, error: null });
+  fixture.rpc.mockResolvedValue({ data: [], error: null });
+  await render();
+  expect(container.querySelector('details')).toBeNull();
+  expect(container.textContent).toContain(description);
+});
