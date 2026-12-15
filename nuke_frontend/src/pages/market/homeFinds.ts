@@ -226,6 +226,19 @@ function classifiedExcerpt(body: string) {
   return { detail: picked[0], text: picked.join(' … ') };
 }
 
+// A longer, complete line about the family should win over a shorter line
+// about the gearbox. Only consider sentences the reader can see in the quote.
+function storyDetail(lot: Auction, lines: string[]) {
+  const subject = lot.themes.includes('family') ? /\b(inherit\w*|mother|father|grand(?:parents?|father|mother)|family|son|daughter|parents?|aunt|uncle|brother|sister)\b/i
+    : lot.years || lot.themes.includes('original') ? /\b(since|purchased|acquired|bought|new by|original owner)\b/i
+    : lot.themes.includes('project') ? /\b(project|non-running|stored|storage|dismantled|disassembled|inoperable|does not run|has not run)\b/i
+    : lot.themes.includes('miles') ? /\b(miles?|odometer|mileage)\b/i : null;
+  const matches = subject && lines.filter(line => subject.test(line));
+  if (matches?.length) return matches.find(line => line.length <= 215);
+  return lines.find(s => /\b(inherit\w*|family|non-running|since|purchased|acquired|restored|original owner)\b/i.test(s) && s.length <= 160)
+    ?? lines.find(s => s.length <= 160);
+}
+
 // The vehicle reader gates the subject, public visibility and knowledge
 // clocks. Keep its qualifications and additionally match this exact ad.
 export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | null {
@@ -251,9 +264,7 @@ export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | 
   const first = sentences.slice(0, 2).map(s => s.trim());
   const copy = first.join(' ');
   if (!copy || copy.length > 550 || /<|@|https?:|(?:\d[\s().-]*){7}/i.test(copy)) return null;
-  const detail = first.find(s => /\b(inherit\w+|mother|father|family|non-running|since|purchased|acquired|restored|original owner)\b/i.test(s) && s.length <= 160)
-    ?? first.find(s => s.length <= 160);
-  return { text: copy, detail, ...receipt };
+  return { text: copy, detail: storyDetail(f, first), ...receipt };
 }
 
 export function clockLabel(item: Find, now: number) {

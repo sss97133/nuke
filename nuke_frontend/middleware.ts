@@ -146,8 +146,9 @@ type SourceLine = {
   population: number | null; method: string | null; confidence: number | null; populationAt: string | null;
 };
 type Board = { asOf: string; lines: SourceLine[] } | null;
-// Why the last board read returned nothing, sent as x-nuke-board so a failed read is diagnosable from outside.
-let boardStatus = 'unread';
+// Keep diagnostics with the response. Another request in this instance
+// may be reading the board for a different page with a longer deadline.
+type BoardRead = { board: Board; status: string };
 
 function numOrNull(x: unknown): number | null {
   const n = typeof x === 'number' ? x : typeof x === 'string' ? Number(x) : NaN;
@@ -156,11 +157,11 @@ function numOrNull(x: unknown): number | null {
 function strOrNull(x: unknown): string | null { return typeof x === 'string' && x ? x : null; }
 
 /** The Sources board, decoded by column name (same contract as SourcesBoard.tsx). Null when the read fails. */
-async function fetchBoard(): Promise<Board> {
-  if (!SUPABASE_URL || !SUPABASE_ANON) { boardStatus = !SUPABASE_URL ? 'no-url' : 'no-anon-key'; return null; }
+async function fetchBoard(timeout = 4000): Promise<BoardRead> {
+  if (!SUPABASE_URL || !SUPABASE_ANON) return { board: null, status: !SUPABASE_URL ? 'no-url' : 'no-anon-key' };
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeout);
   try {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 4000);
     const resp = await fetch(`${SUPABASE_URL}/rest/v1/rpc/market_sources_read`, {
       method: 'POST',
       // A publishable key (sb_publishable_...) is accepted in apikey only; a Bearer token must be a JWT.
@@ -171,10 +172,9 @@ async function fetchBoard(): Promise<Board> {
       body: '{}',
       signal: ctl.signal,
     });
-    clearTimeout(timer);
-    if (!resp.ok) { boardStatus = `http-${resp.status}`; return null; }
+    if (!resp.ok) return { board: null, status: `http-${resp.status}` };
     const v = await resp.json() as { as_of?: unknown; columns?: unknown; rows?: unknown };
-    if (typeof v.as_of !== 'string' || !Array.isArray(v.columns) || !Array.isArray(v.rows)) { boardStatus = 'unexpected-shape'; return null; }
+    if (typeof v.as_of !== 'string' || !Array.isArray(v.columns) || !Array.isArray(v.rows)) return { board: null, status: 'unexpected-shape' };
     const at = (c: string) => (v.columns as unknown[]).indexOf(c);
     const lines: SourceLine[] = [];
     for (const r of v.rows as unknown[][]) {
@@ -197,14 +197,27 @@ async function fetchBoard(): Promise<Board> {
       });
     }
     lines.sort((a, b) => (b.held ?? 0) - (a.held ?? 0));
-    boardStatus = 'ok';
-    return { asOf: v.as_of, lines };
-  } catch (e) {
-    boardStatus = e instanceof Error && e.name === 'AbortError' ? 'timeout' : 'fetch-error';
-    return null;
+    return { board: { asOf: v.as_of, lines }, status: 'ok' };
+  } catch {
+    return { board: null, status: ctl.signal.aborted ? 'timeout' : 'fetch-error' };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
+// Source coverage is supplementary to the homepage. Serve the HTML
+// promptly even when the board is down. Reuse only the public, filtered
+// result within a warm instance and leave its original read date intact.
+let homeBoard: { until: number; read: Promise<BoardRead> } | undefined;
+function readHomeBoard() {
+  const now = Date.now();
+  if (homeBoard && now < homeBoard.until) return homeBoard.read;
+  const read = fetchBoard(800);
+  const entry = { until: now + 15_000, read };
+  homeBoard = entry;
+  void read.then(result => { if (result.board) entry.until = now + 300_000; });
+  return read;
+}
 
 async function fetchEvidence(origin: string) {
   try {
@@ -574,15 +587,21 @@ export default async function middleware(request: Request): Promise<Response | u
 
   // ── /llms.txt and the readable public pages ──
   if (url.pathname === '/llms.txt') {
-    return new Response(llmsTxt(await fetchBoard()), {
-      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': FACE_CACHE, 'Access-Control-Allow-Origin': '*', 'x-nuke-board': boardStatus },
+    const read = await fetchBoard();
+    return new Response(llmsTxt(read.board), {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': FACE_CACHE, 'Access-Control-Allow-Origin': '*', 'x-nuke-board': read.status },
     });
   }
   const face = FACE[url.pathname.length > 1 ? url.pathname.replace(/\/$/, '') : url.pathname];
   if (face) {
-    const [html, board] = await Promise.all([getBaseHtml(request.url), face.withBoard ? fetchBoard() : Promise.resolve(null)]);
-    return new Response(injectFace(html, face, board), {
-      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': FACE_CACHE, 'x-nuke-board': face.withBoard ? boardStatus : 'not-needed' },
+    const board = !face.withBoard ? null : face.path === '/' ? readHomeBoard() : fetchBoard();
+    const [html, read] = await Promise.all([getBaseHtml(request.url), board]);
+    return new Response(injectFace(html, face, read?.board ?? null), {
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': face.path === '/' && !read?.board ? 'no-store' : FACE_CACHE,
+        'x-nuke-board': read?.status ?? 'not-needed',
+      },
     });
   }
 
@@ -602,19 +621,19 @@ export default async function middleware(request: Request): Promise<Response | u
     const accept = request.headers.get('Accept') || '';
     if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return undefined;
     const origin = new URL(request.url).origin;
-    const [html, evidence, board] = await Promise.all([
+    const [html, evidence, read] = await Promise.all([
       getBaseHtml(request.url),
       trustPath === '/about' || trustPath === '/grades' ? fetchEvidence(origin) : Promise.resolve(null),
       trustPath === '/sources' ? fetchBoard() : Promise.resolve(null),
     ]);
     if (!html) return undefined;
-    const page = trustFace(trustPath, { evidence, board });
+    const page = trustFace(trustPath, { evidence, board: read?.board ?? null });
     if (!page) return undefined;
     return new Response(injectPage(html, page), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': FACE_CACHE,
-        ...(trustPath === '/sources' ? { 'x-nuke-board': boardStatus } : {}),
+        ...(read ? { 'x-nuke-board': read.status } : {}),
       },
     });
   }

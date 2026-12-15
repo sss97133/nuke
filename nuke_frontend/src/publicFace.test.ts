@@ -79,6 +79,39 @@ describe('public face', () => {
     expect(out!.body).not.toMatch(/\d{3},\d{3}/);
   });
 
+  it('does not hold up the homepage for coverage counts, including a stalled response body', async () => {
+    const render = (await import('../middleware')).default;
+    let attempts = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('market_sources_read')) return new Response(SHELL);
+      if (++attempts > 1) return new Response(JSON.stringify(BOARD));
+      return { ok: true, json: () => new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('timeout', 'AbortError')));
+      }) };
+    }));
+    const home = () => render(new Request('https://nuke.ag/'));
+    vi.useFakeTimers();
+    try {
+      const request = home();
+      await vi.advanceTimersByTimeAsync(850);
+      const delayed = await request;
+      expect(delayed?.headers.get('x-nuke-board')).toBe('timeout');
+      expect(delayed?.headers.get('Cache-Control')).toBe('no-store');
+      expect(await delayed?.text()).toContain('could not be read');
+      expect((await home())?.headers.get('x-nuke-board')).toBe('timeout');
+      expect(attempts).toBe(1);
+      const market = await render(new Request('https://nuke.ag/market'));
+      expect(market?.headers.get('x-nuke-board')).toBe('ok');
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await home())?.headers.get('x-nuke-board')).toBe('ok');
+      expect(await (await home())?.text()).toContain('213,935 lots held (counted 2026-10-16)');
+      expect(attempts).toBe(3);
+      await vi.advanceTimersByTimeAsync(300_000);
+      await home();
+      expect(attempts).toBe(4);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each(['/', '/market'])('%s leaves private capture channels out of the source list', async (path) => {
     const board = {
       as_of: '2026-10-16T04:47:00Z', day: '2026-10-16',

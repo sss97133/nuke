@@ -7,7 +7,7 @@ import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
 import { ageOf, listingFacts, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
-import { citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
+import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
 import { useFindsHistory } from './useFinds';
 import { clockLabel, hour, money, nameOf, profileFromKey, related, savedObservation, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
@@ -373,6 +373,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
       const hints = !page.source ? cues(page.note) : [];
       const profile = profileFromKey(page.key);
       const record = savedObservation(page.key, page.receipt?.observation);
+      const archive = page.receipt?.archive;
       return <article className="df-page" key={page.key}>
         {current && <button className="df-thumb" type="button" onClick={() => open(current)}><Photo item={current} /></button>}
         <div>
@@ -382,10 +383,12 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
           {hints.length > 0 && <p className="df-hints">From your note · {hints.join(' · ')}</p>}
           {page.note && <p className="df-copy">{page.note}</p>}
           <div className="df-page-links">
+            {archive && <PrefetchLink to={archivePath(archive.id)}>Replay bids</PrefetchLink>}
             {current ? <button type="button" onClick={() => open(current)}>Read</button>
               : profile && <PrefetchLink to={profile}>Vehicle history</PrefetchLink>}
             {record && <PrefetchLink to={record}>Observation</PrefetchLink>}
-            {page.url && <a href={page.url} {...away}>{page.source ? sourceName(page.source) : 'Source'} <ArrowUpRight size={15} /></a>}
+            {archive?.earlier && <a href={archive.earlier} {...away}>Earlier auction <ArrowUpRight size={15} /></a>}
+            {page.url && <a href={page.url} {...away}>{archive?.earlier ? 'Later auction' : page.source ? sourceName(page.source) : 'Source'} <ArrowUpRight size={15} /></a>}
             <button type="button" onClick={() => setEdit(page)}>Edit note</button>
             <button type="button" onClick={() => { if (window.confirm('Remove this entry from the notebook?')) book.remove(page); }}>Remove</button>
           </div>
