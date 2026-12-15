@@ -210,7 +210,7 @@ const AIProviderSettings: React.FC = () => {
             <div className="text font-bold" style={{ marginBottom: '4px', fontSize: '12px' }}>No API Keys</div>
             <div className="text text-small text-muted" style={{ fontSize: '11px' }}>
               Click "+ Add Key" to configure OpenAI, Anthropic, or Google.<br/>
-              Or leave empty to use system keys automatically.
+              Without a key, the chat runs on your credit balance.
             </div>
           </div>
         )}
