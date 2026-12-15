@@ -84,3 +84,9 @@ export function listingFacts(row: Pick<AskRow, 'mileage' | 'listing_mileage' | '
   const title = row.title_status && row.title_status !== 'clean' ? `${row.title_status} title` : null;
   return { miles, title };
 }
+
+// Keep the same qualifications when an asking price leaves its card.
+export function listingCautions(row: AskRow) {
+  const facts = listingFacts(row);
+  return [facts.title, row.condition, row.odometer && facts.miles].filter(Boolean).join(' · ');
+}

@@ -1,8 +1,38 @@
 import React, { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { FaviconIcon } from '../common/FaviconIcon';
 import { listingDescriptionsFromSpecs, listingDescriptionText, type ListingDescription } from './listingDescriptions';
 import { CollapsibleWidget } from '../ui/CollapsibleWidget';
+import { Text } from '../../kit/Text';
+import { decodeHtmlEntities } from '../../utils/htmlEntities';
+
+function focusCitation(node: HTMLElement) {
+  node.focus({ preventScroll: true });
+  node.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+  // Both the sticky header and the content above the description can arrive
+  // late. Keep the citation in view only until the reader takes control.
+  const profile = node.closest('.vehicle-profile-page');
+  if (!profile || typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(() => {
+    const change = node.getBoundingClientRect().top - parseFloat(getComputedStyle(node).scrollMarginTop);
+    if (Math.abs(change) > 1) window.scrollBy({ top: change, behavior: 'instant' });
+  });
+  observer.observe(profile);
+  const controller = new AbortController();
+  const stop = () => { observer.disconnect(); controller.abort(); };
+  for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
+    window.addEventListener(event, stop, { passive: true, capture: true, signal: controller.signal });
+  }
+  return stop;
+}
+
+function reportText(entry: ListingDescription) {
+  const text = listingDescriptionText(entry.text);
+  // Plain lines from an HTML parser can still contain encoded ampersands.
+  // The HTML-to-text path already decoded its entities. Render as React text.
+  return entry.extraction_method === 'html_parse' && text === entry.text ? decodeHtmlEntities(text) : text;
+}
 
 function startsWithMarketFont(line: string) {
   if (!line.startsWith('@font-face')) return false;
@@ -62,7 +92,21 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
   const [saving, setSaving] = useState(false);
   const [isAIGenerated, setIsAIGenerated] = useState(false);
   const [generatedAt, setGeneratedAt] = useState<string | null>(null);
-  const [listingDescriptions, setListingDescriptions] = useState<ListingDescription[]>([]);
+  const [history, setHistory] = useState<{ vehicle: string; entries: ListingDescription[] }>();
+  const loaded = history?.vehicle === vehicleId;
+  const listingDescriptions = loaded ? history.entries : [];
+  const { hash } = useLocation();
+  const cited = /^#listing-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.exec(hash)?.[1]?.toLowerCase();
+  const target = cited && listingDescriptions.find(entry => entry.source_observation_id.toLowerCase() === cited);
+  const missing = cited && loaded && !target;
+  const anchor = React.useRef<HTMLElement>(null);
+
+  // The fragment selects an already public report for this vehicle. Never
+  // substitute the first listing for a missing or no-longer-readable one.
+  useEffect(() => {
+    if (!cited || !loaded || !anchor.current) return;
+    return focusCitation(anchor.current);
+  }, [cited, loaded, vehicleId]);
   const [generating, setGenerating] = useState(false);
   const [sourceInfo, setSourceInfo] = useState<{
     url?: string;
@@ -94,7 +138,7 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
   useEffect(() => {
     let active = true;
     // The same vehicle gate as the specs reader; no mutable raw metadata or auction-date fallback.
-    setListingDescriptions([]);
+    setHistory(undefined);
     setDescription(initialDescription || '');
     const load = async () => {
       const [{ data }, reports] = await Promise.all([
@@ -110,9 +154,13 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
         // Manual summaries do not inherit a mutable listing URL as their citation.
         setSourceInfo({ source: data.description_source, date: data.description_generated_at });
       }
-      setListingDescriptions(reports.error ? [] : listingDescriptionsFromSpecs(reports.data));
+      setHistory({ vehicle: vehicleId, entries: reports.error ? [] : listingDescriptionsFromSpecs(reports.data) });
     };
-    load().catch(err => { if (active) console.warn('Failed to load description evidence:', err); });
+    load().catch(err => {
+      if (!active) return;
+      setHistory({ vehicle: vehicleId, entries: [] });
+      console.warn('Failed to load description evidence:', err);
+    });
     return () => { active = false; };
   }, [vehicleId]);
 
@@ -183,10 +231,10 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
   };
 
   const isEmpty = !description || description.trim().length === 0;
-  const summaryRepeatsSource = listingDescriptions.some(entry => entry.text.trim() === description.trim() || listingDescriptionText(entry.text).trim() === description.trim());
+  const summaryRepeatsSource = listingDescriptions.some(entry => entry.text.trim() === description.trim() || reportText(entry).trim() === description.trim());
 
   // Progressive density: hide entirely when no description and user can't edit
-  if (isEmpty && !isEditable && listingDescriptions.length === 0) return null;
+  if (isEmpty && !isEditable && listingDescriptions.length === 0 && !missing) return null;
 
   return (
     <CollapsibleWidget
@@ -256,8 +304,11 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
           </div>
         ) : (
           <div>
+            {missing && <section ref={anchor} role="status" tabIndex={-1} className="vp-listing-unavailable">
+              <Text role="body">The cited listing text is unavailable for this vehicle. Other descriptions may refer to a different listing.</Text>
+            </section>}
             {/* Single description — show vehicles.description, with source attribution if available */}
-            {isEmpty && listingDescriptions.length === 0 ? (
+            {isEmpty && listingDescriptions.length === 0 && isEditable ? (
               <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                 No description yet. Use Generate or Edit to create one.
               </div>
@@ -284,13 +335,13 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
               </div>
             ) : null}
             {listingDescriptions.map(entry => (
-              <details key={entry.source_observation_id} open={listingDescriptions.length === 1}
-                style={{ marginTop: '12px' }}>
-                <summary style={{ cursor: 'pointer', fontSize: '11px' }}>Preserved listing text · {getSourceDomain(entry.source_url)}</summary>
-                <div style={{ fontSize: '11px', lineHeight: 1.7, whiteSpace: 'pre-wrap', marginTop: '8px' }}>
-                  <ListingText text={listingDescriptionText(entry.text)} />
-                </div>
-                <div style={{ fontSize: '9px', color: 'var(--text-muted)', marginTop: '8px' }}>
+              <details key={entry.source_observation_id} id={'listing-' + entry.source_observation_id}
+                open={cited ? target === entry : listingDescriptions.length === 1} className="vp-listing-report">
+                <summary ref={target === entry ? anchor : null}>
+                  <Text role="label">Preserved listing text · {getSourceDomain(entry.source_url)}</Text>
+                </summary>
+                <Text as="div" role="body"><ListingText text={reportText(entry)} /></Text>
+                <Text as="div" role="caption">
                   <a href={entry.source_url} target="_blank" rel="noopener noreferrer">Listing source ↗</a>
                   {' · '}<a href={`/vehicle/${vehicleId}/observation/${entry.source_observation_id}`}>Observation ↗</a>
                   <details><summary>Source record</summary>
@@ -298,7 +349,7 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
                   <div>Original listing event date unknown. Original source completeness unknown. Source text shown without shortening; HTML formatting is displayed as plain text. Original evidence remains in the observation.</div>
                   <div>Method: {entry.extraction_method || 'Unknown'} · Model self-score (not corroboration): {entry.confidence ?? 'Unknown'}</div>
                   </details>
-                </div>
+                </Text>
               </details>
             ))}
           </div>

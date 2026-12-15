@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const fixture=vi.hoisted(()=>({ rpc:vi.fn(),from:vi.fn(),invoke:vi.fn(),single:vi.fn(),update:vi.fn() }));
@@ -24,7 +25,49 @@ beforeEach(()=>{
  container=document.createElement('div');document.body.append(container);root=createRoot(container);
 });
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();});
-async function render(editable=false){await act(async()=>root.render(<VehicleDescriptionCard vehicleId={id} isEditable={editable}/>));}
+async function render(editable=false,hash=''){
+ await act(async()=>root.render(<MemoryRouter initialEntries={['/vehicle/'+id+hash]}>
+  <VehicleDescriptionCard vehicleId={id} isEditable={editable}/>
+ </MemoryRouter>));
+}
+
+it('opens and focuses only the cited listing when the vehicle has multiple reports',async()=>{
+ const previous={...entry,source_observation_id:'00000000-0000-4000-8000-000000000003',text:'Earlier listing. '.repeat(15)};
+ fixture.rpc.mockResolvedValue({data:[{field:'description',source_descriptions:[previous,entry]}],error:null});
+ await render(false,'#listing-'+sourceId);
+ const target=container.querySelector<HTMLDetailsElement>('#listing-'+sourceId);
+ expect(target?.open).toBe(true);
+ expect(document.activeElement).toBe(target?.querySelector('summary'));
+ expect(target?.textContent).toContain(text);
+ expect(container.querySelector<HTMLDetailsElement>('#listing-'+previous.source_observation_id)?.open).toBe(false);
+ expect(fixture.rpc).toHaveBeenCalledTimes(1);
+});
+
+it.each([true,false])('explains an unavailable citation without opening another ad (denied=%s)',async denied=>{
+ if(denied)fixture.rpc.mockResolvedValue({data:null,error:{message:'unpublished detail'}});
+ await render(false,'#listing-00000000-0000-4000-8000-000000000003');
+ expect(container.textContent).toContain('The cited listing text is unavailable');
+ expect(container.textContent).not.toContain('unpublished detail');
+ expect(container.querySelector('details[open]')).toBeNull();
+ expect(container.textContent).toContain('Manual summary');
+});
+
+it('leaves normal disclosure and focus alone for an unrelated or malformed fragment',async()=>{
+ await render(false,'#listing-'+sourceId+'?extra');
+ expect(container.textContent).not.toContain('cited listing');
+ expect(container.querySelector('details')?.open).toBe(true);
+ expect(document.activeElement).toBe(document.body);
+});
+
+it('reads HTML entities in parsed plain lines as text while leaving manual text untouched',async()=>{
+ const quoted = 'Barn-kept &amp; stored dry. &lt;script&gt;no code&lt;/script&gt;. '.repeat(3);
+ fixture.rpc.mockResolvedValue({data:specs({...entry,text:quoted,extraction_method:'html_parse'}),error:null});
+ fixture.single.mockResolvedValue({data:{description:'My notes say A &amp; B.',description_source:'user_input'},error:null});
+ await render(false,'#listing-'+sourceId);
+ expect(container.textContent).toContain('Barn-kept & stored dry. <script>no code</script>.');
+ expect(container.querySelector('script')).toBeNull();
+ expect(container.textContent).toContain('My notes say A &amp; B.');
+});
 describe('existing public profile description card',()=>{
  it('renders full tail and separate summary with exact citation and clock unknowns',async()=>{
   await render();expect(container.textContent).toContain(text);expect(container.textContent).toContain('Manual summary');

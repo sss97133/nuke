@@ -47,9 +47,12 @@ export function profileFromKey(key: string) {
     (kind === 'ask' && uuid.test(lot))) ? '/vehicle/' + id : null;
 }
 
-export function savedObservation(key: string, id?: string) {
+// The observation page shows a restricted field projection. The preserved
+// text is a separate disclosure on this vehicle, identified by that same ID.
+export function sourcePaths(key: string, id?: string) {
   const profile = profileFromKey(key);
-  return profile && typeof id === 'string' && uuid.test(id) ? profile + '/observation/' + id : null;
+  if (!profile || typeof id !== 'string' || !uuid.test(id)) return { profile, record: null, listing: null };
+  return { profile, record: profile + '/observation/' + id, listing: profile + '#listing-' + id };
 }
 
 export function photoFor(value: string | null, source: string, id: string) {
@@ -219,11 +222,17 @@ function hasContactNumber(line: string) {
 
 function classifiedExcerpt(body: string) {
   const lines = body.split(/\n+|(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s && s.length <= 145 && !hasContactNumber(s) &&
-    !/[<>@:$]|www\.|[a-z0-9]{12,}|\b(?:call|text|contact|email|address|phone|reach|message|ask for|street|avenue|drive|lane|blvd|zip|vin|cell|name is|located at|pick up at|apt|st|ave|rd|ln|dr)\b/i.test(s) &&
+    !/[<>@:$]|www\.|\b(?:call|text|contact|email|address|phone|reach|message|ask for|street|avenue|drive|lane|blvd|zip|vin|cell|name is|located at|pick up at|apt|st|ave|rd|ln|dr)\b/i.test(s) &&
+    !/[a-z0-9]{12,}/i.test(s.replace(/\btransmission\b/gi, ' ')) &&
     !/\broad\b/i.test(s.replace(/\boff (?:the )?road since (?:19|20)\d\d\b/i,'')));
-  const picked = lines.filter(s => /\b(?:since (?:19|20)\d\d|barn|stor(?:ed|age)|re-?home|project|restore[ds]?|engine turns|start it|no title|no radiator|does not start|sitting|tow|needs work|no drivetrain|not run|rust|wrecked)\b/i.test(s)).slice(0, 3);
+  // Give a complete line about paperwork or operating condition a place
+  // even when a seller leads with several lines of background.
+  const condition = /\b(?:no title|no drivetrain|no radiator|not run|does not start|won[’']t (?:start|shift)|stuck in (?:(?:first|second|third|fourth|fifth|sixth|[1-6](?:st|nd|rd|th)) )?gear)\b/i;
+  const caution = lines.find(s => condition.test(s));
+  const picked = lines.filter(s => condition.test(s) || /\b(?:since (?:19|20)\d\d|barn|stor(?:ed|age)|re-?home|project|restore[ds]?|engine turns|start it|sitting|tow|needs work|rust|wrecked)\b/i.test(s)).slice(0, 3);
   if (!picked.length) return null;
-  return { detail: picked[0], text: picked.join(' … ') };
+  if (caution && !picked.includes(caution)) picked[2] = caution;
+  return { detail: caution || picked[0], text: picked.join(' … ') };
 }
 
 // A longer, complete line about the family should win over a shorter line
