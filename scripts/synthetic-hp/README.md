@@ -19,7 +19,30 @@ Design doc for the next lever: [pre1981_vin_engine_design.md](pre1981_vin_engine
 v2 model versions (2026-12-15): `synth-engine-v2-ocr-ebay`, `-ocr-badge`, `-ocr-combined`, `synth-engine-l14-v2`,
 `synth-engine-v2-vin-decode`. Only the VIN-decode fusion passes the 90% gate (confidence >= 0.70: 94.1% on 85 of 206
 holdout vehicles vs 71.8% for the prior on the same vehicles); it covers 1981+ VINs, so the pre-1981 gap is the design doc.
-The scripts print the numbers; the ledger rows were inserted from that output with SQL.
+The scripts print the numbers; a measurement enters the ledger only through \`record_synthetic_accuracy()\` (below).
+
+## Recording a measurement
+
+\`justified\` is not a value you write: the ledger computes it (\`synthetic_accuracy_gate()\`, rule \`v1\` in \`synthetic_spec_gate_rules\`):
+accuracy at the threshold >= 0.90, on >= 30 vehicles, and >= 0.05 above the baseline on the same vehicles. Direct inserts, updates and
+deletes are refused for every role; \`service_role\` and the owner call the function:
+
+\`\`\`sql
+SELECT id, justified FROM public.record_synthetic_accuracy(
+  p_model_version   => 'synth-engine-v2-vin-decode',   -- must exist in synthetic_spec_models for this spec
+  p_spec            => 'engine_identity',
+  p_n_vehicles      => 206,                            -- holdout size
+  p_metrics         => '{"top1_all": {...}, "at_threshold": {"thr": 0.7, "n": 85, "acc": 0.941}}',
+  p_baseline        => '{"at_threshold": {"thr": 0.7, "n": 85, "acc": 0.718}}',   -- the prior on the SAME 85 vehicles
+  p_conf_threshold  => 0.7,
+  p_label_provenance=> 'listing_text_stated',          -- required: what the holdout truth is
+  p_notes           => 'why this run');
+\`\`\`
+
+\`metrics\` and \`baseline\` may carry any other keys (threshold tables, top-1 by tier); the gate reads only \`at_threshold\` (\`thr\`, \`n\`, \`acc\`),
+and \`thr\` must equal \`p_conf_threshold\`. Missing or mismatched numbers record the row as not justified; they never raise. The newest row
+per (model, spec) decides whether \`vehicle_synthetic_specs\` accepts a write, so a later failing measurement revokes an earlier pass and a
+later passing one reinstates it. Contract: \`supabase/sql/test_synthetic_accuracy_gate.sql\`.
 
 ## Environment
 
