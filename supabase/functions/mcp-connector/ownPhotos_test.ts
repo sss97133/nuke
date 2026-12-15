@@ -1,6 +1,6 @@
 // Run: deno test --allow-read supabase/functions/mcp-connector/ownPhotos_test.ts
 // Every id, address and byte here is invented.
-import { imageType, MAX_PHOTO_BYTES, MAX_PHOTOS, OWN_PHOTO_TOOLS, type PhotoRow, storedObject, viewMyPhotos } from "./ownPhotos.ts";
+import { copyObject, imageType, MAX_PHOTO_BYTES, MAX_PHOTOS, OWN_PHOTO_TOOLS, type PhotoRow, storedObject, viewMyPhotos } from "./ownPhotos.ts";
 
 const URL_BASE = "https://example.supabase.co";
 const ME = "11111111-1111-4111-8111-111111111111", OTHER = "22222222-2222-4222-8222-222222222222";
@@ -11,11 +11,11 @@ const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} is not ${JSON.stringify(b)}`);
 };
 
-function store(photos: Array<PhotoRow & { owner: string }>, files: Record<string, Uint8Array>) {
+function store(photos: Array<Omit<PhotoRow, "file_hash"> & { owner: string; file_hash?: string }>, files: Record<string, Uint8Array>) {
   const asked: string[] = [], opened: string[] = [];
   return {
     asked, opened,
-    rows: async (owner: string, ids: string[]) => { asked.push(owner); return photos.filter((p) => p.owner === owner && ids.includes(p.id)); },
+    rows: async (owner: string, ids: string[]) => { asked.push(owner); return photos.filter((p) => p.owner === owner && ids.includes(p.id)).map((p) => ({ file_hash: null, ...p })); },
     download: async (_bucket: string, path: string) => { opened.push(path); return files[path] ?? null; },
   };
 }
@@ -59,6 +59,27 @@ Deno.test("a HEIC, a large file, an outside address and a missing file are named
     ["not a JPEG, PNG or WebP", "file too large", "no stored file", "file could not be read", "file too large"], "reasons");
   eq(r.content.length, 1, "nothing sent");
   eq(s.opened.includes("big.jpg"), false, "a file known to be too large was downloaded");
+});
+
+Deno.test("the small copy beside an original is sent in its place, and the original when there is none or it is bad", async () => {
+  const hash = "a".repeat(64), copy = `users/${ME}/capture-relay/${hash}/nuke-copy-1080-q70.jpg`;
+  const heic = new TextEncoder().encode("\0\0\0\x18ftypheic");
+  const photo = { id: id(1), owner: ME, image_url: at("h.heic"), file_size: 4_000_000, file_hash: hash };
+  const s = store([photo], { "h.heic": heic, [copy]: jpeg(200_000) });
+  eq(last(await viewMyPhotos({ image_ids: [id(1)] }, { userId: ME }, s, URL_BASE)).total_bytes, 200_000, "copy sent");
+  eq(s.opened, [copy], "the original was opened too");
+  for (const bad of [undefined, heic, jpeg(MAX_PHOTO_BYTES + 1)]) {
+    const t = store([{ ...photo, image_url: at("o.jpg"), file_size: 900 }], { "o.jpg": jpeg(900), ...(bad && { [copy]: bad }) });
+    eq(last(await viewMyPhotos({ image_ids: [id(1)] }, { userId: ME }, t, URL_BASE)).total_bytes, 900, "original sent");
+  }
+});
+
+// The phone writes the same path: apps/nuke-capture-ios/UnitTests/PhotoCopyTests.swift.
+Deno.test("a copy's path comes only from a person's id and a real hash", () => {
+  const hash = "a".repeat(64);
+  eq(copyObject(ME.toUpperCase(), hash), { bucket: "vehicle-photos", path: `users/${ME}/capture-relay/${hash}/nuke-copy-1080-q70.jpg` }, "path");
+  for (const h of [null, "", "../" + hash, hash.slice(1), hash.toUpperCase()]) eq(copyObject(ME, h), null, `hash ${h}`);
+  eq(copyObject("service-role", hash), null, "no person");
 });
 
 Deno.test("a full reply says which photos to ask for again", async () => {
