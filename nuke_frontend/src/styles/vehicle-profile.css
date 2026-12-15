@@ -1079,6 +1079,20 @@
 .vp-performance__footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 9px; color: var(--text-secondary); }
 .vp-performance__change strong { font-family: 'Courier New', monospace; color: var(--text); }
 .vp-performance__reference { margin-top: 6px; font-size: 10px; }
+.vp-performance__bids { margin: 12px 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.vp-performance__bids > a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 44px;
+  color: var(--accent);
+  border-bottom: 1px solid var(--border);
+  text-underline-offset: 3px;
+}
+.vp-performance__bids > a:hover, .vp-performance__bids > a:focus-visible { text-decoration: underline; }
+.vp-performance__bids > p { margin: 8px 0; color: var(--text-secondary); }
 .vp-performance__reference summary, .timeline-view-options summary { cursor: pointer; font-size: 9px; padding: 4px 0; color: var(--text-secondary); }
 .vp-performance__reference label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 8px 12px 8px 0; }
 .vp-performance__context { color: var(--text-secondary); }
