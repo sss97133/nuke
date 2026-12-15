@@ -5,6 +5,7 @@ struct Consultation: View {
     var startingWith: GuideEvent? = nil
     @Environment(GuideStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var size
     @State private var draft = GuideBrief(from:IslandDay.key(.now),through:IslandDay.key(.now),people:2)
     @State private var loaded = false
     @State private var showChoices = false
@@ -41,15 +42,15 @@ struct Consultation: View {
                 Divider()
                 dates
                 if !evening {
-                    Picker("Starts",selection:$draft.period) {
-                        Text("Any time").tag("any")
-                        Text("Daytime").tag("day")
-                        Text("Evening").tag("evening")
-                    }.pickerStyle(.segmented)
+                    if size.isAccessibilitySize {
+                        periodPicker.pickerStyle(.menu)
+                    } else {
+                        periodPicker.pickerStyle(.segmented)
+                    }
                 }
                 Divider()
                 Eyebrow("What sounds good?")
-                LazyVGrid(columns:[GridItem(.adaptive(minimum:143),spacing:9)],spacing:9) {
+                LazyVGrid(columns:[GridItem(size.isAccessibilitySize ? .flexible() : .adaptive(minimum:143),spacing:9)],spacing:9) {
                     ForEach(GuideBrief.interests,id:\.0) { tag,title in
                         let picked = draft.tastes.contains(tag)
                         Button {
@@ -59,7 +60,8 @@ struct Consultation: View {
                                 Text(title).font(.footnote.weight(.medium))
                                 Spacer(minLength:0)
                                 Image(systemName:picked ? "checkmark":"plus").font(.caption2.weight(.bold))
-                            }.padding(.horizontal,12).frame(minHeight:43)
+                            }.padding(.horizontal,size.isAccessibilitySize ? 22:12)
+                                .padding(.vertical,size.isAccessibilitySize ? 9:0).frame(minHeight:44)
                                 .foregroundStyle(picked ? Color.roomBackground:Color.roomInk)
                                 .background(picked ? Color.roomInk:Color.roomInk.opacity(0.055),in:Capsule())
                         }.buttonStyle(.plain)
@@ -140,6 +142,14 @@ struct Consultation: View {
                 if draft.through < key { draft.through = key }
             } else { draft.through = max(key,draft.from) }
         })
+    }
+
+    private var periodPicker: some View {
+        Picker("Starts",selection:$draft.period) {
+            Text("Any time").tag("any")
+            Text("Daytime").tag("day")
+            Text("Evening").tag("evening")
+        }
     }
 
     private var dates: some View {

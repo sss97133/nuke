@@ -122,15 +122,16 @@ struct GuideDayView: View {
         GeometryReader { geo in
             let top = geo.safeAreaInsets.top
             let coverHeight = min(475, max(325,geo.size.width * 1.04))
+            let canShowCover = geo.size.height >= 500 && !size.isAccessibilitySize
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(spacing:0) {
-                        if store.compact || geo.size.height < 500 || size.isAccessibilitySize {
+                        if store.compact || !canShowCover {
                             compact(top:top).id("top")
                         } else {
                             cover(top:top).frame(height:coverHeight).id("top")
                         }
-                        programme
+                        programme(canShowCover:canShowCover)
                     }.frame(maxWidth:.infinity,alignment:.leading)
                 }
                 .refreshable { await store.refresh(force:true) }
@@ -210,7 +211,29 @@ struct GuideDayView: View {
         }.padding(.top,top+5).padding(.bottom,5)
     }
 
-    @ViewBuilder private var programme: some View {
+    @ViewBuilder private func programmeTitle(canShowCover:Bool) -> some View {
+        let label = Eyebrow(store.eveningOnly ? "Evening":"Programme")
+        if canShowCover {
+            Button {
+                withAnimation(reduceMotion ? nil:.smooth) { store.compact.toggle() }
+            } label: {
+                HStack(spacing:5) {
+                    label
+                    Image(systemName:store.compact ? "chevron.down":"chevron.up").font(.caption2.weight(.semibold))
+                }.fixedSize(horizontal:true,vertical:false).frame(minHeight:48)
+            }.accessibilityLabel(store.compact ? "Show the cover":"Compact programme")
+        } else {
+            label.accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var matchButton: some View {
+        Button { store.sheet = store.consultation } label: {
+            Text("Match me").font(.footnote.weight(.semibold))
+        }.accessibilityIdentifier("guide.consult").buttonStyle(.glass).tint(.primary)
+    }
+
+    @ViewBuilder private func programme(canShowCover:Bool) -> some View {
         let events = store.dayEvents
         let announced = events.filter { $0.programme.basis == nil }
         let timed = announced.filter { $0.programme.start != nil }
@@ -218,21 +241,20 @@ struct GuideDayView: View {
         let reported = events.filter { $0.programme.basis == "reported" }
         let regular = events.filter { $0.programme.basis == "hours" }
         VStack(alignment:.leading,spacing:0) {
-            let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout(spacing:9))
-            layout {
-                Button {
-                    withAnimation(reduceMotion ? nil:.smooth) { store.compact.toggle() }
-                } label: {
-                    HStack(spacing:5) {
-                        Eyebrow(store.eveningOnly ? "Evening":"Programme")
-                        Image(systemName:store.compact ? "chevron.down":"chevron.up").font(.caption2.weight(.semibold))
-                    }.frame(minHeight:48)
-                }.accessibilityLabel(store.compact ? "Show the cover":"Compact programme")
-                if !size.isAccessibilitySize { Spacer(minLength:0) }
-                AreaPicker()
-                Button { store.sheet = store.consultation } label: {
-                    Text("Match me").font(.footnote.weight(.semibold)).minimumScaleFactor(0.8).lineLimit(1)
-                }.accessibilityIdentifier("guide.consult").buttonStyle(.glass).tint(.primary)
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:9) {
+                    programmeTitle(canShowCover:canShowCover)
+                    Spacer(minLength:0)
+                    AreaPicker()
+                    matchButton
+                }
+                VStack(alignment:.leading,spacing:4) {
+                    programmeTitle(canShowCover:canShowCover)
+                    ViewThatFits(in:.horizontal) {
+                        HStack(spacing:12) { AreaPicker(); Spacer(minLength:0); matchButton }
+                        VStack(alignment:.leading,spacing:8) { AreaPicker(); matchButton }
+                    }
+                }
             }.padding(.vertical,4)
             if store.eveningOnly && !events.isEmpty {
                 Text("Evening starts · Island time").font(.footnote).foregroundStyle(.secondary).padding(.bottom,12)
