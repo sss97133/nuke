@@ -8,7 +8,7 @@ import { Text } from '../../kit';
 import { Byline, Identity, NotebookView, Photo, Reader, Save, Terms, type Actions } from './FindReader';
 import { clockLabel, nameOf, type Find } from './homeFinds';
 import { useNotebook } from './findNotebook';
-import { useDiscovery, useListingExcerpt } from './useDiscovery';
+import { useDiscovery, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
 import { useFindsHistory, useNoteLook } from './useFinds';
 import type { Look } from './finds';
 import { sourceName } from './useCapturedListings';
@@ -18,23 +18,14 @@ function Feature({ items, actions, picked, select }: {
   items: Find[]; actions: Actions; picked: string; select: (key: string) => void;
 }) {
   const { open, book, now } = actions;
-  const start = useRef<{ x: number; y: number } | null>(null);
   const position = Math.max(0, items.findIndex(x => x.key === picked));
   const move = (offset: number) => select(items[(position + offset + items.length) % items.length].key);
+  const swipe = usePhotoSwipe(move);
   const item = items[position];
   const detail = useListingExcerpt(item, now)?.detail;
   return <section className="df-feature" aria-label="Featured stories">
     <button className="df-feature-photo" type="button" onClick={() => open(item)} aria-label={'Read about ' + nameOf(item)}
-      onTouchStart={e => {
-        start.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
-      }}
-      onTouchEnd={e => {
-        if (!start.current || e.touches.length) return;
-        const x = e.changedTouches[0].clientX - start.current.x;
-        const y = e.changedTouches[0].clientY - start.current.y;
-        if (Math.abs(x) > Math.max(50, Math.abs(y) * 2)) move(x < 0 ? 1 : -1);
-        start.current = null;
-      }}>
+      {...swipe}>
       <Photo key={item.key} item={item} large priority />
     </button>
     <div className="df-feature-copy">

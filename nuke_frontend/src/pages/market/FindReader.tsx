@@ -12,7 +12,7 @@ import { useFindsHistory } from './useFinds';
 import { clockLabel, hour, money, nameOf, profileFromKey, related, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
 import { sourceName } from './useCapturedListings';
-import { useAdPhotos, useListingExcerpt } from './useDiscovery';
+import { useAdPhotos, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
 import type { AskPricePopulation } from './useAskBoard';
 
 export type Actions = { open: (f: Find) => void; book: Notebook; now: number };
@@ -50,7 +50,7 @@ function Gallery({ item }: { item: Find }) {
   const index = Math.max(0, photos.indexOf(picked));
   const more = photos.length > 1;
   const move = (by: number) => setPicked(photos[(index + by + photos.length) % photos.length]);
-  const start = useRef(0);
+  const swipe = usePhotoSwipe(move);
   const next = photos[index + 1];
   useEffect(() => {
     if (!next) return;
@@ -62,12 +62,7 @@ function Gallery({ item }: { item: Find }) {
     <span className="df-no-photo"><small>{loading ? 'Loading photos…' : 'No eligible photos available'}</small></span>
   </div>;
   return <div className={'df-cover' + (more ? ' df-gallery' : '')}
-    onTouchStart={e => { start.current = e.touches.length === 1 ? e.touches[0].clientX : 0; }}
-    onTouchEnd={e => {
-      if (!start.current || e.touches.length) return;
-      const gap = e.changedTouches[0].clientX - start.current;
-      if (Math.abs(gap) > 60) move(gap < 0 ? 1 : -1);
-    }}>
+    {...swipe}>
     <Photo key={photos[index]} item={{ ...item, photo: photos[index] }} large priority preview={photos[index] === item.photo} />
     {more && <div className="df-controls">
       <button type="button" onClick={() => move(-1)} aria-label="Previous photo"><ChevronLeft /></button>

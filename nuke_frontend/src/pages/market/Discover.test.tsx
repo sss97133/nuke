@@ -8,6 +8,7 @@ import Discover from './Discover';
 import type { LiveAuction } from './useMarketPulse';
 import { clip } from './findNotebook';
 import { readLot } from './homeFinds';
+import { usePhotoSwipe } from './useDiscovery';
 
 const viewer = vi.hoisted(() => ({ id: '' }));
 const api = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
@@ -83,6 +84,34 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('changes photos for deliberate horizontal swipes only', async () => {
+  const move = vi.fn();
+  function Surface() {
+    const swipe = usePhotoSwipe(move);
+    return <div {...swipe} />;
+  }
+  await act(() => root.render(<Surface />));
+  const touch = (type: string, x: number, y: number, count = 1) => {
+    const points = Array.from({ length: count }, () => ({ clientX: x, clientY: y }));
+    host.firstElementChild!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), {
+      changedTouches: points, touches: type === 'touchstart' ? points : [],
+    }));
+  };
+  touch('touchstart', 210, 140);
+  touch('touchend', 120, 420);
+  touch('touchstart', 298, 200);
+  touch('touchcancel', 25, 200);
+  touch('touchend', 25, 200);
+  touch('touchstart', 25, 200, 2);
+  touch('touchend', 240, 200);
+  expect(move).not.toHaveBeenCalled();
+  touch('touchstart', 280, 215);
+  touch('touchend', 90, 202);
+  touch('touchstart', 0, 170);
+  touch('touchend', 245, 180);
+  expect(move.mock.calls).toEqual([[1], [-1]]);
 });
 
 it('delivers a sourced story without intent, then permits a deliberate open, save, second find and return', async () => {

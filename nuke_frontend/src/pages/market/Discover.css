@@ -148,6 +148,7 @@
 }
 .df-placeholder > div:nth-child(2) { border-radius: var(--radius); background: var(--bg); align-self: center; height: 35%; }
 .df .df-feature-photo { align-self: center; }
+.df .df-feature-photo, .df .df-gallery { touch-action: pan-y pinch-zoom; }
 .df .df-photo {
   display: block;
   width: 100%;
@@ -232,6 +233,8 @@ html:has(.df-sheet[open]) { overflow: hidden; }
   max-width: none;
   height: fit-content;
   max-height: 92dvh;
+  /* Only the inner pane scrolls. A focused link must not push Close above the sheet. */
+  overflow: clip;
   border: 0;
   padding: 0;
   border-radius: var(--radius-lg);
@@ -246,7 +249,7 @@ html:has(.df-sheet[open]) { overflow: hidden; }
 .df-sheet-tools button:last-child { margin-left: auto; color: var(--text); justify-self: flex-end; }
 .df-scroll { overflow: auto; overscroll-behavior: contain; }
 .df .df-cover { border-radius: 0; aspect-ratio: auto; }
-.df-cover .df-preview { position: absolute; inset: 0; width: 100%; height: 100%; background: var(--bg); object-fit: contain; }
+.df-cover .df-preview { position: absolute; inset: 0; width: 100%; height: 100%; background: var(--bg); object-fit: contain; pointer-events: none; }
 .df-cover .df-photo { height: auto; max-height: 54dvh; }
 .df .df-sheet-text { padding: 16px 34px 32px; }
 .df .df-sheet-text h2 { font-size: 26px; letter-spacing: -.03em; margin: 8px 0; }

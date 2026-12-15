@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { discoveryRequests, publicBoard, type Pool } from '../../lib/discoveryBoard';
@@ -70,6 +70,26 @@ export function useListingExcerpt(item: Find | undefined, now: number, visible =
   const available = !!item && (item.kind === 'auction' || (item.source === 'craigslist' && !!item.row.observation_id));
   const specs = useMarketRowSpecs(item?.id || '', visible && available);
   return item && available && specs.data ? descriptionFor(item, specs.data, now) : null;
+}
+
+// Vertical gestures still scroll the reader. A pinch or a cancelled
+// interaction must not advance either the story or the photo gallery.
+export function usePhotoSwipe(move: (direction: 1 | -1) => void) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  return {
+    onTouchStart(e: TouchEvent) {
+      start.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+    },
+    onTouchCancel() { start.current = null; },
+    onTouchEnd(e: TouchEvent) {
+      const first = start.current;
+      start.current = null;
+      if (!first || e.touches.length || !e.changedTouches.length) return;
+      const x = e.changedTouches[0].clientX - first.x;
+      const y = e.changedTouches[0].clientY - first.y;
+      if (Math.abs(x) > Math.max(50, Math.abs(y) * 2)) move(x < 0 ? 1 : -1);
+    },
+  };
 }
 
 // The classified capture retained its listing URL on the photos. Some
