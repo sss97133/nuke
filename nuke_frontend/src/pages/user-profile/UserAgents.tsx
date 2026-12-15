@@ -226,7 +226,7 @@ function SignIn({ userId, agent, connection, onEnded }: { userId: string; agent:
   const client = useQueryClient(), { id } = connection;
   const [asking, setAsking] = useState(false);
   const sent = useRef(false), kept = useRef(false); // `sent`: a second press in the same instant. `kept`: give the button its focus back.
-  const name = clientName(connection, agent), seen = age(connection.last_seen_at), used = seen ? `Last used ${seen}` : 'Last use not recorded';
+  const name = clientName(connection, agent), seen = age(connection.last_seen_at), when = seen ? `Last seen ${seen}` : 'Last seen not recorded';
   const end = useMutation({
     mutationFn: () => call<boolean>('disconnect_assistant', { p_connection_id: id }),
     onSuccess: ended => {
@@ -242,13 +242,13 @@ function SignIn({ userId, agent, connection, onEnded }: { userId: string; agent:
     <div className="up-agent__line">
       <span className="up-agent__address">
         <Text role="entity" dense>{name}</Text>
-        <Text role="caption">{used}{connection.connected_at ? ` · Connected ${date(connection.connected_at)}` : ''}</Text>
+        <Text role="caption">{when}{connection.connected_at ? ` · Connected ${date(connection.connected_at)}` : ''}</Text>
       </span>
-      {!asking && <button type="button" className="btn-base btn-xs btn-secondary" autoFocus={kept.current} aria-label={`Disconnect ${name}, ${used.toLowerCase()}`} onClick={() => setAsking(true)}>
+      {!asking && <button type="button" className="btn-base btn-xs btn-secondary" autoFocus={kept.current} aria-label={`Disconnect ${name}, ${when.toLowerCase()}`} onClick={() => setAsking(true)}>
         <Text role="label">Disconnect</Text></button>}
     </div>
-    {asking && <div className="up-agent__panel" role="group" aria-label={`Disconnect ${name}, ${used.toLowerCase()}?`}>
-      <Text role="body" as="p">This ends the sign-in {used.toLowerCase()}. What it filed stays.</Text>
+    {asking && <div className="up-agent__panel" role="group" aria-label={`Disconnect ${name}, ${when.toLowerCase()}?`}>
+      <Text role="body" as="p">This ends the sign-in {when.toLowerCase()}. What it filed stays.</Text>
       {end.isError && <p role="alert"><Text role="body">It is still connected: the request failed.</Text></p>}
       <div className="up-agent__buttons">
         <button type="button" className="btn-base btn-xs btn-danger" aria-disabled={end.isPending} onClick={disconnect}><Text role="label">{end.isPending ? 'Disconnecting' : end.isError ? 'Try again' : 'Disconnect'}</Text></button>
