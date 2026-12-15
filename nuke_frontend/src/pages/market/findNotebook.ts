@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { getVehicleProfileUrl } from '../../hooks/usePageTitle';
-import { keyFor, nameOf, profileFromKey, type Excerpt, type Find } from './homeFinds';
+import { useQueryClient } from '@tanstack/react-query';
+import { CANONICAL_APP_ORIGIN, getVehicleProfileUrl } from '../../hooks/usePageTitle';
+import { descriptionFor, keyFor, nameOf, profileFromKey, savedObservation, type Excerpt, type Find } from './homeFinds';
 import { sourceLink, sourceName } from './useCapturedListings';
 import { listingFacts } from './listingLabels';
 
@@ -11,7 +12,7 @@ export type Page = {
   url: string;
   savedAt: number;
   source?: string;
-  receipt?: { text: string; observed: number };
+  receipt?: { text: string; observed: number; observation?: string };
 };
 
 export function noteUrl(text: string) {
@@ -56,13 +57,17 @@ export function citation(f: Find, excerpt: Excerpt | null) {
 }
 
 export function readingList(pages: Page[]) {
-  return pages.map(p => [
-    p.title, 'Saved ' + new Date(p.savedAt).toISOString(),
-    p.note && '\n' + p.note + '\n',
-    p.source && sourceName(p.source),
-    p.receipt && p.receipt.text + ' · Observed ' + new Date(p.receipt.observed).toISOString(),
-    p.url, profileFromKey(p.key) && getVehicleProfileUrl(p.key.split('.')[1]),
-  ].filter(Boolean).join('\n')).join('\n\n—\n\n');
+  return pages.map(p => {
+    const record = savedObservation(p.key, p.receipt?.observation);
+    return [
+      p.title, 'Saved ' + new Date(p.savedAt).toISOString(),
+      p.note && '\n' + p.note + '\n',
+      p.source && sourceName(p.source),
+      p.receipt && p.receipt.text + ' · Observed ' + new Date(p.receipt.observed).toISOString(),
+      p.url, profileFromKey(p.key) && getVehicleProfileUrl(p.key.split('.')[1]),
+      record && CANONICAL_APP_ORIGIN + record,
+    ].filter(Boolean).join('\n');
+  }).join('\n\n—\n\n');
 }
 
 function valid(page: Page) {
@@ -86,6 +91,7 @@ export function pagesFrom(text: string | null): Page[] {
 // Only an explicit save goes into persistent storage. Never store a bid,
 // availability, the listing body, or an expiring thumbnail as a current fact.
 export function useNotebook(viewer: string) {
+  const client = useQueryClient();
   const key = 'nuke:discovery-notes:1:' + viewer;
   const [pages, setPages] = useState<Page[]>(() => {
     try { return pagesFrom(localStorage.getItem(key)); } catch { return []; }
@@ -118,7 +124,19 @@ export function useNotebook(viewer: string) {
       return false;
     }
   };
-  return { pages, error, save: (page: Page) => write(page.key, page), remove: (page: Page) => write(page.key) };
+  const keep = (item: Find, note = '') => {
+    const previous = pages.find(p => p.key === item.key);
+    const page = previous ? { ...previous, note, savedAt: Date.now() } : clip(item, note);
+    // Editing a thought must not replace the original price or clock.
+    // Keep a pointer only when the exact listing was already read.
+    if (page.receipt && !page.receipt.observation && page.url === item.url) {
+      const specs = client.getQueryData(['market-row-specs', item.id]);
+      const match = descriptionFor(item, specs, page.savedAt);
+      if (match) page.receipt = { ...page.receipt, observation: match.observation };
+    }
+    return write(item.key, page);
+  };
+  return { pages, error, keep, save: (page: Page) => write(page.key, page), remove: (page: Page) => write(page.key) };
 }
 
 export type Notebook = ReturnType<typeof useNotebook>;

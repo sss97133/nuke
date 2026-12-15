@@ -7,9 +7,9 @@ import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
 import { ageOf, listingFacts, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
-import { citation, clip, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
+import { citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
 import { useFindsHistory } from './useFinds';
-import { clockLabel, hour, money, nameOf, profileFromKey, related, type Excerpt, type Find } from './homeFinds';
+import { clockLabel, hour, money, nameOf, profileFromKey, related, savedObservation, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
 import { sourceName } from './useCapturedListings';
 import { useAdPhotos, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
@@ -108,7 +108,7 @@ export function Save({ item, book, label }: { item: Find; book: Notebook; label?
     aria-label={(page ? 'Remove from notebook' : 'Save to notebook') + ' — ' + nameOf(item)}
     title={page ? 'Remove from notebook' : 'Save to notebook'}
     onClick={() => {
-      if (!page) book.save(clip(item));
+      if (!page) book.keep(item);
       else if (!page.note || window.confirm('Remove this car and your note from the notebook?')) book.remove(page);
     }}>
     <Bookmark size={20} fill={page ? 'currentColor' : 'none'} />{label && <span>{action}</span>}
@@ -152,7 +152,7 @@ function Note({ item, book }: { item: Find; book: Notebook }) {
       placeholder="What’s worth coming back to?" />
     <div className="df-note-controls">
       <button type="button" disabled={draft === (page?.note ?? '')} className="df-secondary"
-        onClick={() => setSaved(book.save(clip(item, draft)))}>
+        onClick={() => setSaved(book.keep(item, draft))}>
         {saved && page ? <><Check size={16} />Saved</> : 'Save note'}
       </button>
       <span>Only in this browser</span>
@@ -243,6 +243,7 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
   const item = current || (last?.key === findKey ? last : undefined);
   const profile = profileFromKey(findKey);
   const saved = book.pages.find(p => p.key === findKey);
+  const record = savedObservation(findKey, saved?.receipt?.observation);
   const next = item && related(item, all);
   const seen = item && ageOf(new Date(item.observed).toISOString(), now);
   return <Sheet title={item ? nameOf(item) : 'Listing'} changed={findKey} close={close} back={back}>
@@ -251,6 +252,7 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
       {!waiting && <>
         <p>This listing is outside the current selection. Its availability is unknown.</p>
         {profile && <PrefetchLink to={profile} className="df-link">Open vehicle history <ArrowRight /></PrefetchLink>}
+        {record && <PrefetchLink to={record} className="df-link">Saved observation <ArrowRight /></PrefetchLink>}
         {saved && <a href={saved.url} {...away} className="df-link">Original listing <ArrowUpRight /></a>}
       </>}
     </div> : <div key={item.key}>
@@ -370,6 +372,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
       const current = all.find(f => f.key === page.key);
       const hints = !page.source ? cues(page.note) : [];
       const profile = profileFromKey(page.key);
+      const record = savedObservation(page.key, page.receipt?.observation);
       return <article className="df-page" key={page.key}>
         {current && <button className="df-thumb" type="button" onClick={() => open(current)}><Photo item={current} /></button>}
         <div>
@@ -381,6 +384,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
           <div className="df-page-links">
             {current ? <button type="button" onClick={() => open(current)}>Read</button>
               : profile && <PrefetchLink to={profile}>Vehicle history</PrefetchLink>}
+            {record && <PrefetchLink to={record}>Observation</PrefetchLink>}
             {page.url && <a href={page.url} {...away}>{page.source ? sourceName(page.source) : 'Source'} <ArrowUpRight size={15} /></a>}
             <button type="button" onClick={() => setEdit(page)}>Edit note</button>
             <button type="button" onClick={() => { if (window.confirm('Remove this entry from the notebook?')) book.remove(page); }}>Remove</button>

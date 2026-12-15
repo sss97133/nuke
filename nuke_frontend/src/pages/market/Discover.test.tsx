@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Discover from './Discover';
 import type { LiveAuction } from './useMarketPulse';
-import { clip } from './findNotebook';
+import { clip, pagesFrom, readingList } from './findNotebook';
 import { readLot } from './homeFinds';
 import { usePhotoSwipe } from './useDiscovery';
 
@@ -172,6 +172,43 @@ it('delivers a sourced story without intent, then permits a deliberate open, sav
   expect(api.from).not.toHaveBeenCalled();
 });
 
+it('keeps the matched observation in the notebook and export after the lot leaves, with no extra read', async () => {
+  await draw();
+  await click('.df-feature .df-save');
+  const path = '/vehicle/' + lot(1).id + '/observation/' + lot(5).id;
+  const raw = localStorage.getItem(notebook());
+  expect(readingList(pagesFrom(raw))).toContain('https://nuke.ag' + path);
+  expect(raw).not.toContain(quote);
+  await act(async () => {
+    prime('', []);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  await click('a[href="/?tab=notebook"]');
+  expect(host.querySelector('.df-page a[href*="/observation/"]')?.getAttribute('href')).toBe(path);
+  expect(host.querySelector('.df-page .df-thumb')).toBeNull();
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
+it('retains the first board receipt when editing a note under a later board', async () => {
+  viewer.id = 'returning-reader';
+  prime(viewer.id);
+  const original = clip(readLot(lot(1), now - 60_000, now)!, 'Earlier thought.');
+  localStorage.setItem(notebook(viewer.id), JSON.stringify([original]));
+  await draw();
+  await click('.df-feature .df-primary');
+  const editor = host.querySelector<HTMLTextAreaElement>('#find-note')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Updated thought.');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.df-note-controls button');
+  const [saved] = pagesFrom(localStorage.getItem(notebook(viewer.id)));
+  expect(saved.note).toBe('Updated thought.');
+  expect(saved.receipt?.observed).toBe(original.receipt?.observed);
+  expect(readingList([saved])).toContain('/observation/' + lot(5).id);
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
 it('copies a dated citation without adding private notes or an undated bid and offers manual copy when unavailable', async () => {
   const saved = clip(readLot(lot(1), now, now)!, 'Private research.');
   localStorage.setItem(notebook(), JSON.stringify([saved]));
@@ -190,6 +227,7 @@ it('copies a dated citation without adding private notes or an undated bid and o
 
 it('a saved item outside the pool retains its source, never its past bid or deadline as current', async () => {
   const saved = clip(readLot(lot(1), now, now)!, 'Check the paperwork.');
+  saved.receipt!.observation = lot(5).id;
   localStorage.setItem(notebook(), JSON.stringify([saved]));
   prime('', []);
   await draw('/?tab=notebook&find=' + saved.key);
@@ -198,9 +236,25 @@ it('a saved item outside the pool retains its source, never its past bid or dead
   expect(dialog.textContent).toContain('availability is unknown');
   expect(dialog.textContent).not.toMatch(/bid|Ends in/i);
   expect(dialog.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(saved.url);
+  expect(dialog.querySelector('a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + lot(1).id + '/observation/' + lot(5).id);
   await click('dialog [aria-label="Close"]');
   expect(host.querySelector('dialog')).toBeNull();
   expect(host.querySelector('.df-page a')?.getAttribute('href')).toBe('/vehicle/' + lot(1).id);
+});
+
+it('preserves older notes and omits invalid observation links from both the page and the file', async () => {
+  const saved = clip(readLot(lot(1), now, now)!, 'Earlier thought.');
+  const other = clip(readLot(lot(2), now, now)!, 'Another note.');
+  other.receipt!.observation = '../other';
+  localStorage.setItem(notebook(), JSON.stringify([saved, other]));
+  prime('', []);
+  await draw('/?tab=notebook');
+  expect(host.querySelectorAll('.df-page')).toHaveLength(2);
+  expect(host.querySelector('.df-page a[href*="/observation/"]')).toBeNull();
+  const text = readingList(pagesFrom(localStorage.getItem(notebook())));
+  expect(text).toContain('Earlier thought.');
+  expect(text).toContain('Another note.');
+  expect(text).not.toContain('/observation/');
 });
 
 it('keeps an open note editable if the lot leaves the board while writing', async () => {

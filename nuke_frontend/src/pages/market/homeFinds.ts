@@ -47,6 +47,11 @@ export function profileFromKey(key: string) {
     (kind === 'ask' && uuid.test(lot))) ? '/vehicle/' + id : null;
 }
 
+export function savedObservation(key: string, id?: string) {
+  const profile = profileFromKey(key);
+  return profile && typeof id === 'string' && uuid.test(id) ? profile + '/observation/' + id : null;
+}
+
 export function photoFor(value: string | null, source: string, id: string) {
   if (!value) return null;
   try {
