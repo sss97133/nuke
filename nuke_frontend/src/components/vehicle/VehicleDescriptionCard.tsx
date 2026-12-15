@@ -4,6 +4,45 @@ import { FaviconIcon } from '../common/FaviconIcon';
 import { listingDescriptionsFromSpecs, listingDescriptionText, type ListingDescription } from './listingDescriptions';
 import { CollapsibleWidget } from '../ui/CollapsibleWidget';
 
+function startsWithMarketFont(line: string) {
+  if (!line.startsWith('@font-face')) return false;
+  const rule = line.slice(0, 512).split('}', 1)[0];
+  if (!/font-family:\s*["']Market Sans["']/.test(rule)) return false;
+  const font = rule.match(/src:\s*url\(["']?([^)"'\s]+)/)?.[1];
+  if (!font) return false;
+  try {
+    return new URL(font).origin === 'https://ir.ebaystatic.com';
+  } catch {
+    return false;
+  }
+}
+
+// Some plain-text eBay imports put the entire page stylesheet on line
+// one. Fold only recognized templates, never search through seller prose
+// for a last brace. The original text remains available without a write.
+function ListingText({ text }: { text: string }) {
+  const end = text.indexOf('\n');
+  if (end < 0) return <>{text}</>;
+  const line = text.slice(0, end).trim();
+  const dealer = /^\.ebay-description,\s*\.name h1\s*\{\s*font-family:/i.test(line);
+  if (!line.endsWith('}') || (!dealer && !startsWithMarketFont(line))) return <>{text}</>;
+
+  // The navigation line, when present, ends at the repeated gallery label.
+  const controls = text.slice(end + 1, end + 2049).match(
+    /^(?:(?:\(\d{3}\) \d{3}-\d{4}){1,2}\r?\n)?Visit eBay Store\s+123456789\d*of\d+\s+(?:Full size photos(?:Video)?\r?\n\r?\n){2}/,
+  );
+  const start = end + 1 + (controls?.[0].length ?? 0);
+  const prose = text.slice(start);
+  if (!prose.trim()) return <>{text}</>;
+  return <>
+    <details>
+      <summary>Imported page formatting{controls && ' and controls'}</summary>
+      <textarea aria-label="Original listing page formatting" rows={5} readOnly value={text.slice(0, start)} />
+    </details>
+    {prose}
+  </>;
+}
+
 interface VehicleDescriptionCardProps {
   vehicleId: string;
   initialDescription?: string | null;
@@ -91,6 +130,7 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
 
       if (!error) {
         setDescription(editValue);
+        setSourceInfo({ source: 'user_input' });
         setIsAIGenerated(false);
         setIsEditing(false);
         if (onUpdate) onUpdate(editValue);
@@ -224,7 +264,7 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
             ) : !isEmpty && !summaryRepeatsSource ? (
               <div>
                 <div style={{ fontFamily: 'Arial, Helvetica, sans-serif', fontSize: '11px', lineHeight: 1.7, whiteSpace: 'pre-wrap', color: 'var(--text)' }}>
-                  {description}
+                  {sourceInfo?.source === 'user_input' || isAIGenerated ? description : <ListingText text={description} />}
                 </div>
                 {/* Source attribution */}
                 {(sourceInfo?.url || isAIGenerated) && (
@@ -247,7 +287,9 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
               <details key={entry.source_observation_id} open={listingDescriptions.length === 1}
                 style={{ marginTop: '12px' }}>
                 <summary style={{ cursor: 'pointer', fontSize: '11px' }}>Preserved listing text · {getSourceDomain(entry.source_url)}</summary>
-                <div style={{ fontSize: '11px', lineHeight: 1.7, whiteSpace: 'pre-wrap', marginTop: '8px' }}>{listingDescriptionText(entry.text)}</div>
+                <div style={{ fontSize: '11px', lineHeight: 1.7, whiteSpace: 'pre-wrap', marginTop: '8px' }}>
+                  <ListingText text={listingDescriptionText(entry.text)} />
+                </div>
                 <div style={{ fontSize: '9px', color: 'var(--text-muted)', marginTop: '8px' }}>
                   <a href={entry.source_url} target="_blank" rel="noopener noreferrer">Listing source ↗</a>
                   {' · '}<a href={`/vehicle/${vehicleId}/observation/${entry.source_observation_id}`}>Observation ↗</a>
