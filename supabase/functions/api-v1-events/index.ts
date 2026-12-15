@@ -555,7 +555,7 @@ Deno.serve(reportUsage(async (req) => {
     raw_source_ref: envelope.submission_hash ?? null,
     agent_model: envelope.agent?.version ?? null,
     // An event filed with a key names the agent the key belongs to and its person: agent_usage_tick credits the fact from
-    // these. One a person files from their own signed-in browser is nobody's agent.
+    // these. The service key names nobody.
     ...(auth.agent ? { observer_raw: { via: "api-v1-events", user_id: auth.userId, agent: auth.agent } } : {}),
   };
 
