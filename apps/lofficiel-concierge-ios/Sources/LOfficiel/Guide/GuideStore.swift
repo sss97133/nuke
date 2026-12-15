@@ -1,0 +1,218 @@
+import SwiftUI
+
+enum GuideTab: Hashable { case guide, map, magazine, plans }
+enum GuideSheet: Identifiable {
+    case calendar, search, consult, operations, inbox, shelf
+    case event(String), place(IslandPin)
+    var id: String {
+        switch self {
+        case .calendar: "calendar"
+        case .search: "search"
+        case .consult: "consult"
+        case .operations: "island"
+        case .inbox: "inbox"
+        case .shelf: "shelf"
+        case let .event(id): "event/" + id
+        case let .place(pin): "place/" + pin.id
+        }
+    }
+}
+
+struct SavedDate: Identifiable, Codable {
+    let id, title, venue, day, time: String
+    init(_ event: GuideEvent) {
+        id = event.id; title = event.title; venue = event.place.name
+        day = event.day; time = event.when
+    }
+}
+
+@Observable @MainActor
+final class GuideStore {
+    var tab = GuideTab.guide
+    var sheet: GuideSheet?
+    var day = IslandDay.key(.now)
+    var area = ""
+    var directoryPin: IslandPin?
+    var mapFocus: String?
+    var compact = false
+    var now = Date()
+    private(set) var edition: IslandEdition?
+    private(set) var events: [GuideEvent] = []
+    private(set) var saved: [SavedDate] = []
+    private(set) var brief: GuideBrief?
+    private(set) var checkedOnline = false
+    var issues: [MagazineService.Issue] = []
+    var shelfError = false
+    private var updating = false
+    private var lastAttempt: Date?
+    private var followsToday = true
+    private let defaults: UserDefaults
+    private static let saveKey = "sbh.guide.choices.v1"
+    private static let briefKey = "sbh.guide.brief.v1"
+    private static let editionKey = "sbh.guide.edition.v1"
+    private static let shelfKey = "sbh.guide.library.v1"
+    #if DEBUG
+    static var testing: Bool { ProcessInfo.processInfo.environment["LOFFICIEL_GUIDE_TEST"] == "1" }
+    #endif
+    var areas: [String] {
+        Array(Set(events.filter { $0.day == day }.map(\.place.area))).sorted()
+    }
+    var dayEvents: [GuideEvent] {
+        events.filter { $0.day == day && (area.isEmpty || $0.place.area == area) }
+    }
+    var firstUpcoming: String? { events.first { $0.day > day }?.day }
+    var hero: URL? {
+        guard let edition else { return nil }
+        return dayEvents.contains { $0.place.id == "toiny" } ? edition.cover : edition.bay
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let raw = defaults.data(forKey: Self.saveKey),
+           let values = try? JSONDecoder().decode([SavedDate].self, from: raw) { saved = values }
+        if let raw = defaults.data(forKey: Self.briefKey),
+           let b = try? JSONDecoder().decode(GuideBrief.self,from:raw) { brief = b }
+        if let resource = Bundle.main.url(forResource: "IslandEdition", withExtension:"json"),
+           let contents = try? Data(contentsOf: resource),
+           let bundled = try? IslandEdition.decode(contents) { install(bundled) }
+        if let (bytes, _) = IslandCache.read(Self.editionKey), let recent = try? IslandEdition.decode(bytes) {
+            install(recent)
+        }
+        if let (raw, _) = IslandCache.read(Self.shelfKey),
+           let cached = try? JSONDecoder().decode([MagazineService.Issue].self, from: raw) {
+            issues = cached
+        } else if let url = Bundle.main.url(forResource: "StBarthLibrary", withExtension: "json"),
+                  let raw = try? Data(contentsOf: url),
+                  let catalogue = try? JSONDecoder().decode([MagazineService.Issue].self, from: raw) {
+            issues = catalogue
+        }
+        #if DEBUG
+        if Self.testing {
+            saved = []
+            brief = nil
+            now = IslandDay.clock("2026-12-15","12:00")!
+            day = IslandDay.key(now)
+        }
+        if let forced = ProcessInfo.processInfo.environment["LOFFICIEL_GUIDE_DATE"], IslandDay.date(forced) != nil {
+            select(forced)
+        }
+        let environment = ProcessInfo.processInfo.environment
+        let focus = environment["LOFFICIEL_GUIDE_EVENT"].flatMap { event($0) }
+        switch environment["LOFFICIEL_DEBUG_SCREEN"] {
+        case "map":
+            tab = .map
+            if let focus { showMap(focus) }
+        case "magazine": tab = .magazine
+        case "plans": tab = .plans
+        case "consult": sheet = .consult
+        case "calendar": sheet = .calendar
+        case "search": sheet = .search
+        case "detail": if let focus { sheet = .event(focus.id) }
+        default: break
+        }
+        #endif
+    }
+
+    func install(_ newer: IslandEdition) {
+        guard newer.revision > (edition?.revision ?? 0) else { return }
+        events = newer.occurrences
+        edition = newer
+        if !areas.contains(area) { area = "" }
+        if let mapFocus, event(mapFocus) == nil { self.mapFocus = nil }
+    }
+
+    func select(_ date: String) {
+        guard IslandDay.date(date) != nil else { return }
+        directoryPin = nil
+        day = date
+        followsToday = date == IslandDay.key(now)
+        mapFocus = nil
+        if !areas.contains(area) { area = "" }
+    }
+    func updateClock(_ time: Date) {
+        #if DEBUG
+        if Self.testing { return }
+        #endif
+        now = time
+        if followsToday, day != IslandDay.key(time) { select(IslandDay.key(time)) }
+    }
+    func showMap(_ event: GuideEvent) {
+        select(event.day)
+        if area != event.place.area { area = "" }
+        mapFocus = event.id
+        sheet = nil
+        tab = .map
+    }
+    func event(_ id: String) -> GuideEvent? { events.first { $0.id == id } }
+    func hasSaved(_ id: String) -> Bool { saved.contains { $0.id == id } }
+    func removeSaved(_ id: String) {
+        saved.removeAll { $0.id == id }
+        defaults.set(try? JSONEncoder().encode(saved),forKey:Self.saveKey)
+    }
+    func toggle(_ event: GuideEvent) {
+        if hasSaved(event.id) { removeSaved(event.id) }
+        else {
+            saved.append(SavedDate(event))
+            saved.sort { ($0.day, $0.time) < ($1.day, $1.time) }
+            defaults.set(try? JSONEncoder().encode(saved),forKey:Self.saveKey)
+        }
+        Haptics.select()
+    }
+    func apply(_ value: GuideBrief?) {
+        brief = value
+        #if DEBUG
+        if Self.testing { return }
+        #endif
+        if let value { defaults.set(try? JSONEncoder().encode(value), forKey:Self.briefKey) }
+        else { defaults.removeObject(forKey:Self.briefKey) }
+    }
+    var suggestedBrief: GuideBrief {
+        let start = max(day,IslandDay.key(now))
+        if let brief, brief.through >= start, brief.from <= start { return brief }
+        var fresh = GuideBrief(from:start, through:IslandDay.shift(start,6),people:brief?.people ?? 2)
+        fresh.tastes = brief?.tastes ?? []
+        fresh.maximum = brief?.maximum
+        fresh.area = area
+        return fresh
+    }
+    func refresh(force: Bool = false) async {
+        #if DEBUG
+        if Self.testing { return }
+        #endif
+        guard !updating, force || lastAttempt.map({ Date().timeIntervalSince($0) > 240 }) ?? true else { return }
+        updating = true
+        defer { updating = false }
+        lastAttempt = .now
+        async let edition: Void = refreshEdition()
+        async let shelf: Void = fetchShelf()
+        async let inquiries: Void = RequestStore.shared.refresh()
+        _ = await (edition,shelf,inquiries)
+    }
+
+    private func refreshEdition() async {
+        guard let url = URL(string:MagazineService.webBase + "/api/island/guide") else { return }
+        do {
+            let (bytes, response) = try await URLSession.shared.data(for: URLRequest(url:url, timeoutInterval:10))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { checkedOnline = false; return }
+            let document = try IslandEdition.decode(bytes)
+            guard document.revision > (edition?.revision ?? 0) || document == edition else {
+                checkedOnline = false
+                return
+            }
+            install(document)
+            checkedOnline = true
+            IslandCache.write(Self.editionKey,bytes)
+        } catch { checkedOnline = false }
+    }
+
+    func fetchShelf() async {
+        do {
+            let shelf = try await MagazineService.issues()
+            if !shelf.isEmpty {
+                issues = shelf
+                if let raw = try? JSONEncoder().encode(shelf) { IslandCache.write(Self.shelfKey, raw) }
+            }
+            shelfError = shelf.isEmpty
+        } catch { shelfError = true }
+    }
+}

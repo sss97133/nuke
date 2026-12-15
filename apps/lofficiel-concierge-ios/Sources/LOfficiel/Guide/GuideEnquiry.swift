@@ -1,0 +1,164 @@
+import SwiftUI
+
+/// The review sheet is the only path from a local preference to an attributed request.
+/// It submits to L’Officiel’s existing inbox. It never writes to a venue booking system.
+struct GuideEnquiry: View {
+    let event: GuideEvent?
+    @State private var draft: GuideBrief
+    @State private var note = ""
+    @State private var budget: String
+    @FocusState private var editing: Bool
+    @State private var wantsAlternatives = false
+    @State private var reviewed = false
+    @State private var sending = false
+    @State private var result: IslandRequest?
+    @State private var requests = RequestStore.shared
+    @Environment(GuideStore.self) private var store
+
+    init(event: GuideEvent?, brief: GuideBrief) {
+        self.event = event
+        var value = brief
+        if let event, event.day < value.from || event.day > value.through {
+            value.from = event.day; value.through = event.day
+        }
+        if event?.programme.offersTables == false { value.table = false }
+        _draft = State(initialValue:value)
+        _budget = State(initialValue:value.maximum.map(String.init) ?? "")
+    }
+
+    private var valid: Bool { budget.isEmpty || (1...999999).contains(Int(budget) ?? 0) }
+    private var duplicate: IslandRequest? {
+        guard let event else { return nil }
+        return requests.request(for:event.key)
+    }
+
+    private var direct: Bool { event != nil && !wantsAlternatives }
+    private var visibleBrief: GuideBrief {
+        var b = draft
+        if let event, direct {
+            b.from = event.day; b.through = event.day
+            b.period = "any"; b.area = ""; b.tastes = []
+        }
+        return b
+    }
+
+    private var subject: String {
+        if let event { return "\(event.title) · \(event.place.name) · \(IslandDay.label(event.day,"d MMM yyyy"))" }
+        return "Island advice · " + visibleBrief.caption
+    }
+
+    private var summary: String {
+        let b = visibleBrief
+        var text = [subject]
+        if let event {
+            text.append(event.when + " · \(b.people) " + (b.people == 1 ? "guest":"guests"))
+        }
+        if !direct {
+            if event != nil { text.append(b.caption) }
+            if !b.selected.isEmpty { text.append(b.selected.joined(separator:", ")) }
+            if b.period != "any" { text.append(b.period == "day" ? "Daytime" : "Evening") }
+            if !b.area.isEmpty { text.append(b.area) }
+        }
+        if let maximum = b.maximum { text.append("Up to €\(maximum) per person") }
+        text.append(b.table ? "Table requested." : "Please advise on access.")
+        if !direct { text.append("Suggestions welcome for these dates.") }
+        if !note.isEmpty { text.append(note) }
+        return text.joined(separator:"\n")
+    }
+
+    private var changed: Bool {
+        guard let event else { return visibleBrief.through < IslandDay.key(store.now) }
+        return store.event(event.id) != event || event.finished(store.now)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:18) {
+                if let request = result ?? duplicate {
+                    Eyebrow("Your request")
+                    Text(request.subject).font(.didot(30))
+                    Text(request.status == "unsent" ? "No receipt yet" : RequestLadder.label(request.status)).font(.headline)
+                    if request.status == "unsent" {
+                        Text("Open Requests to retry this same enquiry. The details are saved on this phone.")
+                    }
+                    if request.status == "requested" {
+                        Text("The desk has your enquiry. A booking still needs confirmation. Replies will appear in Plans.")
+                    }
+                    Button("View requests") { store.sheet = .inbox }.buttonStyle(.glass)
+                } else if changed {
+                    ContentUnavailableView("Check your dates",systemImage:"calendar",
+                                           description:Text("This selection has changed or passed. Return to the guide for the current details."))
+                } else {
+                    Eyebrow("To the L’Officiel desk")
+                    Text(reviewed ? "Review enquiry" : (event?.title ?? "Plan my stay")).font(.didot(34))
+                    if !reviewed {
+                        Text(visibleBrief.caption).font(.subheadline)
+                        Stepper("Guests   \(draft.people)",value:$draft.people,in:1...40)
+                        if event?.programme.offersTables != false {
+                            Toggle("Ask for a table",isOn:$draft.table).tint(.roomRed)
+                                .accessibilityIdentifier("enquiry.table")
+                        }
+                        HStack {
+                            Text("Limit per guest")
+                            Spacer()
+                            TextField("Any amount",text:$budget).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                                .focused($editing).frame(maxWidth:145).accessibilityLabel("Maximum euros per guest")
+                                .onChange(of:budget) { draft.maximum = Int(budget) }
+                            Text("EUR").font(.caption).foregroundStyle(.secondary)
+                        }
+                        if !valid { Text("Enter a whole amount in euros.").font(.caption).foregroundStyle(Color.roomRed) }
+                        if let event {
+                            Toggle("Suggest alternatives for this stay",isOn:$wantsAlternatives).tint(.roomRed)
+                            let fit = GuideMatch.evaluate(event,visibleBrief,now:store.now)
+                            if fit.fit != .suitable {
+                                Text(fit.explanation).font(.subheadline).foregroundStyle(.secondary)
+                                Text("The desk can check options with the host.").font(.subheadline)
+                            }
+                        }
+                        if !direct, !visibleBrief.criteria.isEmpty {
+                            Text(visibleBrief.criteria).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Divider()
+                        TextField("Anything we should know?",text:$note,axis:.vertical)
+                            .lineLimit(3...6).onChange(of:note) { note = String(note.prefix(600)) }
+                        Divider()
+                        Button("Review enquiry") { editing = false; reviewed = true }
+                            .disabled(!valid)
+                            .accessibilityIdentifier("enquiry.review").buttonStyle(.glassProminent).controlSize(.large)
+                    } else {
+                        Text(summary).font(.body).lineSpacing(5).accessibilityIdentifier("enquiry.summary")
+                        if let event { Text("Includes the published link to \(event.place.name).").font(.footnote).foregroundStyle(.secondary) }
+                        Divider()
+                        Text("Only the L’Officiel desk receives your enquiry. The host still needs to confirm space.")
+                            .font(.subheadline)
+                        HStack {
+                            Button("Edit") { reviewed = false }.buttonStyle(.glass)
+                            Spacer()
+                            Button(sending ? "Sending…" : "Send to L’Officiel") {
+                                #if DEBUG
+                                if GuideStore.testing { return }
+                                #endif
+                                guard !sending, !changed, valid, duplicate == nil else { return }
+                                sending = true
+                                var fields = visibleBrief.context(event:event,alternatives:!direct)
+                                fields["surface"] = "ios_island"
+                                fields["guide_revision"] = store.edition.map { String($0.revision) }
+                                Task {
+                                    result = await requests.commit(kind:event == nil ? "island_consult" : "island_event",
+                                                                   subject:subject,context:fields,message:summary)
+                                    sending = false
+                                }
+                            }.accessibilityIdentifier("enquiry.send").buttonStyle(.glassProminent)
+                        }.controlSize(.large).disabled(sending)
+                    }
+                    Text("Replies are linked to this phone. Find them in Plans → Requests.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(21)
+        }.scrollDismissesKeyboard(.interactively)
+            .background(Color.roomBackground).navigationTitle("Concierge").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement:.keyboard) { Spacer(); Button("Done") { editing = false } }
+            }
+            .interactiveDismissDisabled(sending)
+    }
+}

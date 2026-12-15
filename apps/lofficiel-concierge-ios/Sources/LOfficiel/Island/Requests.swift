@@ -22,6 +22,23 @@ struct IslandRequest: Codable, Identifiable, Hashable {
     var updatedAt: Date?
     var houseReply: String?
     var houseReplyAt: Date?
+    var pendingMessage: String?
+    var guideMessage: String?
+    var isGuide: Bool { kind == "island_event" || kind == "island_consult" }
+    var placement: String? {
+        guard isGuide, ["order_confirmed","delivery_in_process","delivered"].contains(status),
+              let title = context["desk_title"], let venue = context["desk_place"],
+              let day = context["desk_day"], IslandDay.date(day) != nil else { return nil }
+        var timing = ""
+        if let arrival = context["desk_arrival_day"], let at = context["desk_arrival_time"],
+           IslandDay.date(arrival) != nil, IslandDay.clock(arrival,at) != nil {
+            timing = "Arrive " + IslandDay.label(arrival,"d MMM yyyy") + " at " + at + " island time"
+        } else if let start = context["desk_start"], IslandDay.clock(day,start) != nil {
+            timing = "Programme from " + start + " island time"
+        }
+        return [title, venue, IslandDay.label(day,"d MMM yyyy"), timing]
+            .filter { !$0.isEmpty }.joined(separator:" · ")
+    }
 }
 
 /// The ladder, in plain words. Server states only (concierge_inquiries_status_chk).
@@ -69,7 +86,11 @@ final class RequestStore {
     private init() {
         if let data = UserDefaults.standard.data(forKey: key),
            let saved = try? JSONDecoder.iso.decode([IslandRequest].self, from: data) {
-            requests = saved
+            requests = saved.map { original in
+                var restored = original
+                if restored.status == "sending" { restored.status = "unsent" }
+                return restored
+            }
         }
     }
 
@@ -80,7 +101,7 @@ final class RequestStore {
     }
 
     func request(for unitKey: String) -> IslandRequest? {
-        requests.first { $0.context["unit"] == unitKey && !RequestLadder.isClosed($0.status) }
+        requests.first { ($0.context["guide_key"] ?? $0.context["unit"]) == unitKey && !RequestLadder.isClosed($0.status) }
     }
 
     /// The instant commit. Remembered first, then sent.
@@ -92,13 +113,15 @@ final class RequestStore {
         #endif
         var r = IslandRequest(id: UUID(), kind: kind, subject: subject, context: context,
                               createdAt: .now, status: "sending")
+        r.pendingMessage = message
+        if r.isGuide { r.guideMessage = message }
         requests.insert(r, at: 0)
         persist()
         r = await send(r, message: message)
         return r
     }
 
-    func retry(_ r: IslandRequest) async { _ = await send(r, message: nil) }
+    func retry(_ r: IslandRequest) async { _ = await send(r, message: r.pendingMessage) }
 
     private struct Row: Decodable { let id: UUID; let status: String }
 
@@ -116,7 +139,9 @@ final class RequestStore {
                     p_subject: r.subject, p_context: r.context.merging(["surface": "ios_island"]) { a, _ in a },
                     p_message: message))
                 .execute().value
-            r.status = rows.first?.status ?? "requested"
+            guard let receipt = rows.first(where: { $0.id == r.id }) else { throw URLError(.badServerResponse) }
+            r.status = receipt.status
+            r.pendingMessage = nil
             r.updatedAt = .now
             Haptics.commit()
         } catch {
@@ -135,6 +160,11 @@ final class RequestStore {
     private struct StatusRow: Decodable {
         let id: UUID; let status: String?; let updated_at: Date?
         let house_reply: String?; let house_reply_at: Date?
+        // Other surfaces may also have nested, non-string context fields.
+        struct Placement: Decodable {
+            let desk_event, desk_place, desk_title, desk_day, desk_start, desk_arrival_day, desk_arrival_time: String?
+        }
+        let context: Placement?
     }
 
     func refresh() async {
@@ -142,16 +172,30 @@ final class RequestStore {
         guard !ids.isEmpty else { lastRefresh = .now; return }
         struct Params: Encodable { let p_client_id: UUID; let p_ids: [UUID] }
         do {
-            let rows: [StatusRow] = try await ConciergeService.client
-                .rpc("concierge_request_status", params: Params(p_client_id: clientId, p_ids: ids))
-                .execute().value
-            for row in rows {
-                guard var r = requests.first(where: { $0.id == row.id }) else { continue }
-                r.status = row.status ?? r.status
-                r.updatedAt = row.updated_at
-                r.houseReply = row.house_reply
-                r.houseReplyAt = row.house_reply_at
-                replace(r)
+            // The status function caps its answer at 200 rows per read.
+            for start in stride(from:0, to:ids.count, by:200) {
+                let batch = Array(ids[start..<min(start + 200, ids.count)])
+                let rows: [StatusRow] = try await ConciergeService.client
+                    .rpc("concierge_request_status", params: Params(p_client_id:clientId,p_ids:batch))
+                    .execute().value
+                for row in rows {
+                    guard var r = requests.first(where: { $0.id == row.id }) else { continue }
+                    if let incoming = row.updated_at, let current = r.updatedAt, incoming < current, r.status != "requested" { continue }
+                    r.status = row.status ?? r.status
+                    r.updatedAt = row.updated_at
+                    r.houseReply = row.house_reply
+                    r.houseReplyAt = row.house_reply_at
+                    if r.isGuide, let assignment = row.context {
+                        r.context["desk_event"] = assignment.desk_event
+                        r.context["desk_place"] = assignment.desk_place
+                        r.context["desk_title"] = assignment.desk_title
+                        r.context["desk_day"] = assignment.desk_day
+                        r.context["desk_start"] = assignment.desk_start
+                        r.context["desk_arrival_day"] = assignment.desk_arrival_day
+                        r.context["desk_arrival_time"] = assignment.desk_arrival_time
+                    }
+                    replace(r)
+                }
             }
             refreshError = nil
             lastRefresh = .now
@@ -253,9 +297,14 @@ struct RequestsTray: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(r.subject).font(.headline)
                             Spacer()
-                            Text(r.kind.capitalizedFirst).font(.caption).foregroundStyle(.secondary)
+                            Text(r.isGuide ? (r.kind == "island_consult" ? "Advice" : "Event") : r.kind.capitalizedFirst)
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         LadderView(status: r.status)
+                        if let placement = r.placement {
+                            Label(placement, systemImage:"calendar.badge.checkmark").font(.callout)
+                            if r.status == "delivered" { Text("Arrival reported by the desk.").font(.caption) }
+                        }
                         if let reply = r.houseReply {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(reply).font(.callout)
@@ -266,13 +315,17 @@ struct RequestsTray: View {
                             .glassEffect(.regular, in: .rect(cornerRadius: 12))
                         }
                         HStack {
-                            Text("Sent \(AsOf.absolute(r.createdAt))")
+                            Text("Created \(AsOf.absolute(r.createdAt))")
                             Spacer()
                             if let u = r.updatedAt { Text("updated \(AsOf.relative(u))") }
                         }
                         .font(.caption2).foregroundStyle(.secondary)
                         if r.status == "unsent" {
                             Button("Retry") { Task { await store.retry(r) } }.buttonStyle(.glass)
+                        } else if r.isGuide && r.status != "sending" {
+                            NavigationLink {
+                                GuideConversation(request:r)
+                            } label: { Label("Conversation",systemImage:"bubble.left.and.bubble.right") }
                         }
                     }
                     .padding(.vertical, 4)

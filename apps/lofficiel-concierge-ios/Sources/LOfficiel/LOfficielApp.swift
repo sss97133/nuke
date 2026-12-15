@@ -57,11 +57,12 @@ struct LOfficielApp: App {
                 slug: ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SLUG"] ?? "lofficiel-stbarth-01",
                 page: Int(ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_PAGE"] ?? "1") ?? 1)
         } else {
-            // The island is the front door; the hub is the one spine (overhaul 2026-12).
-            NavigationStack { HubView() }
+            if !Brand.magazineEnabled || ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SCREEN"] == "operations" {
+                NavigationStack { HubView() }
+            } else { GuideRoot() }
         }
         #else
-        NavigationStack { HubView() }
+        if Brand.magazineEnabled { GuideRoot() } else { NavigationStack { HubView() } }
         #endif
     }
 

@@ -5,6 +5,7 @@ final class TopBarProbeTests: XCTestCase {
     func testTopBarAndFilters() {
         let app = XCUIApplication()
         app.launchEnvironment["LOFFICIEL_UITEST"] = "1"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "operations"
         app.launchArguments += ["-mapImagery", "NO"]
         app.launch(); sleep(8)
         let dir = ProcessInfo.processInfo.environment["PROOF_DIR"].map { URL(fileURLWithPath: $0) }

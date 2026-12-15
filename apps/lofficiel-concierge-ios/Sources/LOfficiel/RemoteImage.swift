@@ -18,6 +18,31 @@
 
 import SwiftUI
 import UIKit
+import ImageIO
+
+/// A turn can request the same page for the reader, prefetch and subject
+/// selection. Share a single load, including when the storage service is slow.
+private actor PageDownloads {
+    private var active = [URL: Task<Data?, Never>]()
+
+    func bytes(_ url: URL, session: URLSession) async -> Data? {
+        if let task = active[url] { return await task.value }
+        let task = Task<Data?, Never> {
+            let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
+            guard let (data, response) = try? await session.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceGetCount(source) > 0 else {
+                session.configuration.urlCache?.removeCachedResponse(for: request)
+                return nil
+            }
+            return data
+        }
+        active[url] = task
+        defer { active[url] = nil }
+        return await task.value
+    }
+}
 
 enum NukeImage {
     /// Render-endpoint thumbnail URL for a stored image, sized for its frame.
@@ -49,6 +74,7 @@ enum NukeImage {
 /// Two layers fix it: a generously sized URLCache (the HTTP bytes survive) and
 /// an NSCache of already-decoded UIImages (a re-appearing cell is a dict hit).
 final class RemoteImageCache {
+    private let pages = PageDownloads()
     static let shared = RemoteImageCache()
     private let decoded = NSCache<NSURL, UIImage>()
     private let session: URLSession
@@ -84,8 +110,36 @@ final class RemoteImageCache {
     func image(_ url: URL) async -> UIImage? {
         if let hit = decoded.object(forKey: url as NSURL) { return hit }
         do {
-            let (data, _) = try await session.data(from: url)
-            guard let raw = UIImage(data: data) else { return nil }
+            let raw: UIImage
+            if url.path.contains("/object/public/magazines/") {
+                var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                let width = parts?.fragment.flatMap { $0.hasPrefix("mag-width=") ? Int($0.dropFirst(10)) : nil }
+                parts?.fragment = nil
+                guard let original = parts?.url, let data = await pages.bytes(original, session: session) else { return nil }
+                if let hit = cached(url) { return hit }
+                if let width, let source = CGImageSourceCreateWithData(data as CFData, nil) {
+                    let options: [CFString: Any] = [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: min(2000, width * 2),
+                        kCGImageSourceShouldCacheImmediately: true
+                    ]
+                    guard let preview = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+                    raw = UIImage(cgImage: preview)
+                } else {
+                    guard let page = UIImage(data: data) else { return nil }
+                    raw = page
+                }
+            } else {
+                let (data, response) = try await session.data(from: url)
+                guard let source = UIImage(data: data) else {
+                    if response is HTTPURLResponse {
+                        session.configuration.urlCache?.removeCachedResponse(for: URLRequest(url: url))
+                    }
+                    return nil
+                }
+                raw = source
+            }
             let img = raw.preparingForDisplay() ?? raw   // force decode off the draw path
             decoded.setObject(img, forKey: url as NSURL, cost: cost(of: img))
             return img
@@ -108,35 +162,50 @@ final class RemoteImageCache {
 /// cache. Same call shape, so the four scrolling surfaces swap 1:1.
 struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     let url: URL?
+    let retryLabel: String?
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
 
     @State private var image: UIImage?
+    @State private var loadedURL: URL?
+    @State private var failed = false
+    @State private var attempt = 0
 
-    init(url: URL?,
+    init(url: URL?, retryLabel: String? = nil,
          @ViewBuilder content: @escaping (Image) -> Content,
          @ViewBuilder placeholder: @escaping () -> Placeholder) {
         self.url = url
+        self.retryLabel = retryLabel
         self.content = content
         self.placeholder = placeholder
         // Seed from the decoded cache so a re-appearing cell paints with no flash.
         if let url, let hit = RemoteImageCache.shared.cached(url) {
             _image = State(initialValue: hit)
+            _loadedURL = State(initialValue: url)
         }
     }
 
     var body: some View {
         Group {
-            if let image {
+            if let image, loadedURL == url {
                 content(Image(uiImage: image))
+            } else if failed, let retryLabel {
+                Button { attempt += 1 } label: { Label(retryLabel, systemImage: "arrow.clockwise") }
+                    .buttonStyle(.glass)
             } else {
                 placeholder()
             }
         }
-        .task(id: url) {
+        .task(id: (url?.absoluteString ?? "") + ":\(attempt)") {
+            failed = false
             guard let url else { image = nil; return }
+            loadedURL = url
             if let hit = RemoteImageCache.shared.cached(url) { image = hit; return }
-            image = await RemoteImageCache.shared.image(url)
+            image = nil
+            let result = await RemoteImageCache.shared.image(url)
+            guard !Task.isCancelled else { return }
+            image = result
+            failed = result == nil
         }
     }
 }

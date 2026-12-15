@@ -60,7 +60,7 @@ struct ContentsSheet: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header
                     if entries.isEmpty {
-                        Text("The spine hasn’t been verified for this issue yet.")
+                        Text("Contents are unavailable for this issue. Use the page grid to jump to a spread.")
                             .font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
                             .padding(.horizontal, 20).padding(.top, 8)
                     }

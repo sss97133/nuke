@@ -1,0 +1,2681 @@
+{
+  "version": 1,
+  "checked": "2026-12-15",
+  "revision": 2026121507,
+  "cover": "https://letoiny.com/wp-content/uploads/2024/12/hero-le-toiny-st-barth-scaled.jpg",
+  "bay": "https://nikkibeach.com/saint-barth/wp-content/uploads/sites/5/2024/11/Nikki-Beach-Saint-Barth212.jpg",
+  "places": [
+    {
+      "id": "gyp",
+      "name": "Gyp Sea Beach",
+      "area": "Saint-Jean",
+      "orgId": "2967c13a-8067-42ac-8562-a4376d955fcd",
+      "latitude": 17.903466,
+      "longitude": -62.833249
+    },
+    {
+      "id": "hotel",
+      "name": "Gyp Sea Hotel",
+      "area": "Colombier",
+      "orgId": "1d684d4e-3ec6-4926-a110-5bffa1da9c24",
+      "latitude": 17.91627,
+      "longitude": -62.8628,
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/69650860fd23b8cb4b3968b3_Yoga%20in%20Saint%20Barth%20Wake%20Up%20to%20Wellness%20at%20Gyp%20Sea%20Hotel.jpg"
+    },
+    {
+      "id": "nikki",
+      "name": "Nikki Beach",
+      "area": "Saint-Jean",
+      "orgId": "492005a7-2eee-4890-a3c7-c90e78ab7369",
+      "latitude": 17.902611,
+      "longitude": -62.835139,
+      "photo": "https://nikkibeach.com/saint-barth/wp-content/uploads/sites/5/2024/11/Nikki-Beach-Saint-Barth96.jpg"
+    },
+    {
+      "id": "toiny",
+      "name": "Le Toiny",
+      "area": "Toiny",
+      "orgId": "5b5a088d-63b9-4837-9e9b-58f417a8c645",
+      "latitude": 17.89968,
+      "longitude": -62.79783,
+      "photo": "https://letoiny.com/wp-content/uploads/2026/02/1771614040488_cpfyz3_photo-beach-club-new.jpg"
+    },
+    {
+      "id": "nao",
+      "name": "NAŌ Beach",
+      "area": "Saint-Jean",
+      "orgId": "97b59b8e-fd47-451c-9eec-66f557a7a8bf",
+      "latitude": 17.90333,
+      "longitude": -62.83866,
+      "photo": "https://cdn.prod.website-files.com/6a310f56c9e0efe99ed002a9/6a58c654e3dd1fd0d63f4a02_Design%20sans%20titre.jpg"
+    },
+    {
+      "id": "pearl",
+      "name": "Pearl Beach",
+      "area": "Saint-Jean",
+      "orgId": "a5a32676-9a83-4a9a-8a56-89ad7a0feecc",
+      "latitude": 17.90388,
+      "longitude": -62.83961
+    },
+    {
+      "id": "wall",
+      "name": "Wall House & Hôtel territorial",
+      "area": "Gustavia",
+      "address": "Wall House, La Pointe, Gustavia, Saint-Barthélemy"
+    },
+    {
+      "id": "ajoe",
+      "name": "Plateau de l’AJOE",
+      "area": "Lorient",
+      "address": "Plateau de l’AJOE, Lorient, Saint-Barthélemy"
+    },
+    {
+      "id": "gustavia-catholic",
+      "name": "Catholic Church of Gustavia",
+      "area": "Gustavia",
+      "address": "Église catholique, Gustavia, Saint-Barthélemy",
+      "latitude": 17.89469,
+      "longitude": -62.84822,
+      "mapSource": "https://www.openstreetmap.org/way/363204411"
+    },
+    {
+      "id": "lorient-catholic",
+      "name": "Catholic Church of Lorient",
+      "area": "Lorient",
+      "address": "Église catholique, Lorient, Saint-Barthélemy",
+      "latitude": 17.9054,
+      "longitude": -62.82373,
+      "mapSource": "https://www.openstreetmap.org/way/496898761"
+    },
+    {
+      "id": "anglican",
+      "name": "Anglican Church",
+      "area": "Gustavia",
+      "address": "Rue Samuel Fahlberg, Gustavia, Saint-Barthélemy",
+      "latitude": 17.895356,
+      "longitude": -62.848496,
+      "mapSource": "https://commons.wikimedia.org/wiki/Category:%C3%89glise_anglicane_Saint-Bartholomew_de_Gustavia"
+    },
+    {
+      "id": "ti",
+      "name": "Le Ti St Barth",
+      "area": "Pointe Milou",
+      "orgId": "42a0c337-18d7-4a91-859c-3bea09dd6ff7",
+      "latitude": 17.9130278,
+      "longitude": -62.8148495
+    },
+    {
+      "id": "bagatelle",
+      "name": "Bagatelle",
+      "area": "Gustavia",
+      "orgId": "95f8678e-ea96-468e-adbd-8a45bf77f3d5",
+      "latitude": 17.895157,
+      "longitude": -62.849307
+    },
+    {
+      "id": "petite",
+      "name": "La Petite Plage",
+      "area": "Gustavia",
+      "orgId": "fe783426-1726-4aba-b0ed-1d5bc398f107",
+      "latitude": 17.895863,
+      "longitude": -62.848636
+    },
+    {
+      "id": "bonito",
+      "name": "Bonito",
+      "area": "Gustavia",
+      "orgId": "49ed450a-0476-4296-9e54-2203deb08246",
+      "latitude": 17.8955719,
+      "longitude": -62.847434
+    },
+    {
+      "id": "beefbar",
+      "name": "Beefbar at Fouquet’s",
+      "area": "Gustavia",
+      "orgId": "b4fca640-39f2-41bf-8ce1-d1e4d8ede5a9",
+      "latitude": 17.8943052,
+      "longitude": -62.8472927
+    },
+    {
+      "id": "pres",
+      "name": "Bar des Prés",
+      "area": "Gustavia",
+      "orgId": "399d631c-a3be-4d42-92eb-02a5d27041e7",
+      "latitude": 17.8965501,
+      "longitude": -62.8515885
+    },
+    {
+      "id": "sella",
+      "name": "Sella",
+      "area": "Public",
+      "orgId": "04825cb5-75ff-4057-a257-302ca6806285",
+      "latitude": 17.9049409,
+      "longitude": -62.8534108
+    },
+    {
+      "id": "guerite",
+      "name": "La Guérite Beach",
+      "area": "Saint-Jean",
+      "orgId": "176554a2-4266-4ae4-a9ce-47273bab553a",
+      "latitude": 17.901476,
+      "longitude": -62.837141
+    },
+    {
+      "id": "zuma",
+      "name": "Zuma",
+      "area": "Gustavia",
+      "orgId": "0b34fdf4-0b3b-417f-8d4b-0be109015573",
+      "latitude": 17.898998,
+      "longitude": -62.850255
+    },
+    {
+      "id": "lecafe",
+      "name": "Le Café",
+      "area": "Gustavia",
+      "address": "1 rue Jeanne d’Arc, Gustavia",
+      "latitude": 17.895806,
+      "longitude": -62.850556,
+      "mapSource": "https://www.openstreetmap.org/way/1315482819"
+    },
+    {
+      "id": "museum",
+      "name": "Wall House Museum",
+      "area": "Gustavia",
+      "orgId": "bd5b9629-ae01-4a68-ac5d-f03f7c3c7092",
+      "latitude": 17.898265,
+      "longitude": -62.852138
+    },
+    {
+      "id": "space",
+      "name": "Space Gallery",
+      "area": "Gustavia",
+      "address": "Carré d’Or, Gustavia"
+    },
+    {
+      "id": "cave",
+      "name": "La Cave du Port Franc 19 52",
+      "area": "Gustavia",
+      "address": "5 rue du Bord de Mer, Gustavia",
+      "latitude": 17.896983,
+      "longitude": -62.849146,
+      "mapSource": "https://st-barth.shop/en/commerces/19-52-la-cave-du-port-franc"
+    },
+    {
+      "id": "sail",
+      "name": "Saint Barth Yacht Club",
+      "area": "Public",
+      "address": "Plage de Public, Saint-Barthélemy",
+      "latitude": 17.9035,
+      "longitude": -62.852525,
+      "mapSource": "https://www.saint-barths.com/en/places/activities/saint-barth-yacht-club"
+    },
+    {
+      "id": "guanahani",
+      "name": "Airelles Le Guanahani",
+      "area": "Grand Cul-de-Sac",
+      "address": "Airelles Le Guanahani, Grand Cul-de-Sac, Saint-Barthélemy",
+      "latitude": 17.912409,
+      "longitude": -62.803817,
+      "mapSource": "https://www.geonames.org/search.html?country=BL&q=Guanahani"
+    },
+    {
+      "id": "barry",
+      "name": "Barry Club",
+      "area": "Gustavia",
+      "orgId": "162ba8e0-f587-400b-9e74-7c4998b80fe7",
+      "photo": "https://www.barrysbh.com/media/_w/960/images/club/disco-ball.webp",
+      "address": "2 rue des Dinzey, Gustavia"
+    },
+    {
+      "id": "barry-roof",
+      "name": "Barry Rooftop",
+      "area": "Gustavia",
+      "photo": "https://www.barrysbh.com/media/_w/960/images/rooftop/sunset-gustavia.webp",
+      "address": "2 rue des Dinzey, Gustavia"
+    },
+    {
+      "id": "pablo",
+      "name": "Pablo",
+      "area": "Gustavia",
+      "orgId": "85e5ccfd-e283-4790-a42b-c113f6ae5322",
+      "latitude": 17.8965314,
+      "longitude": -62.8487898,
+      "address": "15 rue du Bord de Mer, Gustavia",
+      "mapSource": "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+    },
+    {
+      "id": "parade",
+      "name": "Carnival parade",
+      "area": "Gustavia"
+    }
+  ],
+  "programmes": [
+    {
+      "id": "yoga",
+      "venue": "hotel",
+      "title": "Vinyasa with Anouka",
+      "days": [
+        "2026-12-15",
+        "2026-12-22",
+        "2026-12-29",
+        "2027-01-05",
+        "2027-01-12"
+      ],
+      "period": "day",
+      "tags": [
+        "wellness",
+        "relaxed"
+      ],
+      "description": "A one-hour class on Colombier Hill with pool access and juice. Check the start time with the hotel.",
+      "source": "https://www.gypsea-stbarth.com/news-agenda/yoga-in-saint-barth",
+      "price": 55,
+      "fromPrice": true,
+      "basis": "hours"
+    },
+    {
+      "id": "nao",
+      "venue": "nao",
+      "title": "Afternoon DJ sets",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17",
+        "2027-01-18"
+      ],
+      "period": "day",
+      "tags": [
+        "dance",
+        "beach"
+      ],
+      "description": "An afternoon by the water with the beach club’s resident programme. The venue gives no exact set time.",
+      "source": "https://www.nao-restaurants.com/en/saint-barthelemy",
+      "basis": "hours"
+    },
+    {
+      "id": "village",
+      "venue": "wall",
+      "title": "Village de Noël",
+      "days": [
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20"
+      ],
+      "period": "evening",
+      "tags": [
+        "family",
+        "culture",
+        "relaxed"
+      ],
+      "description": "Explore the two squares around the Wall House and the Hôtel de la Collectivité. The Christmas truck visits the market on Friday 18 December. Check the daily programme for performances.",
+      "source": "https://www.journaldesaintbarth.com/fr/actualites/culture-loisirs/le-village-de-noel-ouvre-ses-portes--202612031611.html",
+      "more": [
+        "https://www.journaldesaintbarth.com/fr/actualites/culture-loisirs/le-camion-de-noel-de-nouveau-sur-les-routes-202612031613.html",
+        "https://www.journaldesaintbarth.com/fr/actualites/culture-loisirs/village-de-noel-le-programme-du-week-end-202612111921.html",
+        "https://www.saintbarth.com/whats-happening-st-barths/"
+      ],
+      "walkIn": true,
+      "start": "17:00"
+    },
+    {
+      "id": "beach-extravaganza",
+      "venue": "toiny",
+      "title": "Beach Extravaganza",
+      "days": [
+        "2026-12-17",
+        "2027-01-07",
+        "2027-01-14"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "music",
+        "celebration"
+      ],
+      "description": "The weekly Thursday dinner on the beach, with music and cocktails later in the evening.",
+      "source": "https://letoiny.com/",
+      "start": "19:30",
+      "steps": [
+        [
+          "19:30",
+          "Dinner"
+        ],
+        [
+          "21:00",
+          "Live music & cocktails"
+        ]
+      ],
+      "photo": "https://letoiny.com/wp-content/uploads/2026/02/c8-p1-beach-extravaganza-scaled.jpg",
+      "basis": "hours"
+    },
+    {
+      "id": "sunday-lunch",
+      "venue": "gyp",
+      "title": "The Long Lunch Society",
+      "days": [
+        "2026-12-20",
+        "2027-01-03",
+        "2027-01-10",
+        "2027-01-17"
+      ],
+      "period": "day",
+      "tags": [
+        "beach",
+        "lunch",
+        "relaxed"
+      ],
+      "description": "An unhurried Sunday lunch on Saint-Jean Bay. Ask for the seating time.",
+      "source": "https://www.gypsea-stbarth.com/news-agenda/sunday-lunch-st-barts-long-lunch-society",
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ae8acf58e379993a9b4de24_long%20lunch%20society%20(3).png",
+      "basis": "hours"
+    },
+    {
+      "id": "christmas",
+      "venue": "hotel",
+      "title": "Christmas brunch",
+      "days": [
+        "2026-12-25",
+        "2026-12-26",
+        "2026-12-27"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "family",
+        "celebration"
+      ],
+      "description": "The hotel serves a sharing menu on three days over Christmas. A different address from the beach club.",
+      "source": "https://www.gypsea-stbarth.com/news-agenda/christmas-brunch-st-barts-gyp-sea-hotel",
+      "price": 85,
+      "start": "11:00",
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6b1280643dd736cd13cad66a_christmas-brunch-st-barts-gyp-sea-hotel.png"
+    },
+    {
+      "id": "monday",
+      "venue": "nikki",
+      "title": "Monday Cure",
+      "days": [
+        "2026-12-21",
+        "2027-01-11",
+        "2027-01-18"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "beach",
+        "dance"
+      ],
+      "description": "A long lunch with music on Saint-Jean Beach. Ask the venue about tables for your party.",
+      "source": "https://nikkibeach.com/saint-barth/happenings/",
+      "start": "12:00",
+      "end": "19:00",
+      "basis": "hours"
+    },
+    {
+      "id": "ritual",
+      "venue": "nikki",
+      "title": "Ritual Fridays",
+      "days": [
+        "2026-12-18",
+        "2027-01-08",
+        "2027-01-15"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "beach",
+        "dance"
+      ],
+      "description": "A long lunch with music on Saint-Jean Beach. Ask the venue about tables for your party.",
+      "source": "https://nikkibeach.com/saint-barth/happenings/",
+      "start": "12:00",
+      "end": "19:00",
+      "basis": "hours"
+    },
+    {
+      "id": "saturdance",
+      "venue": "nikki",
+      "title": "Saturdance",
+      "days": [
+        "2026-12-19",
+        "2027-01-09",
+        "2027-01-16"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "beach",
+        "dance"
+      ],
+      "description": "A long lunch with music on Saint-Jean Beach. Ask the venue about tables for your party.",
+      "source": "https://nikkibeach.com/saint-barth/happenings/",
+      "start": "12:00",
+      "end": "19:00",
+      "basis": "hours"
+    },
+    {
+      "id": "sundays",
+      "venue": "nikki",
+      "title": "Amazing Sundays",
+      "days": [
+        "2026-12-20",
+        "2027-01-10",
+        "2027-01-17"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "beach",
+        "dance"
+      ],
+      "description": "A long lunch with music on Saint-Jean Beach. Ask the venue about tables for your party.",
+      "source": "https://nikkibeach.com/saint-barth/happenings/",
+      "start": "12:00",
+      "end": "19:00",
+      "basis": "hours"
+    },
+    {
+      "id": "festive-lunch",
+      "venue": "nikki",
+      "title": "Every Day Is Sunday",
+      "days": [
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2026-12-31",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-04"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "beach",
+        "dance",
+        "celebration"
+      ],
+      "description": "A festive lunch from noon at Nikki Beach. Evening reservations are separate.",
+      "source": "https://nikkibeach.com/saint-barth/happenings/",
+      "start": "12:00"
+    },
+    {
+      "id": "mosimann",
+      "venue": "nikki",
+      "title": "Mosimann",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "day",
+      "tags": [
+        "dance",
+        "music",
+        "beach"
+      ],
+      "description": "A two-hour afternoon set on Saint-Jean Beach. It overlaps the wider Black Coffee programme at Gyp Sea.",
+      "source": "https://nikkibeach.com/saint-barth/happenings/",
+      "start": "16:00",
+      "end": "18:00"
+    },
+    {
+      "id": "new-year-lunch",
+      "venue": "nikki",
+      "title": "New Year’s Day lunch",
+      "days": [
+        "2027-01-01"
+      ],
+      "period": "day",
+      "tags": [
+        "beach",
+        "lunch",
+        "celebration"
+      ],
+      "description": "First lunch of the year on Saint-Jean Beach.",
+      "source": "https://nikkibeach.com/saint-barth/happenings/",
+      "start": "12:00"
+    },
+    {
+      "id": "super-whomadewho",
+      "venue": "gyp",
+      "title": "WhoMadeWho",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach",
+        "live"
+      ],
+      "description": "A hybrid DJ set to open the festival on Sunday.",
+      "source": "https://superisland.fr/artist/whomadewho",
+      "start": "12:00",
+      "end": "21:00",
+      "minTable": 4,
+      "series": "Super Island",
+      "more": [
+        "https://www.gypsea-stbarth.com/news-agenda/whomadewho-super-island"
+      ],
+      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e544056623f3725fff9b_whomadewho-super-island-st-barth.png",
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e544056623f3725fff9b_whomadewho-super-island-st-barth.png"
+    },
+    {
+      "id": "super-black-coffee",
+      "venue": "gyp",
+      "title": "Black Coffee",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach",
+        "deep"
+      ],
+      "description": "Long, layered grooves moving between deep house, Afro-house, soul and jazz. Make an afternoon of it and leave the evening open.",
+      "source": "https://superisland.fr/artist/black-coffee",
+      "start": "12:00",
+      "end": "21:00",
+      "minTable": 4,
+      "series": "Super Island",
+      "more": [
+        "https://www.gypsea-stbarth.com/news-agenda/black-coffee-super-island"
+      ],
+      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6abe615af894ae4273735dcd_BLACK-COFFEE-1920-1080%20(1).png",
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6abe615af894ae4273735dcd_BLACK-COFFEE-1920-1080%20(1).png"
+    },
+    {
+      "id": "super-fisher",
+      "venue": "gyp",
+      "title": "FISHER",
+      "days": [
+        "2026-12-29"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "An afternoon beach party in the middle of the festive week.",
+      "source": "https://superisland.fr/artist/fisher",
+      "start": "12:00",
+      "end": "21:00",
+      "minTable": 4,
+      "series": "Super Island",
+      "more": [
+        "https://www.gypsea-stbarth.com/news-agenda/fisher-super-island"
+      ],
+      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5eb24f5ab1ae2fb13c4_fisher-super-island-st-barth.png",
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5eb24f5ab1ae2fb13c4_fisher-super-island-st-barth.png"
+    },
+    {
+      "id": "super-dj-tennis-kaz-james",
+      "venue": "gyp",
+      "title": "DJ Tennis & Kaz James",
+      "days": [
+        "2026-12-30"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "A back-to-back set on the afternoon before New Year’s Eve.",
+      "source": "https://superisland.fr/artist/dj-tennis-kaz-james",
+      "start": "12:00",
+      "end": "21:00",
+      "minTable": 4,
+      "series": "Super Island",
+      "more": [
+        "https://www.gypsea-stbarth.com/news-agenda/dj-tennis-kaz-james-super-island"
+      ],
+      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad73b325f856aea5c428064_super%20island.png",
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad73b325f856aea5c428064_super%20island.png"
+    },
+    {
+      "id": "super-peggy-gou",
+      "venue": "gyp",
+      "title": "Peggy Gou",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dance",
+        "beach",
+        "disco",
+        "celebration"
+      ],
+      "description": "House, disco and techno for a group that wants to spend New Year’s Eve dancing on Saint-Jean Bay.",
+      "source": "https://superisland.fr/artist/peggy-gou",
+      "start": "20:00",
+      "minTable": 4,
+      "series": "Super Island",
+      "more": [
+        "https://www.gypsea-stbarth.com/news-agenda/peggy-gou-super-island"
+      ],
+      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5a2350d7164bdcac8d6_peggy-gou-super-island-st-barth.png",
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5a2350d7164bdcac8d6_peggy-gou-super-island-st-barth.png"
+    },
+    {
+      "id": "super-moojo-villanova-matteo-diop",
+      "venue": "gyp",
+      "title": "Moojo, Villanova & Matteo Diop",
+      "days": [
+        "2027-01-01"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "Three artists for the first afternoon of the new year.",
+      "source": "https://superisland.fr/artist/moojo-villanova-matteo-diop",
+      "start": "12:00",
+      "end": "21:00",
+      "minTable": 4,
+      "series": "Super Island",
+      "more": [
+        "https://www.gypsea-stbarth.com/news-agenda/moojo-villanova-matteo-diop-super-island"
+      ],
+      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad764f55fc630ac66214efe_super%20island%20jan%2001%20(1).png",
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad764f55fc630ac66214efe_super%20island%20jan%2001%20(1).png"
+    },
+    {
+      "id": "super-miguelle-tons",
+      "venue": "gyp",
+      "title": "Miguelle & Tons",
+      "days": [
+        "2027-01-02"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "The closing beach party of Super Island.",
+      "source": "https://superisland.fr/artist/miguelle-tons",
+      "start": "12:00",
+      "end": "21:00",
+      "minTable": 4,
+      "series": "Super Island",
+      "more": [
+        "https://www.gypsea-stbarth.com/news-agenda/miguelle-tons-super-island"
+      ],
+      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5d57037746ae7fde88b_miguelle-tons-super-island-st-barth.png",
+      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5d57037746ae7fde88b_miguelle-tons-super-island-st-barth.png"
+    },
+    {
+      "id": "toiny-nye",
+      "venue": "toiny",
+      "title": "Beach Extravaganza",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "music",
+        "celebration"
+      ],
+      "description": "A seaside dinner followed by cocktails and a show. The holiday programme replaces the usual Thursday hours.",
+      "source": "https://letoiny.com/",
+      "start": "20:30",
+      "steps": [
+        [
+          "20:30",
+          "Dinner"
+        ],
+        [
+          "22:00",
+          "Music & cocktails"
+        ],
+        [
+          "23:00",
+          "Shows"
+        ]
+      ],
+      "photo": "https://letoiny.com/wp-content/uploads/2026/02/c8-p1-beach-extravaganza-scaled.jpg",
+      "artwork": "https://letoiny.com/wp-content/uploads/2026/11/nye-texte-mobile-v2.png",
+      "background": "https://letoiny.com/wp-content/uploads/2026/11/nye-fond-mobile-portrait.jpg"
+    },
+    {
+      "id": "nikki-nye",
+      "venue": "nikki",
+      "title": "New Year’s Eve dinner",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "The set-menu price applies to dinner. Ask separately about afterparty access. DERON leads the countdown and HUGEL follows after midnight.",
+      "source": "https://nikkibeach.com/saint-barth/happenings/new-years-eve-with-hugel/",
+      "price": 1000,
+      "start": "20:30",
+      "steps": [
+        [
+          "20:30",
+          "Set dinner"
+        ],
+        [
+          "23:00",
+          "DERON"
+        ],
+        [
+          "After midnight",
+          "HUGEL"
+        ]
+      ],
+      "more": [
+        "https://nikkibeach.com/saint-barth/happenings/",
+        "https://nikkibeach.com/saint-barth/wp-content/uploads/sites/5/2026/10/STB-NYE-MENU-IG-STORY.pdf"
+      ]
+    },
+    {
+      "id": "no-chichi",
+      "venue": "pearl",
+      "title": "No Chichi",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration"
+      ],
+      "description": "A shared menu on the beach for New Year’s Eve. Ask the venue for the time of your seating.",
+      "source": "https://www.pearlbeachstbarth.com/",
+      "price": 189,
+      "more": [
+        "https://www.pearlbeachstbarth.com/s/PEARL-2027-New-Year.pdf"
+      ]
+    },
+    {
+      "id": "music-festival-8",
+      "venue": "ajoe",
+      "title": "Ballet de l’Opéra de Paris",
+      "days": [
+        "2027-01-08"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live"
+      ],
+      "description": "Eight dancers from the Paris Opera Ballet perform outdoors in Lorient. The festival says tickets cannot be exchanged or refunded.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/soiree-danse-08-01-a-19h30-ballet-de-lopera-de-paris-dance-evening-paris-opera-ballet",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "19:30",
+      "price": 25,
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "music-festival-9",
+      "venue": "ajoe",
+      "title": "Ballet de l’Opéra de Paris",
+      "days": [
+        "2027-01-09"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live"
+      ],
+      "description": "The second evening of outdoor ballet in Lorient. The festival says tickets cannot be exchanged or refunded.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/soiree-danse-09-01-a-19h30-ballet-de-lopera-de-paris-dance-evening-paris-opera-ballet",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "19:30",
+      "price": 25,
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "music-festival-11",
+      "venue": "gustavia-catholic",
+      "title": "Le Carnaval des animaux",
+      "days": [
+        "2027-01-11"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live",
+        "family"
+      ],
+      "description": "Saint-Saëns for children, with a different sound for each animal. The festival sets a minimum contribution. Confirm the amount at checkout.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/concert-pour-les-enfants-le-carnaval-des-animaux",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "18:30",
+      "price": 10,
+      "fromPrice": true,
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "music-festival-12",
+      "venue": "anglican",
+      "title": "Chamber music by candlelight",
+      "days": [
+        "2027-01-12"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live",
+        "relaxed"
+      ],
+      "description": "An intimate evening with the harp of Isabelle Moretti on rue Samuel Fahlberg.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/concert-a-la-bougie-concert-de-musique-de-chambre-aux-chandelles-candlelight-concert",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "19:30",
+      "price": 35,
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "music-festival-13",
+      "venue": "lorient-catholic",
+      "title": "Festival orchestra",
+      "days": [
+        "2027-01-13"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live"
+      ],
+      "description": "Jessica Cottis conducts the festival orchestra in Lorient. Allow time to get to the church before the performance.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/soiree-orchestrale-orchestra-night-4",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "19:30",
+      "price": 40,
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "music-festival-14",
+      "venue": "gustavia-catholic",
+      "title": "Piano recital",
+      "days": [
+        "2027-01-14"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live",
+        "relaxed"
+      ],
+      "description": "Alexej Gorlatch at the piano in Gustavia, with violinist Kobi Malkin and cellist Kyril Zlotnikov on the bill.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/recital-de-piano-piano-recital",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "19:30",
+      "price": 30,
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "music-festival-15",
+      "venue": "lorient-catholic",
+      "title": "La Traviata",
+      "days": [
+        "2027-01-15"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live"
+      ],
+      "description": "Verdi’s opera fills the Catholic church in Lorient. A later start than the orchestral evening.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/soiree-opera-opera-night-la-traviata",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "20:00",
+      "price": 50,
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "music-festival-16",
+      "venue": "anglican",
+      "title": "Marion Chrétien Quintet",
+      "days": [
+        "2027-01-16"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live"
+      ],
+      "description": "Saturday jazz in Gustavia. The quintet plays in the Anglican church on rue Samuel Fahlberg.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/soiree-jazz-jazz-concert-marion-chretien-quintet-16-01",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "19:30",
+      "price": 30,
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "music-festival-17",
+      "venue": "anglican",
+      "title": "Sunday jazz",
+      "days": [
+        "2027-01-17"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live"
+      ],
+      "description": "The second jazz concert in Gustavia starts earlier on Sunday. The billing and the musician credits on the ticket page differ.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/soiree-jazz-jazz-concert-marion-chretien-quintet-17-01",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "18:00",
+      "price": 30,
+      "check": "Confirm Sunday’s lineup with the festival.",
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "music-festival-18",
+      "venue": "anglican",
+      "title": "Blues with Amanda Ventura",
+      "days": [
+        "2027-01-18"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live"
+      ],
+      "description": "Amanda Ventura closes the festival with harmonica blues in the Anglican church.",
+      "source": "https://www.saintbarthmusicfestival.com/en/d-tails-et-inscription/soiree-harmonica-blues-amanda-ventura-harmonica",
+      "more": [
+        "https://www.saintbarthmusicfestival.com/en/ev%C3%A8nements"
+      ],
+      "tickets": true,
+      "start": "19:30",
+      "price": 25,
+      "series": "St Barth Music Festival"
+    },
+    {
+      "id": "camellia",
+      "venue": "cave",
+      "title": "Camellia Menard",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30"
+      ],
+      "period": "day",
+      "tags": [
+        "culture",
+        "relaxed"
+      ],
+      "description": "Ten years of collaboration with L’Officiel, seen through the photographer’s island portraits. Visit the Gustavia shop on rue du Bord de Mer. The opening tasting was on 1 December.",
+      "source": "https://www.lofficielstbarth.com/art/camellia-menard-st-barth-through-the-lens",
+      "basis": "hours",
+      "start": "10:00",
+      "end": "19:00",
+      "walkIn": true,
+      "more": [
+        "https://lacaveduportfranc.com/?page_id=56"
+      ],
+      "article": "https://www.lofficielstbarth.com/art/camellia-menard-st-barth-through-the-lens",
+      "articleTitle": "St Barth Through the Lens · Jenny Mannerheim",
+      "photo": "https://www.datocms-assets.com/63762/1796466463-seance-photo-vintage-sur-les-hauteurs-de-la-ville.jpg?auto=format&fit=max&w=1200"
+    },
+    {
+      "id": "venet-tue",
+      "venue": "museum",
+      "title": "Bernar Venet",
+      "days": [
+        "2026-12-15",
+        "2026-12-22",
+        "2026-12-29",
+        "2027-01-05",
+        "2027-01-12"
+      ],
+      "period": "day",
+      "tags": [
+        "culture",
+        "relaxed"
+      ],
+      "description": "Sculpter pour dessiner brings the sculptor’s works on paper to the Wall House. Read Coco Dolle’s conversation with Venet before going. The exhibition runs through 6 February.",
+      "source": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
+      "basis": "hours",
+      "start": "14:00",
+      "end": "19:00",
+      "steps": [
+        [
+          "14:00 – 19:00",
+          "Afternoon"
+        ]
+      ],
+      "walkIn": true,
+      "more": [
+        "https://museesstbarth.com/fr/page/wall-house-index",
+        "https://www.museesstbarth.com/fr/page/wall-house-expositions"
+      ],
+      "article": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
+      "articleTitle": "Drawing, Matter and Gravity · Coco Dolle",
+      "photo": "https://www.datocms-assets.com/63762/1795890253-cadrage-exemple.png?auto=format&fit=max&w=1200"
+    },
+    {
+      "id": "venet-week",
+      "venue": "museum",
+      "title": "Bernar Venet",
+      "days": [
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16"
+      ],
+      "period": "day",
+      "tags": [
+        "culture",
+        "relaxed"
+      ],
+      "description": "Sculpter pour dessiner brings the sculptor’s works on paper to the Wall House. Read Coco Dolle’s conversation with Venet before going. The exhibition runs through 6 February.",
+      "source": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
+      "basis": "hours",
+      "start": "09:00",
+      "end": "19:00",
+      "steps": [
+        [
+          "09:00 – 12:00",
+          "Morning"
+        ],
+        [
+          "14:00 – 19:00",
+          "Afternoon"
+        ]
+      ],
+      "breakStart": "12:00",
+      "breakEnd": "14:00",
+      "walkIn": true,
+      "more": [
+        "https://museesstbarth.com/fr/page/wall-house-index",
+        "https://www.museesstbarth.com/fr/page/wall-house-expositions"
+      ],
+      "article": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
+      "articleTitle": "Drawing, Matter and Gravity · Coco Dolle",
+      "photo": "https://www.datocms-assets.com/63762/1795890253-cadrage-exemple.png?auto=format&fit=max&w=1200"
+    },
+    {
+      "id": "space-winter",
+      "venue": "space",
+      "title": "The Winter Exhibition",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-04",
+        "2027-01-05"
+      ],
+      "period": "day",
+      "tags": [
+        "culture",
+        "relaxed"
+      ],
+      "description": "A group exhibition in Carré d’Or, through 5 January. The gallery closes between its two daily sessions. A separate reception is scheduled for 28 December.",
+      "source": "https://spacegallerystbarth.com/show/space-gallery-st-barth-winter-group-show-december-2026-saint-barth",
+      "basis": "hours",
+      "start": "09:00",
+      "end": "19:00",
+      "steps": [
+        [
+          "09:00 – 13:00",
+          "Morning"
+        ],
+        [
+          "16:00 – 19:00",
+          "Afternoon"
+        ]
+      ],
+      "breakStart": "13:00",
+      "breakEnd": "16:00",
+      "walkIn": true,
+      "more": [
+        "https://spacegallerystbarth.com/contact"
+      ]
+    },
+    {
+      "id": "space-opening",
+      "venue": "space",
+      "title": "Winter reception",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "evening",
+      "tags": [
+        "culture",
+        "celebration"
+      ],
+      "description": "The gallery marks its winter group show with a two-hour reception in Gustavia. Ask the gallery about access.",
+      "source": "https://spacegallerystbarth.com/show/space-gallery-st-barth-winter-group-show-december-2026-saint-barth",
+      "start": "18:00",
+      "end": "20:00",
+      "noTable": true
+    },
+    {
+      "id": "bonito",
+      "venue": "bonito",
+      "title": "Dinner with the resident DJ",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17",
+        "2027-01-18"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "music"
+      ],
+      "description": "Start with dinner above the harbour on rue Lubin Brin. The restaurant opens at six. The DJ’s set time is separate.",
+      "source": "https://www.bonitosbh.com/",
+      "basis": "hours",
+      "start": "18:00",
+      "more": [
+        "https://www.bonitosbh.com/music"
+      ]
+    },
+    {
+      "id": "ti-cabaret",
+      "venue": "ti",
+      "title": "Dinner and cabaret",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration",
+        "dance",
+        "live"
+      ],
+      "description": "An evening in Pointe Milou. Dinner gives way to the show and then to dancing. The time shown is for doors. Ask about the performance.",
+      "source": "https://letistbarth-sbh.com/",
+      "basis": "hours",
+      "start": "20:00",
+      "article": "https://www.lofficielstbarth.com/night/the-story-of-le-ti",
+      "articleTitle": "The story of Le Ti"
+    },
+    {
+      "id": "beefbar",
+      "venue": "beefbar",
+      "title": "Sunset at Fouquet’s",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17",
+        "2027-01-18"
+      ],
+      "period": "evening",
+      "tags": [
+        "sunset",
+        "dinner"
+      ],
+      "description": "For a first drink above Gustavia before dinner on the terrace. The restaurant begins dinner service an hour after the bar opens.",
+      "source": "https://www.hotelsbarriere.com/en/collection-fouquet-s/saint-barth/restaurants-and-bars/beefbar",
+      "basis": "hours",
+      "start": "17:00",
+      "end": "23:00",
+      "steps": [
+        [
+          "17:00",
+          "Sunset service"
+        ],
+        [
+          "18:00 – 23:00",
+          "Dinner"
+        ]
+      ]
+    },
+    {
+      "id": "pres",
+      "venue": "pres",
+      "title": "Dinner at La Pointe",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-18"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner"
+      ],
+      "description": "Cyril Lignac’s French and Japanese kitchen on rue Jeanne d’Arc. Philippe Combres takes a closer look in the magazine.",
+      "source": "https://www.bardespres.com/saint-barth/",
+      "basis": "hours",
+      "start": "19:00",
+      "end": "01:00",
+      "article": "https://www.lofficielstbarth.com/food/c-est-pres",
+      "articleTitle": "C’est Prés · Philippe Combres",
+      "photo": "https://www.datocms-assets.com/63762/1767805385-4.tiff?auto=format&fit=max&w=1200"
+    },
+    {
+      "id": "zuma",
+      "venue": "zuma",
+      "title": "Japanese dinner",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17",
+        "2027-01-18"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner"
+      ],
+      "description": "Dinner in Gustavia on rue de la République. The bar has its own hours.",
+      "source": "https://www.zumarestaurant.com/en/saint-barth",
+      "basis": "hours",
+      "start": "18:30",
+      "end": "23:00"
+    },
+    {
+      "id": "piano",
+      "venue": "lecafe",
+      "title": "Piano at Le Café",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
+        "2027-01-03",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-10",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dinner",
+        "live"
+      ],
+      "description": "A brasserie evening on rue Jeanne d’Arc with live piano. The restaurant’s hours do not give a performance time.",
+      "source": "https://www.lecafe.fr/saint-barthelemy-restaurant",
+      "basis": "hours",
+      "start": "19:00",
+      "end": "02:00"
+    },
+    {
+      "id": "zuma-nye",
+      "venue": "zuma",
+      "title": "New Year’s Eve at Zuma",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration",
+        "music",
+        "live"
+      ],
+      "description": "A DJ and live percussion accompany dinner in Gustavia. Ask the restaurant about the time and terms of each seating.",
+      "source": "https://www.zumarestaurant.com/en/saint-barth/whats-on/new-years-eve-at-zuma-saint-barth"
+    },
+    {
+      "id": "sail",
+      "venue": "sail",
+      "title": "New Year’s Eve Parade",
+      "days": [
+        "2026-12-30"
+      ],
+      "period": "day",
+      "tags": [
+        "sailing"
+      ],
+      "description": "The yacht club’s round-island race starts on 30 December. Registration and briefing are the evening before. Ask the club about participating or watching.",
+      "source": "https://www.stbarthyachtclub.com/page/3003749-regate-regatta",
+      "start": "10:00",
+      "steps": [
+        [
+          "10:00",
+          "Race starts"
+        ],
+        [
+          "16:00",
+          "Awards at Public Beach"
+        ]
+      ],
+      "noTable": true
+    },
+    {
+      "id": "guerite-guetta",
+      "venue": "guerite",
+      "title": "David Guetta",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "more": [
+        "https://stbarthexperience.com/events/la-guerite-festival",
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
+      ]
+    },
+    {
+      "id": "guerite-adriatique",
+      "venue": "guerite",
+      "title": "Adriatique",
+      "days": [
+        "2026-12-29"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "more": [
+        "https://stbarthexperience.com/events/la-guerite-festival",
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
+      ]
+    },
+    {
+      "id": "guerite-anotr",
+      "venue": "guerite",
+      "title": "ANOTR",
+      "days": [
+        "2026-12-30"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "more": [
+        "https://stbarthexperience.com/events/la-guerite-festival",
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
+      ]
+    },
+    {
+      "id": "guerite-rufus",
+      "venue": "guerite",
+      "title": "RÜFÜS DU SOL",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "unknown",
+      "tags": [
+        "music",
+        "dance",
+        "beach",
+        "celebration"
+      ],
+      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "more": [
+        "https://stbarthexperience.com/events/la-guerite-festival",
+        "https://rufusdusol.com/djsets"
+      ]
+    },
+    {
+      "id": "guerite-carlita",
+      "venue": "guerite",
+      "title": "Carlita",
+      "days": [
+        "2027-01-02"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "more": [
+        "https://stbarthexperience.com/events/la-guerite-festival",
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
+      ]
+    },
+    {
+      "id": "nao-marten-lou",
+      "venue": "nao",
+      "title": "Marten Lou",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "A daytime date in the festive programme at NAŌ. Confirm the performance time and entry terms before making plans.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "more": [
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
+        "https://www.nao-restaurants.com/en/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "nao-jamie-jones",
+      "venue": "nao",
+      "title": "Jamie Jones",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "A daytime date in the festive programme at NAŌ. Confirm the performance time and entry terms before making plans.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "more": [
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
+        "https://www.nao-restaurants.com/en/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "nao-martinez",
+      "venue": "nao",
+      "title": "The Martinez Brothers",
+      "days": [
+        "2026-12-29"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "A daytime date in the festive programme at NAŌ. Confirm the performance time and entry terms before making plans.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "more": [
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
+        "https://www.nao-restaurants.com/en/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "nao-kaytranada",
+      "venue": "nao",
+      "title": "Kaytranada",
+      "days": [
+        "2026-12-30"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "A daytime date in the festive programme at NAŌ. Confirm the performance time and entry terms before making plans.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "more": [
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
+        "https://www.nao-restaurants.com/en/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "petite-cedric",
+      "venue": "petite",
+      "title": "Cedric Gervais",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music"
+      ],
+      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "petite-bedouin",
+      "venue": "petite",
+      "title": "Bedouin",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music"
+      ],
+      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "petite-elvis",
+      "venue": "petite",
+      "title": "Elvis Guetta",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music"
+      ],
+      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "petite-martinez",
+      "venue": "petite",
+      "title": "The Martinez Brothers",
+      "days": [
+        "2026-12-29"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music"
+      ],
+      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "petite-shimza",
+      "venue": "petite",
+      "title": "Shimza",
+      "days": [
+        "2026-12-30"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music"
+      ],
+      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "petite-massuma",
+      "venue": "petite",
+      "title": "Massuma",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "petite-ruckus",
+      "venue": "petite",
+      "title": "DJ Ruckus",
+      "days": [
+        "2027-01-01"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music"
+      ],
+      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "petite-arodes",
+      "venue": "petite",
+      "title": "Arodes",
+      "days": [
+        "2027-01-02"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music"
+      ],
+      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
+      ]
+    },
+    {
+      "id": "bagatelle-white",
+      "venue": "bagatelle",
+      "title": "The White Party",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://bagatelle.com/venues/st-barths/"
+      ]
+    },
+    {
+      "id": "bagatelle-jack",
+      "venue": "bagatelle",
+      "title": "Jack-E",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://bagatelle.com/venues/st-barths/"
+      ]
+    },
+    {
+      "id": "bagatelle-nico",
+      "venue": "bagatelle",
+      "title": "Nico Bernardini",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://bagatelle.com/venues/st-barths/"
+      ]
+    },
+    {
+      "id": "bagatelle-greg",
+      "venue": "bagatelle",
+      "title": "Greg Cerrone",
+      "days": [
+        "2026-12-29"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://bagatelle.com/venues/st-barths/"
+      ]
+    },
+    {
+      "id": "bagatelle-wild",
+      "venue": "bagatelle",
+      "title": "Into the Wild",
+      "days": [
+        "2026-12-30"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://bagatelle.com/venues/st-barths/"
+      ]
+    },
+    {
+      "id": "bagatelle-voyage",
+      "venue": "bagatelle",
+      "title": "Le Grand Voyage",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "19:00",
+      "more": [
+        "https://bagatelle.com/venues/st-barths/"
+      ]
+    },
+    {
+      "id": "ti-nye",
+      "venue": "ti",
+      "title": "New Year’s cabaret",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "live",
+        "celebration"
+      ],
+      "description": "Dinner and a show in Pointe Milou. Ask the house to confirm the holiday arrival time and show schedule.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "20:30",
+      "more": [
+        "https://letistbarth-sbh.com/"
+      ],
+      "article": "https://www.lofficielstbarth.com/night/the-story-of-le-ti",
+      "articleTitle": "The story of Le Ti"
+    },
+    {
+      "id": "lecafe-nye",
+      "venue": "lecafe",
+      "title": "Studio 54",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "disco",
+        "live",
+        "celebration"
+      ],
+      "description": "A disco theme with live music and a DJ. Ask about the menu, dress and access to the party.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "20:00",
+      "more": [
+        "https://www.lecafe.fr/saint-barthelemy-restaurant"
+      ]
+    },
+    {
+      "id": "sella-nye",
+      "venue": "sella",
+      "title": "Orient Express",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration"
+      ],
+      "description": "A reported New Year’s dinner at Public. Check the options for a table or a place at the counter.",
+      "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
+      "basis": "reported",
+      "start": "21:00",
+      "more": [
+        "https://sellasaintbarth.com/"
+      ]
+    },
+    {
+      "id": "airelles-salt-sound",
+      "venue": "guanahani",
+      "title": "Salt & Sound",
+      "days": [
+        "2026-12-21",
+        "2026-12-28"
+      ],
+      "period": "evening",
+      "tags": [
+        "live",
+        "music",
+        "beach",
+        "sunset",
+        "relaxed"
+      ],
+      "description": "Tapas and a live set on the sand at Grand Cul-de-Sac. Check the first set and beach access with the hotel.",
+      "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
+      "photo": "https://assets.airelles.com/images/airelles2023/zZnVi0HADVRo64zk_SaltSound1.png?auto=format%2Ccompress&rect=0%2C274%2C1053%2C1053&w=1200&h=1200",
+      "artwork": "https://assets.airelles.com/images/airelles2023/zZnVi0HADVRo64zk_SaltSound1.png?auto=format%2Ccompress&rect=0%2C274%2C1053%2C1053&w=1200&h=1200",
+      "noTable": true
+    },
+    {
+      "id": "airelles-white",
+      "venue": "guanahani",
+      "title": "Full Moon White Party",
+      "days": [
+        "2026-12-23"
+      ],
+      "period": "evening",
+      "tags": [
+        "celebration",
+        "music",
+        "live",
+        "beach",
+        "dance",
+        "dinner"
+      ],
+      "description": "Wear white for an evening of live music, fire performers and dancing on the sand. The food stations include a seafood bar and a grill.",
+      "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
+      "photo": "https://assets.airelles.com/images/airelles2023/MSo9oTr_foEP1wrh_FullMoon.png?auto=format%2Ccompress&rect=0%2C532%2C3013%2C3013&w=1200&h=1200",
+      "artwork": "https://assets.airelles.com/images/airelles2023/MSo9oTr_foEP1wrh_FullMoon.png?auto=format%2Ccompress&rect=0%2C532%2C3013%2C3013&w=1200&h=1200",
+      "more": [
+        "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2026-12-23&lang=en"
+      ]
+    },
+    {
+      "id": "airelles-eve",
+      "venue": "guanahani",
+      "title": "Christmas Eve at La Table",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration",
+        "family",
+        "relaxed"
+      ],
+      "description": "For a family gathering over a candlelit dinner. Ask for the pool deck or the dining room when enquiring.",
+      "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
+      "photo": "https://assets.airelles.com/images/airelles2023/OoHtvIm_So9VL0mO_NoelEnfants.png?auto=format%2Ccompress&rect=0%2C334%2C3022%2C3571&w=1100&h=1300",
+      "artwork": "https://assets.airelles.com/images/airelles2023/OoHtvIm_So9VL0mO_NoelEnfants.png?auto=format%2Ccompress&rect=0%2C334%2C3022%2C3571&w=1100&h=1300",
+      "more": [
+        "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2026-12-24&lang=en"
+      ]
+    },
+    {
+      "id": "airelles-christmas",
+      "venue": "guanahani",
+      "title": "Christmas lunch",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "celebration",
+        "relaxed"
+      ],
+      "description": "A Christmas buffet on the Grand Cul-de-Sac side of the island. Check the lunch seating with the hotel.",
+      "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
+      "photo": "https://assets.airelles.com/images/airelles2023/QglfrfkC9vbiZ7YE_TableChef.png?auto=format%2Ccompress&rect=110%2C0%2C2800%2C3309&w=1100&h=1300",
+      "artwork": "https://assets.airelles.com/images/airelles2023/QglfrfkC9vbiZ7YE_TableChef.png?auto=format%2Ccompress&rect=110%2C0%2C2800%2C3309&w=1100&h=1300"
+    },
+    {
+      "id": "airelles-gatsby",
+      "venue": "guanahani",
+      "title": "The Great Gatsby",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "celebration",
+        "live"
+      ],
+      "description": "A 1920s theme with stage performances and music by the beach. Ask about access, dinner arrangements and dress before committing.",
+      "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
+      "photo": "https://assets.airelles.com/images/airelles2023/S_dnW1DtAcToA2T6_GG-NYE.png?auto=format%2Ccompress&rect=0%2C491%2C5793%2C3259&w=1920&h=1080",
+      "artwork": "https://assets.airelles.com/images/airelles2023/S_dnW1DtAcToA2T6_GG-NYE.png?auto=format%2Ccompress&rect=0%2C491%2C5793%2C3259&w=1920&h=1080"
+    },
+    {
+      "id": "airelles-brunch",
+      "venue": "guanahani",
+      "title": "New Year’s Day brunch",
+      "days": [
+        "2027-01-01"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "lunch",
+        "relaxed",
+        "celebration"
+      ],
+      "description": "A slow start to January. Brunch moves to the pool for music and cocktails. Check access with the hotel.",
+      "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
+      "photo": "https://assets.airelles.com/images/airelles2023/pmHMWtbjUnyqiST6_Unknown-94.png?auto=format%2Ccompress&w=1200&h=1200",
+      "artwork": "https://assets.airelles.com/images/airelles2023/pmHMWtbjUnyqiST6_Unknown-94.png?auto=format%2Ccompress&w=1200&h=1200",
+      "more": [
+        "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2027-01-01&lang=en"
+      ]
+    },
+    {
+      "id": "carousel",
+      "venue": "wall",
+      "title": "Christmas carousel",
+      "days": [
+        "2026-12-16",
+        "2026-12-17"
+      ],
+      "period": "day",
+      "tags": [
+        "family",
+        "relaxed"
+      ],
+      "description": "A short outing with children in Gustavia before dinner. On Friday the ride moves to the village’s evening schedule.",
+      "source": "https://www.journaldesaintbarth.com/fr/actualites/culture-loisirs/village-de-noel-le-programme-du-week-end-202612111921.html",
+      "basis": "hours",
+      "start": "16:00",
+      "end": "19:00",
+      "more": [
+        "https://www.saintbarth.com/whats-happening-st-barths/"
+      ],
+      "walkIn": true
+    },
+    {
+      "id": "barry-dinner",
+      "venue": "barry-roof",
+      "title": "Dinner above the harbour",
+      "days": [
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2027-01-04",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-11",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-18"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner"
+      ],
+      "description": "Nikkei cooking and cocktails on the roof. The dance floor is downstairs and has its own hours.",
+      "source": "https://www.barrysbh.com/",
+      "start": "19:00",
+      "end": "00:00",
+      "basis": "hours"
+    },
+    {
+      "id": "barry-chesster",
+      "venue": "barry",
+      "title": "Chesster",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 26 December. Check the door and set times independently.",
+      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "more": [
+        "https://www.barrysbh.com/club/"
+      ],
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true
+    },
+    {
+      "id": "barry-guy-gerber",
+      "venue": "barry",
+      "title": "Guy Gerber",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 27 December. Check the door and set times independently.",
+      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "more": [
+        "https://www.barrysbh.com/club/"
+      ],
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true
+    },
+    {
+      "id": "barry-deep-dish",
+      "venue": "barry",
+      "title": "Deep Dish",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 28 December. Check the door and set times independently.",
+      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "more": [
+        "https://www.barrysbh.com/club/"
+      ],
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true
+    },
+    {
+      "id": "barry-nic-fanciulli",
+      "venue": "barry",
+      "title": "Nic Fanciulli",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 29 December. Check the door and set times independently.",
+      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "more": [
+        "https://www.barrysbh.com/club/"
+      ],
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true
+    },
+    {
+      "id": "barry-louie-vega",
+      "venue": "barry",
+      "title": "Louie Vega",
+      "days": [
+        "2026-12-29"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 30 December. Check the door and set times independently.",
+      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "more": [
+        "https://www.barrysbh.com/club/"
+      ],
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true
+    },
+    {
+      "id": "barry-claptone",
+      "venue": "barry",
+      "title": "Claptone",
+      "days": [
+        "2026-12-30"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 31 December. Check the door and set times independently.",
+      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "more": [
+        "https://www.barrysbh.com/club/"
+      ],
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true
+    },
+    {
+      "id": "barry-nye",
+      "venue": "barry",
+      "title": "New Year’s Eve at Barry",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 1 January. Check the door and set times independently.",
+      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "more": [
+        "https://www.barrysbh.com/club/"
+      ],
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true
+    },
+    {
+      "id": "barry-sempere",
+      "venue": "barry",
+      "title": "Sempere & Friends",
+      "days": [
+        "2027-01-01"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 2 January. Check the door and set times independently.",
+      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "more": [
+        "https://www.barrysbh.com/club/"
+      ],
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true
+    },
+    {
+      "id": "barry-mestiza",
+      "venue": "barry",
+      "title": "Mëstiza",
+      "days": [
+        "2027-01-02"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 3 January. Check the door and set times independently.",
+      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "more": [
+        "https://www.barrysbh.com/club/"
+      ],
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true
+    },
+    {
+      "id": "pablo-raf",
+      "venue": "pablo",
+      "title": "Raf",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dance"
+      ],
+      "description": "A rooftop night facing the port of Gustavia. The venue usually opens at 18:00. Check the party time and entry arrangements with Pablo.",
+      "source": "https://stbarthexperience.com/events/pablo-festive-week",
+      "basis": "reported",
+      "more": [
+        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+      ]
+    },
+    {
+      "id": "pablo-villanova",
+      "venue": "pablo",
+      "title": "Villanova & Matteo Diop",
+      "days": [
+        "2026-12-26",
+        "2027-01-01",
+        "2027-01-02"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dance"
+      ],
+      "description": "A rooftop night facing the port of Gustavia. The venue usually opens at 18:00. Check the party time and entry arrangements with Pablo.",
+      "source": "https://stbarthexperience.com/events/pablo-festive-week",
+      "basis": "reported",
+      "more": [
+        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+      ]
+    },
+    {
+      "id": "pablo-bernardini",
+      "venue": "pablo",
+      "title": "Nico Bernardini",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dance"
+      ],
+      "description": "A rooftop night facing the port of Gustavia. The venue usually opens at 18:00. Check the party time and entry arrangements with Pablo.",
+      "source": "https://stbarthexperience.com/events/pablo-festive-week",
+      "basis": "reported",
+      "more": [
+        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+      ]
+    },
+    {
+      "id": "pablo-kitty-cash",
+      "venue": "pablo",
+      "title": "Kitty Ca$h",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dance"
+      ],
+      "description": "A rooftop night facing the port of Gustavia. The venue usually opens at 18:00. Check the party time and entry arrangements with Pablo.",
+      "source": "https://stbarthexperience.com/events/pablo-festive-week",
+      "basis": "reported",
+      "more": [
+        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+      ]
+    },
+    {
+      "id": "pablo-ramyen",
+      "venue": "pablo",
+      "title": "Ramyen, Villanova & Matteo Diop",
+      "days": [
+        "2026-12-29"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dance"
+      ],
+      "description": "A rooftop night facing the port of Gustavia. The venue usually opens at 18:00. Check the party time and entry arrangements with Pablo.",
+      "source": "https://stbarthexperience.com/events/pablo-festive-week",
+      "basis": "reported",
+      "more": [
+        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+      ]
+    },
+    {
+      "id": "pablo-kaz-james",
+      "venue": "pablo",
+      "title": "Kaz James",
+      "days": [
+        "2026-12-30"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dance"
+      ],
+      "description": "A rooftop night facing the port of Gustavia. The venue usually opens at 18:00. Check the party time and entry arrangements with Pablo.",
+      "source": "https://stbarthexperience.com/events/pablo-festive-week",
+      "basis": "reported",
+      "more": [
+        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+      ]
+    },
+    {
+      "id": "pablo-moojo",
+      "venue": "pablo",
+      "title": "Moojo",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dance",
+        "celebration"
+      ],
+      "description": "A rooftop night facing the port of Gustavia. The venue usually opens at 18:00. Check the party time and entry arrangements with Pablo.",
+      "source": "https://stbarthexperience.com/events/pablo-festive-week",
+      "basis": "reported",
+      "more": [
+        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+      ]
+    },
+    {
+      "id": "carnaval-tambours",
+      "venue": "parade",
+      "title": "Carnival drummers",
+      "days": [
+        "2027-01-09",
+        "2027-01-16"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "live"
+      ],
+      "description": "The first Saturday drum parades of the carnival season. Ask the committee where the procession will pass before setting out.",
+      "source": "https://www.le97150.fr/saint-barthelemy-en/pendant-ce-temps-a-st-barth-la-revue-de-presse-vendredi-13-novembre-2026",
+      "more": [
+        "https://www.journaldesaintbarth.com/fr/actualites/culture-loisirs/carnaval-2027-le-comite-pose-les-jalons-dun-mois-complet-de-festivites-202611091301.html"
+      ],
+      "start": "20:00",
+      "end": "22:00",
+      "basis": "reported",
+      "noTable": true,
+      "check": "Route to confirm."
+    }
+  ]
+}

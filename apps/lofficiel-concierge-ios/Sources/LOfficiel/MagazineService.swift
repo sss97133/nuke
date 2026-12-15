@@ -27,7 +27,7 @@ enum MagazineService {
 
     // ─── Models ──────────────────────────────────────────────────────────────
 
-    struct Issue: Identifiable, Hashable {
+    struct Issue: Identifiable, Hashable, Codable {
         let id: String            // publication uuid
         let slug: String
         let title: String
@@ -257,10 +257,12 @@ enum MagazineService {
             .appendingPathComponent("storage/v1/object/public/\(bucket)/\(path)/page-\(page).jpg")
     }
 
-    /// Render-endpoint URL sized for a frame (reuses NukeImage's contain rule so
-    /// portrait pages are never cropped). Shelf covers ~420px, reader ~1400px.
+    /// Fetch each published JPEG directly. The fragment is a local decode size
+    /// for the contact sheet and never goes over the wire.
     static func pageRenderURL(slug: String, page: Int, width: Int) -> URL? {
-        NukeImage.thumb(pageURL(slug: slug, page: page).absoluteString, width: width)
+        let original = pageURL(slug: slug, page: page)
+        guard width < 1000 else { return original }
+        return URL(string: original.absoluteString + "#mag-width=\(max(1, width))")
     }
 
     // ─── Reads (PostgREST, anon — the public editorial layer) ────────────────
@@ -297,6 +299,8 @@ enum MagazineService {
                   r["storage_cover_path"] is String   // self-hosted only
             else { return nil }
             let meta = r["metadata"] as? [String: Any]
+            // Print proofs are part of the production archive only.
+            guard meta?["hidden"] as? Bool != true, meta?["hidden"] as? String != "true" else { return nil }
             let year: Int? = (meta?["year"] as? Int) ?? Int((meta?["year"] as? String) ?? "")
             return Issue(
                 id: id,

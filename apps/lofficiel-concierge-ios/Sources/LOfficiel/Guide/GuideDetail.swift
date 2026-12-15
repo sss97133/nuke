@@ -1,0 +1,237 @@
+import SwiftUI
+import MapKit
+import SafariServices
+
+struct GuideDetail: View {
+    let id: String
+    var brief: GuideBrief?
+    var nested = false
+    @Environment(GuideStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var showSource = false
+    @State private var showConsult = false
+    @State private var requests = RequestStore.shared
+
+    var body: some View {
+        Group {
+            if let event = store.event(id) { page(event) }
+            else {
+                ContentUnavailableView("Listing changed",systemImage:"calendar.badge.exclamationmark",
+                                       description:Text("This date is no longer in the current selection. Check with the desk."))
+            }
+        }.background(Color.roomBackground).navigationBarTitleDisplayMode(.inline)
+            .toolbarVisibility(.hidden,for:.navigationBar)
+            .sheet(isPresented:$showSource) {
+                if let event = store.event(id) { EvidenceView(event:event) }
+            }.sheet(isPresented:$showConsult) { NavigationStack { Consultation() } }
+    }
+
+    /// Share a dated house link only after this edition was read from the web.
+    /// While travelling offline, the original announcement remains shareable.
+    private func shareURL(_ event: GuideEvent) -> URL {
+        guard store.checkedOnline, var link = URLComponents(string:MagazineService.webBase + "/island/guide") else {
+            return event.programme.source
+        }
+        link.queryItems = [URLQueryItem(name:"event",value:event.id)]
+        return link.url ?? event.programme.source
+    }
+
+    private func page(_ event: GuideEvent) -> some View {
+        let p = event.programme
+        let upcoming = !event.finished(store.now)
+        let request = requests.request(for:event.key)
+        return ScrollView {
+            VStack(alignment:.leading,spacing:0) {
+                ZStack(alignment:.top) {
+                    if let image = event.image {
+                        EditionPhoto(url:image,contain:p.artwork != nil && event.isParty)
+                        LinearGradient(colors:[.black.opacity(0.27),.clear,.black.opacity(0.85)],startPoint:.top,endPoint:.bottom)
+                    } else {
+                        Color(white:0.085)
+                    }
+                    VStack {
+                        HStack {
+                            GlassButton(nested ? "Back":"Close event",nested ? "chevron.left":"xmark") { dismiss() }
+                            Spacer()
+                            ShareLink(item:shareURL(event),subject:Text(event.title),message:Text("L’Officiel St Barth · \(event.title) · \(event.place.name) · \(IslandDay.label(event.day))")) {
+                                Image(systemName:"square.and.arrow.up").frame(width:30,height:30)
+                            }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large).tint(.primary)
+                                .accessibilityLabel("Share event")
+                        }.padding(.top,17).environment(\.colorScheme,.dark)
+                        Spacer()
+                        VStack(alignment:.leading,spacing:6) {
+                            Eyebrow((p.series ?? event.place.name) + "  /  " + IslandDay.label(event.day,"d MMMM"),color:.white)
+                            Text(event.title).font(.didot(37)).tracking(-1.1).minimumScaleFactor(0.77)
+                        }.frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white).padding(.bottom,19)
+                    }.padding(.horizontal,20)
+                }.frame(minHeight:event.image == nil ? 225:354)
+                VStack(alignment:.leading,spacing:0) {
+                    if event.place.latitude != nil {
+                        Button { store.showMap(event) } label: {
+                            HStack {
+                                Image(systemName:"mappin.and.ellipse").foregroundStyle(Color.roomRed)
+                                Text(event.place.name).font(.body.weight(.medium))
+                                Spacer()
+                                Text(event.place.area).font(.subheadline).foregroundStyle(.secondary)
+                                Image(systemName:"chevron.right").font(.caption)
+                            }.frame(minHeight:60).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("event.map")
+                    } else {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(event.place.name).font(.body.weight(.medium))
+                            if let address = event.place.address, let link = Self.addressLink(address) {
+                                Link(address + " ↗",destination:link).font(.subheadline)
+                            } else { Text(event.place.area).font(.subheadline).foregroundStyle(.secondary) }
+                        }.padding(.vertical,13)
+                    }
+                    Divider()
+                    HStack {
+                        Eyebrow(IslandDay.label(event.day,"EEEE, d MMMM"))
+                        Spacer()
+                        Text("Island time").font(.caption).foregroundStyle(.secondary)
+                    }.padding(.vertical,17)
+                    if let steps = p.steps {
+                        ForEach(steps.indices,id:\.self) { i in
+                            HStack {
+                                Text(steps[i][0]).font(.subheadline.weight(.medium)).monospacedDigit().frame(minWidth:68,alignment:.leading)
+                                Text(steps[i][1]).font(.didot(22,relativeTo:.title3))
+                            }.frame(minHeight:41)
+                        }
+                    } else {
+                        Text(event.when).font(.title2.weight(.medium)).monospacedDigit()
+                        if event.isParty {
+                            Text("Festival hours. Artist set time unconfirmed.").font(.footnote).foregroundStyle(.secondary).padding(.top,6)
+                        }
+                    }
+                    if let price = event.priceLine { Text(price).font(.headline).padding(.top,12) }
+                    if let check = p.check { Text(check).font(.subheadline.weight(.medium)).padding(.top,12) }
+                    if p.basis != nil {
+                        Text(p.label).font(.subheadline.weight(.medium)).padding(.top,12)
+                    }
+                    if let minimum = p.minTable {
+                        Text("Table requests for \(minimum) or more. Check other entry with the host.")
+                            .font(.subheadline).padding(.top,12)
+                    }
+                    Divider().padding(.top,18)
+                    Button { showSource = true } label: {
+                        HStack {
+                        Text(p.basis == "hours" ? "See published hours" : p.tickets == true ? "See the festival tickets" : "See the programme").font(.subheadline.weight(.medium))
+                            Image(systemName:"arrow.up.right").font(.caption)
+                            Spacer()
+                            if let checked = p.checked ?? store.edition?.checked {
+                                Text("Checked " + IslandDay.label(checked,"d MMM")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.frame(minHeight:52).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("event.evidence")
+                    Text(p.description).font(.body).lineSpacing(3).padding(.top,8)
+                    if let article = p.article, let title = p.articleTitle {
+                        Link(destination:article) {
+                            VStack(alignment:.leading,spacing:7) {
+                                Eyebrow("From L’Officiel")
+                                Text(title + " ↗").font(.didot(22,relativeTo:.title3)).foregroundStyle(Color.roomInk)
+                            }.padding(.vertical,17)
+                        }
+                    }
+                    if let myBrief = brief ?? store.brief {
+                        let match = GuideMatch.evaluate(event,myBrief,now:store.now)
+                        Eyebrow(match.verdict).padding(.top,24)
+                        Text(match.explanation).font(.subheadline).padding(.top,6)
+                    }
+                    if upcoming {
+                        Button { showConsult = true } label: {
+                            Label("Compare other dates", systemImage:"calendar").padding(.vertical,15)
+                        }.font(.subheadline.weight(.medium))
+                    } else {
+                        Text("This event has passed.").foregroundStyle(.secondary).padding(.vertical,12)
+                    }
+                }.padding(.horizontal,21)
+            }.padding(.bottom,10)
+        }.safeAreaInset(edge:.bottom) {
+            VStack(spacing:10) {
+                HStack(spacing:11) {
+                    SaveAction(event:event).padding(4).glassEffect()
+                    if let request {
+                        Button { store.sheet = .inbox } label: {
+                            Text(RequestLadder.label(request.status) + " · View request").font(.headline)
+                                .frame(maxWidth:.infinity,minHeight:34)
+                        }.buttonStyle(.glass).controlSize(.large)
+                    } else if upcoming {
+                        NavigationLink { GuideEnquiry(event:event,brief:brief ?? store.suggestedBrief) } label: {
+                            Text(p.tickets == true ? "Ask about tickets" : "Ask L’Officiel")
+                                .font(.headline).frame(maxWidth:.infinity,minHeight:34)
+                        }.accessibilityIdentifier("event.ask").buttonStyle(.glassProminent)
+                            .tint(.roomInk).foregroundStyle(Color.roomBackground).controlSize(.large)
+                    }
+                }
+                if request == nil && upcoming {
+                    Text(store.hasSaved(id) ? "Saved to plans. No reservation made." : "Availability must be confirmed by the host.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }.padding(.horizontal,21).padding(.vertical,12)
+                .background(Color.roomBackground.ignoresSafeArea(edges:.bottom))
+        }
+    }
+
+    private static func addressLink(_ address:String) -> URL? {
+        var link = URLComponents(string:"https://maps.apple.com/")
+        link?.queryItems = [URLQueryItem(name:"q",value:address + ", Saint-Barthélemy")]
+        return link?.url
+    }
+}
+
+struct EvidenceView: View {
+    let event: GuideEvent
+    @Environment(GuideStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        let p = event.programme
+        NavigationStack {
+            ScrollView {
+                VStack(alignment:.leading,spacing:18) {
+                    if let art = p.artwork {
+                        ZStack {
+                            if let bg = p.background { EditionPhoto(url:bg) }
+                            else { Color(white:0.06) }
+                            CachedAsyncImage(url:art) { image in
+                                image.resizable().scaledToFit().padding(p.background != nil ? 20:0)
+                            } placeholder: { Text("Open the venue link below for the original.").foregroundStyle(.white).padding() }
+                                .frame(maxHeight:.infinity,alignment:p.background == nil ? .center:.bottom)
+                        }.frame(height:p.background == nil ? 255:560).clipped()
+                    }
+                    VStack(alignment:.leading,spacing:12) {
+                        Eyebrow(p.label)
+                        Text(event.title).font(.didot(31))
+                        Text(IslandDay.label(event.day,"d MMMM yyyy") + " · " + event.when).font(.body)
+                        if let check = p.checked ?? store.edition?.checked {
+                            Text("Programme checked " + IslandDay.label(check,"d MMMM yyyy") + ". Availability can change.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(([p.source] + (p.more ?? []) + [p.artwork].compactMap { $0 }).enumerated()),id:\.offset) { i,url in
+                            Divider()
+                            Link(destination:url) {
+                                HStack{
+                                    VStack(alignment:.leading,spacing:4) {
+                                        Text(url.host?.replacingOccurrences(of:"www.",with:"") ?? "Source").font(.body.weight(.medium))
+                                        Text(url.pathExtension == "pdf" ? "Menu" : url == p.artwork ? "Artwork" : i == 0 ? "Programme" : "Additional source")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName:"arrow.up.right")
+                                }.frame(minHeight:44)
+                            }.tint(.primary)
+                        }
+                        if let location = event.place.mapSource {
+                            Divider()
+                            Link("Venue location · " + (location.host ?? "Source") + " ↗",destination:location)
+                                .font(.subheadline).tint(.primary)
+                            if event.place.usesOpenStreetMap {
+                                Link("© OpenStreetMap contributors",destination:URL(string:"https://www.openstreetmap.org/copyright")!)
+                                    .font(.footnote).tint(.secondary)
+                            }
+                        }
+                    }.padding(.horizontal,21)
+                }.padding(.bottom,24)
+            }.navigationTitle(event.place.name).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement:.cancellationAction) { GuideClose() } }
+        }
+    }
+}

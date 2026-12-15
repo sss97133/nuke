@@ -292,7 +292,7 @@ struct AnalystDock: View {
         case "masthead": mastheadBody(model.spreadPages)
         default:
             if entities.credits.isEmpty && faces.isEmpty && brands.isEmpty {
-                emptyLine(sec == nil ? "The analyst hasn’t read this spread yet." : "Nothing tagged on these pages yet.")
+                emptyLine("Pinch to read a single page. Swipe or tap the edge to turn.")
             } else if expanded {
                 fullLook
             } else {
