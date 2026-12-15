@@ -315,6 +315,9 @@ it('copies a dated citation without adding private notes or an undated bid and o
   await click('.df-research button');
   const text = writeText.mock.calls[0][0];
   for (const fragment of [quote, at, 'Observed', lot(1).listingUrl, '/vehicle/' + lot(1).id]) expect(text).toContain(fragment);
+  const listing = '/vehicle/' + lot(1).id + '#listing-' + lot(5).id;
+  expect(text).toContain('https://nuke.ag' + listing);
+  expect(host.querySelector('dialog a[href*="#listing-"]')?.getAttribute('href')).toBe(listing);
   expect(text).not.toMatch(/Private research|12,000|12000/);
   expect(host.querySelector('.df-research button')?.textContent).toContain('Copied');
   await click('.df-research button');
@@ -333,9 +336,13 @@ it('a saved item outside the pool retains its source, never its past bid or dead
   expect(dialog.textContent).not.toMatch(/bid|Ends in/i);
   expect(dialog.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(saved.url);
   expect(dialog.querySelector('a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + lot(1).id + '/observation/' + lot(5).id);
+  const listing = '/vehicle/' + lot(1).id + '#listing-' + lot(5).id;
+  expect(dialog.querySelector('a[href*="#listing-"]')?.getAttribute('href')).toBe(listing);
   await click('dialog [aria-label="Close"]');
   expect(host.querySelector('dialog')).toBeNull();
   expect(host.querySelector('.df-page a')?.getAttribute('href')).toBe('/vehicle/' + lot(1).id);
+  expect(host.querySelector('.df-page a[href*="#listing-"]')?.getAttribute('href')).toBe(listing);
+  expect(readingList([saved])).toContain('https://nuke.ag' + listing);
 });
 
 it('preserves older notes and omits invalid observation links from both the page and the file', async () => {
@@ -347,7 +354,9 @@ it('preserves older notes and omits invalid observation links from both the page
   await draw('/?tab=notebook');
   expect(host.querySelectorAll('.df-page')).toHaveLength(2);
   expect(host.querySelector('.df-page a[href*="/observation/"]')).toBeNull();
+  expect(host.querySelector('.df-page a[href*="#listing-"]')).toBeNull();
   const text = readingList(pagesFrom(localStorage.getItem(notebook())));
+  expect(text).not.toContain('#listing-');
   expect(text).toContain('Earlier thought.');
   expect(text).toContain('Another note.');
   expect(text).not.toContain('/observation/');

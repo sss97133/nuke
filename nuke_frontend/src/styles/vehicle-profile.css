@@ -55,6 +55,20 @@
   --vp-sticky-top: calc(var(--vp-h-site) + var(--vp-h-masthead) + var(--vp-h-barcode));
 }
 
+/* Links from Discover open one retained listing, below the measured header. */
+.vp-listing-report, .vp-listing-report > summary, .vp-listing-unavailable {
+  scroll-margin-top: calc(var(--vp-sticky-top) + 12px);
+  overflow-wrap: anywhere;
+}
+.vp-listing-report summary { cursor: pointer; min-height: 44px; padding-block: 12px; }
+.vp-listing-report > .k-body { white-space: pre-wrap; }
+.vp-listing-report > .k-caption > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+}
+
 /* Dark mode overrides for vehicle profile tokens */
 :root[data-theme="dark"] .vehicle-profile-page {
   --vp-brg: #004225;

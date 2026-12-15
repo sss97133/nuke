@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CANONICAL_APP_ORIGIN, getVehicleProfileUrl } from '../../hooks/usePageTitle';
-import { descriptionFor, keyFor, nameOf, profileFromKey, savedObservation, type Excerpt, type Find } from './homeFinds';
+import { descriptionFor, keyFor, nameOf, profileFromKey, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLink, sourceName } from './useCapturedListings';
-import { listingFacts } from './listingLabels';
+import { listingCautions } from './listingLabels';
 
 export type Page = {
   key: string;
@@ -39,7 +39,7 @@ export function cues(text: string) {
 
 function receiptText(f: Find) {
   return f.kind === 'auction' ? f.title :
-    [f.headline, listingFacts(f.row).title, f.row.condition, f.row.city, f.row.region].filter(Boolean).join(' · ');
+    [f.headline, listingCautions(f.row), f.row.city, f.row.region].filter(Boolean).join(' · ');
 }
 
 export function clip(f: Find, note = ''): Page {
@@ -50,26 +50,27 @@ export function clip(f: Find, note = ''): Page {
 // Never derive a citation from a saved page. It can contain private text.
 export function citation(f: Find, excerpt: Excerpt | null) {
   const profile = getVehicleProfileUrl(f.id);
+  const { listing, record } = sourcePaths(f.key, excerpt?.observation);
   return [
     f.kind === 'auction' ? f.title : nameOf(f) + ' · ' + receiptText(f),
     sourceName(f.source) + ' · Observed ' + new Date(f.observed).toISOString(),
     excerpt?.detail && '“' + excerpt.detail + '”',
     excerpt && 'Recorded ' + excerpt.recorded + ' · Capture time ' + (excerpt.captured ?? 'unknown'),
     excerpt && 'Original event time and completeness unknown.',
-    f.url, profile, excerpt && profile + '/observation/' + excerpt.observation,
+    f.url, listing ? CANONICAL_APP_ORIGIN + listing : profile, record && CANONICAL_APP_ORIGIN + record,
   ].filter(Boolean).join('\n');
 }
 
 export function readingList(pages: Page[]) {
   return pages.map(p => {
-    const record = savedObservation(p.key, p.receipt?.observation);
+    const { profile, record, listing } = sourcePaths(p.key, p.receipt?.observation);
     const archive = p.receipt?.archive;
     return [
       p.title, 'Saved ' + new Date(p.savedAt).toISOString(),
       p.note && '\n' + p.note + '\n',
       p.source && sourceName(p.source),
       p.receipt && p.receipt.text + ' · Observed ' + new Date(p.receipt.observed).toISOString(),
-      archive?.earlier, p.url, profileFromKey(p.key) && getVehicleProfileUrl(p.key.split('.')[1]),
+      archive?.earlier, p.url, profile && CANONICAL_APP_ORIGIN + (listing ?? profile),
       archive && CANONICAL_APP_ORIGIN + archivePath(archive.id),
       record && CANONICAL_APP_ORIGIN + record,
     ].filter(Boolean).join('\n');

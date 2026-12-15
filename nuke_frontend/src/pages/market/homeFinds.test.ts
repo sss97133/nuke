@@ -92,6 +92,21 @@ describe('a discovery always belongs to its source listing', () => {
     expect(descriptionFor(family, history(father + ' Call 555 555 0100.'), now)).toBeNull();
   });
 
+  it('keeps a seller’s complete operating caveat ahead of a promotional line and in source order', () => {
+    const ad = readClassified(classified(1), now)!;
+    const source = { source_observation_id: ad.row.observation_id, source_url: ad.url, extraction_method: 'html_parse' };
+    const sentence = 'It runs, although the transmission appears to be stuck in second gear.';
+    const text = 'Barn find! Stored since 1991. A restoration project. Call about the stuck transmission at 555 555 0100. ' + sentence;
+    const excerpt = descriptionFor(ad, history(text, source), now);
+    expect(excerpt?.detail).toBe(sentence);
+    expect(excerpt?.text).toBe('Barn find! … Stored since 1991. … ' + sentence);
+    expect(citation(ad, excerpt)).toContain(sentence);
+    expect(citation(ad, excerpt)).not.toContain('555');
+    expect(descriptionFor(ad, history('Call about the transmission stuck in second gear at 555 555 0100.', source), now)).toBeNull();
+    expect(descriptionFor(ad, history('TransmissionAB12 stuck in gear.', source), now)).toBeNull();
+    expect(descriptionFor(ad, history('No title. No drivetrain.', source), now)?.text).toBe('No title. … No drivetrain.');
+  });
+
   it('requires the ad observation and URL and never relabels a record time as a capture', () => {
     const ad = readClassified(classified(1), now)!;
     const source = { source_observation_id: ad.row.observation_id, source_url: ad.url,
@@ -171,6 +186,21 @@ describe('private research', () => {
     expect(file).toContain('Observed ' + iso(-2));
     expect(file).not.toContain(item.photo);
     expect(readClassified(item.row, now + 3 * hour)).toBeNull();
+  });
+
+  it('keeps mileage qualifications with an ask in the notebook, export and public citation', () => {
+    for (const [odometer, expected] of [['broken', 'odometer broken'], ['rolled_over', '79,000 mi, rolled over']] as const) {
+      const item = readClassified({ ...classified(4), odometer, listing_mileage: 79000 }, now)!;
+      const saved = clip(item, 'Private question');
+      const [page] = pagesFrom(JSON.stringify([saved]));
+      for (const text of [page.receipt!.text, readingList([page]), citation(item, null)]) {
+        expect(text).toContain(expected);
+        expect(text).toContain('missing title');
+        if (odometer === 'broken') expect(text).not.toContain('79,000');
+      }
+      expect(citation(item, null)).not.toContain('Private question');
+      expect(readingList([page])).not.toContain('#listing-');
+    }
   });
 
   it('validates stored links and never lets malformed keys provide navigation targets', () => {

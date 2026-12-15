@@ -5,11 +5,11 @@ import { VehicleIdentity } from '../../components/common/MakeIdentity';
 import { Text } from '../../kit';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
-import { ageOf, listingFacts, tidyName } from './listingLabels';
+import { ageOf, listingCautions, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
 import { useFindsHistory } from './useFinds';
-import { clockLabel, hour, money, nameOf, profileFromKey, related, savedObservation, type Excerpt, type Find } from './homeFinds';
+import { clockLabel, hour, money, nameOf, related, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
 import { sourceName } from './useCapturedListings';
 import { useAdPhotos, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
@@ -96,8 +96,7 @@ export function Byline({ item, now }: { item: Find; now: number }) {
 export function Terms({ item }: { item: Find }) {
   if (item.kind !== 'ask') return null;
   const { row } = item;
-  const facts = listingFacts(row);
-  const condition = [facts.title, row.condition, row.odometer && facts.miles].filter(Boolean).join(' · ');
+  const condition = listingCautions(row);
   return <>
     <span className="df-location">{[row.city, row.region].filter(Boolean).join(', ')}</span>
     {condition && <span className="df-condition">{condition}</span>}
@@ -244,9 +243,8 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
   const [last, setLast] = useState(current);
   useEffect(() => { if (current) setLast(current); }, [current]);
   const item = current || (last?.key === findKey ? last : undefined);
-  const profile = profileFromKey(findKey);
   const saved = book.pages.find(p => p.key === findKey);
-  const record = savedObservation(findKey, saved?.receipt?.observation);
+  const { profile, record, listing } = sourcePaths(findKey, current ? account?.observation : saved?.receipt?.observation);
   const next = item && related(item, all);
   const seen = item && ageOf(new Date(item.observed).toISOString(), now);
   return <Sheet title={item ? nameOf(item) : 'Listing'} changed={findKey} close={close} back={back}>
@@ -255,6 +253,7 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
       {!waiting && <>
         <p>This listing is outside the current selection. Its availability is unknown.</p>
         {profile && <PrefetchLink to={profile} className="df-link">Open vehicle history <ArrowRight /></PrefetchLink>}
+        {listing && <PrefetchLink to={listing} className="df-link">Preserved listing text <ArrowRight /></PrefetchLink>}
         {record && <PrefetchLink to={record} className="df-link">Saved observation <ArrowRight /></PrefetchLink>}
         {saved && <a href={saved.url} {...away} className="df-link">Original listing <ArrowUpRight /></a>}
       </>}
@@ -295,9 +294,10 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
               {' '}Capture time {account.captured ? time(Date.parse(account.captured)) : 'unknown'}.</p>
             <p>Original event time and completeness unknown. Seller claims remain unverified.</p>
             <p>Extraction method {account.method ?? 'unknown'} · Extractor self-score {account.confidence ?? 'unknown'}</p>
-            <PrefetchLink className="df-link" to={'/vehicle/' + item.id + '/observation/' + account.observation}>
+            {listing && <PrefetchLink to={listing} className="df-link">Preserved listing text <ArrowRight /></PrefetchLink>}
+            {record && <PrefetchLink className="df-link" to={record}>
               Inspect the observation <ArrowRight />
-            </PrefetchLink>
+            </PrefetchLink>}
           </>}
         </details>
         <Note item={item} book={book} />
@@ -374,8 +374,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
     {book.pages.map(page => {
       const current = all.find(f => f.key === page.key);
       const hints = !page.source ? cues(page.note) : [];
-      const profile = profileFromKey(page.key);
-      const record = savedObservation(page.key, page.receipt?.observation);
+      const { profile, record, listing } = sourcePaths(page.key, page.receipt?.observation);
       const archive = page.receipt?.archive;
       return <article className="df-page" key={page.key}>
         {current && <button className="df-thumb" type="button" onClick={() => open(current)}><Photo item={current} /></button>}
@@ -389,6 +388,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
             {archive && <PrefetchLink to={archivePath(archive.id)}>Replay bids</PrefetchLink>}
             {current ? <button type="button" onClick={() => open(current)}>Read</button>
               : profile && <PrefetchLink to={profile}>Vehicle history</PrefetchLink>}
+            {listing && <PrefetchLink to={listing}>Listing text</PrefetchLink>}
             {record && <PrefetchLink to={record}>Observation</PrefetchLink>}
             {archive?.earlier && <a href={archive.earlier} {...away}>Earlier auction <ArrowUpRight size={15} /></a>}
             {page.url && <a href={page.url} {...away}>{archive?.earlier ? 'Later auction' : page.source ? sourceName(page.source) : 'Source'} <ArrowUpRight size={15} /></a>}
