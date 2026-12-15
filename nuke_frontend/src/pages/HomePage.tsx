@@ -19,6 +19,8 @@ import { Text } from '../kit';
 import { MakeIdentity } from '../components/common/MakeIdentity';
 import LoadingSkeleton from '../components/common/LoadingSkeleton';
 import FamilyMovers from './market/FamilyMovers';
+import { clearPaceSelection } from '../lib/search/marketPaceParams';
+import { inspectionParams, readInspection, type Inspection } from './market/paceSelection';
 import MarketLine, { isMarketRange, isShortRange, type MarketRange } from './market/MarketLine';
 import BrandFamilyMap, { MapViewSwitch, readBrandFamilyMap } from './market/BrandFamilyMap';
 import FamilySalesChart, { FamilyViewSwitch, matchesSaleSubModel, useFamilySales, type Sale } from './market/FamilySalesChart';
@@ -208,6 +210,7 @@ export function applyDrillStackToSearchParams(
   const effectiveAxis: FamilyFacetAxis | null =
     activeFacetAxis !== undefined ? activeFacetAxis : prevAxis;
   const next = new URLSearchParams(params);
+  clearPaceSelection(next);
   for (const k of SCOPE_PARAM_KEYS) next.delete(k);
   ['salesScope','day','series','salesOffset','salesSnapshot','salesOutcome'].forEach(k=>next.delete(k));
   const leaf = stack[stack.length - 1];
@@ -1485,6 +1488,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const setSelectedEra = useCallback((era: string | null) => {
     setSearchParams((curr) => {
       const next = new URLSearchParams(curr);
+      clearPaceSelection(next);
       if (era) next.set('era', era);
       else next.delete('era');
       ['salesScope','day','series','salesOffset','salesSnapshot','salesOutcome'].forEach(k=>next.delete(k));
@@ -1518,18 +1522,25 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const refresh = useTreemapRefresh();
   // The range buttons zoom the market line (owner, 2026-12-10: "follow the stand line graph method"); they never pick a
   // comparison. 1Y, 5Y and ALL color the map by the like-for-like 12-month move; under a year the tiles read plain.
-  const [range, setRangeState] = useState<MarketRange>(() => {
-    const r = searchParams.get('range');
-    return isMarketRange(r) ? r : '1y';
-  });
+  // The committed point belongs to navigation. A preview never changes history.
+  const rangeParam = searchParams.get('range');
+  const range: MarketRange = isMarketRange(rangeParam) ? rangeParam : '1y';
+  const inspection = useMemo(() => readInspection(searchParams), [searchParams]);
+  const inspect = useCallback((view: Inspection) => {
+    setSearchParams(curr => inspectionParams(curr, view), { preventScrollReset: true });
+  }, [setSearchParams]);
   const setRange = useCallback((r: MarketRange) => {
-    setRangeState(r);
-    setSearchParams((curr) => {
+    setSearchParams(curr => {
       const next = new URLSearchParams(curr);
       if (r === '1y') next.delete('range');
       else next.set('range', r);
+      next.delete('paceDay');
+      next.delete('paceView');
+      next.delete('paceCheck');
+      next.delete('paceBasis');
+      next.delete('pacePeer');
       return next;
-    }, { preventScrollReset: true, replace: true });
+    }, { preventScrollReset: true });
   }, [setSearchParams]);
   const requestedHorizon = (isShortRange(range) ? range : '1y') as MoverHorizon;
   const requestedBaseline = 'prior' as BaselineHorizon;
@@ -1946,17 +1957,20 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const { data: vehiclesData, loading: vehiclesLoading } = useTreemapVehicles(vehicleMake, vehicleModel, vehicleYear);
 
   // Sync URL scope changes (Back/Forward, search, lower sections) and canonical brand/family labels into drillStack.
-  const urlScopeKey = [...SCOPE_PARAM_KEYS, 'axis', 'facet'].map((k) => searchParams.get(k) ?? '').join('\x1f');
+  // Read the chart scope from this navigation immediately. The map can still
+  // be synchronising its stack after Back or a search in another instrument.
+  const paceScope = useMemo(() => drillStackFromSearchParams(searchParams, brandsData, familiesData),
+    [searchParams, brandsData, familiesData]);
   useEffect(() => {
     setDrillStackState((prev) => {
-      const fromUrl = drillStackFromSearchParams(searchParams, brandsData, familiesData);
+      const fromUrl = paceScope;
       const same = prev.length === fromUrl.length && prev.every((a, i) => {
         const b = fromUrl[i];
         return a.label === b.label && a.make === b.make && a.family === b.family && a.names === b.names && a.model === b.model && a.year === b.year;
       });
       return same ? prev : fromUrl;
     });
-  }, [urlScopeKey, brandsData, familiesData, searchParams]);
+  }, [paceScope]);
 
   // Re-key family sub-models along the active facet axis ('raw' | 'series' | 'trim' | 'body')
   const facetedFamilyModels = useMemo<TreemapNode[] | null>(() => {
@@ -2591,7 +2605,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         })}
 
         {/* Level indicator + feed shortcut; wraps under itself on a phone rather than pushing the caption off screen */}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12, flexWrap: canvasMode && isNarrow ? 'nowrap' : 'wrap', justifyContent: 'flex-end', rowGap: 6, minWidth: 0,
+        <div className={levelType === 'brands' && !isNarrow ? 'market-overview-controls' : undefined}
+          style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12, flexWrap: canvasMode && isNarrow ? 'nowrap' : 'wrap', justifyContent: 'flex-end', rowGap: 6, minWidth: 0,
           ...(canvasMode && isNarrow ? { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } : {}) }}>
           {truckMode ? <Text role="caption">{truckRead.isError ? 'Truck membership could not be read' : truckRead.isLoading ? 'Reading Truck membership…' : `${truckMembers.length.toLocaleString()} priced sale records · all years`}</Text> : activeData && marketLevel && basis === 'bat12' ? (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
@@ -3028,13 +3043,18 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       </details>
 
       {/* ─── MARKET LINE: the scope's sales pace, the range buttons zoom it (market_pace_series) ─── */}
-      {!truckMode && (
-        <MarketLine brand={currentLevel.make ?? null} familyKey={currentLevel.make && currentLevel.family ? currentLevel.family : null}
-          scopeLabel={currentLevel.make ? drillStack.filter((d) => !d.model).slice(1).map((d) => d.label).join(' ') : 'All makes'}
-          range={range} onRange={setRange} />
+      {(!truckMode || searchParams.has('paceDay')) && (
+        <MarketLine brand={paceScope[1]?.make ?? null} familyKey={paceScope[2]?.family ?? null}
+          scopeLabel={paceScope[1] ? paceScope.slice(1, paceScope[2]?.family ? 3 : 2).map(d => d.label).join(' ') : 'All makes'}
+          broaderScope={!!(paceScope.at(-1)?.year || paceScope.at(-1)?.model || selectedEra)}
+          range={range} onRange={setRange}
+          inspection={inspection} onInspect={inspect} />
       )}
 
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
+      {!phoneList && !plainTiles && levelType === 'brands' && isLoading && !activeData && (
+        <div className="market-overview-pending" aria-hidden="true" />
+      )}
       {!phoneList && !plainTiles && (canvasMakeNodes || marketLevel) && activeData && (
         <MapCallouts items={shownCallouts} windowLabel={horizonWindowLabel} clock={countsClock}
           floor={`among ${levelType === 'families' && !canvasMakeNodes ? 'families' : 'makes'} with ${calloutFloor(gateMin)}+ sales in both windows`} onPick={(name) => {
