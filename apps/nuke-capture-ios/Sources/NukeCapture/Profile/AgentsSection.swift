@@ -27,10 +27,17 @@ struct AgentsSection: View {
                 }
                 if !others.isEmpty { AgentConnectRow(agents: others, serverURL: read.serverURL) }
             } header: {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Agents")
-                    Spacer(minLength: NukeSpace.sm)
-                    Text(Self.coverage(read)).font(.caption).monospacedDigit()
+                let coverage = Text(Self.coverage(read)).font(.caption).monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Agents")
+                        Spacer(minLength: NukeSpace.sm)
+                        coverage
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Agents")
+                        coverage
+                    }
                 }
             } footer: {
                 Text(Self.footer(read))

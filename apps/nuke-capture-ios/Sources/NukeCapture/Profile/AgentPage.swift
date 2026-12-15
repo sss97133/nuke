@@ -230,7 +230,7 @@ struct AgentPage: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(AgentWords.client(connection, of: current)).font(.subheadline.weight(.medium))
-                            Text(lastUsed(connection)).font(.caption).foregroundStyle(.secondary)
+                            Text(lastSeen(connection)).font(.caption).foregroundStyle(.secondary)
                             if let day = ProfileClock.day(connection.connected_at) {
                                 Text("Connected \(day)").font(.caption).foregroundStyle(.secondary)
                             }
@@ -245,7 +245,7 @@ struct AgentPage: View {
                                                 titleVisibility: .visible) {
                                 Button("Disconnect", role: .destructive) { Task { await end(connection) } }
                             } message: {
-                                Text("This ends the sign-in \(lastUsed(connection).lowercased()). What it filed stays.")
+                                Text("This ends the sign-in \(lastSeen(connection).lowercased()). What it filed stays.")
                             }
                     }
                 }
@@ -254,8 +254,9 @@ struct AgentPage: View {
         }
     }
 
-    private func lastUsed(_ c: MyAgent.Connection) -> String {
-        VehicleFirstScreen.age(c.last_seen_at, now: Date()).map { "Last used \($0)" } ?? "Last use not recorded"
+    /// Its newest sign of life: connecting and token refreshes count, so this never says "used".
+    private func lastSeen(_ c: MyAgent.Connection) -> String {
+        VehicleFirstScreen.age(c.last_seen_at, now: Date()).map { "Last seen \($0)" } ?? "Last seen not recorded"
     }
 
     private func end(_ connection: MyAgent.Connection) async {

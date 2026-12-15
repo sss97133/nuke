@@ -96,7 +96,8 @@ final class ProfileAgentsUITests: XCTestCase {
         let writes = app.descendants(matching: .any)["fixture.writes"]
         XCTAssertTrue(header.exists, app.debugDescription)
         disconnect.tap()
-        XCTAssertTrue(text("What it filed stays.", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("This ends the sign-in last seen ", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(text("m ago. What it filed stays.", in: app).exists)
         XCTAssertFalse(writes.label.contains("disconnect_assistant"), "asking ends nothing")
         keep("Disconnect confirmation", app)
         // The question's own button is the one that can be tapped; the rows behind it can't.
