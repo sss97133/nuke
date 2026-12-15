@@ -256,12 +256,14 @@ async function deriveArchivedSale(supabase: any, selectors: ObservationInput) {
 }
 
 /**
- * What the duplicate check compares: the input without the agent that carried it. The same person's other agent sending
- * the same observation is a replay, and so is one first sent before the agent was named.
+ * What the duplicate check compares: the input without what its carrier began to add on 2026-12-15. The connector already
+ * sent {via, user_id} and now names the agent; the events API sent nothing. So the same observation sent again, by the
+ * person's other agent or after that day, is a replay.
  */
 function withoutCarrier(input: ObservationInput): ObservationInput {
   const { agent: _agent, ...observer } = input.observer_raw ?? {};
-  return observer.via === "mcp-connector" || observer.via === "api-v1-events" ? { ...input, observer_raw: observer } : input;
+  if (observer.via === "api-v1-events") return { ...input, observer_raw: undefined };
+  return observer.via === "mcp-connector" ? { ...input, observer_raw: observer } : input;
 }
 
 // deno-lint-ignore no-explicit-any

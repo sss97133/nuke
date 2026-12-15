@@ -24,12 +24,15 @@ set local lock_timeout = '2s';
 do $guard$
 declare
   v_live text := (select prosrc from pg_proc where oid = 'public.check_api_key_rate_limit(text, text)'::regprocedure);
+  v_reader text := coalesce((select prosrc from pg_proc where oid = to_regprocedure('public.my_agent_usage(integer, text)')), '');
+  v_line constant text := $t$select l.agent, l.action, l."timestamp" as at,$t$;
 begin
   if md5(v_live) <> '712d683e0b5586bbfef0b0f0833a534e' and v_live !~ 'open_api_usage' then
     raise exception 'check_api_key_rate_limit drifted from the reviewed body (%); rebuild this migration on it', md5(v_live);
   end if;
-  if coalesce((select prosrc from pg_proc where oid = to_regprocedure('public.my_agent_usage(integer, text)')), '') !~ 'by_action' then
-    raise exception 'apply 20261215131500_agent_usage.sql first: its readers are what count these rows';
+  -- The readers that count these rows, with the line the last step changes there once (or already changed by this file).
+  if length(v_reader) - length(replace(v_reader, v_line, '')) <> length(v_line) and position($t$l.resource || ' ' || l.action$t$ in v_reader) = 0 then
+    raise exception 'my_agent_usage is not the one 20261215131500_agent_usage.sql defines: apply that file first, or rebuild this one on the newer reader';
   end if;
 end $guard$;
 
@@ -66,10 +69,11 @@ begin
   v_is_call := not (
        v_action = 'recheck'                                                       -- the same request, asked again before it commits
     or (v_resource = 'mcp-connector' and (v_action in ('initialize', 'ping') or v_action ~ '/'))  -- an assistant saying hello
-    or (v_resource = 'events' and exists (                                        -- submit_vehicle_event passing the caller's key on (callerRelay.ts)
+    or exists (                                                                   -- a tool passing the caller's key on to the function that does it
           select from public.api_usage_logs l
-           where l.api_key_id = p_key_id and l.resource = 'mcp-connector' and l.action = 'submit_vehicle_event' and l.outcome is null
-             and l."timestamp" > now() - interval '1 minute')));
+           where (l.action, v_resource) in (('submit_vehicle_event', 'events'), ('accounting_books', 'ingest-observation'))
+             and l.api_key_id = p_key_id and l.resource = 'mcp-connector' and l.outcome is null
+             and l."timestamp" > now() - interval '1 minute'));
   insert into public.api_usage_logs (user_id, api_key_id, resource, action, agent, unit, units, units_done, outcome, paid_by)
   values (v_user, p_key_id, v_resource, v_action, v_agent, 'call',
           case when v_is_call then 1 else 0 end, case when v_is_call then null else 0 end, case when v_is_call then null else 'done' end,

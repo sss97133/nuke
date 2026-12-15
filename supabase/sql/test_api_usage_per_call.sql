@@ -116,6 +116,14 @@ SELECT pg_temp.ok('the events API while it runs: a step', pg_temp.row(:'relayed'
 SELECT pg_temp.ok('the photo API meanwhile: a call', pg_temp.row(:'beside') = 'vision call claude call 1 - - own_plan');
 SELECT pg_temp.ok('another key meanwhile: a call', pg_temp.row(:'other_key') = 'events call api call 1 - - api');
 SELECT pg_temp.ok('the events API afterwards: a call', pg_temp.row(:'afterwards') = 'events call claude call 1 - - own_plan');
+-- accounting_books hands it to the books intake the same way, and to nothing else.
+SELECT public.check_api_key_rate_limit('h502', 'mcp-connector:accounting_books') AS books \gset
+SELECT public.check_api_key_rate_limit('h502', 'ingest-observation:accounting_books') AS books_relayed \gset
+SELECT public.check_api_key_rate_limit('h502', 'events') AS books_beside \gset
+SELECT pg_temp.ok('the books tool: one call', public.finish_api_usage((:'books'::jsonb ->> 'usage_id')::uuid, 'done')
+  AND pg_temp.row(:'books') = 'mcp-connector accounting_books claude call 1 1 done own_plan');
+SELECT pg_temp.ok('the books intake while it runs: a step', pg_temp.row(:'books_relayed') = 'ingest-observation accounting_books claude call 0 0 done own_plan');
+SELECT pg_temp.ok('the events API while it runs: a call', pg_temp.row(:'books_beside') = 'events call claude call 1 - - own_plan');
 
 -- 5. Refusals are what they were, and leave no row.
 SELECT count(*) AS n FROM public.api_usage_logs \gset
@@ -167,8 +175,8 @@ UPDATE public.api_usage_logs SET outcome = 'done', api_key_id = NULL WHERE recei
 SET ROLE authenticated;
 SELECT set_config('test.auth_uid', pg_temp.u(1)::text, false);
 CREATE TEMP TABLE seen AS SELECT a ->> 'agent' AS agent, a -> 'usage' AS usage FROM jsonb_array_elements(public.my_agent_usage() -> 'agents') a;
-SELECT pg_temp.ok('Claude: one photo read, and seven calls without the steps: ' || (SELECT usage::text FROM seen WHERE agent = 'claude'),
-  (SELECT usage ->> 'reads' = '1' AND usage ->> 'calls' = '7' FROM seen WHERE agent = 'claude'));
+SELECT pg_temp.ok('Claude: one photo read, and nine calls without the steps: ' || (SELECT usage::text FROM seen WHERE agent = 'claude'),
+  (SELECT usage ->> 'reads' = '1' AND usage ->> 'calls' = '9' FROM seen WHERE agent = 'claude'));
 SELECT pg_temp.ok('their own code: photos as photos, calls as calls: ' || (SELECT usage::text FROM seen WHERE agent = 'api'),
   (SELECT usage ->> 'reads' = '18' AND usage ->> 'reads_asked' = '23' AND usage ->> 'calls' = '4' FROM seen WHERE agent = 'api'));
 SELECT pg_temp.ok('what Claude was asked, with no hello in it', (SELECT bool_and(x ->> 'action' !~ 'initialize|ping|/|recheck') AND count(*) FILTER (WHERE x ->> 'action' = 'submit_vehicle_event') = 1

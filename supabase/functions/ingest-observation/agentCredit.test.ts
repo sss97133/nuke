@@ -88,6 +88,8 @@ Deno.test("the agent is no part of what was observed: sent again by another agen
   same(await hash({ via: "mcp-connector", user_id: ME, agent: "claude" }), before, "Claude");
   same(await hash({ via: "mcp-connector", user_id: ME, agent: "cursor" }), before, "Cursor");
   assert(await hash({ via: "mcp-connector", user_id: SOMEONE_ELSE, agent: "claude" }) !== before, "two people's observations became one");
+  // The events API sent no observer before it named the agent: an event sent again after that day is still the same one.
+  same(await hash({ via: "api-v1-events", user_id: ME, agent: "claude" }), await hash(undefined), "an event first sent before");
   // Any other sender's use of the word stays in its hash, as it was.
   assert(await hash({ via: "agent-chat", agent: "a" }) !== await hash({ via: "agent-chat", agent: "b" }), "another sender's hash changed");
 });
