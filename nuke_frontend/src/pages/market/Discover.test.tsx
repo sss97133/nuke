@@ -190,13 +190,7 @@ it('keeps an open note editable if the lot leaves the board while writing', asyn
   expect(host.querySelector('dialog')?.textContent).not.toMatch(/bid|Ends in/i);
 });
 
-it.each([
-  { recency: { dated: 17, days_730: 5 }, expected: '17 dated · 3 undated' },
-  { recency: { dated: 20, days_730: 5 }, expected: '20 dated' },
-  { recency: { dated: 21, days_730: 5 }, expected: null },
-  { recency: { dated: 3, days_730: 5 }, expected: null },
-  { recency: null, expected: null },
-])('distinguishes all prices from known sale dates ($recency)', async ({ recency, expected }) => {
+function primeAd(recency: { dated: number; days_730: number } | null) {
   const sample = { n: 20, thin: false, p25: 8500, p50: 14000, p75: 19000, at_or_below: 1,
     as_of: at, year_from: 1975, year_to: 1975, by_source: {} };
   const until = new Date(now + 3600000).toISOString();
@@ -208,6 +202,41 @@ it.each([
     first_seen_at: at, witnessed_at: at, live_until: until, low_ask_until: until,
     position: { family: 'F-Series', family_id: lot(5).id, basis: 'asked', asked: sample, sold },
   }]);
+}
+
+it.each([100, 650])('avoids a moving first card when classifieds win the race by %i ms', async (delay) => {
+  vi.useFakeTimers();
+  try {
+    const key = ['discover', visitor(), 'board'];
+    client.removeQueries({ queryKey: key });
+    api.rpc.mockReturnValue({ abortSignal: () => new Promise(() => {}) });
+    primeAd(null);
+    await draw();
+    expect(host.querySelector('h1')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+    const fast = delay < 500;
+    expect(host.querySelector('h1')?.textContent).toBe(fast ? undefined : '$5,200 asking');
+    await act(async () => {
+      client.setQueryData(key, { syncedAt: now, auctions: [lot(1)] });
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(host.querySelector('h1')?.textContent).toBe(fast ? '35 years in one family.' : '$5,200 asking');
+    expect(host.querySelectorAll('.df-shelf .df-card')).toHaveLength(fast ? 1 : 0);
+    if (!fast) {
+      await click('[aria-label="Next story"]');
+      expect(host.querySelector('h1')?.textContent).toBe('35 years in one family.');
+    }
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([
+  { recency: { dated: 17, days_730: 5 }, expected: '17 dated · 3 undated' },
+  { recency: { dated: 20, days_730: 5 }, expected: '20 dated' },
+  { recency: { dated: 21, days_730: 5 }, expected: null },
+  { recency: { dated: 3, days_730: 5 }, expected: null },
+  { recency: null, expected: null },
+])('distinguishes all prices from known sale dates ($recency)', async ({ recency, expected }) => {
+  primeAd(recency);
   await draw();
   await click('.df-shelf .df-read');
   const evidence = host.querySelector('dialog .df-comparison details')?.textContent;

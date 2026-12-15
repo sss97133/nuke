@@ -106,6 +106,19 @@ describe('a discovery always belongs to its source listing', () => {
     expect(readClassified({ ...ebay, seller_type: null }, now)).toBeNull();
   });
 
+  it('keeps already featured ads out of the shelf on a late auction response, but never revives expired terms', () => {
+    const ads = readClassifieds([4, 5, 6, 7, 8].map(classified), [], now);
+    const first = arrange([], ads, now);
+    const opening = first.lead.map(f => f.key);
+    const lots = readAuctions([lot(1)], now, now);
+    const late = arrange(lots, ads, now, [], opening);
+    expect(late.lead.map(f => f.key)).toEqual([...opening, lots[0].key]);
+    expect(late.sections[0].items).toEqual(first.sections[0].items);
+    const expired = arrange(lots, ads.slice(1), now, [], opening);
+    expect(expired.lead.map(f => f.key)).toEqual([...opening.slice(1), lots[0].key]);
+    expect(expired.sections[0].items).toEqual(first.sections[0].items);
+  });
+
   it('diversifies by circumstance and keeps exact episode links after a deliberate open', () => {
     const a = readAuctions([lot(1), lot(1), lot(2), lot(3, '1964 Ford Galaxie Project')], now, now);
     const c = readClassifieds([classified(4), classified(5)],

@@ -27,11 +27,12 @@ async function loadPool(pool: Pool, outer: AbortSignal) {
   return publicBoard(pool, data, Date.now());
 }
 
-export function useDiscovery(viewer: string, returning?: Look[]) {
+export function useDiscovery(viewer: string, returning?: { interests: Look[]; openingAds: string[] }) {
   const { looks } = useFindsHistory();
   // Hold the opening order while the reader is here, including when a
   // detail closes. Deliberate opens influence the next visit.
-  const [interests, setInterests] = useState(returning ?? looks);
+  const [interests, setInterests] = useState(returning?.interests ?? looks);
+  const [openingAds, setOpeningAds] = useState<string[]>(returning?.openingAds ?? []);
   const [now, setNow] = useState(Date.now);
   const board = useQuery({ ...options, queryKey: ['discover', viewer, 'board'],
     queryFn: async ({ signal }) => readPulseAuctions(await loadPool('auctions', signal)) });
@@ -57,10 +58,21 @@ export function useDiscovery(viewer: string, returning?: Look[]) {
     const auctions = readAuctions(board.data?.auctions || [], board.data?.syncedAt ?? null, now);
     const asks = readClassifieds(classifieds.data || [], interests, now);
     const all: Find[] = [...auctions, ...asks];
-    return { ...arrange(auctions, asks, now, interests), all };
-  }, [board.data, classifieds.data, interests, now]);
+    return { ...arrange(auctions, asks, now, interests, openingAds), all };
+  }, [board.data, classifieds.data, interests, now, openingAds]);
 
-  return { ...selection, interests, reset: () => setInterests([]), now, board, classifieds,
+  // If both responses are close, don't flash three ads as features,
+  // then prepend them to a scroll-snapped shelf. On a slow auction read
+  // let the ads lead after half a second and keep them there for this visit.
+  const startsWithAds = !openingAds.length && selection.lead[0]?.kind === 'ask';
+  const waiting = startsWithAds && board.isLoading;
+  useEffect(() => {
+    if (!startsWithAds) return;
+    const timer = window.setTimeout(() => setOpeningAds(selection.lead.map(f => f.key)), waiting ? 500 : 0);
+    return () => clearTimeout(timer);
+  }, [startsWithAds, selection.lead, waiting]);
+
+  return { ...selection, lead: waiting ? [] : selection.lead, openingAds, interests, reset: () => setInterests([]), now, board, classifieds,
     retry: () => { void board.refetch(); void classifieds.refetch(); } };
 }
 

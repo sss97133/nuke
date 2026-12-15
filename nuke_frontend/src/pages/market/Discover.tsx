@@ -132,7 +132,7 @@ function ShelfSpace() {
   </div>;
 }
 
-type Visit = { interests: Look[]; story: string; top: number; offsets: Record<string, number> };
+type Visit = { interests: Look[]; openingAds: string[]; story: string; top: number; offsets: Record<string, number> };
 
 function FrontPage({ viewer }: { viewer: string }) {
   const navigate = useNavigate();
@@ -151,7 +151,7 @@ function FrontPage({ viewer }: { viewer: string }) {
   const [offsets] = useState({ ...visit?.offsets });
   const noteLook = useNoteLook();
   const book = useNotebook(viewer);
-  const { board, classifieds, lead, sections, all, now, retry, interests, reset } = useDiscovery(viewer, visit?.interests);
+  const { board, classifieds, lead, sections, all, now, retry, interests, openingAds, reset } = useDiscovery(viewer, visit);
   const current = all.find(x => x.key === key);
   usePageTitle(current ? nameOf(current) : notebook ? 'Notebook' : 'Discover');
   const pageTop = useRef({ home: notebook ? 0 : visit?.top ?? 0, book: notebook ? visit?.top ?? 0 : 0 });
@@ -163,7 +163,7 @@ function FrontPage({ viewer }: { viewer: string }) {
   }, [notebook]);
   const waiting = key.startsWith('ask.') ? classifieds.isLoading : board.isLoading;
   const open = (item: Find) => {
-    if (!key) client.setQueryData<Visit>(visitKey, { interests, story, top: window.scrollY, offsets: { ...offsets } });
+    if (!key) client.setQueryData<Visit>(visitKey, { interests, openingAds, story, top: window.scrollY, offsets: { ...offsets } });
     noteLook({ ...item, family: item.kind === 'ask' ? item.row.position?.family_id : null });
     params.set('find', item.key);
     const direct = !!key && depth === 0;

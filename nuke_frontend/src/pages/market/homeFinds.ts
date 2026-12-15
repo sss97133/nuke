@@ -147,7 +147,7 @@ export function readClassifieds(rows: AskRow[], looks: Look[], now: number) {
   return [...new Set([...first, ...older, ...ranked.map(c => byEvent.get(c.row.event_id)!), ...qualified])];
 }
 
-export function arrange(auctions: Auction[], asks: Ask[], now: number, interests: Look[] = []) {
+export function arrange(auctions: Auction[], asks: Ask[], now: number, interests: Look[] = [], openingAds: string[] = []) {
   const used = new Set<string>();
   const urls = new Set<string>();
   const take = (rows: Find[], count: number) => {
@@ -161,6 +161,9 @@ export function arrange(auctions: Auction[], asks: Ask[], now: number, interests
     }
     return picked;
   };
+  // An ad already shown as a feature keeps its place when auctions
+  // arrive. Resolve keys against *current* offers so terms still expire.
+  const opening = take(openingAds.flatMap(key => asks.find(f => f.key === key) ?? []), 3);
   // Feature different stories. Prefer near-term deadlines within each
   // subject, with long holds ahead of unquantified claims in that window.
   const recent = interests.filter(l => l.at <= now && now - l.at < 7 * 24 * hour);
@@ -173,6 +176,7 @@ export function arrange(auctions: Auction[], asks: Ask[], now: number, interests
   const lead = (['family', 'project', 'held', 'original', 'miles'] as const)
     .flatMap(t => take(sorted.filter(f => f.themes[0] === t), 1))
     .sort((a,b) => Number(seen.has(a.id)) - Number(seen.has(b.id)));
+  lead.unshift(...opening);
   if (!lead.length) lead.push(...take([...auctions, ...asks], 3));
   const sections = (['classified', 'project', 'family', 'held', 'original', 'miles', 'closing'] as const)
     .map(t => ({ theme: t, title: themes[t], items: take(t === 'classified' ? asks :
