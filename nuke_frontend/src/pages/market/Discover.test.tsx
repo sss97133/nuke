@@ -401,23 +401,23 @@ function preservedOffer(phrase: string) {
   }] }];
 }
 
-it('keeps a parts offer and its receipt distinct from a comparison with complete trucks', async () => {
+it('keeps a short repair disclosure and its exact source with a saved offer', async () => {
   primeAd(null);
-  client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('For parts only.'));
+  client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('Frame rot.'));
   await draw();
   const shelf = host.querySelector('.df-shelf .df-read')!;
-  expect(shelf.textContent).toContain('For parts only.');
+  expect(shelf.textContent).toContain('Frame rot.');
   expect(shelf.textContent).not.toContain('Jane');
   await click('.df-shelf .df-read');
-  expect(host.querySelector('dialog blockquote')?.textContent).toBe('“For parts only.”');
+  expect(host.querySelector('dialog blockquote')?.textContent).toBe('“Frame rot.”');
   expect(host.querySelector('dialog')?.textContent).toContain('$5,200 asking');
-  expect(host.querySelector('dialog')?.textContent).not.toMatch(/Only the search|Jane|555|below|median/);
+  expect(host.querySelector('dialog')?.textContent).not.toMatch(/Only the search|Jane|555/);
   expect(host.querySelector('dialog a[href*="#listing-"]')?.getAttribute('href')).toBe('/vehicle/' + lot(3).id + '#listing-' + lot(9).id);
   await click('dialog .df-save');
   const pages = pagesFrom(localStorage.getItem(notebook()));
   expect(pages).toHaveLength(1);
   const output = readingList(pages);
-  expect(output).toContain('For parts only.');
+  expect(output).toContain('Frame rot.');
   expect(output).toContain('#listing-' + lot(9).id);
   expect(output).toContain('/observation/' + lot(9).id);
   expect(output).not.toMatch(/Jane|555|been parked/);
@@ -443,6 +443,20 @@ it('does not present a price comparison while checking a Marketplace ad, and reu
   expect(api.rpc).toHaveBeenCalledTimes(1);
 });
 
+it('does not reintroduce a parts-only offer after the classified reader withdraws its comparison', async () => {
+  primeAd(null);
+  const classified = ['discover', visitor(), 'classifieds'];
+  client.setQueryData(classified, (rows: object[] = []) => rows.map(row =>
+    ({ ...row, condition: 'for parts only', position: null, low_ask_until: null })));
+  await draw('/?find=ask.' + lot(3).id + '.' + lot(4).id);
+  expect(host.querySelector('.df-shelf[aria-label="From the classifieds"]')).toBeNull();
+  const dialog = host.querySelector('dialog')!;
+  expect(dialog.textContent).toContain('availability is unknown');
+  expect(dialog.textContent).not.toMatch(/median|5,200/);
+  expect(dialog.querySelector('a')?.getAttribute('href')).toBe('/vehicle/' + lot(3).id);
+  expect(api.rpc).not.toHaveBeenCalledWith('get_vehicle_specs', { p_vehicle_id: lot(3).id });
+});
+
 it('keeps a structured parts-car condition even when the matched account is unavailable', async () => {
   primeAd(null);
   const classified = ['discover', visitor(), 'classifieds'];
@@ -451,7 +465,7 @@ it('keeps a structured parts-car condition even when the matched account is unav
   await draw();
   await click('.df-shelf .df-read');
   expect(host.querySelector('dialog')?.textContent).toContain('parts car');
-  expect(host.querySelector('dialog')?.textContent).not.toMatch(/Only the search|below|median/);
+  expect(host.querySelector('dialog')?.textContent).not.toMatch(/Only the search|below/);
   expect(host.querySelector('dialog a[href*="#listing-"]')).toBeNull();
   expect(host.querySelector('dialog a[href^="https://www.facebook.com/"]')).not.toBeNull();
 });
@@ -465,12 +479,12 @@ it('does not reprice a past save or insert a later quote into its terms', async 
   const [original] = pagesFrom(localStorage.getItem(notebook()));
   expect(original.receipt?.text).toContain('needs a rear end');
   await act(async () => {
-    client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('For parts only.'));
+    client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('Frame rot.'));
     client.setQueryData(['discover', visitor(), 'classifieds'], (rows: object[] = []) =>
       rows.map(row => ({ ...row, asking_price: 2400 })));
     await new Promise(resolve => setTimeout(resolve, 10));
   });
-  expect(host.querySelector('dialog blockquote')?.textContent).toContain('For parts only.');
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('Frame rot.');
   expect(host.querySelector('dialog .df-dek')?.textContent).toContain('$2,400');
   const editor = host.querySelector<HTMLTextAreaElement>('#find-note')!;
   await act(() => {

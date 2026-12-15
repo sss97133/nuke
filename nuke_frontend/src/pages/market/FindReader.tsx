@@ -9,7 +9,7 @@ import { ageOf, listingCautions, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
 import { useFindsHistory } from './useFinds';
-import { clockLabel, hour, money, nameOf, related, separatePartsOffer, sourcePaths, type Excerpt, type Find } from './homeFinds';
+import { clockLabel, hour, money, nameOf, related, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
 import { sourceName } from './useCapturedListings';
 import { useAdPhotos, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
@@ -205,7 +205,7 @@ function AskEvidence({ item, now, evidence }: {
   item: Extract<Find, { kind: 'ask' }>; now: number; evidence: Excerpt | null | undefined;
 }) {
   const { row } = item;
-  const comparison = evidence === undefined || separatePartsOffer(item, evidence) ? null : askComparison(row, now);
+  const comparison = evidence === undefined ? null : askComparison(row, now);
   const unconfirmed = !evidence && item.source !== 'craigslist';
   const terms = listingTerms(row);
   const { family, family_id: familyId, asked, sold } = row.position!;

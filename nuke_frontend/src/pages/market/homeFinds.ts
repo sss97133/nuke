@@ -2,7 +2,7 @@ import { titleFacts } from '../../lib/discoveryBoard';
 import { listingDescriptionsFromSpecs, listingDescriptionText } from '../../components/vehicle/listingDescriptions';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
 import { currentLead, rankFinds, type Look } from './finds';
-import { listingAgeLabel, tidyName } from './listingLabels';
+import { listingAgeLabel, listingPrice, tidyName } from './listingLabels';
 import type { AskRow } from './useAskBoard';
 import { sourceLink } from './useCapturedListings';
 import type { LiveAuction } from './useMarketPulse';
@@ -124,9 +124,7 @@ export function readClassified(row: AskRow, now: number): Ask | null {
   if (!photo || !url || !url.startsWith('https:') || parts.test(new URL(url).pathname.replace(/[-_]/g, ' '))) return null;
   const make = tidyName(row.make), model = tidyName(row.model);
   const title = nameOf({ year, make, model });
-  const price = row.asking_price!;
-  const amount = '$' + price.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(price) ? 0 : 2 });
-  const headline = amount + (row.price_kind === 'buy_it_now' ? ' Buy It Now' : ' asking');
+  const headline = listingPrice(row);
   return { kind: 'ask', key: keyFor(id, url, event_id), id, year, make, model, photo, url, source,
     title, themes: ['classified'], observed: Date.parse(row.witnessed_at!), headline, row };
 }
@@ -223,18 +221,10 @@ export function readsAccount(f: Find) {
     (['craigslist', 'ebay_motors'].includes(f.source) && !!f.row.observation_id);
 }
 
-const partsSale = /^(?:(?:for )?parts only|parts (?:car|truck))[.!]?$/i;
-
-export function separatePartsOffer(f: Ask, account: Excerpt | null) {
-  return partsSale.test(account?.caution || '') || !!f.row.condition?.split(' · ').some(term => partsSale.test(term.trim()));
-}
-
 // Select literal words from the published listing. Never put free-form
 // Marketplace text or eBay templates on a shelf or in a saved receipt.
 function conditionQuote(body: string) {
   const lines = body.split(/\n+|(?<=[.!?])\s+/).map(s => s.trim());
-  const partsLine = lines.find(line => partsSale.test(line));
-  if (partsLine) return partsLine;
   for (const line of lines) {
     if (/^(?:the )?(?:engine|motor|transmission) (?:is bad and )?needs (?:to be replaced|replacement|a rebuild|work)[.!]?$/i.test(line)) return line;
     if (/^(?:does not run|non[- ]?running|no title|frame rot|no (?:motor|engine)(?: or transmission)?)[.!]?$/i.test(line)) return line;
@@ -307,11 +297,12 @@ export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | 
   };
   const body = decodeHtmlEntities(listingDescriptionText(row.text)).trim();
   if (f.kind === 'ask') {
-    const caution = conditionQuote(body);
-    if (caution && (f.source !== 'craigslist' || partsSale.test(caution))) {
-      return { text: caution, detail: caution, caution, ...receipt };
+    if (f.source !== 'craigslist') {
+      // The classified reader owns price eligibility. This short quote is
+      // seller testimony only, never a classification of the offer.
+      const caution = conditionQuote(body);
+      return caution ? { text: caution, detail: caution, caution, ...receipt } : { text: '', ...receipt };
     }
-    if (f.source !== 'craigslist') return { text: '', ...receipt };
     const snippet = classifiedExcerpt(body);
     return snippet ? { ...snippet, ...receipt } : null;
   }

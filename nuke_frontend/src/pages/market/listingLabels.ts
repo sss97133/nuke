@@ -1,5 +1,14 @@
 import type { AskRow } from './useAskBoard';
 
+// The seller's stated amount can include cents. Keep the offer type
+// with that amount, independently of how medians are rounded.
+export function listingPrice(row: Pick<AskRow, 'asking_price' | 'price_kind'>, compact = false) {
+  const price = row.asking_price;
+  if (price == null || !Number.isFinite(price)) return 'Unpriced';
+  const amount = '$' + price.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(price) ? 0 : 2 });
+  return amount + (row.price_kind === 'buy_it_now' ? ' Buy It Now' : compact ? '' : ' asking');
+}
+
 // How long ago, the way a feed says it: now, 12 min, 1 h 12 min, 5 h, 2 d. Minutes count while a listing is fresh,
 // the first three hours (owner, 2026-10-15: "if listing is less than an hour put the minutes"); a full date and time is
 // noise. Unknown stays unknown.

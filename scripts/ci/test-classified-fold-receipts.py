@@ -377,6 +377,70 @@ def cover_checks(run, sql, definitions):
     check("cover function and grants restored", sql(definitions) == before)
 
 
+def parts_only_checks(run, sql):
+    up = "supabase/migrations/20261215222300_classified_parts_only.sql"
+    down = "supabase/rollbacks/20261215222300_classified_parts_only_down.sql"
+    defs = """select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig from pg_proc
+        where proname in ('classified_marketplace_ask_terms','classified_ask_finds','classified_low_ask_until')
+        order by oid"""
+    saved = sql(defs)
+    # One otherwise price-qualified fixture. No Marketplace text is public.
+    basis = """select vehicle_id,event_id,folded_at,witnessed_at,live_until,
+        md5((card-'marketplace_parts_only')::text) from classified_asks_live order by vehicle_id"""
+    prior = sql(basis)
+    terms = """select coalesce(public.classified_marketplace_ask_terms(
+        vehicle_id,url,current_price,last_seen_at)->>'marketplace_parts_only','')
+        from public.marketplace_listings"""
+    explicit = "For parts only. Frame rot. Call the seller."
+    start = f"set fixture.text='{explicit}'"
+    run("-c", start, "-f", up, "-f", up)
+    check("standalone parts-only offer recognized", sql(start + ";" + terms) == "true")
+    for line, restricted in [
+        ("PARTS ONLY!", True), ("For parts only", True), ("For parts only. No title.", True),
+        ("Not for parts only.", False), ("For parts only? No.", False),
+        ("For parts only if nobody wants the car.", False), ("Parts only available with car.", False),
+        ("For parts only. Update: no longer for parts only.", False),
+        ("For parts or repair", False), ("Needs a rear end. Could be used for parts.", False),
+        ("Selling it as a parts truck, you get the whole truck.", False),
+        ("For parts only. $450 per month.", False),
+    ]:
+        check("parts wording " + line, sql(f"set fixture.text='{line}';" + terms) == ("true" if restricted else ""))
+    for mismatch in ["vehicle_id", "url", "current_price", "last_seen_at"]:
+        other = {"vehicle_id": "gen_random_uuid()", "url": "url||'1'", "current_price": "current_price+1",
+                 "last_seen_at": "last_seen_at-interval '2 days'"}[mismatch]
+        check("reject unrelated " + mismatch, sql(start + ";" + terms.replace(mismatch, other)) == "")
+    check("unrelated fields and every clock preserved", sql(basis) == prior)
+    check("project claims remain eligible", sql("""begin;
+        update classified_asks_live set card=card-'marketplace_parts_only';
+        set role anon; select r->>'condition',r->>'low_ask_until' is not null,
+            r#>>'{position,asked,n}' is not null from jsonb_array_elements(
+            classified_ask_finds(true,false,p_make=>'Dodge',p_hours=>168)->'rows') r;rollback""")
+          == "parts truck|t|t")
+    # Recompute the mark from the checked item. It can coexist with a
+    # previously declared condition. A subsequent fold replaces the card.
+    mark = start + """;update classified_asks_live f set card=f.card||jsonb_build_object(
+        'marketplace_parts_only',classified_marketplace_ask_terms(
+           f.vehicle_id,f.card->>'url',f.current_price,f.witnessed_at)->'marketplace_parts_only')
+        where f.vehicle_id in (select vehicle_id from vehicle_card_claims);"""
+    check("a changed offer can lose the parts-only mark", sql("begin;" + mark +
+          "set fixture.text='Complete project, needs work.';" + terms + ";rollback") == "")
+    for role in ["anon", "authenticated"]:
+        for call in ["classified_ask_board(p_hours=>168)",
+                     "classified_ask_board_scoped('Dodge',p_hours=>168,p_sort=>'position')",
+                     "classified_ask_finds(false,false,p_make=>'Dodge',p_hours=>168)"]:
+            check("same warning, original price and no comparison " + role + " " + call,
+                  sql("begin;" + mark + f"""set role {role}; select r->>'condition',r->>'asking_price',
+                      r->>'position' is null,r->>'low_ask_until' is null,r::text not like '%Call the seller%'
+                      from jsonb_array_elements({call}->'rows') r
+                      where r->>'source'='facebook_marketplace'; rollback""")
+                  == "parts truck · for parts only|10000|t|t|t")
+        check("parts-only absent from recommendations and count " + role, sql("begin;" + mark + f"""
+            set role {role}; select b->>'matching',jsonb_array_length(b->'rows')
+            from (select classified_ask_finds(true,false,p_make=>'Dodge',p_hours=>168) b) x;
+            rollback""") == "0|0")
+    run("-f", down, "-f", down)
+    check("exact parts rollback and access", sql(defs) == saved and sql(basis) == prior)
+
 
 def project_terms_checks(run, sql, board, numeric, restore):
     private = "supabase/migrations/20261213143307_classified_private_seller_scope.sql"
@@ -536,6 +600,11 @@ def project_terms_checks(run, sql, board, numeric, restore):
           ordinary + ";rollback") == "t\n|good|f|t")
     check("RLS hides the condition and warning", sql(switch +
           "drop policy readable_fixture on vehicle_card_claims;" + ordinary + ";rollback") == "||f|t")
+    # Both patches are in production. Test the actual definition pair, then
+    # restore them in reverse order for the historical rollback checks.
+    run("-f", title_up)
+    parts_only_checks(run, sql)
+    run("-f", title_down)
     run("-f", frame_down, "-f", frame_down)
     check("exact frame rollback", sql(definitions) == before_frame)
     cover_checks(run, sql, definitions)

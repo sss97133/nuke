@@ -116,25 +116,25 @@ describe('a discovery always belongs to its source listing', () => {
     const ad = marketplace();
     const meta = { extraction_method: 'fb_direct_input', source_url: ad.url, recorded_observed_at: iso(-1),
       source_captured_at: null };
-    const seen = history('For parts only. Frame rot, motor needs work. Ask for Jane at 555 555 0100.', meta);
+    const seen = history('Frame rot. Motor needs work. Ask for Jane at 555 555 0100.', meta);
     const matched = descriptionFor(ad, seen, now);
-    expect(matched).toMatchObject({ observation: id(4), captured: null, detail: 'For parts only.' });
-    expect(matched?.text).toBe('For parts only.');
+    expect(matched).toMatchObject({ observation: id(4), captured: null, detail: 'Frame rot.' });
+    expect(matched?.text).toBe('Frame rot.');
     expect(citation(ad, matched)).toContain('#listing-' + id(4));
-    expect(citation(ad, matched)).not.toMatch(/Jane|555|Frame rot/);
+    expect(citation(ad, matched)).not.toMatch(/Jane|555|Motor needs work/);
     const identified = { ...ad, row: { ...ad.row, observation_id: id(41) } };
     expect(descriptionFor(identified, seen, now)).toBeNull();
     for (const change of [{ source_url: ad.url.replace('77111', '77112') }, { extraction_method: 'manual' },
       { recorded_observed_at: iso(-3) }, { recorded_observed_at: iso(1) }, { ingested_at: iso(1) }, { ingested_at: iso(-2) },
       { status: 'denied' }, { reader_truncated: true }]) {
-      expect(descriptionFor(ad, history('For parts only.', { ...meta, ...change }), now)).toBeNull();
+      expect(descriptionFor(ad, history('Frame rot.', { ...meta, ...change }), now)).toBeNull();
     }
     const original = seen[0].source_descriptions[0];
     const ambiguous = [{ ...seen[0], source_descriptions: [original, { ...original, source_observation_id: id(22) }] }];
     expect(descriptionFor(ad, ambiguous, now)).toBeNull();
   });
 
-  it('distinguishes a limited sale from a possible use, repair, negation, or private text', () => {
+  it('only quotes complete repair claims, omitting possible uses, negations and private text', () => {
     const ad = marketplace();
     const check = (sentence: string) => descriptionFor(ad, history(sentence,
       { extraction_method: 'fb_direct_input', source_url: ad.url }), now);
