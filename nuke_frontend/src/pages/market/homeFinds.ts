@@ -1,0 +1,266 @@
+import { titleFacts } from '../../lib/discoveryBoard';
+import { listingDescriptionsFromSpecs, listingDescriptionText } from '../../components/vehicle/listingDescriptions';
+import { decodeHtmlEntities } from '../../utils/htmlEntities';
+import { currentLead, rankFinds, type Look } from './finds';
+import { listingAgeLabel, tidyName } from './listingLabels';
+import type { AskRow } from './useAskBoard';
+import { sourceLink } from './useCapturedListings';
+import type { LiveAuction } from './useMarketPulse';
+
+export const themes = {
+  project: 'Projects', family: 'In the family', held: 'Twenty years or more', original: 'First owners',
+  miles: 'Low miles', classified: 'From the classifieds', closing: 'Closing within a day',
+};
+type Theme = keyof typeof themes;
+type Entry = {
+  key: string;
+  id: string;
+  year: number;
+  make: string;
+  model: string;
+  photo: string;
+  url: string;
+  source: string;
+  title: string;
+  headline: string;
+  themes: Theme[];
+  observed: number;
+};
+export type Auction = Entry & { kind: 'auction'; end: number; bid: number | null; noReserve: boolean; years: number };
+export type Ask = Entry & { kind: 'ask'; row: AskRow };
+export type Find = Auction | Ask;
+
+export const hour = 3600_000;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const parts = /\b(?:body cart|parts only|for parts|part(?:ing|ed) out|wheel set|wheels and tires|engines? only|rolling chassis|kits? only|hardtop only|washer nozzles?|wanted|service manual|repair service|literature|brochures?|tool kits?|posters?|memorabilia|scale model|pedal car|replica sign|neon sign)\b/i;
+const component = /\b(?:fiberglass top|intercooler|floor mats?|body panels?|parts|carburetors?|tailgates?|bumpers?|fenders?|interior|seat covers?|grilles?|wheels?|headlights?|doors?|dash pads?|axles?|windshields?|exhaust system|wiper motor|frames?)\s*$/i;
+export const nameOf = (f: Pick<Entry, 'year' | 'make' | 'model'>) => [f.year, f.make, f.model].join(' ');
+export const money = (dollars: number) => '$' + dollars.toLocaleString('en-US', { maximumFractionDigits: 0 });
+
+export function keyFor(id: string, url: string, event?: string) {
+  return event ? 'ask.' + id + '.' + event : 'lot.' + id + '.' + new URL(url).pathname.split('/')[2];
+}
+
+export function profileFromKey(key: string) {
+  const [kind, id, lot, extra] = key.split('.');
+  return extra == null && uuid.test(id) && ((kind === 'lot' && /^[\w-]{1,250}$/.test(lot || '')) ||
+    (kind === 'ask' && uuid.test(lot))) ? '/vehicle/' + id : null;
+}
+
+export function savedObservation(key: string, id?: string) {
+  const profile = profileFromKey(key);
+  return profile && typeof id === 'string' && uuid.test(id) ? profile + '/observation/' + id : null;
+}
+
+export function photoFor(value: string | null, source: string, id: string) {
+  if (!value) return null;
+  try {
+    const { protocol, hostname, port, username, password, pathname } = new URL(value);
+    if (protocol !== 'https:' || port || username || password) return null;
+    if (source === 'bat' && hostname === 'bringatrailer.com' && pathname.startsWith('/wp-content/uploads/')) return value;
+    if (source === 'craigslist' && hostname === 'images.craigslist.org') return value;
+    if (source === 'ebay_motors' && hostname === 'i.ebayimg.com') return value;
+    if (hostname.endsWith('.supabase.co') &&
+        pathname.startsWith('/storage/v1/object/public/vehicle-data/vehicles/' + id + '/images/')) return value;
+  } catch { /* No usable cover. */ }
+  return null;
+}
+
+// A title is testimony by the auction house. Don't work backwards from the
+// model year to claim original ownership, or from paint to condition.
+export function readLot(lot: LiveAuction, syncedAt: number | null, now: number): Auction | null {
+  const { id, year, endsAt: end } = lot;
+  if (!syncedAt || syncedAt > now + 60_000 || now - syncedAt > 45 * 60_000 ||
+      lot.house !== 'bringatrailer' || !uuid.test(id) || !(end > now) || !year || !Number.isInteger(year) ||
+      !lot.make || !lot.model || !lot.title || typeof lot.model !== 'string' ||
+      typeof lot.title !== 'string' || lot.currency !== 'USD') return null;
+  const url = sourceLink('bat', lot.listingUrl);
+  const photo = photoFor(lot.imageUrl, 'bat', id);
+  const title = decodeHtmlEntities(lot.title).trim();
+  if (!url || !url.startsWith('https:') || !photo || parts.test(title) || !title.includes(String(year))) return null;
+  const afterYear = title.split(String(year)).pop()?.trim() || '';
+  const make = afterYear.toUpperCase().startsWith(lot.make.toUpperCase() + ' ')
+    ? afterYear.slice(0, lot.make.length)
+    : tidyName(lot.make.toLowerCase().replace(/-([a-z])/g, (_, c) => '-' + c.toUpperCase()));
+  const model = decodeHtmlEntities(lot.model).replace(/4'4/g, '4×4').replace(/\s+Project\b.*$/i, '').trim();
+  if (!model || model.length > 72) return null;
+
+  const { years, family, original, project, miles } = titleFacts(title);
+  const topics: Theme[] = [];
+  if (project) topics.push('project');
+  if (family) topics.push('family');
+  if (years >= 20) topics.push('held');
+  if (original) topics.push('original');
+  if (miles) topics.push('miles');
+  if (end < now + 24 * hour) topics.push('closing');
+  if (!topics.length) return null;
+  const headline = years ? years + (family ? ' years in one family.' : ' years with one owner.')
+    : family ? 'One family since new.'
+    : original ? 'One owner since new.'
+    : project ? 'A project at auction.'
+    : miles ? miles + (miles === '1' ? ' mile' : ' miles') + ' on the clock.'
+    : lot.noReserve ? 'Offered without reserve.' : 'Closing within a day.';
+  return {
+    key: keyFor(id, url), id, year, make, model, title, photo, url, source: 'bat', observed: syncedAt,
+    kind: 'auction', headline, themes: topics, end, years, bid: lot.currentBid && lot.currentBid > 0 ? lot.currentBid : null,
+    noReserve: lot.noReserve,
+  };
+}
+
+export function readClassified(row: AskRow, now: number): Ask | null {
+  const { vehicle_id: id, year, event_id, source } = row;
+  if (!currentLead(row, now) || !year || !uuid.test(id) || !uuid.test(event_id) || row.seller_type === 'dealer' ||
+      !['craigslist', 'facebook_marketplace', 'ebay_motors'].includes(source) ||
+      (source === 'ebay_motors' && (row.seller_type !== 'private seller' || !row.observation_id)) ||
+      parts.test(row.model || '') || component.test(row.model || '')) return null;
+  // A tiny search-page price without any listing evidence is frequently
+  // a component, a deposit or a payment. Keep documented project cars.
+  if (row.asking_price! < 1000 && !row.observation_id && !row.title_status && !row.condition && !row.listing_mileage) return null;
+  const photo = photoFor(row.image, source, id);
+  const url = sourceLink(source, row.url);
+  if (!photo || !url || !url.startsWith('https:') || parts.test(new URL(url).pathname.replace(/[-_]/g, ' '))) return null;
+  const make = tidyName(row.make), model = tidyName(row.model);
+  const title = nameOf({ year, make, model });
+  return { kind: 'ask', key: keyFor(id, url, event_id), id, year, make, model, photo, url, source,
+    title, themes: ['classified'], observed: Date.parse(row.witnessed_at!), headline: money(row.asking_price!) + ' asking', row };
+}
+
+export function readAuctions(auctions: LiveAuction[], syncedAt: number | null, now: number) {
+  const pool = new Map<string, Auction>();
+  for (const lot of auctions) {
+    const f = readLot(lot, syncedAt, now);
+    if (f && !pool.has(f.id)) pool.set(f.id, f);
+  }
+  return [...pool.values()];
+}
+
+export function readClassifieds(rows: AskRow[], looks: Look[], now: number) {
+  const qualified = rows.flatMap(row => {
+    const find = readClassified(row, now);
+    return find ? [find] : [];
+  });
+  const byEvent = new Map(qualified.map(f => [f.row.event_id, f]));
+  const ranked = rankFinds(qualified.map(f => f.row), looks, now, qualified.length);
+  // Give the first visit a few older cars with actual seller testimony.
+  // Familiar models earn those places instead as the reader explores.
+  const vintage = new Date(now).getUTCFullYear() - 30;
+  const first = ranked.filter(c => c.interest > 0).sort((a,b) => b.interest - a.interest).slice(0, 2)
+    .map(c => byEvent.get(c.row.event_id)!);
+  const seen = new Set(looks.map(l => l.id));
+  const older = qualified.filter(f => f.year <= vintage && f.row.observation_id && !seen.has(f.id)).slice(0, 6);
+  // Retain every listing by event for bookmarked and previously opened links.
+  return [...new Set([...first, ...older, ...ranked.map(c => byEvent.get(c.row.event_id)!), ...qualified])];
+}
+
+export function arrange(auctions: Auction[], asks: Ask[], now: number, interests: Look[] = [], openingAds: string[] = []) {
+  const used = new Set<string>();
+  const urls = new Set<string>();
+  const take = (rows: Find[], count: number) => {
+    const picked: Find[] = [];
+    for (const f of rows) {
+      if (used.has(f.id) || urls.has(f.url)) continue;
+      used.add(f.id);
+      urls.add(f.url);
+      picked.push(f);
+      if (picked.length === count) break;
+    }
+    return picked;
+  };
+  // An ad already shown as a feature keeps its place when auctions
+  // arrive. Resolve keys against *current* offers so terms still expire.
+  const opening = take(openingAds.flatMap(key => asks.find(f => f.key === key) ?? []), 3);
+  // Feature different stories. Prefer near-term deadlines within each
+  // subject, with long holds ahead of unquantified claims in that window.
+  const recent = interests.filter(l => l.at <= now && now - l.at < 7 * 24 * hour);
+  const seen = new Set(recent.map(l => l.id));
+  const score = (f: Auction) => {
+    const familiar = recent.slice(0, 4).some(l => f.make.toLowerCase() === l.make && l.year && Math.abs(f.year - l.year) <= 15);
+    return (seen.has(f.id) ? 10000 : 0) + Math.floor((f.end - now) / (24 * hour)) * 100 - f.years - (familiar ? 120 : 0);
+  };
+  const sorted = [...auctions].sort((a,b) => score(a) - score(b));
+  const lead = (['family', 'project', 'held', 'original', 'miles'] as const)
+    .flatMap(t => take(sorted.filter(f => f.themes[0] === t), 1))
+    .sort((a,b) => Number(seen.has(a.id)) - Number(seen.has(b.id)));
+  lead.unshift(...opening);
+  if (!lead.length) lead.push(...take([...auctions, ...asks], 3));
+  const sections = (['classified', 'project', 'family', 'held', 'original', 'miles', 'closing'] as const)
+    .map(t => ({ theme: t, title: themes[t], items: take(t === 'classified' ? asks :
+      auctions.filter(f => f.themes.includes(t)), 12) })).filter(s => s.items.length);
+  return { lead, sections };
+}
+
+export function related(f: Find, all: Find[]) {
+  const others = all.filter(x => x.id !== f.id && x.url !== f.url);
+  const circumstance = f.themes.find(t => t !== 'closing' && t !== 'classified' && others.some(x => x.themes.includes(t)));
+  if (circumstance) return { title: themes[circumstance], items: others.filter(x => x.themes.includes(circumstance)).slice(0, 3) };
+  const make = others.filter(x => x.make.toLowerCase() === f.make.toLowerCase());
+  if (make.length) return { title: 'More from ' + f.make, items: make.slice(0, 3) };
+  const era = others.filter(x => Math.abs(x.year - f.year) <= 3).sort((a,b) => Math.abs(a.year - f.year) - Math.abs(b.year - f.year));
+  return { title: 'From the same era', items: era.slice(0, 3) };
+}
+
+export type Excerpt = {
+  text: string;
+  detail?: string;
+  observation: string;
+  recorded: string;
+  captured: string | null;
+  ingested: string;
+  confidence: number | null;
+  method: string | null;
+};
+
+// Show only short, complete lines about the car. A phone number, contact
+// instruction or address is not a research excerpt. Keep the seller's words.
+function hasContactNumber(line: string) {
+  const digits = line.replace(/\b(?:zero|one|two|three|four|five|six|seven|eight|nine)\b/gi, '0');
+  return /(?:\d[\s().\u2010-\u2015-]*){7}/.test(digits);
+}
+
+function classifiedExcerpt(body: string) {
+  const lines = body.split(/\n+|(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s && s.length <= 145 && !hasContactNumber(s) &&
+    !/[<>@:$]|www\.|[a-z0-9]{12,}|\b(?:call|text|contact|email|address|phone|reach|message|ask for|street|avenue|drive|lane|blvd|zip|vin|cell|name is|located at|pick up at|apt|st|ave|rd|ln|dr)\b/i.test(s) &&
+    !/\broad\b/i.test(s.replace(/\boff (?:the )?road since (?:19|20)\d\d\b/i,'')));
+  const picked = lines.filter(s => /\b(?:since (?:19|20)\d\d|barn|stor(?:ed|age)|re-?home|project|restore[ds]?|engine turns|start it|no title|no radiator|does not start|sitting|tow|needs work|no drivetrain|not run|rust|wrecked)\b/i.test(s)).slice(0, 3);
+  if (!picked.length) return null;
+  return { detail: picked[0], text: picked.join(' … ') };
+}
+
+// The vehicle reader gates the subject, public visibility and knowledge
+// clocks. Keep its qualifications and additionally match this exact ad.
+export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | null {
+  const row = listingDescriptionsFromSpecs(specs).find(r =>
+    Date.parse(r.recorded_observed_at || '') <= now && Date.parse(r.ingested_at || '') <= now &&
+    sourceLink(f.source, r.source_url)?.replace(/\/$/, '') === f.url.replace(/\/$/, '') &&
+    (f.kind === 'auction' ? r.extraction_method === 'html_description_capture'
+      : f.source === 'craigslist' && r.extraction_method === 'html_parse' && r.source_observation_id === f.row.observation_id));
+  if (!row?.recorded_observed_at || !row.ingested_at) return null;
+  const receipt = {
+    observation: row.source_observation_id, recorded: row.recorded_observed_at, ingested: row.ingested_at,
+    captured: row.source_captured_at && Date.parse(row.source_captured_at) <= now ? row.source_captured_at : null,
+    confidence: Number.isFinite(row.confidence) ? row.confidence : null,
+    method: row.extraction_method,
+  };
+  const body = decodeHtmlEntities(listingDescriptionText(row.text)).trim();
+  if (f.kind === 'ask') {
+    const snippet = classifiedExcerpt(body);
+    return snippet ? { ...snippet, ...receipt } : null;
+  }
+  // Never push links, contact information or incomplete fragments into the feature.
+  const sentences = body.slice(0, 1000).match(/.*?[.!?](?<!\bSt\.)(?=\s+[A-Z“"]|$)/g) || [];
+  const first = sentences.slice(0, 2).map(s => s.trim());
+  const copy = first.join(' ');
+  if (!copy || copy.length > 550 || /<|@|https?:|(?:\d[\s().-]*){7}/i.test(copy)) return null;
+  const detail = first.find(s => /\b(inherit\w+|mother|father|family|non-running|since|purchased|acquired|restored|original owner)\b/i.test(s) && s.length <= 160)
+    ?? first.find(s => s.length <= 160);
+  return { text: copy, detail, ...receipt };
+}
+
+export function clockLabel(item: Find, now: number) {
+  if (item.kind === 'ask') return listingAgeLabel(item.row, now);
+  const left = item.end - now;
+  if (left <= 0) return 'Scheduled close passed';
+  if (left < hour) return 'Auction ends in ' + Math.ceil(left / 60_000) + ' min';
+  if (left < 24 * hour) return 'Auction ends in ' + Math.floor(left / hour) + ' h ' + Math.floor((left % hour) / 60_000) + ' min';
+  return 'Auction ends ' + new Date(item.end).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}

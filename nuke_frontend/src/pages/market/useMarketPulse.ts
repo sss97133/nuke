@@ -250,26 +250,12 @@ export function assertPulseColumns(columns: unknown): void {
   }
 }
 
-export async function fetchPulse(): Promise<MarketPulse> {
-  const { data, error } = await supabase.rpc('market_pulse_live');
-  if (error) throw error;
+export function readPulseAuctions(data: { auctions?: unknown; columns?: unknown; synced_at?: string | null }) {
   if (!Array.isArray(data?.auctions)) throw new Error('Missing Bring a Trailer board');
-  assertPulseColumns(data?.columns);
+  assertPulseColumns(data.columns);
   const rows = data.auctions as Row[];
-  const wk = data?.baseline?.week_ago;
-  const sh = data?.baseline?.same_hour;
   return {
-    syncedAt: data?.synced_at ? Date.parse(data.synced_at) : null,
-    source: data?.source ?? '',
-    weekAgo: wk && wk.bids != null
-      ? { at: Date.parse(wk.at), bids: Number(wk.bids), n: Number(wk.n), byMake: wk.by_make ?? null, source: wk.source ?? 'live' }
-      : null,
-    sameHour: sh && sh.low != null && sh.high != null && Number(sh.weeks) > 0
-      ? {
-          hourUtc: sh.hour_utc, weekdayUtc: sh.weekday_utc, low: Number(sh.low), high: Number(sh.high), weeks: Number(sh.weeks), firstDay: sh.first_day,
-          readings: Array.isArray(sh.readings) ? sh.readings.map((r: [string, number]) => ({ day: r[0], bids: Number(r[1]) })) : [],
-        }
-      : null,
+    syncedAt: data.synced_at ? Date.parse(data.synced_at) : null,
     auctions: rows.map((r) => ({
       id: r[0],
       year: r[1],
@@ -290,6 +276,27 @@ export async function fetchPulse(): Promise<MarketPulse> {
         : null,
       serverHeat: serverHeatOf(r[17]),
     })),
+  };
+}
+
+export async function fetchPulse(): Promise<MarketPulse> {
+  const { data, error } = await supabase.rpc('market_pulse_live');
+  if (error) throw error;
+  const board = readPulseAuctions(data);
+  const wk = data?.baseline?.week_ago;
+  const sh = data?.baseline?.same_hour;
+  return {
+    ...board,
+    source: data?.source ?? '',
+    weekAgo: wk && wk.bids != null
+      ? { at: Date.parse(wk.at), bids: Number(wk.bids), n: Number(wk.n), byMake: wk.by_make ?? null, source: wk.source ?? 'live' }
+      : null,
+    sameHour: sh && sh.low != null && sh.high != null && Number(sh.weeks) > 0
+      ? {
+          hourUtc: sh.hour_utc, weekdayUtc: sh.weekday_utc, low: Number(sh.low), high: Number(sh.high), weeks: Number(sh.weeks), firstDay: sh.first_day,
+          readings: Array.isArray(sh.readings) ? sh.readings.map((r: [string, number]) => ({ day: r[0], bids: Number(r[1]) })) : [],
+        }
+      : null,
     houses: [], housesFailed: false,
     curve: (data?.curve as BidCurve | undefined) ?? null,
     thresholds: data?.thresholds && data.thresholds.hot != null

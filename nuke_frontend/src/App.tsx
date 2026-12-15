@@ -22,6 +22,8 @@ import { AuthErrorBoundary } from './components/auth/AuthErrorBoundary';
 import { track } from './lib/track';
 import { useAuth } from './hooks/useAuth';
 import { readBrandFamilyMap } from './pages/market/brandFamilyRead';
+import { isDiscoveryHome } from './lib/search/homeRoute';
+const Discover = React.lazy(() => import('./pages/market/Discover'));
 const HomePage = React.lazy(() => {
   // Start the map request while the rest of the homepage loads. Never prefetch
   // the market on a direct Feed, Garage or other tab visit.
@@ -49,21 +51,23 @@ const ShareTruck3D = React.lazy(() => import('./pages/ShareTruck3D'));
 
 const LazyFallback = <div className="p-6"><LoadingSkeleton variant="card-list" count={6} ariaLabel="Loading page" /></div>;
 
-/**
- * Home route gate — HomePage (in AppLayout) for everyone. Its first tab is the
- * live market (MarketPulse, 2026-09-27); logged-out visitors get the same market,
- * with the intake form (still at /intake) as the fallback if it can't load.
- * LandingPage is kept behind ?legacy_landing=1.
- */
+/** The front door opens on discovery. The market keeps its explicit addresses. */
 function HomeGate() {
   const { user, loading } = useAuth();
+  const params = new URLSearchParams(useLocation().search);
+  if (isDiscoveryHome(params)) {
+    return (
+      <Suspense fallback={<div className="sr-only" role="status">Opening Nuke…</div>}>
+        <AppLayout discovery><Discover /></AppLayout>
+      </Suspense>
+    );
+  }
   // Legacy links use /?tab=map, but no such tab exists — the map is /map
-  if (new URLSearchParams(window.location.search).get('tab') === 'map') {
+  if (params.get('tab') === 'map') {
     return <Navigate to="/map" replace />;
   }
   if (loading) return LazyFallback;
   if (!user) {
-    const params = new URLSearchParams(window.location.search);
     if (params.get('legacy_landing') === '1') {
       return <Suspense fallback={LazyFallback}><LandingPage /></Suspense>;
     }
