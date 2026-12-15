@@ -582,8 +582,9 @@ begin
            max(u.at) filter (where u.outcome = 'plan_limit') as plan_limit_last_at,
            sum(u.input_tokens) as input_tokens, sum(u.output_tokens) as output_tokens,
            sum(u.list_cost_usd) as list_cost_usd,
-           count(*) filter (where u.list_cost_usd is not null) as priced,
-           count(*) filter (where u.unit = 'photo' and u.outcome <> 'plan_limit') as attempts
+           -- Photos, not rows: a batch sent with a key is one row of many photos.
+           coalesce(sum(u.units) filter (where u.unit = 'photo' and u.list_cost_usd is not null), 0) as priced,
+           coalesce(sum(u.units) filter (where u.unit = 'photo' and u.outcome <> 'plan_limit'), 0) as attempts
       from used u group by u.agent
   ), payers as (
     -- As an AI provider shows it: what the plan covered, what ran on demand, what was metered on a key.
@@ -602,7 +603,8 @@ begin
       from (select u.agent, u.action,
                    coalesce(sum(u.units_done) filter (where u.unit = 'photo'), 0) as reads,
                    coalesce(sum(u.units) filter (where u.unit = 'call'), 0) as calls,
-                   count(*) filter (where u.outcome = 'failed') as failed, max(u.at) as last_at
+                   coalesce(sum(u.units - coalesce(u.units_done, 0)) filter (where u.outcome in ('done', 'failed')), 0) as failed,
+                   max(u.at) as last_at
               from used u group by u.agent, u.action) b
      group by b.agent
   ), ever as (

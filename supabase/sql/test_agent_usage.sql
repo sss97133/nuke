@@ -281,6 +281,9 @@ INSERT INTO public.api_usage_logs (user_id, api_key_id, resource, action, agent,
   (pg_temp.u(1), pg_temp.u(502), 'mcp-connector', 'submit_observation', 'claude', 'call', 1, 0, 'failed', 'own_plan'),
   (pg_temp.u(1), pg_temp.u(502), 'mcp-connector', 'query_library', 'claude', 'call', 1, NULL, NULL, 'own_plan'),
   (pg_temp.u(1), pg_temp.u(502), 'mcp-connector', 'initialize', 'claude', 'call', 0, 0, 'done', 'own_plan');
+-- And a batch their own script sent to the photo API yesterday: one row, 20 photos asked, 18 read.
+INSERT INTO public.api_usage_logs (user_id, api_key_id, resource, action, agent, unit, units, units_done, outcome, paid_by, "timestamp") VALUES
+  (pg_temp.u(1), pg_temp.u(506), 'vision', 'batch', 'api', 'photo', 20, 18, 'done', 'api', now() - interval '1 day');
 
 SET ROLE authenticated;
 SELECT set_config('test.auth_uid', pg_temp.u(1)::text, false);
@@ -305,7 +308,7 @@ SELECT pg_temp.ok('a person cannot run the writers', pg_temp.fails('SELECT publi
 CREATE TEMP TABLE seen AS SELECT public.my_agent_usage(30, 'America/Halifax') AS j;
 CREATE FUNCTION pg_temp.agent(k text) RETURNS jsonb LANGUAGE sql AS $$ SELECT a FROM seen, jsonb_array_elements(j -> 'agents') a WHERE a ->> 'agent' = k $$;
 SELECT pg_temp.ok('connected agents first, then those that worked, then those to connect: ' || string_agg(a ->> 'agent', ',' ORDER BY o),
-                  string_agg(a ->> 'agent', ',' ORDER BY o) = 'claude,other,chatgpt,cursor,grok')
+                  string_agg(a ->> 'agent', ',' ORDER BY o) = 'claude,other,chatgpt,api,cursor,grok')
   FROM seen, jsonb_array_elements(j -> 'agents') WITH ORDINALITY t(a, o);
 SELECT pg_temp.ok('claude: asked, read, plan limit days, tokens: ' || (u - 'by_day')::text, (u ->> 'reads_asked')::int = 11 AND (u ->> 'reads')::int = 5
     AND (u ->> 'plan_limit_days')::int = 2 AND (u ->> 'input_tokens')::int = 2108 AND (u ->> 'list_cost_usd')::real = 0.11::real
@@ -318,7 +321,12 @@ SELECT pg_temp.ok('what it was asked to do, photo stages and tools, without the 
   FROM (SELECT string_agg(format('%s %s/%s/%s', a ->> 'action', a ->> 'reads', a ->> 'calls', a ->> 'failed'), ', ' ORDER BY o) AS did,
                bool_and((a ->> 'last_at') IS NOT NULL) AS dated
           FROM jsonb_array_elements(pg_temp.agent('claude') #> '{usage,by_action}') WITH ORDINALITY t(a, o)) x;
-SELECT pg_temp.ok('its days add up to its total', (SELECT sum((d ->> 'reads')::int) = 5 AND sum((d ->> 'reads_asked')::int) = 11 AND sum((d ->> 'calls')::int) = 3
+SELECT pg_temp.ok('a batch of photos is its photos, not one row; it put nothing in Nuke, and code is not something to connect: ' || (a - 'connections')::text,
+    a #>> '{usage,reads_asked}' = '20' AND a #>> '{usage,reads}' = '18' AND a #>> '{usage,attempts}' = '20' AND a #>> '{usage,priced}' = '0'
+    AND a #>> '{usage,by_action,0,action}' = 'batch' AND a #>> '{usage,by_action,0,failed}' = '2' AND a #>> '{outputs,photos_read}' = '0'
+    AND a -> 'connect' = 'null' AND a #>> '{usage,by_payer,0,paid_by}' = 'api')
+  FROM pg_temp.agent('api') a;
+SELECT pg_temp.ok('Claude''s days add up to its total',(SELECT sum((d ->> 'reads')::int) = 5 AND sum((d ->> 'reads_asked')::int) = 11 AND sum((d ->> 'calls')::int) = 3
   FROM jsonb_array_elements(pg_temp.agent('claude') #> '{usage,by_day}') d));
 SELECT pg_temp.ok('produced counts work from before the window, and a photo read twice once', (pg_temp.agent('claude') #>> '{outputs,photos_read}')::int = 5
   AND (pg_temp.agent('claude') #>> '{outputs,facts}')::int = 3);
@@ -372,14 +380,14 @@ SELECT pg_temp.ok('person 2''s token is dead and person 1''s is not', (SELECT NO
   AND (SELECT is_active FROM public.api_keys WHERE id = pg_temp.u(502)) AND (SELECT refresh_token_hash IS NULL AND revoked_at IS NOT NULL FROM public.oauth_login_sessions WHERE session_id = 's-other'));
 
 -- 9. Deleting a photo keeps the usage of both its reads and forgets the photo.
-SELECT pg_temp.ok('usage rows before', (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo') = 15);
+SELECT pg_temp.ok('usage rows before', (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo') = 16);
 DELETE FROM public.vehicle_images WHERE id = pg_temp.u(1004);
-SELECT pg_temp.ok('usage rows after', (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo') = 15
-  AND (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo' AND receipt_id IS NULL) = 2);
+SELECT pg_temp.ok('usage rows after', (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo') = 16
+  AND (SELECT count(*) FROM public.api_usage_logs WHERE agent = 'claude' AND unit = 'photo' AND receipt_id IS NULL) = 2);
 
 -- 10. The revert puts the view back, takes the trigger and the job away, and keeps the rows.
 \ir revert_20261215131500_agent_usage.sql
 SELECT pg_temp.ok('reverted: the view is the old one, the trigger and the job are gone, the usage rows stay',
   md5(pg_get_viewdef('public.v_user_connections'::regclass)) = 'd7cc43c7b1349a81c2d6c670462e09a2'
   AND NOT EXISTS (SELECT FROM pg_trigger WHERE tgname = 'image_stage_receipts_usage') AND NOT EXISTS (SELECT FROM cron.job)
-  AND (SELECT count(*) FROM public.api_usage_logs) = 20);
+  AND (SELECT count(*) FROM public.api_usage_logs) = 21);
