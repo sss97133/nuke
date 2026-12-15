@@ -100,6 +100,20 @@ export function listingStateRefresh(
     const same = v === null ? cur == null : cur != null && String(cur) === String(v)
     if (!same) out[k] = v
   }
+  // vehicles.price is the legacy mixed column. The observation gap-fill used to copy this extractor's
+  // price field onto it, and before 1.4 that field held whatever amount the model read, a current bid
+  // included (dR LIVE Ram 1aa6e2a2 12,500 and 458 1a066618 800,000). On a row this extractor wrote, a price
+  // that equals the row's bid while the page states no ask is that bid: clear it. A price that equals the
+  // ask, or a recorded sale, is left alone.
+  {
+    const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v))
+    const price = num(row.price)
+    const bid = num(row.high_bid) ?? cols.high_bid
+    const sold = row.sale_status === 'sold' || row.auction_outcome === 'sold' || num(row.sale_price) !== null
+    if (price !== null && price > 0 && bid !== null && price === bid && cols.asking_price === null && num(row.asking_price) === null && !sold) {
+      out.price = null
+    }
+  }
   if (Object.keys(out).length > 0) out.extractor_version = version
   return out
 }
