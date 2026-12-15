@@ -21,15 +21,15 @@ CREATE FUNCTION public.market_measured_houses() RETURNS text[] LANGUAGE sql AS $
 CREATE MATERIALIZED VIEW public.mv_market_settling_days AS SELECT current_date::timestamptz fold_built_at,current_date-1 d,true settling;
 CREATE TABLE public.test_cars (
   id uuid PRIMARY KEY, is_public boolean DEFAULT true, deleted_at timestamptz,
-  merged_into_vehicle_id uuid, listing_kind text DEFAULT 'vehicle', status text DEFAULT 'active'
+  merged_into_vehicle_id uuid REFERENCES public.test_cars(id), listing_kind text DEFAULT 'vehicle', status text DEFAULT 'active'
 );
 CREATE TABLE public.test_photos (
-  id uuid DEFAULT gen_random_uuid(), vehicle_id uuid, thumbnail_url text, medium_url text, image_url text,
+  id uuid DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.test_cars(id), thumbnail_url text, medium_url text, image_url text,
   is_primary boolean DEFAULT true, is_sensitive boolean DEFAULT false, is_external boolean DEFAULT true,
   user_id uuid, is_video boolean DEFAULT false, eligible boolean DEFAULT true, created_at timestamptz DEFAULT current_date::timestamptz
 );
 CREATE VIEW public.vehicles AS SELECT * FROM public.test_cars;
-CREATE TABLE public.test_untrusted(vehicle_id uuid PRIMARY KEY, held boolean);
+CREATE TABLE public.test_untrusted(vehicle_id uuid PRIMARY KEY REFERENCES public.test_cars(id), held boolean);
 CREATE FUNCTION public.vehicle_sale_price_untrusted_read(uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT FROM public.test_untrusted WHERE vehicle_id=$1 AND held)
 $$;
