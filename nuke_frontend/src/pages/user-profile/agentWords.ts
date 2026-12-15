@@ -159,7 +159,7 @@ export function lines(a: MyAgent, days: number): { what: string; under: string |
   if (done) return { what: done, under: none };
   if (a.agent === 'other' && first) return { what: clientName(first, a) + (more.length ? ` and ${more.length} more` : ''), under: none };
   if (!none) return { what: `${readWords(a.usage?.reads, a.usage?.reads_asked)} in ${days} days`, under: null };
-  // Its sign-in was used, so "nothing yet" would contradict the age beside it.
+  // It was seen, so "nothing yet" would contradict the age beside it.
   return { what: a.last_active_at || some(a.usage?.calls) ? none : 'Nothing recorded yet', under: null };
 }
 

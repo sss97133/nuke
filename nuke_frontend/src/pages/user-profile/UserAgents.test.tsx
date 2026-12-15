@@ -76,7 +76,7 @@ it('opens a row in place on its usage, who paid, its photos, its cars and its si
   const links = [...node.querySelectorAll('a')].map(a => [a.textContent, a.getAttribute('href')]);
   expect(links).toContainEqual(["What's left on your plan↗", 'https://claude.example/usage']);
   expect(links).toContainEqual(['1966 Ford F-1003 facts · 2h ago', '/vehicle/car-1']);
-  expect(node.textContent).toContain('Last used 5m ago · Connected Nov 25, 2026');
+  expect(node.textContent).toContain('Last seen 5m ago · Connected Nov 25, 2026');
   expect(node.querySelectorAll('.up-squares')).toHaveLength(1); // the row hands its squares to the opened part
   expect(calls('my_agent_usage')).toHaveLength(1); // the opened part starts on the window already read
 });
@@ -148,11 +148,11 @@ it('never says an agent was not used when it filed facts or its sign-in was used
   const times = () => node.querySelectorAll('.up-agent')[1].textContent!.split('No photo reads recorded').length - 1;
   await click('Cursor');
   expect(times()).toBe(1); // said on the row, so not again under it
-  expect(node.textContent).toContain('Last used 11d ago');
+  expect(node.textContent).toContain('Last seen 11d ago');
   await click('90 days');
   expect(node.querySelector('.up-agent__detail')?.textContent).toContain('No photo reads recorded in 90 days');
   await click('Grok');
-  expect(node.textContent).toContain('Last use not recorded · Connected Nov 18, 2026');
+  expect(node.textContent).toContain('Last seen not recorded · Connected Nov 18, 2026');
   await click('ChatGPT'); // what is left on a plan does not depend on the window
   expect([...node.querySelectorAll('.up-agent__detail a')].map(a => a.getAttribute('href'))).toEqual(['https://chatgpt.example/usage']);
 });
@@ -203,7 +203,7 @@ it('reads again when the person comes back from a platform page', async () => {
 
 it('ends a sign-in only after a second press, then reads again', async () => {
   await render(); await click('Claude'); await click('Disconnect Claude');
-  expect(node.textContent).toContain('This ends the sign-in last used 5m ago. What it filed stays.');
+  expect(node.textContent).toContain('This ends the sign-in last seen 5m ago. What it filed stays.');
   expect(calls('disconnect_assistant')).toEqual([]);
   await click('Disconnect');
   expect(calls('disconnect_assistant')).toEqual([{ p_connection_id: 'sign-in-1' }]);
@@ -215,7 +215,7 @@ it('says a sign-in ended even when the read after it fails', async () => {
   replies.my_agent_usage = () => ({ data: null, error: { code: '57014' } });
   await click('Disconnect');
   expect(node.querySelector('[role="status"]')?.textContent).toBe('That sign-in has ended.');
-  expect(node.textContent).not.toContain('Last used 5m ago'); // the ended sign-in is gone from the page
+  expect(node.textContent).not.toContain('Last seen 5m ago'); // the ended sign-in is gone from the page
 });
 
 it('sends one request when the button is pressed twice in the same instant', async () => {
@@ -230,21 +230,21 @@ it('keeps two sign-ins of one agent apart: their names, their requests and what 
   const second = { id: 'sign-in-2', client: 'Claude', returns_to: 'claude.ai', connected_at: '2026-11-15T12:00:00Z', last_seen_at: '2026-12-03T14:55:00Z' };
   replies.my_agent_usage = () => ({ data: usage([{ ...claude, connections: [...claude.connections, second] }]), error: null });
   await render(); await click('Claude');
-  expect(buttons().map(named).filter(n => n?.startsWith('Disconnect'))).toEqual(['Disconnect Claude, last used 5m ago', 'Disconnect Claude, last used 12d ago']);
+  expect(buttons().map(named).filter(n => n?.startsWith('Disconnect'))).toEqual(['Disconnect Claude, last seen 5m ago', 'Disconnect Claude, last seen 12d ago']);
   let fail!: (reply: unknown) => void; fixture.rpc.mockImplementationOnce(() => new Promise(done => { fail = done; }));
-  await click('Disconnect Claude, last used 5m ago'); await click('Disconnect');
-  await click('Disconnect Claude, last used 12d ago'); // pressed while the first is still on its way
+  await click('Disconnect Claude, last seen 5m ago'); await click('Disconnect');
+  await click('Disconnect Claude, last seen 12d ago'); // pressed while the first is still on its way
   await act(async () => fail({ data: null, error: { code: '57014' } })); await settle();
   const said = [...node.querySelectorAll('.up-agent__signin')].map(s => s.textContent);
   expect(said[0]).toContain('It is still connected: the request failed.');
-  expect(said[1]).toContain('This ends the sign-in last used 12d ago.'); expect(said[1]).not.toContain('the request failed');
+  expect(said[1]).toContain('This ends the sign-in last seen 12d ago.'); expect(said[1]).not.toContain('the request failed');
 });
 
 it("hands the keyboard's focus to the question, and back when the sign-in is kept", async () => {
   await render(); await click('Claude'); await click('Disconnect Claude');
   expect(document.activeElement?.textContent).toBe('Keep it');
   await click('Keep it');
-  expect(named(document.activeElement!)).toBe('Disconnect Claude, last used 5m ago');
+  expect(named(document.activeElement!)).toBe('Disconnect Claude, last seen 5m ago');
   replies.my_agent_usage = () => ({ data: usage([{ ...claude, connected: false, connections: [] }]), error: null });
   await click('Disconnect Claude'); await act(async () => { const b = buttons().find(x => named(x) === 'Disconnect')!; b.focus(); b.click(); }); await settle();
   expect(document.activeElement?.textContent).toBe('That sign-in has ended.');
