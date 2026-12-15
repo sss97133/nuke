@@ -58,6 +58,12 @@ export interface AgentReading {
 export interface AgentCar { vehicle_id: string; vehicle: string | null; facts: number | null; newest_at: string | null }
 /** `cars` comes on the first page only. */
 export interface AgentOutputs { photos: AgentReading[]; cars?: AgentCar[] | null; next_before: number | null }
+/** The same answer once one sign-in has ended, so the page never waits for another read to say so. */
+export const withoutConnection = (read: MyAgents, id: string): MyAgents => ({ ...read, agents: read.agents.map(a => {
+  const left = (a.connections ?? []).filter(c => c.id !== id);
+  return left.length === (a.connections ?? []).length ? a : { ...a, connections: left, connected: left.length > 0 };
+}) });
+
 /** One photo and every read the agent finished on it, newest first: two reads of a photo are one tile. */
 export interface AgentPhoto { id: string; readings: AgentReading[] }
 
@@ -72,7 +78,7 @@ export function foldPhotos(readings: AgentReading[], into: AgentPhoto[] = []): A
 }
 
 const some = (n: number | null | undefined): number | null => (typeof n === 'number' && n > 0 ? n : null);
-const joined = (parts: (string | null | undefined | false)[]): string | null => parts.filter(Boolean).join(' · ') || null;
+const joined = (parts: (string | 0 | false | null | undefined)[]): string | null => parts.filter(Boolean).join(' · ') || null;
 const count = (n: number) => n.toLocaleString('en-US');
 
 /** A platform's own page, opened only when it is a web address. */
@@ -83,7 +89,7 @@ export const isConnected = (a: MyAgent) => a.connected === true;
 export const hasWorked = (a: MyAgent) => a.connect == null || a.usage != null || [a.outputs?.photos_read, a.outputs?.facts, a.outputs?.cars].some(n => some(n) !== null);
 /** Connected, or has something to show for itself. An ended sign-in that did nothing is neither. */
 export const agentRows = (read: MyAgents) => read.agents.filter(a => isConnected(a) || hasWorked(a));
-/** Never used and not connected: offered in one row. */
+/** Not connected, with nothing to show: offered in one row. */
 export const connectable = (read: MyAgents) => read.agents.filter(a => !isConnected(a) && !hasWorked(a) && a.connect != null);
 
 // ── The window in day squares ──
@@ -137,24 +143,24 @@ export function did(a: MyAgent): string | null {
 
 export const clientName = (c: AgentConnection, a: MyAgent) => joined([c.client ?? a.name, a.agent === 'other' && c.returns_to]) ?? a.name;
 
-/** What stands where the squares would, when there are none to draw. */
+/** What stands where the squares would, when there are none to draw. It speaks for the reads Nuke recorded and nothing
+ *  else: an agent can file facts, or use its sign-in, without one. */
 export function noReads(a: MyAgent, days: number): string | null {
   if (some(a.usage?.reads_asked)) return null;
   const calls = some(a.usage?.calls);
-  return `${calls ? plural(calls, 'call') : 'No use recorded'} in ${days} days`;
+  return `${calls ? plural(calls, 'call') : 'No photo reads recorded'} in ${days} days`;
 }
 
 /** The row's second line, and what stands under it when there are no squares to draw. Nothing is said twice. An agent
  *  Nuke does not know by name is told apart by its client and where it signs in. One with no counts says what the window
  *  holds, never that it made nothing: the server counts facts a few cars at a time. */
-export function lines(a: MyAgent, days: number, now = Date.now()): { what: string; under: string | null } {
+export function lines(a: MyAgent, days: number): { what: string; under: string | null } {
   const none = noReads(a, days), done = did(a), [first, ...more] = a.connections ?? [];
   if (done) return { what: done, under: none };
   if (a.agent === 'other' && first) return { what: clientName(first, a) + (more.length ? ` and ${more.length} more` : ''), under: none };
   if (!none) return { what: `${readWords(a.usage?.reads, a.usage?.reads_asked)} in ${days} days`, under: null };
-  // Active only before the window: something was recorded once, so it isn't "yet".
-  const before = a.last_active_at ? now - Date.parse(a.last_active_at) > days * DAY_MS : false;
-  return { what: before || some(a.usage?.calls) ? none : 'Nothing recorded yet', under: null };
+  // Its sign-in was used, so "nothing yet" would contradict the age beside it.
+  return { what: a.last_active_at || some(a.usage?.calls) ? none : 'Nothing recorded yet', under: null };
 }
 
 export const hitLimitOn = (a: MyAgent, day: string) => (a.usage?.by_day ?? []).some(d => d.day === day && d.plan_limit === true);
@@ -168,11 +174,10 @@ export function readWords(reads: number | null | undefined, asked: number | null
 /** "Dec 12". A calendar day has no clock, so it is never moved into the viewer's zone. */
 export const dayName = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
-/** One day: "Dec 12: 1 of 2 photo reads finished, plan limit hit". */
+/** One day: "Dec 12: 1 of 2 photo reads finished, plan limit hit". A call can hit the limit on a day without reads. */
 export function dayWords(day: string, usage: AgentUsage): string {
   const d = usage.by_day?.find(x => x.day === day);
-  if (!d || !some(d.reads_asked)) return `${dayName(day)}: no photo reads`;
-  return `${dayName(day)}: ${readWords(d.reads, d.reads_asked)}${d.plan_limit ? ', plan limit hit' : ''}`;
+  return `${dayName(day)}: ${some(d?.reads_asked) ? readWords(d?.reads, d?.reads_asked) : 'no photo reads'}${d?.plan_limit ? ', plan limit hit' : ''}`;
 }
 
 /** "rust_severity" → "Rust severity". */
@@ -254,9 +259,10 @@ export const last = (iso: string | null | undefined, now = Date.now()): string |
   return said?.endsWith('ago') ? `last ${said}` : said;
 };
 
-/** What the rows count and what a square is, once for the whole section. With neither on screen, what connecting does. */
-export function footer(read: MyAgents): string {
-  const rows = agentRows(read), drawn = rows.filter(a => some(a.usage?.reads_asked));
+/** What the rows count and what their squares are, once for the whole section. The opened agent draws its own squares, for
+ *  its own range, and says so itself. With neither on screen, what connecting does. */
+export function footer(read: MyAgents, opened: string | null = null): string {
+  const rows = agentRows(read), drawn = rows.filter(a => a.agent !== opened && some(a.usage?.reads_asked));
   const parts = [rows.some(a => did(a)) && 'counts are all time', drawn.length > 0 && `squares are photo reads a day for ${read.days} days`].filter(Boolean);
   if (!parts.length) return 'A connected agent files what it finds about your cars, on your own plan.';
   return `${plain(parts.join('; '))}.${drawn.some(a => some(a.usage?.plan_limit_days)) ? ' Orange means its plan ran out.' : ''}`;
@@ -272,6 +278,12 @@ const FIELDS: [string, string, Record<string, string>][] = [
   ['rust_severity', 'Rust', { none: 'None observed', surface: 'Surface rust' }],
   ['completeness', 'Assembly', { partial: 'Partially assembled' }],
 ];
+
+/** A tile's name: what the read said or first answered, the car, and when. */
+export function tileName(photo: AgentPhoto): string {
+  const car = photo.readings.find(r => r.vehicle_id), said = photo.readings.map(r => r.said ?? answerValues(r)[0]?.[1]).find(Boolean);
+  return [said?.replace(/\.$/, '') ?? 'Photo', car ? car.vehicle : 'not on a car yet', age(photo.readings[0].at)].filter(Boolean).join(', ');
+}
 
 /** What its closed questions were answered with; a key or code this page does not know reads as plain words, never dropped. */
 export function answerValues(reading: AgentReading): [string, string][] {

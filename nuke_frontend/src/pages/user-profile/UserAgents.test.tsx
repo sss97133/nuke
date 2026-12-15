@@ -87,7 +87,7 @@ it("shows only the person's own photos that came back by id, with what the agent
   expect(table).toBe('vehicle_images');
   expect(asked.slice(1)).toEqual([['in', 'id', [shown, hidden]], ['eq', 'user_id', me], ['not', 'is_sensitive', 'is', true], ['not', 'is_superseded', 'is', true]]);
   const tiles = [...node.querySelectorAll<HTMLButtonElement>('.up-agent__photos > button')];
-  expect(tiles.map(named)).toEqual(['A red truck in a driveway.']);
+  expect(tiles.map(named)).toEqual(['A red truck in a driveway, not on a car yet, 2h ago']);
   await act(async () => tiles[0].click());
   expect(node.querySelector('figure')?.textContent).toBe('claude-synthetic-1 · 2h agoA red truck in a driveway.RustSurface rustNot on a car yet');
 });
@@ -100,13 +100,77 @@ it('follows the cursor past a page with no photo to show', async () => {
   expect(node.textContent).not.toContain('More photos');
 });
 
+it('offers the older photos when none of the newest can be shown', async () => {
+  replies.my_agent_outputs = ({ p_before }) => ({ data: outputs([reading((p_before ?? 100) - 1, hidden)], (p_before ?? 100) - 1), error: null });
+  await render(); await click('Claude');
+  expect(calls('my_agent_outputs')).toHaveLength(5); // it stops looking by itself
+  expect(node.querySelectorAll('.up-agent__photos > button')).toHaveLength(0);
+  replies.my_agent_outputs = () => ({ data: outputs([reading(4, shown)], null), error: null });
+  await click('More photos');
+  expect(node.querySelectorAll('.up-agent__photos > button')).toHaveLength(1);
+  expect(buttons().map(named)).toContain('No older photos'); // the pressed button stays, so the focus does
+});
+
 it('changes the window and reads the chosen day', async () => {
   await render(); await click('Claude'); await click('7 days');
   expect(calls('my_agent_usage').map(a => a.p_days)).toEqual([30, 7]);
   const squares = node.querySelector('.up-squares')!;
   expect(squares.querySelectorAll('rect[data-level]')).toHaveLength(7);
   await act(async () => { squares.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
-  expect(node.querySelector('.up-agent__reads')?.textContent).toBe('Dec 14: 8 photo reads');
+  const picked = () => node.querySelector('.up-agent__reads')?.textContent;
+  expect(picked()).toBe('Dec 14: 8 photo reads');
+  const press = (key: string) => act(async () => { squares.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+  const seen = []; for (const key of ['Home', 'ArrowDown', 'ArrowUp', 'End', 'ArrowRight']) { await press(key); seen.push(picked()); }
+  expect(seen).toEqual(['Dec 9: no photo reads', 'Dec 9: no photo reads', 'Dec 10: no photo reads', 'Dec 15: 1 of 3 photo reads finished, plan limit hit', 'Dec 15: 1 of 3 photo reads finished, plan limit hit']);
+});
+
+it('speaks for the squares on the rows only, and explains orange once', async () => {
+  await render();
+  const foot = () => [...node.querySelectorAll('.up-agent__note')].at(-1)?.textContent, orange = () => node.textContent!.split('Orange means').length - 1;
+  expect(foot()).toBe('Counts are all time; squares are photo reads a day for 30 days. Orange means its plan ran out.');
+  await click('Claude'); await click('90 days');
+  expect(node.querySelectorAll('.up-squares rect[data-level]')).toHaveLength(90);
+  expect(foot()).toBe('Counts are all time.');
+  expect(orange()).toBe(1);
+});
+
+it('never says an agent was not used when it filed facts or its sign-in was used', async () => {
+  const at = '2026-12-04T15:00:00Z', quiet = (agent: string, name: string, over = {}) => idle(agent, name, { connected: true, connections: [{ id: agent, client: name, returns_to: null, connected_at: '2026-11-18T12:00:00Z', last_seen_at: null }], ...over });
+  replies.my_agent_usage = ({ p_days }) => ({ data: usage([
+    idle('chatgpt', 'ChatGPT', { outputs: { photos_read: 0, facts: 640, cars: 3, newest_at: at }, last_active_at: at, plan_usage_url: 'https://chatgpt.example/usage' }),
+    quiet('cursor', 'Cursor', { last_active_at: at, connections: [{ id: 'cursor', client: 'Cursor', returns_to: null, connected_at: '2026-11-18T12:00:00Z', last_seen_at: at }] }),
+    quiet('grok', 'Grok'),
+  ], p_days), error: null });
+  replies.my_agent_outputs = () => ({ data: { photos: [], cars: [], next_before: null }, error: null });
+  await render();
+  expect([...node.querySelectorAll('.up-agent__open')].map(row => row.textContent)).toEqual([
+    'ChatGPT640 facts on 3 cars11d agoNo photo reads recorded in 30 days', 'CursorConnectedNo photo reads recorded in 30 days11d ago', 'GrokConnectedNothing recorded yet']);
+  const times = () => node.querySelectorAll('.up-agent')[1].textContent!.split('No photo reads recorded').length - 1;
+  await click('Cursor');
+  expect(times()).toBe(1); // said on the row, so not again under it
+  expect(node.textContent).toContain('Last used 11d ago');
+  await click('90 days');
+  expect(node.querySelector('.up-agent__detail')?.textContent).toContain('No photo reads recorded in 90 days');
+  await click('Grok');
+  expect(node.textContent).toContain('Last use not recorded · Connected Nov 18, 2026');
+  await click('ChatGPT'); // what is left on a plan does not depend on the window
+  expect([...node.querySelectorAll('.up-agent__detail a')].map(a => a.getAttribute('href'))).toEqual(['https://chatgpt.example/usage']);
+});
+
+it('keeps the plan limit on a day that had calls and no photo reads', async () => {
+  replies.my_agent_usage = () => ({ data: usage([{ ...claude, usage: { ...worked, by_day: [day('2026-12-13', 0, 0, true), ...worked.by_day] } }]), error: null });
+  await render();
+  expect([...node.querySelectorAll('.up-squares title')].map(t => t.textContent)).toContain('Dec 13: no photo reads, plan limit hit');
+});
+
+it('opens the rest of a long list and closes it again with the same button', async () => {
+  const many = ['a', 'b', 'c', 'd', 'e', 'f'].map(action => ({ action, reads: 0, calls: 1, failed: 0 }));
+  replies.my_agent_usage = () => ({ data: usage([{ ...claude, usage: { ...worked, by_action: many } }]), error: null });
+  await render(); await click('Claude');
+  const shownRows = () => [...node.querySelectorAll('.up-agent__detail .k-row')].filter(r => /1 call$/.test(r.textContent ?? '')).length;
+  const button = buttons().find(b => b.textContent === 'All 6 actions')!;
+  const seen = [shownRows()]; for (const _ of [1, 2]) { await act(async () => button.click()); seen.push(shownRows()); }
+  expect(seen).toEqual([4, 6, 4]); expect(button.isConnected).toBe(true);
 });
 
 it('connects by the shortest way a platform allows', async () => {
@@ -144,6 +208,46 @@ it('ends a sign-in only after a second press, then reads again', async () => {
   await click('Disconnect');
   expect(calls('disconnect_assistant')).toEqual([{ p_connection_id: 'sign-in-1' }]);
   expect(calls('my_agent_usage').length).toBeGreaterThan(1);
+});
+
+it('says a sign-in ended even when the read after it fails', async () => {
+  await render(); await click('Claude'); await click('Disconnect Claude');
+  replies.my_agent_usage = () => ({ data: null, error: { code: '57014' } });
+  await click('Disconnect');
+  expect(node.querySelector('[role="status"]')?.textContent).toBe('That sign-in has ended.');
+  expect(node.textContent).not.toContain('Last used 5m ago'); // the ended sign-in is gone from the page
+});
+
+it('sends one request when the button is pressed twice in the same instant', async () => {
+  await render(); await click('Claude'); await click('Disconnect Claude');
+  const confirm = buttons().find(b => named(b) === 'Disconnect')!;
+  await act(async () => { confirm.click(); confirm.click(); }); await settle();
+  expect(calls('disconnect_assistant')).toHaveLength(1);
+  expect(node.textContent).not.toContain('had already ended');
+});
+
+it('keeps two sign-ins of one agent apart: their names, their requests and what is said of each', async () => {
+  const second = { id: 'sign-in-2', client: 'Claude', returns_to: 'claude.ai', connected_at: '2026-11-15T12:00:00Z', last_seen_at: '2026-12-03T14:55:00Z' };
+  replies.my_agent_usage = () => ({ data: usage([{ ...claude, connections: [...claude.connections, second] }]), error: null });
+  await render(); await click('Claude');
+  expect(buttons().map(named).filter(n => n?.startsWith('Disconnect'))).toEqual(['Disconnect Claude, last used 5m ago', 'Disconnect Claude, last used 12d ago']);
+  let fail!: (reply: unknown) => void; fixture.rpc.mockImplementationOnce(() => new Promise(done => { fail = done; }));
+  await click('Disconnect Claude, last used 5m ago'); await click('Disconnect');
+  await click('Disconnect Claude, last used 12d ago'); // pressed while the first is still on its way
+  await act(async () => fail({ data: null, error: { code: '57014' } })); await settle();
+  const said = [...node.querySelectorAll('.up-agent__signin')].map(s => s.textContent);
+  expect(said[0]).toContain('It is still connected: the request failed.');
+  expect(said[1]).toContain('This ends the sign-in last used 12d ago.'); expect(said[1]).not.toContain('the request failed');
+});
+
+it("hands the keyboard's focus to the question, and back when the sign-in is kept", async () => {
+  await render(); await click('Claude'); await click('Disconnect Claude');
+  expect(document.activeElement?.textContent).toBe('Keep it');
+  await click('Keep it');
+  expect(named(document.activeElement!)).toBe('Disconnect Claude, last used 5m ago');
+  replies.my_agent_usage = () => ({ data: usage([{ ...claude, connected: false, connections: [] }]), error: null });
+  await click('Disconnect Claude'); await act(async () => { const b = buttons().find(x => named(x) === 'Disconnect')!; b.focus(); b.click(); }); await settle();
+  expect(document.activeElement?.textContent).toBe('That sign-in has ended.');
 });
 
 it('says a sign-in is still there when ending it failed, and that it had gone when it had', async () => {

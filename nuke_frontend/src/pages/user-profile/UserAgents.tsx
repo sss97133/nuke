@@ -9,7 +9,7 @@
  * (vehicle_image_gallery_eligible), which says what a visitor may see on a car: it holds back every photo not on a car yet,
  * and those are most of what an agent reads.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import PrefetchLink from '../../components/PrefetchLink';
 import { ReadState } from '../../components/finance/CloseItem';
@@ -18,7 +18,7 @@ import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { supabase } from '../../lib/supabase';
 import {
   SQUARE_COLUMNS, action, age, agentRows, answerValues, asked, clientName, connectable, dayName, dayWords, did, foldPhotos, footer, hitLimitOn,
-  isConnected, last, lines, noReads, payers, price, priced, readSteps, readWords, squares, squaresLabel, tokens, unbilled, webUrl,
+  isConnected, last, lines, noReads, payers, price, priced, readSteps, readWords, squares, squaresLabel, tileName, tokens, unbilled, webUrl, withoutConnection,
   type AgentAction, type AgentCar, type AgentConnection, type AgentOutputs, type AgentPhoto, type AgentReading, type AgentUsage, type MyAgent, type MyAgents,
 } from './agentWords';
 
@@ -71,8 +71,18 @@ async function readMade(userId: string, agent: string, before: number | null, si
 
 // ── Pieces ──
 
-const More = ({ children, onClick, busy }: { children: React.ReactNode; onClick: () => void; busy?: boolean }) =>
-  <div className="up-agent__more"><button type="button" className="btn-base btn-xs btn-secondary" disabled={busy} onClick={onClick}><Text role="label">{children}</Text></button></div>;
+/** Stays in place and keeps the keyboard's focus while it works: a removed or disabled button would drop it. */
+const More = ({ children, onClick, busy, open }: { children: React.ReactNode; onClick: () => void; busy?: boolean; open?: boolean }) =>
+  <div className="up-agent__more"><button type="button" className="btn-base btn-xs btn-secondary" aria-disabled={busy} aria-expanded={open} onClick={() => { if (!busy) onClick(); }}><Text role="label">{children}</Text></button></div>;
+
+/** The first few, and a button for the rest. */
+function Few<T>({ all, here, many, children }: { all: T[]; here: number; many: string; children: (one: T) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    {(open ? all : all.slice(0, here)).map(children)}
+    {all.length > here && <More open={open} onClick={() => setOpen(!open)}>{open ? 'Show fewer' : `All ${all.length} ${many}`}</More>}
+  </>;
+}
 
 /** Reads a day in the garage card's squares; a day its plan ran out is ringed. With `onPick` a day can be chosen. */
 function DaySquares({ usage, read, steps, picked, onPick }: {
@@ -91,15 +101,16 @@ function DaySquares({ usage, read, steps, picked, onPick }: {
       if (cell) onPick(cell.day);
     },
     onKeyDown: (event: React.KeyboardEvent) => {
-      const move = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
-      if (!move) return;
+      const end = cells.length - 1;
+      const to = ({ ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1, Home: 0, End: end } as Record<string, number>)[event.key];
+      if (to === undefined) return;
       event.preventDefault();
-      onPick(cells[Math.min(cells.length - 1, Math.max(0, at + move))].day);
+      onPick(cells[Math.min(end, Math.max(0, to))].day);
     },
   };
   const ring = (cell: typeof cells[number], why: string) =>
     <rect key={`${why}${cell.day}`} className="up-squares__ring" data-ring={why} x={cell.column - 0.08} y={cell.row - 0.08} width={1} height={1} rx={0.2} />;
-  return <svg className="up-squares" width={`${(across / SQUARE_COLUMNS) * 100}%`} viewBox={`-0.08 -0.08 ${across} ${rows}`} role="img" aria-label={squaresLabel(usage, cells)} {...choose}>
+  return <svg className="up-squares" width={`${(across / SQUARE_COLUMNS) * 100}%`} viewBox={`-0.08 -0.08 ${across} ${rows}`} data-rows={rows} role="img" aria-label={squaresLabel(usage, cells)} {...choose}>
     {cells.map(cell => <rect key={cell.day} x={cell.column} y={cell.row} width={0.84} height={0.84} rx={0.15} data-level={cell.level}><title>{cell.title}</title></rect>)}
     {cells.filter(cell => cell.limit).map(cell => ring(cell, 'limit'))}
     {found >= 0 && ring(cells[found], 'picked')}
@@ -130,10 +141,9 @@ function ConnectSteps({ agent, address, onLeave }: { agent: MyAgent; address: st
 
 // ── One agent, opened ──
 
-function Usage({ usage, read, agent }: { usage: AgentUsage; read: MyAgents; agent: MyAgent }) {
+function Usage({ usage, read }: { usage: AgentUsage; read: MyAgents }) {
   const [picked, setPicked] = useState<string | null>(null);
-  const [all, setAll] = useState(false);
-  const actions: AgentAction[] = usage.by_action ?? [], cost = price(usage.list_cost_usd), hit = usage.plan_limit_days ?? 0, plan = webUrl(agent.plan_usage_url);
+  const cost = price(usage.list_cost_usd), hit = usage.plan_limit_days ?? 0;
   const note = [unbilled(usage), hit > 0 && 'Orange means its plan ran out that day.'].filter(Boolean).join(' ');
   return <>
     {(usage.reads_asked ?? 0) > 0 && <>
@@ -145,9 +155,7 @@ function Usage({ usage, read, agent }: { usage: AgentUsage; read: MyAgents; agen
     {hit > 0 && <Row label="Plan limit hit">{plural(hit, 'day')} <Text role="caption">{last(usage.plan_limit_last_at)}</Text></Row>}
     {tokens(usage) && <Row label="Tokens">{tokens(usage)}</Row>}
     {cost && priced(usage) && <Row label="At list price">{cost} <Text role="caption">{priced(usage)}</Text></Row>}
-    {plan && <a className="up-agent__line up-agent__link" href={plan} target="_blank" rel="noopener noreferrer"><Text role="label">What's left on your plan</Text><span aria-hidden>↗</span></a>}
-    {(all ? actions : actions.slice(0, ACTIONS_HERE)).map(a => <Row key={a.action ?? ''} label={action(a)}>{asked(a)}</Row>)}
-    {!all && actions.length > ACTIONS_HERE && <More onClick={() => setAll(true)}>All {actions.length} actions</More>}
+    <Few<AgentAction> all={usage.by_action ?? []} here={ACTIONS_HERE} many="actions">{a => <Row key={a.action ?? ''} label={action(a)}>{asked(a)}</Row>}</Few>
     {note && <Text role="caption" as="p" className="up-agent__note">{note}</Text>}
   </>;
 }
@@ -178,7 +186,7 @@ function Photos({ photos, urls }: { photos: AgentPhoto[]; urls: Record<string, s
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
   return <div className="up-agent__photos">
     {photos.filter(photo => !broken.has(photo.id)).map(photo => <React.Fragment key={photo.id}>
-      <button type="button" aria-expanded={open === photo.id} aria-label={photo.readings.find(reading => reading.said)?.said ?? 'Photo'}
+      <button type="button" aria-expanded={open === photo.id} aria-label={tileName(photo)}
         onClick={() => setOpen(open === photo.id ? null : photo.id)}>
         <img src={optimizeImageUrl(urls[photo.id], 'thumbnail') || urls[photo.id]} alt="" width={56} height={56} loading="lazy" decoding="async"
           onError={() => setBroken(seen => new Set(seen).add(photo.id))} />
@@ -189,7 +197,6 @@ function Photos({ photos, urls }: { photos: AgentPhoto[]; urls: Record<string, s
 }
 
 function Outputs({ userId, agent }: { userId: string; agent: MyAgent }) {
-  const [allCars, setAllCars] = useState(false);
   const made = useInfiniteQuery({
     queryKey: ['my-agent-outputs', userId, agent.agent],
     initialPageParam: null as number | null,
@@ -200,64 +207,82 @@ function Outputs({ userId, agent }: { userId: string; agent: MyAgent }) {
   const pages = made.data.pages, photos = pages.reduce<AgentPhoto[]>((seen, page) => foldPhotos(page.readings, seen), []);
   const urls = Object.assign({}, ...pages.map(page => page.urls)) as Record<string, string>, cars = pages[0].cars;
   return <>
-    {photos.length > 0 && <Rows title="Photos it read" count={agent.outputs?.photos_read || photos.length}>
+    {(photos.length > 0 || made.hasNextPage) && <Rows title="Photos it read" count={agent.outputs?.photos_read || photos.length}>
       <Photos photos={photos} urls={urls} />
-      {made.hasNextPage && <More busy={made.isFetchingNextPage} onClick={() => void made.fetchNextPage()}>{made.isFetchNextPageError ? 'Could not load more. Try again' : 'More photos'}</More>}
+      {(made.hasNextPage || pages.length > 1) && <More busy={made.isFetchingNextPage || !made.hasNextPage} onClick={() => void made.fetchNextPage()}>
+        {!made.hasNextPage ? 'No older photos' : made.isFetchNextPageError ? 'Could not load more. Try again' : 'More photos'}</More>}
     </Rows>}
     {cars.length > 0 && <Rows title="Facts it filed">
-      {(allCars ? cars : cars.slice(0, CARS_HERE)).map(car => <PrefetchLink key={car.vehicle_id} className="up-agent__line up-agent__link" to={`/vehicle/${car.vehicle_id}`}>
+      <Few<AgentCar> all={cars} here={CARS_HERE} many="cars">{car => <PrefetchLink key={car.vehicle_id} className="up-agent__line up-agent__link" to={`/vehicle/${car.vehicle_id}`}>
         <Text role="body">{car.vehicle ?? 'Vehicle record'}</Text>
         <Text role="caption" className="up-agent__age">{[car.facts && plural(car.facts, 'fact'), age(car.newest_at)].filter(Boolean).join(' · ')}</Text>
-      </PrefetchLink>)}
-      {!allCars && cars.length > CARS_HERE && <More onClick={() => setAllCars(true)}>All {cars.length} cars</More>}
+      </PrefetchLink>}</Few>
     </Rows>}
   </>;
 }
 
-function SignIns({ userId, agent }: { userId: string; agent: MyAgent }) {
-  const client = useQueryClient();
-  const [ending, setEnding] = useState<string | null>(null);
+/** One sign-in and its own request: what happens to it is said on its row, whatever is pressed on another. */
+function SignIn({ userId, agent, connection, onEnded }: { userId: string; agent: MyAgent; connection: AgentConnection; onEnded: (said: string) => void }) {
+  const client = useQueryClient(), { id } = connection;
+  const [asking, setAsking] = useState(false);
+  const sent = useRef(false), kept = useRef(false); // `sent`: a second press in the same instant. `kept`: give the button its focus back.
+  const name = clientName(connection, agent), seen = age(connection.last_seen_at), used = seen ? `Last used ${seen}` : 'Last use not recorded';
   const end = useMutation({
-    mutationFn: (id: string) => call<boolean>('disconnect_assistant', { p_connection_id: id }),
-    onSuccess: () => { setEnding(null); return client.invalidateQueries({ queryKey: usageKey(userId) }); },
+    mutationFn: () => call<boolean>('disconnect_assistant', { p_connection_id: id }),
+    onSuccess: ended => {
+      onEnded(ended === false ? 'That sign-in had already ended.' : 'That sign-in has ended.');
+      client.setQueriesData<MyAgents>({ queryKey: usageKey(userId) }, read => read && withoutConnection(read, id));
+      void client.invalidateQueries({ queryKey: usageKey(userId) });
+    },
+    onSettled: () => { sent.current = false; },
   });
-  const all = agent.connections ?? [];
-  const used = (c: AgentConnection) => { const said = age(c.last_seen_at); return said ? `Last used ${said}` : 'Last use not recorded'; };
-  if (!all.length) return null;
-  return <Rows title={all.length > 1 ? 'Sign-ins' : 'Sign-in'} count={all.length > 1 ? all.length : null}>
-    {all.map(c => <div key={c.id} className="up-agent__signin">
-      <div className="up-agent__line">
-        <span className="up-agent__address">
-          <Text role="entity" dense>{clientName(c, agent)}</Text>
-          <Text role="caption">{used(c)}{c.connected_at ? ` · Connected ${date(c.connected_at)}` : ''}</Text>
-        </span>
-        {ending !== c.id && <button type="button" className="btn-base btn-xs btn-secondary" aria-label={`Disconnect ${clientName(c, agent)}`} onClick={() => { end.reset(); setEnding(c.id); }}>
-          <Text role="label">Disconnect</Text></button>}
+  const disconnect = () => { if (!sent.current) { sent.current = true; end.mutate(); } };
+  const keep = () => { if (!end.isPending) { kept.current = true; end.reset(); setAsking(false); } };
+  return <div className="up-agent__signin">
+    <div className="up-agent__line">
+      <span className="up-agent__address">
+        <Text role="entity" dense>{name}</Text>
+        <Text role="caption">{used}{connection.connected_at ? ` · Connected ${date(connection.connected_at)}` : ''}</Text>
+      </span>
+      {!asking && <button type="button" className="btn-base btn-xs btn-secondary" autoFocus={kept.current} aria-label={`Disconnect ${name}, ${used.toLowerCase()}`} onClick={() => setAsking(true)}>
+        <Text role="label">Disconnect</Text></button>}
+    </div>
+    {asking && <div className="up-agent__panel" role="group" aria-label={`Disconnect ${name}, ${used.toLowerCase()}?`}>
+      <Text role="body" as="p">This ends the sign-in {used.toLowerCase()}. What it filed stays.</Text>
+      {end.isError && <p role="alert"><Text role="body">It is still connected: the request failed.</Text></p>}
+      <div className="up-agent__buttons">
+        <button type="button" className="btn-base btn-xs btn-danger" aria-disabled={end.isPending} onClick={disconnect}><Text role="label">{end.isPending ? 'Disconnecting' : end.isError ? 'Try again' : 'Disconnect'}</Text></button>
+        <button type="button" className="btn-base btn-xs btn-secondary" autoFocus aria-disabled={end.isPending} onClick={keep}><Text role="label">Keep it</Text></button>
       </div>
-      {ending === c.id && <div className="up-agent__panel" role="group" aria-label={`Disconnect ${clientName(c, agent)}?`}>
-        <Text role="body" as="p">This ends the sign-in {used(c).toLowerCase()}. What it filed stays.</Text>
-        {end.isError && <Text role="body" as="p">It is still connected: the request failed.</Text>}
-        <div className="up-agent__buttons">
-          <button type="button" className="btn-base btn-xs btn-danger" disabled={end.isPending} onClick={() => end.mutate(c.id)}><Text role="label">{end.isError ? 'Try again' : 'Disconnect'}</Text></button>
-          <button type="button" className="btn-base btn-xs btn-secondary" disabled={end.isPending} onClick={() => setEnding(null)}><Text role="label">Keep it</Text></button>
-        </div>
-      </div>}
-    </div>)}
-    {end.data === false && <Text role="caption" as="p">That sign-in had already ended.</Text>}
+    </div>}
+  </div>;
+}
+
+function SignIns({ userId, agent }: { userId: string; agent: MyAgent }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const sentence = useRef<HTMLParagraphElement>(null), all = agent.connections ?? [];
+  // The pressed button went with its row, so the sentence takes the focus, unless the person has moved on.
+  useEffect(() => { if (said && document.activeElement === document.body) sentence.current?.focus(); }, [said, all.length]);
+  if (!all.length && !said) return null;
+  return <Rows title={all.length > 1 ? 'Sign-ins' : 'Sign-in'} count={all.length > 1 ? all.length : null}>
+    {all.map(c => <SignIn key={c.id} userId={userId} agent={agent} connection={c} onEnded={setSaid} />)}
+    {said && <p ref={sentence} role="status" tabIndex={-1}><Text role="caption">{said}</Text></p>}
   </Rows>;
 }
 
 function Detail({ userId, agent }: { userId: string; agent: MyAgent }) {
   const [days, setDays] = useState(DAYS);
   const { data: read, isError, refetch } = useAgents(userId, days);
-  const usage = read?.agents.find(a => a.agent === agent.agent)?.usage;
+  const usage = read?.agents.find(a => a.agent === agent.agent)?.usage, plan = webUrl(agent.plan_usage_url);
+  const none = noReads({ ...agent, usage: null }, days);
   return <div className="up-agent__detail">
     <div className="up-agent__ranges" role="group" aria-label="Range">
       {RANGES.map(n => <button key={n} type="button" aria-pressed={n === days} onClick={() => setDays(n)}><Text role="label">{n} days</Text></button>)}
     </div>
     {!read ? <ReadState what={`${days} days of use`} failed={isError} onRetry={() => void refetch()} />
-      : usage ? <Usage key={days} usage={usage} read={read} agent={agent} />
-        : <Text role="caption" as="p">{noReads({ ...agent, usage: null }, days)}</Text>}
+      : usage ? <Usage key={days} usage={usage} read={read} />
+        : none !== lines(agent, DAYS).what && <Text role="caption" as="p">{none}</Text>}
+    {plan && <a className="up-agent__line up-agent__link" href={plan} target="_blank" rel="noopener noreferrer"><Text role="label">What's left on your plan</Text><span aria-hidden>↗</span></a>}
     <Outputs userId={userId} agent={agent} />
     <SignIns userId={userId} agent={agent} />
   </div>;
@@ -310,7 +335,7 @@ function Agents({ userId }: { userId: string }) {
         {panel(others)}
       </li>}
     </ul>
-    <Text role="caption" as="p" className="up-agent__note">{footer(read)}</Text>
+    <Text role="caption" as="p" className="up-agent__note">{footer(read, open)}</Text>
   </Section>;
 }
 

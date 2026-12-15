@@ -720,6 +720,7 @@ html[data-theme="dark"] .user-profile-page { --accent: #0066cc; --link: #0066cc;
 .up-agent__signin .up-agent__panel { margin: 8px 0 0; }
 .up-squares { display: block; height: auto; margin: 6px 0 2px; overflow: visible; }
 .up-squares[role="slider"] { cursor: pointer; }
+.up-squares[role="slider"][data-rows="1"] { padding-block: 8px; margin-block: -2px -6px; } /* one row of days is thin: a taller target, the same look */
 .up-squares:focus:not(:focus-visible) { outline: none; } /* browsers ring a pressed svg; only the keyboard needs it */
 .up-squares rect[data-level="0"] { fill: var(--heat-0); }
 .up-squares rect[data-level="1"] { fill: var(--heat-3); }
