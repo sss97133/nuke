@@ -55,7 +55,8 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, model text, year i
 CREATE TABLE public.vehicle_live_metrics (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id), updated_at timestamptz);
 CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid REFERENCES public.vehicles (id) ON DELETE RESTRICT, is_sensitive boolean, ai_scan_metadata jsonb);
 CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), agent_model text,
-  submitted_by_user_id uuid, extraction_method text, is_superseded boolean, observer_raw jsonb, ingested_at timestamptz DEFAULT now());
+  submitted_by_user_id uuid REFERENCES auth.users (id), extraction_method text, is_superseded boolean, observer_raw jsonb,
+  structured_data jsonb, source_observation_id uuid REFERENCES public.vehicle_observations (id), ingested_at timestamptz DEFAULT now());
 CREATE TABLE public.image_pipeline_stages (stage text PRIMARY KEY);
 INSERT INTO public.image_pipeline_stages VALUES ('classifier'), ('deep_reading'), ('keyed_values'), ('exif');
 CREATE TABLE public.image_stage_receipts (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -154,6 +155,18 @@ INSERT INTO public.image_stage_receipts (image_id, stage, outcome, error_class, 
   (pg_temp.u(1009), 'classifier', 'unavailable', 'reader_unauthorized', '{"reader":"claude-cli claude-sonnet-5-5 subscription"}'),
   (pg_temp.u(1010), 'classifier', 'rate_limited', 'orchestrator_rate_limited', '{"reader":"claude-cli claude-sonnet-5-5 subscription"}'),
   (pg_temp.u(1011), 'deep_reading', 'policy_skip', NULL, '{"reader":"claude-cli claude-sonnet-5-5 subscription"}'),
+  -- A photo read twice: its first read is above.
+  (pg_temp.u(1004), 'deep_reading', 'succeeded', NULL, '{"model":"claude-sonnet-5-5","reads":[{"input_tokens":1,"output_tokens":1}]}'),
+  -- The sign-in had run out; production recorded 13 of these as reader_exited.
+  (pg_temp.u(1013), 'deep_reading', 'unavailable', 'reader_exited', '{"model":"claude-sonnet-5-5","no_two_valid_reads":true,
+     "why":"reader error: Failed to authenticate: OAuth session expired and could not be refreshed"}'),
+  (pg_temp.u(1014), 'deep_reading', 'unavailable', 'reader_exited', '{"model":"claude-sonnet-5-5","no_two_valid_reads":true,"why":"reader error: exit 1"}'),
+  -- The photo's own row could not be looked up, before any read; and a read whose answer was not kept.
+  (pg_temp.u(1015), 'deep_reading', 'unavailable', 'review_source_unavailable', '{"model":"claude-sonnet-5-5"}'),
+  (pg_temp.u(1016), 'deep_reading', 'unavailable', 'review_observation_not_persisted', '{"model":"claude-sonnet-5-5","reads":[{"input_tokens":7,"output_tokens":3}]}'),
+  -- Finishing the filing of an earlier read, done or refused, spends no read.
+  (pg_temp.u(1017), 'deep_reading', 'succeeded', NULL, '{"model":"claude-sonnet-5-5","landing_finished":true}'),
+  (pg_temp.u(1018), 'deep_reading', 'unavailable', 'orchestrator_unauthorized', '{"model":"claude-sonnet-5-5"}'),
   (pg_temp.u(1021), 'classifier', 'succeeded', NULL, '{"reader":"claude-cli claude-sonnet-5-5 subscription"}'),
   (pg_temp.u(1022), 'classifier', 'succeeded', NULL, '{"reader":"claude.ai connector","paid_by":"own_plan"}'),
   (pg_temp.u(1023), 'classifier', 'succeeded', NULL, '{"reader":"gemini:gemini-3-flash","paid_by":"on_demand"}'),
@@ -171,6 +184,10 @@ SELECT pg_temp.ok('usage of photo ' || n || ' ' || s || ': got ' || coalesce(pg_
     (1007, 'classifier', 'claude claude-sonnet-5-5 photo 1 0 failed own_plan'),
     (1008, 'classifier', NULL), (1009, 'classifier', NULL), (1011, 'deep_reading', NULL), -- never reached a model
     (1010, 'classifier', 'claude claude-sonnet-5-5 photo 1 0 failed own_plan'),           -- read, then our server refused it
+    (1004, 'deep_reading', 'claude claude-sonnet-5-5 photo 1 1 done ? 1 1'),              -- no reader named: payer not claimed
+    (1013, 'deep_reading', NULL), (1015, 'deep_reading', NULL), (1017, 'deep_reading', NULL), (1018, 'deep_reading', NULL), -- no read spent
+    (1014, 'deep_reading', 'claude claude-sonnet-5-5 photo 1 0 failed ?'),
+    (1016, 'deep_reading', 'claude claude-sonnet-5-5 photo 1 0 failed ? 7 3'),
     (1021, 'classifier', 'claude claude-sonnet-5-5 photo 1 1 done ?'),                    -- not an administrator: payer not claimed
     (1022, 'classifier', 'claude photo 1 1 done own_plan'),
     (1023, 'classifier', 'nuke gemini-3-flash photo 1 1 done on_demand'),
@@ -208,10 +225,18 @@ INSERT INTO public.vehicle_observations (vehicle_id, agent_model, submitted_by_u
   (pg_temp.u(102), NULL, NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(2))),
   (pg_temp.u(102), NULL, NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(2), 'agent', 'hal')),
   (pg_temp.u(102), 'gpt-9', NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(2), 'agent', 'claude')),
-  (pg_temp.u(102), NULL, NULL, NULL, false, '{"via":"mcp-connector","user_id":"not an id"}');
+  (pg_temp.u(102), NULL, NULL, NULL, false, '{"via":"mcp-connector","user_id":"not an id"}'),
+  -- The account it was filed for is gone: nobody's fact here, and it must not stop the fold.
+  (pg_temp.u(102), NULL, NULL, NULL, false, jsonb_build_object('via', 'mcp-connector', 'user_id', pg_temp.u(9), 'agent', 'claude'));
+-- Copies of a reading already stored, by what the row says of itself and by its typed source.
+INSERT INTO public.vehicle_observations (vehicle_id, agent_model, extraction_method, structured_data) VALUES
+  (pg_temp.u(101), 'codex-cli (requested gpt-6-astra)', 'photo_map_harvest_v1', '{"answer_basis":"stored_reading"}');
+INSERT INTO public.vehicle_observations (vehicle_id, agent_model, extraction_method, source_observation_id)
+SELECT vehicle_id, agent_model, 'rekeyed_v1', id FROM public.vehicle_observations
+ WHERE vehicle_id = pg_temp.u(101) AND extraction_method = 'byok_claude_print_read_tool';
 SELECT public.agent_usage_tick(0, 10) ->> 'cars' AS n \gset
 SELECT pg_temp.ok('two cars folded: their people use agents; the third person does not', :'n' = '2' AND NOT EXISTS (SELECT FROM public.agent_vehicle_fact_folds WHERE vehicle_id = pg_temp.u(103)));
-SELECT pg_temp.ok('a projection and a superseded row are not the agent''s facts',
+SELECT pg_temp.ok('a projection, a copy and a superseded row are not the agent''s facts',
   (SELECT string_agg(agent || ' ' || facts, ', ' ORDER BY agent) FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(101)) = 'chatgpt 1, claude 2');
 SELECT pg_temp.ok('a fact from a connected assistant belongs to the person who signed it in',
   (SELECT facts FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(102) AND agent = 'other' AND model IS NULL AND filed_by = pg_temp.u(2)) = 2);
@@ -225,31 +250,38 @@ UPDATE public.agent_vehicle_fact_folds SET folded_at = now() - interval '2 hours
 SELECT public.agent_usage_tick(0, 10) ->> 'cars' AS n \gset
 SELECT pg_temp.ok('and only when something landed on it', :'n' = '1' AND (SELECT facts FROM public.agent_vehicle_facts WHERE vehicle_id = pg_temp.u(101) AND agent = 'claude') = 3);
 
--- 5. Connections. Person 1: Claude live (its token has been replaced twice), Cursor expired, a proxy, and a sign-in
--- that never finished. Person 2: ChatGPT.
-INSERT INTO public.oauth_clients VALUES ('c1', 'Claude'), ('c2', 'Cursor'), ('c3', 'MCP CLI Proxy'), ('c4', 'ChatGPT');
+-- 5. Connections. Person 1: Claude live (its token has been replaced twice) with an earlier sign-in still valid, Cursor
+-- expired, a proxy live and expired, and a sign-in that never finished. Person 2: ChatGPT.
+INSERT INTO public.oauth_clients VALUES ('c1', 'Claude'), ('c2', 'Cursor'), ('c3', 'MCP CLI Proxy'), ('c4', 'ChatGPT'), ('c5', 'Claude');
 INSERT INTO public.api_keys (id, user_id, name, key_prefix, scopes, is_active, last_used_at, expires_at) VALUES
   (pg_temp.u(501), pg_temp.u(1), 'OAuth MCP connection', 'oauth', '{read}', false, NULL, now() - interval '3 hours'),
   (pg_temp.u(502), pg_temp.u(1), 'OAuth MCP connection', 'oauth', '{read}', true, now() - interval '5 minutes', now() + interval '1 hour'),
   (pg_temp.u(503), pg_temp.u(1), 'OAuth MCP connection', 'oauth', '{read}', true, NULL, now() - interval '40 days'),
   (pg_temp.u(504), pg_temp.u(1), 'OAuth MCP connection', 'oauth', '{read}', true, NULL, now()),
   (pg_temp.u(505), pg_temp.u(2), 'OAuth MCP connection', 'oauth', '{read}', true, NULL, now()),
-  (pg_temp.u(506), pg_temp.u(1), 'my script', 'abcd1234', '{read}', true, now(), NULL);
+  (pg_temp.u(506), pg_temp.u(1), 'my script', 'abcd1234', '{read}', true, now(), NULL),
+  (pg_temp.u(507), pg_temp.u(1), 'OAuth MCP connection', 'oauth', '{read}', true, NULL, now() - interval '12 days'),
+  (pg_temp.u(508), pg_temp.u(1), 'OAuth MCP connection', 'oauth', '{read}', true, NULL, now() - interval '95 days');
 INSERT INTO public.oauth_login_sessions (session_id, client_id, redirect_uri, scope, completed_at, user_id, access_key_id, refresh_token_hash, refresh_expires_at, prev_refresh_rotated_at) VALUES
   ('s-claude', 'c1', 'https://claude.ai/api/mcp/auth_callback', 'read write', now() - interval '20 days', pg_temp.u(1), pg_temp.u(502), 'h1', now() + interval '80 days', now() - interval '2 hours'),
   ('s-cursor', 'c2', 'https://www.cursor.com/agents/mcp/oauth/callback', 'read', now() - interval '99 days', pg_temp.u(1), pg_temp.u(503), 'h2', now() - interval '1 day', NULL),
   ('s-proxy', 'c3', 'http://localhost:1/cb', 'read', now() - interval '9 days', pg_temp.u(1), pg_temp.u(504), 'h3', now() + interval '80 days', NULL),
+  ('s-claude-earlier', 'c5', 'https://claude.ai/api/mcp/auth_callback', 'read', now() - interval '30 days', pg_temp.u(1), pg_temp.u(507), 'h5', now() + interval '70 days', now() - interval '12 days'),
+  ('s-proxy-earlier', 'c3', 'http://localhost:2/cb', 'read', now() - interval '95 days', pg_temp.u(1), pg_temp.u(508), 'h6', now() - interval '5 days', NULL),
   ('s-unfinished', 'c1', 'https://claude.ai/api/mcp/auth_callback', 'read', NULL, pg_temp.u(1), NULL, NULL, NULL, NULL),
   ('s-other', 'c4', 'https://chatgpt.com/cb', 'read', now() - interval '1 day', pg_temp.u(2), pg_temp.u(505), 'h4', now() + interval '80 days', NULL);
 
 SET ROLE authenticated;
 SELECT set_config('test.auth_uid', pg_temp.u(1)::text, false);
-SELECT pg_temp.ok('one row per connection, with its state', (SELECT string_agg(agent || ' ' || status, ', ' ORDER BY agent) FROM public.connected_assistants())
-  = 'claude connected, cursor expired, other connected');
-SELECT pg_temp.ok('the newest sign of life is the last call', (SELECT last_seen_at > now() - interval '6 minutes' FROM public.connected_assistants() WHERE agent = 'claude'));
+SELECT pg_temp.ok('one row per sign-in, with its state', (SELECT string_agg(agent || ' ' || status, ', ' ORDER BY agent, status) FROM public.connected_assistants())
+  = 'claude connected, claude connected, cursor expired, other connected, other expired');
+SELECT pg_temp.ok('the newest sign of life is the last call', (SELECT max(last_seen_at) > now() - interval '6 minutes' FROM public.connected_assistants() WHERE agent = 'claude'));
 SELECT pg_temp.ok('no session id, token or hash comes out', (SELECT to_jsonb(array_agg(a))::text !~ 's-claude|"h1"' FROM public.connected_assistants() a));
-SELECT pg_temp.ok('the profile strip lists one API key and three assistants, not five tokens',
+SELECT pg_temp.ok('the profile strip lists one API key and three assistants, not seven tokens',
   (SELECT string_agg(kind || ' ' || n, ', ' ORDER BY kind) FROM (SELECT kind, count(*) n FROM public.v_user_connections GROUP BY 1) k) = 'api_key 1, assistant 3');
+SELECT pg_temp.ok('each agent once, by its newest live sign-in; an unknown one by its own name and where it signs in to',
+  (SELECT string_agg(counterparty_name || ' ' || status || ' ' || health, ', ' ORDER BY counterparty_name) FROM public.v_user_connections WHERE kind = 'assistant')
+  = 'Claude connected ok, Cursor expired dead, MCP CLI Proxy (localhost) connected ok');
 SELECT pg_temp.ok('nothing is written through the strip''s view', NOT has_table_privilege('authenticated', 'public.v_user_connections', 'INSERT, UPDATE, DELETE'));
 SELECT pg_temp.ok('another person''s connection cannot be ended', public.disconnect_assistant(encode(sha256(convert_to('assistant-connection:s-other', 'UTF8')), 'hex')) IS FALSE);
 SELECT pg_temp.ok('nor an invented one', public.disconnect_assistant('s-claude') IS FALSE);
@@ -264,12 +296,13 @@ CREATE FUNCTION pg_temp.agent(k text) RETURNS jsonb LANGUAGE sql AS $$ SELECT a 
 SELECT pg_temp.ok('connected agents first, then those that worked, then those to connect: ' || string_agg(a ->> 'agent', ',' ORDER BY o),
                   string_agg(a ->> 'agent', ',' ORDER BY o) = 'claude,other,chatgpt,cursor,grok')
   FROM seen, jsonb_array_elements(j -> 'agents') WITH ORDINALITY t(a, o);
-SELECT pg_temp.ok('claude: asked, read, plan limit days, tokens: ' || (u - 'by_day')::text, (u ->> 'photos_asked')::int = 8 AND (u ->> 'photos_read')::int = 4
-    AND (u ->> 'plan_limit_days')::int = 2 AND (u ->> 'input_tokens')::int = 2100 AND (u ->> 'list_cost_usd')::real = 0.11::real
-    AND u -> 'by_payer' = '[{"paid_by":"own_plan","photos_read":4,"calls":0,"list_cost_usd":0.110000}]' AND (u ->> 'priced')::int = 1 AND (u ->> 'attempts')::int = 6)
+SELECT pg_temp.ok('claude: asked, read, plan limit days, tokens: ' || (u - 'by_day')::text, (u ->> 'reads_asked')::int = 11 AND (u ->> 'reads')::int = 5
+    AND (u ->> 'plan_limit_days')::int = 2 AND (u ->> 'input_tokens')::int = 2108 AND (u ->> 'list_cost_usd')::real = 0.11::real
+    AND u -> 'by_payer' = '[{"paid_by":"own_plan","reads":4,"calls":0,"list_cost_usd":0.110000},{"paid_by":null,"reads":1,"calls":0,"list_cost_usd":null}]'
+    AND (u ->> 'priced')::int = 1 AND (u ->> 'attempts')::int = 9)
   FROM (SELECT pg_temp.agent('claude') -> 'usage' u) x;
-SELECT pg_temp.ok('its days add up to its total', (SELECT sum((d ->> 'photos_read')::int) FROM jsonb_array_elements(pg_temp.agent('claude') #> '{usage,by_day}') d) = 4);
-SELECT pg_temp.ok('work from before the window still counts as produced', (pg_temp.agent('claude') #>> '{outputs,photos_read}')::int = 5
+SELECT pg_temp.ok('its days add up to its total', (SELECT sum((d ->> 'reads')::int) = 5 AND sum((d ->> 'reads_asked')::int) = 11 FROM jsonb_array_elements(pg_temp.agent('claude') #> '{usage,by_day}') d));
+SELECT pg_temp.ok('produced counts work from before the window, and a photo read twice once', (pg_temp.agent('claude') #>> '{outputs,photos_read}')::int = 5
   AND (pg_temp.agent('claude') #>> '{outputs,facts}')::int = 3);
 SELECT pg_temp.ok('an agent that only filed facts shows them, and its usage as not seen', pg_temp.agent('chatgpt') -> 'usage' = 'null'
   AND (pg_temp.agent('chatgpt') #>> '{outputs,facts}')::int = 1 AND NOT (pg_temp.agent('chatgpt') ->> 'connected')::boolean);
@@ -279,11 +312,11 @@ SELECT pg_temp.ok('Claude''s link carries the address, and its own usage page is
   AND (pg_temp.agent('claude') #>> '{connect,prefilled}')::boolean AND pg_temp.agent('claude') ->> 'plan_usage_url' = 'https://claude.ai/settings/usage');
 SELECT pg_temp.ok('a time zone that does not exist reads as UTC', public.my_agent_usage(7, 'Mars/Base') ->> 'tz' = 'UTC' AND public.my_agent_usage(7, 'UTC+999') ->> 'tz' = 'UTC' AND public.my_agent_usage(NULL, NULL) ->> 'days' = '30');
 
-CREATE TEMP TABLE page1 AS SELECT public.my_agent_outputs('claude', NULL, 3) AS j;
-SELECT pg_temp.ok('three newest photo reads, then the rest', jsonb_array_length(j -> 'photos') = 3 AND (j ->> 'next_before') IS NOT NULL
-    AND jsonb_array_length(public.my_agent_outputs('claude', (j ->> 'next_before')::bigint, 3) -> 'photos') = 2
-    AND public.my_agent_outputs('claude', (j ->> 'next_before')::bigint, 3) -> 'next_before' = 'null'
-    AND public.my_agent_outputs('claude', (j ->> 'next_before')::bigint, 3) -> 'cars' = 'null') FROM page1;
+CREATE TEMP TABLE page1 AS SELECT public.my_agent_outputs('claude', NULL, 4) AS j;
+SELECT pg_temp.ok('four newest photo reads, then the rest', jsonb_array_length(j -> 'photos') = 4 AND (j ->> 'next_before') IS NOT NULL
+    AND jsonb_array_length(public.my_agent_outputs('claude', (j ->> 'next_before')::bigint, 4) -> 'photos') = 2
+    AND public.my_agent_outputs('claude', (j ->> 'next_before')::bigint, 4) -> 'next_before' = 'null'
+    AND public.my_agent_outputs('claude', (j ->> 'next_before')::bigint, 4) -> 'cars' = 'null') FROM page1;
 SELECT pg_temp.ok('a closed question shows its answers and leaves out what it could not tell',
   EXISTS (SELECT FROM page1, jsonb_array_elements(j -> 'photos') p WHERE p ->> 'stage' = 'deep_reading'
           AND p -> 'answers' = '{"scene_type":"undercarriage","rust_severity":"surface"}' AND p ->> 'vehicle' = '1966 Ford F-100'));
@@ -320,15 +353,15 @@ RESET ROLE; SET ROLE dm_contract_deployer;
 SELECT pg_temp.ok('person 2''s token is dead and person 1''s is not', (SELECT NOT is_active FROM public.api_keys WHERE id = pg_temp.u(505))
   AND (SELECT is_active FROM public.api_keys WHERE id = pg_temp.u(502)) AND (SELECT refresh_token_hash IS NULL AND revoked_at IS NOT NULL FROM public.oauth_login_sessions WHERE session_id = 's-other'));
 
--- 9. Deleting a photo keeps the usage and forgets the photo.
-SELECT pg_temp.ok('usage rows before', (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo') = 12);
+-- 9. Deleting a photo keeps the usage of both its reads and forgets the photo.
+SELECT pg_temp.ok('usage rows before', (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo') = 15);
 DELETE FROM public.vehicle_images WHERE id = pg_temp.u(1004);
-SELECT pg_temp.ok('usage rows after', (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo') = 12
-  AND (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo' AND receipt_id IS NULL) = 1);
+SELECT pg_temp.ok('usage rows after', (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo') = 15
+  AND (SELECT count(*) FROM public.api_usage_logs WHERE unit = 'photo' AND receipt_id IS NULL) = 2);
 
 -- 10. The revert puts the view back, takes the trigger and the job away, and keeps the rows.
 \ir revert_20261215131500_agent_usage.sql
 SELECT pg_temp.ok('reverted: the view is the old one, the trigger and the job are gone, the usage rows stay',
   md5(pg_get_viewdef('public.v_user_connections'::regclass)) = 'd7cc43c7b1349a81c2d6c670462e09a2'
   AND NOT EXISTS (SELECT FROM pg_trigger WHERE tgname = 'image_stage_receipts_usage') AND NOT EXISTS (SELECT FROM cron.job)
-  AND (SELECT count(*) FROM public.api_usage_logs) = 13);
+  AND (SELECT count(*) FROM public.api_usage_logs) = 16);

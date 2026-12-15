@@ -170,6 +170,6 @@ drop function if exists public.agent_usage_tick(integer, integer);
 drop trigger if exists image_stage_receipts_usage on public.image_stage_receipts;
 drop function if exists public.image_stage_receipts_usage();
 drop function if exists public.file_stage_receipt_usage(bigint[]);
-drop function if exists public.stage_receipt_usage_outcome(text, text);
+drop function if exists public.stage_receipt_usage_outcome(text, text, text, jsonb);
 drop function if exists public.assistant_platform_key(text, text, text);
 commit;

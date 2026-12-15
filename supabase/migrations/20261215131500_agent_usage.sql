@@ -1,8 +1,8 @@
 -- Every piece of work an AI agent does for a person is a row: which agent, who paid, what came back.
 --
--- Before (2026-12-15): api_usage_logs held 15 rows in all. 15,287 attempts by a person's own Claude plan to read a photo
--- were only in image_stage_receipts, with the agent named in free text; a connected assistant showed on the profile once per
--- hourly login token (170 "API keys" for 5 connections), and nothing said which agent produced what.
+-- Before (2026-12-15): api_usage_logs held 15 rows in all. What a person's own Claude plan did on their photos (15,287
+-- receipts) was only in image_stage_receipts, with the agent named in free text; a connected assistant showed on the
+-- profile once per hourly login token (170 "API keys" for 5 connections), and nothing said which agent produced what.
 --
 -- 1. assistant_platforms: what counts as which agent (where its sign-in returns to, its client name, its model names)
 --    and how a person connects it. Rule rows; every function below reads them.
@@ -11,7 +11,7 @@
 -- 3. file_stage_receipt_usage: photo receipt -> usage row. Called by a statement trigger on image_stage_receipts, which
 --    can never fail a receipt, and by the job agent-usage-tick, which files whatever is missing (first run: history).
 -- 4. agent_vehicle_facts: fold of the facts each agent filed on each car of a person who uses agents, from
---    vehicle_observations. Facts a SQL projection derived from an agent's reading are not its work.
+--    vehicle_observations. A row made from a reading already stored (a projection, a copy) is not a new fact.
 -- 5. connected_assistants(): one row per connection (oauth_login_sessions), not per hourly token.
 --    disconnect_assistant(): the person ends one. v_user_connections reads the first and stops listing the tokens.
 -- 6. my_agent_usage() and my_agent_outputs(): what the profile shows. Signed-in caller, own rows only.
@@ -125,21 +125,31 @@ grant execute on function public.assistant_platform_key(text, text, text) to ser
 -- ---------------------------------------------------------------- 2. the usage row: its columns are in step 7
 
 -- ---------------------------------------------------------------- 3. photo receipt -> usage row
-create or replace function public.stage_receipt_usage_outcome(p_outcome text, p_error_class text)
+create or replace function public.stage_receipt_usage_outcome(p_stage text, p_outcome text, p_error_class text, p_detail jsonb)
 returns text language sql immutable set search_path to 'public', 'pg_temp' as $fn$
-  -- Usage is an attempt that reached the model. A photo that would not download, a missing tool, a signed-out reader or
-  -- a policy skip never did, and returns NULL.
+  -- Usage is a read that reached the model. A photo that would not download, a missing tool, a signed-out reader, a policy
+  -- skip, or finishing the filing of an earlier read never did, and returns NULL.
   select case
+    when p_detail ? 'landing_finished' then null
     when p_outcome = 'succeeded' then 'done'
     when p_outcome = 'rate_limited' and p_error_class = 'reader_usage_limit' then 'plan_limit'
-    when p_outcome in ('rate_limited', 'unavailable', 'failed')
-     and p_error_class ~ '^(reader_(timeout|exited|output_invalid)$|classifier_response_invalid$|orchestrator_|review_|thin_)' then 'failed'
+    when p_outcome in ('rate_limited', 'unavailable', 'failed') and (
+      -- It answered and the answer could not be filed. A deep reading keeps its reads on the receipt; a first read is
+      -- posted only after the model has answered.
+      case when p_stage = 'deep_reading' then p_detail ? 'reads'
+           else p_error_class ~ '^(orchestrator_|classifier_response_invalid$)' end
+      -- It was asked and gave no usable answer.
+      or p_error_class in ('reader_timeout', 'reader_output_invalid')
+      -- The reader stopped. Receipts from before 2026-12-15 also say this for a sign-in that had run out.
+      or (p_error_class = 'reader_exited'
+          and coalesce(p_detail ->> 'why', '') !~* '(failed to authenticate|auth token|oauth|authorization header|log ?in)')
+    ) then 'failed'
   end
 $fn$;
-comment on function public.stage_receipt_usage_outcome(text, text) is
-  'api_usage_logs.outcome for an image_stage_receipts outcome and error_class; NULL when the attempt never reached a model.';
-revoke all on function public.stage_receipt_usage_outcome(text, text) from public, anon, authenticated;
-grant execute on function public.stage_receipt_usage_outcome(text, text) to service_role;
+comment on function public.stage_receipt_usage_outcome(text, text, text, jsonb) is
+  'api_usage_logs.outcome for an image_stage_receipts row (stage, outcome, error_class, detail); NULL when the attempt never reached a model.';
+revoke all on function public.stage_receipt_usage_outcome(text, text, text, jsonb) from public, anon, authenticated;
+grant execute on function public.stage_receipt_usage_outcome(text, text, text, jsonb) to service_role;
 
 create or replace function public.file_stage_receipt_usage(p_receipt_ids bigint[])
 returns integer language plpgsql security definer set search_path to 'public', 'pg_temp' as $fn$
@@ -159,7 +169,7 @@ begin
                and exists (select from public.admin_users a where a.user_id = s.user_id and a.is_active) then 'own_plan' end,
          t.input_tokens, t.output_tokens, t.list_cost_usd, s.id
     from (select r.id, r.stage, r.observed_at, r.detail, i.user_id,
-                 public.stage_receipt_usage_outcome(r.outcome, r.error_class) as outcome,
+                 public.stage_receipt_usage_outcome(r.stage, r.outcome, r.error_class, r.detail) as outcome,
                  coalesce(nullif(r.detail ->> 'reader', ''), r.detail ->> 'model') as reader
             from public.image_stage_receipts r
             join public.image_pipeline_stages p on p.stage = r.stage and p.uses_model
@@ -206,7 +216,7 @@ create table if not exists public.agent_vehicle_facts (
   constraint agent_vehicle_facts_key unique nulls not distinct (vehicle_id, agent, model, filed_by)
 );
 comment on table public.agent_vehicle_facts is
-  'Fold: how many facts each agent filed on a car (grain: vehicle x agent x model as recorded x account it filed under). Counts vehicle_observations rows that name an agent_model or came through a connected assistant, are not superseded, and are not a SQL projection of another reading. Only cars of people who use agents. Writer: agent_usage_tick. Reader: my_agent_usage, my_agent_outputs.';
+  'Fold: how many facts each agent filed on a car (grain: vehicle x agent x model as recorded x account it filed under). Counts vehicle_observations rows that name an agent_model or came through a connected assistant, are not superseded, and were not made from a reading already stored (a projection or a copy). Only cars of people who use agents. Writer: agent_usage_tick. Reader: my_agent_usage, my_agent_outputs.';
 comment on column public.agent_vehicle_facts.model is 'agent_model exactly as the row recorded it; self-reported by whoever filed it. NULL: not recorded.';
 comment on column public.agent_vehicle_facts.filed_by is 'The account the fact was filed for: submitted_by_user_id, or the signed-in caller the connector recorded. NULL: filed with Nuke''s service key.';
 create table if not exists public.agent_vehicle_fact_folds (
@@ -243,7 +253,7 @@ begin
       join public.image_pipeline_stages s on s.stage = r.stage and s.uses_model
       join public.vehicle_images i on i.id = r.image_id and i.user_id is not null
      where (v_top is null or r.id > v_top - 5000 or r.id < v_low)
-       and public.stage_receipt_usage_outcome(r.outcome, r.error_class) is not null
+       and public.stage_receipt_usage_outcome(r.stage, r.outcome, r.error_class, r.detail) is not null
        and not exists (select from public.api_usage_logs l where l.receipt_id = r.id)
      order by r.id desc
      limit greatest(p_receipts, 0)) missing;
@@ -279,9 +289,14 @@ begin
                    count(*)::integer as n, min(o.ingested_at) as first_at, max(o.ingested_at) as newest_at
               from public.vehicle_observations o
              where o.vehicle_id = v_car and (o.agent_model is not null or o.observer_raw ->> 'via' = 'mcp-connector')
-               and o.is_superseded is not true and coalesce(o.extraction_method, '') !~ 'projection'
+               and o.is_superseded is not true
+               -- Made from a reading already stored: the fact was counted when it was read.
+               and o.source_observation_id is null and coalesce(o.extraction_method, '') !~ 'projection'
+               and o.structured_data ->> 'answer_basis' is distinct from 'stored_reading'
              group by 1, 2, 3) g
       left join public.assistant_platforms k on k.key = g.signed_in_agent
+     -- A connector fact names its filer in jsonb, which a deleted account leaves behind.
+     where g.filed_by is null or exists (select from auth.users u where u.id = g.filed_by)
      group by 2, 3, 4;
     select coalesce(sum(facts), 0)::integer into v_facts from public.agent_vehicle_facts where vehicle_id = v_car;
     insert into public.agent_vehicle_fact_folds (vehicle_id, folded_at, facts, ms)
@@ -370,7 +385,7 @@ create or replace view public.v_user_connections with (security_invoker = true) 
 union all
  select (select auth.uid()),
     'assistant'::text,
-    a.agent_name,
+    case when a.agent = 'other' then concat(a.client_name, ' (', coalesce(a.returns_to, 'unknown address'), ')') else a.agent_name end,
     a.connection_id,
     a.scope,
     a.status,
@@ -382,8 +397,13 @@ union all
             when a.last_seen_at < (now() - '30 days'::interval) then 'stale'::text
             else 'ok'::text
         end
-   from public.connected_assistants() a
-  where a.status <> 'disconnected'
+   -- One row per agent. Adding the connector again signs in again, and the earlier sign-in lives on until it runs out: the
+   -- newest live one speaks for the agent here, and my_agent_usage lists them all.
+   from (select distinct on (c.agent, case when c.agent = 'other' then concat(c.client_name, ' ', c.returns_to) end) c.*
+           from public.connected_assistants() c
+          where c.status <> 'disconnected'
+          order by c.agent, case when c.agent = 'other' then concat(c.client_name, ' ', c.returns_to) end,
+                   (c.status = 'connected') desc, c.last_seen_at desc) a
 UNION ALL
  SELECT ak.user_id,
     'agent'::text AS kind,
@@ -501,7 +521,7 @@ UNION ALL
    FROM public.platform_credentials pc
   WHERE pc.user_id = (( SELECT auth.uid() AS uid));
 comment on view public.v_user_connections is
-  'The signed-in person''s connections, one row each: API keys, connected AI assistants, registered agents, outside accounts, organizations, vehicle grants, sites, platform logins. Runs as the caller; every branch is the caller''s own rows. A connected assistant is one row (connected_assistants), not one per hourly token.';
+  'The signed-in person''s connections, one row each: API keys, connected AI assistants, registered agents, outside accounts, organizations, vehicle grants, sites, platform logins. Runs as the caller; every branch is the caller''s own rows. A connected assistant is one row however often it signed in (connected_assistants lists each sign-in), not one per hourly token.';
 -- Nobody signed out has connections, and nothing writes through this view.
 revoke all on public.v_user_connections from anon;
 revoke insert, update, delete, truncate, references, trigger on public.v_user_connections from authenticated;
@@ -536,24 +556,25 @@ begin
       from public.connected_assistants() a
      group by a.agent
   ), used as (
+    -- A read is one photo sent to the agent once; a call is one tool or API request.
     select l.agent, l."timestamp" as at, (l."timestamp" at time zone v_tz)::date as day, l.unit, l.units, l.units_done,
            l.outcome, l.paid_by, l.input_tokens, l.output_tokens, l.list_cost_usd
       from public.api_usage_logs l
      where l.user_id = v_me and l.agent is not null and l."timestamp" >= v_from
   ), days as (
-    select d.agent, jsonb_agg(jsonb_build_object('day', d.day, 'photos_asked', d.photos_asked, 'photos_read', d.photos_read,
+    select d.agent, jsonb_agg(jsonb_build_object('day', d.day, 'reads_asked', d.reads_asked, 'reads', d.reads,
                                                  'calls', d.calls, 'plan_limit', d.plan_limit) order by d.day) as by_day
       from (select u.agent, u.day,
-                   coalesce(sum(u.units) filter (where u.unit = 'photo'), 0) as photos_asked,
-                   coalesce(sum(u.units_done) filter (where u.unit = 'photo'), 0) as photos_read,
+                   coalesce(sum(u.units) filter (where u.unit = 'photo'), 0) as reads_asked,
+                   coalesce(sum(u.units_done) filter (where u.unit = 'photo'), 0) as reads,
                    coalesce(sum(u.units) filter (where u.unit = 'call'), 0) as calls,
                    bool_or(u.outcome = 'plan_limit') as plan_limit
               from used u group by u.agent, u.day) d
      group by d.agent
   ), period as (
     select u.agent,
-           coalesce(sum(u.units) filter (where u.unit = 'photo'), 0) as photos_asked,
-           coalesce(sum(u.units_done) filter (where u.unit = 'photo'), 0) as photos_read,
+           coalesce(sum(u.units) filter (where u.unit = 'photo'), 0) as reads_asked,
+           coalesce(sum(u.units_done) filter (where u.unit = 'photo'), 0) as reads,
            coalesce(sum(u.units) filter (where u.unit = 'call'), 0) as calls,
            count(distinct u.day) filter (where u.outcome = 'plan_limit') as plan_limit_days,
            max(u.at) filter (where u.outcome = 'plan_limit') as plan_limit_last_at,
@@ -564,17 +585,20 @@ begin
       from used u group by u.agent
   ), payers as (
     -- As an AI provider shows it: what the plan covered, what ran on demand, what was metered on a key.
-    select b.agent, jsonb_agg(jsonb_build_object('paid_by', b.paid_by, 'photos_read', b.photos_read, 'calls', b.calls,
-                                                 'list_cost_usd', b.list_cost_usd) order by b.photos_read desc, b.calls desc, b.paid_by) as by_payer
+    select b.agent, jsonb_agg(jsonb_build_object('paid_by', b.paid_by, 'reads', b.reads, 'calls', b.calls,
+                                                 'list_cost_usd', b.list_cost_usd) order by b.reads desc, b.calls desc, b.paid_by) as by_payer
       from (select u.agent, u.paid_by,
-                   coalesce(sum(u.units_done) filter (where u.unit = 'photo'), 0) as photos_read,
+                   coalesce(sum(u.units_done) filter (where u.unit = 'photo'), 0) as reads,
                    coalesce(sum(u.units) filter (where u.unit = 'call'), 0) as calls,
                    sum(u.list_cost_usd) as list_cost_usd
               from used u group by u.agent, u.paid_by) b
      group by b.agent
   ), ever as (
-    select l.agent, coalesce(sum(l.units_done) filter (where l.unit = 'photo'), 0) as photos_read, max(l."timestamp") as last_at
-      from public.api_usage_logs l where l.user_id = v_me and l.agent is not null group by l.agent
+    -- A photo read twice (first read, deep reading) is two reads and one photo.
+    select l.agent, count(distinct r.image_id) filter (where l.outcome = 'done') as photos_read, max(l."timestamp") as last_at
+      from public.api_usage_logs l
+      left join public.image_stage_receipts r on r.id = l.receipt_id
+     where l.user_id = v_me and l.agent is not null group by l.agent
   ), facts as (
     -- Facts on the person's cars: filed under their own account, or with Nuke's service key. Only an administrator runs
     -- agents on that key; on anyone else's cars it was Nuke's own reader.
@@ -605,7 +629,7 @@ begin
            'connections', coalesce(r.live, '[]'::jsonb),
            'last_active_at', r.last_active_at,
            'usage', case when r.by_day is not null then jsonb_build_object(
-              'photos_asked', r.photos_asked, 'photos_read', r.photos_read, 'calls', r.calls,
+              'reads_asked', r.reads_asked, 'reads', r.reads, 'calls', r.calls,
               'by_payer', r.by_payer,
               'plan_limit_days', r.plan_limit_days, 'plan_limit_last_at', r.plan_limit_last_at,
               'input_tokens', r.input_tokens, 'output_tokens', r.output_tokens,
