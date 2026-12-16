@@ -215,6 +215,7 @@ function compile(file) {
 const previewSources = new Map([
   ['extractor', compile(owner)],
   ['archive', compile('supabase/functions/_shared/archiveFetch.ts')],
+  ['snapshotStorageBody', compile('supabase/functions/_shared/snapshotStorageBody.ts')],
   ['guard', compile('supabase/functions/_shared/writeGuard.ts')],
   ['keys', compile('supabase/functions/_shared/supabaseKeys.ts')],
 ]);
@@ -265,6 +266,8 @@ function previewFixture(options = {}) {
         if (specifier.startsWith('https://esm.sh/@supabase/supabase-js@')) return { createClient: () => supabase };
         if (specifier === 'https://esm.sh/parse5@7.3.0') return { parse: parseHtml };
         if (specifier === '../_shared/archiveFetch.ts') return load('archive');
+        if (specifier === './snapshotStorageBody.ts') return load('snapshotStorageBody');
+        if (specifier === '../_shared/snapshotStorageBody.ts') return load('snapshotStorageBody');
         if (specifier === '../_shared/mecumSearch.ts') return { mecumSearch: () => assert.fail('No public index read in the retained-source preview') };
         if (specifier === '../_shared/writeGuard.ts') return load('guard');
         if (specifier === './supabaseKeys.ts' || specifier === '../_shared/supabaseKeys.ts') return load('keys');

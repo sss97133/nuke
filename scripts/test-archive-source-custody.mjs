@@ -48,6 +48,7 @@ function compile(path) {
 }
 const sources = new Map([
   ['archive',compile('../supabase/functions/_shared/archiveFetch.ts')],
+  ['snapshotStorageBody',compile('../supabase/functions/_shared/snapshotStorageBody.ts')],
   ['parser',compile('../supabase/functions/_shared/batParser.ts')],
   ['chassis',compile('../supabase/functions/_shared/batChassis.ts')],
   ['sellerType',compile('../supabase/functions/_shared/batSellerType.ts')],
@@ -259,6 +260,8 @@ function fixture(options = {}) {
         if(specifier==='./batChassis.ts')return load('chassis');
         if(specifier==='./batSellerType.ts')return load('sellerType');
         if(specifier==='../_shared/archiveFetch.ts')return load('archive');
+        if(specifier==='./snapshotStorageBody.ts')return load('snapshotStorageBody');
+        if(specifier==='../_shared/snapshotStorageBody.ts')return load('snapshotStorageBody');
         if(specifier==='../_shared/batParser.ts')return load('parser');
         if(specifier==='./batLive.ts')return load('liveIntake');
         if(specifier==='./batLiveCollector.ts')return load('liveCollector');
