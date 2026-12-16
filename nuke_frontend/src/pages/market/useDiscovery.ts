@@ -28,7 +28,10 @@ declare global {
 async function publicResponse(pool: Pool, signal: AbortSignal) {
   const opening = window.__nukeOpeningBoards;
   const started = opening instanceof Map && opening.get(pool);
-  if (!opening || !started) return fetch('/api/discovery?pool=' + pool, { signal, credentials: 'omit' });
+  if (!opening || !started) {
+    // Keep filters and ad keys off subsequent board requests and manual retries too.
+    return fetch('/api/discovery?pool=' + pool, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+  }
   opening.delete(pool);
   const { read, controller } = started;
   if (signal.aborted) controller.abort();

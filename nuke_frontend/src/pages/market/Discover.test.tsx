@@ -87,6 +87,7 @@ afterEach(async () => {
   await act(() => root.unmount());
   client.clear();
   host.remove();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -1114,6 +1115,29 @@ it('keeps both histories in reach without borrowing terms while an interrupted c
   expect(host.querySelector('.df-pair-cars')?.textContent).toContain('$300');
   expect(history().progress.step.cars.map((c: { key: string }) => c.key)).toEqual(keys);
   expect(api.rpc).toHaveBeenCalledTimes(2);
+});
+
+it('consumes an interrupted opening read once and leaves the comparison URL off a deliberate retry', async () => {
+  const keys = resumablePair();
+  const opening = new Map([['leads', {
+    read: Promise.resolve({ response: new Response(null, { status: 502 }) }),
+    controller: new AbortController(),
+  }]]);
+  const request = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubEnv('DEV', false);
+  vi.stubGlobal('__nukeOpeningBoards', opening);
+  vi.stubGlobal('fetch', request);
+  await draw('/?tab=projects&seller=only&pair=' + keys.join('~'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  expect(opening.size).toBe(0);
+  expect(host.querySelector('.df-check-actions button')?.textContent).toBe('Try again');
+  expect(api.rpc).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+  await click('.df-check-actions button');
+  expect(request).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledWith('/api/discovery?pool=leads', {
+    signal: expect.any(AbortSignal), credentials: 'omit', referrerPolicy: 'no-referrer',
+  });
 });
 
 it('does not apply remembered car names to a different comparison', async () => {

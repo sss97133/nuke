@@ -35,7 +35,7 @@ describe('public requests during application startup', () => {
     const timer = vi.fn<(_expire: () => void, _ttl: number) => void>();
     const window = { fetch: request, AbortSignal, AbortController } as unknown as Window;
     runInNewContext(script!.replace('%MODE%', mode), {
-      window, location: new URL(url, 'https://nuke.ag'), setTimeout: timer,
+      window, location: new URL(url, 'https://nuke.ag'), URLSearchParams, setTimeout: timer,
       fetch: request, AbortController, AbortSignal,
     });
     return { window, request, timer };
@@ -59,10 +59,33 @@ describe('public requests during application startup', () => {
     }
   });
 
+  const ad = 'ask.00000000-0000-0000-0000-000000000001.00000000-0000-0000-0000-000000000002';
+  const other = ad.replace('001.', '003.').replace(/2$/, '4');
+
+  it('starts the same anonymous read for a question, a comparison or an ad within Projects', () => {
+    for (const search of [
+      'need=running', 'need=whole&order=price', 'seller=parts&view=open&need=body',
+      'view=project&seller=project&need=clean_title&order=price',
+      'seller=only&find=' + ad, 'pair=' + ad + '~' + other,
+      new URLSearchParams({ need: 'running', pair: ad + '~' + other, find: other }).toString(),
+    ]) {
+      const { window, request } = start('/?tab=projects&' + search);
+      expect([...window.__nukeOpeningBoards!.keys()]).toEqual(['leads']);
+      expect(request).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledWith('/api/discovery?pool=leads', {
+        credentials: 'omit', referrerPolicy: 'no-referrer', signal: expect.any(AbortSignal),
+      });
+    }
+  });
+
   it('leaves other hosts, paths, account links, fragments and unknown parameters alone', () => {
     for (const url of ['https://cars.nuke.ag/', 'https://preview.vercel.app/', '/login', '/vehicle/id',
       '/#signin', '/?code=test', '/?tab=discover&code=test', '/?tab=market', '/?tab=projects&view=unknown',
-      '/?tab=projects&seller=only&extra=1', '/?find=lot.test']) {
+      '/?tab=projects&seller=only&extra=1', '/?find=lot.test', '/?tab=projects&need=body#signin',
+      '/?tab=projects&need=running&code=test', '/?tab=projects&need=body&need=whole',
+      '/?tab=projects&need=engine', '/?tab=projects&seller=dealer', '/?tab=projects&order=date',
+      '/?tab=projects&pair=' + ad, '/?tab=projects&pair=' + ad + '~' + other + '~' + ad,
+      '/?tab=projects&find=ask.abc', '/?tab=projects&find=' + ad + '&tab=garage']) {
       expect(start(url).request).not.toHaveBeenCalled();
     }
     expect(start('/', 'development').request).not.toHaveBeenCalled();
