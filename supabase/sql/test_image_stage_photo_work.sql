@@ -59,6 +59,7 @@ SELECT pg_temp.mk(5001, usr => pg_temp.me(), unfiled => true, gate => 'pending')
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM image_stage_gaps(ARRAY[pg_temp.img(5001), pg_temp.img(5002)])),
   'before: neither the unfiled nor the filed arrival is due anything');
 
+CREATE TEMP TABLE watch_before AS SELECT md5(prosrc) m FROM pg_proc WHERE oid = 'public.assay_photo_reading_flow(boolean)'::regprocedure;
 \ir ../migrations/20261216223000_image_stage_photo_work.sql
 
 -- ===== it ships off, with no grant to a signed-in role, and the vehicle gate is untouched
@@ -108,6 +109,7 @@ CREATE FUNCTION pg_temp.ask(who uuid, grain text) RETURNS jsonb LANGUAGE sql AS 
     jsonb_build_object('grain', grain, 'zone', 'America/Los_Angeles', 'routes', '[["skill:welding.tig"]]'::jsonb)) $$;
 SELECT pg_temp.as_caller(pg_temp.me(), 'authenticated');
 SELECT pg_temp.ok(pg_temp.ask(pg_temp.me(), 'day') #>> '{coverage,supported}' = '0', 'before the reading: no welding day');
+SELECT pg_temp.ok((photo_work_proof_read(pg_temp.me(), NULL, NULL) ->> 'work_days')::int = 0, 'the reader that is live today says the same');
 SELECT pg_temp.as_caller(NULL, 'service_role');
 SELECT pg_temp.ok(record_photo_work_readings(pg_temp.me(), jsonb_build_array(jsonb_build_object('image_id', pg_temp.img(5001), 'pass', 'photo_work_v2', 'tier', 1,
   'model', 'fixture', 'reading', '{"objects":[],"commerce":{"context":"none"},"work":{"activity":"welding","skill_keys":["welding.tig"]}}'::jsonb)))
@@ -117,6 +119,7 @@ SELECT record_image_stage_receipt(pg_temp.img(5001), 'photo_work', 1, 'succeeded
 SELECT pg_temp.as_caller(pg_temp.me(), 'authenticated');
 SELECT pg_temp.ok(pg_temp.ask(pg_temp.me(), 'day') #>> '{coverage,supported}' = '1' AND pg_temp.ask(pg_temp.me(), 'image')::text LIKE '%' || pg_temp.img(5001) || '%',
   'after it: the same question has one day, and names the photo');
+SELECT pg_temp.ok((photo_work_proof_read(pg_temp.me(), NULL, NULL) ->> 'work_days')::int = 1, 'the reader that is live today gains the day, with no access change');
 SELECT pg_temp.ok(pg_temp.ask(pg_temp.me(), 'vehicle') #>> '{coverage,supported}' = '0', 'no vehicle was assigned by reading it');
 SELECT pg_temp.as_caller(pg_temp.u2(), 'authenticated');
 SELECT pg_temp.raises($$SELECT pg_temp.ask(pg_temp.me(), 'day')$$, 'another account is refused, counts included');
@@ -127,6 +130,7 @@ SELECT record_photo_work_readings(pg_temp.me(), jsonb_build_array(jsonb_build_ob
   'model', 'fixture', 'reading', '{"objects":[],"commerce":{"context":"none"},"work":{"activity":"none","skill_keys":[]}}'::jsonb)));
 SELECT pg_temp.as_caller(pg_temp.me(), 'authenticated');
 SELECT pg_temp.ok(pg_temp.ask(pg_temp.me(), 'day') #>> '{coverage,supported}' = '0', 'the superseding reading takes the day back');
+SELECT pg_temp.ok((photo_work_proof_read(pg_temp.me(), NULL, NULL) ->> 'work_days')::int = 0, 'and so does the reader that is live today');
 SELECT pg_temp.as_caller(NULL, 'service_role');
 SELECT pg_temp.ok(pg_temp.due() = ARRAY[pg_temp.img(5002)] AND (SELECT count(*) = 2 FROM image_analysis_records), 'both readings are kept and the photo is not queued again');
 
@@ -135,12 +139,23 @@ SELECT pg_temp.clear_work();
 SELECT pg_temp.mk(n, usr => pg_temp.me(), age => interval '3 hours') FROM generate_series(5101, 5200) n;
 SELECT reconcile_image_stages(100);
 SELECT pg_temp.ok((SELECT count(*) FROM image_stage_work WHERE stage = 'photo_work' AND status = 'queued') = 20, 'at most 20 wait at once');
+-- ===== stopped readings raise an alarm, under this stage's own switch
+CREATE FUNCTION pg_temp.stalled() RETURNS boolean LANGUAGE sql AS $$ SELECT assay_photo_reading_flow(false)::text LIKE '%photo_work_stalled%' $$;
+SELECT pg_temp.ok(NOT pg_temp.stalled(), 'fresh work is not a stall');
+DELETE FROM image_stage_receipts WHERE stage = 'photo_work';
+UPDATE image_stage_work SET created_at = now() - interval '7 hours', not_before = now() - interval '7 hours' WHERE stage = 'photo_work' AND status = 'queued';
+UPDATE platform_config SET config_value = config_value || '{"enabled": false}' WHERE config_key = 'image_stage_deep_reading';
+SELECT pg_temp.ok(pg_temp.stalled(), 'work waiting 7 h with no reading is named by the hourly watch, deep readings off or on');
+UPDATE platform_config SET config_value = config_value || '{"enabled": false}' WHERE config_key = 'image_stage_photo_work';
+SELECT pg_temp.ok(NOT pg_temp.stalled(), 'switched off is not a stall');
+UPDATE platform_config SET config_value = config_value || '{"enabled": true}' WHERE config_key = 'image_stage_photo_work';
 UPDATE image_pipeline_stages SET daily_cap = 3, live_min_reserved = 0 WHERE stage = 'photo_work';
 SELECT pg_temp.ok((SELECT count(*) FROM claim_image_stage_work('photo_work', 8, 900, pg_temp.me())) = 3, 'the daily cap bounds the claim');
 SELECT pg_temp.ok((SELECT count(*) FROM claim_image_stage_work('photo_work', 8, 900, pg_temp.me())) = 0, 'and stays spent for the day');
 
 -- ===== revert restores the two bodies and keeps the readings
 \ir ../rollbacks/20261216223000_image_stage_photo_work_down.sql
+SELECT pg_temp.ok((SELECT m FROM watch_before) = (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.assay_photo_reading_flow(boolean)'::regprocedure), 'the watch is restored');
 SELECT pg_temp.ok(to_regprocedure('photo_work_arrivals(uuid,timestamptz,timestamptz)') IS NULL
   AND NOT EXISTS (SELECT 1 FROM image_pipeline_stages WHERE stage = 'photo_work') AND EXISTS (SELECT 1 FROM image_analysis_records), 'reverted');
 \echo image stage photo work contract passed
