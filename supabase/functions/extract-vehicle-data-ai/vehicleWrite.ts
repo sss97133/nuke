@@ -9,7 +9,7 @@
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts'
 import { listingPriceColumns, listingStateColumns, listingStateRefresh, type ListingStateColumns } from './priceColumns.ts'
 
-export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.6'
+export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.7'
 import { insertRefusal } from './insertRefusal.ts'
 
 /** The slice of the supabase-js client this write uses. */
@@ -46,22 +46,36 @@ export async function writeVehicle(
   log: VehicleWriteLog = console,
 ): Promise<VehicleWriteResult> {
   try {
-    // Check for an existing vehicle by VIN, then by either URL the vehicles table keeps unique. A vehicle another
-    // writer created holds listing_url without discovery_url, and an insert for it dies on idx_vehicles_listing_url_unique
-    // (23505): so the URL lookup covers both columns, and a refused insert looks again (below).
-    const findExisting = async (): Promise<{ id: string } | null> => {
+    // Find the vehicle this listing already is, then by VIN. The URL comes first: a vehicle that holds this
+    // listing_url or discovery_url IS this listing. Looking the VIN up first sent a re-run of an ACC lot to an older
+    // vehicle of the same car from another source (2026-12-16: 25 ACC rows were left unrepaired that way, and the
+    // other-source vehicles were gap-filled from the ACC page). The VIN lookup only applies when no URL match exists.
+    // A vehicle another writer created holds listing_url without discovery_url, and an insert for it dies on
+    // idx_vehicles_listing_url_unique (23505): so the URL lookup covers both columns, and a refused insert looks again (below).
+    const findByUrl = async (): Promise<{ id: string } | null> => {
+      if (!url) return null
+      const { data: byDiscovery } = await client.from('vehicles').select('id').eq('discovery_url', url).limit(1).maybeSingle()
+      if (byDiscovery) return byDiscovery
+      const { data: byListing } = await client.from('vehicles').select('id').eq('listing_url', url).is('deleted_at', null).limit(1).maybeSingle()
+      if (byListing) return byListing
+      // The queue row for this URL may already name the vehicle it landed as.
+      const { data: queued } = await client.from('import_queue').select('vehicle_id').eq('listing_url', url).limit(1).maybeSingle()
+      if (queued?.vehicle_id) {
+        const { data: named } = await client.from('vehicles').select('id').eq('id', queued.vehicle_id).is('deleted_at', null).limit(1).maybeSingle()
+        if (named) return named
+      }
+      return null
+    }
+    const findByVin = async (): Promise<{ id: string } | null> => {
       if (normalized.vin && normalized.vin.length >= 11) {
         const { data } = await client.from('vehicles').select('id').eq('vin', normalized.vin).limit(1).maybeSingle()
         if (data) return data
       }
-      if (url) {
-        const { data: byDiscovery } = await client.from('vehicles').select('id').eq('discovery_url', url).limit(1).maybeSingle()
-        if (byDiscovery) return byDiscovery
-        const { data: byListing } = await client.from('vehicles').select('id').eq('listing_url', url).is('deleted_at', null).limit(1).maybeSingle()
-        if (byListing) return byListing
-      }
       return null
     }
+    const findExisting = async (): Promise<{ id: string } | null> => (await findByUrl()) ?? (await findByVin())
+    // After a refused insert the VIN holder is the vehicle to resolve to, as before.
+    const findAfterRefusal = async (): Promise<{ id: string } | null> => (await findByVin()) ?? (await findByUrl())
     const existing = await findExisting()
 
     // Normalize make/model/transmission/drivetrain/VIN via shared canonical layer
@@ -106,6 +120,7 @@ export async function writeVehicle(
       // 1.4 (2026-12-14): amounts sorted by kind, sold/ended pages land with their state, URL duplicates resolve
       // 1.5 (2026-12-15): the legacy price column is no longer gap-filled from observations; a bid stored in it is cleared on re-run
       // 1.6 (2026-12-16): table rows reach the model; an auction page's schema.org offer is not an ask and is cleared on re-run
+      // 1.7 (2026-12-16): a vehicle holding this listing URL (or named by its queue row) is matched before the VIN
       extractor_version: EXTRACTOR_VERSION,
       status: 'active',
     }
@@ -166,7 +181,7 @@ export async function writeVehicle(
       // A unique index refused the row: another vehicle already holds this VIN or URL. Resolve to that vehicle.
       // Never merge and never mint a second one.
       if (insertErr.code === '23505') {
-        const holder = await findExisting()
+        const holder = await findAfterRefusal()
         if (holder) {
           log.log(`[extract-vehicle-data-ai] Insert hit a unique index; resolved to existing vehicle ${holder.id}`)
           return await applyToExisting(holder.id)
