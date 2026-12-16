@@ -61,6 +61,7 @@ async function getCodesForVehicle(db, year, make) {
     SELECT rule_type, code_a, code_b, description, severity, action, detail
     FROM code_validation_rules
     WHERE manufacturer = $1
+      AND disabled_reason IS NULL
       AND (year_start IS NULL OR $2 >= year_start)
       AND (year_end IS NULL OR $2 <= year_end)
     ORDER BY rule_type, severity DESC
