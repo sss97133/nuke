@@ -1,5 +1,6 @@
 import type { Assessment, ProjectCall, SellerTerm, Signal } from '../../lib/projectBoard';
 import type { Find, Project } from './homeFinds';
+import { listingPrice } from './listingLabels';
 
 const calls: Record<ProjectCall, string> = { donor: 'Donor candidate', project: 'Project candidate', open: 'Still unclear' };
 const terms: Record<SellerTerm, string> = {
@@ -105,12 +106,51 @@ export function filterProjects(items: Project[], params: URLSearchParams) {
   return { matches, shown, choice };
 }
 
+// Explain the order returned by the reader. A higher asking price is
+// interesting only when Nuke put the better documented donor first.
+function higherAsk(first: Project, second: Project) {
+  const a = first.review, b = second.review;
+  if (a.priority <= b.priority) return null;
+  const cents = (price: number | null | undefined) => {
+    if (!price || price <= 0) return null;
+    const value = Math.round(price * 100);
+    return Number.isSafeInteger(value) && value / 100 === price ? value : null;
+  };
+  const high = cents(first.row.asking_price), low = cents(second.row.asking_price);
+  if (!high || !low || high <= low) return null;
+
+  const both = (key: Signal) => a.facts.includes(key) && b.facts.includes(key);
+  const shared = both('body') ? 'Both sellers describe usable bodywork. '
+    : both('running') ? 'Both sellers say the engine runs. ' : '';
+  const leads: [Signal, string][] = [
+    ['running', 'a running engine'], ['body', 'usable bodywork'], ['rebuilt_gearbox', 'a rebuilt transmission'],
+  ];
+  const extra = leads.filter(([key]) => a.facts.includes(key) && !b.facts.includes(key)).map(([, phrase]) => phrase);
+  const whole = a.priority === 1 && a.whole && !b.whole;
+  if (!extra.length && !whole) return null;
+  const name = first.make === second.make ? 'first vehicle' : first.make;
+  const why = whole ? 'Nuke put the ' + name + ' first because the seller mentions taking the whole vehicle.'
+    : shared + 'The ' + name + ' leads because its seller reports ' +
+      new Intl.ListFormat('en-US').format(extra) + '.';
+  const warning = !a.facts.includes('frame') ? ''
+    : 'unsafe_frame' in a && a.unsafe_frame === true ? ' That seller warns against driving it.'
+    : ' The first ad also flags frame or underbody trouble.';
+  const amount = (n: number) => listingPrice({ asking_price: n / 100 }, true);
+  return {
+    label: 'Why start ' + amount(high - low) + ' higher?',
+    question: 'Why rank ' + amount(high) + ' above ' + amount(low) + '?',
+    reason: why + warning,
+  };
+}
+
 // Keep the reader's actual order. Never skip a higher-priority car to
 // manufacture a contrast, or imply these parts are interchangeable.
 export function donorPair(shown: Project[], priceOrder: boolean) {
   const [a, b] = shown;
   if (!a || !b || a.review.call !== 'donor' || b.review.call !== 'donor' ||
       a.id === b.id || a.url === b.url || a.row.observation_id === b.row.observation_id) return null;
+  const explanation = !priceOrder && higherAsk(a, b);
+  if (explanation) return { items: [a, b], ...explanation };
   const panels = (p: Project) => p.review.facts.includes('body') && !p.review.facts.includes('running');
   const motor = (p: Project) => p.review.facts.includes('running') && !p.review.facts.includes('body');
   const contrast = (panels(a) && motor(b)) || (motor(a) && panels(b));
