@@ -13,20 +13,6 @@ struct BarryPortrait: View {
 extension GuideEvent {
     var portrait: UIImage? { hasBarryPortrait ? UIImage(named:"BarryGuyGerber.jpg") : nil }
 
-    var flyer: URL? {
-        // Only a vetted, linked original. A post about the venue is not
-        // evidence for a particular night or permission to republish it.
-        guard place.id == "petite" || programme.id == "aqua-nite" else { return nil }
-        return programme.more?.first { image in
-            image.scheme == "https" && image.host == "sbhexpweb.s3.bhs.io.cloud.ovh.net" &&
-            ["webp","jpg"].contains(image.pathExtension.lowercased())
-        }
-    }
-    var festival: Bool { place.id == "petite" && flyer != nil }
-    var serviceLink: URL? {
-        guard place.id == "petite", place.name == "La Petite Plage" else { return nil }
-        return URL(string:"https://www.sevenrooms.com/explore/lapetiteplagesaintbarth/reservations/create/search/")
-    }
     func calendarReading(_ nights:[VenueNight], now:Date) -> VenueNight? {
         guard programme.offersTables, day == IslandDay.key(now), !finished(now) else { return nil }
         let meal = programme.tags.contains("dinner") ? "dinner" : programme.tags.contains("lunch") ? "lunch":nil
@@ -123,19 +109,23 @@ struct VenueSources: View {
                     }
                 }.font(.subheadline.weight(.medium)).buttonStyle(.glass).tint(.primary).controlSize(.large)
                 Text("Flyer via St Barth Experience").font(.caption).foregroundStyle(.secondary)
-                if let url = event.serviceLink, !event.finished(store.now) {
-                    Link(destination:url) {
-                        HStack(spacing:6) {
-                            Image(systemName:"fork.knife")
-                            Text("Check tables at La Petite Plage")
-                            Spacer()
-                            Image(systemName:"arrow.up.right").font(.footnote.weight(.medium))
-                        }.frame(minHeight:42)
-                    }.font(.subheadline.weight(.medium)).accessibilityIdentifier("event.hostTables")
-                    Text("Choose " + IslandDay.label(event.day,"d MMMM yyyy") + " on SevenRooms. Confirm admission separately.")
-                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                }
             }.padding(.top,13)
+        }
+        if let url = event.serviceLink, !event.finished(store.now) {
+            let petite = event.place.id == "petite"
+            VStack(alignment:.leading,spacing:4) {
+                Link(destination:url) {
+                    HStack(spacing:6) {
+                        Image(systemName:"fork.knife")
+                        Text(petite ? "Check tables at La Petite Plage" : "Check tables at La Table du Guanahani")
+                            .fixedSize(horizontal:false,vertical:true)
+                        Spacer(minLength:0)
+                        Image(systemName:"arrow.up.right").font(.footnote.weight(.medium))
+                    }.frame(minHeight:44)
+                }.font(.subheadline.weight(.medium)).accessibilityIdentifier("event.hostTables")
+                Text((petite ? "Choose " : "") + IslandDay.label(event.day,"d MMMM yyyy") + " on SevenRooms. Confirm admission separately.")
+                    .font(.footnote).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal:false,vertical:true)
+            }.padding(.top,petite ? 4:13)
         }
     }
 }

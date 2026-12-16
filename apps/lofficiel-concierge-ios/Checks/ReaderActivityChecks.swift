@@ -14,6 +14,38 @@ import Foundation
         func pick(_ rows:[GuideEvent],_ time:Date = now,_ saved:Set<String> = [],_ brief:GuideBrief? = nil) -> String? {
             taste.suggestion(in:rows,saved:saved,brief:brief,now:time)?.event.id
         }
+        let track = guy.musicLink!
+        precondition(rows.compactMap(\.musicLink) == [track])
+        precondition(guy.linkAction(track) == .musicLink)
+        precondition(guy.linkAction(guy.programme.more!.first { $0.host == "ra.co" }!) == .source)
+        precondition(guy.linkAction(guy.programme.more!.first { $0.host == "www.barrysbh.com" }!) == .venue)
+        precondition(guy.linkAction(guy.programme.artwork!) == .source)
+        precondition(reported.linkAction(reported.programme.source) == .source)
+        precondition(reported.linkAction(reported.serviceLink!) == .tables)
+        let pablo = item("pablo-villanova","2026-12-26")
+        precondition(pablo.place.mapSource != nil && pablo.locationReference == nil)
+        for event in rows {
+            guard let url = event.place.mapSource else { continue }
+            let cited = url == event.programme.source || event.programme.more?.contains(url) == true
+            precondition((event.locationReference == nil) == cited)
+            precondition(event.linkAction(url) == (event.place.usesOpenStreetMap ? .map : .source))
+        }
+        let searches = rows.filter { $0.place.id == "guanahani" && $0.serviceLink != nil }
+        precondition(searches.map(\.day).sorted() == ["2026-12-23","2026-12-24","2027-01-01"])
+        for search in searches {
+            let link = search.serviceLink!
+            precondition(search.linkAction(link) == .tables)
+            precondition(link.absoluteString.contains("date=" + search.day + "&lang=en"))
+            precondition(search.linkAction(track) == nil)
+            precondition(search.linkAction(reported.serviceLink!) == nil)
+        }
+        taste.accept(.musicLink,beef,now:now)
+        precondition(taste.notes.isEmpty)
+        taste.accept(.source,guy,now:now)
+        precondition(taste.notes.isEmpty)
+        for _ in 0..<4 { taste.accept(.musicLink,guy,now:now) }
+        precondition(taste.notes.count == 1 && pick([piano,beef]) == nil)
+        taste = ReaderTaste()
         taste.accept(.seen,beef,now:now)
         precondition(taste.notes.isEmpty)
         for _ in 0..<4 { taste.accept(.open,beef,now:now) }

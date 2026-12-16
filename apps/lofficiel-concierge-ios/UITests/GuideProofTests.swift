@@ -188,6 +188,18 @@ final class GuideProofTests: XCTestCase {
         tap("Close event")
     }
 
+    // SwiftUI can report covered scroll content as hittable. Check the first
+    // layout against the actual edge of the floating action bar.
+    private func assertArtistTimingAboveActions() {
+        let state = app.staticTexts["event.state"].firstMatch
+        let doors = app.staticTexts["DJ set · Doors from midnight"].firstMatch
+        let ask = app.buttons["event.ask"].firstMatch
+        XCTAssertTrue(state.waitForExistence(timeout:4))
+        XCTAssertTrue(doors.exists && ask.exists)
+        XCTAssertTrue(state.label.contains("Set time unconfirmed"))
+        XCTAssertLessThanOrEqual(max(state.frame.maxY,doors.frame.maxY) + 12,ask.frame.minY)
+    }
+
     func testGuyGerberPhotoOpensFromTheGuide() {
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
         app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "22:25"
@@ -201,8 +213,104 @@ final class GuideProofTests: XCTestCase {
         XCTAssertEqual(image.frame.width / image.frame.height,0.8,accuracy:0.03)
         XCTAssertTrue(app.descendants(matching:.any)["event.artist.credit"].firstMatch.exists)
         capture("Guy Gerber at Barry")
+        assertArtistTimingAboveActions()
         tap("Close event")
         XCTAssertTrue(lead.waitForExistence(timeout:4))
+    }
+
+    func testArtistWithLargerText() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = "barry-guy-gerber@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue]
+        app.launch()
+        let image = app.images["event.artist"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout:4))
+        capture("Artist with large type")
+        let clock = app.staticTexts["event.state"].firstMatch
+        let doors = app.staticTexts["DJ set · Doors from midnight"].firstMatch
+        for _ in 0..<4 {
+            if app.frame.contains(clock.frame) && clock.isHittable { break }
+            app.swipeUp(velocity:.slow)
+        }
+        XCTAssertTrue(app.frame.contains(clock.frame) && clock.isHittable)
+        XCTAssertTrue(doors.exists && clock.label.contains("Set time unconfirmed"))
+        XCTAssertGreaterThan(clock.frame.minY,doors.frame.maxY)
+        capture("Large type and set time")
+    }
+
+    func testCitationsStayDistinctFromMapLinks() {
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        func show(_ programme:String,_ day:String) {
+            app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = day
+            app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = programme + "@" + day
+            app.launch()
+            tap("event.evidence")
+            XCTAssertTrue(app.buttons["source.close"].firstMatch.waitForExistence(timeout:4))
+        }
+        let citation = app.descendants(matching:.any)["source.reference.1"].firstMatch
+        let location = app.descendants(matching:.any)["source.location"].firstMatch
+        show("pablo-villanova","2026-12-26")
+        XCTAssertTrue(citation.waitForExistence(timeout:4))
+        XCTAssertTrue(citation.label.contains("access.sb") && citation.label.contains("Address source"))
+        XCTAssertFalse(location.exists)
+        capture("Pablo single address citation")
+        show("piano","2026-12-15")
+        XCTAssertTrue(location.waitForExistence(timeout:4))
+        XCTAssertTrue(location.label.contains("View map") && location.label.contains("openstreetmap.org"))
+        capture("Le Café map and credit")
+        show("barry-guy-gerber","2026-12-26")
+        XCTAssertTrue(citation.waitForExistence(timeout:4))
+        XCTAssertTrue(citation.label.contains("No Distance") && citation.label.contains("Dixon"))
+        capture("Barry artist and venue sources")
+    }
+
+    func testMusicAndDatedTableLinks() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = "barry-guy-gerber@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        app.launch()
+        let link = app.descendants(matching:.any)["event.musicLink"].firstMatch
+        let ask = app.buttons["event.ask"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout:5))
+        if link.frame.maxY >= ask.frame.minY - 12 { app.swipeUp(velocity:.slow) }
+        XCTAssertTrue(link.isHittable && app.frame.contains(link.frame))
+        XCTAssertTrue(link.label.contains("No Distance") && link.label.contains("Bandcamp"))
+        capture("A record from Guy Gerber and Dixon")
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = "airelles-eve@2026-12-24"
+        app.launch()
+        let tables = app.descendants(matching:.any)["event.hostTables"].firstMatch
+        XCTAssertTrue(tables.waitForExistence(timeout:4))
+        if tables.frame.maxY >= ask.frame.minY - 12 { app.swipeUp(velocity:.slow) }
+        XCTAssertTrue(tables.isHittable && app.frame.contains(tables.frame))
+        XCTAssertTrue(tables.label.contains("La Table du Guanahani"))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "24 December 2026 on SevenRooms")).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Time unconfirmed"].exists)
+        XCTAssertTrue(app.staticTexts["event.state"].firstMatch.label.contains("Time to confirm"))
+        XCTAssertLessThan(app.staticTexts["event.take"].firstMatch.frame.maxY,tables.frame.minY)
+        XCTAssertFalse(link.exists)
+        capture("Dated table link at La Table du Guanahani")
+    }
+
+    func testArtistInLandscape() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = "barry-guy-gerber@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        app.launch()
+        device.orientation = .landscapeRight
+        let image = app.images["event.artist"].firstMatch
+        let clock = app.staticTexts["event.state"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout:4))
+        capture("Artist in landscape")
+        XCTAssertTrue(app.frame.width > app.frame.height)
+        XCTAssertTrue(clock.waitForExistence(timeout:4))
+        XCTAssertTrue(clock.label.contains("Today"))
+        XCTAssertLessThan(image.frame.maxX,clock.frame.minX)
+        assertArtistTimingAboveActions()
     }
 
     func testEveningPulseAndEarlierToday() {
@@ -684,6 +792,7 @@ final class GuideProofTests: XCTestCase {
         result.tap()
         XCTAssertTrue(app.images["event.artist"].firstMatch.waitForExistence(timeout:5))
         capture("Artist from search")
+        assertArtistTimingAboveActions()
         let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.003,dy:0.41))
         let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.86,dy:0.41))
         start.press(forDuration:0.08,thenDragTo:end)

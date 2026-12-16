@@ -2,7 +2,7 @@ import Foundation
 
 /// A fact about an action, never an assertion of attendance or a reservation.
 enum GuideAction: String, Codable, CaseIterable {
-    case seen, open, save, remove, map, menu, source, venue, social, tables, ask, compare, story, shop
+    case seen, open, save, remove, map, menu, source, venue, social, tables, ask, compare, story, shop, musicLink
     // Deliberate local feedback never leaves this device.
     case more, less, undo
     var localOnly: Bool { self == .more || self == .less || self == .undo }
@@ -10,7 +10,7 @@ enum GuideAction: String, Codable, CaseIterable {
         switch self {
         case .more: 6
         case .save: 5
-        case .menu, .tables, .map, .venue, .ask: 2
+        case .menu, .tables, .map, .venue, .ask, .musicLink: 2
         case .open: 1
         default: 0
         }
@@ -42,6 +42,7 @@ struct ReaderTaste: Codable, Equatable {
             .suffix(Self.maxNotes))
     }
     mutating func accept(_ action:GuideAction, _ event:GuideEvent, now:Date) {
+        if action == .musicLink && event.musicLink == nil { return }
         guard action.weight > 0 || action.localOnly || action == .remove else { return }
         expire(at:now)
         let key = event.programme.occurrenceKey ?? event.programme.id
@@ -71,6 +72,9 @@ struct ReaderTaste: Codable, Equatable {
     }
     // A meal link says something about dining, even when the listing is a DJ set.
     private func cues(_ note:GuidePreference) -> [String] {
+        if note.action == .musicLink {
+            return note.tags.filter { ["music","dance","deep","disco"].contains($0) }
+        }
         if note.action == .menu || note.action == .tables {
             return note.tags.filter { $0 == "lunch" || $0 == "dinner" }
         }
@@ -182,5 +186,94 @@ struct GuideVisit {
         if let step, step.action == action, now.timeIntervalSince(step.at) < 1 { return nil }
         recent[listing] = Step(at:now,action:action)
         return Count(edition:edition, listing:listing, action:action, surface:surface, prior:step?.action.rawValue ?? "none")
+    }
+}
+
+// A tap on an artist, a newspaper or a festival is not a venue referral.
+// Keep these room/host pairs and the reviewed links in sync with listingLinks.ts.
+extension GuideEvent {
+    private static let venueHosts: [String:Set<String>] = [
+        "hotel": ["gypsea-stbarth.com"],
+        "gyp": ["gypsea-stbarth.com"],
+        "nao": ["nao-restaurants.com"],
+        "toiny": ["letoiny.com"],
+        "nikki": ["nikkibeach.com"],
+        "pearl": ["pearlbeachstbarth.com"],
+        "cave": ["lacaveduportfranc.com"],
+        "museum": ["museesstbarth.com"],
+        "space": ["spacegallerystbarth.com"],
+        "bonito": ["bonitosbh.com"],
+        "ti": ["letistbarth-sbh.com"],
+        "beefbar": ["hotelsbarriere.com","beefbar.com"],
+        "pres": ["bardespres.com"],
+        "zuma": ["zumarestaurant.com"],
+        "lecafe": ["lecafe.fr"],
+        "sail": ["stbarthyachtclub.com"],
+        "petite": ["restaurant-lapetiteplage.com"],
+        "bagatelle": ["bagatelle.com"],
+        "sella": ["sellasaintbarth.com"],
+        "guanahani": ["airelles.com"],
+        "barry-roof": ["barrysbh.com"],
+        "barry": ["barrysbh.com","festive.barrysbh.com"],
+        "tropical": ["en.tropical-saintbarth.com"],
+        "casa-coloniale": ["casacoloniale.com"],
+        "cine-ajoe": ["cine-ajoe.fr"],
+        "abyss": ["lebarthelemyhotel.com"],
+        "langosteria": ["chevalblanc.com"],
+        "cabane": ["chevalblanc.com"],
+    ]
+
+    var flyer: URL? {
+        // Only a vetted, linked original. A post about the venue is not
+        // evidence for a particular night or permission to republish it.
+        guard place.id == "petite" || programme.id == "aqua-nite" else { return nil }
+        return programme.more?.first { image in
+            image.scheme == "https" && image.host == "sbhexpweb.s3.bhs.io.cloud.ovh.net" &&
+            ["webp","jpg"].contains(image.pathExtension.lowercased())
+        }
+    }
+    var festival: Bool { place.id == "petite" && flyer != nil }
+    var musicLink: URL? {
+        guard hasBarryPortrait else { return nil }
+        return programme.more?.first { $0.absoluteString == "https://guygerber.bandcamp.com/track/no-distance-original-mix" }
+    }
+
+    var serviceLink: URL? {
+        if place.id == "petite", place.name == "La Petite Plage", flyer != nil {
+            return URL(string:"https://www.sevenrooms.com/explore/lapetiteplagesaintbarth/reservations/create/search/")
+        }
+        guard place.id == "guanahani", [
+            "airelles-white@2026-12-23",
+            "airelles-eve@2026-12-24",
+            "airelles-brunch@2027-01-01",
+        ].contains(id) else { return nil }
+        // Only return a published link matching this exact room and date.
+        let expected = "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=" + day + "&lang=en"
+        return programme.more?.first { $0.absoluteString == expected }
+    }
+
+    // Some venues reuse an announcement as the reference for their address.
+    // Avoid a second link and never treat reading the citation as opening a map.
+    var locationReference:URL? {
+        guard let url = place.mapSource else { return nil }
+        if url == programme.source || programme.more?.contains(url) == true { return nil }
+        return url
+    }
+
+    func linkAction(_ url:URL) -> GuideAction? {
+        if url == musicLink { return .musicLink }
+        if url == serviceLink { return .tables }
+        if url == programme.menu?.url { return .menu }
+        if url == programme.article { return .story }
+        if url.host == "maps.apple.com" { return .map }
+        if url == place.mapSource { return place.usesOpenStreetMap ? .map : .source }
+        if url == programme.artwork || url == flyer { return .source }
+        guard url == programme.source || url == programme.host?.source ||
+                url == programme.host?.profile || programme.more?.contains(url) == true else { return nil }
+        guard url.scheme == "https", url.port == nil, url.user == nil, url.password == nil, let host = url.host?.lowercased()
+        else { return .source }
+        let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        if domain == "instagram.com" { return .social }
+        return Self.venueHosts[place.id]?.contains(domain) == true ? .venue : .source
     }
 }
