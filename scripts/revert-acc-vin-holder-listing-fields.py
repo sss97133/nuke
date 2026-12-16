@@ -53,6 +53,11 @@ def get(path):
     return b
 
 
+def is_acc(url):
+    host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    return host == "allcollectorcars.com" or host.endswith(".allcollectorcars.com")
+
+
 def num(v):
     try: return float(v) if v not in (None, "") else None
     except (TypeError, ValueError): return None
@@ -91,11 +96,11 @@ def main():
     for p in pairs:
         vid, v = p["other_id"], vehicles.get(p["other_id"])
         if not v: report.append({"vehicle": vid, "skip": "not found"}); continue
-        if "allcollectorcars.com" in (v.get("listing_url") or "") + (v.get("discovery_url") or ""):
+        if is_acc(v.get("listing_url")) or is_acc(v.get("discovery_url")):
             report.append({"vehicle": vid, "skip": "vehicle is itself the ACC listing"}); continue
         obs = get(f"vehicle_observations?vehicle_id=eq.{vid}&order=ingested_at.asc&select=source_id,source_url,ingested_at,structured_data,extraction_metadata&limit=1000")
-        acc = [o for o in obs if "allcollectorcars.com" in (o.get("source_url") or "") and WINDOW_START[:16] <= o["ingested_at"][:16] < WINDOW_END[:16]]
-        own = [o for o in obs if "allcollectorcars.com" not in (o.get("source_url") or "") and o["ingested_at"] < WINDOW_START.replace("Z", "")]
+        acc = [o for o in obs if is_acc(o.get("source_url")) and WINDOW_START[:16] <= o["ingested_at"][:16] < WINDOW_END[:16]]
+        own = [o for o in obs if not is_acc(o.get("source_url")) and o["ingested_at"] < WINDOW_START.replace("Z", "")]
         if not acc: report.append({"vehicle": vid, "skip": "no ACC observation in the window"}); continue
         sd = acc[-1].get("structured_data") or {}
         hist = get(f"vehicle_price_history?vehicle_id=eq.{vid}&as_of=lt.{WINDOW_START}&select=value,price_type")
