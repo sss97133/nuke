@@ -28,7 +28,11 @@ describe('project assessment contract', () => {
       facts: ['body','missing_pair'] }), asking_price: 300 }, now, now)!;
     const first = donorPair([truck, shell], false)!;
     expect(first.items).toEqual([truck, shell]);
-    expect(first.label).toBe('Why start $450 higher?');
+    expect(first.label).toBe('Why start with the higher ask?');
+    expect(first.reason).toContain('The $450 gap assumes US dollars.');
+    expect(assessmentReceipt(truck.review)).toContain('US dollars assumed.');
+    expect(citation(truck, null)).toContain('US dollars assumed.');
+    expect(clip(truck).receipt?.text).toContain('US dollars assumed.');
     expect(first.question).toBe('Why rank $750 above $300?');
     expect(first.reason).toMatch(/both sellers.*bodywork.*running engine.*frame/i);
     expect(first.reason).not.toMatch(/worth|premium|drive it|fits|more valuable/i);
@@ -40,7 +44,7 @@ describe('project assessment contract', () => {
     expect(donorPair([shell, truck], false)?.reason).toBeNull();
     const priced = (price: number) => ({ ...truck, row: { ...truck.row, asking_price: price } });
     expect(donorPair([priced(300), shell], false)?.reason).toBeNull();
-    expect(donorPair([priced(300.01), shell], false)?.label).toBe('Why start $0.01 higher?');
+    expect(donorPair([priced(300.01), shell], false)?.reason).toContain('The $0.01 gap assumes US dollars.');
     expect(donorPair([priced(3450.99), shell], false)?.question).toBe('Why rank $3,450.99 above $300?');
     expect(donorPair([priced(300.001), shell], false)?.reason).toBeNull();
     expect(donorPair([priced(NaN), shell], false)?.reason).toBeNull();

@@ -82,9 +82,13 @@ export function question(r: Assessment) {
   return 'What still works, what is missing, and can it be bought whole?';
 }
 
+// The US board supplies amounts without a currency code. Carry its
+// display convention into new citations without altering saved records.
+export const askUnit = 'US dollars assumed.';
+
 export function assessmentReceipt(r: Assessment) {
   const version = r.by_board == null ? 'v1' : 'v2';
-  return ['Nuke’s take (' + version + ') · ' + assessment(r), seller(r) && 'Seller · ' + seller(r),
+  return ['Nuke’s take (' + version + ') · ' + assessment(r), askUnit, seller(r) && 'Seller · ' + seller(r),
     reported(r) && 'Ad reports · ' + reported(r)].filter(Boolean).join('\n');
 }
 
@@ -137,9 +141,9 @@ function higherAsk(first: Project, second: Project) {
     : ' The first ad also flags frame or underbody trouble.';
   const amount = (n: number) => listingPrice({ asking_price: n / 100 }, true);
   return {
-    label: 'Why start ' + amount(high - low) + ' higher?',
+    label: 'Why start with the higher ask?',
     question: 'Why rank ' + amount(high) + ' above ' + amount(low) + '?',
-    reason: why + warning,
+    reason: why + warning + ' The ' + amount(high - low) + ' gap assumes US dollars.',
   };
 }
 

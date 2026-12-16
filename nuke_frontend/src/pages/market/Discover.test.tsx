@@ -524,10 +524,15 @@ it('explains a higher donor ask only for the current recommended order', async (
     project: { ...b.project, priority: 2, call: 'donor', seller: 'parts', facts: ['body', 'missing_pair'] } };
   client.setQueryData(['discover', visitor(), 'projects'], { ...projects, rows: [first, second] });
   await draw('/?tab=projects&view=donor');
-  expect(host.querySelector('.df-study')?.textContent).toContain('Why start $450 higher?');
+  expect(host.querySelector('.df-study')?.textContent).toContain('Why start with the higher ask?');
+  expect(host.querySelector('.df-projects > header')?.textContent).toContain('currency');
   await click('.df-study');
   expect(host.querySelector('dialog h2')?.textContent).toBe('Why rank $750 above $300?');
   expect(host.querySelector('.df-donor-order')?.textContent).toMatch(/both sellers.*bodywork.*running engine.*frame/i);
+  expect(host.querySelector('.df-donor-order')?.textContent).toContain('The $450 gap assumes US dollars.');
+  await click('.df-pair .df-read');
+  expect(host.querySelector('.df-assessment')?.textContent).toContain('US dollars assumed.');
+  await click('dialog [aria-label="Close"]');
   await click('dialog [aria-label="Close"]');
   await click('.df-more');
   const order = host.querySelectorAll<HTMLSelectElement>('#df-extra select')[1];
