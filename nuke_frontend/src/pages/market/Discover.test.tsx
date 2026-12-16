@@ -261,7 +261,11 @@ it('keeps a disputed ownership date with its title, observation and saved questi
   const key = ['market-row-specs', auction.id];
   const row = client.getQueryData<Array<{ source_descriptions: { text: string }[] }>>(key)![0];
   const text = 'This 1975 Ford F-100 was purchased by the seller in 1986 and modified in 1998. It has a blue exterior and cabin.';
-  client.setQueryData(key, [{ ...row, source_descriptions: [{ ...row.source_descriptions[0], text }] }]);
+  const ownership_check = { basis: 'auction_title_purchase_v1', vehicle_id: auction.id,
+    source_observation_id: lot(5).id, title: auction.title, title_years: 26,
+    ends_at: new Date(auction.endsAt).toISOString(), vehicle_updated_at: at,
+    purchase_prefix: text.split(' and ')[0], purchase_year: 1986, auction_year: new Date(auction.endsAt).getUTCFullYear() };
+  client.setQueryData(key, [{ ...row, ownership_check, source_descriptions: [{ ...row.source_descriptions[0], text }] }]);
   await draw();
   expect(host.querySelector('h1')?.textContent).toBe('26 years with one owner?');
   expect(host.querySelector('.df-feature .df-primary')?.textContent).toContain('Check dates');

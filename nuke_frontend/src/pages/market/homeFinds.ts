@@ -1,6 +1,6 @@
 import type { Assessment } from '../../lib/projectBoard';
 import { titleFacts } from '../../lib/discoveryBoard';
-import { listingDescriptionsFromSpecs, listingDescriptionText } from '../../components/vehicle/listingDescriptions';
+import { listingDescriptionsFromSpecs, listingDescriptionText, listingOwnershipQuestion } from '../../components/vehicle/listingDescriptions';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
 import { currentLead, rankFinds, type Look } from './finds';
 import { listingAgeLabel, listingPrice, tidyName } from './listingLabels';
@@ -310,31 +310,6 @@ function storyDetail(lot: Auction, lines: string[]) {
     ?? lines.find(s => s.length <= 160);
 }
 
-// Compare two statements in the same ad, never infer an ownership interval.
-// Only ask about a direct purchase of this vehicle in the displayed sentence.
-// A family transfer, a component or a prior owner can have a different clock.
-function ownershipQuestion(lot: Auction, line?: string) {
-  if (!lot.years || lot.themes.includes('family') || !line) return;
-  const purchase = line.match(/^(.*?) was (?:purchased|acquired|bought) by the (?:seller|current owner) in ((?:18|19|20)\d{2})(?=[,.]| and )/i);
-  if (!purchase) return;
-  const subject = purchase[1].toLowerCase();
-  const vehicle = 'this ' + lot.year + ' ' + lot.make.toLowerCase() + ' ';
-  if (!/^the (car|truck|vehicle|pickup|motorcycle)$/.test(subject)) {
-    if (!subject.startsWith(vehicle)) return;
-    const name = subject.slice(vehicle.length);
-    const model = lot.model.toLowerCase();
-    // Allow a series before the model and a body style after it. Don't
-    // turn a purchase of e.g. a car's spare engine into a purchase date.
-    const short = name.replace(/^[a-z]{1,3}\d{1,4} /, '').replace(/ (?:pickup|sedan|coupe|convertible|roadster|wagon)$/, '');
-    if (name !== model && short !== model.split(' ')[0]) return;
-  }
-  const year = Number(purchase[2]);
-  const auction = new Date(lot.end).getUTCFullYear();
-  // Neither the anniversary nor the exact purchase date is known.
-  if (year < lot.year - 1 || year > auction || Math.abs(auction - year - lot.years) <= 1) return;
-  return 'Was ownership continuous from ' + year + ' to the ' + auction + ' auction?';
-}
-
 // The vehicle reader gates the subject, public visibility and knowledge
 // clocks. Keep its qualifications and additionally match this exact ad.
 export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | null {
@@ -382,7 +357,8 @@ export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | 
   const first = copy.length > 550 ? pair.slice(0, 1) : pair;
   if (first[0].length > 550) return null;
   const detail = storyDetail(f, first);
-  return { text: first.join(' '), detail, ownershipQuestion: ownershipQuestion(f, detail), ...receipt };
+  const ownershipQuestion = listingOwnershipQuestion(specs, row, f, detail, now);
+  return { text: first.join(' '), detail, ownershipQuestion, ...receipt };
 }
 
 export function clockLabel(item: Find, now: number) {

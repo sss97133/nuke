@@ -116,21 +116,27 @@ describe('a discovery always belongs to its source listing', () => {
   it('questions an ownership span only against a specific purchase in the matched account', () => {
     const item = readLot(lot(1, '26-Years-Owned 1964 Ford Galaxie'), now, now)!;
     const line = 'This 1964 Ford Galaxie was purchased by the seller in 1986 and was modified in 1998.';
-    const account = descriptionFor(item, history(line), now);
+    const check = { basis: 'auction_title_purchase_v1', vehicle_id: item.id, source_observation_id: id(4),
+      title: item.title, title_years: 26, ends_at: iso(1), vehicle_updated_at: iso(-1),
+      purchase_prefix: line.split(' and ')[0], purchase_year: 1986, auction_year: 2026 };
+    const reported = (changes = {}, text = line) => [{ ...history(text)[0], ownership_check: { ...check, ...changes } }];
+    // A matching sentence alone cannot create a question.
+    expect(descriptionFor(item, history(line), now)?.ownershipQuestion).toBeUndefined();
+    const account = descriptionFor(item, reported(), now);
     expect(item.headline).toBe('26 years with one owner?');
     expect(account?.ownershipQuestion).toBe('Was ownership continuous from 1986 to the 2026 auction?');
     const cited = citation(item, account);
     for (const fragment of [item.title, line, 'Nuke asks · ' + account!.ownershipQuestion, '#listing-' + id(4)]) expect(cited).toContain(fragment);
     expect(cited).not.toContain('40 years');
-    for (const year of [1999, 2000, 2001, 2029, 1940]) {
-      expect(descriptionFor(item, history(line.replace('1986', String(year))), now)?.ownershipQuestion).toBeUndefined();
+    for (const change of [{ basis: 'other' }, { vehicle_id: id(8) }, { title: item.title + ' changed' },
+      { title_years: 40 }, { ends_at: iso(2) }, { vehicle_updated_at: iso(1) }, { vehicle_updated_at: '?' },
+      { source_observation_id: id(6) }, { purchase_year: '1986' }, { auction_year: 2030 },
+      { purchase_prefix: '' }, { purchase_prefix: 'A different account.' }]) {
+      expect(descriptionFor(item, reported(change), now)?.ownershipQuestion).toBeUndefined();
     }
-    for (const text of [line.replace('seller', 'prior owner'), line.replace('seller', 'seller’s father'),
-      line.replace('Galaxie', 'Galaxie spare engine'), line.replace('Galaxie', 'F-100'),
-      line.replace('was purchased', 'was not purchased'), line.replace('in 1986', 'in 1986 or 1987')]) {
-      expect(descriptionFor(item, history(text), now)?.ownershipQuestion).toBeUndefined();
-    }
-    expect(descriptionFor(readLot(lot(1), now, now)!, history(line), now)?.ownershipQuestion).toBeUndefined();
+    expect(descriptionFor(item, reported({}, line.replace('1986', '2000')), now)?.ownershipQuestion).toBeUndefined();
+    expect(descriptionFor(item, reported(), now + hour)?.ownershipQuestion).toBeUndefined();
+    expect(descriptionFor(readLot(lot(1), now, now)!, reported(), now)?.ownershipQuestion).toBeUndefined();
     expect(descriptionFor(item, history(line, { source_url: lot(2).listingUrl }), now)).toBeNull();
   });
 

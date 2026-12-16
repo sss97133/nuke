@@ -1,4 +1,5 @@
 import { htmlToText } from '../../../../supabase/functions/_shared/htmlToText';
+import { decodeHtmlEntities } from '../../utils/htmlEntities';
 
 /** Optional source-history contract from the existing get_vehicle_specs reader. */
 export interface ListingDescription {
@@ -30,4 +31,27 @@ export function listingDescriptionsFromSpecs(specs: unknown): ListingDescription
 export function listingDescriptionText(text: string): string {
   if (!/<\/?(?:p|div|ul|ol|li|br|b|strong|em|h[1-6])(?:\s[^>]*)?\/?>/i.test(text)) return text;
   return htmlToText(text.replace(/<(?:ul|ol)\b[^>]*>/gi, '\n'));
+}
+
+// Only get_vehicle_specs decides whether there is an ownership question.
+// The board may predate a changed title, new capture or extended auction.
+// Require the returned question to still match what the reader will see.
+export function listingOwnershipQuestion(
+  specs: unknown, source: ListingDescription,
+  lot: { id: string; title: string; years: number; end: number },
+  displayed: string | undefined, now: number,
+): string | undefined {
+  if (!displayed || !Array.isArray(specs)) return;
+  const check = specs.find(row => row?.field === 'description')?.ownership_check;
+  if (check?.basis !== 'auction_title_purchase_v1' || check.vehicle_id !== lot.id ||
+      check.source_observation_id !== source.source_observation_id ||
+      typeof check.title !== 'string' || decodeHtmlEntities(check.title).trim() !== lot.title ||
+      check.title_years !== lot.years || typeof check.ends_at !== 'string' ||
+      Date.parse(check.ends_at) !== lot.end || lot.end <= now ||
+      typeof check.vehicle_updated_at !== 'string' || !(Date.parse(check.vehicle_updated_at) <= now) ||
+      typeof check.purchase_prefix !== 'string' || !check.purchase_prefix ||
+      !displayed.startsWith(check.purchase_prefix) ||
+      !Number.isInteger(check.purchase_year) || check.purchase_year < 1800 || check.purchase_year > 2099 ||
+      check.auction_year !== new Date(lot.end).getUTCFullYear()) return;
+  return 'Was ownership continuous from ' + check.purchase_year + ' to the ' + check.auction_year + ' auction?';
 }
