@@ -9,7 +9,7 @@
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts'
 import { listingPriceColumns, listingStateColumns, listingStateRefresh, type ListingStateColumns } from './priceColumns.ts'
 
-export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.5'
+export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.6'
 import { insertRefusal } from './insertRefusal.ts'
 
 /** The slice of the supabase-js client this write uses. */
@@ -32,6 +32,8 @@ export interface VehicleWriteInput {
   source?: string | null
   /** The slug derived from the URL's hostname. */
   sourceSlug?: string | null
+  /** The page's schema.org offer price when the page is an auction that does not present it as an ask (pageFacts.declaredAskFor). */
+  auctionOfferNotAsk?: number | null
 }
 
 export type VehicleWriteResult =
@@ -40,7 +42,7 @@ export type VehicleWriteResult =
 
 export async function writeVehicle(
   client: VehicleWriteClient,
-  { normalized, url, source, sourceSlug }: VehicleWriteInput,
+  { normalized, url, source, sourceSlug, auctionOfferNotAsk }: VehicleWriteInput,
   log: VehicleWriteLog = console,
 ): Promise<VehicleWriteResult> {
   try {
@@ -103,6 +105,7 @@ export async function writeVehicle(
       // platform, no-DELETE image dedupe (DNA audit §IV)
       // 1.4 (2026-12-14): amounts sorted by kind, sold/ended pages land with their state, URL duplicates resolve
       // 1.5 (2026-12-15): the legacy price column is no longer gap-filled from observations; a bid stored in it is cleared on re-run
+      // 1.6 (2026-12-16): table rows reach the model; an auction page's schema.org offer is not an ask and is cleared on re-run
       extractor_version: EXTRACTOR_VERSION,
       status: 'active',
     }
@@ -131,7 +134,9 @@ export async function writeVehicle(
             updates[key] = val
           }
         }
-        if (normalized.listing_prices) Object.assign(updates, listingStateRefresh(existingRow, priceColumns as ListingStateColumns, vehiclePayload.extractor_version))
+        if (normalized.listing_prices) Object.assign(updates, listingStateRefresh(existingRow, priceColumns as ListingStateColumns, vehiclePayload.extractor_version, {
+          storedAskIsAuctionOffer: Boolean(auctionOfferNotAsk) && Number(existingRow.asking_price) === auctionOfferNotAsk,
+        }))
       }
       const attempted = Object.keys(updates)
       let gapFillError: string | null = null

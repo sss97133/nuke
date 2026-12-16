@@ -103,6 +103,8 @@ export function resolveListing(
   claimed: Record<string, unknown>,
   text: string,
   declaredAsking: number | null = null,
+  /** A schema.org offer price the page does not present as an ask (an auction page's offer). Never an asking price. */
+  offerNotAsk: number | null = null,
 ): ResolvedListing {
   const dropped: string[] = []
   const state = verifyState(claimed.listing_state, claimed.state_evidence, text, dropped)
@@ -113,6 +115,10 @@ export function resolveListing(
     if (amount == null) return null
     const kinds = kindsOfAmount(text, amount)
     if (kinds.length === 0) { dropped.push(`${field}: ${amount} is not on the page`); return null }
+    if (kind === 'asking' && offerNotAsk && amount === offerNotAsk && !kinds.includes('asking')) {
+      dropped.push(`${field}: ${amount} is the auction page's schema.org offer, not labelled as an ask or buy-now price`)
+      return null
+    }
     const ok = kinds.some((k) => k === kind || (k === 'unlabeled' && kind === 'asking' && state !== 'auction_live'))
     if (!ok) { dropped.push(`${field}: ${amount} is labelled ${[...new Set(kinds)].join('/')} on the page, not ${kind}`); return null }
     return amount

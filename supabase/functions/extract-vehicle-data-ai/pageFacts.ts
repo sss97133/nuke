@@ -16,6 +16,8 @@ export interface PageFacts {
   titleYear: number | null
   /** The page's own current ask: product:sale_price, else product:price, else product:original_price, else schema.org offers.price. */
   declaredAsking: number | null
+  /** Where declaredAsking came from: an Open Graph product price tag, or only the schema.org offer. */
+  declaredAskingFrom: 'og_product' | 'schema_offer' | null
   /** A struck-through list price, when the page also declares a lower current one. Never an ask. */
   declaredWas: number | null
   images: string[]
@@ -55,11 +57,52 @@ export function htmlToText(html: string): string {
     for (const match of html.matchAll(pattern)) extracted += match[1] + ' '
   }
 
+  // Table rows, one line each: "label: value". Spec tables often carry the label only as a th title or an icon
+  // file name (ACC: <th title="Mileage"><img src=".../mileage.svg"></th>), and the VIN row has neither, only
+  // .../vin.svg. Without these rows ACC auction pages reached the model with no bid, location, mileage or VIN
+  // (2026-12-16: 13 live ACC lots skipped as no_listing_signals).
+  const tableLines = tableRowsAsLines(text)
+  if (tableLines) extracted = tableLines + '\n' + extracted
+
   // Fallback: strip all HTML
   if (extracted.length < 500) {
     extracted = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
   }
   return decodeEntities(extracted).trim()
+}
+
+function cellLabel(attrs: string, inner: string): string {
+  const own = decodeEntities(inner.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
+  if (own) return own
+  const title = attrs.match(/\btitle=["']([^"']+)["']/i)?.[1]?.trim()
+  if (title) return decodeEntities(title)
+  const icon = inner.match(/\/([a-z0-9_-]+)\.(?:svg|png|gif|webp)(?:\?[^"']*)?["']/i)?.[1]
+  return icon ? icon.replace(/[-_]+/g, ' ') : ''
+}
+
+/** Every <tr> as one line: "label: value" for a two-cell row, cells joined by " | " otherwise. */
+export function tableRowsAsLines(html: string): string {
+  const lines: string[] = []
+  for (const table of html.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table\s*>/gi)) {
+    for (const tr of table[1].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)) {
+      const cells: { label: string; text: string; header: boolean }[] = []
+      for (const c of tr[1].matchAll(/<(th|td)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi)) {
+        const inner = c[3].replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+        const text = decodeEntities(inner.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
+        cells.push({ label: /^th$/i.test(c[1]) ? cellLabel(c[2], c[3]) : text, text, header: /^th$/i.test(c[1]) })
+      }
+      if (!cells.length) continue
+      let line: string
+      if (cells.length === 2 && cells[1].text) {
+        const label = (cells[0].header ? cells[0].label : cells[0].text).replace(/\s*:\s*$/, '')
+        line = label ? `${label}: ${cells[1].text}` : cells[1].text
+      } else {
+        line = cells.map((c) => c.text).filter(Boolean).join(' | ')
+      }
+      if (line && !lines.includes(line)) lines.push(line)
+    }
+  }
+  return lines.join('\n')
 }
 
 function metaContent(html: string, key: string): string | null {
@@ -144,19 +187,52 @@ export function extractPageFacts(html: string): PageFacts {
   const ldPrice = money(Array.isArray(offer) ? offer[0]?.price : offer?.price)
 
   const declaredAsking = sale ?? plain ?? original ?? ldPrice
+  const declaredAskingFrom = (sale ?? plain ?? original) ? 'og_product' : ldPrice ? 'schema_offer' : null
   const declaredWas = sale && original && original !== sale ? original : null
 
   const ogImage = metaContent(html, 'og:image')
   const anchors = [...ldImageUrls(vehicleNode), ...(ogImage ? [ogImage] : [])]
   const images = anchors.length ? galleryFromHtml(html, anchors) : []
-  return { title, titleYear, declaredAsking, declaredWas, images }
+  return { title, titleYear, declaredAsking, declaredAskingFrom, declaredWas, images }
+}
+
+/**
+ * A live or ended auction page: it states a current or opening bid, time left, or when it ended. Read from the page
+ * text (table rows included), not from the model.
+ */
+export function auctionSignals(text: string): boolean {
+  return /(?:current|opening|starting)\s+bid\b|time\s+(?:left|remaining)\b|\bended\s+on\b/i.test(text)
+}
+
+/**
+ * The declared price that may stand as this vehicle's ask. An Open Graph product price is the seller's ask. A
+ * schema.org Offer price on an auction page is not: ACC auction lots declare a price there (the 1932 Ford 5-window
+ * coupe: 94,000, while the page's current bid was 35,000) and never label it as an ask or buy-now price. On an
+ * auction page a schema offer counts only when the visible text puts that amount next to an asking or buy-now label.
+ */
+export function declaredAskFor(f: PageFacts | null, pageText: string): number | null {
+  if (!f?.declaredAsking) return null
+  if (f.declaredAskingFrom !== 'schema_offer' || !auctionSignals(pageText)) return f.declaredAsking
+  return kindsNearAsk(pageText, f.declaredAsking) ? f.declaredAsking : null
+}
+
+function kindsNearAsk(text: string, amount: number): boolean {
+  const grouped = amount.toLocaleString('en-US').replace(/,/g, ',\\s?')
+  const re = new RegExp(`(?<![\\d,.])\\$?\\s?(?:${grouped}|${amount})(?![\\d]|,\\d)`, 'g')
+  for (const m of text.matchAll(re)) {
+    const around = text.slice(Math.max(0, m.index! - 45), m.index!) + ' ' + text.slice(m.index! + m[0].length, m.index! + m[0].length + 28)
+    if (/asking(?:\s+price)?|buy\s+(?:it\s+)?now|list(?:ed)?\s+price|priced\s+at/i.test(around)) return true
+  }
+  return false
 }
 
 /** The page's own declarations, put before the text so the 30k cut never drops them. */
-export function factsPreamble(f: PageFacts): string {
+export function factsPreamble(f: PageFacts, declaredAsk: number | null = f.declaredAsking): string {
   const lines = ['PAGE DECLARATIONS (machine-readable, about THIS vehicle):']
   if (f.title) lines.push(`Title: ${f.title}`)
-  if (f.declaredAsking) lines.push(`Declared current asking price: $${f.declaredAsking.toLocaleString('en-US')}`)
+  if (f.declaredAsking && declaredAsk) lines.push(`Declared current asking price: $${f.declaredAsking.toLocaleString('en-US')}`)
+  else if (f.declaredAsking) lines.push(`Schema.org offer on this auction page: $${f.declaredAsking.toLocaleString('en-US')} (not an ask or a buy-now amount unless the page itself labels it so)`)
+  if (f.declaredAsking && !declaredAsk) lines.push('AUCTION PAGE: it shows a bid, time left or an end date. A bid is not an asking price.')
   if (f.declaredWas) lines.push(`Struck-through earlier list price (not the current ask): $${f.declaredWas.toLocaleString('en-US')}`)
   return lines.length > 1 ? lines.join('\n') + '\n\n' : ''
 }
