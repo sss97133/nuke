@@ -5,6 +5,7 @@
 // write:canonical tokens signed with the service key), and a token in that old format is refused.
 // It also holds the 2026-11-21 rule: with no credential only the public tools run, and every tool that reads through
 // the service client, on /mcp and on the advisor surface, answers only the service key or an active admin.
+import { noteUsage, openUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { scopeAllowsWriteTier } from "../_shared/scopeGrammar.ts";
 import { ADVISOR_TOOL_NAMES, isAdvisorSurface } from "./advisor/mod.ts";
 
@@ -15,20 +16,28 @@ const slice = (from: string, to?: string) => {
   return source.slice(a, b);
 };
 const handlerNames = [...source.matchAll(/^  (\w+): handle\w+,$/gm)].map((m) => m[1]);
-const entry = slice("Deno.serve(async (req: Request)");
+const entry = slice("Deno.serve(reportUsage(async (req: Request)");
 const moduleSource = `
 const ACCOUNTING_TOOLS = [];
 const OWNER_STATEMENT_TOOLS = [];
-type CallerContext = { userId?: string; scopes?: string[]; oauthToken?: string; apiKey?: string };
+const OWN_PHOTO_TOOLS = [];
+type CallerContext = { userId?: string; scopes?: string[]; oauthToken?: string; apiKey?: string; agent?: string };
 const ACCOUNTING_TOOL_NAME = 'accounting_books';
 const RECORD_OWNER_STATEMENT = 'record_owner_statement';
 const READ_OWNER_STATEMENTS = 'read_owner_statements';
+const VIEW_MY_PHOTOS = 'view_my_photos';
 const callAccounting = async () => (globalThis as any).__accountingResult;
 const SUPABASE_URL = "https://example.supabase.co";
 const SERVICE_ROLE_KEY = "sb_secret_test_key";
 const projectSecretKey = () => SERVICE_ROLE_KEY;
+const { noteUsage, openUsage, reportUsage } = (globalThis as any).__usage;
+const rpcs: Array<{ fn: string; args: Record<string, unknown> }> = [];
 const getSupabase = () => ({
-  rpc: async () => (globalThis as any).__apiKeyCheck ?? ({ data: { allowed: false }, error: null }),
+  rpc: async (fn: string, args: Record<string, unknown>) => {
+    rpcs.push({ fn, args });
+    if (fn === "finish_api_usage") return { data: true, error: null };
+    return (globalThis as any).__apiKeyCheck ?? ({ data: { allowed: false }, error: null });
+  },
   // The admin_users lookup (isPrivilegedCaller): its filters are recorded and handed to the test's stand-in.
   from: (table: string) => {
     const filters: Record<string, unknown> = {};
@@ -57,11 +66,16 @@ const callEdgeApi = async () => ({});
 ` + slice("const CORS = {", "// ── Edge Function Proxy") + slice("interface JsonRpcRequest", "const sb = ()") + `
 const calls: Array<{ name: string; args: Record<string, unknown>; caller?: unknown }> = [];
 const TOOL_HANDLERS = Object.fromEntries(${JSON.stringify(handlerNames)}.map((name: string) =>
-  [name, async (args: Record<string, unknown>, caller?: unknown) => { calls.push({ name, args, caller }); return toolOk({ name, args }); }]));
+  [name, async (args: Record<string, unknown>, caller?: unknown) => {
+    calls.push({ name, args, caller });
+    if (args.stand_in === "throws") throw new Error("boom");
+    return args.stand_in === "fails" ? toolErr("no such vehicle") : toolOk({ name, args });
+  }]));
 ` + slice("const SERVER_INFO", "// HTTP ENTRY POINT") + `
 export const handle = ` + entry.slice("Deno.serve".length) + `
-export { calls, advisorCalls };
+export { calls, advisorCalls, rpcs };
 `;
+(globalThis as Record<string, unknown>).__usage = { noteUsage, openUsage, reportUsage }; // the real ones
 (globalThis as Record<string, unknown>).__scopeAllowsWriteTier = scopeAllowsWriteTier;
 (globalThis as Record<string, unknown>).__isAdvisorSurface = isAdvisorSurface;
 // Stand-in for admin_users: ADMIN has an active row, nobody else does. It records what the connector asked for.
@@ -92,8 +106,9 @@ const IS_ADMIN_OR_SERVICE = new Set(["Bearer sb_secret_test_key", "Bearer admin-
     : new Response(JSON.stringify({ error: "forbidden", reason: "admins only" }), { status: 403 });
 const connector = await import(`data:application/typescript,${encodeURIComponent(moduleSource)}`);
 const handle = connector.handle as (req: Request) => Promise<Response>;
-const calls = connector.calls as Array<{ name: string; args: Record<string, unknown>; caller?: { userId?: string; scopes?: string[]; oauthToken?: string } }>;
+const calls = connector.calls as Array<{ name: string; args: Record<string, unknown>; caller?: { userId?: string; scopes?: string[]; oauthToken?: string; agent?: string } }>;
 const advisorCalls = connector.advisorCalls as Array<{ method?: string; params?: { name?: string }; publicCaller?: boolean }>;
+const rpcs = connector.rpcs as Array<{ fn: string; args: Record<string, unknown> }>;
 const dispatched = () => calls.length;
 const advised = () => advisorCalls.length;
 // The gate's own lists, read from index.ts so this file cannot drift from them.
@@ -463,4 +478,50 @@ Deno.test("a body that is not one JSON-RPC request object is refused: a batch, n
     }
   }
   assert(dispatched() === 0 && advised() === 0, "a refused body reached a handler");
+});
+
+Deno.test("a call with a credential asks the limiter under its tool's name and reports how it ended, once", async () => {
+  const usage_id = "30000000-0000-4000-8000-00000000000c";
+  const login = { authorization: "Bearer nuke_oauth_" + "c".repeat(64) };
+  const asked = () => rpcs.filter((r) => r.fn === "check_api_key_rate_limit").map((r) => r.args.p_endpoint);
+  const reported = () => rpcs.filter((r) => r.fn === "finish_api_usage").map((r) => [r.args.p_usage_id, r.args.p_outcome]);
+  (globalThis as any).__apiKeyCheck = { data: { allowed: true, user_id: NOT_ADMIN, key_id: "key", scopes: ["read", "write:observations"], usage_id, agent: "claude" }, error: null };
+  try {
+    // [tool, arguments, HTTP status, what the row says]: a tool that failed answers 200, so the status alone would say done.
+    for (const [name, args, status, outcome] of [
+      ["submit_observation", {}, 200, "done"], ["submit_observation", { stand_in: "fails" }, 200, "failed"],
+      ["submit_observation", { stand_in: "throws" }, 200, "failed"], ["search_vehicles", {}, 403, "failed"],
+      ["create_profile", {}, 403, "failed"], ["no_such_tool", {}, 403, "failed"],
+    ] as Array<[string, Record<string, unknown>, number, string]>) {
+      rpcs.length = 0;
+      const res = await toolCall(name, args, login);
+      assert(res.status === status, `${name}: ${res.status}`);
+      assert(JSON.stringify(asked()) === JSON.stringify([`mcp-connector:${name}`]), `${name} was asked as ${JSON.stringify(asked())}`);
+      assert(JSON.stringify(reported()) === JSON.stringify([[usage_id, outcome]]), `${name} ${JSON.stringify(args)}: ${JSON.stringify(reported())}`);
+    }
+    // Which agent it was comes from the credential; no argument names one.
+    calls.length = 0;
+    await toolCall("submit_observation", { agent: "chatgpt", caller: { agent: "chatgpt" } }, login);
+    assert(calls[0].caller?.agent === "claude", `the handler was told ${calls[0].caller?.agent}`);
+    // The advisor surface checks a credential on every method: each is named for what it is, so the database can leave
+    // the handshake out of the count.
+    for (const method of ["initialize", "tools/list", "notifications/initialized"]) {
+      rpcs.length = 0;
+      await handle(new Request(`${FN}/advisor`, { method: "POST", headers: { "content-type": "application/json", ...login },
+        body: JSON.stringify({ jsonrpc: "2.0", ...(method.startsWith("notifications") ? {} : { id: 1 }), method }) }));
+      assert(JSON.stringify([asked(), reported()]) === JSON.stringify([[`mcp-connector:${method}`], [[usage_id, "done"]]]), `${method}: ${JSON.stringify([asked(), reported()])}`);
+    }
+    // A login the connector itself turns away was let in by the limiter: its row says failed.
+    rpcs.length = 0;
+    (globalThis as any).__apiKeyCheck = { data: { allowed: true, user_id: null, usage_id }, error: null };
+    assert((await toolCall("query_library", {}, login)).status === 401 && JSON.stringify(reported()) === JSON.stringify([[usage_id, "failed"]]), `turned away: ${JSON.stringify(reported())}`);
+  } finally {
+    (globalThis as any).__apiKeyCheck = undefined;
+  }
+  // No credential, the service key, and a key the limiter refuses: no row, so nothing to report.
+  for (const headers of [{}, { authorization: "Bearer sb_secret_test_key" }, { "x-api-key": "nk_live_not_a_key" }] as Array<Record<string, string>>) {
+    rpcs.length = 0;
+    await toolCall("query_library", { type: "paint_codes" }, headers);
+    assert(reported().length === 0, `reported without a row: ${JSON.stringify(headers)}`);
+  }
 });

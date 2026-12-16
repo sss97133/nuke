@@ -26,6 +26,17 @@ import type { AuctionPulse } from './types';
 import { identityLead } from './identityLead';
 import { publicFact, publicIdentity, publicSourceName, publicText } from '../../lib/publicCopy';
 import { useIsPublicViewer } from '../../lib/publicCopy/useIsPublicViewer';
+import { formatCurrencyAmount } from '../../utils/currency';
+
+function headerAmount(price: Claim<number>): string {
+  const value = Number(price.value);
+  if (price.unit === '') return value.toLocaleString('en-US');
+  // The standard USD measure rounds to whole dollars. Preserve the seller's cents.
+  if (price.unit === 'USD' && price.source.kind === 'listing' && price.source.method === 'ask' && !Number.isInteger(value)) {
+    return formatCurrencyAmount(value, { currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  return formatMeasure(value, 'USD');
+}
 
 const LISTING_VENUES: Record<string, string> = { bat: 'Bring a Trailer', ebay: 'eBay', carsandbids: 'Cars & Bids', hemmings: 'Hemmings', hagerty: 'Hagerty', carscom: 'Cars.com', autotrader: 'Autotrader', craigslist: 'Craigslist', facebook: 'Facebook Marketplace', nzero: 'Nuke' };
 
@@ -254,7 +265,6 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const zipItem = locationRead.data?.find(item => item.key === 'location.map');
   const zipArea = zipItem && zipAreaRequest(zipItem);
   const title = vehicle ? getVehicleTitle(vehicle) : '';
-  const classified = masthead?.price?.unit === '';
 
   const targetLotKey = comparableLotKey(masthead?.price?.source?.url);
   const readAt = doc?.read_at ?? '';
@@ -330,7 +340,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     return () => { cancelled = true; };
   }, [vehicle?.id, targetLotKey, readAt]);
 
-  const priceProjection = useMemo<{ claim: Claim<number>; conflicted: boolean } | null>(() => {
+  const priceProjection = useMemo<{ claim: Claim<number>; priceText: string; conflicted: boolean } | null>(() => {
     if (!masthead?.price || !vehicle) return null;
     const base = masthead.price;
     const vAny = vehicle as Record<string, any>;
@@ -358,9 +368,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     const auctionName = base.source.auctionName || (!lotConflict && names.length === 1 ? names[0] : null) || null;
     const recording = !lotConflict && !clipConflict ? { url: urls[0] ?? null, startSeconds: starts[0] ?? null, endSeconds: ends[0] ?? null }
       : { url: null, startSeconds: null, endSeconds: null };
-    const priceText = classified
-      ? Number(base.value).toLocaleString('en-US')
-      : formatMeasure(Number(base.value), 'USD');
+    const priceText = headerAmount(base);
     const sourceLabel = base.source.label ?? 'Auction';
     const searchQuery = [
       sourceLabel,
@@ -371,7 +379,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       .filter(Boolean)
       .join(' ');
 
-    return { conflicted: lotConflict || names.length > 1 || clipConflict, claim: {
+    return { priceText, conflicted: lotConflict || names.length > 1 || clipConflict, claim: {
       ...base,
       source: {
         ...base.source,
@@ -390,8 +398,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         },
       },
     } };
-  }, [masthead?.price, vehicle, auctionPulse, currentLotRead, classified, title, targetLotKey]);
-  const enrichedPriceClaim = priceProjection?.claim ?? null;
+  }, [masthead?.price, vehicle, auctionPulse, currentLotRead, title, targetLotKey]);
   const provenanceNote = priceProjection?.conflicted ? `${currentLotRead?.status === 'failed' ? 'Additional lot provenance unavailable. ' : ''}Additional lot provenance conflicts; disputed context withheld.`
     : !targetLotKey ? 'Headline source URL unavailable for lot matching; additional lot provenance unlinked.'
       : !currentLotRead ? 'Additional lot provenance pending.'
@@ -450,11 +457,11 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         citation={isPublicViewer ? liveBidFact?.citation ?? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         sourceName={isPublicViewer ? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         hideAmount={reduced}
-        onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && enrichedPriceClaim && <HeaderPriceClaim
+        onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && priceProjection && <HeaderPriceClaim
         label={displayPriceLabel(masthead.priceLabel, listing) ?? 'Recorded price'}
         vehicleId={vehicle.id}
-        claim={enrichedPriceClaim}
-        format={value => classified ? Number(value).toLocaleString('en-US') : formatMeasure(Number(value), 'USD')}
+        claim={priceProjection.claim}
+        format={() => priceProjection.priceText}
         extra={<>
           {provenanceNote && !isPublicViewer && <Text role="caption">{provenanceNote}</Text>}
           {priceLotId && <PrefetchLink className="k-body" to={`/stacks/order-book/${vehicle.id}?lot=${priceLotId}`}>Open auction stack →</PrefetchLink>}

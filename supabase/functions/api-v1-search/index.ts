@@ -10,7 +10,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { readEstimatesCurrentMany } from "../_shared/nukeEstimateCurrent.ts";
 
@@ -27,7 +27,7 @@ function jsonResponse(data: any, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -158,7 +158,7 @@ Deno.serve(async (req) => {
     const totalCount = count || 0;
     const totalPages = Math.ceil(totalCount / limit);
 
-    await logApiUsage(supabase, userId, "search", "query");
+    await logApiUsage(req, supabase, userId, "search", "query");
 
     return jsonResponse({
       data: results,
@@ -171,6 +171,6 @@ Deno.serve(async (req) => {
     console.error("API error:", error);
     return jsonResponse({ error: "Internal server error" }, 500);
   }
-});
+}));
 
-// authenticateRequest, logApiUsage imported from _shared/apiKeyAuth.ts
+// authenticateRequest, logApiUsage imported from _shared/apiUsage.ts

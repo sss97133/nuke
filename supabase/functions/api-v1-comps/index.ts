@@ -17,7 +17,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { corsHeaders } from "../_shared/cors.ts";
-import { authenticateRequest } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, reportUsage } from "../_shared/apiUsage.ts";
 
 // Extend shared CORS with x-api-key header needed for this endpoint
 const headers = {
@@ -60,7 +60,7 @@ function platformLabel(source: string | null): string {
   return PLATFORM_LABELS[key] || PLATFORM_LABELS[source.toLowerCase()] || source;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers });
   }
@@ -254,4 +254,4 @@ Deno.serve(async (req) => {
     console.error("Comps API error:", err);
     return jsonResponse({ error: "Internal server error" }, 500);
   }
-});
+}));

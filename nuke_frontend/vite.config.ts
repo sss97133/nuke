@@ -2,6 +2,8 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import { readFileSync } from 'node:fs'
+import { auctionEdition } from './src/pages/market/auctionArchiveStudy'
 
 // The identity catalogue keeps each mark's provenance (notes, attribution, evidence, hashes, cut command) in the
 // public file; the bundle carries only what the renderer reads. Build only: tests read the full record.
@@ -20,9 +22,24 @@ const identityCatalogueProjection = (): Plugin => ({
   },
 });
 
+// Derive a small module from the same public snapshot that Stacks reads.
+// No network or new capture at build time. Keep the projection out of
+// unrelated routes, the main entry and the original public JSON.
+const discoveryArchive = (): Plugin => ({
+  name: 'discovery-archive',
+  resolveId(id) { return id === 'virtual:discovery-archive' ? '\0' + id : null; },
+  load(id) {
+    if (id !== '\0virtual:discovery-archive') return null;
+    const study = path.resolve(__dirname, 'public/stacks/bid-study-v1.json');
+    this.addWatchFile(study);
+    const edition = auctionEdition(JSON.parse(readFileSync(study, 'utf8')));
+    return 'export default ' + JSON.stringify(edition);
+  },
+});
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [identityCatalogueProjection(), react()],
+  plugins: [identityCatalogueProjection(), discoveryArchive(), react()],
   // Expose both Vite-standard env vars and legacy names used in some deploy setups.
   // This lets production builds read `SUPABASE_URL` / `SUPABASE_ANON_KEY` if those are
   // what the platform provides, while still supporting `VITE_SUPABASE_*`.

@@ -1,0 +1,27 @@
+.market-inspect__figures {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  min-height: 44px; column-gap: 4px;
+}
+.market-inspect__figures .market-inspect__caption { padding: 0; }
+.market-inspect .market-note-open { padding-inline: 3px; white-space: nowrap; }
+.market-note {
+  box-sizing: border-box; margin: auto; padding: 12px 18px 18px; width: min(475px, 96vw);
+  max-height: 94dvh; overflow-y: auto; overscroll-behavior: contain;
+  color: var(--text); background: var(--surface); border-radius: var(--radius-lg);
+  border: 1px solid var(--border); font: 14px/1.4 var(--font-family);
+}
+.market-note::backdrop { background: color-mix(in srgb, var(--text) 40%, transparent); }
+.market-note header { display: flex; align-items: center; justify-content: space-between; }
+.market-note header strong { font-size: 17px; }
+.market-note label { display: grid; gap: 5px; margin-top: 12px; font-weight: 500; }
+.market-note :is(textarea, select, input) {
+  display: block; min-width: 0; width: 100%; box-sizing: border-box; cursor: auto;
+  font: 400 16px/1.4 var(--font-family); padding: 8px; resize: vertical;
+  background: var(--bg); color: var(--text); border-radius: var(--radius);
+  border: 1px solid var(--border); min-height: 44px;
+}
+.market-note p, .market-note [role="status"] { margin: 10px 0; color: var(--text-secondary); font-size: 13px; }
+.market-note button[type="submit"] { background: var(--surface-hover); width: 100%; font-weight: 600; }
+@media (max-width: 720px) {
+  .market-inspect__figures .market-inspect__order { display: none; }
+}

@@ -1,3 +1,4 @@
+import { clearPaceSelection } from './marketPaceParams';
 import { supabase } from '../supabase';
 import { KNOWN_MAKES, MAKE_ALIASES } from './dictionaries';
 
@@ -660,6 +661,7 @@ export function buildMarketScopeUrl(scope: ResolvedMarketScope, currentSearch = 
   if (scope.era) next.set('era', scope.era);
   else next.delete('era');
   if(scopeKeys.some((key,i)=>next.get(key)!==previousScope[i])){
+    clearPaceSelection(next);
     ['salesScope','day','series','salesOffset','salesSnapshot','salesOutcome'].forEach(key=>next.delete(key));
     if(next.get('make')!==previousScope[0]||next.get('family')!==previousScope[1]){
       ['axis','facet',...[...next.keys()].filter(k=>k.startsWith('truck_'))].forEach(key=>next.delete(key));

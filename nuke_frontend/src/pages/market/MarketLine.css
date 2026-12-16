@@ -199,3 +199,36 @@
   cursor: pointer;
 }
 .market-line__retry button:focus-visible { outline: 2px solid var(--accent); }
+.market-line__loading { min-height: 77px; }
+@media (max-width: 720px) { .market-line__loading { min-height: 65px; } }
+.market-line__selection { fill: var(--accent); opacity: .13; }
+.market-line__legend [data-omitted] { text-decoration: line-through; }
+.market-line__exclusion {
+  display: flex; align-items: center; gap: 3px 8px; flex-wrap: wrap;
+  color: var(--text-secondary); font-size: 12px;
+}
+.market-line__exclusion strong { color: var(--text); }
+.market-line__exclusion button {
+  background: none; color: var(--link); min-height: 44px;
+  padding: 4px; border: 0; cursor: pointer; font: inherit;
+}
+.market-line .market-line__seg button:disabled { opacity: .4; cursor: default; }
+.market-line__scope { font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+/* Reserve the head, venue controls, dates, preview and sample while the
+   series is loading. Keep the map below the chart still as data arrives. */
+.market-line[aria-busy=true] .market-line__face { min-height: 43px; }
+.market-line[aria-busy=true] .market-line__head { margin-bottom: 40px; }
+.market-line[aria-busy=true] .market-line__foot { min-height: 17px; }
+.market-line[aria-busy=true]::after { content: ''; display: block; min-height: 110px; }
+@media (max-width: 720px) {
+  .market-line[aria-busy=true] .market-line__face { min-height: 54px; }
+  .market-line[aria-busy=true] .market-line__head { margin-bottom: 56px; }
+  .market-line[aria-busy=true] .market-line__foot { min-height: 36px; }
+  .market-line[aria-busy=true]::after { min-height: 143px; }
+}
+/* The map's summary arrives separately from the line. Reserve its normal
+   wrapped height on the overview until we know which moves qualify. */
+.market-overview-controls { flex-grow: 1; }
+.market-overview-pending { flex-shrink: 0; height: 54px; }
+@media (max-width: 640px) { .market-overview-pending { height: 81px; } }
+@media (max-width: 359px) { .market-overview-pending { height: 117px; } }

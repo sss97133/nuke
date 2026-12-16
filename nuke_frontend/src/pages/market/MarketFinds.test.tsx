@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { it, expect, vi } from 'vitest';
 import { listingTerms } from './ListingSummary';
+import { listingPrice } from './listingLabels';
 import { currentLead, rankFinds, remember } from './finds';
 import { readAskBoard, type AskRow } from './useAskBoard';
 import { sourceLink } from './useCapturedListings';
@@ -28,6 +29,21 @@ function ad(id: string, make: string, model: string, year = 1970, source = 'crai
 }
 const charger = ad('4', 'Dodge', 'Charger');
 const rows = [ad('1','Ford','F-100'),ad('2','GMC','Jimmy'),ad('3','Chevrolet','K10'),charger];
+
+it('preserves the seller’s exact fixed price on compact and expanded listings', () => {
+  const price = { asking_price: 3499.99, price_kind: 'buy_it_now' };
+  expect(listingPrice(price)).toBe('$3,499.99 Buy It Now');
+  expect(listingPrice(price, true)).toBe(listingPrice(price));
+  expect(listingPrice({ asking_price: 5700 })).toBe('$5,700 asking');
+  expect(listingPrice({ asking_price: null })).toBe('Unpriced');
+});
+
+it('does not rank inventory from which the reader withheld a price comparison', () => {
+  const parts = { ...charger, condition: 'for parts only', position: null, low_ask_until: null };
+  const whole = { ...rows[2], condition: 'parts truck' };
+  expect(currentLead(parts, now)).toBe(false);
+  expect(rankFinds([parts, whole], [], now).map(c => c.row)).toEqual([whole]);
+});
 
 it('requires a current fixed price and two adequate ordered comparisons', () => {
   expect(currentLead(charger, now)).toBe(true);

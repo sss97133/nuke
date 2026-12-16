@@ -1,0 +1,76 @@
+.market-record-list { container-type: inline-size; }
+.market-record-list ol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+@container (width < 265px) { .market-record-list ol { grid-template-columns: minmax(0, 1fr); } }
+@container (width >= 542px) { .market-record-list ol { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (width >= 730px) { .market-record-list ol { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container (width >= 1100px) { .market-record-list ol { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@container (width >= 2200px) { .market-record-list ol { grid-template-columns: repeat(12, minmax(0, 1fr)); } }
+.market-record-list li { min-width: 0; }
+.market-record-list .market-record {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.market-record-list .market-record:hover { border-color: var(--accent); background: var(--surface-hover); }
+.market-record-list :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.market-record__photo {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background: var(--bg);
+}
+.market-record__title { padding: 7px 8px 0; }
+.market-record__title .vehicle-identity { gap: 1px 5px; }
+.market-record__title .vehicle-identity__maker,
+.market-record__title .vehicle-identity__art--text svg { max-width: 100%; }
+.market-record__price { display: flex; flex-wrap: wrap; gap: 0 5px; padding: 3px 8px 6px; }
+.market-record__source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.market-record__source > div { flex: 0 0 40px; }
+.market-record__source .k-caption { line-height: 1.3; }
+:root[data-theme="dark"] .market-record__source [data-ink="dark"] img,
+:root:not([data-theme="dark"]) .market-record__source [data-ink="light"] img { filter: invert(1); }
+.market-record-list__more {
+  width: 100%;
+  min-height: 44px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.market-record-list__more .k-label { color: var(--accent); }
+.market-record-list__more[aria-disabled="true"] { cursor: wait; }
+.market-record-preview { display: inline-flex; gap: 3px; }
+.market-record-preview:empty { display: none; }
+.market-record-preview .market-record__photo { width: 80px; height: 60px; border-radius: var(--radius); object-fit: cover; }
+@media (max-width: 1030px) { .market-record-preview > :nth-child(n+5) { display: none; } }
+@media (max-width: 720px) {
+  .market-record-preview .market-record__photo { width: 62px; height: 48px; }
+  .market-record-preview > :nth-child(n+4) { display: none; }
+}
+@media (max-width: 359px) { .market-record-preview > :nth-child(n+3) { display: none; } }

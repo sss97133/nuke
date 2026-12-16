@@ -3,8 +3,10 @@
  *
  * Per frontend-doctrine §2a + IA assessment Step B, now wired to the unified
  * connections read model `v_user_connections` (CONNECTION_COCKPIT T1-7):
- * api keys, agents, external accounts, organizations, vehicle grants, sites,
- * platform logins — one row per grant edge, RLS-scoped to the signed-in user.
+ * api keys, registered agents, external accounts, organizations, vehicle
+ * grants, sites, platform logins — one row per grant edge, RLS-scoped to the
+ * signed-in user. Connected AI agents are left out: the Agents section below
+ * (UserAgents) names each one.
  *
  * Rows are grouped by kind into pills (count + status summary). Pills navigate
  * to the /settings hub where every connection surface is indexed. When the
@@ -36,7 +38,7 @@ interface KindGroup {
 
 const KIND_LABELS: Record<string, string> = {
   api_key: 'API Keys',
-  agent: 'Agents',
+  agent: 'Registered Agents',
   external_account: 'External Accounts',
   organization: 'Organizations',
   vehicle: 'Vehicle Grants',
@@ -93,6 +95,7 @@ const UserConnectionStateStrip: React.FC = () => {
     supabase
       .from('v_user_connections')
       .select('kind, counterparty_name, status, health')
+      .neq('kind', 'assistant')
       .then(({ data, error }) => {
         if (cancelled || error || !data) {
           if (!cancelled) setGroups([]);

@@ -512,6 +512,18 @@ it('keeps an eBay seller selection with the entire market scope and lets a visit
   expect(new URLSearchParams(location.search).has('seller')).toBe(false);
 });
 
+it('keeps the original parts-only ask in inventory without a whole-car comparison', async () => {
+  const ad = fixture.boardQuery.data.pages[0].rows[0];
+  Object.assign(ad, { condition: 'for parts only', asking_price: 1000, position: null, low_ask_until: null });
+  await render('collection=listings');
+  const first = container.querySelector('.market-ask')!;
+  expect(first.textContent).toContain('$1,000');
+  expect(first.textContent).toContain('Listed for parts only');
+  expect(first.textContent).not.toMatch(/median|below/);
+  expect(first.querySelector('.market-ask__position')).toBeNull();
+  expect(first.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(ad.url);
+});
+
 it('uses one same-year asking comparison and never substitutes auction sales', async () => {
   const { askComparison } = await import('./ListingSummary');
   const now = Date.now();

@@ -15,6 +15,7 @@ const MEMBER = "0b9f107a-0000-4000-8000-0000000000f9";
 const VEHICLE = "0b9f107a-0000-4000-8000-0000000000c1";
 const SOURCE = "0b9f107a-0000-4000-8000-0000000000d1";
 const OBSERVATION = "0b9f107a-0000-4000-8000-0000000000e1";
+const USAGE = "0b9f107a-0000-4000-8000-0000000000b1";
 const LISTING_URL = "https://lasvegas.craigslist.org/cto/d/example/0000000001.html";
 const PHOTOS = [1, 2, 3].map((n) => ({ id: `0b9f107a-0000-4000-8000-00000000010${n}`, image_url: `https://images.example/${n}.jpg` }));
 
@@ -103,6 +104,8 @@ async function call(request: Request, world: World = {}) {
       case "/rest/v1/rpc/has_active_api_access": return json(false);
       case "/rest/v1/user_ai_providers": return json([]);
       case "/rest/v1/rpc/rate_limit_increment": return json(1);
+      case "/rest/v1/rpc/check_api_key_rate_limit": return json({ allowed: true, remaining: 9, user_id: MEMBER, scopes: ["read"], usage_id: USAGE, agent: "api" });
+      case "/rest/v1/rpc/finish_api_usage": return json(true);
       case "/functions/v1/ingest-observation": return json({ success: true, observation_id: OBSERVATION, duplicate: false });
       default: throw new Error(`unexpected request ${req.method} ${url.pathname}`);
     }
@@ -260,4 +263,45 @@ Deno.test("/batch where the host drops out partway: 200, the photos it read are 
 Deno.test("/batch with a photo that has no address beside one the host could not read: 503, the host is what failed", WIRE, async () => {
   const { res, body } = await call(batch([undefined, URLS[0]]));
   assertEquals([res.status, body.results[0].error], [503, "Missing image_url"]);
+});
+
+// What a call made with a key leaves on its usage row: how many photos were asked for, how many were read, and by what.
+const keyed = (path: string, body?: unknown) =>
+  new Request(`https://fn.test/api-v1-vision${path}`, {
+    method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json", "X-API-Key": "nk_live_testkey" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+async function reported(path: string, body: unknown, world: World = {}) {
+  const { res, seen } = await call(keyed(path, body), world);
+  const rows = to(seen, "/rest/v1/rpc/finish_api_usage").map((s) => s.body as Record<string, unknown>);
+  assertEquals(rows.length, 1, "a call is reported once");
+  assertEquals(rows[0].p_usage_id, USAGE);
+  return [res.status, rows[0].p_outcome, rows[0].p_action, rows[0].p_unit, rows[0].p_units, rows[0].p_units_done, rows[0].p_model];
+}
+const images = (urls: (string | undefined)[]) => ({ images: urls.map((image_url) => ({ image_url })) });
+
+Deno.test("usage: a batch counts the photos asked and the photos read", WIRE, async () => {
+  assertEquals(await reported("/batch", images(URLS), { classify: (u) => (u === URLS[1] ? Response.json({}, { status: 422 }) : classified()) }),
+    [200, "done", "batch", "photo", 3, 2, "yono"]);
+  // An entry with no address asked for nothing.
+  assertEquals(await reported("/batch", images([undefined, URLS[0]]), { classify: classified }), [200, "done", "batch", "photo", 1, 1, "yono"]);
+});
+
+Deno.test("usage: with the host off a batch is a failed one, and no photo of it counts as read", WIRE, async () => {
+  assertEquals(await reported("/batch", images(URLS)), [503, "failed", "batch", "photo", 3, 0, null]);
+  assertEquals(await reported("/batch", images(URLS), { classify: () => Response.json({}, { status: 422 }) }), [200, "done", "batch", "photo", 3, 0, null]);
+  assertEquals(await reported("/batch", images([undefined])), [200, "failed", "batch", null, null, null, null]);
+  assertEquals(await reported("/batch", { images: [] }), [400, "failed", "batch", null, null, null, null]);
+});
+
+Deno.test("usage: one photo classified or analyzed, or neither while the host is off", WIRE, async () => {
+  assertEquals(await reported("/classify", { image_url: URLS[0] }, { classify: classified }), [200, "done", "classify", "photo", null, null, "yono"]);
+  assertEquals(await reported("/classify", { image_url: URLS[0] }), [503, "failed", "classify", "photo", null, null, null]);
+  assertEquals(await reported("/analyze", { image_url: URLS[0] }, { classify: classified, yono: yonoAnswer }), [200, "done", "analyze", "photo", null, null, "yono"]);
+  assertEquals(await reported("/analyze", { image_url: URLS[0] }), [503, "failed", "analyze", "photo", null, null, null]);
+});
+
+Deno.test("usage: the info page is a call, and an unknown path never reaches the row", WIRE, async () => {
+  assertEquals(await reported("", undefined), [200, "done", "info", null, null, null, null]);
+  assertEquals(await reported("/whatever-a-caller-typed", {}), [404, "failed", null, null, null, null, null]);
 });

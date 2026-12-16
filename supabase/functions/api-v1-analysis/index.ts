@@ -16,7 +16,7 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { authenticateRequest } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, reportUsage } from "../_shared/apiUsage.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -32,7 +32,7 @@ function json(status: number, body: unknown) {
   });
 }
 
-// authenticateRequest imported from _shared/apiKeyAuth.ts
+// authenticateRequest imported from _shared/apiUsage.ts
 
 // ── Severity label mapping ───────────────────────────────────────────────
 
@@ -70,7 +70,7 @@ function overallHealth(signals: any[]): {
 
 // ── Main handler ──────────────────────────────────────────────────────────
 
-Deno.serve(async (req: Request) => {
+Deno.serve(reportUsage(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
@@ -244,7 +244,7 @@ Deno.serve(async (req: Request) => {
     console.error("[api-v1-analysis] Error:", err);
     return json(500, { error: err.message });
   }
-});
+}));
 
 // ── Format signal for API response ──────────────────────────────────────
 

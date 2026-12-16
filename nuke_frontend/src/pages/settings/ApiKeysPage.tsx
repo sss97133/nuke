@@ -314,7 +314,7 @@ function ApiKeysContent({ userId }: { userId: string }) {
           <div>
             {(error || actionError) && <p role="alert">{error || actionError}</p>}
             <h2 style={{ fontSize: '22px', marginBottom: '16px' }}>Create API Key</h2>
-            <p>This key uses the existing legacy read and write scopes. For vehicle-scoped event access, use <Link to="/settings/connected-agents">Connected Agents</Link>.</p>
+            <p>This key uses the existing legacy read and write scopes. For vehicle-scoped event access, use <Link to="/settings/connected-agents">Vehicle keys</Link>.</p>
 
             <div style={{ marginBottom: '16px' }}>
               <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-muted)', marginBottom: '4px' }}>

@@ -114,6 +114,10 @@ Standing rules the code carries:
   least 15 seconds; the existing charging task gets 200. Missing originals, changed hashes and transient
   writer failures retain their work. Completing a source read is not a filing receipt: ambiguous sources
   remain unfiled, documents supply context only, and prior album/cloud reads never qualify as identity reads.
+- **A small JPEG goes up beside each original.** Once a photo's row is in, the phone makes a 1080 px JPEG (quality
+  0.7, no place, time or camera tags) from the staged original and stores it in the same folder as
+  `nuke-copy-1080-q70.jpg` (`PhotoCopy.swift`). Originals are HEIC, which a model cannot read; the connector's
+  `view_my_photos` sends this file instead. A copy that fails never holds up or fails its photo.
 - **Uploads are keyed by their bytes.** The storage path is `users/<uid>/capture-relay/<sha256>/<filename>`
   (`Config.storagePath`). The filename alone wraps at IMG_9999: by 2026-10-15, 586 old paths each held rows of
   different photos (1,266 rows, at least 598 showing another photo's bytes). Never key an object by a name the

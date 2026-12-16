@@ -136,7 +136,8 @@ const OUTPUT_INVALID = /no JSON|not valid JSON|in JSON at position|Unexpected (?
 // the CLI refused its own login before any request (no API status): a malformed or expired token fails every photo the same
 // way. 2026-11-24, first Actions fire: "Invalid auth token   Fix external auth token   Invalid Authorization header value from
 // CLAUDE_CODE_OAUTH_TOKEN: it contains a line break", typed reader_exited, so every claimed photo would have spent a receipt.
-export const LOGIN_REFUSED = /invalid auth token|fix external auth token|invalid authorization header|invalid api key|oauth token (?:has )?(?:expired|been revoked|revoked)|please run \/login|not logged in/i;
+// 2026-12-10, the Mac: "Failed to authenticate: OAuth session expired and could not be refreshed", typed the same way 11 times.
+export const LOGIN_REFUSED = /failed to authenticate|oauth session expired|invalid auth token|fix external auth token|invalid authorization header|invalid api key|oauth token (?:has )?(?:expired|been revoked|revoked)|please run \/login|not logged in/i;
 // the API cannot be reached from this machine: the next photo would fail the same way
 const API_DOWN = /API Error: (?:5\d\d|Connection|connect|fetch failed|network|socket)|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT/i;
 

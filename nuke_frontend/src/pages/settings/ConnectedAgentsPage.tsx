@@ -175,7 +175,7 @@ function ConnectedAgentsContent({ userId }: { userId: string }) {
         }}
       >
         <div>
-          <h1 style={{ fontSize: '28px', marginBottom: '4px' }}>Connected Agents</h1>
+          <h1 style={{ fontSize: '28px', marginBottom: '4px' }}>Vehicle keys</h1>
           <p style={{ fontSize: '14px', color: 'var(--text-muted)' }}>
             Issue scoped keys to LLM agents (Claude, ChatGPT, custom) so they can write events to your vehicles on your behalf.
           </p>

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const fixture=vi.hoisted(()=>({ rpc:vi.fn(),from:vi.fn(),invoke:vi.fn(),single:vi.fn(),update:vi.fn() }));
@@ -24,7 +25,49 @@ beforeEach(()=>{
  container=document.createElement('div');document.body.append(container);root=createRoot(container);
 });
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();});
-async function render(editable=false){await act(async()=>root.render(<VehicleDescriptionCard vehicleId={id} isEditable={editable}/>));}
+async function render(editable=false,hash=''){
+ await act(async()=>root.render(<MemoryRouter initialEntries={['/vehicle/'+id+hash]}>
+  <VehicleDescriptionCard vehicleId={id} isEditable={editable}/>
+ </MemoryRouter>));
+}
+
+it('opens and focuses only the cited listing when the vehicle has multiple reports',async()=>{
+ const previous={...entry,source_observation_id:'00000000-0000-4000-8000-000000000003',text:'Earlier listing. '.repeat(15)};
+ fixture.rpc.mockResolvedValue({data:[{field:'description',source_descriptions:[previous,entry]}],error:null});
+ await render(false,'#listing-'+sourceId);
+ const target=container.querySelector<HTMLDetailsElement>('#listing-'+sourceId);
+ expect(target?.open).toBe(true);
+ expect(document.activeElement).toBe(target?.querySelector('summary'));
+ expect(target?.textContent).toContain(text);
+ expect(container.querySelector<HTMLDetailsElement>('#listing-'+previous.source_observation_id)?.open).toBe(false);
+ expect(fixture.rpc).toHaveBeenCalledTimes(1);
+});
+
+it.each([true,false])('explains an unavailable citation without opening another ad (denied=%s)',async denied=>{
+ if(denied)fixture.rpc.mockResolvedValue({data:null,error:{message:'unpublished detail'}});
+ await render(false,'#listing-00000000-0000-4000-8000-000000000003');
+ expect(container.textContent).toContain('The cited listing text is unavailable');
+ expect(container.textContent).not.toContain('unpublished detail');
+ expect(container.querySelector('details[open]')).toBeNull();
+ expect(container.textContent).toContain('Manual summary');
+});
+
+it('leaves normal disclosure and focus alone for an unrelated or malformed fragment',async()=>{
+ await render(false,'#listing-'+sourceId+'?extra');
+ expect(container.textContent).not.toContain('cited listing');
+ expect(container.querySelector('details')?.open).toBe(true);
+ expect(document.activeElement).toBe(document.body);
+});
+
+it('reads HTML entities in parsed plain lines as text while leaving manual text untouched',async()=>{
+ const quoted = 'Barn-kept &amp; stored dry. &lt;script&gt;no code&lt;/script&gt;. '.repeat(3);
+ fixture.rpc.mockResolvedValue({data:specs({...entry,text:quoted,extraction_method:'html_parse'}),error:null});
+ fixture.single.mockResolvedValue({data:{description:'My notes say A &amp; B.',description_source:'user_input'},error:null});
+ await render(false,'#listing-'+sourceId);
+ expect(container.textContent).toContain('Barn-kept & stored dry. <script>no code</script>.');
+ expect(container.querySelector('script')).toBeNull();
+ expect(container.textContent).toContain('My notes say A &amp; B.');
+});
 describe('existing public profile description card',()=>{
  it('renders full tail and separate summary with exact citation and clock unknowns',async()=>{
   await render();expect(container.textContent).toContain(text);expect(container.textContent).toContain('Manual summary');
@@ -83,4 +126,58 @@ it.each([false,true])('renders retained HTML safely and deduplicates a matching 
  expect(retained.text).toBe(html);
  expect(fixture.update).not.toHaveBeenCalled();
  expect(listingDescriptionText('Odometer < 5000; literal <script>text</script>.')).toBe('Odometer < 5000; literal <script>text</script>.');
+});
+
+const pageStyles = '@font-face { font-family: "Market Sans"; src: url(https://ir.ebaystatic.com/font.woff) } ' +
+  '@media print { .gallery { margin: 0 } }\n';
+const gallery = 'Visit eBay Store\n\n123456789101112of12\n\nFull size photosVideo\n\nFull size photosVideo\n\n';
+const copy = '1970 coupe\n\nA tribute built from a different model.\n\nSeller notes {repaired in 1986}.';
+
+it('opens a listing on the car, with the original layout separately readable and the full edit value intact', async () => {
+  const raw = pageStyles + gallery + copy;
+  fixture.single.mockResolvedValue({ data: { description: raw, description_source: null }, error: null });
+  fixture.rpc.mockResolvedValue({ data: [], error: null });
+  await render(true);
+  const layout = container.querySelector('details');
+  expect(layout?.open).toBe(false);
+  expect(layout?.querySelector('textarea')?.value).toBe(pageStyles + gallery);
+  expect(layout?.nextSibling?.textContent).toBe(copy);
+  const edit = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Edit')!;
+  await act(async () => edit.click());
+  expect(container.querySelector('textarea')?.value).toBe(raw);
+  expect(fixture.update).not.toHaveBeenCalled();
+});
+
+it('keeps the complete description, original observation and literal seller markup for a retained source', async () => {
+  const styles = '.ebay-description,.name h1{ font-family:helvetica; font-weight:100 } .name{ margin:0 }\n';
+  const prose = copy + ' Literal <script>example</script> and every final word.';
+  const raw = styles + prose;
+  const retained = { ...entry, text: raw };
+  fixture.single.mockResolvedValue({ data: { description: raw, description_source: 'external_import' }, error: null });
+  fixture.rpc.mockResolvedValue({ data: specs(retained), error: null });
+  await render();
+  const layout = container.querySelector('details textarea')!;
+  expect((layout as HTMLTextAreaElement).value).toBe(styles);
+  expect(layout.closest('details')?.nextSibling?.textContent).toBe(prose);
+  expect(container.querySelector('script,style')).toBeNull();
+  expect(container.querySelectorAll('textarea')).toHaveLength(1);
+  expect(container.querySelector('a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + id + '/observation/' + sourceId);
+  expect(retained.text).toBe(raw);
+  expect(fixture.update).not.toHaveBeenCalled();
+});
+
+it.each([
+  [pageStyles + copy, 'user_input'],
+  [pageStyles, null],
+  [pageStyles.replace('https://ir.ebaystatic.com/font.woff', 'https://other.example/ir.ebaystatic.com/font.woff') + copy, null],
+  [pageStyles.replace('https://ir.ebaystatic.com/font.woff', 'missing') + copy, null],
+  ['@font-face { font-family: an example; }\n' + copy, null],
+  ['Seller wrote ' + pageStyles + copy, null],
+  [pageStyles.trim() + ' The owner wrote this on the first line.\n' + copy, null],
+])('leaves manual or ambiguous text intact (%#)', async (description, source) => {
+  fixture.single.mockResolvedValue({ data: { description, description_source: source }, error: null });
+  fixture.rpc.mockResolvedValue({ data: [], error: null });
+  await render();
+  expect(container.querySelector('details')).toBeNull();
+  expect(container.textContent).toContain(description);
 });

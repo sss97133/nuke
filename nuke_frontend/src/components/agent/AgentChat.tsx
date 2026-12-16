@@ -222,7 +222,7 @@ const AgentChat: React.FC<Props> = ({ vehicleId }) => {
                       color: 'var(--vp-gulf-orange, #EE7623)', textDecoration: 'none',
                     }}
                   >
-                    Connect your Claude
+                    Add a key or credit
                   </a>
                 )}
               </div>
