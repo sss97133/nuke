@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import pg from 'pg';
+import { snapshotResponseText } from './lib/snapshot-storage-body.mjs';
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -37,7 +38,7 @@ for (const row of rows) {
     continue;
   }
 
-  const html = await res.text();
+  const html = await snapshotResponseText(res, row.html_storage_path);
   console.log('HTML length:', html.length);
 
   // Try all extraction patterns

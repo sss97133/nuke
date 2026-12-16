@@ -1,5 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { batPageStoragePath, saveBatPageSnapshot } from "./batPageRetention.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 type Row = Record<string, unknown>;
 
@@ -13,7 +14,7 @@ function fakeSupabase(opts: { uploadError?: string; insertError?: string; existi
         return {
           async upload(path: string, bytes: Uint8Array, o: { contentType?: string }) {
             if (opts.uploadError) return { error: { message: opts.uploadError } };
-            uploads.push({ bucket, path, text: new TextDecoder().decode(bytes), contentType: o?.contentType });
+            uploads.push({ bucket, path, bytes, text: new TextDecoder().decode(bytes), contentType: o?.contentType } as any);
             return { error: null };
           },
         };
@@ -68,13 +69,18 @@ Deno.test("a fetched BaT page is kept as a storage object; the row carries only 
   assertEquals(out, { status: "retained", path: batPageStoragePath(h) });
   assertEquals(f.uploads.length, 1);
   assertEquals(f.uploads[0].bucket, "listing-snapshots");
-  assertEquals(f.uploads[0].path, "bat/lot-pages/" + h + ".html");
-  assertEquals(f.uploads[0].text, page);
-  assertEquals(f.uploads[0].contentType, "text/html");
+  assertEquals(f.uploads[0].path, "bat/lot-pages/" + h + ".html.gz");
+  assertEquals(f.uploads[0].contentType, "application/gzip");
+  const up: any = f.uploads[0];
+  assertEquals(up.bytes[0], 0x1f);
+  assertEquals(up.bytes[1], 0x8b);
+  assertEquals(await decodeSnapshotStorageText(up.bytes, up.path), page);
+  assertEquals(up.bytes.length < page.length, true);
   assertEquals(f.inserts.length, 1);
   const row = f.inserts[0];
   assertEquals(row.html, null);
-  assertEquals(row.html_storage_path, "bat/lot-pages/" + h + ".html");
+  assertEquals(row.html_storage_path, "bat/lot-pages/" + h + ".html.gz");
+  assertEquals((row.metadata as any).storage_encoding, "gzip");
   assertEquals(row.html_sha256, h);
   assertEquals(row.content_length, page.length);
   assertEquals((row.metadata as any).rows_only, false);

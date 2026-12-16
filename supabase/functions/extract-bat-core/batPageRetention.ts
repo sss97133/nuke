@@ -7,7 +7,8 @@
  * The body must not go back into a Postgres text column (that is what grew listing_page_snapshots to 17 GB).
  * Each fetched page is uploaded as an object in the private bucket listing-snapshots, the same pointer pattern
  * extract-bonhams uses: the row keeps html NULL and carries html_storage_path, html_sha256 and content_length.
- * Objects are plain UTF-8 .html because every existing storage reader decodes the object with blob.text().
+ * Objects are gzip (.html.gz, content type application/gzip, metadata.storage_encoding = gzip); every storage-body
+ * reader decodes them through _shared/snapshotStorageBody.ts. html_sha256 stays the hash of the raw page.
  *
  * DB cost per fetch stays one INSERT into listing_page_snapshots (plus one storage.objects metadata row);
  * only when that INSERT hits the (platform, listing_url, html_sha256) unique key, and the existing row is a
@@ -15,11 +16,12 @@
  * Retention never throws: a storage failure falls back to the receipt exactly as written before.
  */
 import { stripNul } from "../_shared/archiveFetch.ts";
+import { gzipBytes } from "../_shared/snapshotStorageBody.ts";
 
 export const BAT_SNAPSHOT_BUCKET = "listing-snapshots";
 
 export function batPageStoragePath(sha256: string): string {
-  return "bat/lot-pages/" + sha256 + ".html";
+  return "bat/lot-pages/" + sha256 + ".html.gz";
 }
 
 export type RetentionOutcome =
@@ -90,9 +92,9 @@ export async function saveBatPageSnapshot(a: BatSnapshotArgs): Promise<Retention
     }
 
     const path = batPageStoragePath(htmlSha!);
-    const bytes = new TextEncoder().encode(htmlText);
+    const bytes = await gzipBytes(new TextEncoder().encode(htmlText));
     const up = await a.supabase.storage.from(BAT_SNAPSHOT_BUCKET)
-      .upload(path, bytes, { contentType: "text/html", upsert: true });
+      .upload(path, bytes, { contentType: "application/gzip", upsert: true });
     if (up?.error) {
       const reason = "upload_failed: " + String(up.error.message || up.error).slice(0, 120);
       console.warn("extract-bat-core page retention: " + reason);
@@ -117,6 +119,7 @@ export async function saveBatPageSnapshot(a: BatSnapshotArgs): Promise<Retention
         rows_only: false,
         body_store: "storage",
         stored_representation: "utf8_text",
+        storage_encoding: "gzip",
         extractor_version: a.extractorVersion,
       },
     });

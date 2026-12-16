@@ -2,6 +2,8 @@
 /**
  * extract-bat-core
  *
+ * Version: 4.7.0 — stored BaT pages are gzip (.html.gz, storage_encoding gzip), read through the shared
+ *   snapshot storage reader (2026-12-16)
  * Version: 4.6.0 — every direct BaT fetch keeps its full page as a listing-snapshots storage object; the snapshot row
  *   carries html_storage_path, html_sha256 and content_length, html stays NULL (2026-12-16)
  * Version: 4.5.13 — a unique clash on a fill-if-empty field skips only the field its constraint names (listing_url was retried forever as discovery_url) (2026-12-01)
@@ -74,7 +76,7 @@ import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 // Extractor versioning - update on each significant change
-const EXTRACTOR_VERSION = 'extract-bat-core:4.6.0';
+const EXTRACTOR_VERSION = 'extract-bat-core:4.7.0';
 
 // Shared column list for the four vehicle-existence lookups below
 // (discovery_url / bat_auction_url / listing_url / update-existing-vehicle
