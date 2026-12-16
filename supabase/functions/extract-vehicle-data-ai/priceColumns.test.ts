@@ -3,7 +3,7 @@
 // to write and can answer with an error, with no row, or by throwing.
 import { listingPriceColumns } from "./priceColumns.ts";
 import { insertRefusal } from "./insertRefusal.ts";
-import { writeVehicle } from "./vehicleWrite.ts";
+import { writeVehicle, isOtherListing, LISTING_FIELDS } from "./vehicleWrite.ts";
 
 function equal(actual: unknown, expected: unknown) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -99,6 +99,8 @@ interface Script {
   queueRow?: { vehicle_id: string | null } | null;
   /** Insert answers 23505 and the vehicle exists only for lookups made after it. */
   holderAfterRefusal?: { id: string };
+  /** Insert answers 23505 on the VIN and this vehicle holds it for lookups made after it. */
+  vinHolderAfterRefusal?: { id: string };
   row?: Record<string, unknown> | null;
   insert?: Reply;
   update?: Reply;
@@ -112,6 +114,10 @@ function stubClient(script: Script) {
   const calls: Call[] = [];
   function reply(call: Call): Promise<Reply> {
     if (call.op === "insert") {
+      if (script.vinHolderAfterRefusal) {
+        script.byVin = script.vinHolderAfterRefusal;
+        return Promise.resolve({ data: null, error: { code: "23505", message: 'duplicate key value violates unique constraint "vehicles_vin_unique_short_v2"' } });
+      }
       if (script.holderAfterRefusal) {
         script.byListing = script.holderAfterRefusal;
         return Promise.resolve({ data: null, error: { code: "23505", message: 'duplicate key value violates unique constraint "idx_vehicles_listing_url_unique"' } });
@@ -524,4 +530,54 @@ Deno.test("1.8: a gap-fill refused for another reason is not retried", async () 
   assert(r.ok, "ok");
   equal(updates(t.calls).length, 1);
   assert(r.gapFillError !== null, "error reported");
+});
+
+Deno.test("1.8: isOtherListing: a row naming a different listing page is another listing; same page or no page is not", () => {
+  equal(isOtherListing({ listing_url: "https://ebay.com/itm/1" }, URL_1), true);
+  equal(isOtherListing({ listing_url: "https://ebay.com/itm/1", discovery_url: URL_1 + "/" }, URL_1), false);
+  equal(isOtherListing({ listing_url: null, discovery_url: null }, URL_1), false);
+  equal(isOtherListing(null, URL_1), false);
+});
+
+Deno.test("1.8: a VIN holder that is another listing gets spec fields only, never this page's listing fields", async () => {
+  const t = stubClient({
+    byVin: { id: "veh-ebay" },
+    row: {
+      id: "veh-ebay", listing_url: "https://ebay.com/itm/880208120617", discovery_url: null, vin: "1GCEK14T5XZ123456",
+      extractor_version: "extract-vehicle-data-ai:1.6", asking_price: null, high_bid: null, price: null, sale_status: "available",
+      discovery_source: null, drivetrain: null, engine_type: null, trim: null, listing_title: null, source: "ebay_motors",
+    },
+  });
+  const r = await writeVehicle(t.client, {
+    normalized: extraction({
+      vin: "1GCEK14T5XZ123456", drivetrain: "RWD", engine: "350 V8", trim: "Silverado", price: null, sold_price: null,
+      listing_prices: { state: "auction_live", asking_price: null, current_bid: 28000, sold_price: null },
+    }),
+    url: URL_1, source: "allcollectorcars", sourceSlug: "allcollectorcars",
+  }, stubLog().log);
+  assert(r.ok, "ok");
+  equal(r.vehicleId, "veh-ebay");
+  assert(r.ok && r.otherListing === true, "reported as another listing");
+  const payload = updates(t.calls)[0]?.payload ?? {};
+  equal(payload.drivetrain, "RWD");
+  equal(payload.engine_type, "350 V8");
+  for (const k of LISTING_FIELDS) assert(!(k in payload), k + " must not be written to another listing's vehicle");
+  equal(inserts(t.calls).length, 0);
+});
+
+Deno.test("1.8: the refused-insert fallback to a VIN holder that is another listing also writes spec fields only", async () => {
+  const t = stubClient({
+    vinHolderAfterRefusal: { id: "veh-mecum" },
+    row: { id: "veh-mecum", listing_url: "https://www.mecum.com/lots/1/x/", high_bid: null, asking_price: null, drivetrain: null, extractor_version: "extract-vehicle-data-ai:1.6" },
+  });
+  const r = await writeVehicle(t.client, {
+    normalized: extraction({ vin: "1GCEK14T5XZ123456", drivetrain: "RWD", listing_prices: { state: "auction_live", asking_price: null, current_bid: 9250, sold_price: null } }),
+    url: URL_1,
+  }, stubLog().log);
+  assert(r.ok, "ok");
+  equal(r.vehicleId, "veh-mecum");
+  equal(inserts(t.calls).length, 1);
+  const payload = updates(t.calls)[0]?.payload ?? {};
+  equal(payload.drivetrain, "RWD");
+  for (const k of LISTING_FIELDS) assert(!(k in payload), k + " must not be written to another listing's vehicle");
 });

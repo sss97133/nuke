@@ -10,7 +10,7 @@ import { ExtractionLogger, validateVin } from '../_shared/extractionHealth.ts'
 import { getLLMConfig, callLLM, type LLMProvider } from '../_shared/llmProvider.ts'
 import { writeObservation } from "../_shared/observationWriter.ts"
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
-import { writeVehicle } from './vehicleWrite.ts'
+import { writeVehicle, LISTING_FIELDS } from './vehicleWrite.ts'
 import { dedicatedExtractorDeferral, normalizeExtractedData } from './normalize.ts'
 import { declaredAskFor, extractPageFacts, factsPreamble, htmlToText, imagesFromMarkdown, MAX_GALLERY_IMAGES, type PageFacts } from './pageFacts.ts'
 import { resolveListing } from './priceKinds.ts'
@@ -553,6 +553,9 @@ Deno.serve(async (req) => {
           })
         }
         vehicleId = written.vehicleId
+        // The vehicle is another listing of this car (VIN holder): this page's listing fields stay testimony on the
+        // observation and never gap-fill onto it (vehicleWrite.LISTING_FIELDS).
+        const listingTestimonyOnly = written.otherListing ? [...LISTING_FIELDS] : undefined
 
         // Fire-and-forget observation write
         if (vehicleId) {
@@ -590,6 +593,7 @@ Deno.serve(async (req) => {
             fields: obsFields,
             observationKind: "listing",
             extractionMethod: "ai_extraction",
+            ...(listingTestimonyOnly ? { testimonyOnly: listingTestimonyOnly } : {}),
           }).catch((e: any) => console.warn(`[AI-EXTRACT] observationWriter error for ${vehicleId}: ${e?.message}`));
         }
 
