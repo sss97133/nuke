@@ -139,6 +139,21 @@ it('offers the local notebook during a slow first read, even before a response',
   expect(api.rpc).toHaveBeenCalledTimes(2);
 });
 
+it('reserves the first row for late classifieds without replacing the parts cars below it', async () => {
+  vi.useFakeTimers();
+  client.removeQueries({ queryKey: ['discover', visitor(), 'classifieds'] });
+  api.rpc.mockReturnValue({ abortSignal: () => new Promise(() => {}) });
+  await draw();
+  const preview = host.querySelector('.df-project-preview');
+  expect(preview).not.toBeNull();
+  expect(preview?.parentElement?.previousElementSibling?.classList.contains('df-loading')).toBe(true);
+  await act(async () => { primeAd(null); await vi.advanceTimersByTimeAsync(35); });
+  expect(host.querySelector('.df-project-preview')).toBe(preview);
+  expect(preview?.parentElement?.previousElementSibling?.getAttribute('aria-label')).toBe('From the classifieds');
+  expect(host.querySelectorAll('.df-shelf .df-card')).toHaveLength(2);
+  expect(host.querySelectorAll('.df-archive-preview')).toHaveLength(1);
+});
+
 it('retains the archive under the reader’s finger if current listings arrive late', async () => {
   vi.useFakeTimers();
   client.clear();

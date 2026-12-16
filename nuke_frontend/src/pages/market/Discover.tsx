@@ -248,6 +248,11 @@ function FrontPage({ viewer }: { viewer: string }) {
   };
   const actions = { open, book, now };
 
+  // A slow classified board already has a reserved slot. Keep the projects
+  // below that same slot instead of moving them from one auction row to another.
+  const first = classifieds.isLoading ? undefined : sections[0];
+  const rest = first ? sections.slice(1) : sections;
+
   return <div className="discover-width df">
     {book.error && !key && <p role="alert">{book.error}</p>}
     <div className="df-stream">
@@ -256,11 +261,13 @@ function FrontPage({ viewer }: { viewer: string }) {
         lead.length ? <>
           {archiveFirst && <h2 aria-live="polite">Latest listings</h2>}
           <Feature items={lead} actions={actions} picked={story} select={setStory} />
-          {classifieds.isLoading && <ShelfSpace />}
-          {sections.map((s, i) => <Fragment key={s.theme}>
+          {classifieds.isLoading ? <ShelfSpace /> : first &&
+            <Shelf key={first.theme} title={first.title} items={first.items} actions={actions} positions={offsets} />}
+          <ProjectShelf viewer={viewer} now={now} placed={[...lead, ...sections.flatMap(row => row.items)]} remember={remember} />
+          {!archiveFirst && !rest.length && <ArchivePreview onOpen={remember} />}
+          {rest.map((s, i) => <Fragment key={s.theme}>
             <Shelf title={s.title} items={s.items} actions={actions} positions={offsets} />
-            {i === 0 && <ProjectShelf viewer={viewer} now={now} placed={[...lead, ...sections.flatMap(row => row.items)]} remember={remember} />}
-            {!archiveFirst && i === Math.min(1, sections.length - 1) && <ArchivePreview onOpen={remember} />}
+            {!archiveFirst && i === 0 && <ArchivePreview onOpen={remember} />}
           </Fragment>)}
           {(board.isError || classifieds.isError) && <div className="df-retry">
             {board.isError && classifieds.isError ? 'Listings couldn’t refresh.' :
