@@ -261,8 +261,8 @@ function RelatedAds({ title, items, open, contrast = false }: {
   </section>;
 }
 
-export function Reader({ item: current, findKey, waiting, actions, close, back, all, reviewPending = false }: {
-  item?: Find; findKey: string; waiting: boolean; actions: Actions; close: () => void; back?: () => void;
+export function Reader({ item: current, findKey, waiting, retry, actions, close, back, all, reviewPending = false }: {
+  item?: Find; findKey: string; waiting: boolean; retry?: () => void; actions: Actions; close: () => void; back?: () => void;
   all: Find[]; reviewPending?: boolean;
 }) {
   const { book, open, now } = actions;
@@ -284,9 +284,13 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
   const seen = item && ageOf(new Date(item.observed).toISOString(), now);
   return <Sheet title={item ? nameOf(item) : 'Listing'} changed={findKey} close={close} back={back}>
     {!item ? <div className="df-sheet-text">
-      <h2>{saved?.title || (waiting ? 'Opening listing…' : 'Listing unavailable')}</h2>
+      <h2 aria-live="polite">{waiting ? 'Opening listing…' :
+        saved?.title || (retry ? 'We couldn’t load this listing' : 'No current match')}</h2>
       {!waiting && <>
-        <p>This listing is outside the current selection. Its availability is unknown.</p>
+        {retry ? <>
+          {saved && <p role="status">We couldn’t load this listing.</p>}
+          <div className="df-actions"><button type="button" className="df-primary" onClick={retry}>Try again</button></div>
+        </> : <p>This listing is outside the current selection. Its availability is unknown.</p>}
         {profile && <PrefetchLink to={profile} className="df-link">Open vehicle history <ArrowRight /></PrefetchLink>}
         {listing && !saved?.receipt?.noListing && <PrefetchLink to={listing} className="df-link">Preserved listing text <ArrowRight /></PrefetchLink>}
         {record && <PrefetchLink to={record} className="df-link">Saved observation <ArrowRight /></PrefetchLink>}

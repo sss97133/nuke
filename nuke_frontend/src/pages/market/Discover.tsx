@@ -250,8 +250,13 @@ function FrontPage({ viewer }: { viewer: string }) {
     window.addEventListener('scroll', save, { passive: true });
     return () => window.removeEventListener('scroll', save);
   }, [notebook, projects]);
-  const waiting = projects ? research.isLoading : key.startsWith('ask.') ?
-    classifieds.isLoading || (notebook && research.isLoading) : board.isLoading;
+  // A shared link can be the first visit. The sheet covers the board's
+  // retry button, so let it retry just the read that could resolve the link.
+  const fromSample = projects || (notebook && book.pages.some(p => p.key === key && p.receipt?.project));
+  const lookup = fromSample ? research : key.startsWith('ask.') ? classifieds : board;
+  const waiting = lookup.isFetching || (notebook && key.startsWith('ask.') && (classifieds.isLoading || research.isLoading));
+  const retryListing = lookup.isError || (fromSample && !research.result)
+    ? () => { void lookup.refetch({ cancelRefetch: false }); } : undefined;
   const remember = () => {
     pageTop.current[notebook ? 'book' : projects ? 'projects' : 'home'] = window.scrollY;
     client.setQueryData<Visit>(visitKey, { interests, openingAds, story, projectKeys, top: window.scrollY, offsets: { ...offsets }, archiveFirst });
@@ -340,7 +345,7 @@ function FrontPage({ viewer }: { viewer: string }) {
       <PrefetchLink to="/?tab=notebook">Notebook</PrefetchLink>
       <Text role="caption">Nuke</Text>
     </footer>
-    {key && <Reader item={current} findKey={key} waiting={waiting} actions={actions} all={all}
+    {key && <Reader item={current} findKey={key} waiting={waiting} retry={retryListing} actions={actions} all={all}
       reviewPending={research.isLoading && !research.result && current?.kind === 'ask' && current.row.reviewedAt == null}
       close={close} back={depth > (linked ? 0 : 1) ? () => navigate(-1) : undefined} />}
   </div>;
