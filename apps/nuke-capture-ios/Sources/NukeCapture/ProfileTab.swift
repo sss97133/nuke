@@ -361,6 +361,9 @@ struct ProfileView: View {
     @State private var producer: ProducerSignals?
     @State private var affiliations: [OrgAffiliationsSection.Row] = []
     @State private var affiliationsFailure: String?
+    /// What the account's AI agents used and made (my_agent_usage), own profile only. Nil until it answers, and where
+    /// the server has no such reader: either way nothing shows, never an empty or zero section.
+    @State private var agents: JobLoad<MyAgents>?
     // The hero's model, rebuilt whenever the calendar lands (PhotoHistory over `days`).
     @State private var photoHistory: PhotoHistory?
     // Owner only: the newest frames on the record (get_user_profile_photos).
@@ -438,6 +441,16 @@ struct ProfileView: View {
                         }
                     }
                     .padding(.vertical, NukeSpace.sm)
+                }
+            }
+
+            // AGENTS — connect one, see what each used and made.
+            if isOwn {
+                switch agents {
+                case .loaded(let read): AgentsSection(read: read, garage: garage, reload: loadAgents)
+                case .refused(let refusal):
+                    Section("Agents") { AgentReadFailed(refusal: refusal, retry: loadAgents) }
+                case .loading, nil: EmptyView()
                 }
             }
 
@@ -529,6 +542,12 @@ struct ProfileView: View {
                 await loadSync()
             }
         }
+        // Another account signed in: the last one's agents never show under it.
+        .onChange(of: userId) { agents = nil }
+        // Back from an assistant's own page: an agent connected there shows as connected here.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, agents != nil { Task { await loadAgents() } }
+        }
         .onChange(of: engine.isSyncing) { _, syncing in
             if !syncing && isOwn && scenePhase == .active { Task { await loadSync() } }
         }
@@ -544,10 +563,11 @@ struct ProfileView: View {
         async let latestRead: Void = loadLatest()
         async let producerRead: Void = loadProducer()
         async let affiliationsRead: Void = loadAffiliations()
+        async let agentsRead: Void = loadAgents()
         async let photoRead: Void = runPhotoPipeline()
         async let recentRead: Void = loadRecentPhotos()
         async let liveRead: Void = loadLiveListings()
-        _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, photoRead, recentRead, liveRead)
+        _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, agentsRead, photoRead, recentRead, liveRead)
     }
 
     /// Own profile: the vehicle row opens the Garage tab (or pushes the Garage screen off-tab). Nil for a visitor.
@@ -568,6 +588,22 @@ struct ProfileView: View {
         guard isOwn else { return }
         do { affiliations = try await OrgAffiliationsSection.load(userId: userId); affiliationsFailure = nil }
         catch { if affiliations.isEmpty { affiliationsFailure = ReadFailure.text(error) } }
+    }
+
+    /// The reader answers for the signed-in account, so it is asked only when this is that account's profile. An answer on
+    /// screen outlives a refresh that fails: after an hour away the first request can go out before the session is renewed,
+    /// and that must not turn a loaded profile into its sign-in state.
+    private func loadAgents() async {
+        guard isOwn, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { agents = nil; return }
+        let answer = await MyAgentReaders.usage(days: 30)
+        guard !Task.isCancelled, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { return }
+        guard case .refused(let refusal) = answer else { agents = answer; return }
+        if case .loaded = agents { return }
+        switch refusal.kind {
+        case .readerPending: agents = nil
+        case .signInNeeded, .notPermitted, .signInRefused: agents = nil; signInNeeded = true
+        case .failed, .unavailable: agents = answer
+        }
     }
 
     /// Catalog refresh → ONE evidence load → optional on-device review → native album sync.

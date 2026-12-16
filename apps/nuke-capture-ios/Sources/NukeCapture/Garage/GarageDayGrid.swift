@@ -13,40 +13,24 @@ struct GarageDayGrid: View {
     /// The day of the photo showing in the card's pager, when it falls in the window.
     var litDay: String? = nil
 
-    private var cells: [(column: Int, row: Int, heat: Int)] {
-        (timeline?.days ?? []).compactMap { d in
-            guard d.total > 0, let at = BuildBarcode.epochDay(d.day), let c = axis.cell(at) else { return nil }
-            return (c.column, c.row, axis.heat(d.total))
+    private var heat: [Int: Int] {
+        var out: [Int: Int] = [:]
+        for d in timeline?.days ?? [] {
+            guard d.total > 0, let square = square(d.day) else { continue }
+            out[square] = axis.heat(d.total)
         }
+        return out
     }
 
-    private var activeDaysInWindow: Int { cells.count }
+    private func square(_ day: String) -> Int? {
+        BuildBarcode.epochDay(day).flatMap(axis.cell).map { $0.column * 7 + $0.row }
+    }
 
     var body: some View {
-        let weeks = CGFloat(GarageAxis.weeks)
-        Canvas { context, size in
-            // A square is 0.84 of its cell, as on the web (viewBox units of one cell).
-            let unit = min(size.width / (weeks - 0.16), size.height / 6.84)
-            let side = unit * 0.84
-            let radius = unit * 0.15
-            func rect(_ column: Int, _ row: Int, inset: CGFloat = 0) -> CGRect {
-                CGRect(x: CGFloat(column) * unit - inset, y: CGFloat(row) * unit - inset,
-                       width: side + inset * 2, height: side + inset * 2)
-            }
-            let empty = HeatRamp.color(0)
-            for i in 0..<axis.dayCount {
-                context.fill(Path(roundedRect: rect(i / 7, i % 7), cornerRadius: radius), with: .color(empty))
-            }
-            for c in cells {
-                context.fill(Path(roundedRect: rect(c.column, c.row), cornerRadius: radius), with: .color(HeatRamp.color(c.heat)))
-            }
-            if let litDay, let at = BuildBarcode.epochDay(litDay), let c = axis.cell(at) {
-                context.stroke(Path(roundedRect: rect(c.column, c.row, inset: unit * 0.08), cornerRadius: unit * 0.2),
-                               with: .color(.primary), lineWidth: max(1, unit * 0.16))
-            }
-        }
-        .aspectRatio((weeks - 0.16) / 6.84, contentMode: .fit)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let heat = heat
+        let activeDaysInWindow = heat.count
+        DaySquares(columns: GarageAxis.weeks, rows: 7, count: axis.dayCount, heat: heat,
+                   outlines: litDay.flatMap(square).map { [(square: $0, color: Color.primary)] } ?? [])
         .accessibilityElement()
         .accessibilityLabel(Text("\(activeDaysInWindow) active \(activeDaysInWindow == 1 ? "day" : "days") recorded in the last year"))
     }

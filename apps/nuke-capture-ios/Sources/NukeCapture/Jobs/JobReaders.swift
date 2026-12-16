@@ -277,10 +277,12 @@ enum JobReaders {
         if let http = error as? HTTPError, http.response.statusCode == 404 {
             return pending(reader)
         }
-        if SupabaseService.isAuthFailure(error) {
-            return JobRefusal(reader: reader, kind: .signInRefused, title: "Sign in again", detail: "Your session has ended.")
-        }
+        if SupabaseService.isAuthFailure(error) { return sessionEnded(reader) }
         return JobRefusal(reader: reader, kind: .failed, title: "Couldn't load", detail: ReadFailure.text(error))
+    }
+
+    static func sessionEnded(_ reader: String) -> JobRefusal {
+        JobRefusal(reader: reader, kind: .signInRefused, title: "Sign in again", detail: "Your session has ended.")
     }
 
     static func pending(_ reader: String) -> JobRefusal {
