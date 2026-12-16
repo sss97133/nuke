@@ -35,6 +35,19 @@ describe('auction archive', () => {
     }
   });
 
+  it('binds the March auction photo to its own vehicle, lot, date and source', () => {
+    const { earlier, lot } = browserEdition.stories[0];
+    expect(earlier?.photo).toBe('https://bringatrailer.com/wp-content/uploads/2022/03/2011_land-rover_range-rover_img_3199-3-84568.jpg');
+    expect(lot.photo).toBeUndefined();
+    const sale = eligible.find(l => l.id === earlier!.id)!;
+    for (const change of [{ id: lot.id }, { vehicleId: eligible.find(l => l.vehicleId !== lot.vehicleId)!.vehicleId },
+      { sourceUrl: lot.sourceUrl }, { end: lot.end }, { title: 'Another listing' }]) {
+      const read = bidSequence({ ...sale, ...change });
+      expect(read).not.toBeNull();
+      expect(read?.photo).toBeUndefined();
+    }
+  });
+
   it('rejects gaps, imprecise amounts, mismatched totals, disputed winners and unsafe links', () => {
     const l = eligible[0];
     expect(bidSequence({ ...l, winnerConflict: true })).toBeNull();

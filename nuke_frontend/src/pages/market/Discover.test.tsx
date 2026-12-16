@@ -152,6 +152,7 @@ it('reserves the first row for late classifieds without replacing the parts cars
   expect(preview?.parentElement?.previousElementSibling?.getAttribute('aria-label')).toBe('From the classifieds');
   expect(host.querySelectorAll('.df-shelf .df-card')).toHaveLength(2);
   expect(host.querySelectorAll('.df-archive-preview')).toHaveLength(1);
+  expect(host.querySelector('.df-archive-preview img.df-photo')).toBeNull();
 });
 
 it('retains the archive under the reader’s finger if current listings arrive late', async () => {
@@ -162,6 +163,22 @@ it('retains the archive under the reader’s finger if current listings arrive l
   await act(() => vi.advanceTimersByTimeAsync(2100));
   const origin = host.querySelector('.df-archive-preview')!;
   expect(origin).not.toBeNull();
+  const image = origin.querySelector<HTMLImageElement>('img.df-photo')!;
+  expect(origin.textContent).toContain('Same car, two auctions');
+  expect(origin.querySelector('figcaption')?.textContent).toContain('Bring a Trailer · Mar 31, 2022 listing');
+  expect(image?.getAttribute('src')).toBe(edition.stories[0].earlier!.photo + '?w=600');
+  expect(image?.getAttribute('referrerpolicy')).toBe('no-referrer');
+  expect(origin.textContent).toContain('Mar 31, 2022');
+  expect(origin.textContent).toContain('Jun 30, 2022');
+  expect(origin.textContent).toContain('$26,750');
+  expect(origin.textContent).toContain('$26,000');
+  expect(origin.querySelector('svg.df-bid-bars')).toBeNull();
+  await act(async () => { image.dispatchEvent(new Event('error')); });
+  expect(origin.querySelector('img.df-photo')).toBeNull();
+  expect(origin.textContent).toContain('13 bids');
+  expect(origin.textContent).toContain('36 bids');
+  expect(origin.getAttribute('href')).toBe('/?tab=archive&lot=' + edition.stories[0].lot.id);
+  expect(api.rpc).toHaveBeenCalledTimes(2);
   await act(async () => { prime(); await vi.advanceTimersByTimeAsync(35); });
   expect(host.querySelectorAll('.df-archive-preview')).toHaveLength(1);
   expect(host.querySelector('.df-archive-preview')).toBe(origin);

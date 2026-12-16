@@ -310,7 +310,7 @@ function FrontPage({ viewer }: { viewer: string }) {
   return <div className="discover-width df">
     {book.error && !key && <p role="alert">{book.error}</p>}
     <div className="df-stream">
-      {!notebook && !projects && archiveFirst && <ArchivePreview onOpen={remember} />}
+      {!notebook && !projects && archiveFirst && <ArchivePreview opening onOpen={remember} />}
       {projects ? <ProjectFinds query={research} recent={recent} actions={actions} remember={remember} /> : notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
         lead.length ? <>
           {archiveFirst && <h2 aria-live="polite">Latest listings</h2>}

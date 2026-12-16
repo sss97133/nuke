@@ -7,6 +7,7 @@ export type ArchiveLot = {
   title: string;
   make: string;
   end: string;
+  photo?: string;
   bids: number[];
   gaps: number[];
 };
@@ -17,6 +18,20 @@ export type ArchiveStory = {
 };
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+
+// The bid study has no media. A vehicle-level primary can come from
+// another sale. Keep a cover only for the exact archived ad it came from.
+const covers = [
+  {
+    // BaT lot 69,411 cover and public gallery image ce3e8ecb-345c-42d1-89c5-7ee7e448c6f9.
+    id: '5d3946cc-00fd-4c55-bfba-907cf58563e8',
+    vehicleId: 'a1822e64-79ec-4b47-97f2-ff39cfdec917',
+    title: '2011 Land Rover Range Rover Supercharged',
+    sourceUrl: 'https://bringatrailer.com/listing/2011-land-rover-range-rover-27',
+    end: '2022-03-31T21:58:12+00:00',
+    photo: 'https://bringatrailer.com/wp-content/uploads/2022/03/2011_land-rover_range-rover_img_3199-3-84568.jpg',
+  },
+];
 
 // The retained study has every relative raise and interval in source order.
 // The sum of the raises telescopes to the final bid minus the opening bid.
@@ -40,7 +55,9 @@ export function bidSequence(lot: LotReading): ArchiveLot | null {
     bids.push(dollars);
   }
   if (bids[bids.length - 1] !== hammer || bids.reduce((a, b) => a + b, 0) !== sums.bidSum) return null;
-  return { id, vehicleId, sourceUrl, title, make, end, bids, gaps: sums.gaps };
+  const cover = covers.find(c => c.id === id && c.vehicleId === vehicleId && c.title === title &&
+    c.sourceUrl === sourceUrl && c.end === end);
+  return { id, vehicleId, sourceUrl, title, make, end, bids, gaps: sums.gaps, ...(cover && { photo: cover.photo }) };
 }
 
 // Build time only. Keep the existing study public at its original URL, but
