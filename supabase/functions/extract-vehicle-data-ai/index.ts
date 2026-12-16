@@ -12,7 +12,7 @@ import { writeObservation } from "../_shared/observationWriter.ts"
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
 import { writeVehicle, LISTING_FIELDS } from './vehicleWrite.ts'
 import { dedicatedExtractorDeferral, normalizeExtractedData } from './normalize.ts'
-import { declaredAskFor, extractPageFacts, factsPreamble, htmlToText, imagesFromMarkdown, MAX_GALLERY_IMAGES, type PageFacts } from './pageFacts.ts'
+import { pageTableVin, declaredAskFor, extractPageFacts, factsPreamble, htmlToText, imagesFromMarkdown, MAX_GALLERY_IMAGES, type PageFacts } from './pageFacts.ts'
 import { resolveListing } from './priceKinds.ts'
 import { askForJson } from './llmJson.ts'
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
@@ -545,6 +545,7 @@ Deno.serve(async (req) => {
         const written = await writeVehicle(supabase, {
           normalized, url, source, sourceSlug,
           auctionOfferNotAsk: pageFacts?.declaredAskingFrom === 'schema_offer' && declaredAsk === null ? pageFacts.declaredAsking : null,
+          pageVin: pageTableVin(pageText),
         })
         if (!written.ok) {
           return new Response(JSON.stringify(written.body), {
@@ -555,7 +556,8 @@ Deno.serve(async (req) => {
         vehicleId = written.vehicleId
         // The vehicle is another listing of this car (VIN holder): this page's listing fields stay testimony on the
         // observation and never gap-fill onto it (vehicleWrite.LISTING_FIELDS).
-        const listingTestimonyOnly = written.otherListing ? [...LISTING_FIELDS] : undefined
+        const listingTestimonyOnly = written.otherListing ? [...LISTING_FIELDS]
+          : written.recordedSale ? ['asking_price', 'high_bid', 'current_bid', 'price'] : undefined
 
         // Fire-and-forget observation write
         if (vehicleId) {
