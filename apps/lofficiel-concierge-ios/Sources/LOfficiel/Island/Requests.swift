@@ -93,6 +93,10 @@ final class RequestStore {
     }
 
     func retry(_ r: IslandRequest) async {
+        if r.isGuide, !(await GuideDeskStatus.reachable()) {
+            refreshError = "The L’Officiel inbox is unavailable. This enquiry remains on your phone."
+            return
+        }
         guard let current = requests.first(where:{ $0.id == r.id }), current.status == "unsent" else { return }
         _ = await send(current, message: current.pendingMessage)
     }

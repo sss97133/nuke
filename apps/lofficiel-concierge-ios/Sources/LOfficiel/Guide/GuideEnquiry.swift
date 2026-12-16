@@ -1,6 +1,23 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// A successful submission is only useful if staff can retrieve it. This
+/// checks the two server readers, without sharing the brief or a device ID.
+@MainActor enum GuideDeskStatus {
+    static func reachable() async -> Bool {
+        #if DEBUG
+        if GuideStore.testing { return ProcessInfo.processInfo.environment["LOFFICIEL_TEST_DESK"] == "online" }
+        #endif
+        struct Status: Decodable { let available: Bool }
+        guard let url = URL(string:MagazineService.webBase + "/api/island/guide/desk") else { return false }
+        do {
+            let (bytes,response) = try await URLSession.shared.data(for: URLRequest(url:url,timeoutInterval:6))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+            return try JSONDecoder().decode(Status.self,from:bytes).available
+        } catch { return false }
+    }
+}
+
 /// The review sheet is the only path from a local preference to an attributed request.
 /// It submits to L’Officiel’s existing inbox. It never writes to a venue booking system.
 struct GuideEnquiry: View {
@@ -14,6 +31,7 @@ struct GuideEnquiry: View {
     @State private var copied = false
     @Environment(\.dynamicTypeSize) private var size
     @State private var sending = false
+    @State private var available: Bool?
     @State private var result: IslandRequest?
     @State private var requests = RequestStore.shared
     @Environment(GuideStore.self) private var store
@@ -95,6 +113,16 @@ struct GuideEnquiry: View {
                 } else {
                     Eyebrow("To the L’Officiel desk")
                     Text(reviewed ? "Review enquiry" : (event?.title ?? "Plan my stay")).font(.didot(34))
+                    if available == false {
+                        Text("The L’Officiel inbox is unavailable. You can prepare and copy the details here. Nothing has been sent.")
+                            .font(.subheadline).accessibilityIdentifier("enquiry.offline")
+                        if let event {
+                            if let host = event.programme.host, let profile = host.profile {
+                                Link(host.name + " on Instagram ↗",destination:profile).font(.subheadline.weight(.medium))
+                            }
+                            Link("Published listing ↗",destination:event.programme.source).font(.subheadline.weight(.medium))
+                        }
+                    }
                     if !reviewed {
                         Text(visibleBrief.caption).font(.subheadline)
                         Stepper("Guests   \(draft.people)",value:$draft.people,in:1...40)
@@ -141,30 +169,27 @@ struct GuideEnquiry: View {
                         }
                         if let event { Text("Includes the published link to \(event.place.name).").font(.footnote).foregroundStyle(.secondary) }
                         Divider()
-                        Text("The L’Officiel desk may take time to reply. Confirm urgent plans with the host. An enquiry doesn’t reserve a place.")
-                            .font(.subheadline)
+                        if available == true {
+                            Text("The L’Officiel desk may take time to reply. Confirm urgent plans with the host. An enquiry doesn’t reserve a place.")
+                                .font(.subheadline)
+                        }
                         let stack = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:12)) : AnyLayout(HStackLayout())
                         stack {
                             Button("Edit") { copied = false; reviewed = false }.buttonStyle(.glass).accessibilityIdentifier("enquiry.edit")
                             if size < .xxxLarge { Spacer() }
-                            Button(sending ? "Sending…" : "Send to L’Officiel") {
-                                #if DEBUG
-                                if GuideStore.testing { return }
-                                #endif
-                                guard !sending, !changed, valid, duplicate == nil else { return }
-                                sending = true
-                                var fields = visibleBrief.context(event:event,alternatives:!direct)
-                                fields["surface"] = "ios_island"
-                                fields["guide_revision"] = store.edition.map { String($0.revision) }
-                                Task {
-                                    result = await requests.commit(kind:event == nil ? "island_consult" : "island_event",
-                                                                   subject:subject,context:fields,message:summary)
-                                    sending = false
-                                }
-                            }.accessibilityIdentifier("enquiry.send").buttonStyle(.glassProminent)
+                            if available == true {
+                                sendButton
+                            } else {
+                                Button(available == nil ? "Checking desk…" : "Check desk again") {
+                                    available = nil
+                                    Task { available = await GuideDeskStatus.reachable() }
+                                }.buttonStyle(.glass).disabled(available == nil).accessibilityIdentifier("enquiry.recheck")
+                            }
                         }.controlSize(.large).disabled(sending)
                     }
-                    Text("Replies are linked to this phone. Find them in Plans → Requests.").font(.footnote).foregroundStyle(.secondary)
+                    if available == true {
+                        Text("Replies are linked to this phone. Find them in Plans → Requests.").font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).padding(21)
         }
@@ -181,5 +206,26 @@ struct GuideEnquiry: View {
                 ToolbarItemGroup(placement:.keyboard) { Spacer(); Button("Done") { editing = false } }
             }
             .interactiveDismissDisabled(sending)
+            .task { available = await GuideDeskStatus.reachable() }
+    }
+
+    private var sendButton: some View {
+        Button(sending ? "Sending…" : "Send to L’Officiel") {
+            #if DEBUG
+            if GuideStore.testing { return }
+            #endif
+            guard !sending, !changed, valid, duplicate == nil, available == true else { return }
+            sending = true
+            Task {
+                defer { sending = false }
+                available = await GuideDeskStatus.reachable()
+                guard available == true, !changed, duplicate == nil else { return }
+                var fields = visibleBrief.context(event:event,alternatives:!direct)
+                fields["surface"] = "ios_island"
+                fields["guide_revision"] = store.edition.map { String($0.revision) }
+                result = await requests.commit(kind:event == nil ? "island_consult" : "island_event",
+                                               subject:subject,context:fields,message:summary)
+            }
+        }.accessibilityIdentifier("enquiry.send").buttonStyle(.glassProminent)
     }
 }

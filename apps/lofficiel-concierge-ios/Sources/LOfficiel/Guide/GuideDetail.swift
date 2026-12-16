@@ -65,7 +65,12 @@ struct GuideDetail: View {
                 LinearGradient(colors:[.black.opacity(0.27),.clear,.black.opacity(0.85)],startPoint:.top,endPoint:.bottom)
             }
         } else {
-            Color(white:0.085)
+            ZStack(alignment:.topTrailing) {
+                Color(white:0.085)
+                Text(IslandDay.label(event.day,"dd"))
+                    .font(.didot(194)).tracking(-12).foregroundStyle(.white.opacity(0.085))
+                    .offset(x:-12,y:-34).accessibilityHidden(true)
+            }.clipped()
         }
     }
 
@@ -96,7 +101,7 @@ struct GuideDetail: View {
         return ScrollView {
             VStack(alignment:.leading,spacing:0) {
                 if !wide {
-                    heading(event).frame(minHeight:event.image == nil ? 225:354)
+                    heading(event).frame(minHeight:event.image == nil ? 194:354)
                         .background { artwork(event) }
                 }
                 VStack(alignment:.leading,spacing:0) {
@@ -128,6 +133,10 @@ struct GuideDetail: View {
                         if size < .xxxLarge { Spacer() }
                         Text(event.isParty ? "Festival · Island time":"Island time").font(.caption).foregroundStyle(.secondary)
                     }.padding(.vertical,17)
+                    if let state = event.status(store.now) {
+                        Text(state).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.bottom,8).accessibilityIdentifier("event.state")
+                    }
                     if let steps = p.steps {
                         ForEach(steps.indices,id:\.self) { i in
                             HStack {
@@ -150,6 +159,13 @@ struct GuideDetail: View {
                         Text("Table requests for \(minimum) or more. Check other entry with the host.")
                             .font(.subheadline).padding(.top,12)
                     }
+                    if let take = p.take {
+                        Text(take).font(.didot(23,relativeTo:.title3)).fixedSize(horizontal:false,vertical:true)
+                            .padding(.top,18).accessibilityIdentifier("event.take")
+                    }
+                    if let host = p.host, host.name != event.place.name {
+                        publicHost(host,reported:p.basis == "reported")
+                    }
                     Divider().padding(.top,18)
                     Button { showSource = true } label: {
                         HStack {
@@ -162,6 +178,12 @@ struct GuideDetail: View {
                         }.frame(minHeight:52).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("event.evidence")
                     Text(p.description).font(.body).lineSpacing(3).padding(.top,8)
+                    if let menu = p.menu {
+                        restaurantMenu(menu)
+                    }
+                    if let host = p.host, host.name == event.place.name {
+                        publicHost(host,reported:p.basis == "reported")
+                    }
                     if let article = p.article, let title = p.articleTitle {
                         Link(destination:article) {
                             VStack(alignment:.leading,spacing:7) {
@@ -176,7 +198,21 @@ struct GuideDetail: View {
                         Text(match.explanation).font(.subheadline).padding(.top,6)
                     }
                     if !upcoming {
-                        Text("This event has passed.").foregroundStyle(.secondary).padding(.vertical,12)
+                        if let next = store.events.first(where:{ ($0.programme.occurrenceKey ?? $0.programme.id) == (p.occurrenceKey ?? p.id) && $0.day > event.day && !$0.finished(store.now) }) {
+                            NavigationLink {
+                                GuideDetail(id:next.id,nested:true)
+                            } label: {
+                                Text("Next listing · " + IslandDay.label(next.day,"EEE d MMM") + " →")
+                            }.buttonStyle(.glass).padding(.vertical,14)
+                        } else {
+                            Button("See today’s programme") {
+                                store.select(store.today); store.tab = .guide; store.sheet = nil
+                            }.buttonStyle(.glass).padding(.vertical,14)
+                        }
+                    } else if let destination = Self.organizerLink(event.id) {
+                        Link("For organizers · Prepare an update ↗",destination:destination)
+                            .font(.footnote.weight(.medium)).frame(minHeight:44)
+                            .foregroundStyle(.secondary).padding(.top,14)
                     }
                 }.padding(.horizontal,21)
                 if inlineActions { actions(event) }
@@ -185,6 +221,53 @@ struct GuideDetail: View {
         .safeAreaInset(edge:.bottom) {
             if !inlineActions { actions(event) }
         }
+    }
+
+    private static func organizerLink(_ id: String) -> URL? {
+        guard var link = URLComponents(string:MagazineService.webBase + "/island/guide/host") else { return nil }
+        link.queryItems = [URLQueryItem(name:"event",value:id)]
+        return link.url
+    }
+
+    private func publicHost(_ host: IslandEdition.PublicHost, reported: Bool) -> some View {
+        VStack(alignment:.leading,spacing:4) {
+            Eyebrow(reported ? "Listed host" : "Host")
+            Text(host.name).font(.headline)
+            if let detail = host.detail { Text(detail).font(.subheadline).lineSpacing(2) }
+            if let url = host.profile, let username = host.instagram {
+                Link("Instagram · @" + username + " ↗",destination:url)
+                    .font(.subheadline.weight(.medium)).frame(minHeight:44)
+                    .accessibilityIdentifier("event.instagram")
+            }
+            if let url = host.source {
+                Link("Source for this date ↗",destination:url).font(.footnote.weight(.semibold)).frame(minHeight:44)
+            }
+        }.padding(.top,16)
+    }
+
+    private func restaurantMenu(_ menu: IslandEdition.RestaurantMenu) -> some View {
+        VStack(alignment:.leading,spacing:9) {
+            Divider().padding(.bottom,6)
+            Link(destination:menu.url) {
+                HStack {
+                    Text(menu.label).font(.didot(25,relativeTo:.title2))
+                    Spacer()
+                    Image(systemName:"arrow.up.right").font(.subheadline)
+                }.frame(minHeight:44).contentShape(Rectangle())
+            }.tint(.primary).accessibilityIdentifier("event.menu")
+            if let dishes = menu.dishes {
+                ForEach(dishes,id:\.self) { dish in
+                    HStack(alignment:.firstTextBaseline,spacing:12) {
+                        Text(dish.name)
+                        Spacer()
+                        Text("€" + String(dish.euros)).monospacedDigit().fixedSize()
+                    }.font(.subheadline)
+                }
+                Text("Prices per dish. Check the current menu for changes.").font(.footnote).foregroundStyle(.secondary)
+            }
+            Text("Menu checked " + IslandDay.label(menu.checked,"d MMM yyyy"))
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(.top,17)
     }
 
     private func actions(_ event: GuideEvent) -> some View {

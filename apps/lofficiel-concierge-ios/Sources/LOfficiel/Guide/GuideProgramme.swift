@@ -69,8 +69,31 @@ struct IslandEdition: Decodable, Equatable {
         var usesOpenStreetMap: Bool { mapSource?.host == "www.openstreetmap.org" }
     }
 
+    struct PublicHost: Decodable, Hashable {
+        let name: String
+        let instagram, detail: String?
+        let day, checked: String?
+        let source, menu: URL?
+        var profile: URL? {
+            guard let instagram, instagram.range(of:"^(?!.*\\.\\.)(?!\\.)(?!.*\\.$)[a-zA-Z0-9._]{1,30}$",options:.regularExpression) != nil else { return nil }
+            return URL(string:"https://www.instagram.com/" + instagram + "/")
+        }
+    }
+
+    struct RestaurantMenu: Decodable, Hashable {
+        struct Dish: Decodable, Hashable { let name: String; let euros: Int }
+        let label, checked: String
+        let url: URL
+        let dishes: [Dish]?
+    }
+
     struct Programme: Decodable, Hashable, Identifiable {
         let id, venue, title, period, description: String
+        let occurrenceKey: String?
+        let take: String?
+        var host: PublicHost?
+        var menu: RestaurantMenu?
+        let notes: [PublicHost]?
         let days, tags: [String]
         let start, end, series, basis, breakStart, breakEnd, check, checked: String?
         let steps: [[String]]?
@@ -115,7 +138,12 @@ struct IslandEdition: Decodable, Equatable {
                     ((17.85...17.99).contains(v.latitude ?? 0) && (-62.96 ... -62.74).contains(v.longitude ?? 0))
             else { throw Invalid.document }
         }
+        var savedIDs = Set<String>()
         for p in edition.programmes {
+            if let key = p.occurrenceKey {
+                guard edition.programmes.contains(where:{ $0.id == key && $0.occurrenceKey == nil && $0.venue == p.venue })
+                else { throw Invalid.document }
+            }
             guard venues.contains(p.venue), !p.title.isEmpty, !p.description.isEmpty,
                   !p.tags.isEmpty, Set(p.tags).count == p.tags.count, Set(p.tags).isSubset(of:interests),
                   p.basis == nil || ["hours", "reported"].contains(p.basis ?? ""),
@@ -130,9 +158,37 @@ struct IslandEdition: Decodable, Equatable {
                   p.end == nil || p.end != p.start,
                   !p.days.isEmpty, Set(p.days).count == p.days.count,
                   p.steps?.allSatisfy({ $0.count == 2 }) ?? true else { throw Invalid.document }
+            if let take = p.take {
+                guard (1...68).contains(take.count), !take.contains(where:\.isNewline) else { throw Invalid.document }
+            }
+            if let notes = p.notes {
+                guard !notes.isEmpty, Set(notes.compactMap(\.day)).count == notes.count else { throw Invalid.document }
+                for note in notes {
+                    guard let day = note.day, let checked = note.checked, let source = note.source,
+                          p.days.contains(day), IslandDay.date(checked) != nil, checked <= edition.checked,
+                          checked <= day, let detail = note.detail, !detail.isEmpty else { throw Invalid.document }
+                    urls.append(source)
+                    if let url = note.menu { urls.append(url) }
+                }
+            }
+            if let host = p.host, host.source != nil || host.menu != nil || host.day != nil || host.checked != nil {
+                throw Invalid.document
+            }
+            for host in ([p.host].compactMap { $0 } + (p.notes ?? [])) {
+                guard (1...80).contains(host.name.count), (host.detail?.count ?? 0) <= 200,
+                      host.instagram == nil || host.profile != nil else { throw Invalid.document }
+            }
+            if let menu = p.menu {
+                guard IslandDay.date(menu.checked) != nil, menu.checked <= edition.checked,
+                      (1...60).contains(menu.label.count), (1...5).contains(menu.dishes?.count ?? 1),
+                      menu.dishes?.allSatisfy({ (1...68).contains($0.name.count) && (1...99999).contains($0.euros) }) ?? true
+                else { throw Invalid.document }
+                urls.append(menu.url)
+            }
             urls += [p.source, p.photo, p.artwork, p.background, p.article].compactMap { $0 }
             urls += p.more ?? []
             for day in p.days {
+                guard savedIDs.insert((p.occurrenceKey ?? p.id) + "@" + day).inserted else { throw Invalid.document }
                 guard IslandDay.date(day) != nil,
                       p.start == nil || IslandDay.clock(day, p.start) != nil,
                       p.end == nil || (p.start != nil && IslandDay.clock(day, p.end) != nil)
@@ -152,7 +208,16 @@ struct IslandEdition: Decodable, Equatable {
         let byKey = Dictionary(uniqueKeysWithValues: places.map { ($0.id, $0) })
         return programmes.flatMap { p -> [GuideEvent] in
             guard let venue = byKey[p.venue] else { return [] }
-            return p.days.map { GuideEvent(day: $0, programme: p, place: venue) }
+            return p.days.map { day in
+                var listing = p
+                if let note = p.notes?.first(where:{ $0.day == day }) {
+                    listing.host = note
+                    if let url = note.menu, let checked = note.checked {
+                        listing.menu = RestaurantMenu(label:"Menu for this date",checked:checked,url:url,dishes:nil)
+                    }
+                }
+                return GuideEvent(day:day,programme:listing,place:venue)
+            }
         }.sorted { ($0.day, $0.sortKey, $0.id) < ($1.day, $1.sortKey, $1.id) }
     }
 }
@@ -161,7 +226,7 @@ struct GuideEvent: Hashable, Identifiable {
     let day: String
     let programme: IslandEdition.Programme
     let place: IslandEdition.Place
-    var id: String { "\(programme.id)@\(day)" }
+    var id: String { "\(programme.occurrenceKey ?? programme.id)@\(day)" }
     var key: String { "guide:" + id }
     var title: String { programme.title }
     var openingDay: String { programme.nextDay == true ? IslandDay.shift(day, 1) : day }
@@ -202,13 +267,113 @@ struct GuideEvent: Hashable, Identifiable {
     // Doors announced at midnight belong to the advertised evening.
     // An afternoon set that runs late still starts in the daytime.
     var eveningStart: Bool { programme.period == "evening" }
-    func finished(_ now: Date) -> Bool {
-        if let end { return now >= end }
-        // A missing finish is not a claim that the event lasts until midnight.
-        return openingDay < IslandDay.key(now)
-    }
+    func finished(_ now: Date) -> Bool { phase(now) == .ended }
     func matches(_ text: String) -> Bool {
         text.split(separator: " ").allSatisfy { terms.localizedStandardContains(String($0)) }
+    }
+}
+
+/// A schedule says nothing about actual attendance, entry or whether an
+/// artist is on stage. Without a closing time, a past start remains uncertain.
+enum GuidePhase { case scheduled, inWindow, intermission, unconfirmed, started, ended }
+
+extension GuideEvent {
+    func phase(_ now: Date) -> GuidePhase {
+        guard let start else { return openingDay < IslandDay.key(now) ? .ended:.unconfirmed }
+        if now < start { return .scheduled }
+        guard let end else { return openingDay < IslandDay.key(now) ? .ended:.started }
+        if now >= end { return .ended }
+        if let stop = IslandDay.clock(openingDay,programme.breakStart),
+           let resume = IslandDay.clock(openingDay,programme.breakEnd), now >= stop, now < resume {
+            return .intermission
+        }
+        return .inWindow
+    }
+
+    /// The morning portion of a split service ends before its lunch break.
+    func windowEnd(_ now: Date) -> String? {
+        if let stop = IslandDay.clock(openingDay,programme.breakStart), now < stop { return programme.breakStart }
+        return programme.end
+    }
+
+    func status(_ now: Date) -> String? {
+        switch phase(now) {
+        case .ended: return "Past listing"
+        case .started: return "Start passed · End unconfirmed"
+        case .intermission: return "On break until " + (programme.breakEnd ?? "")
+        case .inWindow:
+            let label = programme.basis == "reported" ? "Reported" : programme.basis == "hours" ? "Listed hours" : "Scheduled"
+            return label + " until " + (windowEnd(now) ?? "")
+        case .scheduled, .unconfirmed: return nil
+        }
+    }
+
+    // At 18:00 change the browsing priority of untimed daytime notices.
+    // This is an editorial cutoff, not an assertion about a closing time.
+    func daytimeToCheck(_ now: Date) -> Bool {
+        programme.period == "day" && programme.start == nil && day == IslandDay.key(now)
+            && IslandDay.calendar.component(.hour,from:now) >= 18
+    }
+}
+
+struct GuideSection: Identifiable {
+    let title: String
+    let events: [GuideEvent]
+    var id: String { title }
+}
+
+struct GuideTimeline {
+    var sections: [GuideSection] = []
+    var earlier: [GuideEvent] = []
+    var daytime: [GuideEvent] = []
+    var active: [GuideEvent] = []
+    var next: GuideEvent?
+    var nextTime: String?
+    var visible: [GuideEvent] { sections.flatMap(\.events) }
+
+    init(_ events: [GuideEvent], day: String, now: Date) {
+        let today = IslandDay.key(now)
+        var future: [GuideEvent] = [], uncertain: [GuideEvent] = []
+        func add(_ title: String, _ rows: [GuideEvent]) {
+            if !rows.isEmpty { sections.append(.init(title:title, events:rows)) }
+        }
+        for e in events {
+            if e.daytimeToCheck(now) { daytime.append(e); continue }
+            switch e.phase(now) {
+            case .ended where day == today: earlier.append(e)
+            case .inWindow where day == today: active.append(e)
+            case .started where day == today: uncertain.append(e)
+            default: future.append(e)
+            }
+        }
+        let upcoming = future.compactMap { e -> (GuideEvent,Date,String)? in
+            let time = e.phase(now) == .intermission ? e.programme.breakEnd : e.programme.start
+            guard let time, let start = IslandDay.clock(e.openingDay,time), start > now else { return nil }
+            return (e,start,time)
+        }.min { $0.1 < $1.1 }
+        next = upcoming?.0
+        nextTime = upcoming?.2
+        let live = day == today && (!active.isEmpty || !earlier.isEmpty || !uncertain.isEmpty)
+        let current = active.filter { $0.programme.basis != "reported" }
+        add("Now · On the programme",current.filter { $0.programme.basis == nil })
+        add("Now · Published hours",current.filter { $0.programme.basis == "hours" })
+        add("Reported now · Check first",active.filter { $0.programme.basis == "reported" })
+        let dated = future.filter { $0.programme.basis == nil }
+        add(live ? "Later today" : "",dated.filter { $0.programme.start != nil })
+        add("Time unconfirmed",dated.filter { $0.programme.start == nil })
+        add("Reported · Check with the host",future.filter { $0.programme.basis == "reported" })
+        let regular = future.filter { $0.programme.basis == "hours" }
+        if live {
+            let timed = regular.filter { $0.programme.start != nil }.sorted {
+                ($0.phase(now) == .intermission ? $0.programme.breakEnd ?? "" : $0.sortKey) <
+                ($1.phase(now) == .intermission ? $1.programme.breakEnd ?? "" : $1.sortKey)
+            }
+            add("Later · Regular hours",timed)
+            add("Time to check · Regular programme",regular.filter { $0.programme.start == nil })
+        } else {
+            add("Regular hours & weekly programmes",regular)
+        }
+        add("Start passed · End unconfirmed",uncertain.reversed())
     }
 }
 
@@ -306,6 +471,7 @@ struct GuideMatch: Identifiable {
         var m = Self(event:event)
         let p = event.programme
         if event.finished(now) { m.exclusions.append("This date has passed.") }
+        if event.daytimeToCheck(now) { m.exclusions.append("Daytime listing without confirmed evening hours.") }
         if event.day < b.from || event.day > b.through { m.exclusions.append("Outside your dates.") }
         if b.period != "any" {
             if p.period == "unknown" { m.checks.append("Check the time first.") }
@@ -331,11 +497,13 @@ struct GuideMatch: Identifiable {
         if p.start == nil && !m.checks.contains("Check the time first.") { m.checks.append("Start time unconfirmed.") }
         if p.basis == "reported" { m.checks.append("Reported programme. Confirm details with the host.") }
         if let check = p.check { m.checks.append(check) }
-        if p.basis == "hours" {
-            if let stop = IslandDay.clock(event.day,p.breakStart), let again = IslandDay.clock(event.day,p.breakEnd),
-               now >= stop && now < again { m.checks.append("Closed for a break. Returns at \(p.breakEnd ?? "").") }
-            else { m.reasons.append("On the regular schedule.") }
-        } else if let start = event.start, now >= start, !event.finished(now) { m.checks.append("Already started. Check late entry.") }
+        switch event.phase(now) {
+        case .started: m.checks.append("Start time passed. Ask if it’s still on before heading out.")
+        case .intermission: m.checks.append("Closed for a break. Returns at \(p.breakEnd ?? "").")
+        case .inWindow where p.basis != "hours": m.checks.append("Already started. Check late entry.")
+        default:
+            if p.basis == "hours" { m.reasons.append("On the regular schedule.") }
+        }
         let hits = GuideBrief.interests.filter { b.tastes.contains($0.0) && p.tags.contains($0.0) }
         if !b.tastes.isEmpty && hits.isEmpty { m.exclusions.append("No stated interest in common.") }
         if b.tastes.contains("family") && !p.tags.contains("family") { m.exclusions.append("Family access unconfirmed.") }

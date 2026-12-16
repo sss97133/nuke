@@ -18,6 +18,8 @@ struct GuideRoot: View {
             case .search: NavigationStack { GuideSearch() }
             case .consult: NavigationStack { Consultation() }
             case .evening: NavigationStack { Consultation(evening:true) }
+            case .today: NavigationStack { Consultation(todayOnly:true) }
+            case .pulse: NavigationStack { IslandPulseView() }
             case .event(let id): NavigationStack { GuideDetail(id:id) }
             case .operations: NavigationStack { HubView().toolbar {
                 ToolbarItem(placement:.cancellationAction) { GuideClose() }
@@ -35,9 +37,17 @@ struct GuideRoot: View {
         .task(id:phase) {
             guard phase == .active else { return }
             while !Task.isCancelled {
-                store.updateClock(.now)
+                let now = Date()
+                store.updateClock(now)
+                let seconds = 60 - now.timeIntervalSince1970.truncatingRemainder(dividingBy:60)
+                do { try await Task.sleep(for:.seconds(seconds + 0.05)) } catch { break }
+            }
+        }
+        .task(id:phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
                 await store.refresh()
-                do { try await Task.sleep(for:.seconds(45)) } catch { break }
+                do { try await Task.sleep(for:.seconds(241)) } catch { break }
             }
         }
     }
@@ -124,6 +134,7 @@ struct GuideDayView: View {
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.colorScheme) private var scheme
     @State private var offsetHigh = false
+    @State private var showEarlier = false
 
     var body: some View {
         GeometryReader { geo in
@@ -232,6 +243,7 @@ struct GuideDayView: View {
                     }
                     Text(store.dayTitle).font(.didot(46)).tracking(-1.6)
                         .minimumScaleFactor(0.61).lineLimit(1)
+                    PulseControls().environment(\.colorScheme,.dark).padding(.top,5)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,21)
                     .padding(.bottom,19).foregroundStyle(.white)
             }
@@ -260,6 +272,7 @@ struct GuideDayView: View {
                 Spacer()
                 if size.isAccessibilitySize || sidebar { DayArrows() }
             }.padding(.horizontal,21)
+            PulseControls().padding(.horizontal,21)
         }.padding(.top,top+5).padding(.bottom,sidebar ? 14:5)
     }
 
@@ -287,11 +300,7 @@ struct GuideDayView: View {
 
     @ViewBuilder private func programme(canShowCover:Bool) -> some View {
         let events = store.dayEvents
-        let announced = events.filter { $0.programme.basis == nil }
-        let timed = announced.filter { $0.programme.start != nil }
-        let other = announced.filter { $0.programme.start == nil }
-        let reported = events.filter { $0.programme.basis == "reported" }
-        let regular = events.filter { $0.programme.basis == "hours" }
+        let board = store.timeline
         VStack(alignment:.leading,spacing:0) {
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:9) {
@@ -311,18 +320,26 @@ struct GuideDayView: View {
             if store.eveningOnly && !events.isEmpty {
                 Text("Evening starts · Island time").font(.footnote).foregroundStyle(.secondary).padding(.bottom,12)
             }
-            if !timed.isEmpty { GuideList(events:timed) }
-            if !other.isEmpty {
-                Eyebrow("Time unconfirmed",color:.secondary).padding(.vertical,17)
-                GuideList(events:other)
+            ForEach(board.sections) { section in
+                if !section.title.isEmpty {
+                    Eyebrow(section.title,color:section.title.hasPrefix("Now") ? .roomRed:.secondary).padding(.vertical,13)
+                }
+                GuideList(events:section.events)
             }
-            if !reported.isEmpty {
-                Eyebrow("Reported · Check with the host",color:.secondary).padding(.vertical,17)
-                GuideList(events:reported)
+            if !board.earlier.isEmpty {
+                DisclosureGroup(isExpanded:$showEarlier) {
+                    GuideList(events:board.earlier.reversed())
+                } label: {
+                    Text("Earlier today · \(board.earlier.count)").font(.subheadline.weight(.medium)).frame(minHeight:46)
+                }.padding(.vertical,12).onChange(of:store.day) { showEarlier = false }
             }
-            if !regular.isEmpty {
-                Eyebrow("Regular hours & weekly programmes",color:.secondary).padding(.vertical,17)
-                GuideList(events:regular)
+            if !board.daytime.isEmpty {
+                DisclosureGroup {
+                    GuideList(events:board.daytime)
+                } label: {
+                    Text("Daytime · Time unconfirmed (\(board.daytime.count))")
+                        .font(.subheadline.weight(.medium)).frame(minHeight:46)
+                }.id(store.day)
             }
             if events.isEmpty {
                 VStack(alignment:.leading,spacing:14) {
@@ -408,11 +425,12 @@ struct AreaPicker: View {
 
 struct GuideList: View {
     let events: [GuideEvent]
+    var scope = "guide.row."
     @Environment(GuideStore.self) private var store
     var body: some View {
         Divider()
         ForEach(events) { event in
-            GuideRow(event:event) { store.sheet = .event(event.id) }
+            GuideRow(event:event,scope:scope) { store.sheet = .event(event.id) }
             Divider()
         }
     }
@@ -420,10 +438,31 @@ struct GuideList: View {
 
 struct GuideRow: View {
     let event: GuideEvent
+    var scope = "guide.row."
     var dated = false
     var open: () -> Void
     @Environment(GuideStore.self) private var store
     @Environment(\.dynamicTypeSize) private var size
+
+    @ViewBuilder private var copy: some View {
+        let p = event.programme
+        #if DEBUG
+        if GuideStore.testing && ProcessInfo.processInfo.environment["LOFFICIEL_COPY_STYLE"] == "pick" && p.id == "festive-lunch" {
+            Eyebrow("L’Officiel pick")
+        }
+        #endif
+        Text(event.title).font(.didot(22,relativeTo:.title3)).tracking(-0.4)
+        if let take = p.take, !dated {
+            let terms = [event.cost,p.basis == "reported" ? "Reported":nil,
+                         event.isParty ? "Event start · Set time unconfirmed":nil].compactMap { $0 }
+            Text(event.place.name + " · " + take)
+                .font(.footnote).foregroundStyle(Color.primary.opacity(0.78)).fixedSize(horizontal:false,vertical:true)
+            if !terms.isEmpty { Text(terms.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary) }
+        } else {
+            Text(event.subtitle).font(.footnote).foregroundStyle(.secondary)
+        }
+        if event.finished(store.now) { Text("Past").font(.caption) }
+    }
 
     var body: some View {
         HStack(spacing:0) {
@@ -432,19 +471,25 @@ struct GuideRow: View {
                 layout {
                     VStack(alignment:.leading,spacing:4) {
                         if dated { Text(IslandDay.label(event.day,"d MMM")).font(.caption.weight(.medium)) }
-                        Text(event.hour).font(.subheadline.weight(.medium)).monospacedDigit()
+                        if event.phase(store.now) == .inWindow, let end = event.windowEnd(store.now), !dated {
+                            Text("Until").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                            Text(end).font(.subheadline.weight(.medium)).monospacedDigit()
+                        } else if event.phase(store.now) == .intermission, let resume = event.programme.breakEnd {
+                            Text("Returns").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                            Text(resume).font(.subheadline.weight(.medium)).monospacedDigit()
+                        } else {
+                            Text(event.hour).font(.subheadline.weight(.medium)).monospacedDigit()
+                        }
                         if event.programme.start == nil && event.hour != "TBC" {
                             Text("Time TBC").font(.caption2).foregroundStyle(.secondary)
                         }
                     }.frame(minWidth:dated ? 62:53,alignment:.leading)
                     VStack(alignment:.leading,spacing:4) {
-                        Text(event.title).font(.didot(22,relativeTo:.title3)).tracking(-0.4)
-                        Text(event.subtitle).font(.footnote).foregroundStyle(.secondary)
-                        if event.finished(store.now) { Text("Past").font(.caption) }
+                        copy
                     }
                     Spacer(minLength:0)
                 }.contentShape(Rectangle()).padding(.vertical,13)
-            }.buttonStyle(.plain).accessibilityIdentifier("guide.row." + event.id)
+            }.buttonStyle(.plain).accessibilityIdentifier(scope + event.id)
             Spacer(minLength:0)
             SaveAction(event:event).padding(.trailing,-9)
         }

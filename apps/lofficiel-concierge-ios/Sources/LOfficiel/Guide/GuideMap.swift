@@ -11,7 +11,7 @@ struct GuideMap: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var mapped: [GuideEvent] {
-        store.dayEvents.filter { $0.place.latitude != nil && $0.place.longitude != nil }
+        store.mapEvents.filter { $0.place.latitude != nil && $0.place.longitude != nil }
     }
     private var places: [IslandEdition.Place] {
         var ids = Set<String>()
@@ -21,7 +21,7 @@ struct GuideMap: View {
         mapped.first { $0.id == selection } ?? mapped.first
     }
     private var addresses: [GuideEvent] {
-        store.dayEvents.sorted { a,b in
+        store.mapEvents.sorted { a,b in
             if (a.id == selection) != (b.id == selection) { return a.id == selection }
             return a.sortKey < b.sortKey
         }
@@ -80,7 +80,10 @@ struct GuideMap: View {
                                         } label: {
                                             VStack(alignment:.leading,spacing:4) {
                                                 Text(event.place.name).font(.didot(25,relativeTo:.title2))
-                                                Text(event.when + "   " + event.title).font(.subheadline)
+                                                Text((event.status(store.now) ?? event.when) + "   " + event.title).font(.subheadline)
+                                                if event.id == active?.id, let take = event.programme.take, !wide {
+                                                    Text(take).font(.footnote).fixedSize(horizontal:false,vertical:true)
+                                                }
                                                 if event.isParty {
                                                     Text("Festival hours. Set time unconfirmed.").font(.caption).foregroundStyle(.secondary)
                                                 }
@@ -116,44 +119,139 @@ struct GuideMap: View {
         .onChange(of:store.edition?.revision) { frameDay() }
     }
 
+    @State private var points: [String:CGPoint] = [:]
+    @State private var cluster: GuidePinGroup?
+
+    private var compareAll: Bool {
+        #if DEBUG
+        return GuideStore.testing && ProcessInfo.processInfo.environment["LOFFICIEL_MAP_STYLE"] == "all"
+        #else
+        return false
+        #endif
+    }
+
+    private func project(_ proxy: MapProxy) {
+        var next = [String:CGPoint]()
+        for place in places {
+            if let lat = place.latitude, let lon = place.longitude,
+               let point = proxy.convert(.init(latitude:lat,longitude:lon),to:.local),
+               point.x.isFinite, point.y.isFinite { next[place.id] = point }
+        }
+        if next != points { points = next }
+    }
+
     private var map: some View {
-        Map(position:$camera,interactionModes:[.pan,.zoom,.rotate]) {
-            if let pin = store.directoryPin {
-                Marker(pin.name,coordinate:.init(latitude:pin.lat,longitude:pin.lon)).tint(Color.roomRed)
-            } else {
-                ForEach(places) { place in
-                    if let lat = place.latitude, let lon = place.longitude,
-                       let event = mapped.first(where:{ $0.place.id == place.id }) {
-                        Annotation(place.name,coordinate:.init(latitude:lat,longitude:lon),anchor:.bottom) {
-                            let selected = active?.place.id == place.id
-                            Button {
-                                if selected { store.sheet = .event(active?.id ?? event.id) }
-                                else { choose(event) }
-                            } label: {
-                                VStack(spacing:3) {
-                                    if selected {
-                                        HStack(spacing:7) {
-                                            Text(place.name).font(.subheadline.weight(.semibold))
-                                                .lineLimit(1).minimumScaleFactor(0.73)
-                                            if selection != nil {
-                                                Text((active ?? event).listedStart).font(.footnote.weight(.medium)).monospacedDigit()
-                                            }
-                                        }.frame(maxWidth:selection == nil ? 118:215)
-                                            .padding(.horizontal,12).frame(minHeight:42).glassEffect(.regular,in:Capsule())
-                                            .fixedSize(horizontal:true,vertical:false)
-                                    }
-                                    Circle().fill(selected ? Color.roomRed:Color.roomInk)
-                                        .frame(width:selected ? 15:12,height:selected ? 15:12)
-                                        .overlay(Circle().stroke(.white,lineWidth:2))
-                                }.padding(.horizontal,6).frame(minWidth:44,minHeight:44,alignment:.bottom)
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityLabel(place.name)
-                        }.annotationTitles(.hidden)
+        let focus = active
+        let groups = GuidePinGroup.layout(places,projected:compareAll ? [:]:points,focus:focus?.place.id)
+        return MapReader { proxy in
+            Map(position:$camera,interactionModes:[.pan,.zoom,.rotate]) {
+                if let pin = store.directoryPin {
+                    Marker(pin.name,coordinate:.init(latitude:pin.lat,longitude:pin.lon)).tint(Color.roomRed)
+                } else {
+                    ForEach(groups) { group in
+                        let place = group.lead
+                        if let lat = place.latitude, let lon = place.longitude,
+                           let first = mapped.first(where:{ $0.place.id == place.id }) {
+                            Annotation(place.name,coordinate:.init(latitude:lat,longitude:lon),anchor:.bottom) {
+                                let selected = focus?.place.id == place.id
+                                mapButton(group,event:selected ? (focus ?? first):first,selected:selected)
+                            }.annotationTitles(.hidden)
+                        }
                     }
                 }
+            }.mapStyle(imagery ? MapStyle.imagery(elevation:.flat):.standard(elevation:.flat,pointsOfInterest:.excludingAll))
+                .mapControls { MapCompass() }
+                .onMapCameraChange(frequency:.onEnd) { _ in project(proxy) }
+                .onChange(of:places) { project(proxy) }
+                .sheet(item:$cluster) { group in
+                    NavigationStack {
+                        List {
+                            ForEach(group.members) { place in
+                                Button {
+                                    cluster = nil
+                                    if let event = mapped.first(where:{ $0.place.id == place.id }) { choose(event) }
+                                } label: {
+                                    HStack(spacing:12) {
+                                        Group {
+                                            if VenueMark.hasArtwork(place) { VenueMark(place:place) }
+                                            else { Image(systemName:"mappin").foregroundStyle(Color.roomRed) }
+                                        }.frame(width:60)
+                                        VStack(alignment:.leading,spacing:4) {
+                                            Text(place.name).font(.headline)
+                                            Text(place.area).font(.subheadline).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName:"chevron.right").font(.caption)
+                                    }.contentShape(Rectangle()).frame(minHeight:46)
+                                }.buttonStyle(.plain).accessibilityIdentifier("map.choose." + place.id)
+                            }
+                        }.navigationTitle("Places on the map").navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement:.confirmationAction) {
+                                    Button("Done") { cluster = nil }
+                                }
+                            }
+                    }.presentationDetents([.medium,.large])
+                }
+        }
+    }
+
+    @ViewBuilder private func mapButton(_ group: GuidePinGroup, event: GuideEvent, selected: Bool) -> some View {
+        let place = group.lead
+        let count = group.members.count
+        let action = {
+            if count > 1 { cluster = group }
+            else if selected { store.sheet = .event(event.id) }
+            else { choose(event) }
+        }
+        Button(action:action) {
+            if selected && !compareAll {
+                VStack(spacing:2) {
+                    HStack(spacing:7) {
+                        VenueMark(place:place)
+                        VStack(alignment:.leading,spacing:0) {
+                            Text(place.name).font(.subheadline.weight(.semibold))
+                                .lineLimit(place.name.count > 22 ? 2:1).minimumScaleFactor(0.8)
+                                .fixedSize(horizontal:false,vertical:true)
+                            if selection != nil {
+                                Text(event.listedStart).font(.caption.weight(.medium)).monospacedDigit()
+                            }
+                        }.frame(maxWidth:145,alignment:.leading)
+                        if count > 1 {
+                            Text("+\(count-1)").font(.caption.bold()).monospacedDigit()
+                                .padding(.horizontal,7).frame(minHeight:29)
+                                .foregroundStyle(.white).background(Color.roomInk,in:Capsule())
+                        }
+                    }
+                    .padding(.leading,VenueMark.hasArtwork(place) ? 5:14).padding(.trailing,count > 1 ? 7:14)
+                    .padding(.vertical,4).frame(minHeight:46)
+                    .glassEffect(.regular,in:Capsule())
+                    .fixedSize(horizontal:true,vertical:false)
+                    dot(true)
+                }.contentShape(Rectangle())
+            } else {
+                Group {
+                    if count > 1 {
+                        Text("\(count)").monospacedDigit().font(.subheadline.bold()).foregroundStyle(.white)
+                            .frame(width:36,height:36).background(Color.roomInk,in:Circle())
+                            .overlay(Circle().strokeBorder(.white,lineWidth:2))
+                    } else if VenueMark.hasArtwork(place) {
+                        VenueMark(place:place)
+                            .overlay(Capsule().strokeBorder(selected ? Color.roomRed:Color.white,lineWidth:2))
+                    } else { dot(selected) }
+                }.shadow(color:.black.opacity(0.25),radius:3,y:2)
+                    .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
             }
-        }.mapStyle(imagery ? MapStyle.imagery(elevation:.flat):.standard(elevation:.flat,pointsOfInterest:.excludingAll))
-            .mapControls { MapCompass() }
+        }.buttonStyle(.plain)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .accessibilityLabel(count > 1 ? "\(count) places including \(place.name)" : place.name)
+            .accessibilityIdentifier((count > 1 ? "map.group.":"map.mark.") + place.id)
+    }
+
+    private func dot(_ selected: Bool) -> some View {
+        Circle().fill(selected ? Color.roomRed:Color.roomInk)
+            .frame(width:selected ? 15:12,height:selected ? 15:12)
+            .overlay(Circle().stroke(.white,lineWidth:2))
     }
 
     private var top: some View {

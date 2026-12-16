@@ -24,6 +24,7 @@ struct GuestBudget: View {
 
 struct Consultation: View {
     var evening = false
+    var todayOnly = false
     var startingWith: GuideEvent? = nil
     @Environment(GuideStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -35,8 +36,9 @@ struct Consultation: View {
     @State private var budget = ""
     @FocusState private var editing: Bool
     private var budgetValid: Bool { budget.isEmpty || (1...999999).contains(Int(budget) ?? 0) }
-    private var temporary: Bool { evening || startingWith != nil }
+    private var temporary: Bool { evening || todayOnly || startingWith != nil }
     private var initial: GuideBrief {
+        if todayOnly { return store.dayBrief }
         if evening { return store.eveningBrief }
         if let startingWith { return store.briefForEvent(startingWith) }
         return store.suggestedBrief
@@ -50,6 +52,9 @@ struct Consultation: View {
                 if evening {
                     Text("Evening starts · " + IslandDay.label(draft.from,"EEEE, d MMM yyyy"))
                         .font(.headline).accessibilityIdentifier("consult.evening")
+                } else if todayOnly {
+                    Text("Today only · " + IslandDay.label(draft.from,"d MMM") + " · " + store.time + " island time")
+                        .font(.headline).accessibilityIdentifier("consult.today")
                 } else if let startingWith {
                     Text("Start with \(startingWith.title) on \(IslandDay.label(startingWith.day)). Choose a second date in your matches.")
                         .font(.subheadline)
@@ -173,7 +178,7 @@ struct Consultation: View {
             Stepper(value:$draft.people,in:1...40) {
                 Text("\(draft.people) " + (draft.people == 1 ? "guest":"guests")).font(.headline)
             }.accessibilityIdentifier("consult.people")
-            if !evening {
+            if !evening && !todayOnly {
                 DatePicker("First day",selection:selection(true), in:IslandDay.calendar.startOfDay(for:store.now)...,displayedComponents:.date)
                 DatePicker("Last day",selection:selection(false),in:(IslandDay.date(draft.from) ?? store.now)...,displayedComponents:.date)
             }
