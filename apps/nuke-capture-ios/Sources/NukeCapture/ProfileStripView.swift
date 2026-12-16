@@ -724,6 +724,22 @@ struct ProfileHeaderBlock: View {
         return VehicleEraMarks.chipLettering(mark: chip.mark, label: chip.label, year: year, candidates: candidates)
     }
 
+    /// Which of the binding or the era lettering an identity chip draws (IdentityChipFace).
+    private func identityFace(_ chip: ProfileHeaderHUDChip?, artwork: VehicleIdentityArtwork?, makeName: String,
+                              lettering: VehicleEraLettering) -> IdentityChipFace {
+        guard let chip, let artwork else { return .lettering(lettering) }
+        let model = read.masthead?.identity_source.normalized_model ?? read.masthead?.model
+        let modelMatches = model.map {
+            ItemText.modelArtworkMatches(value: chip.label, canonical: $0, recorded: read.masthead?.model)
+        } ?? false
+        return IdentityChipFace.resolve(
+            isMakeChip: Self.isMakeChip(chip, make: recordedMake),
+            isModelWordmark: chip.mark?.markKind == "model_wordmark",
+            boundMakeNamesIt: artwork.make?.names(makeName.trimmingCharacters(in: .whitespacesAndNewlines)) == true,
+            boundModelNamesIt: modelMatches && model.map { artwork.model?.names($0) == true } == true,
+            model: model, allowsBundledMake: artwork.allowsBundledMake, lettering: lettering)
+    }
+
     /// One chip's face, at the row's single height: what the record calls the value, over the value itself (its
     /// dated mark in the chip's own ink, the make's wordmark in chrome, or the word). The chips are glass on the
     /// page, so a wordmark's ground is light or dark with the colour scheme.
@@ -733,20 +749,17 @@ struct ProfileHeaderBlock: View {
         VStack(alignment: .leading, spacing: 4) {
             if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
             Group {
-                if let chip = identityChip, let artwork, Self.isMakeChip(chip, make: recordedMake) {
-                    MakeIdentityView(make: recordedMake ?? chip.mark?.brand ?? chip.label, year: recordedYear,
+                let makeName = recordedMake ?? identityChip?.mark?.brand ?? identityChip?.label ?? ""
+                switch identityFace(identityChip, artwork: artwork, makeName: makeName, lettering: lettering) {
+                case .boundMake:
+                    MakeIdentityView(make: makeName, year: recordedYear,
                                      height: caption == nil ? 22 : 16, maxWidth: 120,
-                                     artwork: artwork.make, allowsBundledFallback: artwork.allowsBundledMake)
-                } else if let chip = identityChip, let artwork, chip.mark?.markKind == "model_wordmark" {
-                    if let model = read.masthead?.identity_source.normalized_model ?? read.masthead?.model,
-                       ItemText.modelArtworkMatches(value: chip.label, canonical: model, recorded: read.masthead?.model) {
-                        VehicleModelIdentityView(model: model, artwork: artwork.model,
-                                                 height: caption == nil ? 22 : 16, maxWidth: 120, title: chip.label)
-                    } else {
-                        Text(chip.label)
-                    }
-                } else {
-                    VehicleEraLetteringView(lettering: lettering, year: recordedYear, height: caption == nil ? 22 : 16, maxWidth: 120)
+                                     artwork: artwork?.make, allowsBundledFallback: artwork?.allowsBundledMake ?? true)
+                case .boundModel(let model):
+                    VehicleModelIdentityView(model: model, artwork: artwork?.model,
+                                             height: caption == nil ? 22 : 16, maxWidth: 120, title: identityChip?.label)
+                case .lettering(let face):
+                    VehicleEraLetteringView(lettering: face, year: recordedYear, height: caption == nil ? 22 : 16, maxWidth: 120)
                 }
             }
             .font(.subheadline.weight(.medium))
