@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { leadMethod, projectCoverage, readAssessment, type Assessment } from '../../lib/projectBoard';
 import { citation, clip, pagesFrom, readingList } from './findNotebook';
 import { readProject, related, type Project } from './homeFinds';
-import { assessmentReceipt, donorPair, filterProjects, question, reason, studyPair } from './projectRead';
+import { assessmentReceipt, donorPair, otherModelCalls, filterProjects, question, reason, studyPair } from './projectRead';
 import type { AskRow } from './useAskBoard';
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
@@ -106,6 +106,25 @@ describe('project assessment contract', () => {
     }
     expect(text).toContain('Personal thought');
     expect(c).not.toContain('Personal thought');
+  });
+
+  it('links one distinct ad for each contrasting assessment on the same make and model', () => {
+    const lead = readProject(ad(1), now, now)!;
+    const project = readProject(ad(2, { call: 'project', facts: ['rear'] }), now, now)!;
+    const undecided = readProject(ad(3, { call: 'open', facts: ['engine'] }), now, now)!;
+    const other = readProject(ad(4, { call: 'project', facts: ['gearbox'] }), now, now)!;
+    const unrelated = [
+      { ...project, make: 'Elsewhere' }, { ...project, model: 'Truck GT' },
+      { ...project, review: undefined }, { ...project, id: lead.id }, { ...project, url: lead.url },
+      { ...project, row: { ...project.row, observation_id: lead.row.observation_id } },
+      { ...project, review: lead.review },
+    ];
+    expect(otherModelCalls(lead, [lead, ...unrelated])).toEqual([]);
+    const current = { ...lead, year: 1990, model: ' TRUCK ', make: 'test' };
+    expect(otherModelCalls(current, [lead, ...unrelated, project, other, undecided])).toEqual([project, undecided]);
+    expect(otherModelCalls(project, [lead, other, { ...undecided, url: lead.url }])).toEqual([lead]);
+    expect(otherModelCalls({ ...lead, review: undefined }, [undecided])).toEqual([]);
+    expect(otherModelCalls({ ...lead, model: 'Other' }, [{ ...undecided, model: 'Other' }])).toEqual([]);
   });
 
   it('filters the server order by independent seller, use and component choices', () => {

@@ -548,6 +548,30 @@ it('lets a guest narrow a pending national read without inventing counts or rest
   expect(api.rpc).toHaveBeenCalledTimes(1);
 });
 
+it('follows contrasting ads on one model and returns to the original filtered list', async () => {
+  const sample = primeProjects();
+  const rows = sample.rows.map((r, i) => ({ ...r, model: 'Orchard', year: 1986 + i, observation_id: lot(9 - i).id }));
+  client.setQueryData(['discover', visitor(), 'projects'], { ...sample, rows });
+  await draw('/?tab=projects&view=donor');
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(1);
+  await click('.df-project-grid .df-read');
+  const section = 'dialog .df-related[aria-label="Same model, different calls"]';
+  const picks = host.querySelectorAll(section + ' button');
+  expect(picks).toHaveLength(2);
+  expect(picks[0].textContent).toContain('Nuke · Still unclear');
+  expect(picks[1].textContent).toContain('Nuke · Project candidate');
+  expect(host.querySelectorAll('dialog .df-related button')).toHaveLength(2);
+  await click(section + ' button');
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Still unclear');
+  expect(host.querySelector('dialog a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + lot(5).id + '/observation/' + lot(8).id);
+  await click('dialog .df-save');
+  await click('dialog button[aria-label="Previous find"]');
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Donor candidate');
+  await click('dialog button[aria-label="Close"]');
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(1);
+  expect(pagesFrom(localStorage.getItem(notebook()))[0].url).toBe(rows[1].url);
+});
+
 it('compares sellers with the same label, opens the exact source and returns to the filtered pair', async () => {
   const { rows } = primeProjects();
   await draw('/?tab=projects&seller=only');
