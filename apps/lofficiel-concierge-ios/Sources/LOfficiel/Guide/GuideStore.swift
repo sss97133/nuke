@@ -1,6 +1,9 @@
 import SwiftUI
 
-enum GuideTab: Hashable { case guide, map, magazine, plans }
+enum GuideTab: String, Hashable {
+    case guide, map, magazine, plans
+    var title: String { rawValue.capitalized }
+}
 enum GuestView: String, CaseIterable {
     case following, here, planning
     var title: String {
@@ -11,22 +14,25 @@ enum GuestView: String, CaseIterable {
         }
     }
 }
+// Following a story always pushes on the current edition. Only temporary
+// choices and tools interrupt it. Returning never reconstructs the root tab.
+enum GuidePage: Hashable {
+    case search, pulse
+    case event(String, GuideSurface = .guide)
+}
 enum GuideSheet: Identifiable {
-    case calendar, search, consult, evening, operations, inbox, shelf, pulse, today, preferences
-    case event(String, GuideSurface = .guide), place(IslandPin)
+    case calendar, consult, evening, operations, inbox, shelf, today, preferences
+    case place(IslandPin)
     var id: String {
         switch self {
         case .calendar: "calendar"
-        case .search: "search"
         case .consult: "consult"
         case .evening: "evening"
         case .today: "today"
-        case .pulse: "pulse"
         case .operations: "island"
         case .inbox: "inbox"
         case .shelf: "shelf"
         case .preferences: "preferences"
-        case let .event(id,_): "event/" + id
         case let .place(pin): "place/" + pin.id
         }
     }
@@ -34,7 +40,10 @@ enum GuideSheet: Identifiable {
 
 struct SavedDate: Identifiable, Codable {
     let id, title, venue, day, time: String
-    init(_ event: GuideEvent) {
+    // Older bookmarks have no party. Never store a computed or quoted price.
+    var people: Int?
+    init(_ event: GuideEvent, people: Int? = nil) {
+        self.people = people
         id = event.id; title = event.title; venue = event.place.name
         day = event.day; time = event.when
     }
@@ -44,19 +53,33 @@ struct SavedDate: Identifiable, Codable {
 final class GuideStore {
     let activity: GuideActivity
     var tab = GuideTab.guide
+    var path: [GuidePage] = []
     var sheet: GuideSheet?
+    var readingPhoto = false
+    var showsTab: Bool { path.isEmpty && sheet == nil && !readingPhoto }
+
+    func follow(_ page: GuidePage) {
+        guard path.last != page else { return }
+        path.append(page)
+    }
+
+    func returnTo(_ target:GuideTab) {
+        sheet = nil
+        path.removeAll()
+        tab = target
+    }
     var day = IslandDay.key(.now)
     var area = ""
     private(set) var eveningOnly = false
     private(set) var view = GuestView.following
     var directoryPin: IslandPin?
     var mapFocus: String?
-    var compact = false
     var now = Date()
     private(set) var edition: IslandEdition?
     private(set) var events: [GuideEvent] = []
     private var byDay: [String:[GuideEvent]] = [:]
     private(set) var saved: [SavedDate] = []
+    private var draftGuests: [String:Int] = [:]
     private(set) var brief: GuideBrief?
     private(set) var checkedOnline = false
     var issues: [MagazineService.Issue] = []
@@ -107,9 +130,12 @@ final class GuideStore {
         mapFocus = nil
         if !areas.contains(area) { area = "" }
     }
+    var photograph: GuideFolio.Photograph? {
+        GuideFolio.bundled?.photograph(on:day, evening:eveningOnly, now:now)
+    }
     var hero: URL? {
-        guard let edition else { return nil }
-        return dayEvents.contains { $0.place.id == "toiny" } ? edition.cover : edition.bay
+        guard let photo = photograph else { return edition?.bay }
+        return MagazineService.pageURL(slug:photo.story.slug,page:photo.page)
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -162,8 +188,8 @@ final class GuideStore {
         case "consult": sheet = .consult
         case "calendar": sheet = .calendar
         case "privacy": sheet = .preferences
-        case "search": sheet = .search
-        case "detail": if let focus { sheet = .event(focus.id) }
+        case "search": follow(.search)
+        case "detail": if let focus { follow(.event(focus.id)) }
         default: break
         }
         #endif
@@ -224,21 +250,38 @@ final class GuideStore {
         select(event.day)
         if area != event.place.area { area = "" }
         mapFocus = event.id
-        sheet = nil
-        tab = .map
+        returnTo(.map)
     }
     func event(_ id: String) -> GuideEvent? { events.first { $0.id == id } }
     func hasSaved(_ id: String) -> Bool { saved.contains { $0.id == id } }
+    // The quantity belongs to one occurrence. Unbookmarked edits live only
+    // for this visit. A saved plan can be reopened against the latest menu.
+    func estimate(for event:GuideEvent) -> PartyPrice? {
+        guard let people = draftGuests[event.id] ?? saved.first(where:{ $0.id == event.id })?.people else { return nil }
+        return PartyPrice.estimate(event,people:people)
+    }
+    func adjustGuests(_ people:Int, for event:GuideEvent) {
+        guard PartyPrice.estimate(event,people:people) != nil else { return }
+        if let index = saved.firstIndex(where:{ $0.id == event.id }) {
+            saved[index].people = people
+            saveChoices()
+        } else {
+            draftGuests[event.id] = people
+        }
+    }
     func removeSaved(_ id: String, surface:GuideSurface = .plans) {
+        draftGuests[id] = nil
         if hasSaved(id), let item = event(id) { observe(.remove,item,at:surface) }
         saved.removeAll { $0.id == id }
         saveChoices()
     }
-    func toggle(_ event: GuideEvent, surface:GuideSurface = .detail) {
+    func toggle(_ event: GuideEvent, surface:GuideSurface = .detail, people:Int? = nil) {
         if hasSaved(event.id) { removeSaved(event.id,surface:surface) }
         else {
             observe(.save,event,at:surface)
-            saved.append(SavedDate(event))
+            let count = (people ?? draftGuests[event.id]).flatMap { PartyPrice.estimate(event,people:$0)?.people }
+            draftGuests[event.id] = nil
+            saved.append(SavedDate(event,people:count))
             saved.sort { ($0.day, $0.time) < ($1.day, $1.time) }
             saveChoices()
         }
@@ -252,6 +295,7 @@ final class GuideStore {
         defaults.set(try? JSONEncoder().encode(saved),forKey:Self.saveKey)
     }
     func apply(_ value: GuideBrief?) {
+        if value == nil || value?.people != suggestedBrief.people { draftGuests.removeAll() }
         brief = value
         if view == .planning, let value, value.from >= today { select(value.from) }
         #if DEBUG
@@ -279,9 +323,10 @@ final class GuideStore {
         return value
     }
     func briefForEvent(_ event: GuideEvent) -> GuideBrief {
-        if let stay = currentStay, stay.from <= event.day && event.day <= stay.through { return stay }
-        let start = max(today,event.day)
         var value = suggestedBrief
+        if let count = estimate(for:event)?.people { value.people = count }
+        if let stay = currentStay, stay.from <= event.day && event.day <= stay.through { return value }
+        let start = max(today,event.day)
         value.from = start
         value.through = IslandDay.shift(start,6)
         value.area = ""

@@ -276,7 +276,7 @@ struct MatchResults: View {
     }
 
     private func matchRow(_ item: GuideMatch, featured: Bool) -> some View {
-        NavigationLink { GuideDetail(id:item.id,brief:brief,nested:true,source:.matches) } label: {
+        NavigationLink { GuideDetail(id:item.id,brief:brief,source:.matches) } label: {
             VStack(alignment:.leading,spacing:9) {
                 if featured { Eyebrow("Our pick for your brief") } else { Divider() }
                 HStack(alignment:.center) {

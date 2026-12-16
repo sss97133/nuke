@@ -35,51 +35,20 @@ extension GuideEvent {
     }
 }
 
-struct ProgrammeArt: View {
-    let event: GuideEvent
-    private var colours: (Color,Color) {
-        if event.festival {
-            return (Color(red:0.21,green:0.02,blue:0.055),Color(red:0.87,green:0.26,blue:0.14))
-        } else if event.isParty {
-            return (Color(red:0.018,green:0.06,blue:0.18),Color(red:0.15,green:0.32,blue:0.78))
-        } else if event.programme.period == "day" {
-            return (Color(red:0,green:0.17,blue:0.19),Color(red:0.05,green:0.53,blue:0.58))
-        } else if event.programme.tags.contains("culture") {
-            return (Color(red:0.19,green:0.09,blue:0.04),Color(red:0.70,green:0.34,blue:0.16))
-        }
-        return (Color(red:0.038,green:0.035,blue:0.06),Color(red:0.35,green:0.19,blue:0.32))
-    }
-    var body: some View {
-        let duo = colours
-        GeometryReader { geo in
-            ZStack(alignment:.topTrailing) {
-                duo.0
-                RadialGradient(colors:[duo.1,duo.1.opacity(0.61),.clear],center:.init(x:0.90,y:0.20),
-                               startRadius:0,endRadius:geo.size.width*0.88)
-                Text(IslandDay.label(event.day,"dd"))
-                    .font(.didot(min(geo.size.width*0.73,geo.size.height*1.1)))
-                    .tracking(-12).foregroundStyle(.white.opacity(0.15)).lineLimit(1)
-                    .offset(x:8,y:-32)
-                LinearGradient(colors:[.clear,.black.opacity(0.27)],startPoint:.top,endPoint:.bottom)
-            }.frame(width:geo.size.width,height:geo.size.height).clipped()
-        }.accessibilityHidden(true)
-    }
-}
-
-/// A first-party wordmark for the named room. Preserve the supplied colours
-/// and give narrow artwork a larger white field on the date poster.
+/// The room mark is printed beside the address. It has a real map target
+/// when coordinates exist, without an extra button inside the mark.
 struct PosterMark: View {
     let place: IslandEdition.Place
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        if VenueMark.hasArtwork(place) {
-            Image("Venue-" + place.id).renderingMode(.original).resizable().scaledToFit()
-                .frame(width:101,height:57)
-                .frame(width:112,height:68)
-                .background(place.id == "tropical" ? .black:.white)
-                .clipShape(.rect(cornerRadius:19))
-                .overlay(RoundedRectangle(cornerRadius:19).strokeBorder(.white.opacity(0.28)))
-                .accessibilityHidden(true)
-        }
+        let wide = ["gyp","guerite","nao","petite","pablo","tropical","casa-coloniale"].contains(place.id)
+        let dark = place.id == "tropical"
+        let needsPaper = dark || scheme == .dark
+        Image("Venue-" + place.id).renderingMode(.original).resizable().scaledToFit()
+            .frame(width:wide ? 80:48,height:48)
+            .blendMode(needsPaper ? .normal:.multiply)
+            .background(needsPaper ? (dark ? Color.black:Color.white):Color.clear)
+            .contentShape(Rectangle()).accessibilityHidden(true)
     }
 }
 

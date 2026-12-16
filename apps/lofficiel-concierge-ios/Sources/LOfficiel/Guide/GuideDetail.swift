@@ -5,15 +5,16 @@ import SafariServices
 struct GuideDetail: View {
     let id: String
     var brief: GuideBrief?
-    var nested = false
     var source: GuideSurface = .related
-    // A hit pushed from Search or a match must participate in the system
-    // navigation stack, including its interactive edge swipe and Back menu.
-    private var pushed: Bool { nested && (source == .search || source == .matches) }
+    var centreOnMap:(() -> Void)?
+    @Environment(\.dismiss) private var dismiss
     @State private var opened: String?
     @Environment(GuideStore.self) private var store
     @Environment(\.dynamicTypeSize) private var size
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var actionGlass
+    @Namespace private var mapZoom
+    @State private var mapOrigin = "location"
     @State private var partySize:Int?
     @State private var showSource = false
     @State private var showLocation = false
@@ -34,25 +35,23 @@ struct GuideDetail: View {
                                        description:Text("This date is no longer in the current selection. Check with the desk."))
             }
         }.background(Color.roomBackground).navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(!pushed)
-            .toolbarVisibility(pushed ? .visible : .hidden,for:.navigationBar)
+            .navigationTitle(store.event(id).map { IslandDay.label($0.day,"EEE, d MMM") } ?? "Programme")
+            .toolbarVisibility(.visible,for:.navigationBar)
             .toolbar {
-                if pushed, let item = store.event(id) {
-                    if !item.hasBarryPortrait {
-                        ToolbarItem(placement:.principal) {
-                            Text(item.place.name).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
-                        }
-                    }
+                if let item = store.event(id) {
                     ToolbarItem(placement:.topBarTrailing) {
-                        ShareLink(item:shareURL(item),subject:Text(item.title)) {
+                        ShareLink(item:shareURL(item),subject:Text(item.title),
+                                  message:Text("L’Officiel St Barth · \(item.title) · \(item.place.name) · \(IslandDay.label(item.day))")) {
                             Label("Share event",systemImage:"square.and.arrow.up")
                         }
                     }
                 }
             }
-            .sheet(isPresented:$showLocation) {
+            .navigationDestination(isPresented:$showLocation) {
                 if let event = store.event(id) {
-                    GuideMap(origin:event).presentationDragIndicator(.visible)
+                    let chart = GuideMap(origin:event)
+                    if reduceMotion { chart }
+                    else { chart.navigationTransition(.zoom(sourceID:mapOrigin,in:mapZoom)) }
                 }
             }
             .sheet(isPresented:$showSource) {
@@ -79,80 +78,96 @@ struct GuideDetail: View {
         return link.url ?? event.programme.source
     }
 
+    // The address and the title remain part of the article. Only a supplied
+    // image earns a separate print area. Rotation keeps a single reading column.
     private func page(_ event: GuideEvent) -> some View {
         GeometryReader { geo in
             let wide = geo.size.fitsGuideColumns
+            let hasArt = event.portrait != nil || event.image != nil
+            let inline = size.isAccessibilitySize || (wide && size >= .xxxLarge)
             HStack(spacing:0) {
                 if wide {
-                    if let image = event.portrait {
-                        portrait(event,image:image,height:geo.size.height - 37)
-                            .frame(width:geo.size.width * 0.45)
-                    } else {
-                        ScrollView {
-                            heading(event).frame(minHeight:geo.size.height)
+                    Group {
+                        if hasArt { artwork(event,height:geo.size.height) }
+                        else {
+                            ScrollView {
+                                headline(event)
+                                    .frame(maxWidth:.infinity,alignment:.leading)
+                                    .padding(.horizontal,Edition.margin)
+                            }.scrollBounceBehavior(.basedOnSize)
                         }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .background { artwork(event).ignoresSafeArea(edges:[.leading,.bottom,.top]) }
-                        .frame(width:geo.size.width * 0.45)
+                    }.frame(width:geo.size.width * 0.43)
+                    Divider()
+                }
+                VStack(spacing:0) {
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:0) {
+                            if !wide && hasArt {
+                                artwork(event,height:min(536,max(202,geo.size.height - 265)))
+                            }
+                            article(event,showHeadline:!wide || hasArt)
+                            if inline { actions(event) }
+                        }
+                        .frame(maxWidth:Edition.column,alignment:.leading)
+                        .frame(maxWidth:.infinity)
+                        .padding(.bottom,16)
                     }
+                    .accessibilityIdentifier("event.article")
+                    if !inline { actions(event) }
                 }
-                // A pushed detail scrolls under its transparent navigation bar.
-                information(event,wide:wide,height:geo.size.height + (nested ? geo.safeAreaInsets.top : 0))
             }
         }
     }
 
-    @ViewBuilder private func artwork(_ event:GuideEvent) -> some View {
-        if let image = event.image {
-            ZStack {
-                EditionPhoto(url:image,contain:event.programme.artwork != nil && event.isParty)
-                LinearGradient(colors:[.black.opacity(0.27),.clear,.black.opacity(0.85)],startPoint:.top,endPoint:.bottom)
-            }
-        } else {
-            ProgrammeArt(event:event)
-        }
-    }
-
-    private func posterButtons(_ event:GuideEvent) -> some View {
-        HStack {
-            GlassButton(nested ? "Back":"Close event",nested ? "chevron.left":"xmark") { dismiss() }
-            Spacer(minLength:4)
-            PosterMark(place:event.place)
-            Spacer(minLength:4)
-            ShareLink(item:shareURL(event),subject:Text(event.title),message:Text("L’Officiel St Barth · \(event.title) · \(event.place.name) · \(IslandDay.label(event.day))")) {
-                Image(systemName:"square.and.arrow.up").frame(width:30,height:30)
-            }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large).tint(.primary)
-                .accessibilityLabel("Share event")
-        }.padding(.top,17).environment(\.colorScheme,.dark)
-    }
-
-    private func portrait(_ event:GuideEvent,image:UIImage,height:CGFloat) -> some View {
-        VStack(spacing:8) {
-            BarryPortrait(image:image)
-                .frame(maxWidth:.infinity,maxHeight:max(185,height))
-                .accessibilityIdentifier("event.artist")
-                .overlay(alignment:.top) { if !pushed { posterButtons(event).padding(.horizontal,18) } }
-            if let original = event.programme.artwork {
-                Link(BarryPortrait.credit,destination:original)
-                    .font(.caption).foregroundStyle(Color.roomInkSoft)
-                    .accessibilityIdentifier("event.artist.credit")
-            }
-        }
-    }
-
-    private func heading(_ event:GuideEvent) -> some View {
-        let p = event.programme
-        return VStack {
-            if !pushed { posterButtons(event) }
-            Spacer()
-            VStack(alignment:.leading,spacing:6) {
-                Eyebrow((event.festival ? "Festive Week" : p.series ?? event.place.name) + "  /  " + IslandDay.label(event.day,"d MMMM"),color:.white)
-                Text(event.title).font(.didot(event.title.count < 17 ? 53:37)).tracking(-1.1).minimumScaleFactor(0.77)
-                if event.festival {
-                    Text("Hosted by Cathy Guetta").font(.subheadline.weight(.medium))
+    @ViewBuilder private func artwork(_ event:GuideEvent,height:CGFloat) -> some View {
+        if let image = event.portrait {
+            VStack(spacing:6) {
+                BarryPortrait(image:image)
+                    .frame(maxWidth:.infinity,maxHeight:max(158,height - 28))
+                    .accessibilityIdentifier("event.artist")
+                if let original = event.programme.artwork {
+                    Link(BarryPortrait.credit,destination:original)
+                        .font(.caption).foregroundStyle(Color.roomInkSoft)
+                        .accessibilityIdentifier("event.artist.credit")
                 }
-            }.frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white).padding(.bottom,19)
-        }.padding(.horizontal,20)
+            }
+        } else if let url = event.image {
+            CachedAsyncImage(url:url) { image in
+                image.resizable().scaledToFit().frame(maxWidth:.infinity,maxHeight:height)
+            } placeholder: { EmptyView() }
+        }
+    }
+
+    private func openMap(_ event:GuideEvent,from origin:String) {
+        mapOrigin = origin
+        store.observe(.map,event)
+        if source == .map {
+            // The map that opened this page is still underneath it.
+            if let centreOnMap { centreOnMap() }
+            else { store.mapFocus = event.id }
+            dismiss()
+        } else { showLocation = true }
+    }
+
+    private func headline(_ event: GuideEvent) -> some View {
+        VStack(alignment:.leading,spacing:9) {
+            if let series = event.festival ? "Festive Week" : event.programme.series,
+               series != event.title, series != event.place.name {
+                Eyebrow(series)
+            }
+            Text(event.title)
+                .font(.didot(event.title.count < 17 ? 49:40,relativeTo:.largeTitle))
+                .tracking(-1.05).fixedSize(horizontal:false,vertical:true)
+                .accessibilityAddTraits(.isHeader)
+            if event.festival { Text("Hosted by Cathy Guetta").font(.subheadline.weight(.medium)) }
+            if event.hasBarryPortrait {
+                Text("DJ set · Doors from midnight").font(.headline.weight(.medium))
+                    .fixedSize(horizontal:false,vertical:true)
+            }
+            Countdown(event:event)
+        }
+        .padding(.top,event.hasBarryPortrait ? 12:20)
+        .padding(.bottom,17)
     }
 
     private func recording(_ track:URL) -> some View {
@@ -173,200 +188,207 @@ struct GuideDetail: View {
     }
 
     @ViewBuilder private func location(_ event:GuideEvent) -> some View {
-        if event.place.latitude != nil {
-            Button { store.observe(.map,event); showLocation = true } label: {
-                HStack {
-                    Image(systemName:"mappin.and.ellipse").foregroundStyle(Color.roomRed)
-                    let layout = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout())
-                    layout {
-                        Text(event.place.name).font(.body.weight(.medium))
-                        if size < .xxxLarge { Spacer() }
-                        Text(event.place.area).font(.subheadline).foregroundStyle(.secondary)
-                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,size >= .xxxLarge ? 10:0)
-                    Image(systemName:"chevron.right").font(.caption)
-                }.frame(minHeight:60).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("event.map")
-        } else {
-            VStack(alignment:.leading,spacing:4) {
-                if !event.hasBarryPortrait { Text(event.place.name).font(.body.weight(.medium)) }
-                if let address = event.place.address, let link = Self.addressLink(address) {
-                    Link(address + " ↗",destination:link).font(.subheadline)
-                } else { Text(event.place.area).font(.subheadline).foregroundStyle(.secondary) }
-            }.padding(.vertical,13)
-        }
+        let place = event.place
+        let mapped = place.latitude != nil && place.longitude != nil
+        HStack(spacing:12) {
+            if mapped {
+                Button { openMap(event,from:"location") } label: {
+                    VStack(alignment:.leading,spacing:3) {
+                        HStack(alignment:.firstTextBaseline,spacing:8) {
+                            Text(place.name).font(.body.weight(.semibold))
+                            Image(systemName:"arrow.up.right").font(.caption.weight(.bold)).foregroundStyle(Color.roomRed)
+                        }
+                        Text(place.address ?? place.area).font(.subheadline).foregroundStyle(Color.roomInkSoft)
+                    }.frame(maxWidth:.infinity,minHeight:50,alignment:.leading)
+                        .fixedSize(horizontal:false,vertical:true).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("event.map")
+                    .accessibilityHint("Show on the map")
+                    .matchedTransitionSource(id:"location",in:mapZoom)
+            } else {
+                VStack(alignment:.leading,spacing:4) {
+                    Text(place.name).font(.body.weight(.semibold))
+                    if let address = place.address, let link = Self.addressLink(address) {
+                        Link(address + " ↗",destination:link).font(.subheadline)
+                    } else { Text(place.area).font(.subheadline).foregroundStyle(.secondary) }
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+            if VenueMark.hasArtwork(place) && !size.isAccessibilitySize {
+                if mapped {
+                    Button { openMap(event,from:"mark") } label: {
+                        PosterMark(place:place)
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel("Show " + place.name + " on the map")
+                        .accessibilityIdentifier("event.mark")
+                        .matchedTransitionSource(id:"mark",in:mapZoom)
+                } else { PosterMark(place:place) }
+            }
+        }.padding(.vertical,12)
     }
 
-    private func information(_ event: GuideEvent, wide:Bool, height:CGFloat) -> some View {
+    private func article(_ event:GuideEvent,showHeadline:Bool) -> some View {
         let p = event.programme
         let upcoming = !event.finished(store.now)
-        // At large sizes a pinned action bar can cover the entire schedule.
-        let inlineActions = size.isAccessibilitySize || (wide && size >= .xxxLarge)
-        return ScrollView {
-            VStack(alignment:.leading,spacing:0) {
-                if !wide {
-                    if let image = event.portrait {
-                        // Leave space for the act, date and timing before the glass controls.
-                        // Scale the complete artwork down on shorter phones.
-                        portrait(event,image:image,height:min(515,height - 272))
-                    } else {
-                        heading(event).frame(minHeight:event.image == nil ? (event.festival ? 255:220):354)
-                            .background { artwork(event) }
-                    }
-                }
-                VStack(alignment:.leading,spacing:0) {
-                    let scheduleHeader = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout())
-                    if event.hasBarryPortrait {
-                        scheduleHeader {
-                            Eyebrow(event.place.name + "  /  " + IslandDay.label(event.day,"EEE d MMM"))
-                            if size < .xxxLarge { Spacer() }
-                            Text("Island time").font(.caption).foregroundStyle(Color.roomInkSoft)
-                        }.padding(.top,13)
-                        Text(event.title).font(.didot(41)).padding(.vertical,5)
-                        Text("DJ set · Doors from midnight").font(.headline.weight(.medium))
+        return VStack(alignment:.leading,spacing:0) {
+            let scheduleHeader = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout())
+            if showHeadline { headline(event) }
+            if let booking = EventClock.booking(event,requests.requests) {
+                Label(booking.0,systemImage:booking.1 ? "checkmark.circle.fill":"clock")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(booking.1 ? Color.green:.primary)
+                    .padding(.bottom,9)
+            }
+            if let steps = p.steps {
+                ForEach(steps.indices,id:\.self) { i in
+                    let layout = size >= .xxxLarge
+                        ? AnyLayout(VStackLayout(alignment:.leading,spacing:4))
+                        : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:10))
+                    layout {
+                        Text(steps[i][0]).font(.subheadline.weight(.medium)).monospacedDigit()
+                            .fixedSize(horizontal:false,vertical:true).layoutPriority(1)
+                            .frame(minWidth:68,alignment:.leading)
+                        Text(steps[i][1]).font(.didot(22,relativeTo:.title3))
                             .fixedSize(horizontal:false,vertical:true)
-                            .padding(.bottom,9)
-                    } else {
-                        location(event)
-                        Divider()
-                        scheduleHeader {
-                            Eyebrow(IslandDay.label(event.day,"EEEE, d MMMM"))
-                            if size < .xxxLarge { Spacer() }
-                            Text(event.isParty ? "Festival · Island time":"Island time").font(.caption).foregroundStyle(.secondary)
-                        }.padding(.vertical,17)
+                    }.frame(minHeight:41).padding(.bottom,size >= .xxxLarge ? 13:0)
+                }
+            } else if !event.hasBarryPortrait && event.phase(store.now) != .unconfirmed {
+                let time = Text(event.place.id == "petite" ? "Party " + event.when.lowercased() : event.when)
+                    .font(.title2.weight(.medium)).monospacedDigit()
+                if let price = event.priceLine {
+                    let rate = Text(price).font(.subheadline.weight(.semibold))
+                    ViewThatFits(in:.horizontal) {
+                        HStack(alignment:.firstTextBaseline,spacing:12) {
+                            time.fixedSize()
+                            Spacer(minLength:0)
+                            rate.fixedSize()
+                        }
+                        VStack(alignment:.leading,spacing:9) { time; rate }
                     }
+                } else { time }
+                if event.isParty {
+                    Text("Artist set time unconfirmed.").font(.footnote).foregroundStyle(.secondary).padding(.top,6)
+                }
+            }
+            if p.steps != nil || event.hasBarryPortrait || event.phase(store.now) == .unconfirmed,
+               let price = event.priceLine { Text(price).font(.headline).padding(.top,12) }
+            if let check = p.check { Text(check).font(.subheadline.weight(.medium)).padding(.top,12) }
+            if p.basis != nil && event.flyer == nil {
+                Text(p.label).font(.subheadline.weight(.medium)).padding(.top,12)
+            }
+            if let minimum = p.minTable {
+                Text("Table requests for \(minimum) or more. Check other entry with the host.")
+                    .font(.subheadline).padding(.top,12)
+            }
+            Text(event.isParty ? "Festival · Island time":"Island time")
+                .font(.caption).foregroundStyle(.secondary).padding(.top,4)
+            Divider().padding(.top,16)
+            location(event)
+            Divider()
+            if let track = event.musicLink { recording(track) }
+            if let take = p.take {
+                Text(take).font(.didot(23,relativeTo:.title3)).fixedSize(horizontal:false,vertical:true)
+                    .padding(.top,18).accessibilityIdentifier("event.take")
+            }
+            Text(p.description).font(.body).lineSpacing(3).padding(.top,10)
+            // Keep the response beside the reason for the suggestion. A
+            // custom match has a more specific explanation further down.
+            if store.activity.learning && upcoming && brief == nil { feedback(event) }
+            VenueSources(event:event)
+            if let host = p.host, host.name != event.place.name {
+                publicHost(host,reported:p.basis == "reported")
+            }
+            Divider().padding(.top,18)
+            Button { showSource = true } label: {
+                scheduleHeader {
+                    Label {
+                        Text(p.basis == "hours" ? "See published hours" : p.tickets == true ? "See ticket details" : "See the programme")
+                            .font(.subheadline.weight(.medium)).fixedSize(horizontal:false,vertical:true)
+                    } icon: { Image(systemName:"arrow.up.right").font(.caption) }
+                    if size < .xxxLarge { Spacer() }
+                    if let checked = p.checked ?? store.edition?.checked {
+                        Text("Checked " + IslandDay.label(checked,"d MMM")).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:52)
+                    .padding(.vertical,size >= .xxxLarge ? 10:0).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("event.evidence")
+            if let menu = p.menu {
+                restaurantMenu(menu,place:event.place.id)
+            }
+            PriceForParty(event:event,count:Binding(get:{ enquiryBrief(event).people },set:{ count in
+                partySize = count
+                store.adjustGuests(count,for:event)
+            })).id(event.id)
+            BeforeDinner(event:event)
+            if let host = p.host, host.name == event.place.name && event.flyer == nil {
+                publicHost(host,reported:p.basis == "reported")
+            }
+            if let article = p.article, let title = p.articleTitle {
+                Link(destination:article) {
                     VStack(alignment:.leading,spacing:7) {
-                        Countdown(event:event)
-                        if let booking = EventClock.booking(event,requests.requests) {
-                            Label(booking.0,systemImage:booking.1 ? "checkmark.circle.fill":"clock")
-                                .font(.footnote.weight(.semibold)).foregroundStyle(booking.1 ? Color.green:.primary)
-                        }
-                    }.padding(.bottom,9)
-                    if event.hasBarryPortrait {
-                        Divider().padding(.top,5)
-                        location(event)
-                    }
-                    if let track = event.musicLink { recording(track) }
-                    if let steps = p.steps {
-                        ForEach(steps.indices,id:\.self) { i in
-                            let layout = size >= .xxxLarge
-                                ? AnyLayout(VStackLayout(alignment:.leading,spacing:4))
-                                : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:10))
-                            layout {
-                                Text(steps[i][0]).font(.subheadline.weight(.medium)).monospacedDigit()
-                                    .fixedSize(horizontal:false,vertical:true).layoutPriority(1)
-                                    .frame(minWidth:68,alignment:.leading)
-                                Text(steps[i][1]).font(.didot(22,relativeTo:.title3))
-                                    .fixedSize(horizontal:false,vertical:true)
-                            }.frame(minHeight:41).padding(.bottom,size >= .xxxLarge ? 13:0)
-                        }
-                    } else if !event.hasBarryPortrait && event.phase(store.now) != .unconfirmed {
-                        Text(event.place.id == "petite" ? "Party " + event.when.lowercased() : event.when)
-                            .font(.title2.weight(.medium)).monospacedDigit()
-                        if event.isParty {
-                            Text("Artist set time unconfirmed.").font(.footnote).foregroundStyle(.secondary).padding(.top,6)
-                        }
-                    }
-                    if let price = event.priceLine { Text(price).font(.headline).padding(.top,12) }
-                    if let check = p.check { Text(check).font(.subheadline.weight(.medium)).padding(.top,12) }
-                    if p.basis != nil && event.flyer == nil {
-                        Text(p.label).font(.subheadline.weight(.medium)).padding(.top,12)
-                    }
-                    if let minimum = p.minTable {
-                        Text("Table requests for \(minimum) or more. Check other entry with the host.")
-                            .font(.subheadline).padding(.top,12)
-                    }
-                    if let take = p.take {
-                        Text(take).font(.didot(23,relativeTo:.title3)).fixedSize(horizontal:false,vertical:true)
-                            .padding(.top,18).accessibilityIdentifier("event.take")
-                    }
-                    VenueSources(event:event)
-                    if let host = p.host, host.name != event.place.name {
-                        publicHost(host,reported:p.basis == "reported")
-                    }
-                    Divider().padding(.top,18)
-                    Button { showSource = true } label: {
-                        scheduleHeader {
-                            Label {
-                                Text(p.basis == "hours" ? "See published hours" : p.tickets == true ? "See ticket details" : "See the programme")
-                                    .font(.subheadline.weight(.medium)).fixedSize(horizontal:false,vertical:true)
-                            } icon: { Image(systemName:"arrow.up.right").font(.caption) }
-                            if size < .xxxLarge { Spacer() }
-                            if let checked = p.checked ?? store.edition?.checked {
-                                Text("Checked " + IslandDay.label(checked,"d MMM")).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }.frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:52)
-                            .padding(.vertical,size >= .xxxLarge ? 10:0).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityIdentifier("event.evidence")
-                    Text(p.description).font(.body).lineSpacing(3).padding(.top,8)
-                    if let menu = p.menu {
-                        restaurantMenu(menu,place:event.place.id)
-                    }
-                    PriceForParty(event:event,count:Binding(get:{ enquiryBrief(event).people },set:{ partySize = $0 })).id(event.id)
-                    BeforeDinner(event:event)
-                    if let host = p.host, host.name == event.place.name && event.flyer == nil {
-                        publicHost(host,reported:p.basis == "reported")
-                    }
-                    if let article = p.article, let title = p.articleTitle {
-                        Link(destination:article) {
-                            VStack(alignment:.leading,spacing:7) {
-                                Eyebrow("From L’Officiel")
-                                Text(title + " ↗").font(.didot(22,relativeTo:.title3)).foregroundStyle(Color.roomInk)
-                            }.padding(.vertical,17)
-                        }
-                    }
-                    if let myBrief = brief {
-                        let match = GuideMatch.evaluate(event,myBrief,now:store.now)
-                        Eyebrow(match.verdict).padding(.top,24)
-                        Text(match.explanation).font(.subheadline).padding(.top,6)
-                    }
-                    if store.activity.learning && upcoming { feedback(event) }
-                    if !upcoming {
-                        if let next = store.events.first(where:{ ($0.programme.occurrenceKey ?? $0.programme.id) == (p.occurrenceKey ?? p.id) && $0.day > event.day && !$0.finished(store.now) }) {
-                            NavigationLink {
-                                GuideDetail(id:next.id,nested:true)
-                            } label: {
-                                Text("Next listing · " + IslandDay.label(next.day,"EEE d MMM") + " →")
-                            }.buttonStyle(.glass).padding(.vertical,14)
-                        } else {
-                            Button("See today’s programme") {
-                                store.select(store.today); store.tab = .guide; store.sheet = nil
-                            }.buttonStyle(.glass).padding(.vertical,14)
-                        }
-                    } else if let destination = Self.organizerLink(event.id) {
-                        Link("For organizers and photographers ↗",destination:destination)
-                            .font(.footnote.weight(.medium)).frame(minHeight:44)
-                            .foregroundStyle(.secondary).padding(.top,14)
-                    }
-                }.padding(.horizontal,21)
-                if inlineActions { actions(event) }
-            }.padding(.bottom,10)
-        }.ignoresSafeArea(.container,edges:nested ? .top : [])
-        .scrollEdgeEffectHidden(pushed && event.hasBarryPortrait && !wide,for:.top)
-        .scrollEdgeEffectStyle(.soft,for:.bottom)
-        .safeAreaBar(edge:.bottom,spacing:0) {
-            if !inlineActions { actions(event) }
-        }
+                        Eyebrow("From L’Officiel")
+                        Text(title + " ↗").font(.didot(22,relativeTo:.title3)).foregroundStyle(Color.roomInk)
+                    }.padding(.vertical,17)
+                }
+            }
+            if let myBrief = brief {
+                let match = GuideMatch.evaluate(event,myBrief,now:store.now)
+                Eyebrow(match.verdict).padding(.top,24)
+                Text(match.explanation).font(.subheadline).padding(.top,6)
+                if store.activity.learning && upcoming { feedback(event) }
+            }
+            if !upcoming {
+                if let next = store.events.first(where:{ ($0.programme.occurrenceKey ?? $0.programme.id) == (p.occurrenceKey ?? p.id) && $0.day > event.day && !$0.finished(store.now) }) {
+                    NavigationLink {
+                        GuideDetail(id:next.id)
+                    } label: {
+                        Text("Next listing · " + IslandDay.label(next.day,"EEE d MMM") + " →")
+                    }.buttonStyle(.glass).padding(.vertical,14)
+                } else {
+                    Button("See today’s programme") {
+                        store.select(store.today); store.returnTo(.guide)
+                    }.buttonStyle(.glass).padding(.vertical,14)
+                }
+            } else if let destination = Self.organizerLink(event.id) {
+                Link("For organizers and photographers ↗",destination:destination)
+                    .font(.footnote.weight(.medium)).frame(minHeight:44)
+                    .foregroundStyle(.secondary).padding(.top,14)
+            }
+        }.padding(.horizontal,Edition.margin)
+            .padding(.top,showHeadline ? 0:20)
     }
 
     private func feedback(_ event:GuideEvent) -> some View {
         let choice = store.activity.taste.choice(for:event)
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:9)) : AnyLayout(HStackLayout(spacing:10))
+        let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:9)) : AnyLayout(HStackLayout(spacing:10))
         return VStack(alignment:.leading,spacing:10) {
-            Divider()
-            Eyebrow("Your picks")
-            layout {
-                Button { store.observe(choice == .more ? .undo:.more,event) } label: {
-                    Label(choice == .more ? "More like this ✓" : "More like this",systemImage:"hand.thumbsup")
-                }.accessibilityIdentifier("event.more")
-                Button { store.observe(choice == .less ? .undo:.less,event) } label: {
-                    Label(choice == .less ? "Hidden ✓" : "Suggest less",systemImage:"minus.circle")
-                }.accessibilityIdentifier("event.less")
-            }.font(.footnote.weight(.medium)).buttonStyle(.glass).tint(.primary)
+            GlassEffectContainer(spacing:8) {
+                layout {
+                    tasteButton(event,action:.more,selected:choice == .more)
+                    tasteButton(event,action:.less,selected:choice == .less)
+                }
+            }.sensoryFeedback(.selection,trigger:choice)
             if let choice {
                 Text(choice == .less ? "Left out of your picks. Tap again to undo." : "Use this for your picks. Tap again to undo.")
                     .font(.footnote).foregroundStyle(Color.roomInkSoft)
             }
-        }.padding(.top,18)
+        }.padding(.top,14)
+            .animation(reduceMotion ? nil:.smooth(duration:0.25),value:choice)
+    }
+
+    private func tasteButton(_ event:GuideEvent, action:GuideAction, selected:Bool) -> some View {
+        let more = action == .more
+        let symbol = more ? "hand.thumbsup" : "minus.circle"
+        let title = more ? "More like this" : "Suggest less"
+        return Button { store.observe(selected ? .undo:action,event) } label: {
+            Label(title,systemImage:selected ? "checkmark":symbol)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(selected ? Color.roomBackground : Color.roomInk)
+                .padding(.horizontal,9)
+                .frame(maxWidth:.infinity,minHeight:46)
+                .background { if selected { Capsule().fill(Color.roomInk) } }
+                .contentShape(Capsule())
+                .glassEffect(.regular.interactive(),in:Capsule())
+        }.buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected:[])
+            .accessibilityIdentifier(more ? "event.more":"event.less")
     }
 
     private static func organizerLink(_ id: String) -> URL? {
@@ -424,7 +446,7 @@ struct GuideDetail: View {
 
     private func enquiryBrief(_ event:GuideEvent) -> GuideBrief {
         var result = brief ?? store.briefForEvent(event)
-        if let partySize { result.people = partySize }
+        if let count = partySize ?? store.estimate(for:event)?.people { result.people = count }
         return result
     }
 
@@ -432,12 +454,15 @@ struct GuideDetail: View {
         let saved = store.hasSaved(event.id)
         let upcoming = !event.finished(store.now)
         let request = requests.request(for:event.key)
-        let buttons = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:10)) : AnyLayout(HStackLayout(spacing:11))
-        return GlassEffectContainer(spacing:9) {
+        let buttons = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:10)) : AnyLayout(HStackLayout(spacing:0))
+        return GlassEffectContainer(spacing:8) {
             buttons {
-                Button { store.toggle(event) } label: {
+                Button {
+                    if saved { partySize = enquiryBrief(event).people }
+                    store.toggle(event,people:partySize ?? store.estimate(for:event)?.people ?? brief?.people)
+                } label: {
                     actionTitle(saved ? "Saved":"Save", saved ? "bookmark.fill":"bookmark")
-                        .foregroundStyle(saved ? Color.roomRed:Color.roomInk)
+                        .foregroundStyle(saved ? Color.roomRed : Color.roomInk)
                 }.accessibilityLabel((saved ? "Remove from plans, ":"Save to plans, ") + event.title)
                     .accessibilityIdentifier("guide.save."+event.id)
                 if upcoming && brief == nil {
@@ -458,22 +483,27 @@ struct GuideDetail: View {
                     }.accessibilityLabel(event.programme.tickets == true ? "Ask about tickets":"Ask L’Officiel")
                         .accessibilityIdentifier("event.ask")
                 }
-            }.buttonStyle(.glass).tint(.primary)
+            }.buttonStyle(.plain).foregroundStyle(Color.roomInk)
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth:510)
+                .sensoryFeedback(.selection,trigger:saved)
+                .animation(reduceMotion ? nil:.smooth(duration:0.35),value:saved)
         }.padding(.horizontal,16).padding(.vertical,9)
     }
 
     private func actionTitle(_ title:String,_ symbol:String) -> some View {
         HStack(spacing:6) {
             Image(systemName:symbol).imageScale(.medium)
+                .contentTransition(reduceMotion ? .identity:.symbolEffect(.replace))
             Text(title).lineLimit(1).minimumScaleFactor(0.82)
-        }.frame(maxWidth:.infinity,minHeight:38).contentShape(Capsule())
+        }.frame(maxWidth:.infinity,minHeight:50).contentShape(Capsule())
+            .glassEffect(.regular.interactive(),in:Capsule())
+            .glassEffectUnion(id:size.isAccessibilitySize ? title:"actions",namespace:actionGlass)
     }
 
     private static func addressLink(_ address:String) -> URL? {
         var link = URLComponents(string:"https://maps.apple.com/")
-        link?.queryItems = [URLQueryItem(name:"q",value:address + ", Saint-Barthélemy")]
+        link?.queryItems = [URLQueryItem(name:"q",value:address.contains("Saint-Barthélemy") ? address:address + ", Saint-Barthélemy")]
         return link?.url
     }
 }

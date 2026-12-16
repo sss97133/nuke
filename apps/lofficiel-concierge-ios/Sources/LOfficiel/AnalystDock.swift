@@ -10,39 +10,144 @@
 
 import SwiftUI
 
+enum IssuePart:String, CaseIterable {
+    case brands="Brands", people="People", pieces="Pieces"
+}
+
 enum DockRoute: Hashable {
     case spread
+    case index(IssuePart)
     case story
     case cover
     case entity(kind: String, name: String)     // "brand" | "person"
     case piece(MagazineService.GarmentCredit)
-    case inquiry(kind: String, subject: String) // "piece" | "brand" | "ad"
+    case inquiry(kind: String, subject: String, page:Int? = nil) // "piece" | "brand" | "ad"
 
     var key: String {
         switch self {
+        case .index(let part): return "index:"+part.rawValue
         case .spread: return "spread"; case .story: return "story"; case .cover: return "cover"
         case .entity(let k, let n): return "entity:\(k):\(n)"
         case .piece(let c): return "piece:\(c.id)"
-        case .inquiry(let k, let s): return "inq:\(k):\(s)"
+        case .inquiry(let k, let s, let p): return "inq:\(k):\(s):\(p ?? 0)"
+        }
+    }
+}
+
+/// The same reader can show the uncropped page, its facing page, or the
+/// printed credit block. None of these actions loses the originating frame.
+struct PrintControls: View {
+    @ObservedObject var model: ReaderModel
+    let photo: GuideFolio.Photograph
+    let returnToPage: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var selection
+
+    var body: some View {
+        ViewThatFits(in:.horizontal) {
+            choices.fixedSize(horizontal:true,vertical:false)
+            choices.labelStyle(.iconOnly)
+        }
+    }
+
+    // One control that stays in reach while the original page changes size.
+    private var choices: some View {
+        HStack(spacing:0) {
+            choice("Photo","photo",page:photo.page)
+            choice("Spread","book",page:photo.page,spread:true)
+            choice("Credits","signature",page:photo.story.credits)
+        }
+        .padding(4)
+        .glassEffect(.regular,in:.capsule)
+    }
+
+    private func choice(_ name:String,_ symbol:String,page:Int,spread:Bool = false) -> some View {
+        let selected = spread ? model.rung == .spread && model.stagePages.contains(page) : model.stagePages == [page]
+        return Button {
+            Haptics.select()
+            withAnimation(reduceMotion ? nil : .smooth(duration:0.31)) {
+                model.show(photo,page:page,spread:spread)
+                returnToPage()
+            }
+        } label: {
+            Label(name,systemImage:symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? Color.roomBackground:Color.roomInk)
+                .padding(.horizontal,13).frame(minWidth:62,minHeight:44)
+                .background {
+                    if selected {
+                        Capsule().fill(Color.roomInk)
+                            .matchedGeometryEffect(id:"page",in:selection)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityValue(spread ? MagazineService.spreadLabel(page,pageCount:model.issue.pageCount) : "Page \(page)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("reader." + name.lowercased())
+    }
+}
+
+private struct StoryPhotographs: View {
+    @ObservedObject var model: ReaderModel
+    let photo: GuideFolio.Photograph
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let frames = GuideFolio.bundled?.photographs(in:photo.story), frames.count > 1 {
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) {
+                    HStack(spacing:7) {
+                        ForEach(frames) { frame in
+                            let selected = frame.id == photo.id
+                            Button {
+                                Haptics.select()
+                                withAnimation(reduceMotion ? nil : .smooth(duration:0.28)) {
+                                    model.show(frame,page:frame.page)
+                                }
+                            } label: {
+                                CachedAsyncImage(url:MagazineService.pageRenderURL(slug:frame.story.slug,page:frame.page,width:64)) {
+                                    $0.resizable().scaledToFit()
+                                } placeholder: { Color.roomHairline }
+                                .frame(width:44,height:57)
+                                .overlay(alignment:.bottom) {
+                                    if selected {
+                                        Rectangle().fill(Color.roomRed).frame(height:2).offset(y:4)
+                                    }
+                                }
+                            }.buttonStyle(.plain)
+                                .accessibilityLabel("Photograph on page \(frame.page)")
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                .accessibilityIdentifier("reader.frame.\(frame.page)")
+                                .id(frame.id)
+                        }
+                    }.padding(.bottom,5)
+                }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .onAppear { reader.scrollTo(photo.id,anchor:.center) }
+                .onChange(of:photo.id) { _,id in
+                    withAnimation(reduceMotion ? nil : .smooth(duration:0.25)) {
+                        reader.scrollTo(id,anchor:.center)
+                    }
+                }
+            }
         }
     }
 }
 
 struct AnalystDock: View {
     @ObservedObject var model: ReaderModel
-    var rail: Bool = false
+    @Environment(\.dynamicTypeSize) private var type
+    private var route:DockRoute { model.route }
     /// Opens the NATIVE boutique (orgId, name) — never Safari (L1). Bubbled to
     /// ReaderView, which presents the full-screen storefront.
     var onOpenBoutique: (String, String) -> Void = { _, _ in }
 
-    @State private var route: DockRoute = .spread
-    // L13: every drill/jump captures the WHOLE scene (route + book position) so
-    // Back restores both — an accidental thumbnail jump is one gesture from undone.
-    struct NavSnapshot { let route: DockRoute; let page: Int; let rung: ReaderModel.Rung; let activePage: Int }
-    @State private var history: [NavSnapshot] = []
-    @State private var programmatic = false     // suppresses the reading-swipe reset during a dock jump/restore
     @State private var expanded = false            // de-slop disclosure
-    @State private var entity: MagazineService.EntitySummary?
+    private var entity:MagazineService.EntitySummary? { model.summaries[route.key] }
     @State private var entityLoading = false
     @State private var cover: MagazineService.CoverInfo?
     /// THE BADGE CONTRACT's single piece of state — the one open disclosure,
@@ -114,23 +219,42 @@ struct AnalystDock: View {
         }
     }
 
+    private var photograph: GuideFolio.Photograph? {
+        guard route == .spread, let photo = model.chosenPhoto,
+              model.spreadPages.contains(where:photo.story.contains) else { return nil }
+        return photo
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 20)
-                .padding(.top, rail ? 20 : 16)     // headline breathing room (no clip)
-                .padding(.bottom, 12)
-            Divider().overlay(Color.roomHairline)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) { routeBody }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // Bottom clearance for the pinned totals row — the last badge
-                    // ("Where to shop it") was being clipped by the footer divider.
-                    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 52)
+        VStack(alignment:.leading, spacing:20) {
+            VStack(alignment:.leading, spacing:photograph == nil ? 14:8) {
+                switch route {
+                case .index, .piece: EmptyView()
+                case .entity(let kind,let name):
+                    HStack(alignment:.center,spacing:15) {
+                        if kind == "brand" { BrandMark(brand:name,size:52) }
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(name).font(Edition.title).foregroundStyle(Color.roomInk)
+                                .fixedSize(horizontal:false,vertical:true)
+                            if let e = entity, e.total > 0 {
+                                Text(kind == "brand" ? brandStats(e) : footprintLine(e))
+                                    .font(.footnote).foregroundStyle(Color.roomInkSoft)
+                            }
+                        }
+                    }
+                default: header
+                }
+                if let photograph {
+                    StoryPhotographs(model:model,photo:photograph)
+                }
+                routeBody
             }
-            .scrollIndicators(.hidden)
+            .padding(.horizontal,20)
             footer
         }
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .padding(.top,12)
+        .padding(.bottom,16)
         // The advertiser's depth is loaded AT REST so the badges can state their
         // counts before the tap (click-anxiety-and-trust.md §IV Depth Indication).
         .task(id: currentAdBrand) {
@@ -143,30 +267,27 @@ struct AnalystDock: View {
         .onChange(of: model.page) { _, _ in
             expanded = false
             openBadge = nil                 // a page turn closes the disclosure
-            if programmatic { programmatic = false; return }   // dock jump/restore — history owns it
-            // A reading swipe while drilled returns to the spread view, but the
-            // history survives so the last drill/jump is still one Back away (L13).
-            // (TabView can emit onChange twice for one flip — so we never wipe
-            // history here, only when Back exhausts it.)
-            if route != .spread { route = .spread }
+            model.turnPage()
         }
         .task(id: route.key) { await loadRouteData() }
         .task {
             #if DEBUG
             if let name = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_ENTITY"] {
-                openEntity("person", name); model.detent = ReaderView.expandedDetent
+                openEntity("person", name)
             }
             if let name = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_BRAND"] {
-                openEntity("brand", name); model.detent = ReaderView.expandedDetent
+                openEntity("brand", name)
             }
             #endif
         }
-        .task(id: model.page) {
+        .task(id: MagazineService.pageURL(slug:issue.slug,page:model.page)) {
+            cover = nil
+            coverStar = nil
             guard isCover else { return }
             async let c = MagazineService.cover(slug: issue.slug)
             async let s = MagazineService.entitySummary(type: "person", name: issue.title)
-            cover = try? await c
-            coverStar = try? await s
+            let pair = await (try? c,try? s)
+            if !Task.isCancelled { (cover,coverStar) = pair }
         }
     }
 
@@ -174,38 +295,43 @@ struct AnalystDock: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                // Empty ⇒ no eyebrow at all. The ad panel suppresses it so the
-                // red kicker doesn't headline a disclosure (tenet 7).
-                if !headerEyebrow.isEmpty { Eyebrow(headerEyebrow) }
-                if let title = headerTitle {
-                    Text(title)
-                        .font(.didot(26)).tracking(-0.3).foregroundStyle(Color.roomInk)
-                        .fixedSize(horizontal: false, vertical: true)   // ascenders/descenders never clip
-                        .lineSpacing(2)
+            if let photo = photograph {
+                ViewThatFits(in:.horizontal) {
+                    HStack(alignment:.firstTextBaseline,spacing:12) {
+                        Text(photo.story.title).font(Edition.title)
+                        Spacer(minLength:0)
+                        Text("Photo by " + photo.story.photographer)
+                            .font(.caption).foregroundStyle(Color.roomInkSoft)
+                    }.fixedSize(horizontal:true,vertical:false)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(photo.story.title).font(Edition.title)
+                        Text("Photography by " + photo.story.photographer)
+                            .font(.footnote).foregroundStyle(Color.roomInkSoft)
+                    }
                 }
-                if route == .spread, let byline = storyByline {
-                    Text(byline).font(.avenir(11)).foregroundStyle(Color.roomInkSoft)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    // Empty ⇒ no eyebrow at all. The ad panel suppresses it so the
+                    // red kicker doesn't headline a disclosure (tenet 7).
+                    if !headerEyebrow.isEmpty { Eyebrow(headerEyebrow) }
+                    if let title = headerTitle {
+                        Text(title)
+                            .font(.didot(26)).tracking(-0.3).foregroundStyle(Color.roomInk)
+                            .fixedSize(horizontal: false, vertical: true)   // ascenders/descenders never clip
+                            .lineSpacing(2)
+                    }
+                    if route == .spread, let byline = storyByline {
+                        Text(byline).font(.subheadline).foregroundStyle(Color.roomInkSoft)
+                    }
                 }
             }
             Spacer(minLength: 4)
-            if route != .spread || !history.isEmpty {
-                Button { Haptics.select(); back() } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-                        Text("Back").font(.avenir(11, .medium))
-                    }
-                    .foregroundStyle(Color.roomInk)
-                    .padding(.horizontal, 11).padding(.vertical, 7)
-                    .glassEffect(.regular, in: .capsule)
-                }
-                .buttonStyle(.plain)
-            }
         }
     }
 
     private var headerEyebrow: String {
         switch route {
+        case .index: return indexName
         case .spread:
             if isCover { return "The cover" }
             if isStraddle { return "On this spread" }
@@ -224,7 +350,9 @@ struct AnalystDock: View {
 
     /// nil ⇒ the header shows NO big title (never the publication name as a story).
     private var headerTitle: String? {
+        if let photograph { return photograph.story.title }
         switch route {
+        case .index: return nil
         case .spread:
             if isCover { return issue.title }            // per-variant star (reliable)
             if isStraddle { return nil }                 // each section carries its own header
@@ -233,8 +361,8 @@ struct AnalystDock: View {
         case .story:  return (story?.title?.isEmpty == false) ? story?.title : nil
         case .cover:  return issue.title
         case .entity(_, let name): return name
-        case .piece(let c): return c.product ?? c.category ?? "Look"
-        case .inquiry(_, let subject): return subject
+        case .piece(let c): return c.creditName
+        case .inquiry(_, let subject, _): return subject
         }
     }
     private var storyByline: String? {
@@ -248,14 +376,16 @@ struct AnalystDock: View {
     private var routeBody: some View {
         switch route {
         case .spread: spreadBody
+        case .index(let part): indexBody(part)
         case .story:  storyBody
         case .cover:  coverBody
         case .entity: entityBody
-        case .piece(let c): PieceDetail(issue: issue, page: model.page, credit: c,
+        case .piece(let c): PieceDetail(issue:issue,page:c.printedPage,credit:c,
+                                        onRead: { model.jump(to:c.printedPage,single:true) },
                                         onBrand: { openEntity("brand", c.brand) },
-                                        onEnquire: { go(.inquiry(kind: "piece", subject: pieceSubject(c))) },
+                                        onEnquire: { go(.inquiry(kind:"piece",subject:pieceSubject(c),page:c.printedPage)) },
                                         onShop: { onOpenBoutique($0.orgId, c.brand ?? "The boutique") })
-        case .inquiry(let kind, let subject): InquiryForm(subjectKind: kind, subject: subject, slug: issue.slug, page: model.page)
+        case .inquiry(let kind,let subject,let page): InquiryForm(subjectKind:kind,subject:subject,slug:issue.slug,page:page ?? model.spreadPages.first ?? model.page)
         }
     }
 
@@ -292,7 +422,9 @@ struct AnalystDock: View {
         case "masthead": mastheadBody(model.spreadPages)
         default:
             if entities.credits.isEmpty && faces.isEmpty && brands.isEmpty {
-                emptyLine("Pinch to read a single page. Swipe or tap the edge to turn.")
+                if model.rung == .spread {
+                    emptyLine("Pinch to read a single page. Swipe or tap the edge to turn.")
+                }
             } else if expanded {
                 fullLook
             } else {
@@ -628,12 +760,12 @@ struct AnalystDock: View {
     private var coverBody: some View {
         // Faces + feature + shop come from the name-keyed entity (reliable);
         // production comes from the cover API (email-layer ground truth).
-        let faces = coverStar?.faces ?? cover?.faces ?? []
-        let feature = coverStar?.featuredIn.first
+        let faces = readableFaces(coverStar?.faces ?? cover?.faces ?? [])
+        let feature = coverStar.flatMap(featureForReader)
         let stockists = (coverStar?.stockists.isEmpty == false ? coverStar?.stockists : cover?.stockists) ?? []
 
-        if !faces.isEmpty { FaceStrip(faces: faces, onTap: { jump(to: $0) }) }
-        if let feat = feature { featureHero(feat, label: "Their feature") }
+        if !faces.isEmpty { FaceStrip(faces:faces,onTap:openFace) }
+        if let (story,book) = feature { featureHero(story,in:book) }
         if let p = cover?.production { productionBlock(p) }
         if !stockists.isEmpty { section("Shop it in St Barth") { stockistCards(stockists) } }
 
@@ -710,45 +842,37 @@ struct AnalystDock: View {
     private var entityBody: some View {
         let isPerson = { if case .entity("person", _) = route { return true }; return false }()
 
-        // The feature story is the HEADLINE — pinned first.
-        if let e = entity, let feat = e.featuredIn.first {
-            featureHero(feat, label: isPerson ? "Their feature" : "Featured")
+        if entityLoading && entity == nil {
+            ProgressView().tint(Color.roomInkSoft)
         }
-        // Their real crops — or nothing (self-collapsing, never a black box).
-        if let e = entity, !e.faces.isEmpty { FaceStrip(faces: e.faces, onTap: { jump(to: $0) }) }
-
-        Group {
-            if entityLoading && entity == nil {
-                HStack(spacing: 8) { ProgressView().tint(Color.roomInkSoft)
-                    Text("Reading the archive…").font(.avenir(12)).foregroundStyle(Color.roomInkSoft) }
-            } else if let e = entity {
-                if isPerson {
-                    Text(e.total > 0 ? footprintLine(e) : "No footprint recorded yet.")
-                        .font(.avenir(12)).foregroundStyle(e.total > 0 ? Color.roomInkSoft : Color.roomInkFaint)
-                } else {
-                    brandCard(e)   // the Google-knowledge-panel anchor: logo + name + category + stats
-                }
-            }
+        if let e = entity {
+            let faces = readableFaces(e.faces)
+            if !faces.isEmpty { FaceStrip(faces:faces,onTap:openFace) }
+            if let (story,book) = featureForReader(e) { featureHero(story,in:book) }
         }
 
         if isPerson {
             personAnalytics
         } else {
-            // In L'Officiel's OWN words — cited published sentences about the brand.
-            if let e = entity, !e.published.isEmpty {
-                section("In L'Officiel’s words") {
-                    VStack(alignment: .leading, spacing: 12) { ForEach(e.published.prefix(4)) { quoteRow($0) } }
-                }
-            }
-            // Its pages in this issue + who it runs alongside.
             let mine = entityImagePagesInIssue
             if !mine.isEmpty {
                 section("In this issue") {
                     spreadThumbs(for: mine)
-                    Text("Tap a spread — the book turns to it.").font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 2)
                 }
             }
-            if let e = entity, !e.stockists.isEmpty { section("Shop it in St Barth") { stockistCards(e.stockists) } }
+            if let e = entity {
+                let sources = e.published.filter { model.book(slug:$0.slug,page:$0.page) != nil }
+                if !sources.isEmpty {
+                    section("From the archive") {
+                        ForEach(sources.prefix(4)) { source in
+                            if let book = model.book(slug:source.slug,page:source.page) {
+                                archiveReference(book,page:source.page)
+                            }
+                        }
+                    }
+                }
+                if !e.stockists.isEmpty { section("Shop it in St Barth") { stockistCards(e.stockists) } }
+            }
             if let e = entity, !e.alongside.isEmpty {
                 section("Appears alongside") {
                     flow(e.alongside) { name in
@@ -762,24 +886,6 @@ struct AnalystDock: View {
         }
     }
 
-    /// The brand card — a Google-knowledge-panel anchor: prominent logo, name,
-    /// category, and the quick stats. The visual anchor of the brand view.
-    private func brandCard(_ e: MagazineService.EntitySummary) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            BrandMark(brand: e.name, size: 54)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(e.name).font(.didot(23)).foregroundStyle(Color.roomInk).fixedSize(horizontal: false, vertical: true)
-                if let cat = e.category, !cat.isEmpty {
-                    Text(cat.uppercased()).font(.avenir(9, .semibold)).kerning(1.1).foregroundStyle(Color.roomRed)
-                }
-                Text(brandStats(e)).font(.avenir(11)).foregroundStyle(Color.roomInkSoft)
-            }
-            Spacer(minLength: 4)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.roomInk.opacity(0.04)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.roomHairline, lineWidth: 1))
-    }
     private func brandStats(_ e: MagazineService.EntitySummary) -> String {
         var parts = [pluralize(e.total, "appearance"), pluralize(e.issues, "issue")]
         if let ed = e.editorial, ed > 0 { parts.append("\(ed) editorial") }
@@ -787,31 +893,40 @@ struct AnalystDock: View {
         return parts.joined(separator: " · ")
     }
 
-    /// One cited published sentence. Same-issue quotes flip the book to the page;
-    /// cross-issue quotes carry the citation (the reader is bound to one issue).
-    @ViewBuilder
-    private func quoteRow(_ q: MagazineService.EntitySummary.PublishedQuote) -> some View {
-        let sameIssue = q.slug == issue.slug
-        let content = VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .top, spacing: 9) {
-                Rectangle().fill(Color.roomRed.opacity(0.6)).frame(width: 2)
-                Text("“\(q.quote)”").font(.avenir(13)).italic().foregroundStyle(Color.roomInk)
-                    .fixedSize(horizontal: false, vertical: true).lineSpacing(2)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            Text(quoteCitation(q, sameIssue: sameIssue)).font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint)
-                .padding(.leading, 11)
+    // An extracted passage can cross columns, credits and page furniture.
+    // Cite the actual page, with the original typography and photograph intact.
+    private func archiveReference(_ book:MagazineService.Issue,page:Int) -> some View {
+        Button {
+            Haptics.select()
+            model.jump(to:page,single:true,in:book)
+        } label: {
+            HStack(spacing:14) {
+                pageThumb(book,page:page,width:56)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(book.printed?.subject ?? book.title).font(.body.weight(.medium))
+                    Text(reference(book) + " · p. \(page)").font(.footnote).foregroundStyle(Color.roomInkSoft)
+                }.multilineTextAlignment(.leading)
+                Spacer(minLength:0)
+                Image(systemName:"arrow.up.right").font(.footnote)
+            }.contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
-        if sameIssue {
-            Button { Haptics.select(); jump(to: q.page) } label: { content }.buttonStyle(.plain)
-        } else {
-            content   // cross-issue: cited, not live-navigable in a single-issue reader
-        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("reader.citation.\(book.slug).\(page)")
     }
-    private func quoteCitation(_ q: MagazineService.EntitySummary.PublishedQuote, sameIssue: Bool) -> String {
-        let pub = q.slug.contains("riviera") ? "L'Officiel Riviera" : "L'Officiel St Barth"
-        return "\(pub) · p. \(q.page)" + (sameIssue ? " · tap to turn there" : "")
+
+    private func reference(_ book:MagazineService.Issue) -> String {
+        let n = book.issueNumber?.replacingOccurrences(of:"#",with:"")
+        let name = book.publisher == "lofficiel_stbarth" ? "St Barth" : book.brandName
+        return [name,n.map { "N°" + $0 },book.year.map(String.init)].compactMap{$0}.joined(separator:" · ")
+    }
+
+    private func readableFaces(_ all:[MagazineService.EntitySummary.Face]) -> [MagazineService.EntitySummary.Face] {
+        all.filter { model.book(slug:$0.slug,page:$0.page) != nil }
+    }
+
+    private func openFace(_ face:MagazineService.EntitySummary.Face) {
+        guard let book = model.book(slug:face.slug,page:face.page) else { return }
+        model.jump(to:face.page,single:true,in:book)
     }
 
     /// A PERSON panel shows analytics ABOUT the person — not the issue's random
@@ -830,12 +945,10 @@ struct AnalystDock: View {
     @ViewBuilder
     private func personDossier(_ e: MagazineService.EntitySummary, includeStockists: Bool) -> some View {
         // Their pages — from the VERIFIED crops (where they truly appear), as spreads.
-        let pages = Array(Set(e.faces.map(\.page))).sorted()
+        let pages = Array(Set(e.faces.filter { $0.slug == issue.slug }.map(\.page))).sorted()
         if !pages.isEmpty {
             section("Their pages in this issue") {
                 spreadThumbs(for: pages)
-                Text("Every spread they appear on — tap to turn the book there.")
-                    .font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 2)
             }
         }
         // THE LIFETIME — the person's whole arc across the corpus, one row per
@@ -909,31 +1022,42 @@ struct AnalystDock: View {
 
     // ─── Shared building blocks ───────────────────────────────────────────────
 
-    /// A hero row for a feature story: Didot title + spread thumbnail; tap turns
-    /// the book to its first page.
-    private func featureHero(_ f: MagazineService.EntitySummary.Feature, label: String) -> some View {
-        Button { Haptics.select(); jump(to: f.pageStart) } label: {
-            HStack(spacing: 12) {
-                CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: f.pageStart, width: 200)) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: { Color.roomHairline }
-                .frame(width: 60, height: 82).clipShape(RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.roomHairline, lineWidth: 1))
-                VStack(alignment: .leading, spacing: 3) {
-                    Eyebrow(label)
-                    Text(f.title).font(.didot(20)).tracking(-0.2).foregroundStyle(Color.roomInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(MagazineService.spreadLabel(f.pageStart, pageCount: issue.pageCount)
-                        .replacingOccurrences(of: "Cover", with: "pp. \(f.pageStart)–\(f.pageEnd)"))
-                        .font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint)
-                }
-                Spacer(minLength: 4)
-            }
-            .contentShape(Rectangle())
-            .padding(12)
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.roomHairline, lineWidth: 1))
+    private func pageThumb(_ book:MagazineService.Issue,page:Int,width:CGFloat) -> some View {
+        CachedAsyncImage(url:MagazineService.pageRenderURL(slug:book.slug,page:page,width:Int(width*3))) { image in
+            image.resizable().scaledToFit()
+        } placeholder: { Color.roomHairline }
+        .frame(width:width,height:width * 1.32)
+        .accessibilityHidden(true)
+    }
+
+    private func featureForReader(_ entity:MagazineService.EntitySummary)
+        -> (MagazineService.EntitySummary.Feature,MagazineService.Issue)? {
+        let matches = entity.featuredIn.compactMap { story in
+            model.volume(for:story,references:entity.byIssue).map { (story,$0) }
+        }
+        return matches.first(where:{ $0.1.slug == issue.slug }) ?? matches.first
+    }
+
+    private func featureHero(_ f:MagazineService.EntitySummary.Feature,in book:MagazineService.Issue) -> some View {
+        Button {
+            Haptics.select()
+            model.jump(to:f.pageStart,in:book)
+        } label: {
+            HStack(spacing:15) {
+                pageThumb(book,page:f.pageStart,width:92)
+                VStack(alignment:.leading,spacing:5) {
+                    Eyebrow(reference(book))
+                    Text(f.title).font(.didot(23)).foregroundStyle(Color.roomInk)
+                        .fixedSize(horizontal:false,vertical:true)
+                    Text(f.pageStart == f.pageEnd ? "p. \(f.pageStart)" : "pp. \(f.pageStart)–\(f.pageEnd)")
+                        .font(.footnote).foregroundStyle(Color.roomInkSoft)
+                }.multilineTextAlignment(.leading)
+                Spacer(minLength:0)
+                Image(systemName:"arrow.up.right").font(.footnote)
+            }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("reader.feature.\(book.slug).\(f.pageStart)")
     }
 
     private func stockistCards(_ list: [MagazineService.EntitySummary.Stockist]) -> some View {
@@ -974,15 +1098,12 @@ struct AnalystDock: View {
     private func pieceRow(_ c: MagazineService.GarmentCredit) -> some View {
         Button { Haptics.select(); go(.piece(c)) } label: {
             HStack(spacing: 8) {
-                Rectangle().fill(Color.roomRed.opacity(0.6)).frame(width: 2, height: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(c.product ?? c.category ?? "Look").font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
-                    if let brand = c.brand {
-                        Text(brand.uppercased()).font(.avenir(9, .semibold)).kerning(1).foregroundStyle(Color.roomInkFaint)
-                    }
+                VStack(alignment:.leading,spacing:3) {
+                    Text(c.creditName).font(.body).foregroundStyle(Color.roomInk)
+                    if let line = c.detail { Text(line).font(.subheadline).foregroundStyle(Color.roomInkSoft) }
                 }
-                Spacer(minLength: 6)
-                Text("the piece").font(.avenir(9, .medium)).foregroundStyle(Color.roomRed)
+                Spacer(minLength:6)
+                Text("p. \(c.printedPage)").font(.footnote).foregroundStyle(Color.roomInkSoft)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.roomInkFaint)
             }
             .contentShape(Rectangle()).padding(.vertical, 6)
@@ -1050,16 +1171,11 @@ struct AnalystDock: View {
                     let onSpread = g.pages.contains { model.spreadPages.contains($0) }
                     Button { Haptics.select(); jump(to: g.anchor) } label: {
                         VStack(spacing: 4) {
-                            CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: g.anchor, width: 160)) { img in
-                                img.resizable().scaledToFill()
-                            } placeholder: { Color.roomHairline }
-                            .frame(width: 52, height: 72).clipShape(RoundedRectangle(cornerRadius: 5))
-                            .overlay(RoundedRectangle(cornerRadius: 5)
-                                .stroke(onSpread ? Color.roomRed : Color.roomHairline, lineWidth: onSpread ? 2 : 1))
+                            pageThumb(issue,page:g.anchor,width:80)
                             // Avenir, not Didot: the HTF face ships OLDSTYLE
                             // figures whose descender digits read as superscript
                             // soup at 12pt ("PP.36–37" — owner: "hard to read").
-                            Text(g.label).font(.avenir(10, .medium)).monospacedDigit()
+                            Text(g.label).font(.caption).monospacedDigit()
                                 .foregroundStyle(onSpread ? Color.roomRed : Color.roomInkFaint)
                         }
                     }
@@ -1131,99 +1247,117 @@ struct AnalystDock: View {
         DepthBadge(key: key, label: label, depth: depth, openKey: $openBadge, content: content)
     }
 
-    // ─── Footer: the issue's totals, each one a portal ────────────────────────
-    //
-    // These three counts were the best buttons on the sheet and they were dead
-    // text (tenet 1: "never ship a static number"). Same contract as every other
-    // badge; the expansion opens ABOVE the row so the row itself — the parent
-    // context — never moves off screen.
-    @ViewBuilder
-    private var footer: some View {
-        let t = model.totals
-        if t.brands + t.people + t.credits > 0 {
-            Divider().overlay(Color.roomHairline)
-            VStack(alignment: .leading, spacing: 0) {
-                if let key = openBadge, key.hasPrefix("issue:") {
-                    issueExpansion(key)
-                        .padding(.horizontal, 20).padding(.top, 12)
-                }
-                HStack(spacing: 8) {
-                    issueBadge("issue:brands",  "Brands",  t.brands)
-                    issueBadge("issue:people",  "People",  t.people)
-                    issueBadge("issue:credits", "Credits", t.credits)
-                }
-                .padding(.horizontal, 20).padding(.vertical, 10)
-            }
+    // The issue index is reached from the printed page. The selected list
+    // uses the reader's one vertical scroll area and the same Back control.
+    private func items(_ part:IssuePart) -> [MagazineService.IssueIndex.Entry] {
+        switch part {
+        case .brands: return model.index.brands
+        case .people: return model.index.people
+        case .pieces: return model.index.pieces
         }
     }
 
-    /// One issue-total badge. Compact (three across) but behaviourally IDENTICAL
-    /// to every other badge — same state, same toggle, same reversibility.
-    private func issueBadge(_ key: String, _ label: String, _ count: Int) -> some View {
-        let isOpen = openBadge == key
-        return Button {
-            Haptics.select()
-            withAnimation(.easeInOut(duration: 0.22)) { openBadge = isOpen ? nil : key }
-        } label: {
-            VStack(spacing: 1) {
-                Text("\(count)").font(.didot(19)).monospacedDigit().foregroundStyle(Color.roomInk)
-                Text(label.uppercased()).font(.avenir(8, .semibold)).kerning(0.9)
-                    .foregroundStyle(Color.roomInkFaint)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)                      // HIG 44pt floor
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
+    private var indexName:String {
+        let n=issue.issueNumber?.replacingOccurrences(of:"#",with:"")
+        return n.map { "Issue " + $0 + " · Index" } ?? "Issue index"
     }
 
-    /// The opened issue-total, drawn from the SAME in-memory entity map the
-    /// counts are computed from — real names, never a sample (tenet 8).
-    @ViewBuilder
-    private func issueExpansion(_ key: String) -> some View {
-        let names = issueNames(for: key)
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(key == "issue:brands" ? "Every brand in this issue"
-                       : key == "issue:people" ? "Every name in this issue"
-                                               : "Every credit in this issue")
-            if names.isEmpty {
-                emptyLine("Not tagged in this issue yet.")
-            } else {
-                // 168pt held ~4 rows of a 161-brand list and the inner scroll
-                // fought the sheet drag — the tail was unreachable (owner:
-                // "clicked 161 brands and can't reach them"). Give the list
-                // real height and visible indicators; the badge is a toggle,
-                // closing it recovers the room.
-                ScrollView {
-                    flow(names) { n in
-                        Button { Haptics.select()
-                                 openEntity(key == "issue:brands" ? "brand" : "person", n) }
-                            label: { pill(n) }
-                            .buttonStyle(.plain)
+    @ViewBuilder private var footer:some View {
+        if route == .spread && IssuePart.allCases.contains(where:{ !items($0).isEmpty }) {
+            VStack(alignment:.leading,spacing:8) {
+                Divider()
+                Eyebrow(indexName,color:Color.roomInkSoft).padding(.top,10)
+                indexChoices(nil)
+            }
+            .padding(.horizontal,Edition.margin)
+        }
+    }
+
+    private func indexChoices(_ chosen:IssuePart?) -> some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout(spacing:8))
+        return layout {
+            ForEach(IssuePart.allCases,id:\.self) { part in
+                let count = items(part).count
+                let selected = chosen == part
+                if count > 0 {
+                    Button {
+                        Haptics.select()
+                        model.visit(.index(part))
+                    } label: {
+                        ViewThatFits(in:.horizontal) {
+                            HStack(alignment:.firstTextBaseline,spacing:6) {
+                                Text("\(count)").monospacedDigit()
+                                Text(part.rawValue)
+                            }.fixedSize(horizontal:true,vertical:false)
+                            VStack(spacing:3) {
+                                Text("\(count)").monospacedDigit()
+                                Text(part.rawValue)
+                            }
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth:.infinity,minHeight:44)
+                        .contentShape(Rectangle())
+                        .foregroundStyle(selected ? Color.roomRed : Color.roomInk)
+                        .overlay(alignment:.bottom) {
+                            Rectangle().fill(selected ? Color.roomRed : Color.roomHairline).frame(height:1)
+                        }
                     }
-                    .padding(.bottom, 8)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(count) \(part.rawValue) in this issue")
+                    .accessibilityIdentifier("reader.index."+part.rawValue.lowercased())
+                    .accessibilityAddTraits(selected ? .isSelected:[])
                 }
-                .frame(maxHeight: 360)
-                .scrollIndicators(.visible)
             }
         }
     }
 
-    /// Deduped, sorted names behind each total — computed from `model.entities`,
-    /// the same source `MagazineService.totals` counts, so the badge can never
-    /// disagree with the number printed on it.
-    private func issueNames(for key: String) -> [String] {
-        var seen = Set<String>(); var out: [String] = []
-        for (_, e) in model.entities.sorted(by: { $0.key < $1.key }) {
-            let src: [String]
-            switch key {
-            case "issue:brands":  src = e.brands.map(\.name)
-            case "issue:people":  src = e.people.filter(\.isFace).map(\.name)
-            default:              src = e.credits.compactMap { $0.brand }
+    private func indexBody(_ part:IssuePart) -> some View {
+        VStack(alignment:.leading,spacing:0) {
+            indexChoices(part)
+            ForEach(items(part)) { item in
+                HStack(spacing:12) {
+                    if part != .pieces {
+                        Button {
+                            Haptics.select()
+                            openEntity(part == .brands ? "brand" : "person",item.name)
+                        } label: {
+                            Text(item.name).font(.body)
+                                .frame(maxWidth:.infinity,minHeight:48,alignment:.leading)
+                                .multilineTextAlignment(.leading).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("reader.entry."+item.id)
+                    }
+                    Button {
+                        Haptics.select()
+                        model.jump(to:item.page,single:true)
+                    } label: {
+                        HStack(spacing:12) {
+                            if part == .pieces {
+                                pageThumb(issue,page:item.page,width:48)
+                                VStack(alignment:.leading,spacing:3) {
+                                    Text(item.name).font(.body)
+                                    if let line = item.description {
+                                        Text(line).font(.subheadline).foregroundStyle(Color.roomInkSoft)
+                                    }
+                                }.multilineTextAlignment(.leading)
+                                Spacer(minLength:0)
+                            }
+                            HStack(spacing:7) {
+                                Text("p. \(item.page)").font(.subheadline).monospacedDigit()
+                                Image(systemName:"arrow.up.right").font(.caption)
+                            }.foregroundStyle(Color.roomRed).fixedSize()
+                        }
+                        .frame(minWidth:48,minHeight:48).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.name + ", page \(item.page)")
+                    .accessibilityIdentifier("reader.print.\(part.rawValue.lowercased())."+item.id)
+                }
+                .padding(.vertical,4)
+                Divider()
             }
-            for n in src where !n.isEmpty && seen.insert(n.lowercased()).inserted { out.append(n) }
         }
-        return out.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     // ─── Small primitives ─────────────────────────────────────────────────────
@@ -1368,48 +1502,25 @@ struct AnalystDock: View {
     }
     private func pluralize(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
     private func pieceSubject(_ c: MagazineService.GarmentCredit) -> String {
-        [c.brand, c.product ?? c.category].compactMap { $0 }.joined(separator: " ")
+        [c.creditName,c.detail,"p. \(c.printedPage)"].compactMap { $0 }.joined(separator:" · ")
     }
 
     // ─── Actions / data ───────────────────────────────────────────────────────
 
-    private var snapshot: NavSnapshot { .init(route: route, page: model.page, rung: model.rung, activePage: model.activePage) }
-    private func pushHistory() { history.append(snapshot); if history.count > 24 { history.removeFirst() } }
-
-    /// Drill to a route (piece/story/entity/inquiry/cover) — records the scene.
-    private func go(_ dest: DockRoute) { pushHistory(); route = dest }
-
-    /// Turn the book to a page from within the dock — records the scene so Back
-    /// restores where you were (L13), even for an accidental thumbnail tap.
-    private func jump(to page: Int) {
-        pushHistory()
-        programmatic = true
-        model.flip(to: page)
-        route = .spread
-    }
-
-    /// Restore the WHOLE scene (route + book position). Empty history = spread.
-    private func back() {
-        guard let s = history.popLast() else { route = .spread; return }
-        Haptics.select()
-        if s.page != model.page || s.rung != model.rung || s.activePage != model.activePage {
-            programmatic = (s.page != model.page)
-            model.restore(page: s.page, rung: s.rung, activePage: s.activePage)
-        }
-        route = s.route
-    }
+    private func go(_ dest: DockRoute) { model.visit(dest) }
+    private func jump(to page: Int) { model.jump(to:page) }
     private func openEntity(_ kind: String, _ name: String?) {
         guard let name, !name.isEmpty else { return }
-        entity = nil
         go(.entity(kind: kind, name: name))
     }
     private func loadRouteData() async {
         guard case .entity(let kind, let name) = route else { return }
-        // Guard on kind + name: James Perse is a person AND a brand on one
-        // cover, and a name-only cache served the wrong dossier (audit #9).
-        if let e = entity, e.name.lowercased() == name.lowercased(), e.type == kind { return }
-        entityLoading = true; defer { entityLoading = false }
-        entity = try? await MagazineService.entitySummary(type: kind, name: name)
+        let key = route.key
+        guard model.summaries[key] == nil else { return }
+        entityLoading = true
+        defer { entityLoading = false }
+        let summary = try? await MagazineService.entitySummary(type:kind,name:name)
+        if !Task.isCancelled { model.summaries[key] = summary }
     }
 
     private struct SpreadGroup: Identifiable { let anchor: Int; let label: String; var pages: [Int]; var id: Int { anchor } }
@@ -1465,29 +1576,48 @@ private struct PieceDetail: View {
     let issue: MagazineService.Issue
     let page: Int
     let credit: MagazineService.GarmentCredit
+    var onRead: () -> Void
     var onBrand: () -> Void
     var onEnquire: () -> Void
     var onShop: (MagazineService.ShopLink) -> Void = { _ in }
 
+    @ObservedObject private var closet = Closet.shared
+    @State private var confirming = false
     @State private var ordering = false
     @State private var result: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            packshot                                  // the image slot — always reserved
-            VStack(alignment: .leading, spacing: 6) {
-                if let brand = credit.brand {
-                    Button { Haptics.select(); onBrand() } label: {
-                        HStack(spacing: 7) {
-                            BrandMark(brand: brand, size: 20)
-                            Text(brand.uppercased()).font(.avenir(11, .semibold)).kerning(1.4).foregroundStyle(Color.roomRed)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-                Text(credit.product ?? credit.category ?? "Look").font(.didot(26)).tracking(-0.2).foregroundStyle(Color.roomInk)
-                if let cat = credit.category { Text(cat.capitalized).font(.avenir(12)).foregroundStyle(Color.roomInkSoft) }
+            if let url = credit.packshot.flatMap(URL.init(string:)) {
+                CachedAsyncImage(url:url) { image in
+                    image.resizable().scaledToFit().frame(maxHeight:260)
+                } placeholder: { EmptyView() }
             }
+            if let brand = credit.brand {
+                Button { Haptics.select(); onBrand() } label: {
+                    HStack(spacing:12) {
+                        BrandMark(brand:brand,size:38)
+                        Text(brand).font(Edition.title)
+                        Spacer(minLength:0)
+                        Image(systemName:"chevron.right").font(.footnote)
+                    }.frame(minHeight:44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            if let detail = credit.detail { Text(detail).font(.body) }
+            Button { Haptics.select(); onRead() } label: {
+                VStack(alignment:.leading,spacing:9) {
+                    CachedAsyncImage(url:MagazineService.pageURL(slug:issue.slug,page:page)) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: { Color.roomHairline.frame(height:270) }
+                    HStack {
+                        Text("View printed credit · p. \(page)").font(.subheadline)
+                        Spacer()
+                        Image(systemName:"arrow.up.right")
+                    }.frame(minHeight:44)
+                }.foregroundStyle(Color.roomInk).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("reader.piece.page")
             // The exact piece — real products in a house-run boutique (the closed
             // loop). Leads over the "on request" facade because it's concrete.
             if !credit.shop.isEmpty {
@@ -1498,67 +1628,45 @@ private struct PieceDetail: View {
                     }
                 }
             }
-            VStack(spacing: 0) {
-                RootedValueView(label: "price", value: "on request", status: .facade)
-                RootedValueView(label: "size", value: "on request", status: .facade)
-                RootedValueView(label: "availability", value: "sourcing…", status: .pending)
+            Divider()
+            let existing = closet.items.first {
+                $0.slug == issue.slug && $0.page == page && $0.product == (credit.product ?? credit.category ?? "Look")
             }
-            Button { placeOrder() } label: {
-                Group {
-                    if ordering { ProgressView().tint(Color.roomBackground) }
-                    else { Text(result ?? "Order — brought by your concierge") }
+            GlassEffectContainer(spacing:12) {
+                HStack(spacing:12) {
+                    Button {
+                        Haptics.select()
+                        if let existing { closet.remove(existing) }
+                        else { closet.save(credit,issue:issue,page:page) }
+                    } label: {
+                        Label(existing == nil ? "Save" : "Saved",systemImage:existing == nil ? "bookmark" : "bookmark.fill")
+                            .frame(maxWidth:.infinity,minHeight:44)
+                    }
+                    .accessibilityLabel(existing == nil ? "Save to Closet" : "Remove from Closet")
+                    Button { Haptics.select(); onEnquire() } label: {
+                        Label("Ask",systemImage:"bubble.left")
+                            .frame(maxWidth:.infinity,minHeight:44)
+                    }
+                    .accessibilityLabel("Ask about this piece")
                 }
-                .font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
+                .buttonStyle(.glass)
+            }
+            Button { confirming = true } label: {
+                HStack {
+                    if ordering { ProgressView() }
+                    Text(result ?? "Request sourcing").font(.subheadline)
+                    Spacer()
+                    if result == nil { Image(systemName:"chevron.right").font(.caption) }
+                }.frame(minHeight:44).contentShape(Rectangle())
             }
             .buttonStyle(.plain).disabled(ordering || (result != nil && result != "Try again"))
-
-            Button { Haptics.select(); onEnquire() } label: {
-                Text("Ask the concierge about this piece").font(.avenir(12, .medium)).foregroundStyle(Color.roomInk)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-
-            HStack(spacing: 8) {
-                secondary("Save", "bookmark") { Haptics.select(); Closet.shared.save(credit, issue: issue, page: page) }
-                secondary("Closet", "square.grid.2x2") { Haptics.commit(); Closet.shared.save(credit, issue: issue, page: page) }
+            .confirmationDialog("Send this piece and its print reference to L’Officiel?",isPresented:$confirming,titleVisibility:.visible) {
+                Button("Send sourcing request") { placeOrder() }
+                Button("Cancel",role:.cancel) {}
+            } message: {
+                Text("The concierge will need to check size, price and availability.")
             }
         }
-    }
-    /// The packshot frame — always reserved. A real image on paper-white when we
-    /// hold one; otherwise a DESIGNED empty state (never a gray skeleton): a thin
-    /// frame, the brand's mark, "packshot on the way".
-    @ViewBuilder
-    private var packshot: some View {
-        ZStack {
-            if let url = credit.packshot, let u = URL(string: url) {
-                CachedAsyncImage(url: u) { img in img.resizable().scaledToFit() }
-                placeholder: { Color.white.overlay(ProgressView().tint(Color.roomInkSoft)) }
-                .background(Color.white)
-            } else {
-                VStack(spacing: 8) {
-                    if let b = credit.brand { BrandMark(brand: b, size: 34) }
-                    else { Image(systemName: "camera.aperture").font(.system(size: 26)).foregroundStyle(Color.roomInkFaint) }
-                    Text("Packshot on the way").font(.avenir(9, .medium)).kerning(0.5).foregroundStyle(Color.roomInkFaint)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 200)
-        .background(Color.roomBackground)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func secondary(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) { Image(systemName: icon).font(.system(size: 15)); Text(title).font(.avenir(9, .medium)) }
-                .foregroundStyle(Color.roomInk).frame(maxWidth: .infinity, minHeight: 48)
-                .glassEffect(.regular, in: .rect(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
     }
 
     /// One real product row: packshot + name + "€price · in the boutique". Tap
@@ -1568,8 +1676,7 @@ private struct PieceDetail: View {
             CachedAsyncImage(url: link.image.flatMap { URL(string: $0) }) { img in
                 img.resizable().scaledToFill()
             } placeholder: { Color.roomHairline }
-            .frame(width: 52, height: 66).clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline, lineWidth: 1))
+            .frame(width:52,height:66).clipped()
             VStack(alignment: .leading, spacing: 3) {
                 Text(link.productName).font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
                     .fixedSize(horizontal: false, vertical: true).lineLimit(2)

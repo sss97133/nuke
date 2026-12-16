@@ -10,9 +10,18 @@ struct GuideMap: View {
     @Environment(\.dismiss) private var dismiss
     @State private var anotherListing: GuideEvent?
     @State private var fitAll = false
+    @State private var framed = false
     private var directory: IslandPin? { origin == nil ? store.directoryPin : nil }
+    // An event reached from the programme inherits its exact date and
+    // period. A saved idea on another date opens its own day, without
+    // moving the reader's underlying Guide or changing its filters.
+    private var followsProgramme:Bool {
+        guard let origin else { return true }
+        return origin.day == store.day && store.mapEvents.contains(where:{ $0.id == origin.id })
+    }
+    private var scopedEvening:Bool { followsProgramme && store.eveningOnly }
     private var itinerary: [GuideEvent] {
-        guard let origin else { return store.mapEvents }
+        guard let origin, !followsProgramme else { return store.mapEvents }
         return [origin] + store.events.filter {
             $0.day == origin.day && $0.id != origin.id &&
             (origin.day != store.today || (!$0.finished(store.now) && !$0.daytimeToCheck(store.now)))
@@ -22,15 +31,12 @@ struct GuideMap: View {
         if let origin {
             if origin.id == event.id { dismiss() }
             else { anotherListing = event }
-        } else { store.sheet = .event(event.id,.map) }
+        } else { store.follow(.event(event.id,.map)) }
     }
 
     @Environment(GuideStore.self) private var store
     @State private var camera: MapCameraPosition = .automatic
     @State private var imagery = true
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var scheme
     @State private var selection: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -44,7 +50,6 @@ struct GuideMap: View {
     @State private var mapSize: CGSize = .zero
     @State private var footprint: Footprint?
     private var hasFrame:Bool { footprint != nil && mapSize.width > 0 }
-    @State private var expanded = false
     private var visiblePlaces: [IslandEdition.Place] {
         // The Map is measured inside its safeAreaInset. It already excludes
         // the programme, including when the list is expanded.
@@ -65,112 +70,153 @@ struct GuideMap: View {
     }
     private func fit() {
         if origin == nil { store.directoryPin = nil; store.mapFocus = nil }
+        if split == .map { resize(.both) }
         fitAll = true
         frameDay()
     }
 
-    private func trayHeight(_ available:CGFloat) -> CGFloat {
-        expanded ? available*0.68 : min(408,max(202,available*0.47))
+    // The chart ends where the programme starts. Changes in the set of
+    // visible pins never resize the chart (which would change that set again).
+    private enum Split { case map, both, listings }
+    @State private var split:Split = .both
+    @State private var rowsAtExpansion = 0
+    @GestureState private var drag:CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var type
+    private var expanded:Bool { split == .listings }
+    private var movement:Animation? { reduceMotion ? nil:.smooth(duration:0.3) }
+    private var focusedVisit:Bool { origin != nil ? !fitAll : store.mapFocus != nil }
+
+    private func listHeight(_ available:CGFloat) -> CGFloat {
+        let minimum:CGFloat = type.isAccessibilitySize ? 108:68
+        let most = max(minimum,available - 231)
+        let resting = min(most,max(minimum,min(available * (focusedVisit ? 0.32:0.45),focusedVisit ? 234:366)))
+        // Snapshot the list at gesture commit. A lone address doesn't need
+        // a blank half-screen, and measuring the changing viewport here
+        // would create a feedback loop with the map's own projection.
+        let cap = rowsAtExpansion == 0 || type >= .xxLarge ? most :
+            min(most,max(resting + 44,CGFloat(rowsAtExpansion) * 112 + (origin == nil ? 160:115)))
+        let normal = split == .map ? minimum : expanded ? cap : resting
+        return min(most,max(minimum,normal - drag))
     }
 
-    private func panel(wide:Bool, height:CGFloat) -> some View {
-        let rows = addresses
-        let overImage = imagery && !wide && !opaque && contrast != .increased
-        let context = MapProgrammeSummary(events:rows,day:origin?.day ?? store.day,
-            today:store.today,evening:origin == nil && store.eveningOnly)
-        return VStack(alignment:.leading,spacing:0) {
-            HStack(spacing:8) {
-                let caption = VStack(alignment:.leading,spacing:1) {
-                    Text(context.title).font(.subheadline.weight(.semibold))
-                    Text(context.detail).font(.caption.weight(.medium))
-                        .monospacedDigit().foregroundStyle(.secondary)
-                }.lineLimit(1).minimumScaleFactor(0.82)
-                if !wide {
-                    Button {
-                        withAnimation(reduceMotion ? nil:.smooth) { expanded.toggle() }
-                    } label: {
-                        HStack(spacing:11) {
-                            Image(systemName:expanded ? "chevron.down" : "chevron.up").font(.footnote.weight(.semibold))
-                            caption
-                        }.frame(maxWidth:.infinity,minHeight:52,alignment:.leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                      .accessibilityLabel((expanded ? "Reduce":"Expand") + " list, " + context.accessibility)
-                      .accessibilityIdentifier("map.scope")
-                } else {
-                    caption.frame(maxWidth:.infinity,minHeight:52,alignment:.leading)
-                        .accessibilityElement(children:.combine).accessibilityIdentifier("map.scope")
-                }
-                if origin == nil {
-                    AreaPicker()
-                        .frame(maxWidth:125,alignment:.trailing)
-                }
-            }.frame(minHeight:52).padding(.horizontal,18)
-                .contentShape(Capsule())
-                .glassEffect(.regular.interactive(),in:Capsule())
-                .padding(.horizontal,12).padding(.top,wide ? 8:0).padding(.bottom,5)
-                .gesture(DragGesture(minimumDistance:16).onEnded { v in
-                    guard !wide, abs(v.translation.height) > 24 else { return }
-                    withAnimation(reduceMotion ? nil:.smooth) { expanded = v.translation.height < 0 }
-                })
-            if !hasFrame && !mapped.isEmpty {
-                ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity)
-            } else if rows.isEmpty {
-                VStack(spacing:12) {
-                    Text(mapped.isEmpty ? "No mapped places" : "No places in this area").font(.didot(24)).fixedSize(horizontal:false,vertical:true)
-                    if !mapped.isEmpty {
-                        Button("Show all pins",action:fit).buttonStyle(.glass)
-                    } else if !store.area.isEmpty && origin == nil {
-                        Button("Show all areas") { store.area = "" }.buttonStyle(.glass)
-                    } else if origin == nil && store.eveningOnly { EveningSwitch() }
-                    else if origin == nil {
-                        Button("Full programme") { store.tab = .guide }.buttonStyle(.glass)
-                    }
-                }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                    .glassEffect(.regular,in:.rect(cornerRadius:30)).padding(.horizontal,12)
+    private func resize(_ next:Split) {
+        guard next != split else { return }
+        if next == .listings { rowsAtExpansion = addresses.count }
+        withAnimation(movement) { split = next }
+        Haptics.select()
+    }
+
+    private var handle:some Gesture {
+        DragGesture(minimumDistance:8,coordinateSpace:.global)
+            .updating($drag) { v,state,_ in state = v.translation.height }
+            .onEnded { v in
+                let y = v.predictedEndTranslation.height
+                guard abs(y) > 32 else { return }
+                if y < 0 { resize(split == .map && y > -240 ? .both:.listings) }
+                else { resize(expanded && y < 280 ? .both:.map) }
+            }
+    }
+
+    @ViewBuilder private func scope(_ context:MapProgrammeSummary,wide:Bool) -> some View {
+        let caption = VStack(alignment:.leading,spacing:2) {
+            Text(context.title).font(.subheadline.weight(.semibold))
+            Text(context.detail).font(.caption).monospacedDigit().foregroundStyle(Color.roomInkSoft)
+        }
+        .lineLimit(type.isAccessibilitySize ? 2:1).minimumScaleFactor(0.82)
+        HStack(spacing:10) {
+            if wide {
+                caption.frame(maxWidth:.infinity,minHeight:52,alignment:.leading)
+                    .accessibilityElement(children:.combine).accessibilityIdentifier("map.scope")
             } else {
-                ScrollViewReader { reader in
-                    ScrollView {
-                        VStack(alignment:.leading,spacing:0) {
-                            VStack(alignment:.leading,spacing:0) {
-                                ForEach(rows) { event in
-                                    if event.id != rows.first?.id {
-                                        Divider().padding(.leading,19).padding(.trailing,104)
-                                    }
-                                    row(event,singleArea:context.area != nil)
-                                }
-                            }.background {
-                                // Keep the text on one continuous reading surface.
-                                // Each separate opening control lenses the chart directly.
-                                Color.clear.glassEffect(overImage ? .clear.tint(.black.opacity(0.56)):.regular,in:.rect(cornerRadius:34))
-                                    .padding(.trailing,86)
-                            }
-                            .environment(\.colorScheme,overImage ? .dark:scheme)
-                            if origin == nil {
-                                Button { store.tab = .guide } label: {
-                                    HStack {
-                                        Text("Full programme")
-                                        Spacer()
-                                        let missing = itinerary.count - mapped.count
-                                        if missing > 0 {
-                                            Text("\(missing) without a pin").foregroundStyle(.secondary)
-                                        }
-                                        Image(systemName:"arrow.right")
-                                    }
-                                    .font(.subheadline.weight(.medium))
-                                    .frame(minHeight:47).padding(.horizontal,18)
-                                }.buttonStyle(.plain)
-                                    .accessibilityIdentifier("map.programme")
-                                    .glassEffect(.regular.interactive()).padding(.top,10)
-                            }
-                        }.padding(.horizontal,12).padding(.bottom,22)
-                    }.clipped().onChange(of:rows.first?.id) { _,id in
-                        if let id { reader.scrollTo(id,anchor:.top) }
+                Button { resize(expanded ? .both:.listings) } label: {
+                    HStack(spacing:10) {
+                        caption
+                        Image(systemName:"chevron.up").font(.caption.weight(.bold))
+                            .rotationEffect(.degrees(expanded ? 180:0))
                     }
+                    .frame(maxWidth:.infinity,minHeight:54,alignment:.leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((expanded ? "Reduce":"Expand") + " list, " + context.accessibility)
+                .accessibilityIdentifier("map.scope")
+                .accessibilityAction(named:"Show more map") { resize(.map) }
+            }
+            if origin == nil {
+                AreaPicker().frame(maxWidth:type.isAccessibilitySize ? 146:128,alignment:.trailing)
+            }
+        }
+        .padding(.horizontal,Edition.margin)
+        .padding(.top,wide ? 0:11)
+        .overlay(alignment:.top) {
+            if !wide {
+                Capsule().fill(.tertiary).frame(width:36,height:4).padding(.top,7)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+        .highPriorityGesture(handle,isEnabled:!wide)
+    }
+
+    private func panel(wide:Bool) -> some View {
+        let rows = addresses
+        let context = MapProgrammeSummary(events:rows,day:origin?.day ?? store.day,
+            today:store.today,evening:scopedEvening)
+        return VStack(alignment:.leading,spacing:0) {
+            scope(context,wide:wide)
+            Divider()
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment:.leading,spacing:0) {
+                        if !hasFrame && !mapped.isEmpty {
+                            ProgressView().frame(maxWidth:.infinity).padding(.vertical,24)
+                        } else if rows.isEmpty {
+                            emptyList
+                        } else {
+                            ForEach(rows) { event in
+                                row(event,singleArea:context.area != nil)
+                                Divider()
+                            }
+                        }
+                        if origin == nil {
+                            Button { store.tab = .guide } label: {
+                                HStack {
+                                    Text("Full programme")
+                                    Spacer()
+                                    let missing = itinerary.count - mapped.count
+                                    if missing > 0 {
+                                        Text("\(missing) without a pin").foregroundStyle(.secondary)
+                                    }
+                                    Image(systemName:"arrow.right")
+                                }.font(.subheadline.weight(.medium)).frame(minHeight:52).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityIdentifier("map.programme")
+                        }
+                    }
+                    .padding(.horizontal,Edition.margin)
+                    .padding(.bottom,12)
+                }
+                .accessibilityIdentifier("map.list")
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of:selection) { _,id in
+                    if let id { reader.scrollTo(id,anchor:.top) }
                 }
             }
         }
-        .frame(maxWidth:.infinity,alignment:.topLeading)
-        .frame(height:wide ? nil : trayHeight(height))
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .background(Color.roomBackground)
+        .clipped()
+    }
+
+    private var emptyList:some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text(mapped.isEmpty ? "No mapped places" : "No places in this area")
+                .font(.didot(26,relativeTo:.title3)).fixedSize(horizontal:false,vertical:true)
+            if !mapped.isEmpty {
+                Button("Show all pins",action:fit)
+            } else if !store.area.isEmpty && origin == nil {
+                Button("Show all areas") { store.area = "" }
+            } else if origin == nil && store.eveningOnly { EveningSwitch() }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,18)
     }
 
     @ViewBuilder private func mapClock(_ event:GuideEvent) -> some View {
@@ -182,11 +228,11 @@ struct GuideMap: View {
     private func row(_ event:GuideEvent,singleArea:Bool) -> some View {
         let place = event.place
         let focused = selection == event.id
-        return HStack(spacing:8) {
-            Button { if focused { openListing(event) } else { choose(event) } } label: {
+        return Button { openListing(event) } label: {
+            HStack(spacing:14) {
                 VStack(alignment:.leading,spacing:3) {
                     HStack(spacing:6) {
-                        Text(place.name).font(.didot(23,relativeTo:.title2))
+                        Text(place.name).font(Edition.title)
                             .fixedSize(horizontal:false,vertical:true)
                         if focused {
                             Image(systemName:"mappin.circle.fill").font(.footnote)
@@ -213,43 +259,44 @@ struct GuideMap: View {
                     if expanded && focused, let take = event.programme.take {
                         Text(take).font(.footnote).fixedSize(horizontal:false,vertical:true)
                     }
-                }.frame(maxWidth:.infinity,minHeight:60,alignment:.leading).padding(.vertical,9)
-                    .padding(.horizontal,20).contentShape(.rect(cornerRadius:30))
-            }.buttonStyle(.plain)
-                .accessibilityAddTraits(focused ? .isSelected:[])
-                .accessibilityHint(focused ? "Opens listing":"Centre on this address")
-            Button { openListing(event) } label: {
-                VenueBubble(place:place)
-            }.buttonStyle(.plain).accessibilityLabel("Open " + event.title)
-        }.padding(.vertical,4).id(event.id)
+                }.frame(maxWidth:.infinity,minHeight:60,alignment:.leading)
+                if !type.isAccessibilitySize {
+                    VenueBubble(place:place)
+                }
+            }.padding(.vertical,12).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open " + event.title)
+        .accessibilityValue(place.name + ", " + place.area + ", " + event.mapTime(at:store.now))
+        .accessibilityAddTraits(focused ? .isSelected:[])
+        .contextMenu {
+            Button("Centre on map",systemImage:"scope") { choose(event) }
+            Button("Open listing",systemImage:"arrow.up.right") { openListing(event) }
+        }
+        .accessibilityAction(named:"Centre on map") { choose(event) }
+        .id(event.id)
     }
 
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.fitsGuideColumns
-            // Float the glass scope above the chart. Reserve that edge
-            // in MapKit too, keeping its attribution and fitted pins clear.
-            let overlap:CGFloat = wide || directory != nil ? 0 : trayHeight(geo.size.height)
-            let layout = wide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:-overlap))
+            let layout = wide ? AnyLayout(HStackLayout(spacing:0)):AnyLayout(VStackLayout(spacing:0))
             layout {
-                map
+                chart(topInset:geo.safeAreaInsets.top)
                     .safeAreaInset(edge:.top,spacing:0) {
-                        Color.clear.frame(height:wide ? 0:geo.safeAreaInsets.top+51).allowsHitTesting(false)
-                    }
-                    .safeAreaInset(edge:.bottom, spacing:0) {
-                        Color.clear.frame(height:overlap).allowsHitTesting(false)
+                        Color.clear.frame(height:geo.safeAreaInsets.top+56).allowsHitTesting(false)
                     }
                     .overlay(alignment:.top) { top.padding(.top,geo.safeAreaInsets.top+6) }
-                    .overlay(alignment:.bottomTrailing) { controls.padding(.bottom,overlap) }
                     .overlay(alignment:.bottomLeading) {
                         if directory == nil && places.contains(where:\.usesOpenStreetMap) {
                             Link("Pins © OpenStreetMap contributors",destination:URL(string:"https://www.openstreetmap.org/copyright")!)
                                 .font(.caption2.weight(.medium)).tint(.primary)
                                 .padding(.horizontal,9).padding(.vertical,6)
-                                .background(.regularMaterial,in:Capsule()).padding(.leading,10).padding(.bottom,33 + overlap)
+                                .background(.regularMaterial,in:Capsule()).padding(.leading,10).padding(.bottom,33)
                         }
                     }
                     .frame(width:wide ? geo.size.width * 0.5:nil)
+                    .clipped()
                 if let pin = directory {
                     HStack {
                         Button { store.sheet = .place(pin) } label: {
@@ -260,12 +307,16 @@ struct GuideMap: View {
                         }.buttonStyle(.plain)
                         Spacer()
                         GlassButton("Back to events","xmark") { store.directoryPin = nil; frameDay() }
-                    }.frame(minHeight:137).padding(.horizontal,21)
+                    }.frame(minHeight:100).padding(.horizontal,Edition.margin)
                 } else {
-                    panel(wide:wide,height:geo.size.height)
+                    panel(wide:wide)
+                        .frame(height:wide ? nil:listHeight(geo.size.height))
                 }
-            }.ignoresSafeArea(edges:.top).background(Color.roomBackground)
+            }
+            .ignoresSafeArea(edges:wide ? []:.top)
+            .background(Color.roomBackground)
         }
+        .toolbarVisibility(.hidden,for:.navigationBar)
         .overlay(alignment:.leading) {
             if origin != nil {
                 // A narrow edge target preserves pan and zoom on the chart.
@@ -275,11 +326,13 @@ struct GuideMap: View {
                     }).accessibilityHidden(true)
             }
         }
-        .onAppear { frameDay() }
-        .sheet(item:$anotherListing) { event in
-            NavigationStack { GuideDetail(id:event.id,nested:true,source:.map) }.presentationDragIndicator(.visible)
+        .onAppear {
+            if !framed { framed = true; frameDay() }
         }
-        .onChange(of:store.day) { frameDay() }
+        .navigationDestination(item:$anotherListing) { event in
+            GuideDetail(id:event.id,source:.map,centreOnMap:{ choose(event) })
+        }
+        .onChange(of:store.day) { split = .both; frameDay() }
         .onChange(of:store.eveningOnly) { frameDay() }
         .onChange(of:store.area) { frameDay() }
         .onChange(of:store.mapFocus) { frameDay() }
@@ -333,7 +386,7 @@ struct GuideMap: View {
         if next != points { points = next }
     }
 
-    private var map: some View {
+    private func chart(topInset:CGFloat) -> some View {
         let focus = active
         let groups = GuidePinGroup.layout(hasFrame ? visiblePlaces:places,projected:compareAll ? [:]:points,focus:focus?.place.id)
         return Group {
@@ -347,7 +400,10 @@ struct GuideMap: View {
                            let first = mapped.first(where:{ $0.place.id == place.id }) {
                             Annotation(place.name,coordinate:.init(latitude:lat,longitude:lon),anchor:.bottom) {
                                 let selected = focus?.place.id == place.id
-                                mapButton(group,event:selected ? (focus ?? first):first,selected:selected)
+                                // Leave the active dot visible when a full wordmark
+                                // would run underneath the calendar or search.
+                                let room = (points[place.id]?.y ?? 0) > topInset + 142
+                                mapButton(group,event:selected ? (focus ?? first):first,selected:selected,showName:room)
                             }.annotationTitles(.hidden)
                         }
                     }
@@ -397,7 +453,7 @@ struct GuideMap: View {
         }
     }
 
-    @ViewBuilder private func mapButton(_ group: GuidePinGroup, event: GuideEvent, selected: Bool) -> some View {
+    @ViewBuilder private func mapButton(_ group: GuidePinGroup, event: GuideEvent, selected: Bool,showName:Bool) -> some View {
         let place = group.lead
         let count = group.members.count
         let action = {
@@ -406,7 +462,7 @@ struct GuideMap: View {
             else { choose(event) }
         }
         Button(action:action) {
-            if selected && !compareAll {
+            if selected && !compareAll && showName {
                 VStack(spacing:2) {
                     HStack(spacing:7) {
                         VenueMark(place:place)
@@ -432,7 +488,9 @@ struct GuideMap: View {
                 }.contentShape(Rectangle())
             } else {
                 Group {
-                    if count > 1 {
+                    if !showName && count == 1 {
+                        dot(selected)
+                    } else if count > 1 {
                         Text("\(count)").monospacedDigit().font(.subheadline.bold()).foregroundStyle(.white)
                             .frame(width:36,height:36).background(Color.roomInk,in:Circle())
                             .overlay(Circle().strokeBorder(.white,lineWidth:2))
@@ -441,7 +499,8 @@ struct GuideMap: View {
                             .overlay(Capsule().strokeBorder(selected ? Color.roomRed:Color.white,lineWidth:2))
                     } else { dot(selected) }
                 }.shadow(color:.black.opacity(0.25),radius:3,y:2)
-                    .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                    .frame(minWidth:44,minHeight:44,alignment:showName ? .center:.bottom)
+                    .contentShape(Rectangle())
             }
         }.buttonStyle(.plain)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -466,23 +525,40 @@ struct GuideMap: View {
                     }
                 }.accessibilityIdentifier("map.back").buttonStyle(.glass).tint(.primary).controlSize(.large)
                 Spacer(minLength:0)
-            }.padding(.horizontal,18).padding(.top,13)
+                controls
+            }.padding(.horizontal,Edition.margin)
                 .contentShape(Rectangle()).highPriorityGesture(DragGesture(minimumDistance:12,coordinateSpace:.global).onEnded { v in
                     let dy = max(v.translation.height,v.predictedEndTranslation.height)
                     if dy > 50 && dy > abs(v.translation.width) { dismiss() }
                 })
         } else {
-        HStack {
-            Button { store.sheet = .calendar } label: {
-                Label(IslandDay.label(store.day),systemImage:store.eveningOnly ? "moon.fill":"calendar").font(.subheadline.weight(.semibold))
-            }.buttonStyle(.glass).tint(.primary).controlSize(.large)
-                .accessibilityLabel("Choose a date").accessibilityValue(IslandDay.label(store.day))
-            Spacer()
-            if store.eveningOnly { EveningSwitch() }
-            GlassButton("Search the island","magnifyingglass") { store.sheet = .search }
-        }.padding(.horizontal,19)
+            HStack(spacing:6) {
+                // Same controls and island day as the Guide. One piece of
+                // glass provides contrast over the moving map, in either style.
+                ViewThatFits(in:.horizontal) {
+                    mapDate(short:false)
+                    mapDate(short:true)
+                }
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .glassEffect(.regular.interactive(),in:Capsule())
+                Spacer(minLength:0)
+                controls
+                GlassButton("Search the island","magnifyingglass") { store.follow(.search) }
+            }
+            .padding(.horizontal,Edition.margin)
         }
     }
+
+    private func mapDate(short:Bool) -> some View {
+        HStack(spacing:11) {
+            EditionDate(short:short)
+            Divider().frame(height:18)
+            EveningSwitch(overArt:true,compact:short)
+        }
+        .padding(.horizontal,short ? 8:14).frame(minHeight:48)
+        .fixedSize(horizontal:true,vertical:false)
+    }
+
     private var controls: some View {
         Menu {
             Picker("Map style",selection:$imagery) {
@@ -497,13 +573,14 @@ struct GuideMap: View {
         .accessibilityLabel("Fit all locations")
         .accessibilityHint("Touch and hold for map styles")
         .accessibilityAction(named:"Change map style") { imagery.toggle() }
-        .padding(.trailing,14).padding(.bottom,37)
     }
     private func choose(_ event: GuideEvent) {
         selection = event.id
         guard let lat = event.place.latitude, let lon = event.place.longitude else { return }
         withAnimation(reduceMotion ? nil:.smooth) {
-            camera = .region(.init(center:.init(latitude:lat,longitude:lon),span:.init(latitudeDelta:0.009,longitudeDelta:0.009)))
+            // After a deliberate choice, show its street and nearby rooms.
+            // The wide overview is still available from the fit control.
+            camera = .region(.init(center:.init(latitude:lat,longitude:lon),span:.init(latitudeDelta:0.0045,longitudeDelta:0.0045)))
         }
     }
     private func frameDay() {
@@ -527,7 +604,7 @@ struct GuideMap: View {
 /// contain substantial whitespace, so their optical sizes differ.
 struct VenueBubble: View {
     let place: IslandEdition.Place
-    private var diameter:CGFloat { 78 }
+    private var diameter:CGFloat { 60 }
     private var artwork:CGFloat {
         switch place.id {
         case "bagatelle": return 92
@@ -541,32 +618,22 @@ struct VenueBubble: View {
 
     var body: some View {
         let paper = ["nikki","bagatelle","toiny"].contains(place.id)
-        let seal = ["pres","beefbar","lecafe"].contains(place.id)
         let dark = place.id == "tropical"
-        // Keep the artwork above the lens. Glass on the outer control would
-        // sample the logo as a background and wash out the small lettering.
-        return Circle().fill(dark ? Color.black.opacity(0.72):Color.white.opacity(place.id == "petite" ? 0.98:0.80))
-            .padding(8)
-            .frame(width:diameter,height:diameter)
-            .contentShape(Circle())
-            .glassEffect(.clear.tint(.white.opacity(0.09)).interactive(),in:Circle())
-            .overlay {
-                if VenueMark.hasArtwork(place) {
-                    Image("Venue-" + place.id).renderingMode(.original).resizable().scaledToFit()
-                        .frame(width:artwork,height:artwork)
-                        .frame(width:seal ? 49:diameter-10,height:seal ? 49:diameter-10)
-                        .clipShape(Circle())
-                        .blendMode(paper ? .multiply:.normal)
-                } else {
-                    Image(systemName:"mappin.and.ellipse").font(.title2.weight(.medium))
-                        .foregroundStyle(Color(red:0.72,green:0.01,blue:0.09))
-                }
+        // One interactive glass surface. The venue mark always stays sharp.
+        return ZStack {
+            if VenueMark.hasArtwork(place) {
+                Image("Venue-" + place.id).renderingMode(.original).resizable().scaledToFit()
+                    .frame(width:artwork,height:artwork)
+                    .frame(width:diameter-8,height:diameter-8)
+                    .clipShape(Circle())
+                    .blendMode(paper ? .multiply:.normal)
+            } else {
+                Image(systemName:"arrow.up.right").font(.body.weight(.medium))
             }
-            .overlay(alignment:.topTrailing) {
-                Image(systemName:"arrow.up.right").font(.system(size:10,weight:.bold))
-                    .frame(width:22,height:22)
-                    .glassEffect(.regular,in:Circle())
-            }
-            .accessibilityHidden(true)
+        }
+        .frame(width:diameter,height:diameter)
+        .contentShape(Circle())
+        .glassEffect(.regular.tint(dark ? .black:.white.opacity(0.7)).interactive(),in:Circle())
+        .accessibilityHidden(true)
     }
 }

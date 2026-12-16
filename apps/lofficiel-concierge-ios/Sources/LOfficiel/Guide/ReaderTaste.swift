@@ -311,7 +311,12 @@ extension GuideEvent {
         if url == programme.menu?.url { return .menu }
         if url == programme.article { return .story }
         if url.host == "maps.apple.com" { return .map }
-        if url == place.mapSource { return place.usesOpenStreetMap ? .map : .source }
+        // A venue announcement can also give the address. Count a separate
+        // citation as a source without reclassifying the original announcement.
+        if url == place.mapSource {
+            if place.usesOpenStreetMap { return .map }
+            if url == locationReference { return .source }
+        }
         if url == programme.artwork || url == flyer { return .source }
         guard url == programme.source || url == programme.host?.source ||
                 url == programme.host?.profile || programme.more?.contains(url) == true else { return nil }

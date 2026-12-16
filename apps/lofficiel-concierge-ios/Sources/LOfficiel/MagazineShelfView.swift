@@ -25,7 +25,7 @@ struct MagazineShelfView: View {
     // dismiss anywhere (nav audit 2026-07-18, trap #1: force-quit required).
     @Environment(\.dismiss) private var dismiss
 
-    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 16)]
+    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 16, alignment: .topLeading)]
 
     /// Group by library brand, brands in a stable house order.
     private var sections: [(brand: String, issues: [MagazineService.Issue])] {
@@ -131,7 +131,7 @@ struct MagazineShelfView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $reading) { issue in
-            ReaderView(issue: issue, initialPage: readingPage)
+            ReaderView(issue:issue,initialPage:readingPage,shelf:issues)
         }
         .sheet(isPresented: $showCloset) {
             ClosetSheet(
@@ -160,17 +160,7 @@ struct MagazineShelfView: View {
             reading = issue
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                CachedAsyncImage(
-                    url: MagazineService.pageRenderURL(slug: issue.slug, page: 1, width: 420)
-                ) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Rectangle().fill(Color.roomHairline).overlay(ProgressView().tint(Color.roomInkSoft))
-                }
-                .aspectRatio(0.707, contentMode: .fit)   // A-series print trim
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline))
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 4)
+                PrintedCoverImage(issue:issue)
 
                 Text(issue.title)
                     .font(.didot(16)).foregroundStyle(Color.roomInk)

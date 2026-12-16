@@ -28,7 +28,9 @@ import Foundation
             guard let url = event.place.mapSource else { continue }
             let cited = url == event.programme.source || event.programme.more?.contains(url) == true
             precondition((event.locationReference == nil) == cited)
-            precondition(event.linkAction(url) == (event.place.usesOpenStreetMap ? .map : .source))
+            let direct = ["nikki","toiny","bonito","beefbar","pres","zuma","museum","tropical","casa-coloniale"]
+            let expected:GuideAction = cited && direct.contains(event.place.id) ? .venue : .source
+            precondition(event.linkAction(url) == (event.place.usesOpenStreetMap ? .map : expected))
         }
         let searches = rows.filter { $0.place.id == "guanahani" && $0.serviceLink != nil }
         precondition(searches.map(\.day).sorted() == ["2026-12-23","2026-12-24","2027-01-01"])

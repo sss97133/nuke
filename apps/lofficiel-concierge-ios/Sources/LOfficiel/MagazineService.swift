@@ -223,6 +223,17 @@ enum MagazineService {
         let category: String?
         let product: String?
         let brand: String?
+        let printedPage:Int
+        // The extracted product field often contains partial sentences. Keep
+        // it for the exact catalogue join. Show what we can cite in print.
+        var creditName:String {
+            [brand,category].compactMap { $0?.trimmingCharacters(in:.whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? "Fashion credit"
+        }
+        var detail:String? {
+            guard let category, !category.isEmpty, category.lowercased() != creditName.lowercased() else { return nil }
+            return category.replacingOccurrences(of:"_",with:" ").capitalized
+        }
         var packshot: String? = nil     // attributes.packshot_url when acquired
         var shop: [ShopLink] = []        // real products in a house-run store (JOIN, not a guess)
     }
@@ -483,6 +494,7 @@ enum MagazineService {
                 category: g["category"] as? String,
                 product: g["product_name"] as? String,
                 brand: g["brand_name"] as? String,
+                printedPage:page,
                 packshot: packshot))
             byPage[page] = rec
         }
@@ -683,17 +695,47 @@ enum MagazineService {
         return "pp. \(a)–\(b)"
     }
 
-    /// Distinct-entity counts across a whole issue — the dock's footer line
-    /// ("Across the issue · N brands · N people · N credits"). Deduped by name
-    /// the way the reader footer reads them.
-    struct IssueTotals: Equatable { var brands = 0; var people = 0; var credits = 0 }
-    static func totals(_ byPage: [Int: PageEntities]) -> IssueTotals {
-        var brands = Set<String>(), people = Set<String>(); var credits = 0
-        for (_, e) in byPage {
-            for b in e.brands { brands.insert(b.name.lowercased()) }
-            for p in e.people where p.isFace { people.insert(p.name.lowercased()) }
-            credits += e.credits.count
+    // The count and entries have a single source. Names are unique within
+    // an issue. A fashion credit is one piece on one particular page.
+    struct IssueIndex {
+        struct Entry: Identifiable {
+            let id:String
+            let name:String
+            let description:String?
+            let page:Int
         }
-        return IssueTotals(brands: brands.count, people: people.count, credits: credits)
+        let brands:[Entry]
+        let people:[Entry]
+        let pieces:[Entry]
+
+        init(_ pages:[Int:PageEntities] = [:]) {
+            var brands=[String:Entry](), people=[String:Entry](), pieces=[Entry]()
+            for (page,info) in pages.sorted(by:{ $0.key < $1.key }) {
+                for brand in info.brands {
+                    let name = brand.name.trimmingCharacters(in:.whitespacesAndNewlines)
+                    let key = name.lowercased()
+                    if !key.isEmpty && brands[key] == nil {
+                        brands[key] = Entry(id:key,name:name,description:nil,page:page)
+                    }
+                }
+                for person in info.people where person.isFace {
+                    let name = person.name.trimmingCharacters(in:.whitespacesAndNewlines)
+                    let key = name.lowercased()
+                    if !key.isEmpty && people[key] == nil {
+                        people[key] = Entry(id:key,name:name,description:nil,page:page)
+                    }
+                }
+                for (line,item) in info.credits.enumerated() {
+                    pieces.append(Entry(id:"\(page)-\(line)",name:item.creditName,
+                                        description:item.detail,page:page))
+                }
+            }
+            func alphabetical(_ a:Entry,_ b:Entry) -> Bool {
+                a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+            self.brands = brands.values.sorted(by:alphabetical)
+            self.people = people.values.sorted(by:alphabetical)
+            self.pieces = pieces
+        }
     }
 }

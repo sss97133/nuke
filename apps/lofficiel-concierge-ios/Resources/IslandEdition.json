@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "checked": "2026-12-15",
-  "revision": 2026121512,
+  "checked": "2026-12-16",
+  "revision": 2026121601,
   "cover": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-81.jpg",
   "bay": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-87.jpg",
   "places": [
@@ -11,7 +11,9 @@
       "area": "Saint-Jean",
       "orgId": "2967c13a-8067-42ac-8562-a4376d955fcd",
       "latitude": 17.903466,
-      "longitude": -62.833249
+      "longitude": -62.833249,
+      "address": "Saint-Jean Bay",
+      "mapSource": "https://www.gypsea-stbarth.com/contact"
     },
     {
       "id": "hotel",
@@ -19,7 +21,9 @@
       "area": "Colombier",
       "orgId": "1d684d4e-3ec6-4926-a110-5bffa1da9c24",
       "latitude": 17.91627,
-      "longitude": -62.8628
+      "longitude": -62.8628,
+      "address": "Colombier Hill",
+      "mapSource": "https://www.gypsea-stbarth.com/contact"
     },
     {
       "id": "nikki",
@@ -27,7 +31,9 @@
       "area": "Saint-Jean",
       "orgId": "492005a7-2eee-4890-a3c7-c90e78ab7369",
       "latitude": 17.902611,
-      "longitude": -62.835139
+      "longitude": -62.835139,
+      "address": "Baie de Saint-Jean",
+      "mapSource": "https://nikkibeach.com/saint-barth/"
     },
     {
       "id": "toiny",
@@ -35,7 +41,9 @@
       "area": "Toiny",
       "orgId": "5b5a088d-63b9-4837-9e9b-58f417a8c645",
       "latitude": 17.89968,
-      "longitude": -62.79783
+      "longitude": -62.79783,
+      "address": "Anse de Toiny",
+      "mapSource": "https://letoiny.com/"
     },
     {
       "id": "nao",
@@ -43,7 +51,9 @@
       "area": "Saint-Jean",
       "orgId": "97b59b8e-fd47-451c-9eec-66f557a7a8bf",
       "latitude": 17.90333,
-      "longitude": -62.83866
+      "longitude": -62.83866,
+      "address": "Baie de Saint-Jean",
+      "mapSource": "https://www.directory-saintbarth.com/en/card/nao-beach"
     },
     {
       "id": "pearl",
@@ -51,7 +61,9 @@
       "area": "Saint-Jean",
       "orgId": "a5a32676-9a83-4a9a-8a56-89ad7a0feecc",
       "latitude": 17.90388,
-      "longitude": -62.83961
+      "longitude": -62.83961,
+      "address": "Plage de Saint-Jean",
+      "mapSource": "https://www.pearlbeachstbarth.com/legal"
     },
     {
       "id": "wall",
@@ -98,7 +110,9 @@
       "area": "Pointe Milou",
       "orgId": "42a0c337-18d7-4a91-859c-3bea09dd6ff7",
       "latitude": 17.9130278,
-      "longitude": -62.8148495
+      "longitude": -62.8148495,
+      "address": "Pointe Milou, Saint-Barthélemy",
+      "mapSource": "https://letistbarth-sbh.com/fr/"
     },
     {
       "id": "bagatelle",
@@ -106,7 +120,9 @@
       "area": "Gustavia",
       "orgId": "95f8678e-ea96-468e-adbd-8a45bf77f3d5",
       "latitude": 17.895157,
-      "longitude": -62.849307
+      "longitude": -62.849307,
+      "address": "24 rue Samuel Fahlberg, Gustavia",
+      "mapSource": "https://bagatelle.com/venues/st-barths/contact/"
     },
     {
       "id": "petite",
@@ -114,7 +130,9 @@
       "area": "Gustavia",
       "orgId": "fe783426-1726-4aba-b0ed-1d5bc398f107",
       "latitude": 17.895863,
-      "longitude": -62.848636
+      "longitude": -62.848636,
+      "address": "Rue du Bord de Mer, Gustavia",
+      "mapSource": "https://www.restaurant-lapetiteplage.com/saint-barthelemy/saint-barth-mentions-legales"
     },
     {
       "id": "bonito",
@@ -122,7 +140,9 @@
       "area": "Gustavia",
       "orgId": "49ed450a-0476-4296-9e54-2203deb08246",
       "latitude": 17.8955719,
-      "longitude": -62.847434
+      "longitude": -62.847434,
+      "address": "Rue Lubin Brin, Gustavia",
+      "mapSource": "https://www.bonitosbh.com/"
     },
     {
       "id": "beefbar",
@@ -130,7 +150,9 @@
       "area": "Gustavia",
       "orgId": "b4fca640-39f2-41bf-8ce1-d1e4d8ede5a9",
       "latitude": 17.8943052,
-      "longitude": -62.8472927
+      "longitude": -62.8472927,
+      "address": "Fouquet’s, rue des Normands, Gustavia",
+      "mapSource": "https://www.hotelsbarriere.com/en/collection-fouquet-s/saint-barth/restaurants-and-bars/beefbar"
     },
     {
       "id": "pres",
@@ -138,7 +160,9 @@
       "area": "Gustavia",
       "orgId": "399d631c-a3be-4d42-92eb-02a5d27041e7",
       "latitude": 17.8965501,
-      "longitude": -62.8515885
+      "longitude": -62.8515885,
+      "address": "33 rue Jeanne d’Arc, Gustavia",
+      "mapSource": "https://www.bardespres.com/saint-barth/"
     },
     {
       "id": "sella",
@@ -146,7 +170,9 @@
       "area": "Public",
       "orgId": "04825cb5-75ff-4057-a257-302ca6806285",
       "latitude": 17.9049409,
-      "longitude": -62.8534108
+      "longitude": -62.8534108,
+      "address": "Plage de Public",
+      "mapSource": "https://sellasaintbarth.com/en/"
     },
     {
       "id": "guerite",
@@ -154,7 +180,9 @@
       "area": "Saint-Jean",
       "orgId": "176554a2-4266-4ae4-a9ce-47273bab553a",
       "latitude": 17.901476,
-      "longitude": -62.837141
+      "longitude": -62.837141,
+      "address": "Baie de Saint-Jean",
+      "mapSource": "https://www.restaurantlaguerite.com/saint-barth-beach/"
     },
     {
       "id": "zuma",
@@ -162,7 +190,9 @@
       "area": "Gustavia",
       "orgId": "0b34fdf4-0b3b-417f-8d4b-0be109015573",
       "latitude": 17.898998,
-      "longitude": -62.850255
+      "longitude": -62.850255,
+      "address": "19 rue de la République, Gustavia",
+      "mapSource": "https://www.zumarestaurant.com/en/saint-barth"
     },
     {
       "id": "lecafe",
@@ -179,7 +209,9 @@
       "area": "Gustavia",
       "orgId": "bd5b9629-ae01-4a68-ac5d-f03f7c3c7092",
       "latitude": 17.898265,
-      "longitude": -62.852138
+      "longitude": -62.852138,
+      "address": "2 rue de Pitea, La Pointe, Gustavia",
+      "mapSource": "https://museesstbarth.com/fr/page/wall-house-index"
     },
     {
       "id": "space",
@@ -249,7 +281,8 @@
       "address": "Les Hauts de Saint-Jean, Saint-Barthélemy",
       "orgId": "f32d272d-7887-4eb8-b0f8-f4ee33e02450",
       "latitude": 17.901405,
-      "longitude": -62.835233
+      "longitude": -62.835233,
+      "mapSource": "https://en.tropical-saintbarth.com/access-contact"
     },
     {
       "id": "casa-coloniale",
@@ -258,7 +291,8 @@
       "address": "26 rue Samuel Fahlberg, Gustavia",
       "orgId": "0db05902-0689-40d6-a107-0dd1e86f7938",
       "latitude": 17.895048,
-      "longitude": -62.849513
+      "longitude": -62.849513,
+      "mapSource": "https://www.casacoloniale.com/"
     },
     {
       "id": "arawak",
@@ -267,7 +301,8 @@
       "address": "Carré d’Or, Gustavia",
       "orgId": "e5bb7c67-0443-4615-98ad-065b20334fa0",
       "latitude": 17.8987745,
-      "longitude": -62.8501117
+      "longitude": -62.8501117,
+      "mapSource": "https://st-barth.shop/en/commerces/arawak-cafe"
     },
     {
       "id": "cantina",
@@ -276,7 +311,8 @@
       "address": "Rue du Bord de Mer, Gustavia",
       "orgId": "2d1f9c37-cdff-448e-b39f-065fb5dc506e",
       "latitude": 17.896432,
-      "longitude": -62.84908
+      "longitude": -62.84908,
+      "mapSource": "https://www.access.sb/en/st-barts/restaurants/brunch-en/la-cantina/"
     },
     {
       "id": "abyss",
@@ -343,7 +379,8 @@
       "price": 55,
       "fromPrice": true,
       "basis": "hours",
-      "take": "Come for the flow. Stay for a swim."
+      "take": "Come for the flow. Stay for a swim.",
+      "checked": "2026-12-15"
     },
     {
       "id": "nao",
@@ -408,7 +445,8 @@
             "euros": 18
           }
         ]
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "village",
@@ -434,7 +472,8 @@
       ],
       "walkIn": true,
       "start": "17:00",
-      "take": "Start at the Wall House. Walk both squares."
+      "take": "Start at the Wall House. Walk both squares.",
+      "checked": "2026-12-15"
     },
     {
       "id": "beach-extravaganza",
@@ -469,7 +508,8 @@
       "host": {
         "name": "Le Toiny",
         "instagram": "hotelletoinystbarth"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "sunday-lunch",
@@ -490,7 +530,8 @@
       "description": "An unhurried Sunday lunch on Saint-Jean Bay. Ask for the seating time.",
       "source": "https://www.gypsea-stbarth.com/news-agenda/sunday-lunch-st-barts-long-lunch-society",
       "basis": "hours",
-      "take": "Leave the afternoon free."
+      "take": "Leave the afternoon free.",
+      "checked": "2026-12-15"
     },
     {
       "id": "christmas",
@@ -507,11 +548,13 @@
         "family",
         "celebration"
       ],
-      "description": "The hotel serves a sharing menu on three days over Christmas. A different address from the beach club.",
+      "description": "Eight plates to share, including duck sliders and a truffle croque. The hotel recommends booking ahead.",
       "source": "https://www.gypsea-stbarth.com/news-agenda/christmas-brunch-st-barts-gyp-sea-hotel",
       "price": 85,
       "start": "11:00",
-      "take": "Take the family up to Colombier Hill."
+      "take": "A long family brunch above the bay.",
+      "checked": "2026-12-16",
+      "priceNote": "Includes a hot drink and a juice. Brunch is separate from the Day Spa and Day Pass offers."
     },
     {
       "id": "monday",
@@ -542,7 +585,8 @@
         "label": "Restaurant menus",
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "ritual",
@@ -573,7 +617,8 @@
         "label": "Restaurant menus",
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "saturdance",
@@ -604,7 +649,8 @@
         "label": "Restaurant menus",
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "sundays",
@@ -635,7 +681,8 @@
         "label": "Restaurant menus",
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "festive-lunch",
@@ -670,7 +717,8 @@
         "label": "Restaurant menus",
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "mosimann",
@@ -693,7 +741,8 @@
       "host": {
         "name": "Nikki Beach",
         "instagram": "nikkibeachsaintbarth"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "new-year-lunch",
@@ -720,7 +769,8 @@
         "label": "Restaurant menus",
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "super-whomadewho",
@@ -745,7 +795,8 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/whomadewho-super-island"
       ],
-      "take": "Open the week with a hybrid set on the sand."
+      "take": "Open the week with a hybrid set on the sand.",
+      "checked": "2026-12-15"
     },
     {
       "id": "super-black-coffee",
@@ -770,7 +821,8 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/black-coffee-super-island"
       ],
-      "take": "Deep house in daylight."
+      "take": "Deep house in daylight.",
+      "checked": "2026-12-15"
     },
     {
       "id": "super-fisher",
@@ -794,7 +846,8 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/fisher-super-island"
       ],
-      "take": "Give the afternoon over to dancing."
+      "take": "Give the afternoon over to dancing.",
+      "checked": "2026-12-15"
     },
     {
       "id": "super-dj-tennis-kaz-james",
@@ -818,7 +871,8 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/dj-tennis-kaz-james-super-island"
       ],
-      "take": "Two DJs, back to back before the big night."
+      "take": "Two DJs, back to back before the big night.",
+      "checked": "2026-12-15"
     },
     {
       "id": "super-peggy-gou",
@@ -843,7 +897,8 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/peggy-gou-super-island"
       ],
-      "take": "Dance into January."
+      "take": "Dance into January.",
+      "checked": "2026-12-15"
     },
     {
       "id": "super-moojo-villanova-matteo-diop",
@@ -867,7 +922,8 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/moojo-villanova-matteo-diop-super-island"
       ],
-      "take": "For the friends still keen to dance on the first."
+      "take": "For the friends still keen to dance on the first.",
+      "checked": "2026-12-15"
     },
     {
       "id": "super-miguelle-tons",
@@ -891,7 +947,8 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/miguelle-tons-super-island"
       ],
-      "take": "One last afternoon on the festival beach."
+      "take": "One last afternoon on the festival beach.",
+      "checked": "2026-12-15"
     },
     {
       "id": "toiny-nye",
@@ -927,7 +984,8 @@
       "host": {
         "name": "Le Toiny",
         "instagram": "hotelletoinystbarth"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "nikki-nye",
@@ -974,7 +1032,8 @@
         "label": "New Year’s Eve menu",
         "url": "https://nikkibeach.com/saint-barth/wp-content/uploads/sites/5/2026/10/STB-NYE-MENU-IG-STORY.pdf",
         "checked": "2026-12-15"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "no-chichi",
@@ -999,7 +1058,8 @@
         "label": "New Year’s Eve menu",
         "url": "https://www.pearlbeachstbarth.com/s/PEARL-2027-New-Year.pdf",
         "checked": "2026-12-15"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-8",
@@ -1023,7 +1083,8 @@
       "start": "19:30",
       "price": 25,
       "series": "St Barth Music Festival",
-      "take": "See the Paris dancers under the stars."
+      "take": "See the Paris dancers under the stars.",
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-9",
@@ -1047,7 +1108,8 @@
       "start": "19:30",
       "price": 25,
       "series": "St Barth Music Festival",
-      "take": "A second chance to see the ballet outdoors."
+      "take": "A second chance to see the ballet outdoors.",
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-11",
@@ -1073,7 +1135,8 @@
       "price": 10,
       "fromPrice": true,
       "series": "St Barth Music Festival",
-      "take": "Take the children to meet the orchestra’s animals."
+      "take": "Take the children to meet the orchestra’s animals.",
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-12",
@@ -1098,7 +1161,8 @@
       "start": "19:30",
       "price": 35,
       "series": "St Barth Music Festival",
-      "take": "A quiet evening with Isabelle Moretti’s harp."
+      "take": "A quiet evening with Isabelle Moretti’s harp.",
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-13",
@@ -1122,7 +1186,8 @@
       "start": "19:30",
       "price": 40,
       "series": "St Barth Music Festival",
-      "take": "Get to Lorient early for Jessica Cottis."
+      "take": "Get to Lorient early for Jessica Cottis.",
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-14",
@@ -1147,7 +1212,8 @@
       "start": "19:30",
       "price": 30,
       "series": "St Barth Music Festival",
-      "take": "Go for Gorlatch. Listen for violin and cello."
+      "take": "Go for Gorlatch. Listen for violin and cello.",
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-15",
@@ -1171,7 +1237,8 @@
       "start": "20:00",
       "price": 50,
       "series": "St Barth Music Festival",
-      "take": "Hear Verdi in the church at Lorient."
+      "take": "Hear Verdi in the church at Lorient.",
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-16",
@@ -1195,7 +1262,8 @@
       "start": "19:30",
       "price": 30,
       "series": "St Barth Music Festival",
-      "take": "Spend Saturday with a jazz quintet."
+      "take": "Spend Saturday with a jazz quintet.",
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-17",
@@ -1220,7 +1288,8 @@
       "price": 30,
       "check": "Confirm Sunday’s lineup with the festival.",
       "series": "St Barth Music Festival",
-      "take": "An earlier night for the jazz crowd."
+      "take": "An earlier night for the jazz crowd.",
+      "checked": "2026-12-15"
     },
     {
       "id": "music-festival-18",
@@ -1244,7 +1313,8 @@
       "start": "19:30",
       "price": 25,
       "series": "St Barth Music Festival",
-      "take": "Close the festival with harmonica blues."
+      "take": "Close the festival with harmonica blues.",
+      "checked": "2026-12-15"
     },
     {
       "id": "camellia",
@@ -1280,7 +1350,8 @@
       ],
       "article": "https://www.lofficielstbarth.com/art/camellia-menard-st-barth-through-the-lens",
       "articleTitle": "St Barth Through the Lens · Jenny Mannerheim",
-      "take": "See a decade of island portraits at La Cave."
+      "take": "See a decade of island portraits at La Cave.",
+      "checked": "2026-12-15"
     },
     {
       "id": "venet-tue",
@@ -1316,7 +1387,8 @@
       ],
       "article": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
       "articleTitle": "Drawing, Matter and Gravity · Coco Dolle",
-      "take": "Read our interview, then see Venet on paper."
+      "take": "Read our interview, then see Venet on paper.",
+      "checked": "2026-12-15"
     },
     {
       "id": "venet-week",
@@ -1369,7 +1441,8 @@
       ],
       "article": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
       "articleTitle": "Drawing, Matter and Gravity · Coco Dolle",
-      "take": "Read our interview, then see Venet on paper."
+      "take": "Read our interview, then see Venet on paper.",
+      "checked": "2026-12-15"
     },
     {
       "id": "space-winter",
@@ -1418,7 +1491,8 @@
       "more": [
         "https://spacegallerystbarth.com/contact"
       ],
-      "take": "Slip in between stops in Carré d’Or."
+      "take": "Slip in between stops in Carré d’Or.",
+      "checked": "2026-12-15"
     },
     {
       "id": "space-opening",
@@ -1437,7 +1511,8 @@
       "start": "18:00",
       "end": "20:00",
       "noTable": true,
-      "take": "Start the evening with the winter show."
+      "take": "Start the evening with the winter show.",
+      "checked": "2026-12-15"
     },
     {
       "id": "bonito",
@@ -1492,7 +1567,8 @@
       "host": {
         "name": "Bonito",
         "instagram": "bonitostbarth"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "ti-cabaret",
@@ -1539,7 +1615,8 @@
       "start": "20:00",
       "article": "https://www.lofficielstbarth.com/night/the-story-of-le-ti",
       "articleTitle": "The story of Le Ti",
-      "take": "Stay after the show to dance."
+      "take": "Stay after the show to dance.",
+      "checked": "2026-12-15"
     },
     {
       "id": "beefbar",
@@ -1619,7 +1696,8 @@
       },
       "more": [
         "https://beefbar.com/st-barth/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "beefbar-saturday",
@@ -1669,7 +1747,8 @@
         "https://beefbar.com/st-barth/"
       ],
       "occurrenceKey": "beefbar",
-      "check": "Check sunset service with the hotel. Its Saturday timetable starts at 18:00."
+      "check": "Check sunset service with the hotel. Its Saturday timetable starts at 18:00.",
+      "checked": "2026-12-15"
     },
     {
       "id": "pres",
@@ -1718,7 +1797,8 @@
       "host": {
         "name": "Bar des Prés",
         "instagram": "bardespres.stbarth"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "zuma",
@@ -1771,7 +1851,8 @@
         "label": "Restaurant menu",
         "url": "https://www.zumarestaurant.com/en/saint-barth/menu",
         "checked": "2026-12-15"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "piano",
@@ -1839,7 +1920,8 @@
             "euros": 46
           }
         ]
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "zuma-nye",
@@ -1860,7 +1942,8 @@
       "more": [
         "https://stbarthexperience.com/events/zuma-reveillon-du-nouvel-an"
       ],
-      "take": "A dinner with percussion and a DJ."
+      "take": "A dinner with percussion and a DJ.",
+      "checked": "2026-12-15"
     },
     {
       "id": "sail",
@@ -1887,7 +1970,8 @@
         ]
       ],
       "noTable": true,
-      "take": "Watch from shore or ask the club about racing."
+      "take": "Watch from shore or ask the club about racing.",
+      "checked": "2026-12-15"
     },
     {
       "id": "guerite-guetta",
@@ -1908,7 +1992,8 @@
       "more": [
         "https://stbarthexperience.com/events/la-guerite-festival",
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "guerite-adriatique",
@@ -1929,7 +2014,8 @@
       "more": [
         "https://stbarthexperience.com/events/la-guerite-festival",
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "guerite-anotr",
@@ -1950,7 +2036,8 @@
       "more": [
         "https://stbarthexperience.com/events/la-guerite-festival",
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "guerite-rufus",
@@ -1973,7 +2060,8 @@
         "https://stbarthexperience.com/events/la-guerite-festival-rufus-du-sol-dj-set-reveillon",
         "https://stbarthexperience.com/events/la-guerite-festival",
         "https://rufusdusol.com/djsets"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "guerite-carlita",
@@ -1994,7 +2082,8 @@
       "more": [
         "https://stbarthexperience.com/events/la-guerite-festival",
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "nao-marten-lou",
@@ -2022,7 +2111,8 @@
       "host": {
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "nao-jamie-jones",
@@ -2050,7 +2140,8 @@
       "host": {
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "nao-martinez",
@@ -2078,7 +2169,8 @@
       "host": {
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "nao-kaytranada",
@@ -2106,7 +2198,8 @@
       "host": {
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "petite-cedric",
@@ -2156,7 +2249,8 @@
             "euros": 32
           }
         ]
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "petite-bedouin",
@@ -2206,7 +2300,8 @@
             "euros": 32
           }
         ]
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "petite-elvis",
@@ -2256,7 +2351,8 @@
             "euros": 32
           }
         ]
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "petite-martinez",
@@ -2306,7 +2402,8 @@
             "euros": 32
           }
         ]
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "petite-shimza",
@@ -2356,7 +2453,8 @@
             "euros": 32
           }
         ]
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "petite-massuma",
@@ -2388,7 +2486,8 @@
         "detail": "Festive Week with Cathy Guetta. Ask about seating and party access."
       },
       "check": "DJ set time unconfirmed.",
-      "end": "02:00"
+      "end": "02:00",
+      "checked": "2026-12-15"
     },
     {
       "id": "petite-ruckus",
@@ -2438,7 +2537,8 @@
             "euros": 32
           }
         ]
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "petite-arodes",
@@ -2488,7 +2588,8 @@
             "euros": 32
           }
         ]
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "bagatelle-white",
@@ -2511,7 +2612,8 @@
         "https://stbarthexperience.com/events/bagatelle-white-party",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-15"
     },
     {
       "id": "bagatelle-jack",
@@ -2534,7 +2636,8 @@
         "https://stbarthexperience.com/events/bagatelle-jack-e",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-15"
     },
     {
       "id": "bagatelle-nico",
@@ -2557,7 +2660,8 @@
         "https://stbarthexperience.com/events/bagatelle-nico-bernardini",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-15"
     },
     {
       "id": "bagatelle-greg",
@@ -2580,7 +2684,8 @@
         "https://stbarthexperience.com/events/bagatelle-greg-cerrone",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-15"
     },
     {
       "id": "bagatelle-wild",
@@ -2603,7 +2708,8 @@
         "https://stbarthexperience.com/events/bagatelle-into-the-wild",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-15"
     },
     {
       "id": "bagatelle-voyage",
@@ -2626,7 +2732,8 @@
         "https://stbarthexperience.com/events/bagatelle-le-grand-voyage",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time."
+      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-15"
     },
     {
       "id": "ti-nye",
@@ -2652,7 +2759,8 @@
       ],
       "article": "https://www.lofficielstbarth.com/night/the-story-of-le-ti",
       "articleTitle": "The story of Le Ti",
-      "take": "For a table that wants a show with dinner."
+      "take": "For a table that wants a show with dinner.",
+      "checked": "2026-12-15"
     },
     {
       "id": "lecafe-nye",
@@ -2677,7 +2785,8 @@
       "host": {
         "name": "Le Café",
         "instagram": "lecafestbarth"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "sella-nye",
@@ -2698,7 +2807,8 @@
       "more": [
         "https://sellasaintbarth.com/"
       ],
-      "take": "Ask for seats at the counter."
+      "take": "Ask for seats at the counter.",
+      "checked": "2026-12-15"
     },
     {
       "id": "airelles-salt-sound",
@@ -2719,7 +2829,8 @@
       "description": "Tapas and a live set on the sand at Grand Cul-de-Sac. Check the first set and beach access with the hotel.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
       "noTable": true,
-      "take": "Tapas and a live set with your feet in the sand."
+      "take": "Tapas and a live set with your feet in the sand.",
+      "checked": "2026-12-15"
     },
     {
       "id": "airelles-white",
@@ -2742,7 +2853,8 @@
       "more": [
         "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2026-12-23&lang=en"
       ],
-      "take": "Wear white. Stay for the fire show."
+      "take": "Wear white. Stay for the fire show.",
+      "checked": "2026-12-15"
     },
     {
       "id": "airelles-eve",
@@ -2763,7 +2875,8 @@
       "more": [
         "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2026-12-24&lang=en"
       ],
-      "take": "Ask for a family table by the pool."
+      "take": "Ask for a family table by the pool.",
+      "checked": "2026-12-15"
     },
     {
       "id": "airelles-christmas",
@@ -2780,7 +2893,8 @@
       ],
       "description": "A Christmas buffet on the Grand Cul-de-Sac side of the island. Check the lunch seating with the hotel.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
-      "take": "Gather the family for a lagoon-side buffet."
+      "take": "Gather the family for a lagoon-side buffet.",
+      "checked": "2026-12-15"
     },
     {
       "id": "airelles-gatsby",
@@ -2797,7 +2911,8 @@
       ],
       "description": "A 1920s theme with stage performances and music by the beach. Ask about access, dinner arrangements and dress before committing.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
-      "take": "Go all in on the twenties by the beach."
+      "take": "Go all in on the twenties by the beach.",
+      "checked": "2026-12-15"
     },
     {
       "id": "airelles-brunch",
@@ -2818,7 +2933,8 @@
       "more": [
         "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2027-01-01&lang=en"
       ],
-      "take": "Let brunch turn into cocktails by the pool."
+      "take": "Let brunch turn into cocktails by the pool.",
+      "checked": "2026-12-15"
     },
     {
       "id": "carousel",
@@ -2842,7 +2958,8 @@
         "https://www.saintbarth.com/whats-happening-st-barths/"
       ],
       "walkIn": true,
-      "take": "One more ride before dinner with the children."
+      "take": "One more ride before dinner with the children.",
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-dinner",
@@ -2908,7 +3025,8 @@
       "more": [
         "https://www.barrysbh.com/rooftop/",
         "https://www.barrysbh.com/media/files/barry-rooftop-menu.pdf?v=da485ff31233"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-chesster",
@@ -2929,7 +3047,8 @@
       ],
       "basis": "reported",
       "start": "00:00",
-      "nextDay": true
+      "nextDay": true,
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-guy-gerber",
@@ -2952,7 +3071,8 @@
       ],
       "artwork": "https://festive.barrysbh.com/photos/guy-gerber.jpg",
       "check": "Barry advertises the night of 26 December. Check the exact set time and arrival with the club.",
-      "series": "Barry Festive"
+      "series": "Barry Festive",
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-deep-dish",
@@ -2973,7 +3093,8 @@
       ],
       "basis": "reported",
       "start": "00:00",
-      "nextDay": true
+      "nextDay": true,
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-nic-fanciulli",
@@ -2994,7 +3115,8 @@
       ],
       "basis": "reported",
       "start": "00:00",
-      "nextDay": true
+      "nextDay": true,
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-louie-vega",
@@ -3015,7 +3137,8 @@
       ],
       "basis": "reported",
       "start": "00:00",
-      "nextDay": true
+      "nextDay": true,
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-claptone",
@@ -3036,7 +3159,8 @@
       ],
       "basis": "reported",
       "start": "00:00",
-      "nextDay": true
+      "nextDay": true,
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-nye",
@@ -3058,7 +3182,8 @@
       ],
       "basis": "reported",
       "start": "00:00",
-      "nextDay": true
+      "nextDay": true,
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-sempere",
@@ -3079,7 +3204,8 @@
       ],
       "basis": "reported",
       "start": "00:00",
-      "nextDay": true
+      "nextDay": true,
+      "checked": "2026-12-15"
     },
     {
       "id": "barry-mestiza",
@@ -3100,7 +3226,8 @@
       ],
       "basis": "reported",
       "start": "00:00",
-      "nextDay": true
+      "nextDay": true,
+      "checked": "2026-12-15"
     },
     {
       "id": "pablo-raf",
@@ -3119,7 +3246,8 @@
       "basis": "reported",
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "pablo-villanova",
@@ -3141,7 +3269,8 @@
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
       ],
-      "take": "Start the year above the port."
+      "take": "Start the year above the port.",
+      "checked": "2026-12-15"
     },
     {
       "id": "pablo-bernardini",
@@ -3160,7 +3289,8 @@
       "basis": "reported",
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "pablo-kitty-cash",
@@ -3179,7 +3309,8 @@
       "basis": "reported",
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "pablo-ramyen",
@@ -3198,7 +3329,8 @@
       "basis": "reported",
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "pablo-kaz-james",
@@ -3217,7 +3349,8 @@
       "basis": "reported",
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "pablo-moojo",
@@ -3237,7 +3370,8 @@
       "basis": "reported",
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
-      ]
+      ],
+      "checked": "2026-12-15"
     },
     {
       "id": "carnaval-tambours",
@@ -3263,7 +3397,8 @@
       "basis": "reported",
       "noTable": true,
       "check": "Route to confirm.",
-      "take": "Follow the drums. Check the route first."
+      "take": "Follow the drums. Check the route first.",
+      "checked": "2026-12-15"
     },
     {
       "id": "schoettel-preview",
@@ -3285,7 +3420,8 @@
       "more": [
         "https://en.tropical-saintbarth.com/access-contact"
       ],
-      "take": "See Carole Schoettel’s new paintings before dinner."
+      "take": "See Carole Schoettel’s new paintings before dinner.",
+      "checked": "2026-12-15"
     },
     {
       "id": "casa-live",
@@ -3306,7 +3442,8 @@
       "more": [
         "https://www.casacoloniale.com/"
       ],
-      "take": "Tapas by the port. Ask who’s playing."
+      "take": "Tapas by the port. Ask who’s playing.",
+      "checked": "2026-12-15"
     },
     {
       "id": "arawak-collage",
@@ -3331,7 +3468,8 @@
         "name": "Les Audacieuses St Barth",
         "instagram": "lesaudacieuses.stbarth",
         "detail": "Meet at Arawak Café in Carré d’Or. Places are limited. Ask the organizer about the fee and whether to bring pictures or materials."
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "aqua-nite",
@@ -3359,7 +3497,8 @@
         "name": "Le Toiny",
         "instagram": "hotelletoinystbarth"
       },
-      "check": "19:30 is dinner time. Ask when the show begins."
+      "check": "19:30 is dinner time. Ask when the show begins.",
+      "checked": "2026-12-15"
     },
     {
       "id": "dune-3",
@@ -3378,7 +3517,8 @@
       "end": "22:21",
       "price": 6,
       "tickets": true,
-      "take": "Take your cinema night outdoors."
+      "take": "Take your cinema night outdoors.",
+      "checked": "2026-12-15"
     },
     {
       "id": "billie",
@@ -3397,7 +3537,8 @@
       "end": "21:39",
       "tickets": true,
       "check": "Tickets had not opened when checked on 15 December.",
-      "take": "Spend Friday at the open-air cinema."
+      "take": "Spend Friday at the open-air cinema.",
+      "checked": "2026-12-15"
     },
     {
       "id": "cantina-noel",
@@ -3415,7 +3556,8 @@
       "basis": "reported",
       "noTable": true,
       "check": "Registration required.",
-      "take": "Sign up ahead for a night on the waterfront."
+      "take": "Sign up ahead for a night on the waterfront.",
+      "checked": "2026-12-15"
     },
     {
       "id": "abyss-eve",
@@ -3435,7 +3577,8 @@
       "more": [
         "https://lebarthelemyhotel.com/en/dining/dinner"
       ],
-      "take": "Book Christmas Eve by the lagoon."
+      "take": "Book Christmas Eve by the lagoon.",
+      "checked": "2026-12-15"
     },
     {
       "id": "nikki-christmas",
@@ -3464,7 +3607,8 @@
       "host": {
         "name": "Nikki Beach",
         "instagram": "nikkibeachsaintbarth"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "bagatelle-christmas",
@@ -3485,7 +3629,8 @@
       "more": [
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "take": "Open the festive week in Gustavia."
+      "take": "Open the festive week in Gustavia.",
+      "checked": "2026-12-15"
     },
     {
       "id": "nao-ameme",
@@ -3514,7 +3659,8 @@
       "host": {
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
-      }
+      },
+      "checked": "2026-12-15"
     },
     {
       "id": "langosteria-lunch",

@@ -197,7 +197,7 @@ struct GuideEnquiry: View {
             .background(Color.roomBackground).navigationTitle("Concierge").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
-                    Button("Close enquiry",systemImage:"xmark") { store.sheet = nil }
+                    Button("Close enquiry",systemImage:"xmark") { if store.sheet != nil { store.sheet = nil } else { store.returnTo(store.tab) } }
                         .labelStyle(.iconOnly).accessibilityIdentifier("enquiry.close").disabled(sending)
                 }
                 ToolbarItemGroup(placement:.keyboard) { Spacer(); Button("Done") { editing = false } }

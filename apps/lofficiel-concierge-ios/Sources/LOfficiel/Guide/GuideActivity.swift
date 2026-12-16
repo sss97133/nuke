@@ -148,13 +148,13 @@ private struct ListingExposure: ViewModifier {
     @Environment(\.scenePhase) private var phase
     @State private var visible = false
     func body(content: Content) -> some View {
-        let active = visible && store.activity.sharing && phase == .active && store.tab == tab && store.sheet == nil
+        let active = visible && store.activity.sharing && phase == .active && store.tab == tab && store.showsTab
         content
             .onScrollVisibilityChange(threshold:0.65) { visible = $0 }
             .task(id:active ? event.id + "|" + surface.rawValue : "") {
                 guard active else { return }
                 do { try await Task.sleep(for:.seconds(1)) } catch { return }
-                guard !Task.isCancelled, store.sheet == nil, store.tab == tab, store.activity.sharing else { return }
+                guard !Task.isCancelled, store.showsTab, store.tab == tab, store.activity.sharing else { return }
                 store.observe(.seen,event,at:surface)
             }
     }

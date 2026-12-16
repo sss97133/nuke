@@ -132,7 +132,7 @@ private struct DinnerFold: View {
                 Divider()
             }
             .padding(.top, 18)
-            .fullScreenCover(item: $reading) { ReaderView(issue: $0) }
+            .fullScreenCover(item: $reading) { ReaderView(issue:$0,shelf:store.issues) }
         }
     }
 

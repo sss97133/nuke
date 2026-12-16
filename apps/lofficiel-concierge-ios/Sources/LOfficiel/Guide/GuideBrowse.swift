@@ -34,7 +34,7 @@ struct GuideSearch: View {
                 if !matches.isEmpty {
                     Eyebrow(term.isEmpty ? "Coming up on the island" : "Programme").padding(.vertical,14)
                     ForEach(matches) { event in
-                        NavigationLink { GuideDetail(id:event.id,nested:true,source:.search) } label: {
+                        NavigationLink(value:GuidePage.event(event.id,.search)) {
                             HStack {
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(event.title).font(.didot(23,relativeTo:.title3))
@@ -83,16 +83,12 @@ struct GuideSearch: View {
                     if term.isEmpty { Text("Search the programme, places or issues.").foregroundStyle(.secondary) }
                     else { ContentUnavailableView.search(text:term) }
                 }
-            }.padding(.horizontal,21)
+            }.padding(.horizontal,Edition.margin)
         }.background(Color.roomBackground).searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Artist, venue, date or issue")
             .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.cancellationAction) {
-                Button("Close",systemImage:"xmark") { store.sheet = nil }
-                    .labelStyle(.iconOnly).accessibilityIdentifier("search.close")
-            } }
-            .fullScreenCover(item:$reading) { ReaderView(issue:$0) }
+            .fullScreenCover(item:$reading) { ReaderView(issue:$0,shelf:store.issues) }
             .sheet(item:$pin) { value in UnitDossier(pin:value,onShowOnMap:{ chosen in
-                pin = nil; store.directoryPin = chosen; store.tab = .map; store.sheet = nil
+                pin = nil; store.directoryPin = chosen; store.returnTo(.map)
             }) }
             .task { if live.pins.isEmpty { live.loadCached(); await live.refreshPins() } }
     }
@@ -100,62 +96,32 @@ struct GuideSearch: View {
 
 struct GuideLibrary: View {
     @Environment(GuideStore.self) private var store
-    @State private var reading: MagazineService.Issue?
-    @State private var current: String?
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var reading:MagazineService.Issue?
     private var issues: [MagazineService.Issue] { store.issues.filter { $0.publisher == "lofficiel_stbarth" } }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:0) {
-                HouseBar(library:true).padding(.top,5)
+        GeometryReader { space in
+            let short = space.size.width < 500 && space.size.height < 690
+            let width = space.size.width - 2*Edition.margin
+            let count = type.isAccessibilitySize ? 1 : max(1,Int((width + 12)/160))
+            PaperTab(tab:.magazine,singleRow:short) {
                 if let lead = issues.first {
-                    if store.shelfError {
-                        HStack {
-                            Text("Showing the saved catalogue").foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Try again") { Task { await store.fetchShelf() } }
-                        }.font(.footnote).padding(.horizontal,21).padding(.top,14)
-                    }
-                    let covers = issues.filter { $0.storyCanon == lead.storyCanon }
                     let others = issues.filter { $0.storyCanon != lead.storyCanon }
-                    HStack(alignment:.firstTextBaseline) {
-                        Text(lead.issueNumber.map { "Issue " + $0.replacingOccurrences(of:"#",with:"") } ?? lead.brandName)
-                            .font(.didot(39)).tracking(-1.1)
-                        Spacer()
-                        Eyebrow([lead.season,lead.year.map(String.init)].compactMap{$0}.joined(separator:" "),color:.secondary)
-                    }.padding(.horizontal,20).padding(.top,26).padding(.bottom,19)
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment:.top,spacing:10) {
-                            ForEach(covers) { issue in
-                                Button { reading = issue } label: {
-                                    VStack(alignment:.leading,spacing:12) {
-                                        cover(issue)
-                                        HStack {
-                                            CoverCaption(issue:issue,lead:true)
-                                            Spacer()
-                                            Image(systemName:"arrow.up.right")
-                                        }
-                                    }.containerRelativeFrame(.horizontal) { w,_ in min(420,w * 0.91) }
-                                }.buttonStyle(.plain).accessibilityIdentifier("issue."+issue.slug)
+                    // One vertical stop per printed row, including the opening
+                    // issue. The horizontal run of alternate covers is its own axis.
+                    LazyVStack(alignment:.leading,spacing:0) {
+                        opening(lead,short:short)
+                        ForEach(Array(stride(from:0,to:others.count,by:count)),id:\.self) { start in
+                            VStack(alignment:.leading,spacing:0) {
+                                if start == 0 { Text("Earlier issues").font(Edition.title).padding(.bottom,14) }
+                                archiveRow(others,start:start,columns:count)
                             }
-                        }.scrollTargetLayout()
-                    }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned)
-                        .contentMargins(.horizontal,21,for:.scrollContent)
-                    HStack {
-                        Text("Other issues").font(.subheadline.weight(.medium))
-                        Spacer()
-                        Button("All titles") { store.sheet = .shelf }.font(.subheadline.weight(.medium))
-                    }.padding(.horizontal,21).padding(.top,24).padding(.bottom,14)
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum:148),spacing:12)],alignment:.leading,spacing:24) {
-                        ForEach(others) { issue in
-                            Button { reading = issue } label: {
-                                VStack(alignment:.leading,spacing:7) {
-                                    cover(issue)
-                                    CoverCaption(issue:issue)
-                                }
-                            }.buttonStyle(.plain).accessibilityIdentifier("issue."+issue.slug)
+                            .padding(.horizontal,Edition.margin).padding(.vertical,12)
                         }
-                    }.padding(.horizontal,21)
+                    }
+                    .scrollTargetLayout()
+                    .padding(.bottom,12)
                 } else if store.shelfError {
                     ContentUnavailableView {
                         Label("Couldn’t load the issues", systemImage:"book")
@@ -166,18 +132,71 @@ struct GuideLibrary: View {
                 } else {
                     ProgressView("Opening the archive").padding(21).frame(maxWidth:.infinity)
                 }
-            }.padding(.bottom,24)
-        }.background(Color.roomBackground)
-            .refreshable { await store.fetchShelf() }
-            .fullScreenCover(item:$reading) { ReaderView(issue:$0) }
-    }
-    private func cover(_ issue: MagazineService.Issue) -> some View {
-        Color.roomInk.opacity(0.06).aspectRatio(0.75,contentMode:.fit)
-            .overlay {
-                CachedAsyncImage(url:issue.coverURL) { image in
-                    image.resizable().scaledToFit().frame(maxHeight:.infinity,alignment:.bottom)
-                } placeholder: { Image(systemName:"book").foregroundStyle(.secondary) }
             }
+        }
+        .refreshable { await store.fetchShelf() }
+        .fullScreenCover(item:$reading) { ReaderView(issue:$0,shelf:store.issues) }
+    }
+
+    private func opening(_ lead:MagazineService.Issue,short:Bool) -> some View {
+        let covers = issues.filter { $0.storyCanon == lead.storyCanon }
+        return VStack(alignment:.leading,spacing:0) {
+            if store.shelfError {
+                HStack {
+                    Text("Showing the saved catalogue").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Try again") { Task { await store.fetchShelf() } }
+                }.font(.footnote).padding(.horizontal,Edition.margin).padding(.top,14)
+            }
+            HStack(alignment:.firstTextBaseline) {
+                Text(lead.issueNumber.map { "Issue " + $0.replacingOccurrences(of:"#",with:"") } ?? lead.brandName)
+                    .font(short ? .didot(32):Edition.headline).tracking(-1.1)
+                Spacer()
+                Eyebrow([lead.season,lead.year.map(String.init)].compactMap{$0}.joined(separator:" "),color:.secondary)
+            }.padding(.horizontal,Edition.margin).padding(.top,short ? 5:18).padding(.bottom,short ? 11:19)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment:.top,spacing:10) {
+                    ForEach(covers) { issue in
+                        Button { reading = issue } label: {
+                            VStack(alignment:.leading,spacing:short ? 8:12) {
+                                PrintedCoverImage(issue:issue, thumbnail:false)
+                                HStack {
+                                    CoverCaption(issue:issue,lead:true)
+                                    Spacer()
+                                    Image(systemName:"arrow.up.right")
+                                }
+                            }.containerRelativeFrame(.horizontal) { w,_ in min(420,w * (short ? 0.88:0.91)) }
+                        }.buttonStyle(.plain).accessibilityIdentifier("issue."+issue.slug)
+                    }
+                }.scrollTargetLayout()
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            .contentMargins(.horizontal,Edition.margin,for:.scrollContent)
+        }
+        .padding(.bottom,18)
+    }
+
+    // Only the row containing a longer title needs its extra line.
+    private func archiveRow(_ items:[MagazineService.Issue],start:Int,columns:Int) -> some View {
+        HStack(alignment:.top,spacing:12) {
+            ForEach(0..<columns,id:\.self) { offset in
+                if start + offset < items.count {
+                    let issue = items[start + offset]
+                    Button { reading = issue } label: {
+                        VStack(alignment:.leading,spacing:5) {
+                            // Reserve the tallest printed trim while the original
+                            // loads. A shorter page meets its caption at the foot.
+                            Color.clear.aspectRatio(1500.0/1989,contentMode:.fit)
+                                .overlay(alignment:.top) { PrintedCoverImage(issue:issue) }
+                                .fixedSize(horizontal:false,vertical:true)
+                            CoverCaption(issue:issue)
+                        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("issue."+issue.slug)
+                } else { Color.clear.frame(maxWidth:.infinity) }
+            }
+        }.fixedSize(horizontal:false,vertical:true)
     }
 }
 
@@ -187,7 +206,7 @@ struct GuidePlans: View {
     @State private var requests = RequestStore.shared
 
     private var heading: some View {
-        Text("My plans").font(.didot(44)).tracking(-1.7)
+        Text("My plans").font(Edition.headline).tracking(-1.3)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -201,20 +220,19 @@ struct GuidePlans: View {
     }
 
     var body: some View {
-        ScrollView {
+        PaperTab(tab:.plans) {
             VStack(alignment:.leading,spacing:0) {
-                HouseBar(plans:true).padding(.top,5)
                 ViewThatFits(in:.horizontal) {
                     HStack { heading.fixedSize(); Spacer(minLength:12); preferences.fixedSize() }
                     VStack(alignment:.leading,spacing:12) { heading; preferences }
-                }.padding(.horizontal,21).padding(.vertical,23)
+                }.padding(.horizontal,Edition.margin).padding(.vertical,23)
                 if store.saved.isEmpty {
                     VStack(alignment:.leading,spacing:14) {
                         Text("Keep an idea for later.").font(.didot(28))
                         Text("Tap a bookmark to keep the date, the place and the details together. Saving doesn’t reserve a place.")
                             .foregroundStyle(.secondary)
                         Button("Explore the guide") { store.tab = .guide }.buttonStyle(.glass)
-                    }.padding(.horizontal,21).padding(.bottom,26)
+                    }.padding(.horizontal,Edition.margin).padding(.bottom,26)
                 } else {
                     ForEach(store.saved) { saved in
                         if let event = store.event(saved.id) { savedEvent(event,saved) }
@@ -229,14 +247,14 @@ struct GuidePlans: View {
                 }
                 if !store.saved.isEmpty {
                     Text(requests.requests.isEmpty ? "Saving an idea doesn’t reserve a place." : "Check the inbox for replies to your requests.")
-                        .font(.footnote).foregroundStyle(Color.roomInkSoft).padding(.horizontal,21).padding(.bottom,14)
+                        .font(.footnote).foregroundStyle(Color.roomInkSoft).padding(.horizontal,Edition.margin).padding(.bottom,14)
                 }
                 if let picks = store.planIdeas {
-                    Divider().padding(.horizontal,21)
+                    Divider().padding(.horizontal,Edition.margin)
                     PlanIdeas(from:picks.from,ideas:picks.ideas)
-                        .id(picks.from.id).padding(.horizontal,21).padding(.top,16).padding(.bottom,9)
+                        .id(picks.from.id).padding(.horizontal,Edition.margin).padding(.top,16).padding(.bottom,9)
                 }
-                Divider().padding(.horizontal,21)
+                Divider().padding(.horizontal,Edition.margin)
                 Button { store.sheet = .consult } label: {
                     HStack {
                         VStack(alignment:.leading,spacing:6) {
@@ -247,7 +265,7 @@ struct GuidePlans: View {
                         Image(systemName:"arrow.up.right")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("plans.consult")
-                Divider().padding(.horizontal,21)
+                Divider().padding(.horizontal,Edition.margin)
                 Button { store.sheet = .operations } label: {
                     HStack {
                         Label("Island data & availability",systemImage:"globe.americas")
@@ -256,10 +274,8 @@ struct GuidePlans: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("guide.operations")
             }.padding(.bottom,22)
-        }.safeAreaInset(edge:.top,spacing:0) {
-            Color.clear.frame(height:1).background(.regularMaterial,ignoresSafeAreaEdges:.top)
-        }.background(Color.roomBackground)
-            .refreshable { await store.refresh(force:true) }.task { await requests.refresh() }
+        }.refreshable { await store.refresh(force:true) }
+            .task { await requests.refresh() }
     }
 
     private func savedEvent(_ event: GuideEvent,_ saved: SavedDate) -> some View {
@@ -273,12 +289,12 @@ struct GuidePlans: View {
                     Spacer(minLength:0)
                     SaveAction(event:event,surface:.plans).padding(.trailing,-9)
                 }
-            }.padding(.horizontal,21).padding(.bottom,poster == nil ? 15:8)
+            }.padding(.horizontal,Edition.margin).padding(.bottom,poster == nil ? 15:8)
             if let portrait = poster {
-                Button { store.sheet = .event(event.id,.plans) } label: {
+                Button { store.follow(.event(event.id,.plans)) } label: {
                     let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:12)) : AnyLayout(HStackLayout(spacing:16))
                     layout {
-                        BarryPortrait(image:portrait).frame(width:106).clipShape(.rect(cornerRadius:7))
+                        BarryPortrait(image:portrait).frame(width:106)
                         VStack(alignment:.leading,spacing:5) {
                             Text(event.title).font(.didot(34,relativeTo:.title)).tracking(-1)
                             Text(event.place.name + " · " + event.place.area + " ↗").font(.subheadline.weight(.medium))
@@ -286,11 +302,11 @@ struct GuidePlans: View {
                             Text("Set time unconfirmed").font(.subheadline)
                             Text(BarryPortrait.credit).font(.caption2).foregroundStyle(.secondary).padding(.top,3)
                         }.fixedSize(horizontal:false,vertical:true)
-                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,21).contentShape(Rectangle())
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,Edition.margin).contentShape(Rectangle())
                 }.buttonStyle(.plain).multilineTextAlignment(.leading)
                     .accessibilityLabel("Open " + event.title + " at " + event.place.name + ". Doors from midnight. Set time unconfirmed. " + BarryPortrait.credit)
             } else if let photo = event.image {
-                Button { store.sheet = .event(event.id,.plans) } label: {
+                Button { store.follow(.event(event.id,.plans)) } label: {
                     EditionPhoto(url:photo,contain:event.isParty).frame(height:212)
                 }.buttonStyle(.plain).accessibilityLabel("Open " + event.title)
             }
@@ -299,7 +315,14 @@ struct GuidePlans: View {
                     HStack {
                         Text(event.when).font(.body.weight(.medium)).monospacedDigit()
                         Spacer()
-                        Text("Saved").font(.subheadline)
+                        if let price = store.estimate(for:event), request == nil {
+                            Text((price.example ? "Sample · ":"") + price.label)
+                                .font(.subheadline.weight(.medium)).monospacedDigit()
+                                .multilineTextAlignment(.trailing)
+                                .accessibilityIdentifier("plans.estimate." + event.id)
+                        } else {
+                            Text("Saved").font(.subheadline)
+                        }
                         SaveAction(event:event,surface:.plans).padding(.trailing,-9)
                     }
                 }
@@ -310,7 +333,7 @@ struct GuidePlans: View {
                     Text("Time changed from \(saved.time)").foregroundStyle(Color.roomRed).font(.footnote)
                 }
                 if poster == nil {
-                    Button { store.sheet = .event(event.id,.plans) } label: {
+                    Button { store.follow(.event(event.id,.plans)) } label: {
                         Text(event.title).font(.didot(33)).tracking(-1)
                     }.buttonStyle(.plain)
                     Text(event.place.name + " · " + event.place.area).font(.body).foregroundStyle(.secondary)
@@ -323,12 +346,12 @@ struct GuidePlans: View {
                     if let reply = request.houseReply { Text(reply).font(.subheadline) }
                 } else if event.finished(store.now) { Text("Past event").font(.subheadline) }
                 else if poster == nil {
-                    Button { store.sheet = .event(event.id,.plans) } label: {
+                    Button { store.follow(.event(event.id,.plans)) } label: {
                         Label("View details",systemImage:"arrow.up.right").font(.subheadline.weight(.medium))
                             .frame(minHeight:33)
                     }.buttonStyle(.glass).tint(.primary).padding(.top,5)
                 }
-            }.padding(.horizontal,21).padding(.top,8).padding(.bottom,poster == nil ? 31:14)
+            }.padding(.horizontal,Edition.margin).padding(.top,8).padding(.bottom,poster == nil ? 31:14)
         }
     }
 }
@@ -374,7 +397,7 @@ private struct PlanIdeas: View {
     }
 
     private func idea(_ event:GuideEvent) -> some View {
-        Button { store.sheet = .event(event.id,.suggestion) } label: {
+        Button { store.follow(.event(event.id,.suggestion)) } label: {
             HStack(spacing:14) {
                 VStack(alignment:.leading,spacing:5) {
                     HStack(spacing:8) {

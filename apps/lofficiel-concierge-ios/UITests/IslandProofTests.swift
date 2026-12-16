@@ -101,25 +101,72 @@ final class IslandProofTests: XCTestCase {
     func test03_FilterAndPinDossier() {
         app.launch(); _ = waitForMap()
         let villas = app.buttons["filter.villa"]
-        if villas.waitForExistence(timeout: 5) { villas.tap(); sleep(2); shot("04-filter-villas"); villas.tap() }
-        // Zoom into a cluster until a pin is tappable.
-        for _ in 0..<4 {
-            let pin = app.descendants(matching: .any).matching(identifier: "pin.villa").firstMatch
-            if pin.exists && pin.isHittable { break }
-            let c = app.descendants(matching: .any).matching(identifier: "cluster").firstMatch
-            if c.exists && c.isHittable { c.tap(); sleep(2) } else { break }
+        XCTAssertTrue(villas.waitForExistence(timeout:5))
+        villas.tap()
+        sleep(2)
+        shot("04-filter-villas")
+
+        // MapKit can expose a member to accessibility while a cluster still
+        // covers its tap point. Follow the visible cluster until a free villa
+        // can be tapped between the controls and the list on this device.
+        let screen = app.frame
+        let space = CGRect(x:screen.width * 0.04, y:screen.height * 0.31,
+                           width:screen.width * 0.92, height:screen.height * 0.34)
+        let marks = app.descendants(matching:.any)
+        let dossier = marks.matching(identifier:"dossier.state").firstMatch
+        func target(_ rect:CGRect) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset:CGVector(dx:rect.midX/screen.width,dy:rect.midY/screen.height))
         }
-        shot("05-zoomed")
-        // A pin in the open map, between the filter row and the drawer (not one under the header).
-        let pins = app.descendants(matching: .any).matching(identifier: "pin.villa").allElementsBoundByIndex
-        guard let pin = pins.first(where: { $0.frame.minY > 360 && $0.frame.maxY < 680 && $0.frame.minX > 10 && $0.frame.maxX < 390 })
-        else { XCTFail("no villa pin in the open map"); return }
-        print("PROBE tapping pin \(pin.label) at \(pin.frame)")
-        let t0 = Date()
-        pin.tap()
-        let dossier = app.descendants(matching: .any).matching(identifier: "dossier.state").firstMatch
-        XCTAssertTrue(dossier.waitForExistence(timeout: 10))
-        record("dossier_open_cold", Date().timeIntervalSince(t0))
+        var opened: XCUICoordinate?
+        var missed = [CGPoint]()
+        func distance(_ box:CGRect) -> CGFloat {
+            hypot(box.midX - space.midX,box.midY - space.midY)
+        }
+        for step in 0..<6 {
+            // Each snapshot describes one settled camera. Asking MapKit for
+            // each of hundreds of pin frames separately mixes different views.
+            guard let root = try? app.snapshot() else { break }
+            var queue = [root]
+            var clusters = [CGRect](), pins = [CGRect]()
+            while let element = queue.popLast() {
+                if element.identifier == "cluster" { clusters.append(element.frame) }
+                if element.identifier == "pin.villa" { pins.append(element.frame) }
+                queue.append(contentsOf:element.children)
+            }
+            // The whole-island and district overviews can both contain
+            // virtual members in the snapshot. First drill through the two
+            // visible levels. Prefer a central, unoccluded pin from there.
+            let cluster = clusters.filter { space.contains($0) && !$0.isEmpty }.min {
+                distance($0) < distance($1)
+            }
+            let free = pins.filter { box in
+                space.contains(box) && !box.isEmpty &&
+                !clusters.contains(where:{ $0.insetBy(dx:-5,dy:-5).intersects(box) }) &&
+                !missed.contains(where:{ box.insetBy(dx:-4,dy:-4).contains($0) })
+            }.min { distance($0) < distance($1) }
+            if let cluster, step < 2 || free == nil {
+                shot("04-district-\(step)")
+                target(cluster).tap()
+                sleep(2)
+                missed.removeAll()
+            } else if let free {
+                shot("05-zoomed")
+                let pin = target(free)
+                let t0 = Date()
+                pin.tap()
+                if dossier.waitForExistence(timeout:5) {
+                    opened = pin
+                    record("dossier_open_cold",Date().timeIntervalSince(t0))
+                    break
+                }
+                missed.append(CGPoint(x:free.midX,y:free.midY))
+            } else { break }
+        }
+        guard let pin = opened else {
+            shot("05-no-visible-dossier")
+            XCTFail("No villa in the open map reached the dossier")
+            return
+        }
         sleep(2)
         shot("06-dossier-medium")
         app.swipeUp(); sleep(1)
@@ -132,7 +179,7 @@ final class IslandProofTests: XCTestCase {
         // Warm dossier: same pin again.
         let t1 = Date()
         pin.tap()
-        _ = app.descendants(matching: .any).matching(identifier: "dossier.state").firstMatch.waitForExistence(timeout: 10)
+        XCTAssertTrue(dossier.waitForExistence(timeout:10))
         record("dossier_open_warm", Date().timeIntervalSince(t1))
     }
 

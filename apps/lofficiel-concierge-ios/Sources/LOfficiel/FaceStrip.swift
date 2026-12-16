@@ -24,7 +24,7 @@ import UIKit
 
 struct FaceStrip: View {
     let faces: [MagazineService.EntitySummary.Face]
-    var onTap: (Int) -> Void
+    var onTap: (MagazineService.EntitySummary.Face) -> Void
 
     @State private var loaded: [(face: MagazineService.EntitySummary.Face, image: UIImage)] = []
 
@@ -38,12 +38,11 @@ struct FaceStrip: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(loaded, id: \.face.id) { item in
-                            Button { Haptics.select(); onTap(item.face.page) } label: {
+                            Button { Haptics.select(); onTap(item.face) } label: {
                                 Image(uiImage: item.image)
                                     .resizable().scaledToFill()
                                     .frame(width: 76, height: 96)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.roomHairline, lineWidth: 1))
+                                    .clipped()
                             }
                             .buttonStyle(.plain)
                         }
