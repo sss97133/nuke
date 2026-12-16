@@ -124,6 +124,21 @@ it('lets a visitor explore first and only advances to a note after an intentiona
   await click('.df-reminder a');
   await vi.waitFor(() => expect(host.querySelectorAll('.df-field input[type=checkbox]:checked')).toHaveLength(1));
   expect(pagesFrom(localStorage.getItem(notebook()))).toHaveLength(1);
+  const saved = localStorage.getItem(notebook());
+  expect(host.querySelector<HTMLButtonElement>('.df-field-controls .df-primary')?.disabled).toBe(true);
+  await click('.df-field-heading button');
+  expect(host.querySelector('.df-cited .df-copy')?.textContent).toBe(lot(1).title);
+  expect(host.querySelector('.df-cited a')?.textContent).toBe('Original listing');
+  expect(host.querySelector('.df-cited')?.textContent).toContain('Observation');
+  expect(host.querySelector('.df-cited')?.textContent).not.toContain(writing);
+  await click('.df-cited button');
+  expect(host.querySelector('.df-private-reading')?.textContent).toContain(writing);
+  await click('[aria-label="Edit field note"]');
+  expect(host.querySelector<HTMLInputElement>('.df-field-text input')?.value).toBe('');
+  expect(host.querySelector<HTMLTextAreaElement>('.df-field-text textarea')?.value).toBe('');
+  expect(host.querySelectorAll('.df-field input:checked')).toHaveLength(1);
+  expect(localStorage.getItem(notebook())).toBe(saved);
+  expect(sessionStorage.getItem(visitor())).not.toContain(writing);
 });
 
 it('keeps one exact comparison through inspecting a member, skimming a third car and returning home', async () => {
@@ -1690,11 +1705,25 @@ it('saves an ordered field note and makes re-opening the extras an explicit choi
   });
   const selected = () => host.querySelectorAll('dialog input[type=checkbox]:checked').length;
   expect(selected()).toBe(0);
+  expect(host.querySelector('.df-field-heading button')).toBeNull();
   await set('dialog .df-field-text input', 'One question');
   await set('dialog textarea', 'Guest writing');
   expect(button('Preview file').disabled).toBe(true);
   await act(() => host.querySelectorAll<HTMLInputElement>('.df-choice input')[1].click());
   await click('.df-choice input');
+  await click('.df-field-heading button');
+  expect(Array.from(host.querySelectorAll('.df-cited h3'), h => h.textContent)).toEqual([auction.title, personal.title]);
+  expect(host.querySelector('.df-field')!.innerHTML).not.toMatch(/eyes only|example.test|Unrelated auction/);
+  await act(() => host.querySelectorAll<HTMLButtonElement>('.df-cited button')[1].click());
+  expect(host.querySelector('.df-private-reading')?.textContent).toContain(personal.note);
+  expect(host.querySelector('.df-field')!.innerHTML).not.toMatch(/example.test|Unrelated auction/);
+  await click('[aria-label="Edit field note"]');
+  expect(selected()).toBe(2);
+  expect(host.querySelector<HTMLInputElement>('.df-field-text input')?.value).toBe('One question');
+  expect(host.querySelector<HTMLTextAreaElement>('.df-field-text textarea')?.value).toBe('Guest writing');
+  await act(() => button('Preview file').click());
+  expect(host.querySelector('.df-field')!.innerHTML).not.toMatch(/eyes only|example.test|Unrelated auction/);
+  await click('[aria-label="Edit field note"]');
   await click('.df-choice label:nth-of-type(2) input');
   expect(selected()).toBe(3);
   await act(() => button('Save in notebook').click());
@@ -1730,6 +1759,14 @@ it('withdraws the preview if a selected page changes or disappears in a second t
   const notify = (data: object[]) => act(() => {
     window.dispatchEvent(new StorageEvent('storage', { key: notebook(), newValue: JSON.stringify(data) }));
   });
+  await click('.df-field-heading button');
+  await click('.df-cited button');
+  expect(host.querySelector('.df-private-reading')?.textContent).toContain('secret');
+  await notify([saved, { ...entry, savedAt: now + 5, note: 'Changed elsewhere' }]);
+  expect(host.querySelector('.df-field')?.textContent).not.toMatch(/secret|Changed elsewhere/);
+  expect(host.querySelector('.df-field-heading button')).toBeNull();
+  await notify([saved, entry]);
+  expect(host.querySelector('.df-cited')).toBeNull();
   await click('.df-field-controls .df-primary');
   expect(host.querySelector('.df-cited')?.textContent).toContain('Original');
   await notify([saved, { ...entry, savedAt: now + 10, title: 'Changed', note: 'Updated writing' }]);
