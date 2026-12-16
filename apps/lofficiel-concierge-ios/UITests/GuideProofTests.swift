@@ -717,6 +717,75 @@ final class GuideProofTests: XCTestCase {
         capture("Party on the unsent review")
     }
 
+    private func chooseFamily() {
+        // On short phones, later choices are created as the reader scrolls.
+        let family = app.buttons["taste.family"].firstMatch
+        let results = app.buttons["consult.results"].firstMatch
+        XCTAssertTrue(results.waitForExistence(timeout:4))
+        let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.43,dy:0.74))
+        let finish = app.coordinate(withNormalizedOffset:CGVector(dx:0.43,dy:0.34))
+        for _ in 0..<3 where !family.exists || !family.isHittable || family.frame.maxY > results.frame.minY {
+            start.press(forDuration:0.09,thenDragTo:finish,withVelocity:.slow,thenHoldForDuration:0.14)
+        }
+        XCTAssertTrue(family.isHittable)
+        XCTAssertLessThanOrEqual(family.frame.maxY,results.frame.minY)
+        tap("taste.family")
+    }
+
+    func testSaveThePartyShownInGuideAfterChangingTheStay() {
+        let id = "christmas@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launch()
+        tap("guide.consult")
+        tap("consult.people-Increment")
+        tap("consult.people-Increment")
+        tap("consult.results")
+        let dates = app.staticTexts["match.dates"].firstMatch
+        XCTAssertTrue(dates.waitForExistence(timeout:4))
+        XCTAssertTrue(dates.label.contains("4 guests"))
+        tap("consult.edit")
+        tap("Close")
+        tap("guide.row." + id)
+        let total=app.staticTexts["price." + id].firstMatch
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€340 for 4",timeout:5))
+        tap("guide.save." + id)
+        navigateBack()
+        app.tabBars.buttons["Plans"].firstMatch.tap()
+        let plan=app.staticTexts["plans.estimate." + id].firstMatch
+        XCTAssertTrue(plan.wait(for:\.label,toEqual:"€340 for 4",timeout:5))
+        capture("Saved as shown in the Guide")
+    }
+
+    func testTodayOnlyCanChangeAnUnsavedParty() {
+        let id = "christmas@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "08:15"
+        app.launchEnvironment["LOFFICIEL_GUIDE_VIEW"] = "here"
+        app.launch()
+        tap("guide.row." + id)
+        let total=app.staticTexts["price." + id].firstMatch
+        tap("price.guests-Increment")
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€255 for 3",timeout:5))
+        navigateBack()
+        tap("guide.consult")
+        XCTAssertTrue(app.staticTexts["consult.today"].firstMatch.waitForExistence(timeout:4))
+        tap("consult.people-Increment")
+        tap("consult.people-Increment")
+        if app.buttons["More"].firstMatch.exists { tap("More") }
+        chooseFamily()
+        tap("consult.results")
+        tap("match." + id)
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€340 for 4",timeout:5))
+        tap("event.ask")
+        tap("enquiry.review")
+        let review=app.staticTexts["enquiry.summary"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout:4))
+        XCTAssertTrue(review.label.contains("4 guests"))
+        capture("A different party for today only")
+    }
+
     func testConsultHonoursTheDatedPartyAndLeavesTheStayAlone() {
         let id = "christmas@2026-12-26"
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
@@ -728,7 +797,7 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(total.wait(for:\.label,toEqual:"€255 for 3",timeout:4))
         navigateBack()
         tap("guide.consult")
-        tap("taste.family")
+        chooseFamily()
         tap("consult.results")
         let dates = app.staticTexts["match.dates"].firstMatch
         XCTAssertTrue(dates.waitForExistence(timeout:4))

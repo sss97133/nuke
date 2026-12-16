@@ -60,8 +60,9 @@ struct ZoomableSpread: View {
     private func pageCell(_ n: Int, stage: CGSize) -> some View {
         GeometryReader { geo in
             let rect = fittedRect(in: geo.size)
+            let url = MagazineService.pageURL(slug:issue.slug,page:n)
             ZStack {
-                CachedAsyncImage(url: MagazineService.pageURL(slug: issue.slug, page: n), retryLabel: "Reload page \(n)") { image in
+                CachedAsyncImage(url:url, retryLabel: "Reload page \(n)") { image in
                     image.resizable().scaledToFit()
                 } placeholder: {
                     Color.roomBackground.overlay(ProgressView().tint(Color.roomInkSoft))
@@ -69,7 +70,7 @@ struct ZoomableSpread: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if lifted != nil && liftedPage == n {
-                    SubjectLiftOverlay(analysis: lift.analysis(for: n), lifted: lifted, pageRect: rect)
+                    SubjectLiftOverlay(analysis: lift.analysis(for:url), lifted: lifted, pageRect: rect)
                 }
             }
             .contentShape(Rectangle())
@@ -78,16 +79,16 @@ struct ZoomableSpread: View {
                     guard scale <= 1.01, rect.contains(v.location) else { return }
                     let p = CGPoint(x: (v.location.x - rect.minX) / rect.width,
                                     y: (v.location.y - rect.minY) / rect.height)
-                    let subject = lift.subject(for: n, at: p)
+                    let subject = lift.subject(for:url,at:p)
                     onLift(n, subject)
                 }
             )
-            .task(id:selected ? n:nil) {
+            .task(id:selected ? url:nil) {
                 // A paged strip can prepare adjacent views. Run image
                 // analysis only for the page the reader settles on.
                 guard selected else { return }
                 do { try await Task.sleep(for:.milliseconds(220)) } catch { return }
-                await primeLift(page:n)
+                await primeLift(url)
             }
         }
     }
@@ -145,11 +146,10 @@ struct ZoomableSpread: View {
                       height: min(max(proposed.height, -maxY), maxY))
     }
 
-    private func primeLift(page n: Int) async {
-        guard lift.analysis(for: n) == nil,
-              let url = MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 1400),
+    private func primeLift(_ url:URL) async {
+        guard lift.analysis(for:url) == nil,
               let img = await RemoteImageCache.shared.image(url), !Task.isCancelled else { return }
-        lift.analyze(page: n, image: img)
+        lift.analyze(page:url,image:img)
     }
 
     /// The rect the fitted page image actually occupies inside its cell.

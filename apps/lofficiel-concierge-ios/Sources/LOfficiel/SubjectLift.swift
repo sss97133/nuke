@@ -31,28 +31,34 @@ final class SubjectLiftEngine: ObservableObject {
         var cutout: UIImage?       // whole-foreground, background transparent
     }
 
-    @Published private(set) var byPage: [Int: Analysis] = [:]
-    @Published private(set) var analyzing: Set<Int> = []
+    // A reference can change books without closing the reader. Use the same
+    // canonical image URL for the image, in-flight work, hit tests and cutout.
+    @Published private var byPage: [URL: Analysis] = [:]
+    private var analyzing: Set<URL> = []
+    private var recent: [URL] = []
 
-    private let ciContext = CIContext(options: nil)
-
-    func analysis(for page: Int) -> Analysis? { byPage[page] }
+    func analysis(for page: URL) -> Analysis? { byPage[page] }
 
     /// Analyze a page's image once; cache the result. Safe to call repeatedly.
-    func analyze(page: Int, image: UIImage) {
+    func analyze(page: URL, image: UIImage) {
         guard byPage[page] == nil, !analyzing.contains(page), let cg = image.cgImage else { return }
         analyzing.insert(page)
         Task.detached(priority: .userInitiated) { [weak self] in
             let result = Self.run(cg: cg)
-            await MainActor.run {
-                self?.byPage[page] = result
-                self?.analyzing.remove(page)
-            }
+            await self?.record(result,for:page)
         }
     }
 
+    private func record(_ result:Analysis,for page:URL) {
+        analyzing.remove(page)
+        // Keep neighbouring spreads without retaining a whole book of masks.
+        recent.append(page)
+        if recent.count > 6 { byPage.removeValue(forKey:recent.removeFirst()) }
+        byPage[page] = result
+    }
+
     /// Which subject sits under a normalized tap point (smallest containing box).
-    func subject(for page: Int, at p: CGPoint) -> Subject? {
+    func subject(for page: URL, at p: CGPoint) -> Subject? {
         (byPage[page]?.subjects ?? [])
             .filter { $0.frame.contains(p) }
             .min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }

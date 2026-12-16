@@ -21,6 +21,7 @@ struct Consultation: View {
     @State private var draft = GuideBrief(from:IslandDay.key(.now),through:IslandDay.key(.now),people:2)
     @State private var loaded = false
     @State private var showChoices = false
+    @State private var previousParty: Int?
     @State private var compared = Set<String>()
     @State private var moreTastes = false
     private var temporary: Bool { evening || todayOnly || startingWith != nil }
@@ -143,7 +144,10 @@ struct Consultation: View {
         .background(Color.roomBackground).scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge:.bottom) {
             Button {
-                if !temporary { store.apply(draft) }
+                if temporary {
+                    store.applyTemporaryParty(draft,previous:previousParty ?? initial.people)
+                    previousParty = draft.people
+                } else { store.apply(draft) }
                 showChoices = true
             } label: {
                 Label("See my matches",systemImage:"arrow.right")

@@ -7,6 +7,9 @@ import SwiftUI
 final class ReaderModel: ObservableObject {
     @Published private(set) var issue: MagazineService.Issue
     let shelf:[MagazineService.Issue]
+    // Only the page layer observes Vision completions. A new mask should
+    // not invalidate the scroll position, index or chrome of the whole issue.
+    let lift = SubjectLiftEngine()
     @Published private(set) var chosenPhoto: GuideFolio.Photograph?
     @Published private(set) var pageAspect: CGFloat
     /// The pager selection: a single page (compact) or a spread's LEADING page
@@ -291,7 +294,6 @@ struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var hSize
     @StateObject private var model: ReaderModel
-    @StateObject private var lift = SubjectLiftEngine()
     @AppStorage("readerRoom") private var roomRaw = ReaderRoom.system.rawValue
 
     @State private var dragY: CGFloat = 0
@@ -478,7 +480,7 @@ struct ReaderView: View {
     private func singlePage(_ number:Int) -> some View {
         ZoomableSpread(
             issue:issue,pages:[number],pageAspect:model.pageAspect,selected:model.activePage == number,
-            lift:lift,lifted:$model.lifted,liftedPage:$model.liftedPage,
+            lift:model.lift,lifted:$model.lifted,liftedPage:$model.liftedPage,
             zoomed:$model.zoomed,
             onLift:{ page, subject in handleLift(page:page,subject:subject) },
             onAscend:{ model.ascendToSpread() })

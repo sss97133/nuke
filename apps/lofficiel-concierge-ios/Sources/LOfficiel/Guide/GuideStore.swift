@@ -294,6 +294,14 @@ final class GuideStore {
         #endif
         defaults.set(try? JSONEncoder().encode(saved),forKey:Self.saveKey)
     }
+    func applyTemporaryParty(_ value: GuideBrief, previous:Int) {
+        guard value.people != previous else { return }
+        // Clearing an unsaved estimate for this outing leaves other days
+        // and any party already attached to a saved plan intact.
+        for event in events where event.day == value.from {
+            draftGuests[event.id] = nil
+        }
+    }
     func apply(_ value: GuideBrief?) {
         if value == nil || value?.people != suggestedBrief.people { draftGuests.removeAll() }
         brief = value

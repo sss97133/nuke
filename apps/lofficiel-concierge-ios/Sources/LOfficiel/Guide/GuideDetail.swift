@@ -459,7 +459,7 @@ struct GuideDetail: View {
             buttons {
                 Button {
                     if saved { partySize = enquiryBrief(event).people }
-                    store.toggle(event,people:partySize ?? store.estimate(for:event)?.people ?? brief?.people)
+                    store.toggle(event,people:enquiryBrief(event).people)
                 } label: {
                     actionTitle(saved ? "Saved":"Save", saved ? "bookmark.fill":"bookmark")
                         .foregroundStyle(saved ? Color.roomRed : Color.roomInk)
