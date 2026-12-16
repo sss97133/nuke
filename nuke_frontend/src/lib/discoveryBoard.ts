@@ -1,6 +1,12 @@
-// Public inputs only. The client and the web cache read the same two
+import { projectCoverage, projectMethod, readAssessment } from './projectBoard.js';
+
+// Public inputs only. The client and the web cache read the same
 // existing boards. Never accept a table, filter or viewer from the URL.
 export const discoveryRequests = {
+  projects: { rpc: 'classified_ask_finds', body: {
+    p_low_ask: false, p_ebay_private: false, p_hours: 72, p_min_taste: null,
+    p_sort: 'projects', p_limit: 200, p_offset: 0,
+  } },
   auctions: { rpc: 'market_pulse_live', body: {} },
   classifieds: { rpc: 'classified_ask_finds', body: {
     p_low_ask: true, p_ebay_private: false, p_hours: 72, p_min_taste: null,
@@ -31,6 +37,10 @@ const adFields = [
   'source', 'url', 'asking_price', 'first_seen_at', 'posted_at', 'year', 'make', 'model', 'drivetrain',
   'mileage', 'image', 'listing_mileage', 'odometer', 'title_status', 'observation_id', 'condition', 'city', 'region',
 ];
+const projectFields = [
+  'vehicle_id', 'event_id', 'observation_id', 'source', 'url', 'asking_price', 'price_kind',
+  'year', 'make', 'model', 'image', 'city', 'region', 'first_seen_at', 'witnessed_at', 'posted_at', 'live_until',
+];
 const sampleFields = ['year_from', 'year_to', 'n', 'thin', 'p25', 'p50', 'p75', 'at_or_below', 'as_of', 'by_source'];
 
 function publicAd(row: RecordFields) {
@@ -43,6 +53,18 @@ function publicAd(row: RecordFields) {
 }
 
 export function publicBoard(pool: Pool, raw: RecordFields, now: number) {
+  if (pool === 'projects') {
+    if (raw.method !== projectMethod || !Array.isArray(raw.rows) || raw.window_hours !== 72 ||
+        typeof raw.as_of !== 'string' || !Number.isFinite(Date.parse(raw.as_of))) throw Error('Missing project board');
+    const coverage = projectCoverage(raw.coverage);
+    if (raw.rows.length !== Math.min(coverage.matching, 200)) throw Error('Incomplete project board');
+    const rows = raw.rows.map(row => {
+      const project = readAssessment(row?.project);
+      if (!project) throw Error('Invalid project');
+      return { ...pick(row, projectFields), project };
+    });
+    return { as_of: raw.as_of, method: projectMethod, coverage, rows };
+  }
   if (pool === 'classifieds') {
     if (!Array.isArray(raw.rows) || typeof raw.as_of !== 'string' || !Number.isFinite(Date.parse(raw.as_of))) {
       throw Error('Missing classified board');

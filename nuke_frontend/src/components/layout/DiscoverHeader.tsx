@@ -89,7 +89,7 @@ export default function DiscoverHeader({ onOpenNotifications }: { onOpenNotifica
         <button type="button" ref={menuButton} aria-label="Menu" aria-expanded={panel === 'menu'}
           onClick={() => setPanel(panel === 'menu' ? null : 'menu')}>{panel === 'menu' ? <X /> : <Menu />}</button>
         {panel === 'menu' && <nav aria-label="All sections" className="discover-menu">
-          {[...DISCOVERY_LINKS, ...MORE_LINKS, ...(session ? SIGNED_IN_NAV_LINKS : [{ label: 'Sign in', to: '/login' }]),
+          {[...DISCOVERY_LINKS, { label: 'Parts cars & projects', to: '/?tab=projects' }, ...MORE_LINKS, ...(session ? SIGNED_IN_NAV_LINKS : [{ label: 'Sign in', to: '/login' }]),
             { label: 'Add a vehicle', to: '/vehicle/add' }].map(({ label, to }) =>
             <PrefetchLink key={to} to={to}>{label}</PrefetchLink>)}
           {themeCtx && <button type="button" onClick={themeCtx.toggleTheme}>Use {themeCtx.theme === 'dark' ? 'light' : 'dark'} theme</button>}

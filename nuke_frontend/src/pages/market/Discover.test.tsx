@@ -139,6 +139,21 @@ it('offers the local notebook during a slow first read, even before a response',
   expect(api.rpc).toHaveBeenCalledTimes(2);
 });
 
+it('reserves the first row for late classifieds without replacing the parts cars below it', async () => {
+  vi.useFakeTimers();
+  client.removeQueries({ queryKey: ['discover', visitor(), 'classifieds'] });
+  api.rpc.mockReturnValue({ abortSignal: () => new Promise(() => {}) });
+  await draw();
+  const preview = host.querySelector('.df-project-preview');
+  expect(preview).not.toBeNull();
+  expect(preview?.parentElement?.previousElementSibling?.classList.contains('df-loading')).toBe(true);
+  await act(async () => { primeAd(null); await vi.advanceTimersByTimeAsync(35); });
+  expect(host.querySelector('.df-project-preview')).toBe(preview);
+  expect(preview?.parentElement?.previousElementSibling?.getAttribute('aria-label')).toBe('From the classifieds');
+  expect(host.querySelectorAll('.df-shelf .df-card')).toHaveLength(2);
+  expect(host.querySelectorAll('.df-archive-preview')).toHaveLength(1);
+});
+
 it('retains the archive under the reader’s finger if current listings arrive late', async () => {
   vi.useFakeTimers();
   client.clear();
@@ -441,6 +456,110 @@ it('does not present a price comparison while checking a Marketplace ad, and reu
   await click('dialog .df-save');
   expect(readingList(pagesFrom(localStorage.getItem(notebook())))).toContain('This truck needs a rear end');
   expect(api.rpc).toHaveBeenCalledTimes(1);
+});
+
+function primeProjects() {
+  const ad = (n: number) => ({
+    year: 1986, make: 'Test', model: 'Truck ' + n, source: 'facebook_marketplace', vehicle_id: lot(n).id, event_id: lot(n+1).id,
+    url: 'https://www.facebook.com/marketplace/item/12345' + (n + 3) + '/', asking_price: n * 100,
+    image: 'https://sample.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + lot(n).id + '/images/car.jpg',
+    first_seen_at: at, witnessed_at: at, live_until: new Date(now + 3600000).toISOString(),
+    observation_id: lot(9).id, region: 'NY',
+    project: { priority: 1, whole: true, by_price: true, by_share: false, matched_by: 'item', method: 'fb_direct_input',
+      recorded_at: at, ingested_at: at, call: 'donor', seller: 'parts_only', facts: ['frame','engine'] },
+  });
+  const a = ad(3);
+  const b = ad(5);
+  b.project = { ...b.project, priority: 0, whole: false, call: 'open', facts: ['engine'] };
+  const c = ad(6);
+  c.project = { ...c.project, priority: 2, seller: 'options', call: 'project', facts: ['running','rear'] };
+  const projects = { asOf: now, rows: [a, b, c], coverage: {
+    priced: 19, regions: 2, sampled: 16, with_photo: 12, with_account: 9, with_signal: 6, assessed: 5, matching: 3,
+    by_source: { facebook_marketplace: 3 }, by_call: { donor: 1, project: 1, open: 1 },
+  } };
+  client.setQueryData(['discover', visitor(), 'projects'], projects);
+  client.setQueryData(['market-row-specs', a.vehicle_id], preservedOffer('Frame rot, 305 motor needs work.'));
+  client.setQueryData(['market-row-specs', b.vehicle_id], []);
+  return projects;
+}
+
+it('compares sellers with the same label, opens the exact source and returns to the filtered pair', async () => {
+  const { rows } = primeProjects();
+  await draw('/?tab=projects&seller=only');
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(2);
+  expect(host.querySelector('.df-projects .df-evidence')?.textContent).toContain('sampled 16');
+  await click('.df-calls button:nth-child(2)');
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(1);
+  await click('.df-calls button:nth-child(1)');
+  await click('.df-project-grid article:nth-child(1) .df-compare');
+  await click('.df-project-grid article:nth-child(2) .df-compare');
+  const pair = host.querySelector('dialog')!;
+  expect(pair.textContent).toContain('Donor candidate');
+  expect(pair.textContent).toContain('Still unclear');
+  expect(pair.querySelectorAll('.df-side-row a')).toHaveLength(2);
+  await click('dialog .df-read');
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('Frame rot, 305 motor needs work.');
+  expect(host.querySelector('.df-comparison')).toBeNull();
+  const question = host.querySelector('.df-question p')!.textContent;
+  await click('.df-question button');
+  expect(host.querySelector<HTMLTextAreaElement>('#find-note')!.value).toBe(question);
+  await click('.df-note-controls button');
+  const saved = pagesFrom(localStorage.getItem(notebook()))[0];
+  expect(saved.note).toBe(question);
+  expect(saved.url).toBe(rows[0].url);
+  const exported = readingList([saved]);
+  expect(exported).toContain('#listing-' + lot(9).id);
+  expect(exported).toContain('Seller · Parts only · Whole vehicle');
+  expect(exported).not.toContain('Jane');
+  await click('button[aria-label="Close"]');
+  expect(host.querySelector('dialog .df-pair')).toBeTruthy();
+  await click('dialog .df-pair-cars > div:nth-child(2) .df-read');
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Still unclear');
+  expect(host.querySelector('dialog a[href*="#listing-"]')).toBeNull();
+  expect(host.querySelector('dialog a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + lot(5).id + '/observation/' + lot(9).id);
+  await click('button[aria-label="Close"]');
+  await click('button[aria-label="Close"]');
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(2);
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
+it('does not attach the sample’s assessment when an ordinary ad has a different price', async () => {
+  primeAd(null);
+  primeProjects();
+  await draw();
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('.df-assessment')).toBeNull();
+  expect(host.querySelector('dialog .df-dek')?.textContent).toBe('$5,200 asking');
+});
+
+it('puts an exact project assessment ahead of market context on an existing price link', async () => {
+  primeAd(null);
+  const sample = primeProjects();
+  sample.rows[0].asking_price = 5200;
+  client.setQueryData(['discover', visitor(), 'projects'], { ...sample, rows: [...sample.rows] });
+  await draw('/?find=ask.' + lot(3).id + '.' + lot(4).id);
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Donor candidate');
+  const prices = host.querySelector('dialog .df-comparison')!;
+  expect(prices.querySelector('details')?.open).toBe(false);
+  expect(prices.textContent).toContain('median');
+  expect(prices.textContent).not.toContain('This ask is below');
+});
+
+it('does not silently substitute a different vehicle when a comparison link has aged out', async () => {
+  primeProjects();
+  await draw('/?tab=projects&pair=ask.unknown~ask.unknown');
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.querySelector('.df-projects')?.textContent).toContain('Both listings need to be current');
+});
+
+it('retires expired sample data and keeps the notebook reachable', async () => {
+  const projects = primeProjects();
+  client.setQueryData(['discover', visitor(), 'projects'], { ...projects, asOf: now - 20 * 60_000 });
+  await draw('/?tab=projects');
+  expect(host.querySelector('.df-projects')?.textContent).toContain('latest US sample is unavailable');
+  expect(host.querySelector('.df-projects a[href="/?tab=notebook"]')).toBeTruthy();
+  expect(host.querySelector('.df-project-grid')).toBeNull();
 });
 
 it('does not reintroduce a parts-only offer after the classified reader withdraws its comparison', async () => {

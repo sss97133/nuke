@@ -8,12 +8,13 @@ import { Text } from '../../kit';
 import { Byline, Identity, NotebookView, Photo, Reader, Save, Terms, type Actions } from './FindReader';
 import { clockLabel, nameOf, readsAccount, type Find } from './homeFinds';
 import { useNotebook } from './findNotebook';
-import { useDiscovery, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
+import { useDiscovery, useListingExcerpt, usePhotoSwipe, useProjects } from './useDiscovery';
 import { useFindsHistory, useNoteLook } from './useFinds';
 import type { Look } from './finds';
 import { sourceName } from './useCapturedListings';
 import { ArchivePreview, AuctionArchive } from './AuctionArchive';
 import './Discover.css';
+import { ProjectFinds, ProjectPreview } from './ProjectFinds';
 
 function Feature({ items, actions, picked, select }: {
   items: Find[]; actions: Actions; picked: string; select: (key: string) => void;
@@ -54,7 +55,7 @@ function Feature({ items, actions, picked, select }: {
   </section>;
 }
 
-function useNearViewport(ref: RefObject<HTMLElement | null>) {
+function useNearViewport(ref: RefObject<HTMLElement | null>, margin = '320px 0px') {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     if (!ref.current || typeof IntersectionObserver === 'undefined') return;
@@ -63,10 +64,10 @@ function useNearViewport(ref: RefObject<HTMLElement | null>) {
         setVisible(true);
         observer.disconnect();
       }
-    }, { rootMargin: '320px 0px' });
+    }, { rootMargin: margin });
     observer.observe(ref.current);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [ref, margin]);
   return visible;
 }
 
@@ -132,6 +133,16 @@ function Shelf({ title, items, actions, positions }: {
   </section>;
 }
 
+function ProjectShelf({ viewer, now, placed, remember }: {
+  viewer: string; now: number; placed: Find[]; remember: () => void;
+}) {
+  const section = useRef<HTMLDivElement>(null);
+  const near = useNearViewport(section, '0px');
+  const query = useProjects(viewer, now, near);
+  const items = query.result?.items.filter(f => !placed.some(p => p.id === f.id || p.url === f.url)) ?? [];
+  return <div ref={section}><ProjectPreview items={items} loading={(!near && typeof IntersectionObserver !== 'undefined') || query.isLoading} remember={remember} /></div>;
+}
+
 function ShelfSpace() {
   return <div className="df-shelf df-loading" role="status" aria-label="Loading listings">
     <div className="df-heading" />
@@ -161,6 +172,7 @@ function FrontPage({ viewer }: { viewer: string }) {
   const location = useLocation();
   const params = new URLSearchParams(location.search);
   const notebook = params.get('tab') === 'notebook';
+  const projects = params.get('tab') === 'projects';
   const key = params.get('find') ?? '';
   const depth = location.state?.discoveryDepth || 0;
   const entry = location.state?.discoveryEntry ?? location.key;
@@ -173,28 +185,50 @@ function FrontPage({ viewer }: { viewer: string }) {
   const [offsets] = useState({ ...visit?.offsets });
   const noteLook = useNoteLook();
   const book = useNotebook(viewer);
-  const { board, classifieds, lead, sections, all, now, retry, interests, openingAds, reset } = useDiscovery(viewer, visit);
+  const { board, classifieds, lead, sections, all: home, now, retry, interests, openingAds, reset } = useDiscovery(viewer, visit, !projects);
+  const directAd = !depth && !notebook && key.startsWith('ask.') && home.some(f => f.key === key);
+  const research = useProjects(viewer, now, projects || directAd ||
+    (notebook && book.pages.some(p => p.receipt?.project)));
+  const sample = research.result?.items ?? [];
+  // A board can see a new price or observation before the other catches up.
+  // Never attach an old assessment to a changed offer.
+  const all: Find[] = projects ? sample : home.map(f => {
+    if (f.kind !== 'ask') return f;
+    const match = sample.find(p => p.key === f.key && p.url === f.url && p.observed === f.observed &&
+      p.row.asking_price === f.row.asking_price && (!f.row.observation_id || f.row.observation_id === p.row.observation_id));
+    return match ? { ...f, review: match.review, row: { ...f.row, observation_id: match.row.observation_id } } : f;
+  });
+  if (notebook) {
+    for (const p of sample) if (!all.some(f => f.key === p.key)) all.push(p);
+  }
   const [archiveFirst, setArchiveFirst] = useState(!!visit?.archiveFirst);
   const loading = board.isLoading || classifieds.isLoading;
   // Give the current boards the first slot. Once a reader can see the
   // archive, append any late arrivals below it without taking it away.
   useEffect(() => {
-    if (archiveFirst || notebook || lead.length) return;
+    if (archiveFirst || notebook || projects || lead.length) return;
     if (!loading) { setArchiveFirst(true); return; }
     const timer = window.setTimeout(() => setArchiveFirst(true), 2000);
     return () => clearTimeout(timer);
-  }, [archiveFirst, lead.length, loading, notebook]);
+  }, [archiveFirst, lead.length, loading, notebook, projects]);
   const current = all.find(x => x.key === key);
-  usePageTitle(current ? nameOf(current) : notebook ? 'Notebook' : 'Discover');
-  const pageTop = useRef({ home: notebook ? 0 : visit?.top ?? 0, book: notebook ? visit?.top ?? 0 : 0 });
+  usePageTitle(current ? nameOf(current) : notebook ? 'Notebook' : projects ? 'Parts cars & projects' : 'Discover');
+  const pageTop = useRef({ home: notebook || projects ? 0 : visit?.top ?? 0, book: notebook ? visit?.top ?? 0 : 0,
+    projects: projects ? visit?.top ?? 0 : 0 });
   useLayoutEffect(() => {
-    const page = notebook ? 'book' : 'home';
+    const page = notebook ? 'book' : projects ? 'projects' : 'home';
     const saved = pageTop.current;
     window.scrollTo(0, saved[page]);
-    return () => { saved[page] = window.scrollY; };
-  }, [notebook]);
-  const waiting = key.startsWith('ask.') ? classifieds.isLoading : board.isLoading;
+    // The new tab can be shorter. Its DOM has already replaced the old
+    // list by cleanup time, so scrollY may have been clamped.
+    const save = () => { saved[page] = window.scrollY; };
+    window.addEventListener('scroll', save, { passive: true });
+    return () => window.removeEventListener('scroll', save);
+  }, [notebook, projects]);
+  const waiting = projects ? research.isLoading : key.startsWith('ask.') ?
+    classifieds.isLoading || (notebook && research.isLoading) : board.isLoading;
   const remember = () => {
+    pageTop.current[notebook ? 'book' : projects ? 'projects' : 'home'] = window.scrollY;
     client.setQueryData<Visit>(visitKey, { interests, openingAds, story, top: window.scrollY, offsets: { ...offsets }, archiveFirst });
   };
   const open = (item: Find) => {
@@ -214,18 +248,26 @@ function FrontPage({ viewer }: { viewer: string }) {
   };
   const actions = { open, book, now };
 
+  // A slow classified board already has a reserved slot. Keep the projects
+  // below that same slot instead of moving them from one auction row to another.
+  const first = classifieds.isLoading ? undefined : sections[0];
+  const rest = first ? sections.slice(1) : sections;
+
   return <div className="discover-width df">
     {book.error && !key && <p role="alert">{book.error}</p>}
     <div className="df-stream">
-      {!notebook && archiveFirst && <ArchivePreview onOpen={remember} />}
-      {notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
+      {!notebook && !projects && archiveFirst && <ArchivePreview onOpen={remember} />}
+      {projects ? <ProjectFinds query={research} actions={actions} remember={remember} /> : notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
         lead.length ? <>
           {archiveFirst && <h2 aria-live="polite">Latest listings</h2>}
           <Feature items={lead} actions={actions} picked={story} select={setStory} />
-          {classifieds.isLoading && <ShelfSpace />}
-          {sections.map((s, i) => <Fragment key={s.theme}>
+          {classifieds.isLoading ? <ShelfSpace /> : first &&
+            <Shelf key={first.theme} title={first.title} items={first.items} actions={actions} positions={offsets} />}
+          <ProjectShelf viewer={viewer} now={now} placed={[...lead, ...sections.flatMap(row => row.items)]} remember={remember} />
+          {!archiveFirst && !rest.length && <ArchivePreview onOpen={remember} />}
+          {rest.map((s, i) => <Fragment key={s.theme}>
             <Shelf title={s.title} items={s.items} actions={actions} positions={offsets} />
-            {!archiveFirst && i === Math.min(1, sections.length - 1) && <ArchivePreview onOpen={remember} />}
+            {!archiveFirst && i === 0 && <ArchivePreview onOpen={remember} />}
           </Fragment>)}
           {(board.isError || classifieds.isError) && <div className="df-retry">
             {board.isError && classifieds.isError ? 'Listings couldn’t refresh.' :
@@ -239,6 +281,8 @@ function FrontPage({ viewer }: { viewer: string }) {
         </>}
     </div>
     <footer className="df-footer">
+      {projects ? <PrefetchLink to="/">Discover</PrefetchLink> :
+        <PrefetchLink to="/?tab=projects" onClick={remember}>Parts cars &amp; projects</PrefetchLink>}
       <PrefetchLink to="/?tab=archive" onClick={remember}>Auction archive</PrefetchLink>
       <PrefetchLink to="/?tab=market">Market</PrefetchLink>
       <PrefetchLink to="/map">Map</PrefetchLink>
@@ -247,7 +291,7 @@ function FrontPage({ viewer }: { viewer: string }) {
       <Text role="caption">Nuke</Text>
     </footer>
     {key && <Reader item={current} findKey={key} waiting={waiting} actions={actions} all={all}
-      close={close} back={depth > 1 ? () => navigate(-1) : undefined} />}
+      reviewPending={research.isLoading && !research.result} close={close} back={depth > 1 ? () => navigate(-1) : undefined} />}
   </div>;
 }
 

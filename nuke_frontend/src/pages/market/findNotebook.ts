@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { CANONICAL_APP_ORIGIN, getVehicleProfileUrl } from '../../hooks/usePageTitle';
 import { descriptionFor, keyFor, nameOf, profileFromKey, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLink, sourceName } from './useCapturedListings';
+import { assessmentReceipt } from './projectRead';
 import { listingCautions } from './listingLabels';
 
 export type Page = {
@@ -12,7 +13,7 @@ export type Page = {
   url: string;
   savedAt: number;
   source?: string;
-  receipt?: { text: string; observed: number; observation?: string; archive?: { id: string; earlier?: string } };
+  receipt?: { text: string; observed: number; observation?: string; project?: boolean; noListing?: boolean; archive?: { id: string; earlier?: string } };
 };
 
 export function archivePath(id: string) {
@@ -38,26 +39,31 @@ export function cues(text: string) {
 }
 
 function receiptText(f: Find) {
-  return f.kind === 'auction' ? f.title :
-    [f.headline, listingCautions(f.row), f.row.city, f.row.region].filter(Boolean).join(' · ');
+  if (f.kind === 'auction') return f.title;
+  const terms = [f.headline, listingCautions(f.row), f.row.city, f.row.region].filter(Boolean).join(' · ');
+  return f.review ? terms + '\n' + assessmentReceipt(f.review) : terms;
 }
 
 export function clip(f: Find, note = ''): Page {
   return { key: f.key, title: nameOf(f), note, url: f.url, source: f.source, savedAt: Date.now(),
-    receipt: { text: receiptText(f), observed: f.observed } };
+    receipt: { text: receiptText(f), observed: f.observed, ...(f.kind === 'ask' && f.review && {
+      project: true, observation: f.row.observation_id ?? undefined, noListing: true,
+    }) } };
 }
 
 // Never derive a citation from a saved page. It can contain private text.
 export function citation(f: Find, excerpt: Excerpt | null) {
   const profile = getVehicleProfileUrl(f.id);
-  const { listing, record } = sourcePaths(f.key, excerpt?.observation);
+  const project = f.kind === 'ask' && f.review ? f : null;
+  const { listing, record } = sourcePaths(f.key, excerpt?.observation ?? project?.row.observation_id ?? undefined);
   return [
     f.kind === 'auction' ? f.title : nameOf(f) + ' · ' + receiptText(f),
     sourceName(f.source) + ' · Observed ' + new Date(f.observed).toISOString(),
     excerpt?.detail && '“' + excerpt.detail + '”',
     excerpt && 'Recorded ' + excerpt.recorded + ' · Capture time ' + (excerpt.captured ?? 'unknown'),
-    excerpt && 'Original event time and completeness unknown.',
-    f.url, listing ? CANONICAL_APP_ORIGIN + listing : profile, record && CANONICAL_APP_ORIGIN + record,
+    !excerpt && project?.review && 'Ad recorded ' + project.review.recorded_at + ' · Capture time unknown',
+    (excerpt || project) && 'Original event time and completeness unknown.',
+    f.url, listing && excerpt ? CANONICAL_APP_ORIGIN + listing : profile, record && CANONICAL_APP_ORIGIN + record,
   ].filter(Boolean).join('\n');
 }
 
@@ -70,7 +76,7 @@ export function readingList(pages: Page[]) {
       p.note && '\n' + p.note + '\n',
       p.source && sourceName(p.source),
       p.receipt && p.receipt.text + ' · Observed ' + new Date(p.receipt.observed).toISOString(),
-      archive?.earlier, p.url, profile && CANONICAL_APP_ORIGIN + (listing ?? profile),
+      archive?.earlier, p.url, profile && CANONICAL_APP_ORIGIN + (p.receipt?.noListing ? profile : listing ?? profile),
       archive && CANONICAL_APP_ORIGIN + archivePath(archive.id),
       record && CANONICAL_APP_ORIGIN + record,
     ].filter(Boolean).join('\n');
@@ -139,12 +145,12 @@ export function useNotebook(viewer: string) {
     const page = previous ? { ...previous, note, savedAt: Date.now() } : clip(item, note);
     // Editing a thought must not replace the original price or clock.
     // Keep a pointer only when the exact listing was already read.
-    if (page.receipt && !page.receipt.observation && page.url === item.url) {
+    if (page.receipt && (!page.receipt.observation || page.receipt.noListing) && page.url === item.url) {
       const specs = client.getQueryData(['market-row-specs', item.id]);
       const match = descriptionFor(item, specs, page.savedAt);
-      if (match) {
+      if (match && (!page.receipt.observation || page.receipt.observation === match.observation)) {
         const text = !previous && match.caution ? page.receipt.text + ' · “' + match.caution + '”' : page.receipt.text;
-        page.receipt = { ...page.receipt, text, observation: match.observation };
+        page.receipt = { ...page.receipt, text, observation: match.observation, noListing: undefined };
       }
     }
     return write(item.key, page);
