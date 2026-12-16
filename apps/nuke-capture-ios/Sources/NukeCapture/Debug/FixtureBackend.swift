@@ -1389,7 +1389,8 @@ struct FixtureWriteLogOverlay: View {
 private struct FixtureClockUnavailableMarker: View {
     @ObservedObject var board: FixtureClockUnavailable
     var body: some View {
-        Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
+        Color.clear.frame(width: 1, height: 1)
+            .accessibilityElement()
             .accessibilityLabel(board.served ? "clock unavailable shown" : "clock unavailable not shown")
             .accessibilityIdentifier("fixture.clock-unavailable")
     }
