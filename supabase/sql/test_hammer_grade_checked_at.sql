@@ -31,7 +31,9 @@ $$ UPDATE cron.job j SET schedule = coalesce(alter_job.schedule, j.schedule), co
 INSERT INTO cron.job (jobname, schedule, command, active) VALUES
   ('grade-closed-hammer-predictions', '5 */6 * * *', 'SET statement_timeout = ''55s''; SELECT public.grade_closed_hammer_predictions(20000);', false);
 
--- Live shapes the migrations read or write.
+-- Live shapes the migrations read or write (stubs; the live tables carry their own keys).
+-- guardrail-allow(center-key-fk): auction_events.vehicle_id: synthetic stub of the live table in a disposable test database
+-- guardrail-allow(center-key-fk): hammer_predictions.vehicle_id: synthetic stub of the live table in a disposable test database
 CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE public.hammer_predictions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, auction_event_id uuid,
