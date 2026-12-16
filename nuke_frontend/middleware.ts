@@ -208,15 +208,18 @@ async function fetchBoard(timeout = 4000): Promise<BoardRead> {
 // Source coverage is supplementary to the homepage. Serve the HTML
 // promptly even when the board is down. Reuse only the public, filtered
 // result within a warm instance and leave its original read date intact.
-let homeBoard: { until: number; read: Promise<BoardRead> } | undefined;
+type HomeBoard = { until: number; read: Promise<BoardRead>; settled: boolean };
+let homeBoard: HomeBoard | undefined;
 function readHomeBoard() {
   const now = Date.now();
-  if (homeBoard && now < homeBoard.until) return homeBoard.read;
-  const read = fetchBoard(800);
-  const entry = { until: now + 15_000, read };
+  if (homeBoard && now < homeBoard.until) return homeBoard;
+  const entry = { until: now + 15_000, read: fetchBoard(800), settled: false };
   homeBoard = entry;
-  void read.then(result => { if (result.board) entry.until = now + 300_000; });
-  return read;
+  void entry.read.then(result => {
+    entry.settled = true;
+    if (result.board) entry.until = now + 300_000;
+  });
+  return entry;
 }
 
 async function fetchEvidence(origin: string) {
@@ -296,7 +299,7 @@ function faceBody(page: FacePage, b: Board): string {
     '<li><a href="https://nuke.ag/market">Market</a> · <a href="https://nuke.ag/journal">Journal</a> · <a href="https://nuke.ag/cohort">Cohorts</a> · <a href="https://nuke.ag/valuation">Recorded sale prices</a> · <a href="https://nuke.ag/mcp-advisor">Asset Advisor MCP</a> · <a href="https://nuke.ag/use">Use cases</a> · <a href="https://nuke.ag/developers">Developers</a> · <a href="https://nuke.ag/about">About</a> · <a href="https://nuke.ag/methodology">Methodology</a> · <a href="https://nuke.ag/grades">Grades</a> · <a href="https://nuke.ag/sources">Sources</a> · <a href="https://nuke.ag/api/docs">API docs</a> · <a href="https://nuke.ag/compare">Compare</a></li></ul></main>';
 }
 
-function injectFace(html: string, page: FacePage, b: Board): string {
+function faceShell(html: string, page: FacePage): string {
   const t = escapeHtml(page.title);
   const d = escapeHtml(page.lead.slice(0, 300));
   const url = `https://nuke.ag${page.path === '/' ? '' : page.path}`;
@@ -308,8 +311,50 @@ function injectFace(html: string, page: FacePage, b: Board): string {
   html = html.replace(/<meta name="twitter:title" content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${t}" />`);
   html = html.replace(/<meta name="twitter:description" content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${d}" />`);
   html = html.replace(/<link rel="canonical" href="[^"]*"\s*\/>/, `<link rel="canonical" href="${url}" />`);
-  // React's createRoot replaces everything inside #root on mount, so people see the app and readers without JS see this.
-  return html.replace('<div id="root"></div>', `<div id="root">${faceBody(page, b)}</div>`);
+  return html;
+}
+
+const EMPTY_ROOT = '<div id="root"></div>';
+const HTML_TYPE = 'text/html; charset=utf-8';
+
+// Only the readable text inside #root needs the source counts. Let the browser
+// run the opening script and download the app while that same read finishes.
+async function publicFace(request: Request, page: FacePage): Promise<Response> {
+  const home = page.path === '/' ? readHomeBoard() : null;
+  const board = home?.read ?? (page.withBoard ? fetchBoard() : null);
+  const html = faceShell(await getBaseHtml(request.url), page);
+  const root = html.indexOf(EMPTY_ROOT);
+  const content = (read: BoardRead | null) => `<div id="root">${faceBody(page, read?.board ?? null)}</div>`;
+
+  if (home && !home.settled && root > 0 && request.method === 'GET' && request.headers.get('sec-fetch-mode') === 'navigate') {
+    const encoder = new TextEncoder();
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(html.slice(0, root)));
+      },
+      async pull(controller) {
+        const read = await home.read;
+        if (cancelled) return;
+        controller.enqueue(encoder.encode(content(read) + html.slice(root + EMPTY_ROOT.length)));
+        controller.close();
+      },
+      // Other visitors may be waiting on the same board.
+      cancel() { cancelled = true; },
+    });
+    return new Response(stream, {
+      headers: { 'Content-Type': HTML_TYPE, 'Cache-Control': 'no-store', 'x-nuke-board': 'streaming' },
+    });
+  }
+
+  const read = await board;
+  return new Response(html.replace(EMPTY_ROOT, () => content(read)), {
+    headers: {
+      'Content-Type': HTML_TYPE,
+      'Cache-Control': home && !read?.board ? 'no-store' : FACE_CACHE,
+      'x-nuke-board': read?.status ?? 'not-needed',
+    },
+  });
 }
 
 function llmsTxt(b: Board): string {
@@ -593,17 +638,7 @@ export default async function middleware(request: Request): Promise<Response | u
     });
   }
   const face = FACE[url.pathname.length > 1 ? url.pathname.replace(/\/$/, '') : url.pathname];
-  if (face) {
-    const board = !face.withBoard ? null : face.path === '/' ? readHomeBoard() : fetchBoard();
-    const [html, read] = await Promise.all([getBaseHtml(request.url), board]);
-    return new Response(injectFace(html, face, read?.board ?? null), {
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': face.path === '/' && !read?.board ? 'no-store' : FACE_CACHE,
-        'x-nuke-board': read?.status ?? 'not-needed',
-      },
-    });
-  }
+  if (face) return publicFace(request, face);
 
   const product = productFace(url.pathname) ?? buildUseCaseFace(url.pathname);
   if (product) {
