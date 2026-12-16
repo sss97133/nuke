@@ -766,7 +766,7 @@ def display_name_checks(run, sql, defs, basis, setup, fixture, call, leads, disc
     _, suffix = data.split(") t(i,ad)")
     ads = (prefix + "from (values (29,'Project car. Clean title.')) t(i,ad)" + suffix)
     ads = ads.replace("i>80", "i>0").replace("'model','Truck'", "'model',current_setting('fixture.raw')")
-    ads += fixture + """
+    fixture += """
         create table public.canonical_makes as select 'TEST'::text as canonical_name,'Tst'::text as short_name;
         grant select on public.canonical_makes to anon,authenticated;
         alter view public.vehicles rename to fixture_vehicles;
@@ -790,6 +790,7 @@ def display_name_checks(run, sql, defs, basis, setup, fixture, call, leads, disc
           from f,generate_series(1,case when problem='multiple' then 2 else 1 end) n
           where problem<>'missing';
         grant select on public.vehicles,public.vehicle_events to anon,authenticated;"""
+    ads += fixture
     cases = [
         ("Sport 2", "Sport", "1989 Test Sport 2 Door Coupe T Top", "Sport"),
         ("nova 2", "Nova", "1989 Tst nova 2 door project car", "nova"),
@@ -824,8 +825,58 @@ def display_name_checks(run, sql, defs, basis, setup, fixture, call, leads, disc
         observed = sql("\n".join(query) + "rollback;").splitlines()
         mismatch = [(x, y, z) for x, y, z in zip(examples, expected, observed) if y != z]
         check("display names, both halves of the same offer " + role + " " + str(mismatch[:3]), observed == expected)
+    combined_absence_checks(run, sql, defs, basis, setup, fixture, call, leads, discovery)
     run("-f", down, "-f", down)
     check("display name rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
+
+
+def combined_absence_checks(run, sql, defs, basis, setup, fixture, call, leads, discovery):
+    """The ad's opinion stays separate from its concrete, current disclosures."""
+    up = "supabase/migrations/20261216075000_classified_missing_drivetrain.sql"
+    down = "supabase/rollbacks/20261216075000_classified_missing_drivetrain_down.sql"
+    before, prior = sql(defs), sql(basis)
+    run("-f", up, "-f", up)
+    cases = [
+        ("Yard art. NO drive train and NO interior , just a body. PARTS CAR !NO TITLE .",
+         "donor|parts|missing_drivetrain,title_issue|0"),
+        ("No drive-train and no interior. No title.", "donor||missing_drivetrain,title_issue|0"),
+        ("No drive train & no interior. No title.", "donor||missing_drivetrain,title_issue|0"),
+        ("Parts car. No drivetrain and no interior.", "open|parts|missing_drivetrain|0"),
+        ("Parts car. No title or drivetrain.", "donor|parts|missing_drivetrain,title_issue|0"),
+        ("Parts car. Clean title. No drive train and no interior.", "open|parts|clean_title,missing_drivetrain|0"),
+        ("Parts car. No drivetrain and no interior. No title. Runs and drives.", "open|parts|title_issue|0"),
+        ("Parts car. No title.", "open|parts|title_issue|0"),
+    ] + [("Parts car. No title. " + text, "open|parts|title_issue|0") for text in [
+        "No drivetrain issues.", "No drive train and no interior problems.",
+        "No drivetrain and no interior?", "No drivetrain and no interior, no issues.",
+        "Originally had no drivetrain and no interior.", "No drivetrain and no interior when I bought it.",
+        "No drivetrain and no interior. Drivetrain installed.",
+        "No drivetrain and no interior. Both now installed.",
+        "No interior.", "No drivetrain leaks and no interior damage.",
+    ]]
+    values = ",".join("(%d,'%s')" % (i, body.replace("'", "''")) for i, (body, _) in enumerate(cases, 1))
+    prefix, data = setup.split("from (values ")
+    _, suffix = data.split(") t(i,ad)")
+    ads = (prefix + "from (values " + values + ") t(i,ad)" + suffix).replace("i>80", "i>0") + fixture
+    ads += """set local fixture.problem='missing';set local fixture.raw='Truck';
+        set local fixture.normalized='Truck';set local fixture.title='';"""
+    expected = "\n".join(f"{1000+i}|{result}" for i, (_, result) in enumerate(cases, 1))
+
+    def outcomes(reader, key, role):
+        return sql(ads + "set local role " + role + ";select r->>'asking_price', r#>>'{project,call}',"
+                   "coalesce(r#>>'{project,seller}',''),array_to_string(array(select jsonb_array_elements_text("
+                   "r#>'{project,facts}')),','),r#>>'{project,priority}' from jsonb_array_elements(" +
+                   reader + ")->'" + key + "') r order by 1;rollback;")
+
+    legacy = outcomes(call, "rows", "anon")
+    for role in ["anon", "authenticated"]:
+        for reader, key in [(leads, "rows"), (discovery, "reviews")]:
+            result = outcomes(reader, key, role)
+            check("combined drivetrain disclosure " + role + " " + key + "\n"
+                  + "\n".join(sorted(set(result.splitlines()) ^ set(expected.splitlines()))), result == expected)
+    run("-f", down, "-f", down)
+    check("combined disclosure rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
+    check("legacy project sample stays identical", legacy == outcomes(call, "rows", "anon"))
 
 
 def parts_only_checks(run, sql):
