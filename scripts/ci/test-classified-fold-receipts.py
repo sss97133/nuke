@@ -529,7 +529,10 @@ def national_project_checks(run, sql):
         create view public.classified_asks_live with (security_invoker=true) as
           select car vehicle_id,ev event_id,src source_platform,price current_price,1989 as year,
             case when fault=39 then now()-interval '4 days' else now() end seen_at,now() witnessed_at,case when fault=11 then now() else now()+interval '6 days' end live_until,
-            case when fault=40 then 'ON' else st end region_code,false asked_positioned,null::float8 position_share,
+            case when fault=40 then 'ON' else coalesce(st,'TX') end region_code,
+            i>80 as asked_positioned,i>80 as sold_positioned,case when i>80 then 0.05 end::float8 position_share,
+            now()-make_interval(mins=>i) as listed_at,null::text tier,80 taste,
+            null::float8 latitude,null::float8 longitude,null::float8 exit7,md5('family')::uuid family_id,
             case when i in (29,30) and fault<>29 then obs end observation_id,
             jsonb_build_object('vehicle_id',car,'event_id',ev,'source',src,
               'url',url,'year',1989,'make','Test','model','Truck','asking_price',price,
@@ -566,8 +569,133 @@ def national_project_checks(run, sql):
     broken = setup.replace("begin;", "begin;set local fixture.broken='yes';")
     check("withdrawn, conflicting, stale, private and ambiguous evidence suppressed",
           sql(broken + "set local role anon;" + rows + "rollback;") == "")
+    project_lead_checks(run, sql, defs, basis, setup, rows, expected, call, broken)
     run("-f", down, "-f", down)
     check("project rollback and read-only inventory", sql(defs) == before and sql(basis) == prior)
+
+
+def project_lead_checks(run, sql, defs, basis, setup, rows, expected, call, broken):
+    """Reuse the public listing fixture for both views of the same low asks."""
+    up = "supabase/migrations/20261216014600_classified_project_leads.sql"
+    down = "supabase/rollbacks/20261216014600_classified_project_leads_down.sql"
+    before, prior = sql(defs), sql(basis)
+    run("-f", up, "-f", up)
+    leads = call.replace("'projects'", "'project_leads'")
+    discovery = leads.replace("'project_leads'", "'discovery'").replace("false,false", "true,false") + ",p_limit=>160"
+    for wrong in [leads.replace("false,false", "true,false"), discovery.replace("true,false", "false,false"),
+                  discovery + ",p_offset=>1", discovery.replace("=>160", "=>161"), leads + ",p_sources=>array['craigslist']",
+                  discovery.replace("=>72", "=>168"), discovery + ",p_model=>'Truck',p_make=>'Test'"]:
+        sql("select " + wrong + ")", error="national 72-hour")
+    # Price qualification has its own real-card contract above. Supply controlled
+    # membership here, leaving the full newest reader and both new sorts intact.
+    fixture = """
+        alter function public.classified_low_ask_until(jsonb,uuid,uuid,uuid,integer,numeric,timestamptz)
+            rename to old_project_qualification;
+        create function public.classified_low_ask_until(jsonb,uuid,uuid,uuid,integer,numeric,timestamptz)
+            returns timestamptz language sql stable as 'select $7+interval ''1 hour''';"""
+    # All additional cars are in Texas. The ten lowest shares are also
+    # eligible by price. A car meeting two or three tests is counted once.
+    cases = [
+        ("No title or drivetrain. Was a race car.", "donor", "", "missing_drivetrain,title_issue"),
+        ("No drivetrain.", "open", "", "missing_drivetrain"),
+        ("No drivetrain problems. Runs well.", "", "", ""),
+        ("No title or drivetrain?", "", "", ""),
+        ("Originally had no drivetrain. Runs well.", "", "", ""),
+        ("No drivetrain. Drivetrain installed.", "", "", ""),
+        ("Project car. Runs and drives. No drivetrain.", "open", "project", ""),
+        ("No drivetrain, no leaks. Daily driver.", "", "", ""),
+        ("Engine turns over by hand. No radiator. Not tried to start it.", "project", "", "by_hand,radiator"),
+        ("Project car. Not parting out.", "open", "project", ""),
+        ("Parts car. Good usable panels. Clean title. No engine or trans.", "donor", "parts", "body,clean_title,missing_pair"),
+        ("Parts car! Take whatever you need. Ask for prices on everything.", "", "", ""),
+        ("For parts. Will sell the whole car 2000$", "", "", ""),
+        ("For parts. Selling the whole truck for $1,094.", "open", "parts", ""),
+        ("For parts only. Frame rot. Must take entire vehicle.", "donor", "parts_only", "frame"),
+        ("The transmission appears to be stuck in second gear.", "project", "", "gearbox"),
+        ("It needs repairs or is suitable for parting out.", "open", "options", ""),
+        ("Non running vehicle. No engine or transmission. Clean title. Non refundable deposit due at time of purchase.",
+         "donor", "", "clean_title,missing_pair"),
+        ("No engine or transmission. Non-refundable deposit.", "", "", ""),
+        ("Needs engine work. Does not run.", "project", "", "engine,no_run"),
+        ("No longer needs engine work.", "", "", ""),
+        ("Bad fuel pump, good engine. Rebuilt title in hand.", "project", "", "fuel,title_issue"),
+        ("Bad fuel pump. Fuel pump was replaced.", "", "", ""),
+        ("Parting out this project truck. Good motor.", "", "", ""),
+        ("No title or drive train. Original body.", "donor", "", "missing_drivetrain,title_issue"),
+        ("Project car. No drivetrain, issues resolved.", "open", "project", ""),
+        ("For parts. The whole car is $2,750.", "", "", ""),
+        ("Project car. No drivetrain. Now drives.", "open", "project", ""),
+        ("Project car. Frame rot. @font-face { color: red }", "", "", ""),
+        ("Sitting for ten years. No title or drivetrain. Clean title.", "open", "", "missing_drivetrain,title_issue"),
+        ("Completed project. Runs well.", "", "", ""),
+        ("For parts only. Must take entire vehicle. Take what you need and scrap the rest.", "open", "parts_only", ""),
+        ("Parts car. Take what you need for $25 each.", "", "", ""),
+    ]
+    values = ",".join("(%d,'%s')" % (i, body.replace("'", "''")) for i, (body, *_) in enumerate(cases, 81))
+    # Match the declaration only to the same eBay item and observation.
+    fixture += """
+        alter table vehicle_card_claims rename to old_project_claims;
+        create view vehicle_card_claims with (security_invoker=true) as
+        select car as vehicle_id, obs as observation_id,
+          case when current_setting('fixture.relisted',true)='yes' then url||'3' else url end as source_url,
+          'dealer'::text as seller_type,null::text title_status from candidate;
+        grant select on vehicle_card_claims to anon,authenticated;"""
+    expanded = setup.replace(") t(i,ad)", "," + values + ") t(i,ad)") + fixture
+    expected_new = "\n".join(f"{1000+i}|{kind}|{poster}|{facts}" for i, (_, kind, poster, facts) in enumerate(cases, 81) if kind)
+    shape = """select r->>'method',r#>>'{coverage,regions}',r#>>'{coverage,sampled}',
+        r#>>'{coverage,added}',r#>>'{coverage,added_matching}',
+        (select count(distinct x->>'vehicle_id') from jsonb_array_elements(r->'rows') x),
+        (select count(*) from jsonb_array_elements(r->'rows') x where (x#>>'{project,by_board}')::boolean
+          and (x#>>'{project,by_price}')::boolean is false and (x#>>'{project,by_share}')::boolean is false)
+        from (select """ + leads + ",p_limit=>200) r) q;rollback;"
+    for role in ["anon", "authenticated"]:
+        assume = "set local role " + role + ";"
+        check("preserve v1 seller and Nuke assessments " + role,
+              sql(setup + assume + rows + "rollback;") == expected)
+        check("v1 method and compatible coverage " + role, sql(setup + assume +
+              "select r->>'method',r#>'{coverage,added}' is null,r#>'{rows,0,project,by_board}' is null "
+              "from (select " + call + ") r) q;rollback;") == "classified_projects_v1|t|t")
+        current = sql(expanded + assume + rows.replace(call, leads + ",p_limit=>200") + "rollback;")
+        combined = expected + "\n" + expected_new
+        check("separate quoted terms, price conflicts and independent assessments " + role + "\n"
+              + "\n".join(sorted(set(current.splitlines()) ^ set(combined.splitlines()))), current == combined)
+        count = len(combined.splitlines())
+        extra = sum(bool(k) for _, k, _, _ in cases[10:])
+        check("national counts before paging, no duplicate asks " + role,
+              sql(expanded + assume + shape) == f"classified_projects_v2|16|113|23|{extra}|{count}|{extra}")
+        check("v2 rejects private or withdrawn evidence " + role,
+              sql(broken + assume + rows.replace(call, leads) + "rollback;") == "")
+        declarations = """select string_agg(x->>'seller_type',',') from jsonb_array_elements(""" + leads + """,
+            p_limit=>200)->'rows') x;rollback;"""
+        check("one exact eBay declaration " + role, sql(expanded + assume + declarations) == "dealer")
+        check("different seller item stays unknown " + role, sql(expanded + assume +
+              "set local fixture.relisted='yes';" + declarations) == "")
+        pending = expanded.replace("fault=31 then 'pending'", "i=112 then 'pending'")
+        check("stale assessed vehicle excluded from prices and reviews " + role, sql(pending + assume +
+              "select not exists(select from jsonb_array_elements((r->'rows')||(r->'reviews')) c " +
+              "where c->>'asking_price'='1112') from (select " + discovery +
+              ") r) q;rollback;") == "t")
+        result = sql(expanded + assume + """
+            select r->>'method',r->>'scanned',
+              (select array_agg(x->>'asking_price' order by n) from jsonb_array_elements(r->'rows') with ordinality u(x,n)),
+              jsonb_array_length(r->'reviews'),(r->'reviews')::text not like '%private_sentinel%',
+              not exists(select from jsonb_array_elements(r->'reviews') y
+                where y#>>'{project,by_board}'<>'true'
+                   or not exists(select from jsonb_array_elements(r->'rows') a where y->'event_id'=a->'event_id'))
+              from (select """ + discovery + ") r) q;rollback;")
+        prices = ",".join(str(i) for i in range(1081,1114) if i not in (1092,1093,1099,1104,1107,1113))
+        check("newest price order minus disqualified offers, never emit testimony " + role,
+              result == f"classified_discovery_v1|33|{{{prices}}}|{len(expected_new.splitlines())}|t|t")
+    # The first ten by share are in the state sample. The next 150
+    # are included only through the price page. Later offers stay out.
+    large = setup.replace(") t(i,ad)", ","
+        + ",".join(f"({i},'Project truck. Needs engine work.')" for i in range(81, 251)) + ") t(i,ad)") + fixture
+    check("160 offers per price page including overlaps", sql(large + "set local role anon;select "
+          "r#>>'{coverage,added}',r#>>'{coverage,sampled}',r#>>'{coverage,added_matching}',"
+          "jsonb_array_length(r->'rows') from (select "
+          + leads + ",p_limit=>1) r) q;rollback;") == "150|240|150|1")
+    run("-f", down, "-f", down)
+    check("exact project leads rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
 
 
 def parts_only_checks(run, sql):
