@@ -28,7 +28,8 @@ type Entry = {
   observed: number;
 };
 export type Auction = Entry & { kind: 'auction'; end: number; bid: number | null; noReserve: boolean; years: number };
-export type Ask = Entry & { kind: 'ask'; row: AskRow; review?: Assessment };
+export type DiscoveryOffer = AskRow & { project?: Assessment; reviewedAt?: number };
+export type Ask = Entry & { kind: 'ask'; row: DiscoveryOffer; review?: Assessment };
 export type Project = Ask & { review: Assessment };
 export type Find = Auction | Ask;
 
@@ -112,7 +113,7 @@ export function readLot(lot: LiveAuction, syncedAt: number | null, now: number):
   };
 }
 
-export function readClassified(row: AskRow, now: number): Ask | null {
+export function readClassified(row: DiscoveryOffer, now: number): Ask | null {
   const { vehicle_id: id, year, event_id, source } = row;
   if (!currentLead(row, now) || !year || !uuid.test(id) || !uuid.test(event_id) || row.seller_type === 'dealer' ||
       !['craigslist', 'facebook_marketplace', 'ebay_motors'].includes(source) ||
@@ -121,6 +122,9 @@ export function readClassified(row: AskRow, now: number): Ask | null {
   // A tiny search-page price without any listing evidence is frequently
   // a component, a deposit or a payment. Keep documented project cars.
   if (row.asking_price! < 1000 && !row.observation_id && !row.title_status && !row.condition && !row.listing_mileage) return null;
+  // Don't turn an expired assessment back into an unqualified discount.
+  // Both the observation and the comparison must still support the offer.
+  if (row.project) return readProject({ ...row, project: row.project }, row.reviewedAt ?? NaN, now);
   return offer(row, year);
 }
 
@@ -168,7 +172,7 @@ export function readAuctions(auctions: LiveAuction[], syncedAt: number | null, n
   return [...pool.values()];
 }
 
-export function readClassifieds(rows: AskRow[], looks: Look[], now: number) {
+export function readClassifieds(rows: DiscoveryOffer[], looks: Look[], now: number) {
   const qualified = rows.flatMap(row => {
     const find = readClassified(row, now);
     return find ? [find] : [];

@@ -7,8 +7,9 @@ import { useMarketRowSpecs } from './useMarketRowDetails';
 import { readPulseAuctions } from './useMarketPulse';
 import { useFindsHistory } from './useFinds';
 import type { Look } from './finds';
-import { projectCoverage, projectMethod, type Assessment } from '../../lib/projectBoard';
-import { arrange, descriptionFor, photoFor, readProject, readAuctions, readClassifieds, readsAccount, type Find } from './homeFinds';
+import { leadMethod, offerMethod, projectCoverage, type Assessment } from '../../lib/projectBoard';
+import { arrange, descriptionFor, photoFor, readProject, readAuctions, readClassifieds, readsAccount,
+  type DiscoveryOffer, type Find } from './homeFinds';
 
 const interval = 3 * 60_000;
 const options = { refetchInterval: interval, staleTime: 60_000, retry: false } as const;
@@ -32,11 +33,11 @@ export function useProjects(viewer: string, now: number, enabled: boolean) {
   const query = useQuery({ queryKey: ['discover', viewer, 'projects'], enabled, staleTime: 5 * 60_000,
     refetchInterval: enabled ? 10 * 60_000 : false, retry: false,
     queryFn: async ({ signal }) => {
-      const raw = await loadPool('projects', signal);
-      if (raw?.method !== projectMethod || !Array.isArray(raw.rows) ||
+      const raw = await loadPool('leads', signal);
+      if (raw?.method !== leadMethod || !Array.isArray(raw.rows) ||
           !Number.isFinite(Date.parse(raw.as_of))) throw Error('Missing project data');
       return { rows: raw.rows as (AskRow & { project: Assessment })[],
-        asOf: Date.parse(raw.as_of), coverage: projectCoverage(raw.coverage) };
+        asOf: Date.parse(raw.as_of), coverage: projectCoverage(raw.coverage, leadMethod) };
     } });
   const result = useMemo(() => {
     const data = query.data;
@@ -59,9 +60,11 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
     queryFn: async ({ signal }) => readPulseAuctions(await loadPool('auctions', signal)) });
   const classifieds = useQuery({ ...options, enabled, queryKey: ['discover', viewer, 'classifieds'],
     queryFn: async ({ signal }) => {
-      const { rows } = await loadPool('classifieds', signal);
-      if (!Array.isArray(rows)) throw Error('Missing classified board');
-      return rows as AskRow[];
+      const raw = await loadPool('offers', signal);
+      if (raw?.method !== offerMethod || !Array.isArray(raw.rows) ||
+          !Number.isFinite(Date.parse(raw.as_of))) throw Error('Missing classified board');
+      const reviewedAt = Date.parse(raw.as_of);
+      return (raw.rows as DiscoveryOffer[]).map(row => ({ ...row, reviewedAt }));
     } });
 
   useEffect(() => {
@@ -77,10 +80,10 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
 
   const selection = useMemo(() => {
     const auctions = readAuctions(board.data?.auctions || [], board.data?.syncedAt ?? null, now);
-    const asks = readClassifieds(classifieds.data || [], interests, now);
+    const asks = readClassifieds(classifieds.data || [], interests, Math.max(now, classifieds.dataUpdatedAt));
     const all: Find[] = [...auctions, ...asks];
     return { ...arrange(auctions, asks, now, interests, openingAds), all };
-  }, [board.data, classifieds.data, interests, now, openingAds]);
+  }, [board.data, classifieds.data, classifieds.dataUpdatedAt, interests, now, openingAds]);
 
   // If both responses are close, don't flash three ads as features,
   // then prepend them to a scroll-snapped shelf. On a slow auction read

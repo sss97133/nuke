@@ -1,8 +1,17 @@
-import { projectCoverage, projectMethod, readAssessment } from './projectBoard.js';
+import { leadMethod, offerMethod, projectCoverage, projectMethod, readAssessment } from './projectBoard.js';
 
 // Public inputs only. The client and the web cache read the same
 // existing boards. Never accept a table, filter or viewer from the URL.
 export const discoveryRequests = {
+  // Keep the earlier two public responses usable by already-open pages.
+  leads: { rpc: 'classified_ask_finds', body: {
+    p_low_ask: false, p_ebay_private: false, p_hours: 72, p_min_taste: null,
+    p_sort: 'project_leads', p_limit: 200, p_offset: 0,
+  } },
+  offers: { rpc: 'classified_ask_finds', body: {
+    p_low_ask: true, p_ebay_private: false, p_hours: 72, p_min_taste: null,
+    p_sort: 'discovery', p_limit: 160, p_offset: 0,
+  } },
   projects: { rpc: 'classified_ask_finds', body: {
     p_low_ask: false, p_ebay_private: false, p_hours: 72, p_min_taste: null,
     p_sort: 'projects', p_limit: 200, p_offset: 0,
@@ -52,18 +61,69 @@ function publicAd(row: RecordFields) {
   } };
 }
 
+function declaredSeller(row: RecordFields) {
+  const type = row.seller_type;
+  return row.source === 'ebay_motors' && (type === 'dealer' || type === 'private seller') ? type : null;
+}
+
+// Combine two projections from the same statement. An observation can
+// fill a missing pointer only for the reader's unique Marketplace match.
+// Never borrow a condition or price from another ad for the vehicle.
+function publicOffers(raw: RecordFields) {
+  if (raw.method !== offerMethod || typeof raw.as_of !== 'string' || !Number.isFinite(Date.parse(raw.as_of)) ||
+      !Array.isArray(raw.rows) || !Array.isArray(raw.reviews) || typeof raw.scanned !== 'number' ||
+      !Number.isInteger(raw.scanned) || raw.scanned < raw.rows.length || raw.scanned > 160 ||
+      raw.reviews.length > raw.rows.length) throw Error('Missing discovery offers');
+  const reviews = new Map<string, RecordFields>();
+  for (const proof of raw.reviews) {
+    if (typeof proof?.event_id !== 'string' || reviews.has(proof.event_id)) throw Error('Ambiguous review');
+    reviews.set(proof.event_id, proof);
+  }
+  const seen = new Set<string>();
+  const rows = raw.rows.map(row => {
+    if (typeof row?.event_id !== 'string' || seen.has(row.event_id)) throw Error('Duplicate discovery offer');
+    seen.add(row.event_id);
+    const ad = { ...publicAd(row), seller_type: declaredSeller(row) };
+    const proof = reviews.get(row.event_id);
+    if (!proof) return ad;
+    reviews.delete(row.event_id);
+    const project = readAssessment(proof.project, leadMethod);
+    const same = ['vehicle_id', 'source', 'url', 'asking_price', 'witnessed_at', 'first_seen_at', 'year', 'make', 'model'];
+    if (!project?.by_board || same.some(k => proof[k] == null || proof[k] !== row[k]) ||
+        (proof.price_kind ?? 'asking') !== (row.price_kind ?? 'asking') ||
+        typeof proof.observation_id !== 'string' || !proof.observation_id ||
+        (project.matched_by === 'pointer' ? row.observation_id !== proof.observation_id
+          : row.source !== 'facebook_marketplace' || row.observation_id != null) ||
+        declaredSeller(proof) !== ad.seller_type ||
+        typeof proof.live_until !== 'string' || !(Date.parse(proof.live_until) <= Date.parse(row.live_until))) {
+      throw Error('Unmatched offer evidence');
+    }
+    return { ...ad, project, observation_id: proof.observation_id, live_until: proof.live_until };
+  });
+  if (reviews.size) throw Error('Orphaned offer evidence');
+  return { as_of: raw.as_of, method: offerMethod, scanned: raw.scanned, rows };
+}
+
 export function publicBoard(pool: Pool, raw: RecordFields, now: number) {
-  if (pool === 'projects') {
-    if (raw.method !== projectMethod || !Array.isArray(raw.rows) || raw.window_hours !== 72 ||
+  if (pool === 'offers') return publicOffers(raw);
+  if (pool === 'projects' || pool === 'leads') {
+    const method = pool === 'projects' ? projectMethod : leadMethod;
+    if (raw.method !== method || !Array.isArray(raw.rows) || raw.window_hours !== 72 ||
         typeof raw.as_of !== 'string' || !Number.isFinite(Date.parse(raw.as_of))) throw Error('Missing project board');
-    const coverage = projectCoverage(raw.coverage);
+    const coverage = projectCoverage(raw.coverage, method);
     if (raw.rows.length !== Math.min(coverage.matching, 200)) throw Error('Incomplete project board');
     const rows = raw.rows.map(row => {
-      const project = readAssessment(row?.project);
+      const project = readAssessment(row?.project, method);
       if (!project) throw Error('Invalid project');
-      return { ...pick(row, projectFields), project };
+      return { ...pick(row, projectFields), project, ...(pool === 'leads' && { seller_type: declaredSeller(row) }) };
     });
-    return { as_of: raw.as_of, method: projectMethod, coverage, rows };
+    if (pool === 'leads') {
+      const extra = rows.filter(r => r.project.by_board).length;
+      if (extra > coverage.added_matching! || rows.length - extra > coverage.matching - coverage.added_matching!) {
+        throw Error('Inconsistent project sample');
+      }
+    }
+    return { as_of: raw.as_of, method, coverage, rows };
   }
   if (pool === 'classifieds') {
     if (!Array.isArray(raw.rows) || typeof raw.as_of !== 'string' || !Number.isFinite(Date.parse(raw.as_of))) {

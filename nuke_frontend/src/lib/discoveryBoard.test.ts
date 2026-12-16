@@ -23,6 +23,7 @@ afterEach(() => {
 describe('fixed anonymous projections', () => {
   it('uses the existing board decoder, preserves the clock and drops unrelated lots and new fields', () => {
     const data = publicBoard('auctions', source, now);
+    if (!('auctions' in data)) throw Error('Expected the auction board');
     const decoded = readPulseAuctions(data);
     expect(decoded.syncedAt).toBe(Date.parse(source.synced_at));
     expect(decoded.auctions.map(l => l.title)).toEqual([
@@ -117,5 +118,83 @@ describe('discovery response', () => {
     expect(failure.status).toBe(502);
     expect(failure.headers['Cache-Control']).toEqual('no-store');
     expect(failure.upstream).toHaveBeenCalledOnce();
+  });
+});
+
+describe('priced offers and the wider US project sample', () => {
+  const ad = { vehicle_id: 'car', event_id: 'event', observation_id: null, asking_price: 1300,
+    make: 'Test', model: 'Coupe', year: 1975, source: 'facebook_marketplace', url: 'https://www.facebook.com/marketplace/item/912345678/',
+    witnessed_at: at(-3), first_seen_at: at(-5), live_until: at(150), serverNotes: 'do not disclose' };
+  const project = { by_board: true, by_share: false, by_price: false, whole: true, method: 'fb_direct_input',
+    recorded_at: at(-3), ingested_at: at(-2), seller: 'parts_only', call: 'open', priority: 0,
+    matched_by: 'item', facts: ['engine'], content_text: 'do not disclose' };
+  const review = { ...ad, project, observation_id: 'origin', live_until: at(67), structured_data: 'do not disclose' };
+  const offers = { method: 'classified_discovery_v1', as_of: at(-1), scanned: 3, rows: [ad, { ...ad, event_id: 'other',
+    vehicle_id: 'different', seller_type: 'dealer', project }], reviews: [review] };
+  const coverage = { priced: 400, sampled: 22, regions: 1, added: 6, added_matching: 1, with_photo: 20,
+    with_account: 9, with_signal: 2, assessed: 2, matching: 1, by_source: { facebook_marketplace: 1 },
+    by_call: { open: 1 } };
+  const board = { method: 'classified_projects_v2', window_hours: 72, as_of: at(-1), coverage, rows: [review] };
+
+  it('binds reviews while preserving page order and the shorter expiration, without sharing unrelated fields', async () => {
+    const r = await invoke('GET', { pool: 'offers' }, false, offers);
+    expect(r.status).toBe(200);
+    expect(r.headers['Cache-Control']).toContain('s-maxage=90,');
+    expect(r.upstream).toHaveBeenCalledOnce();
+    expect(JSON.parse(r.upstream.mock.calls[0][1].body)).toEqual({ p_sort: 'discovery', p_limit: 160, p_hours: 72,
+      p_min_taste: null, p_low_ask: true, p_ebay_private: false, p_offset: 0 });
+    expect(JSON.stringify(r.result)).not.toContain('do not disclose');
+    const data = r.result as { rows: Record<string, unknown>[] };
+    expect(data.rows).toHaveLength(2);
+    expect(data.rows[0]).toMatchObject({ event_id: 'event', observation_id: 'origin', live_until: at(67),
+      project: { by_board: true, call: 'open', seller: 'parts_only' } });
+    expect(data.rows[1]).toMatchObject({ event_id: 'other', seller_type: null });
+    expect(data.rows[1]).not.toHaveProperty('project');
+  });
+
+  it('fails closed on an orphan, duplicate, changed price, item, testimony, or clocks', () => {
+    const changed = [{ asking_price: 1200 }, { url: ad.url + '2' }, { source: 'craigslist' }, { year: 1974 },
+      { event_id: 'else' }, { vehicle_id: 'unrelated' }, { observation_id: null }, { live_until: at(151) },
+      { witnessed_at: at(-2) }, { first_seen_at: at(-6) }, { price_kind: 'buy_it_now' },
+      { project: { ...project, matched_by: 'pointer' } }, { project: { ...project, by_price: true } }];
+    for (const patch of changed) {
+      expect(() => publicBoard('offers', { ...offers, reviews: [{ ...review, ...patch }] }, now)).toThrow();
+    }
+    for (const change of [{ reviews: [review, review] }, { rows: [ad, ad] }, { scanned: 1 },
+      { scanned: 161 }, { method: 'unrelated' }, { rows: [{ ...ad, observation_id: 'unrelated' }] }]) {
+      expect(() => publicBoard('offers', { ...offers, ...change }, now)).toThrow();
+    }
+  });
+
+  it('keeps dealer and private labels specific to confirmed eBay items', () => {
+    const sale = { ...ad, source: 'ebay_motors', price_kind: 'buy_it_now', observation_id: 'same' };
+    for (const role of ['dealer', 'private seller']) {
+      const row = { ...sale, seller_type: role };
+      const proof = { ...review, ...row, project: { ...project, matched_by: 'pointer', method: 'ebay_browse_api_v1' } };
+      expect(publicBoard('offers', { ...offers, rows: [row], reviews: [proof] }, now)).toMatchObject({
+        rows: [{ seller_type: role, observation_id: 'same', project: { by_board: true } }],
+      });
+      for (const patch of [{ observation_id: 'different' }, { seller_type: null }]) {
+        expect(() => publicBoard('offers', { ...offers, rows: [row], reviews: [{ ...proof, ...patch }] }, now)).toThrow();
+      }
+    }
+  });
+
+  it('keeps both method versions distinct and accounts for additional price leads once', async () => {
+    const r = await invoke('GET', { pool: 'leads' }, false, board);
+    expect(r.headers['Cache-Control']).toContain('s-maxage=600');
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.upstream.mock.calls[0][1].body)).toMatchObject({ p_sort: 'project_leads', p_low_ask: false, p_limit: 200 });
+    expect(r.result).toMatchObject({ method: board.method, coverage, rows: [{ project: { by_board: true } }] });
+    expect(JSON.stringify(r.result)).not.toContain('do not disclose');
+    expect(() => publicBoard('projects', board, now)).toThrow();
+    for (const patch of [{ added: 5 }, { added: 161 }, { added: undefined }, { added_matching: 0 }, { added_matching: 2 }]) {
+      expect(() => publicBoard('leads', { ...board, coverage: { ...coverage, ...patch } }, now)).toThrow();
+    }
+    for (const pool of ['leads', 'offers']) {
+      const invalid = await invoke('GET', { pool, seller: 'only' }, false, board);
+      expect(invalid.status).toBe(400);
+      expect(invalid.upstream).not.toHaveBeenCalled();
+    }
   });
 });

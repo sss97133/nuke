@@ -6,7 +6,7 @@ import { VehicleIdentity } from '../../components/common/MakeIdentity';
 import { Text } from '../../kit';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
-import { ageOf, fullAskCount, listingCautions, tidyName } from './listingLabels';
+import { ageOf, fullAskCount, listingCautions, sellerRole, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
 import { assessment, question, reason, reported, seller } from './projectRead';
@@ -102,8 +102,13 @@ export function Terms({ item }: { item: Find }) {
   const { row } = item;
   const condition = listingCautions(row);
   return <>
-    <span className="df-location">{[row.city, row.region].filter(Boolean).join(', ')}</span>
+    <span className="df-location">{[[row.city, row.region].filter(Boolean).join(', '), sellerRole(row)].filter(Boolean).join(' · ')}</span>
     {condition && <span className="df-condition">{condition}</span>}
+    {item.review && <span className="df-brief">
+      <strong>Nuke · {assessment(item.review)}</strong>
+      {reported(item.review) && <span>Ad reports · {reported(item.review)}</span>}
+      {seller(item.review) && <span>Seller · {seller(item.review)}</span>}
+    </span>}
   </>;
 }
 
@@ -200,7 +205,7 @@ function AskEvidence({ item, now, evidence, reviewPending }: {
   const market = familyId && family && buildMarketScopeUrl({ make: item.make, family: familyId, family_name: family });
   const review = item.review;
   return <>
-    <div className="df-place">{[row.city, row.region].filter(Boolean).join(', ')}</div>
+    <div className="df-place">{[[row.city, row.region].filter(Boolean).join(', '), sellerRole(row)].filter(Boolean).join(' · ')}</div>
     {terms && <p>{terms}</p>}
     {item.source === 'craigslist' && !row.observation_id && <p>Only the search result is linked. Check the original ad for condition and terms.</p>}
     {unconfirmed && evidence === null && <p>Check the original ad for condition and terms.</p>}
@@ -223,6 +228,7 @@ function AskEvidence({ item, now, evidence, reviewPending }: {
         {excludesOne && <p>The median and source counts cover {total} ads. The price comparison leaves this ad out and uses {asked.n} others.</p>}
         {review && <p>These are model-year asking prices. Condition, included parts and repair needs can differ.</p>}
         {(unconfirmed || review) && <p>{row.year} {family} · {comparison}</p>}
+        {review && !unconfirmed && <p>{asked.n - asked.at_or_below!} of {asked.n} other ads asked more.</p>}
         <p>Middle half from {money(asked.p25!)} to {money(asked.p75!)}. The sample covers the 365 days through {time(Date.parse(asked.as_of))}.</p>
         <Sources sample={asked} total={total ?? asked.n} />
         {sold && sold.n >= 10 && sold.p50 && sold.as_of === asked.as_of && <>

@@ -7,6 +7,7 @@ import { fullAskCount, listingPrice } from './listingLabels';
 export type AskSample = {
   family: string; year: number; n: number; atOrBelow: number; median: number;
   price: number; buyNow: boolean; asOf: string; venues: Record<string, number>;
+  context?: 'model_year';
 };
 
 export function usableSample(s: AskSample, headline: string, savedAt: number) {
@@ -21,12 +22,17 @@ export function usableSample(s: AskSample, headline: string, savedAt: number) {
 }
 
 export function askSample(f: Find, savedAt: number): AskSample | undefined {
-  if (f.kind !== 'ask' || f.review || !currentLead(f.row, savedAt)) return;
+  if (f.kind !== 'ask' || !currentLead(f.row, savedAt)) return;
+  // Only the joined price page supplies both a dated market sample and
+  // a review of this offer. Never promote a project-board price, or
+  // attach today's context to an earlier saved reading.
+  if (f.review && (!f.review.by_board || f.row.reviewedAt == null ||
+      !(savedAt >= f.row.reviewedAt && savedAt - f.row.reviewedAt < 20 * 60_000))) return;
   const { position, asking_price: price, price_kind } = f.row;
   const a = position?.asked;
   if (!a || !price || a.at_or_below == null || !a.p50 || !position?.family ||
       !(savedAt - Date.parse(a.as_of) <= 48 * 3_600_000)) return;
-  const s = { family: position.family, year: f.year, n: a.n, atOrBelow: a.at_or_below, price,
+  const s: AskSample = { ...(f.review && { context: 'model_year' }), family: position.family, year: f.year, n: a.n, atOrBelow: a.at_or_below, price,
     buyNow: price_kind === 'buy_it_now', median: a.p50, asOf: a.as_of, venues: { ...a.by_source } };
   return usableSample(s, f.headline, savedAt) ? s : undefined;
 }

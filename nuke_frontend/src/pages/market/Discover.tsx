@@ -6,7 +6,7 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import { Text } from '../../kit';
 import { Byline, Identity, NotebookView, Photo, Reader, Save, Terms, type Actions } from './FindReader';
-import { clockLabel, nameOf, readsAccount, type Find } from './homeFinds';
+import { clockLabel, nameOf, readsAccount, type Find, type Project } from './homeFinds';
 import { useNotebook } from './findNotebook';
 import { useDiscovery, useListingExcerpt, usePhotoSwipe, useProjects } from './useDiscovery';
 import { useFindsHistory, useNoteLook } from './useFinds';
@@ -133,14 +133,14 @@ function Shelf({ title, items, actions, positions }: {
   </section>;
 }
 
-function ProjectShelf({ viewer, now, placed, remember }: {
-  viewer: string; now: number; placed: Find[]; remember: () => void;
+function ProjectShelf({ viewer, now, placed, held, retain, remember }: {
+  viewer: string; now: number; placed: Find[]; held: Project[]; retain: (keys: string) => void; remember: () => void;
 }) {
   const section = useRef<HTMLDivElement>(null);
   const near = useNearViewport(section, '0px');
   const query = useProjects(viewer, now, near);
   const items = query.result?.items.filter(f => !placed.some(p => p.id === f.id || p.url === f.url)) ?? [];
-  return <div ref={section}><ProjectPreview items={items} loading={(!near && typeof IntersectionObserver !== 'undefined') || query.isLoading} remember={remember} /></div>;
+  return <div ref={section}><ProjectPreview items={held.length ? held : items} retain={retain} loading={(!near && typeof IntersectionObserver !== 'undefined') || query.isLoading} remember={remember} /></div>;
 }
 
 function ShelfSpace() {
@@ -165,7 +165,7 @@ function NoStories({ loading, unavailable, retry }: {
   </div>;
 }
 
-type Visit = { interests: Look[]; openingAds: string[]; story: string; top: number; offsets: Record<string, number>; archiveFirst: boolean };
+type Visit = { interests: Look[]; openingAds: string[]; story: string; projectKeys: string; top: number; offsets: Record<string, number>; archiveFirst: boolean };
 
 function FrontPage({ viewer }: { viewer: string }) {
   const navigate = useNavigate();
@@ -183,17 +183,19 @@ function FrontPage({ viewer }: { viewer: string }) {
   const [visit] = useState(() => client.getQueryData<Visit>(visitKey));
   const [story, setStory] = useState(visit?.story || '');
   const [offsets] = useState({ ...visit?.offsets });
+  const [projectKeys, retain] = useState(visit?.projectKeys ?? '');
   const noteLook = useNoteLook();
   const book = useNotebook(viewer);
-  const { board, classifieds, lead, sections, all: home, now, retry, interests, openingAds, reset } = useDiscovery(viewer, visit, !projects);
-  const directAd = !depth && !notebook && key.startsWith('ask.') && home.some(f => f.key === key);
+  const { board, classifieds, lead, sections: shelves, all: home, now, retry, interests, openingAds, reset } = useDiscovery(viewer, visit, !projects);
+  const directAd = !depth && !notebook && key.startsWith('ask.') &&
+    home.some(f => f.key === key && f.kind === 'ask' && f.row.reviewedAt == null);
   const research = useProjects(viewer, now, projects || directAd ||
     (notebook && book.pages.some(p => p.receipt?.project)));
   const sample = research.result?.items ?? [];
   // A board can see a new price or observation before the other catches up.
   // Never attach an old assessment to a changed offer.
   const all: Find[] = projects ? sample : home.map(f => {
-    if (f.kind !== 'ask') return f;
+    if (f.kind !== 'ask' || f.row.reviewedAt != null) return f;
     const match = sample.find(p => p.key === f.key && p.url === f.url && p.observed === f.observed &&
       p.row.asking_price === f.row.asking_price && (!f.row.observation_id || f.row.observation_id === p.row.observation_id));
     return match ? { ...f, review: match.review, row: { ...f.row, observation_id: match.row.observation_id } } : f;
@@ -229,7 +231,7 @@ function FrontPage({ viewer }: { viewer: string }) {
     classifieds.isLoading || (notebook && research.isLoading) : board.isLoading;
   const remember = () => {
     pageTop.current[notebook ? 'book' : projects ? 'projects' : 'home'] = window.scrollY;
-    client.setQueryData<Visit>(visitKey, { interests, openingAds, story, top: window.scrollY, offsets: { ...offsets }, archiveFirst });
+    client.setQueryData<Visit>(visitKey, { interests, openingAds, story, projectKeys, top: window.scrollY, offsets: { ...offsets }, archiveFirst });
   };
   const open = (item: Find) => {
     if (!key) remember();
@@ -248,6 +250,28 @@ function FrontPage({ viewer }: { viewer: string }) {
   };
   const actions = { open, book, now };
 
+  // A late price response can contain the very cars already on screen
+  // in the project row. Keep those picks in place through a comparison.
+  // Resolve only current offers, never a saved copy of their terms.
+  const held: Project[] = [];
+  if (projectKeys) {
+    for (const id of projectKeys.split('~')) {
+      const match = sample.find(p => p.key === id);
+      const latest = home.find(p => p.key === id);
+      if (!match || lead.some(p => p.id === match.id || p.url === match.url) ||
+        (latest?.kind === 'ask' && (latest.observed !== match.observed || latest.url !== match.url ||
+          latest.row.asking_price !== match.row.asking_price ||
+          (latest.row.observation_id && latest.row.observation_id !== match.row.observation_id)))) {
+        held.length = 0;
+        break;
+      }
+      held.push(match);
+    }
+  }
+  const sections = !held.length ? shelves : shelves.map(s => ({ ...s,
+    items: s.items.filter(f => !held.some(p => p.id === f.id || p.url === f.url)),
+  })).filter(s => s.items.length);
+
   // A slow classified board already has a reserved slot. Keep the projects
   // below that same slot instead of moving them from one auction row to another.
   const first = classifieds.isLoading ? undefined : sections[0];
@@ -263,7 +287,8 @@ function FrontPage({ viewer }: { viewer: string }) {
           <Feature items={lead} actions={actions} picked={story} select={setStory} />
           {classifieds.isLoading ? <ShelfSpace /> : first &&
             <Shelf key={first.theme} title={first.title} items={first.items} actions={actions} positions={offsets} />}
-          <ProjectShelf viewer={viewer} now={now} placed={[...lead, ...sections.flatMap(row => row.items)]} remember={remember} />
+          <ProjectShelf viewer={viewer} now={now} held={held} retain={retain}
+            placed={[...lead, ...sections.flatMap(row => row.items)]} remember={remember} />
           {!archiveFirst && !rest.length && <ArchivePreview onOpen={remember} />}
           {rest.map((s, i) => <Fragment key={s.theme}>
             <Shelf title={s.title} items={s.items} actions={actions} positions={offsets} />
@@ -291,7 +316,8 @@ function FrontPage({ viewer }: { viewer: string }) {
       <Text role="caption">Nuke</Text>
     </footer>
     {key && <Reader item={current} findKey={key} waiting={waiting} actions={actions} all={all}
-      reviewPending={research.isLoading && !research.result} close={close} back={depth > 1 ? () => navigate(-1) : undefined} />}
+      reviewPending={research.isLoading && !research.result && current?.kind === 'ask' && current.row.reviewedAt == null}
+      close={close} back={depth > 1 ? () => navigate(-1) : undefined} />}
   </div>;
 }
 

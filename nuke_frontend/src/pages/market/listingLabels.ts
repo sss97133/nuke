@@ -107,8 +107,19 @@ export function listingFacts(row: Pick<AskRow, 'mileage' | 'listing_mileage' | '
   return { miles, title };
 }
 
+// This declaration belongs to one eBay item and observation. Missing or
+// conflicting declarations give us no basis to infer who is selling it.
+export function sellerRole(row: Pick<AskRow, 'source' | 'seller_type'>) {
+  if (row.source !== 'ebay_motors') return null;
+  return row.seller_type === 'dealer' ? 'Dealer' : row.seller_type === 'private seller' ? 'Private seller' : null;
+}
+
+export function listedCondition(condition: AskRow['condition']) {
+  return condition && (/^for /i.test(condition) ? 'Listed ' : 'Listed as ') + condition;
+}
+
 // Keep the same qualifications when an asking price leaves its card.
 export function listingCautions(row: AskRow) {
   const facts = listingFacts(row);
-  return [facts.title, row.condition, row.odometer && facts.miles].filter(Boolean).join(' · ');
+  return [facts.title, listedCondition(row.condition), row.odometer && facts.miles].filter(Boolean).join(' · ');
 }

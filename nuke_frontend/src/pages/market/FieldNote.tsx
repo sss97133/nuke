@@ -1,13 +1,19 @@
 import { useState } from 'react';
 import { Check, Download } from 'lucide-react';
 import { Sheet } from './FindSheet';
-import { type Notebook, type Page, reference } from './findNotebook';
+import { type Notebook, type Page, type Reference, reference } from './findNotebook';
 import { downloadNote } from './noteDocument';
 import {
   fieldLimit, fieldNoteFile, fieldSource, sampleDetail, sampleFor, sampleLimit, sampleTitle,
   type Choice, type FieldSource,
 } from './fieldNoteFile';
 import './FieldNote.css';
+
+function Stamp({ value }: { value: string }) {
+  return <time dateTime={value} title={value}>{new Date(value).toLocaleString('en-US', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC',
+  })} UTC</time>;
+}
 
 function Preview({ item: s, order }: { item: FieldSource; order: number }) {
   return <section className="df-cited">
@@ -22,15 +28,17 @@ function Preview({ item: s, order }: { item: FieldSource; order: number }) {
       <small>{sampleLimit}</small>
     </div>}
     {s.links.map(a => <a key={a.label} href={a.href} className="df-link" target="_blank" rel="noreferrer noopener">{a.label}</a>)}
-    <small>{s.observed && 'Observed ' + s.observed + ' · '}Saved {s.saved}</small>
+    <small>{s.observed && <>Observed <Stamp value={s.observed} /><br /></>}Saved <Stamp value={s.saved} /></small>
   </section>;
 }
 
-export default function FieldNote({ page, book, close }: { page?: Page; book: Notebook; close: () => void }) {
+export default function FieldNote({ page, initial, book, close }: {
+  page?: Page; initial?: Reference[]; book: Notebook; close: () => void;
+}) {
   const [base, setBase] = useState(page);
   const [title, setTitle] = useState(page?.title || '');
   const [text, setText] = useState(page?.note || '');
-  const [choices, setChoices] = useState<Choice[]>(page?.references?.map(reference) || []);
+  const [choices, setChoices] = useState<Choice[]>(() => (page?.references ?? initial ?? []).map(reference));
   const [review, setReview] = useState(false);
   const [result, setResult] = useState('');
   const sources = book.pages.filter(p => !p.references);
@@ -44,7 +52,7 @@ export default function FieldNote({ page, book, close }: { page?: Page; book: No
   const ready = !!title.trim() && selected.length > 0 && selected.length === choices.length;
   const changed = base && !book.pages.some(p => p.key === base.key && p.savedAt === base.savedAt);
   const dirty = title.trim() !== (base?.title || '') || text.trim() !== (base?.note || '') ||
-    JSON.stringify(references) !== JSON.stringify(base?.references || []);
+    JSON.stringify(references) !== JSON.stringify(base?.references ?? initial ?? []);
   const pick = (p: Page, checked: boolean) => {
     setChoices(checked ? [...choices, reference(p)] : choices.filter(c => c.key !== p.key));
   };
@@ -85,7 +93,8 @@ export default function FieldNote({ page, book, close }: { page?: Page; book: No
         {result && <p role="status">{result}</p>}
       </> : <>
         <h2>Field note</h2>
-        <p>Write what you found, then choose the evidence in reading order. Nothing is published.</p>
+        <p>{initial ? 'Write what you found in the comparison. You can change the evidence below.'
+          : 'Write what you found, then choose the evidence in reading order.'} Nothing is published.</p>
         <label className="df-field-text">Title
           <input autoComplete="off" maxLength={150} value={title} onChange={e => setTitle(e.target.value)}
             placeholder="What caught your eye?" /></label>
@@ -119,6 +128,7 @@ export default function FieldNote({ page, book, close }: { page?: Page; book: No
                 onChange={e => replace(c.key, { ...c, link: e.target.checked })} />Include my link</label>}
               {s && <label><input type="checkbox" checked={!!c.sample}
                 onChange={e => replace(c.key, { ...c, sample: e.target.checked })} />Include price sample ({s.n} other ads)</label>}
+              {s?.context === 'model_year' && <small>Model-year context only. Condition and included parts can differ.</small>}
             </>)}
           </div>;
         })}
