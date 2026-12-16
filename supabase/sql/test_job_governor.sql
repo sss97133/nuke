@@ -1,4 +1,4 @@
--- Disposable PG17: job_governor_v1 (migration 20261216203000_job_governor_observe). Covers: the seed registers every cron job (inactive ones
+-- Disposable PG17: job_governor_v1 (migration 20261216203000_cron_governor_observe). Covers: the seed registers every cron job (inactive ones
 -- paused_by_human) with an enforced budget_basis, settings start in observe mode, and the tick folds runs by runid
 -- (open runs carried until they finish). Observe mode: would_pause rows for failure_rate (resource failures), runtime +
 -- db_share, runs_per_hour and an unregistered job, none for a healthy job, a watcher whose RAISEs are its signal, infra
@@ -55,7 +55,7 @@ INSERT INTO cron.job (jobname, command, active) VALUES
   ('job-off', 'SELECT 1', false),
   ('edge-y', 'select net.http_post(url:=''https://x.supabase.co/functions/v1/extract-y'', body:=''{}''::jsonb)', true);
 
-\i supabase/migrations/20261216203000_job_governor_observe.sql
+\i supabase/migrations/20261216203000_cron_governor_observe.sql
 
 -- Seed: every cron job registered (7 fixtures + 2 governor crons), inactive one paused_by_human, edge job typed.
 DO $$ BEGIN
@@ -208,7 +208,7 @@ END $$;
 RESET ROLE;
 
 -- Rollback file applies cleanly.
-\i supabase/rollbacks/20261216203000_job_governor_observe_down.sql
+\i supabase/rollbacks/20261216203000_cron_governor_observe_down.sql
 DO $$ BEGIN
   PERFORM public.assert_true(to_regclass('public.job_registry') IS NULL AND to_regclass('public.job_governor_ledger') IS NULL, 'rollback dropped tables');
   PERFORM public.assert_true(NOT (SELECT active FROM cron.job WHERE jobname = 'job-governor-tick'), 'rollback disabled the tick (kept, not deleted)');

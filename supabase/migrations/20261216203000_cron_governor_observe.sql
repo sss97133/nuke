@@ -614,7 +614,7 @@ GRANT EXECUTE ON FUNCTION
 
 -- 12. Seed: settings (observe), state (watermark 24 h back so the first ticks fold a day), snapshot, registry.
 INSERT INTO public.job_governor_settings (enforce, updated_by, reason)
-VALUES (false, 'gb32 migration 20261216203000_job_governor_observe', 'observe mode: would_pause only, until Skylar turns enforcement on');
+VALUES (false, 'gb32 migration 20261216203000_cron_governor_observe', 'observe mode: would_pause only, until Skylar turns enforcement on');
 
 INSERT INTO public.job_governor_state (last_runid)
 SELECT coalesce(
@@ -623,7 +623,7 @@ SELECT coalesce(
 
 INSERT INTO public.ops_cron_job_snapshot (label, jobid, jobname, schedule, active, command, note)
 SELECT 'gb32_job_governor_seed', j.jobid, j.jobname, j.schedule, j.active, j.command,
-       'cron.job before the job governor registry was seeded (20261216203000_job_governor_observe)'
+       'cron.job before the job governor registry was seeded (20261216203000_cron_governor_observe)'
   FROM cron.job j;
 
 -- Measured 2026-12-09 18:17Z .. 2026-12-16 19:30Z from cron.job_run_details, per job:
@@ -1022,7 +1022,7 @@ SELECT d.jobname,
          'gb32 seed 2026-12-16 from cron.job_run_details 2026-12-09 18:17Z..2026-12-16 19:30Z: %s runs, %s failed, worst daily p95 %s ms, peak %s runs in one hour, peak daily DB-time share %s. Budget: runtime 1.5x p95, runs/hour 1.5x peak, window 6 scheduled periods (6-48 h), failure rate 0.34 (policy: more than one run in three), DB share 2x peak day.',
          d.runs_7d, d.failed_7d, coalesce(d.p95_ms::text, 'n/a'), d.peak_hour_runs, d.peak_day_share)
        ELSE 'gb32 seed 2026-12-16: no finished runs in cron.job_run_details 2026-12-09..16; default budget (60 s runtime, 2 runs/hour, 48 h window, 0.34 failure rate, 1% DB share) until its owner sets one with job_registry_set_budget().' END,
-       'gb32 migration 20261216203000_job_governor_observe',
+       'gb32 migration 20261216203000_cron_governor_observe',
        CASE WHEN d.active THEN 'active' ELSE 'paused_by_human' END,
        CASE WHEN NOT d.active THEN 'cron.job.active was false when the registry was seeded (2026-12-16)' END,
        CASE WHEN NOT d.active THEN now() END,
@@ -1034,13 +1034,13 @@ SELECT public.job_registry_register('job-governor-tick', 'skylar',
   'Folds new pg_cron runs into job_run_hourly and pauses (or, in observe mode, flags) jobs that break their registered budget or are not registered.',
   30000, 15, 0.34, interval '6 hours', 0.02,
   'gb32: 12 runs/hour by schedule; reads about 170 runs per tick by runid; 30 s cap is 10x the expected run.',
-  'gb32 migration 20261216203000_job_governor_observe', false, 3, 'supabase/migrations/20261216203000_job_governor_observe.sql')
+  'gb32 migration 20261216203000_cron_governor_observe', false, 3, 'supabase/migrations/20261216203000_cron_governor_observe.sql')
  WHERE NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'job-governor-tick');
 SELECT public.job_registry_register('job-cost-daily-rollup', 'skylar',
   'Writes yesterday''s per-job cost ledger (runs, failures, total and p95 run time, share of cron run time) into job_cost_daily.',
   60000, 2, 0.34, interval '48 hours', 0.02,
   'gb32: once a day; a measured one-day aggregate of cron.job_run_details took 2-6 s (2026-12-16).',
-  'gb32 migration 20261216203000_job_governor_observe', false, 1, 'supabase/migrations/20261216203000_job_governor_observe.sql')
+  'gb32 migration 20261216203000_cron_governor_observe', false, 1, 'supabase/migrations/20261216203000_cron_governor_observe.sql')
  WHERE NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'job-cost-daily-rollup');
 
 DO $reg$

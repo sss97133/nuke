@@ -1,4 +1,4 @@
--- Rollback of 20261216203000_job_governor_observe.sql (job_governor_v1, observe mode).
+-- Rollback of 20261216203000_cron_governor_observe.sql (job_governor_v1, observe mode).
 -- House rule: jobs are disabled, never deleted, so the two governor crons are switched off (active=false) and left in
 -- cron.job; their functions are dropped, so re-enabling them needs this migration re-applied.
 -- If enforcement was ever on, jobs it paused stay paused: list them first with

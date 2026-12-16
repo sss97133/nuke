@@ -257,7 +257,7 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     (runtime, runs per hour, failure rate, daily share of cron DB time) whose `budget_basis` cites what was measured.
     `job_governor_tick` (every 5 min) flags, or with `job_governor_settings.enforce` pauses, any active job that is
     unregistered or over budget; a paused job comes back only through `job_governor_resume()`, after
-    `job_registry_set_budget()`. Rules and evidence: `supabase/migrations/20261216203000_job_governor_observe.sql`, `job_governor_ledger`,
+    `job_registry_set_budget()`. Rules and evidence: `supabase/migrations/20261216203000_cron_governor_observe.sql`, `job_governor_ledger`,
     `v_job_cost_daily`.
 - **Edge functions.** Same path; CI deploys the function folders the commit changed. A function that
   writes calls `requireWriteAuth` (`supabase/functions/_shared/writeGuard.ts`), and
