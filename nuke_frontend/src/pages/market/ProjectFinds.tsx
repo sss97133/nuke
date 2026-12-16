@@ -153,6 +153,12 @@ function Comparison({ pair, close, actions, write, donors }: {
   </Sheet>;
 }
 
+function VehicleHistory({ to, children }: { to: string; children: ReactNode }) {
+  return <PrefetchLink to={to}>
+    {children}<span>Vehicle history <ArrowRight size={16} /></span>
+  </PrefetchLink>;
+}
+
 // The sample can change while the vehicle record remains available.
 // Only use remembered names for the exact pair and filters. A shared
 // link has no such context, so identify missing sides by position.
@@ -181,9 +187,7 @@ function IncompletePair({ keys, pair, returning, open, close }: {
       </span>;
       return current ? <button type="button" key={key} onClick={() => open(current)}>
         {label}<span>Read ad <ArrowRight size={16} /></span>
-      </button> : <PrefetchLink key={key} to={profiles[index]}>
-        {label}<span>Vehicle history <ArrowRight size={16} /></span>
-      </PrefetchLink>;
+      </button> : <VehicleHistory key={key} to={profiles[index]}>{label}</VehicleHistory>;
     })}
   </div>;
 }
@@ -283,11 +287,20 @@ export function ProjectFinds({ query, recent, actions, remember }: {
       <div className={available.length ? 'df-project-status' : 'df-empty'} role="status">
         {returning ? <>
           <h2>{comparisonQuestion(returning.filters)}</h2>
-          <p>{returning.cars.map(nameOf).join(' & ')}</p>
           <p>{isFetching ? 'Checking both ads…' : 'We couldn’t check both ads.'}</p>
+          <div className="df-missing-pair">
+            {returning.cars.map(car => {
+              const to = profileFromKey(car.key);
+              return to && <VehicleHistory key={car.key} to={to}>
+                <span><strong>{nameOf(car)}</strong></span>
+              </VehicleHistory>;
+            })}
+          </div>
         </> : <h2>{isFetching ? 'Checking recent ads…' : 'The latest US sample is unavailable.'}</h2>}
-        {!isFetching && <button className="df-link" type="button" onClick={() => void refetch()}>Try again</button>}
-        <PrefetchLink to="/?tab=notebook" className="df-link">Open notebook <ArrowRight /></PrefetchLink>
+        <div className="df-check-actions">
+          {!isFetching && <button className="df-link" type="button" onClick={() => void refetch()}>Try again</button>}
+          <PrefetchLink to="/?tab=notebook" className="df-link">Open notebook <ArrowRight /></PrefetchLink>
+        </div>
       </div>
       {available.length > 0 && <section className="df-recent-ads" aria-label="From Discover">
         <h2>From Discover</h2>
