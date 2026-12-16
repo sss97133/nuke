@@ -27,6 +27,25 @@ export interface InboundEmail {
   text: string;
   html: string;
   messageId: string;
+  /** The mail reader cut the body (e.g. at 50,000 chars): listings past the cut are missing. */
+  truncated?: boolean;
+}
+
+/** The inbox reader truncates bodies at 50,000 characters. */
+export const READER_BODY_CAP = 50000;
+
+const truthy = (v: unknown) => v === true || v === "true" || v === 1;
+
+/**
+ * A body is truncated when the caller says so (truncated / bodyTruncated), or when a body is exactly at
+ * the reader's cap and ends inside a URL (the cut split a link).
+ */
+export function isTruncatedBody(body: Record<string, unknown>, text: string, html: string): boolean {
+  if (["truncated", "bodyTruncated", "body_truncated", "textTruncated"].some((k) => truthy(body[k]))) return true;
+  for (const b of [text, html]) {
+    if (b.length >= READER_BODY_CAP && /https?:\/\/[^\s"'<>]*$/.test(b)) return true;
+  }
+  return false;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
@@ -44,6 +63,8 @@ export function normalizeInbound(body: Record<string, unknown>): InboundEmail {
     text: first(body, ["TextBody", "text", "body_plain", "stripped_text", "body"]),
     html: first(body, ["HtmlBody", "html", "htmlBody", "html_body", "body_html"]),
     messageId: first(body, ["MessageID", "messageId", "message_id", "Message-Id"]),
+    truncated: isTruncatedBody(body, first(body, ["TextBody", "text", "body_plain", "stripped_text", "body"]),
+      first(body, ["HtmlBody", "html", "htmlBody", "html_body", "body_html"])),
   };
 }
 
@@ -120,15 +141,17 @@ export async function extractListings(email: InboundEmail, opts: ResolveOptions 
   // 1. candidates: html hrefs first (authoritative anchors), then every URL in the text body
   const seen = new Set<string>();
   const candidates: string[] = [];
+  const labels = new Map<string, string>();
   for (const { url: raw, label } of [...hrefsFromHtml(email.html), ...urlsFromText(email.text)]) {
     const u = trimUrl(raw);
     if (!u || seen.has(u) || isSkippedLink(u) || SKIP_LABEL_RE.test(label)) continue;
     seen.add(u);
     candidates.push(u);
+    labels.set(u, label);
   }
 
   // 2. resolve click-tracking redirects (never follows unsubscribe/opt-out/preferences links)
-  const resolved = await resolveTrackingLinks(candidates, opts);
+  const resolved = await resolveTrackingLinks(candidates.map((url) => ({ url, label: labels.get(url) ?? "" })), opts);
   const tracking: TrackingSummary = { links: resolved.size, resolved: 0, unresolved: 0, skipped: 0, capped: 0, errors: 0 };
   const finals: { url: string; from?: string }[] = [];
   for (const u of candidates) {
