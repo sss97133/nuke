@@ -317,6 +317,7 @@ enum FixtureBackend {
     // MARK: Writer log
 
     static let log = FixtureWriteLog()
+    static let clockUnavailable = FixtureClockUnavailable()
 
     /// Readers the app may call: these, plus any *_read, get_* or my_* RPC. Any other RPC is a writer and recorded.
     static let readers: Set<String> = [
@@ -1351,6 +1352,13 @@ final class FixtureReelProgress: ObservableObject, @unchecked Sendable {
     func record(_ value: String) { Task { @MainActor in text = value } }
 }
 
+/// Latches once the auction clock sheet has shown "Status unavailable", so a UI test can still tell that the
+/// sheet showed it after the sheet has moved on to the recovered clock.
+final class FixtureClockUnavailable: ObservableObject, @unchecked Sendable {
+    @MainActor @Published private(set) var served = false
+    func record() { Task { @MainActor in served = true } }
+}
+
 /// A one-point element carrying the writer log; invisible, but in the accessibility tree.
 struct FixtureWriteLogOverlay: View {
     @ObservedObject var log = FixtureBackend.log
@@ -1370,6 +1378,20 @@ struct FixtureWriteLogOverlay: View {
                 }
             }
             .allowsHitTesting(false)
+            .overlay {
+                if FixtureBackend.scenario == "browse-clock-missing-then-extended" {
+                    FixtureClockUnavailableMarker(board: FixtureBackend.clockUnavailable)
+                }
+            }
+    }
+}
+
+private struct FixtureClockUnavailableMarker: View {
+    @ObservedObject var board: FixtureClockUnavailable
+    var body: some View {
+        Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
+            .accessibilityLabel(board.served ? "clock unavailable shown" : "clock unavailable not shown")
+            .accessibilityIdentifier("fixture.clock-unavailable")
     }
 }
 #endif
