@@ -1,0 +1,95 @@
+{
+  "area": "Gustavia",
+  "checked": "2026-12-15",
+  "reviewThrough": "2027-01-14",
+  "checkHours": ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01"],
+  "shops": [
+    {
+      "id": "jaca-night",
+      "intent": "A look",
+      "name": "Lolita Jaca",
+      "address": "Night Shop · Beside Bonito",
+      "query": "Lolita Jaca Night Shop, Bonito",
+      "edit": "One silk print from neckline to hem. Keep the shoes flat.",
+      "cover": "lofficiel-stbarth-04",
+      "source": "https://lolitajaca.com/pages/our-stores",
+      "weekly": [{ "days": [1, 2, 3, 4, 5, 6], "hours": [["18:00", "24:00"]] }],
+      "exceptions": {}
+    },
+    {
+      "id": "poupette",
+      "intent": "A look",
+      "name": "Poupette St Barth",
+      "address": "Immeuble Chamade · Rue de la République",
+      "query": "Poupette St Barth, Rue de la République",
+      "edit": "Straight from the beach? Slip on a printed dress and keep the sandals.",
+      "source": "https://www.poupettestbarth.com/pages/store-locator",
+      "weekly": [
+        { "days": [1, 2, 3, 4, 5, 6], "hours": [["09:30", "19:00"]] },
+        { "days": [0], "hours": [["12:00", "17:00"]] }
+      ],
+      "exceptions": {}
+    },
+    {
+      "id": "jaca-day",
+      "intent": "A look",
+      "name": "Lolita Jaca",
+      "address": "Day Shop · Les Hauts du Carré d’Or",
+      "query": "Lolita Jaca, Les Hauts du Carré d’Or",
+      "edit": "A printed shirt, white trousers, sleeves rolled once.",
+      "cover": "lofficiel-stbarth-04",
+      "source": "https://lolitajaca.com/pages/our-stores",
+      "weekly": [{ "days": [1, 2, 3, 4, 5, 6], "hours": [["09:30", "19:30"]] }],
+      "exceptions": {}
+    },
+    {
+      "id": "bulgari",
+      "intent": "Jewels",
+      "name": "BVLGARI",
+      "address": "Cour Vendôme · Rue de la République",
+      "query": "BVLGARI, Cour Vendôme",
+      "edit": "A Serpenti watch doubles as a bracelet. Wear it alone with a white shirt.",
+      "source": "https://www.bulgari.com/en-us/storelocator/country-region/st.-barth%C3%A9lemy/gustavia/cour-vend%C3%B4me",
+      "weekly": [
+        { "days": [1, 2, 3, 4, 5, 6], "hours": [["10:00", "19:30"]] },
+        { "days": [0], "hours": [["11:00", "19:30"]] }
+      ],
+      "exceptions": {}
+    },
+    {
+      "id": "hermes",
+      "intent": "A gift",
+      "name": "Hermès",
+      "address": "Rue de la République",
+      "query": "Hermès, Rue de la République",
+      "edit": "For the host, a silk scarf in a colour they already wear.",
+      "source": "https://www.hermes.com/us/en/find-store/saint-barthelemy/saint-barthelemy/hermes-saint-barthelemy-KJMLA2JV/",
+      "weekly": [
+        { "days": [1], "hours": [["10:00", "13:00"], ["16:00", "19:30"]] },
+        { "days": [2, 3, 4, 5, 6], "hours": [["10:00", "13:00"], ["15:30", "20:00"]] }
+      ],
+      "exceptions": {
+        "2026-12-20": [["10:00", "13:00"], ["16:00", "19:30"]],
+        "2026-12-25": [],
+        "2026-12-27": [["10:00", "13:00"], ["16:00", "19:30"]],
+        "2027-01-01": [],
+        "2027-01-03": [["10:00", "13:00"], ["16:00", "19:30"]]
+      }
+    },
+    {
+      "id": "vuitton",
+      "intent": "A gift",
+      "name": "Louis Vuitton",
+      "address": "Cour Vendôme · Rue de la République",
+      "query": "Louis Vuitton, Cour Vendôme",
+      "edit": "A slim card case for the friend who only flies with carry-on.",
+      "cover": "lofficiel-stbarth-08",
+      "source": "https://us.louisvuitton.com/eng-us/point-of-sale/france/louis-vuitton-st-barthelemy-gustavia",
+      "weekly": [
+        { "days": [1, 2, 3, 4, 5, 6], "hours": [["10:00", "19:30"]] },
+        { "days": [0], "hours": [["10:00", "13:00"], ["15:30", "19:30"]] }
+      ],
+      "exceptions": { "2026-12-25": [] }
+    }
+  ]
+}

@@ -135,6 +135,7 @@ struct GuideDayView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var offsetHigh = false
     @State private var showEarlier = false
+    @State private var coverStory: MagazineService.Issue?
 
     var body: some View {
         GeometryReader { geo in
@@ -143,6 +144,8 @@ struct GuideDayView: View {
             } else {
                 singleDay(geo)
             }
+        }.fullScreenCover(item:$coverStory) { issue in
+            ReaderView(issue:issue,initialPage:store.hero == store.edition?.cover ? 81:87)
         }
     }
 
@@ -347,6 +350,9 @@ struct GuideDayView: View {
                     if store.eveningOnly {
                         Button("Show the full day") { store.changePeriod() }.buttonStyle(.glass)
                     }
+                    if !store.area.isEmpty {
+                        Button("Show all areas") { store.area = "" }.buttonStyle(.glass)
+                    }
                     if let day = store.firstUpcoming {
                         Button("See " + IslandDay.label(day)) { store.select(day) }.buttonStyle(.glass)
                     }
@@ -360,10 +366,14 @@ struct GuideDayView: View {
                     Spacer()
                     DayArrows()
                 }.padding(.vertical,20)
-                if !store.compact {
-                    Link(destination:store.hero == edition.cover ? URL(string:"https://letoiny.com/")! : URL(string:"https://nikkibeach.com/saint-barth/")!) {
-                        Text(store.hero == edition.cover ? "Cover · Le Toiny ↗":"Cover · Saint-Jean by Nikki Beach ↗").font(.caption)
-                    }.tint(.secondary)
+                if !store.compact, let story = store.issues.first(where:{ $0.slug == "lofficiel-stbarth-05" }),
+                   let hero = store.hero, hero == MagazineService.pageURL(slug:story.slug,page:81) || hero == MagazineService.pageURL(slug:story.slug,page:87) {
+                    Button { coverStory = story } label: {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text("Lindsey Wixson at Le Toiny · Issue 10 ↗").font(.footnote.weight(.medium))
+                            Text("Photography by Skylar Williams").font(.caption).foregroundStyle(.secondary)
+                        }.frame(minHeight:44)
+                    }.buttonStyle(.plain).accessibilityIdentifier("guide.coverStory")
                 }
             }
             Button { store.sheet = .consult } label: {
@@ -405,24 +415,6 @@ struct DayArrows: View {
     }
 }
 
-struct AreaPicker: View {
-    @Environment(GuideStore.self) private var store
-    var body: some View {
-        @Bindable var guide = store
-        Menu {
-            Picker("Area", selection:$guide.area) {
-                Text("All areas").tag("")
-                ForEach(store.areas,id:\.self) { Text($0).tag($0) }
-            }
-        } label: {
-            HStack(spacing:5) {
-                Text(store.area.isEmpty ? "All areas":store.area).font(.footnote.weight(.medium)).lineLimit(1)
-                Image(systemName:"chevron.down").font(.caption2)
-            }.frame(minHeight:44)
-        }.tint(.primary)
-    }
-}
-
 struct GuideList: View {
     let events: [GuideEvent]
     var scope = "guide.row."
@@ -461,7 +453,7 @@ struct GuideRow: View {
         } else {
             Text(event.subtitle).font(.footnote).foregroundStyle(.secondary)
         }
-        if event.finished(store.now) { Text("Past").font(.caption) }
+
     }
 
     var body: some View {
@@ -480,6 +472,7 @@ struct GuideRow: View {
                         } else {
                             Text(event.hour).font(.subheadline.weight(.medium)).monospacedDigit()
                         }
+                        Countdown(event:event,small:true)
                         if event.programme.start == nil && event.hour != "TBC" {
                             Text("Time TBC").font(.caption2).foregroundStyle(.secondary)
                         }

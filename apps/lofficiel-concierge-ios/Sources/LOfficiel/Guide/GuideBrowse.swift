@@ -16,7 +16,7 @@ struct GuideSearch: View {
             $0.kind != .event && ($0.name + " " + ($0.area ?? "")).localizedStandardContains(term)
         }
         let issues = term.isEmpty ? [] : store.issues.filter {
-            [$0.title,$0.brandName,$0.caption].joined(separator:" ").localizedStandardContains(term)
+            $0.searchCredit.localizedStandardContains(term)
         }
         ScrollView {
             LazyVStack(alignment:.leading,spacing:0) {
@@ -42,7 +42,7 @@ struct GuideSearch: View {
                     ForEach(issues) { issue in
                         Button { reading = issue } label: {
                             HStack {
-                                Text(issue.title)
+                                Text(issue.displayCredit).multilineTextAlignment(.leading)
                                 Spacer()
                                 Text(issue.caption).font(.caption).foregroundStyle(.secondary)
                             }.frame(minHeight:52).contentShape(Rectangle())
@@ -69,7 +69,10 @@ struct GuideSearch: View {
             }.padding(.horizontal,21)
         }.background(Color.roomBackground).searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Artist, venue, date or issue")
             .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { GuideClose() } }
+            .toolbar { ToolbarItem(placement:.cancellationAction) {
+                Button("Close",systemImage:"xmark") { store.sheet = nil }
+                    .labelStyle(.iconOnly).accessibilityIdentifier("search.close")
+            } }
             .fullScreenCover(item:$reading) { ReaderView(issue:$0) }
             .sheet(item:$pin) { value in UnitDossier(pin:value,onShowOnMap:{ chosen in
                 pin = nil; store.directoryPin = chosen; store.tab = .map; store.sheet = nil
@@ -111,7 +114,7 @@ struct GuideLibrary: View {
                                     VStack(alignment:.leading,spacing:12) {
                                         cover(issue)
                                         HStack {
-                                            Text(issue.title).font(.didot(24,relativeTo:.title2))
+                                            CoverCaption(issue:issue,lead:true)
                                             Spacer()
                                             Image(systemName:"arrow.up.right")
                                         }
@@ -131,8 +134,7 @@ struct GuideLibrary: View {
                             Button { reading = issue } label: {
                                 VStack(alignment:.leading,spacing:7) {
                                     cover(issue)
-                                    Text(issue.title).font(.didot(19,relativeTo:.headline))
-                                    Text(issue.caption).font(.caption).foregroundStyle(.secondary)
+                                    CoverCaption(issue:issue)
                                 }
                             }.buttonStyle(.plain).accessibilityIdentifier("issue."+issue.slug)
                         }
@@ -153,10 +155,10 @@ struct GuideLibrary: View {
             .fullScreenCover(item:$reading) { ReaderView(issue:$0) }
     }
     private func cover(_ issue: MagazineService.Issue) -> some View {
-        Color.roomInk.opacity(0.06).aspectRatio(0.77,contentMode:.fit)
+        Color.roomInk.opacity(0.06).aspectRatio(0.75,contentMode:.fit)
             .overlay {
                 CachedAsyncImage(url:issue.coverURL) { image in
-                    image.resizable().scaledToFit()
+                    image.resizable().scaledToFit().frame(maxHeight:.infinity,alignment:.bottom)
                 } placeholder: { Image(systemName:"book").foregroundStyle(.secondary) }
             }
     }

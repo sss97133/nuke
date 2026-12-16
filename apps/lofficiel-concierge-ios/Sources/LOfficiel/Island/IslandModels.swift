@@ -58,7 +58,7 @@ struct IslandPin: Identifiable, Hashable, Codable {
     let lon: Double
     let bedrooms: Int?
     let state: PinState
-    /// 0…1 fill for restaurants; nil when not measured.
+    /// Calendar pacing is not room occupancy. Do not display this as seats sold.
     let metric: Double?
     let asOf: Date?
     let orgId: String?
@@ -78,9 +78,10 @@ struct IslandPin: Identifiable, Hashable, Codable {
         case (.villa, .taken): return "taken tonight"
         case (.villa, .free): return "free tonight"
         case (.villa, .closed): return "closed tonight"
-        case (.restaurant, .full): return "full tonight"
-        case (.restaurant, .open): return metric.map { "\(Int(($0 * 100).rounded()))% booked tonight" } ?? "open tonight"
-        case (.restaurant, .requestOnly): return "request only"
+        case (.restaurant, .full), (.restaurant, .taken): return "no slot seen"
+        case (.restaurant, .open), (.restaurant, .free): return "slot seen"
+        case (.restaurant, .requestOnly): return "by request"
+        case (.restaurant, _): return "check with host"
         case (.event, .live): return "tonight"
         case (.harbour, _): return "harbour"
         default: return "tonight unknown"
@@ -147,6 +148,46 @@ struct VenueNight: Identifiable, Hashable, Codable {
     let requestOnly: Bool
     let platform: String?
     let observedAt: Date?
+}
+
+extension VenueNight {
+    var reading: String {
+        if requestOnly || status == "request_only" { return "By request" }
+        switch status {
+        case "free","open": return "Slot seen"
+        case "taken","booked","full": return "No slot seen"
+        case "blocked","closed": return "Calendar blocked"
+        default: return "Unclear"
+        }
+    }
+
+    func readTime(_ now:Date) -> String {
+        guard let seen = observedAt, seen <= now else { return "Time unknown" }
+        let format = DateFormatter()
+        format.locale = Locale(identifier:"en_GB")
+        format.timeZone = IslandDay.zone
+        format.dateFormat = "d MMM · HH:mm"
+        return "Read " + format.string(from:seen) + " AST"
+    }
+
+    func readToday(_ now:Date) -> Bool {
+        guard let seen = observedAt, seen <= now else { return false }
+        return date == IslandDay.key(now) && date == IslandDay.key(seen)
+    }
+
+    func matches(_ pin:IslandPin) -> Bool {
+        guard pin.kind == .restaurant else { return false }
+        if let unitId, unitId == pin.id { return true }
+        return orgId != nil && orgId == pin.orgId && pin.name.localizedCaseInsensitiveCompare(venue) == .orderedSame
+    }
+
+    func matches(_ place:IslandEdition.Place) -> Bool {
+        if let orgId, let org = place.orgId, org.caseInsensitiveCompare(orgId) != .orderedSame { return false }
+        let alias = ["gyp":"Gyp Sea Beach Club", "bonito":"Bonito St Barth","beefbar":"Beefbar","ti":"Le Ti Saint Barth"]
+        return [place.name,alias[place.id]].compactMap { $0 }.contains {
+            $0.compare(venue,options:[.caseInsensitive,.diacriticInsensitive]) == .orderedSame
+        }
+    }
 }
 
 /// Formatting helpers used across the island.

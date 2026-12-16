@@ -14,6 +14,7 @@ struct VenueMark: View {
         "nikki": "Nikki Beach",
         "pres": "Bar des Prés",
         "petite": "La Petite Plage",
+        "pablo": "Pablo",
         "guerite": "La Guérite Beach",
         "nao": "NAŌ Beach",
         "pearl": "Pearl Beach",
@@ -31,7 +32,7 @@ struct VenueMark: View {
     var body: some View {
         if Self.hasArtwork(place) {
             let square = ["beefbar","pres","lecafe"].contains(place.id)
-            let wide = ["gyp","guerite","nao","petite","tropical","casa-coloniale"].contains(place.id)
+            let wide = ["gyp","guerite","nao","petite","pablo","tropical","casa-coloniale"].contains(place.id)
             let dark = place.id == "tropical"
             Image("Venue-" + place.id).renderingMode(.original).resizable().scaledToFit()
                 .padding(square ? 0 : (place.id == "casa-coloniale" ? 0:4))

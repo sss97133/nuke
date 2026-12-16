@@ -9,7 +9,9 @@ struct GuideDetail: View {
     @Environment(GuideStore.self) private var store
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.dismiss) private var dismiss
+    @State private var partySize:Int?
     @State private var showSource = false
+    @State private var showLocation = false
     @State private var showConsult = false
     @State private var requests = RequestStore.shared
 
@@ -24,6 +26,11 @@ struct GuideDetail: View {
             .navigationBarBackButtonHidden(true)
             .toolbarBackground(.hidden,for:.navigationBar)
             .toolbarVisibility(.hidden,for:.navigationBar)
+            .sheet(isPresented:$showLocation) {
+                if let event = store.event(id) {
+                    GuideMap(origin:event).presentationDragIndicator(.visible)
+                }
+            }
             .sheet(isPresented:$showSource) {
                 if let event = store.event(id) { EvidenceView(event:event) }
             }.sheet(isPresented:$showConsult) {
@@ -65,12 +72,7 @@ struct GuideDetail: View {
                 LinearGradient(colors:[.black.opacity(0.27),.clear,.black.opacity(0.85)],startPoint:.top,endPoint:.bottom)
             }
         } else {
-            ZStack(alignment:.topTrailing) {
-                Color(white:0.085)
-                Text(IslandDay.label(event.day,"dd"))
-                    .font(.didot(194)).tracking(-12).foregroundStyle(.white.opacity(0.085))
-                    .offset(x:-12,y:-34).accessibilityHidden(true)
-            }.clipped()
+            ProgrammeArt(event:event)
         }
     }
 
@@ -79,7 +81,9 @@ struct GuideDetail: View {
         return VStack {
             HStack {
                 GlassButton(nested ? "Back":"Close event",nested ? "chevron.left":"xmark") { dismiss() }
-                Spacer()
+                Spacer(minLength:4)
+                PosterMark(place:event.place)
+                Spacer(minLength:4)
                 ShareLink(item:shareURL(event),subject:Text(event.title),message:Text("L’Officiel St Barth · \(event.title) · \(event.place.name) · \(IslandDay.label(event.day))")) {
                     Image(systemName:"square.and.arrow.up").frame(width:30,height:30)
                 }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large).tint(.primary)
@@ -87,8 +91,11 @@ struct GuideDetail: View {
             }.padding(.top,17).environment(\.colorScheme,.dark)
             Spacer()
             VStack(alignment:.leading,spacing:6) {
-                Eyebrow((p.series ?? event.place.name) + "  /  " + IslandDay.label(event.day,"d MMMM"),color:.white)
-                Text(event.title).font(.didot(37)).tracking(-1.1).minimumScaleFactor(0.77)
+                Eyebrow((event.festival ? "Festive Week" : p.series ?? event.place.name) + "  /  " + IslandDay.label(event.day,"d MMMM"),color:.white)
+                Text(event.title).font(.didot(event.title.count < 17 ? 53:37)).tracking(-1.1).minimumScaleFactor(0.77)
+                if event.festival {
+                    Text("Hosted by Cathy Guetta").font(.subheadline.weight(.medium))
+                }
             }.frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white).padding(.bottom,19)
         }.padding(.horizontal,20)
     }
@@ -101,12 +108,12 @@ struct GuideDetail: View {
         return ScrollView {
             VStack(alignment:.leading,spacing:0) {
                 if !wide {
-                    heading(event).frame(minHeight:event.image == nil ? 194:354)
+                    heading(event).frame(minHeight:event.image == nil ? (event.festival ? 255:220):354)
                         .background { artwork(event) }
                 }
                 VStack(alignment:.leading,spacing:0) {
                     if event.place.latitude != nil {
-                        Button { store.showMap(event) } label: {
+                        Button { showLocation = true } label: {
                             HStack {
                                 Image(systemName:"mappin.and.ellipse").foregroundStyle(Color.roomRed)
                                 let layout = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout())
@@ -133,10 +140,13 @@ struct GuideDetail: View {
                         if size < .xxxLarge { Spacer() }
                         Text(event.isParty ? "Festival · Island time":"Island time").font(.caption).foregroundStyle(.secondary)
                     }.padding(.vertical,17)
-                    if let state = event.status(store.now) {
-                        Text(state).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            .padding(.bottom,8).accessibilityIdentifier("event.state")
-                    }
+                    VStack(alignment:.leading,spacing:7) {
+                        Countdown(event:event)
+                        if let booking = EventClock.booking(event,requests.requests) {
+                            Label(booking.0,systemImage:booking.1 ? "checkmark.circle.fill":"clock")
+                                .font(.footnote.weight(.semibold)).foregroundStyle(booking.1 ? Color.green:.primary)
+                        }
+                    }.padding(.bottom,9)
                     if let steps = p.steps {
                         ForEach(steps.indices,id:\.self) { i in
                             HStack {
@@ -145,16 +155,18 @@ struct GuideDetail: View {
                             }.frame(minHeight:41)
                         }
                     } else {
-                        Text(event.when).font(.title2.weight(.medium)).monospacedDigit()
+                        Text(event.place.id == "petite" ? "Party " + event.when.lowercased() : event.when)
+                            .font(.title2.weight(.medium)).monospacedDigit()
                         if event.isParty {
                             Text("Artist set time unconfirmed.").font(.footnote).foregroundStyle(.secondary).padding(.top,6)
                         }
                     }
                     if let price = event.priceLine { Text(price).font(.headline).padding(.top,12) }
                     if let check = p.check { Text(check).font(.subheadline.weight(.medium)).padding(.top,12) }
-                    if p.basis != nil {
+                    if p.basis != nil && event.flyer == nil {
                         Text(p.label).font(.subheadline.weight(.medium)).padding(.top,12)
                     }
+                    VenueSources(event:event)
                     if let minimum = p.minTable {
                         Text("Table requests for \(minimum) or more. Check other entry with the host.")
                             .font(.subheadline).padding(.top,12)
@@ -179,9 +191,11 @@ struct GuideDetail: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("event.evidence")
                     Text(p.description).font(.body).lineSpacing(3).padding(.top,8)
                     if let menu = p.menu {
-                        restaurantMenu(menu)
+                        restaurantMenu(menu,place:event.place.id)
                     }
-                    if let host = p.host, host.name == event.place.name {
+                    PriceForParty(event:event,count:Binding(get:{ enquiryBrief(event).people },set:{ partySize = $0 })).id(event.id)
+                    BeforeDinner(event:event)
+                    if let host = p.host, host.name == event.place.name && event.flyer == nil {
                         publicHost(host,reported:p.basis == "reported")
                     }
                     if let article = p.article, let title = p.articleTitle {
@@ -192,7 +206,7 @@ struct GuideDetail: View {
                             }.padding(.vertical,17)
                         }
                     }
-                    if let myBrief = brief ?? store.currentStay {
+                    if let myBrief = brief {
                         let match = GuideMatch.evaluate(event,myBrief,now:store.now)
                         Eyebrow(match.verdict).padding(.top,24)
                         Text(match.explanation).font(.subheadline).padding(.top,6)
@@ -210,7 +224,7 @@ struct GuideDetail: View {
                             }.buttonStyle(.glass).padding(.vertical,14)
                         }
                     } else if let destination = Self.organizerLink(event.id) {
-                        Link("For organizers · Prepare an update ↗",destination:destination)
+                        Link("For organizers and photographers ↗",destination:destination)
                             .font(.footnote.weight(.medium)).frame(minHeight:44)
                             .foregroundStyle(.secondary).padding(.top,14)
                     }
@@ -245,7 +259,7 @@ struct GuideDetail: View {
         }.padding(.top,16)
     }
 
-    private func restaurantMenu(_ menu: IslandEdition.RestaurantMenu) -> some View {
+    private func restaurantMenu(_ menu: IslandEdition.RestaurantMenu,place:String) -> some View {
         VStack(alignment:.leading,spacing:9) {
             Divider().padding(.bottom,6)
             Link(destination:menu.url) {
@@ -255,6 +269,12 @@ struct GuideDetail: View {
                     Image(systemName:"arrow.up.right").font(.subheadline)
                 }.frame(minHeight:44).contentShape(Rectangle())
             }.tint(.primary).accessibilityIdentifier("event.menu")
+            if place == "barry-roof" {
+                Text("Barry’s linked menu is dated November 2027. Confirm current prices before ordering.")
+                    .font(.footnote.weight(.medium))
+            } else if place == "petite" {
+                Text("Regular menu. Ask the venue about Festive Week pricing.").font(.footnote.weight(.medium))
+            }
             if let dishes = menu.dishes {
                 ForEach(dishes,id:\.self) { dish in
                     HStack(alignment:.firstTextBaseline,spacing:12) {
@@ -268,6 +288,12 @@ struct GuideDetail: View {
             Text("Menu checked " + IslandDay.label(menu.checked,"d MMM yyyy"))
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(.top,17)
+    }
+
+    private func enquiryBrief(_ event:GuideEvent) -> GuideBrief {
+        var result = brief ?? store.briefForEvent(event)
+        if let partySize { result.people = partySize }
+        return result
     }
 
     private func actions(_ event: GuideEvent) -> some View {
@@ -287,7 +313,7 @@ struct GuideDetail: View {
                             .frame(maxWidth:.infinity,minHeight:34)
                     }.buttonStyle(.glass).controlSize(.large)
                 } else if upcoming {
-                    NavigationLink { GuideEnquiry(event:event,brief:brief ?? store.briefForEvent(event)) } label: {
+                    NavigationLink { GuideEnquiry(event:event,brief:enquiryBrief(event)) } label: {
                         Text(p.tickets == true ? "Ask about tickets" : "Ask L’Officiel")
                             .font(.headline).frame(maxWidth:.infinity,minHeight:34)
                     }.accessibilityIdentifier("event.ask").buttonStyle(.glassProminent)
@@ -341,7 +367,7 @@ struct EvidenceView: View {
                                 HStack{
                                     VStack(alignment:.leading,spacing:4) {
                                         Text(url.host?.replacingOccurrences(of:"www.",with:"") ?? "Source").font(.body.weight(.medium))
-                                        Text(url.pathExtension == "pdf" ? "Menu" : url == p.artwork ? "Artwork" : i == 0 ? "Programme" : "Additional source")
+                                        Text(url.pathExtension == "pdf" ? "Menu" : url == event.flyer ? "Original flyer" : url == p.artwork ? "Artwork" : i == 0 ? "Programme" : "Additional source")
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()

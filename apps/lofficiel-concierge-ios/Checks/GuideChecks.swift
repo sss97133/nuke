@@ -1,7 +1,7 @@
 import Foundation
 
 /// Runs without a simulator or network. From apps/lofficiel-concierge-ios:
-/// swiftc Sources/LOfficiel/Guide/GuideProgramme.swift Sources/LOfficiel/Island/RequestState.swift Checks/GuideChecks.swift -o /tmp/guide-checks && /tmp/guide-checks
+/// swiftc Sources/LOfficiel/Guide/IslandPlanning.swift Sources/LOfficiel/Guide/GuideProgramme.swift Sources/LOfficiel/Island/RequestState.swift Checks/GuideChecks.swift -o /tmp/guide-checks && /tmp/guide-checks
 @main struct GuideChecks {
     static func main() throws {
         let raw = try Data(contentsOf: URL(fileURLWithPath:"Resources/IslandEdition.json"))
@@ -15,7 +15,8 @@ import Foundation
         let gou = two.first { $0.title == "Peggy Gou" }!
         precondition(gou.when == "From 20:00" && gou.programmeTime == "Festival · From 20:00 · Set time unconfirmed")
         precondition(two.first { $0.title == "Black Coffee" }!.programmeTime == "Festival · 12:00 – 21:00 · Set time unconfirmed")
-        precondition(rows.filter { !$0.isParty }.allSatisfy { $0.programmeTime == $0.when && $0.listedStart == $0.hour })
+        precondition(rows.filter { !$0.isParty && $0.place.id != "petite" }.allSatisfy { $0.programmeTime == $0.when && $0.listedStart == $0.hour })
+        try checkPlanning(rows)
         let now = IslandDay.clock("2026-12-15","10:00")!
         try checkRetry(now:now)
         let late = rows.first { $0.id == "barry-nye@2026-12-31" }!
@@ -121,6 +122,49 @@ import Foundation
         }
         precondition((try? IslandEdition.decode(Data(insecure.utf8))) == nil)
         print("PASS • \(rows.count) dates across \(e.programmes.count) programmes • schedule, fit, bounds, local time, provenance, receipt recovery")
+    }
+
+    static func checkPlanning(_ rows:[GuideEvent]) throws {
+        func pick(_ id:String) -> GuideEvent { rows.first { $0.id == id }! }
+        let date = "2026-12-15"
+        let late = IslandDay.clock(date,"23:00")!
+        let concert = pick("petite-ruckus@2027-01-01")
+        precondition(concert.programmeTime == "Party · 19:00 – 02:00 · Set time unconfirmed")
+        precondition(EventClock.read(concert,IslandDay.clock(date,"21:00")!).title == "Reported · Party in 16d 22h")
+        precondition(EventClock.read(concert,IslandDay.clock(concert.day,"04:30")!).tone == .today)
+        precondition(EventClock.read(concert,IslandDay.clock(concert.day,"18:58")!).short == "In 2m")
+        precondition(EventClock.read(concert,IslandDay.clock("2027-01-02","00:52")!).short == "1h 8m left")
+        precondition(EventClock.read(concert,IslandDay.clock("2027-01-02","02:00")!).tone == .past)
+        let pablo = rows.first { $0.place.id == "pablo" && $0.day == concert.day }!
+        precondition(EventClock.read(pablo,IslandDay.clock("2026-12-31","23:59")!).title == "Tomorrow · Time to confirm")
+        precondition(EventClock.read(pablo,IslandDay.clock(concert.day,"01:00")!).title == "Today · Time to confirm")
+        precondition(PartyPrice.estimate(concert,people:3)?.total == 339)
+        precondition(PartyPrice.estimate(pick("petite-massuma@2026-12-31"),people:3) == nil)
+        precondition(PartyPrice.estimate(pick("beefbar@2026-12-15"),people:3)?.total == 330)
+        precondition(PartyPrice.estimate(concert,people:0) == nil && PartyPrice.estimate(concert,people:41) == nil)
+        var draft = GuideBrief(from:date,through:date,people:2)
+        let choices = IslandSuggestions(events:rows,brief:draft,now:late)
+        precondition(choices.tastes.map(\.0).contains("dinner") && choices.preview.count == 2)
+        precondition(choices.tastes.allSatisfy { !["lunch","beach","sunset","wellness"].contains($0.0) })
+        draft.tastes = ["lunch"]
+        precondition(IslandSuggestions(events:rows,brief:draft,now:late).tastes.map(\.0).contains("lunch"))
+        draft.area = "Grande Saline"
+        precondition(IslandSuggestions(events:rows,brief:draft,now:late).preview.isEmpty)
+        let areas = try JSONDecoder().decode([IslandArea].self,from:Data(contentsOf:URL(fileURLWithPath:"Resources/IslandAreas.json")))
+        precondition(areas.count == 36 && Set(areas.map(\.id)).count == areas.count)
+        precondition(areas.allSatisfy { IslandArea.nearIsland(lat:$0.lat,lon:$0.lon) })
+        precondition(!IslandArea.nearIsland(lat:48.86,lon:2.35))
+        precondition(Set(rows.map(\.place.area)).isSubset(of:Set(areas.map(\.name))))
+        precondition(areas.filter { $0.matches("saline") }.count == 2)
+        let from = areas.first { $0.name == "Gustavia" }!
+        let near = IslandArea.sorted(areas,counts:["Flamands":3],from:from)
+        precondition(near.first == from && IslandArea.sorted(areas,counts:["Flamands":3],from:nil).first?.name == "Flamands")
+        let distances = near.map { $0.distance(to:from) }
+        precondition(distances == distances.sorted())
+        let source = IslandRequest(id:UUID(),kind:"island_event",subject:concert.title,context:["guide_key":concert.key],
+                                   createdAt:late,status:"requested",pendingMessage:nil)
+        precondition(EventClock.booking(concert,[source])?.1 == false)
+        precondition(EventClock.booking(pablo,[source]) == nil)
     }
 
     static func checkHostNotes(_ document: [String:Any]) throws {

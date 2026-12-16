@@ -101,16 +101,15 @@ struct TonightList: View {
     let live: IslandLive
     let onOpen: (IslandPin) -> Void
 
-    /// Tonight's restaurant reads (v_venue_night), fullest first; request-only last.
+    /// One calendar read for each service, with its own observation time.
     private var restaurants: [VenueNight] {
-        live.venues.sorted {
-            if $0.requestOnly != $1.requestOnly { return !$0.requestOnly }
-            return ($0.coversFill ?? -1) > ($1.coversFill ?? -1)
+        live.venues.filter { $0.date == IslandDay.key(.now) }.sorted {
+            if $0.venue == $1.venue { return ($0.shift ?? "") < ($1.shift ?? "") }
+            return $0.venue.localizedStandardCompare($1.venue) == .orderedAscending
         }
     }
     private func pin(for n: VenueNight) -> IslandPin? {
-        guard let org = n.orgId else { return nil }
-        return live.pins.first { $0.orgId == org }
+        live.pins.first { n.matches($0) }
     }
     private var events: [IslandPin] { live.pins.filter { $0.kind == .event } }
 
@@ -144,9 +143,9 @@ struct TonightList: View {
                             }
                         }
                     } header: {
-                        Text("Tables tonight")
+                        Text("Restaurant calendars")
                     } footer: {
-                        Text("Share of each restaurant's published tables taken tonight, against its own usual night. Read at 16:00 from the booking pages; request-only venues publish no free tables.")
+                        Text("A public time slot can disappear or be for another service or party size. Check directly with the restaurant.")
                     }
                 }
                 let notices = live.tonight.filter(\.isNotice)
@@ -217,14 +216,7 @@ struct VenueRow: View {
     let name: String
     let area: String?
     let night: VenueNight
-    private var tint: Color {
-        if night.requestOnly { return Color(red: 0.86, green: 0.55, blue: 0.12) }
-        switch (night.status ?? "").lowercased() {
-        case "taken": return Color.lofficielRed
-        case "free": return Color(red: 0.16, green: 0.62, blue: 0.42)
-        default: return Color(white: 0.55)
-        }
-    }
+    private var tint: Color { night.reading == "By request" ? Color.orange : .secondary }
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "fork.knife").foregroundStyle(tint).frame(width: 24)
@@ -234,41 +226,12 @@ struct VenueRow: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            if night.requestOnly {
-                Text("request only").font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8).padding(.vertical, 3).glassEffect(.regular, in: .capsule)
-            } else if let m = night.coversFill {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(Fmt.pct(m)).font(.system(.subheadline, design: .rounded).weight(.semibold)).monospacedDigit()
-                    if let b = night.baselineFill {
-                        let d = m - b
-                        Text("\(d >= 0 ? "+" : "−")\(Int((abs(d) * 100).rounded())) pts vs usual")
-                            .font(.caption2).foregroundStyle(d >= 0 ? Color.lofficielRed : Color.secondary)
-                    }
-                }
-                FillBar(value: m, baseline: night.baselineFill).frame(width: 54, height: 6)
-            } else {
-                Text(night.status ?? "unknown").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment:.trailing,spacing:4) {
+                Text(night.reading).font(.footnote.weight(.semibold))
+                Text(night.readTime(.now)).font(.caption2).foregroundStyle(.secondary)
+                if !night.readToday(.now) { Text("Recheck").font(.caption) }
             }
         }
         .contentShape(Rectangle())
-    }
-}
-
-/// A thin bar: fill tonight, with a tick at the venue's usual fill.
-struct FillBar: View {
-    let value: Double
-    let baseline: Double?
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.secondary.opacity(0.2))
-                Capsule().fill(Color.lofficielRed).frame(width: g.size.width * min(max(value, 0), 1))
-                if let b = baseline {
-                    Rectangle().fill(.primary).frame(width: 1.5, height: g.size.height + 4)
-                        .offset(x: g.size.width * min(max(b, 0), 1) - 0.75)
-                }
-            }
-        }
     }
 }

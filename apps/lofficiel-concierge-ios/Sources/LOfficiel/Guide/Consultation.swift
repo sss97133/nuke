@@ -1,23 +1,12 @@
 import SwiftUI
 
-struct GuestBudget: View {
-    @Binding var amount: String
-    let editing: FocusState<Bool>.Binding
-    @Environment(\.dynamicTypeSize) private var size
-
+struct PreviousLimit: View {
+    @Binding var maximum:Int?
     var body: some View {
-        let stacked = size >= .xxxLarge
-        let layout = stacked ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout())
-        layout {
-            Text("Limit per guest")
-            if !stacked { Spacer() }
-            HStack {
-                TextField("Any amount",text:$amount).keyboardType(.numberPad)
-                    .multilineTextAlignment(stacked ? .leading:.trailing)
-                    .focused(editing).frame(maxWidth:stacked ? .infinity:145)
-                    .accessibilityLabel("Maximum euros per guest")
-                Text("EUR").font(.caption).foregroundStyle(.secondary)
-            }
+        if let n = maximum {
+            Button { maximum = nil } label: {
+                Label("Remove saved limit · €\(n) each",systemImage:"xmark.circle")
+            }.font(.footnote.weight(.medium)).buttonStyle(.glass)
         }
     }
 }
@@ -33,9 +22,7 @@ struct Consultation: View {
     @State private var loaded = false
     @State private var showChoices = false
     @State private var compared = Set<String>()
-    @State private var budget = ""
-    @FocusState private var editing: Bool
-    private var budgetValid: Bool { budget.isEmpty || (1...999999).contains(Int(budget) ?? 0) }
+    @State private var moreTastes = false
     private var temporary: Bool { evening || todayOnly || startingWith != nil }
     private var initial: GuideBrief {
         if todayOnly { return store.dayBrief }
@@ -45,6 +32,12 @@ struct Consultation: View {
     }
 
     var body: some View {
+        let suggestions = IslandSuggestions(events:store.events,brief:draft,now:store.now)
+        let tastes = suggestions.tastes
+        let picks = suggestions.single && !moreTastes
+            ? tastes.enumerated().filter { $0.offset < 6 || draft.tastes.contains($0.element.0) }.map(\.element)
+            : tastes
+        let late = suggestions.today && store.time >= "18:00" && draft.period != "day"
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
                 Text(evening ? (draft.from == store.today ? "Tonight" : "One evening") : "What suits us?")
@@ -68,7 +61,7 @@ struct Consultation: View {
                 }
                 Divider()
                 dates
-                if !evening {
+                if !evening && !late {
                     if size.isAccessibilitySize {
                         periodPicker.pickerStyle(.menu)
                     } else {
@@ -76,9 +69,17 @@ struct Consultation: View {
                     }
                 }
                 Divider()
-                Eyebrow("What sounds good?")
+                if !tastes.isEmpty {
+                HStack {
+                    Eyebrow(suggestions.today ? (late ? "Tonight":"Today") : "What sounds good?")
+                    Spacer()
+                    if suggestions.single && tastes.count > 6 {
+                        Button(moreTastes ? "Fewer" : "More") { moreTastes.toggle() }
+                            .font(.footnote.weight(.medium)).accessibilityIdentifier("consult.more")
+                    }
+                }
                 LazyVGrid(columns:[GridItem(size.isAccessibilitySize ? .flexible() : .adaptive(minimum:143),spacing:9)],spacing:9) {
-                    ForEach(GuideBrief.interests,id:\.0) { tag,title in
+                    ForEach(picks,id:\.0) { tag,title in
                         let picked = draft.tastes.contains(tag)
                         Button {
                             if !draft.tastes.insert(tag).inserted { draft.tastes.remove(tag) }
@@ -96,16 +97,32 @@ struct Consultation: View {
                             .accessibilityIdentifier("taste." + tag)
                     }
                 }
+                }
+                if !suggestions.preview.isEmpty {
+                    VStack(alignment:.leading,spacing:9) {
+                        Eyebrow(suggestions.today ? "Still on the programme":"From your dates")
+                        ForEach(suggestions.preview,id:\.event.id) { match in
+                            let e = match.event
+                            Divider()
+                            VStack(alignment:.leading,spacing:5) {
+                                HStack(alignment:.firstTextBaseline) {
+                                    Text(e.place.name).font(.didot(23,relativeTo:.title3))
+                                    Spacer(minLength:4)
+                                    Countdown(event:e,small:true)
+                                }
+                                Text((suggestions.single ? "" : IslandDay.label(e.day) + " · ") + e.when + " · " + e.title)
+                                    .font(.subheadline)
+                                CostLine(event:e,people:draft.people,compact:true)
+                            }.accessibilityIdentifier("suggestion." + e.id)
+                        }
+                    }
+                } else {
+                    Text("No listings fit these choices. Try a different area or time.").font(.subheadline).foregroundStyle(.secondary)
+                }
                 Divider()
-                Picker("Stay in one area",selection:$draft.area) {
-                    Text("All areas").tag("")
-                    ForEach(Array(Set(store.events.map(\.place.area))).sorted(),id:\.self) { Text($0).tag($0) }
-                }.pickerStyle(.menu).frame(maxWidth:.infinity,alignment:.leading)
+                AreaSelection(area:$draft.area,events:suggestions.periodOptions,caption:draft.caption,full:true)
                 Toggle("We need a table",isOn:$draft.table).tint(.roomRed)
-                GuestBudget(amount:$budget,editing:$editing)
-                if !budgetValid { Text("Enter a whole amount in euros.").font(.caption).foregroundStyle(Color.roomRed) }
-                Text("A menu price may exclude drinks and extras. If a price is missing, we’ll flag it for checking.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                PreviousLimit(maximum:$draft.maximum)
                 Divider()
                 HStack {
                     Text("These choices stay on this phone until you send a request.").font(.footnote).foregroundStyle(.secondary)
@@ -118,7 +135,7 @@ struct Consultation: View {
                             draft = store.suggestedBrief
                         }
                         compared = Set([startingWith?.id].compactMap { $0 })
-                        budget = ""
+                        moreTastes = false
                     }.buttonStyle(.glass)
                 }
             }.padding(.horizontal,21).padding(.bottom,24)
@@ -126,15 +143,13 @@ struct Consultation: View {
         .background(Color.roomBackground).scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge:.bottom) {
             Button {
-                editing = false
-                draft.maximum = Int(budget)
                 if !temporary { store.apply(draft) }
                 showChoices = true
             } label: {
                 Label("See my matches",systemImage:"arrow.right")
                     .font(.headline).frame(maxWidth:.infinity,minHeight:34)
             }.buttonStyle(.glassProminent).tint(.roomInk).foregroundStyle(Color.roomBackground)
-                .controlSize(.large).padding(.horizontal,21).padding(.bottom,10).disabled(!budgetValid)
+                .controlSize(.large).padding(.horizontal,21).padding(.bottom,10)
                 .padding(.top,10)
                 .background(Color.roomBackground.ignoresSafeArea(edges:.bottom))
                 .accessibilityIdentifier("consult.results")
@@ -143,13 +158,11 @@ struct Consultation: View {
             guard !loaded else { return }
             draft = initial
             if let startingWith { compared = [startingWith.id] }
-            budget = draft.maximum.map(String.init) ?? ""
             loaded = true
         }
         .navigationBarTitleDisplayMode(.inline).navigationTitle("L’Officiel")
         .toolbar {
             ToolbarItem(placement:.cancellationAction) { GuideClose() }
-            ToolbarItemGroup(placement:.keyboard) { Spacer(); Button("Done") { editing = false } }
         }
         .navigationDestination(isPresented:$showChoices) { MatchResults(brief:draft,compared:$compared) }
         .environment(\.timeZone,IslandDay.zone)

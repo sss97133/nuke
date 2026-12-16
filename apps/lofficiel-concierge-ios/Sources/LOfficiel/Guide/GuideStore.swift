@@ -81,7 +81,8 @@ final class GuideStore {
         let previous = day == today ? (byDay[IslandDay.shift(day,-1)] ?? []).filter { $0.phase(now) == .inWindow } : []
         return (previous + (byDay[day] ?? [])).filter { !eveningOnly || $0.eveningStart }
     }
-    var areas: [String] { Array(Set(periodEvents.map(\.place.area))).sorted() }
+    var areas: [String] { Array(Set(IslandArea.map.map(\.name) + (edition?.places.map(\.area) ?? []))).sorted() }
+    var unfilteredVisible: [GuideEvent] { GuideTimeline(periodEvents,day:day,now:now).visible }
     var dayEvents: [GuideEvent] {
         periodEvents.filter { area.isEmpty || $0.place.area == area }
     }
@@ -90,7 +91,7 @@ final class GuideStore {
         guard day == today else { return dayEvents }
         return dayEvents.filter { (!$0.finished(now) && !$0.daytimeToCheck(now)) || $0.id == mapFocus }
     }
-    var firstUpcoming: String? { events.first { $0.day > day && (!eveningOnly || $0.eveningStart) }?.day }
+    var firstUpcoming: String? { events.first { $0.day > day && (area.isEmpty || $0.place.area == area) && (!eveningOnly || $0.eveningStart) }?.day }
     var dayTitle: String {
         if day == today && !eveningOnly && view != .planning && !["12-25","12-31","01-01"].contains(String(day.suffix(5))) {
             return time >= "17:00" ? "St Barth now" : "Today in St Barth"
@@ -291,7 +292,8 @@ final class GuideStore {
         async let edition: Void = refreshEdition()
         async let shelf: Void = fetchShelf()
         async let inquiries: Void = RequestStore.shared.refresh()
-        _ = await (edition,shelf,inquiries)
+        async let calendars: Void = IslandLive.shared.refreshVenues()
+        _ = await (edition,shelf,inquiries,calendars)
     }
 
     private func refreshEdition() async {
