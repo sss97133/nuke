@@ -9,8 +9,10 @@ function project(holder: HTMLSpanElement, photo: HTMLImageElement) {
   if (!box.width || !box.height || !frame.width || !frame.height || !photo.naturalWidth || !photo.naturalHeight) return;
   const fit = getComputedStyle(photo).objectFit === 'contain' ? Math.min : Math.max;
   const scale = fit(frame.width / photo.naturalWidth, frame.height / photo.naturalHeight);
-  const x = box.left - frame.left + (photo.naturalWidth * scale - frame.width) / 2;
-  const y = box.top - frame.top + (photo.naturalHeight * scale - frame.height) / 2;
+  const imageWidth = photo.naturalWidth * scale;
+  const imageHeight = photo.naturalHeight * scale;
+  const x = box.left - frame.left + (imageWidth - frame.width) / 2;
+  const y = box.top - frame.top + (imageHeight - frame.height) / 2;
   const { width, height } = box;
   const lens = document.createElement('canvas');
   const ctx = lens.getContext('2d');
@@ -30,8 +32,13 @@ function project(holder: HTMLSpanElement, photo: HTMLImageElement) {
     ctx.beginPath();
     ctx.roundRect(d, d, width - d * 2, height - d * 2, radius - d);
     ctx.clip();
-    ctx.drawImage(photo, (x + bend) / scale, (y + bend) / scale,
-      (width - 2 * bend) / scale, (height - 2 * bend) / scale, 0, 0, width, height);
+    // A srcset image can report a naturalWidth of 351 for a 1200px
+    // bitmap. Position the whole image in display units and let the
+    // lens clip it. A source rectangle would crop the wrong pixels.
+    const zoomX = width / (width - 2 * bend);
+    const zoomY = height / (height - 2 * bend);
+    ctx.drawImage(photo, -(x + bend) * zoomX, -(y + bend) * zoomY,
+      imageWidth * zoomX, imageHeight * zoomY);
   }
   holder.replaceChildren(lens);
 }
