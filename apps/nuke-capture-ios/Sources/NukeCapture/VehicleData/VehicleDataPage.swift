@@ -1,11 +1,13 @@
 // VehicleDataPage.swift — the data side of a vehicle when no field is chosen: the population behind it.
 //
-// The pane beside the card (wide) and the "Behind this car" page (compact) place this car in its cohort
+// The pane beside the card (wide) and the "Behind this car" page (compact) show the Postgres groups behind
+// the car: first this car's own keys and edges (vehicle_graph_edges, VehicleGraph.swift), then its cohort,
 // with reads that already exist:
 //   vehicle_cohort_field_coverage  how well the cohort is backed (VIN, VIN from a photo, year source, title
 //                                  status, the source mix): row counts over public.vehicles
 //   price_histogram                the cohort's price shape, this car's recorded price marked
 //                                  (CohortDistributionCard, shared with the cohort terminal)
+//   cohort_sellers                 who sells the cohort, by organization and role (CohortSellersCard)
 // Every number is a row count or value one of those reads returned. Nothing is estimated; a read that
 // fails or returns nothing says so in one quiet line.
 
@@ -21,14 +23,16 @@ struct VehicleDataPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: NukeSpace.lg) {
+                sectionHeader("THIS CAR", "Keys and edges")
+                VehicleEdgesLoader(vehicleId: vehicleId) { edges in
+                    VehicleKeysCard(vehicleId: vehicleId, edges: edges)
+                    VehicleEdgesCard(vehicleId: vehicleId, edges: edges)
+                }
                 if let make, let model {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("THE POPULATION").font(.system(.caption2, design: .monospaced).weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text(NukeDisplay.vehicleName(year: context?.year, make: make, model: model) ?? "\(make) \(model)")
-                            .font(.headline)
-                    }
+                    sectionHeader("THE POPULATION",
+                                  NukeDisplay.vehicleName(year: context?.year, make: make, model: model) ?? "\(make) \(model)")
                     CohortCoverageCard(make: make, model: model, year: context?.year)
+                    CohortSellersCard(vehicleId: vehicleId, make: make, model: model, year: context?.year)
                     CohortDistributionCard(filters: filters(make: make, model: model), mark: context?.price)
                 } else if context == nil {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 80)
@@ -42,6 +46,16 @@ struct VehicleDataPage: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .vehiclePageTitle("Behind this car")
         .accessibilityIdentifier("vehicle-data-overview")
+    }
+
+    private func sectionHeader(_ caption: String, _ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(caption).font(.system(.caption2, design: .monospaced).weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(title).font(.headline)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func filters(make: String, model: String) -> [String: String] {
@@ -82,12 +96,6 @@ struct CohortCoverageCard: View {
     private enum Phase: Equatable { case loading, ready(CohortCoverage), failed }
     @State private var phase: Phase = .loading
 
-    private struct Params: Encodable {
-        let p_make: String
-        let p_model: String
-        let p_year: Int?
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             Text("How well the cohort is backed").font(.subheadline.weight(.semibold))
@@ -106,15 +114,10 @@ struct CohortCoverageCard: View {
                     coverageBar("Year with a source", c.year_sourced, of: c.population)
                     coverageBar("Title status recorded", c.title_recorded, of: c.population)
                     if let mix = c.source_mix, !mix.isEmpty {
-                        Text("Where the records came from").font(.caption.weight(.semibold)).padding(.top, 4)
-                        ForEach(mix, id: \.source) { m in
-                            HStack {
-                                Text(EvidenceWords.source(label: nil, slug: m.source)).font(.caption)
-                                Spacer()
-                                Text("\(m.n)").font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                            }
-                            .accessibilityElement(children: .combine)
-                        }
+                        // The cohort's sources, one strip: the whole population, not this car's keys.
+                        Text("Where the cohort’s records came from").font(.caption.weight(.semibold)).padding(.top, 4)
+                        GroupStrip(segments: VehicleGraphGroups.segments(
+                            mix.map { (id: $0.source, label: VehicleGraphGroups.sourceName($0.source), n: $0.n) }))
                     }
                 }
             }
@@ -141,9 +144,7 @@ struct CohortCoverageCard: View {
     private func load() async {
         phase = .loading
         do {
-            let c: CohortCoverage = try await SupabaseService.client
-                .rpc("vehicle_cohort_field_coverage", params: Params(p_make: make, p_model: model, p_year: year))
-                .execute().value
+            let c = try await VehicleGraphReads.shared.coverage(make: make, model: model, year: year)
             guard !Task.isCancelled else { return }
             phase = .ready(c)
         } catch {

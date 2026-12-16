@@ -22,6 +22,8 @@ struct VehicleFieldRoute: Hashable, Identifiable {
         case provenance(SpecDrill)
         /// A vetted factory emblem or fender badge.
         case identity(VehicleIdentityMark)
+        /// One Postgres group behind this car, opened out (its keys, an edge, the cohort's sellers).
+        case group(VehicleDataGroup)
     }
 
     let vehicleId: String
@@ -35,6 +37,7 @@ struct VehicleFieldRoute: Hashable, Identifiable {
         case .claim(let d): key = "claim:" + d.id
         case .provenance(let s): key = "provenance:" + s.id
         case .identity(let m): key = "mark:" + m.id
+        case .group(let g): key = "group:" + g.rawValue
         }
         return vehicleId + "|" + key
     }
@@ -46,6 +49,7 @@ struct VehicleFieldRoute: Hashable, Identifiable {
         case .claim(let d): return d.title
         case .provenance(let s): return s.label
         case .identity(let m): return m.displayLabel
+        case .group(let g): return g.title
         }
     }
 
@@ -151,6 +155,8 @@ struct VehicleFieldPage: View {
             FieldProvenanceSheet(vehicleId: route.vehicleId, drill: s, asPage: true)
         case .identity(let m):
             IdentityMarkSheet(mark: m, vehicleId: route.vehicleId, asPage: true)
+        case .group(let g):
+            VehicleDataGroupPage(vehicleId: route.vehicleId, group: g)
         }
     }
 }
