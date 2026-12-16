@@ -3,7 +3,7 @@ import { leadMethod, projectCoverage, readAssessment, type Assessment } from '..
 import { citation, clip, pagesFrom, readingList } from './findNotebook';
 import { activeProgress, advance, pairStep, projectFilters, projectNeed, reading, type Progress, type Step } from './discoveryGuide';
 import { arrange, hour, readProject, related, type Project } from './homeFinds';
-import { assessmentReceipt, donorPair, otherModelCalls, filterProjects, homeInquiry, homeQuote, question, reason, seller, studyPair } from './projectRead';
+import { assessmentReceipt, donorPair, otherModelCalls, filterProjects, homeInquiry, homeQuote, question, reason, seller, shortAdQuote, studyPair } from './projectRead';
 import type { AskRow } from './useAskBoard';
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
@@ -77,6 +77,9 @@ describe('continuing the question from a public sample', () => {
     const line = { text: 'Body is solid, NO RUST. … Buyer must tow it.', observation: item.row.observation_id!,
       recorded: at(-32), ingested: at(-27), captured: null, confidence: 1, method: 'html_parse' };
     expect(homeQuote(item, need, line)).toBe(line.text);
+    expect(shortAdQuote(item, { ...line, detail: 'Body is solid, NO RUST.' })).toBe(line.text);
+    expect(shortAdQuote({ ...item, review: undefined }, line)).toBeUndefined();
+    expect(shortAdQuote(item, { ...line, observation: id(9) })).toBeUndefined();
     expect(homeQuote(item, undefined, line)).toBeUndefined();
     expect(homeQuote(pair[0], need, line)).toBeUndefined();
     expect(homeQuote(item, need, { ...line, observation: id(9) })).toBeUndefined();
@@ -96,6 +99,18 @@ describe('continuing the question from a public sample', () => {
     expect(find({ kind: 'browse', filters: 'view=donor&seller=parts&need=body' }).lead).toEqual([donor]);
     expect(new Set([...next.lead, ...next.sections.flatMap(s => s.items)].map(f => f.key)).size).toBe(5);
     expect(arrange([], asks, now, [], [other.key], step).lead).toEqual([other]);
+  });
+
+  it('restores a late shelf position from a current key without repeating a car or reviving its terms', () => {
+    const another = readProject(ad(6), now, now)!;
+    const pool = [...pair, another, another];
+    const opening = [pair[0].key];
+    const revisit = (cars: Project[]) => arrange([], cars, now, [], opening, undefined, { first: another.key });
+    const shown = revisit(pool);
+    expect(shown.lead).toEqual([pair[0]]);
+    expect(shown.sections[0].items).toEqual([another, pair[1]]);
+    expect(revisit(pair).sections[0].items).toEqual([pair[1]]);
+    expect(revisit(pair).firstAd).toBeUndefined();
   });
 });
 

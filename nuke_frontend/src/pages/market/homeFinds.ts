@@ -195,7 +195,7 @@ export function followProjects(step?: Step) {
 }
 
 export function arrange(auctions: Auction[], asks: Ask[], now: number, interests: Look[] = [],
-  openingAds: string[] = [], step?: Step) {
+  openingAds: string[] = [], step?: Step, shelf?: { first?: string }) {
   const used = new Set<string>();
   const urls = new Set<string>();
   const take = (rows: Find[], count: number) => {
@@ -216,13 +216,15 @@ export function arrange(auctions: Auction[], asks: Ask[], now: number, interests
   // subject, with long holds ahead of unquantified claims in that window.
   const recent = interests.filter(l => l.at <= now && now - l.at < historyWindowMs);
   const seen = new Set(recent.map(l => l.id));
-  if (!opening.length && followProjects(step) && step && 'filters' in step) {
+  let matches: Project[] = [];
+  if (!opening.length && !shelf?.first && followProjects(step) && step && 'filters' in step) {
     const skip = new Set(seen);
     const previous = step.kind === 'compare' ? step.cars : step.kind === 'source' ? [step.car] : [];
     for (const car of previous) skip.add(car.key.split('.')[1]);
     const pool = asks.filter((a): a is Project => !!a.review && !skip.has(a.id));
     const { shown } = filterProjects(pool, new URLSearchParams(step.filters));
-    opening.push(...take(shown, 1));
+    if (shelf) matches = shown;
+    else opening.push(...take(shown, 1));
   }
   const score = (f: Auction) => {
     const familiar = recent.slice(0, 4).some(l => f.make.toLowerCase() === l.make && l.year && Math.abs(f.year - l.year) <= 15);
@@ -240,10 +242,16 @@ export function arrange(auctions: Auction[], asks: Ask[], now: number, interests
   }
   lead.unshift(...opening);
   if (!lead.length) lead.push(...take([...auctions, ...asks], 3));
+  // When the auction was visible first, reserve it and its pager. Take
+  // one matching ad at the start of the existing row. The same vehicle
+  // and URL exclusions apply, including on a return to this visit.
+  const first = shelf?.first ? asks.find(f => f.key === shelf.first)
+    : matches.find(f => !used.has(f.id) && !urls.has(f.url));
+  const classified = first ? [first, ...asks] : asks;
   const sections = (['classified', 'project', 'family', 'held', 'original', 'miles', 'closing'] as const)
-    .map(t => ({ theme: t, title: themes[t], items: take(t === 'classified' ? asks :
+    .map(t => ({ theme: t, title: themes[t], items: take(t === 'classified' ? classified :
       auctions.filter(f => f.themes.includes(t)), 12) })).filter(s => s.items.length);
-  return { lead, sections };
+  return { lead, sections, firstAd: first?.key };
 }
 
 export function related(f: Find, all: Find[]) {
