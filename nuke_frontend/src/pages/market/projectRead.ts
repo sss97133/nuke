@@ -1,5 +1,5 @@
 import type { Assessment, ProjectCall, SellerTerm, Signal } from '../../lib/projectBoard';
-import type { Project } from './homeFinds';
+import type { Find, Project } from './homeFinds';
 
 const calls: Record<ProjectCall, string> = { donor: 'Donor candidate', project: 'Project candidate', open: 'Still unclear' };
 const terms: Record<SellerTerm, string> = {
@@ -124,6 +124,27 @@ export function donorPair(shown: Project[], priceOrder: boolean) {
     reason: tie ? 'Nuke gave both ads equal priority. The lower asking price put the ' +
       a.year + ' ' + a.make + ' first.' : null,
   };
+}
+
+// Compare the names on current ads. The same label does not establish
+// a common generation, identical equipment or parts compatibility.
+export function otherModelCalls(first: Find, all: Find[]): Project[] {
+  if (first.kind !== 'ask' || !first.review || !first.row.observation_id) return [];
+  const name = (s: string) => s.trim().toLowerCase();
+  const make = name(first.make), model = name(first.model);
+  const placeholder = /^(?:other|unknown|unspecified|n\/a|none|model|-+)?$/;
+  if (placeholder.test(make) || placeholder.test(model)) return [];
+  const seen = new Set([first.review.call]);
+  const picks: Project[] = [];
+  for (const f of all) {
+    if (f.kind !== 'ask' || !f.review || !f.row.observation_id || seen.has(f.review.call) ||
+        name(f.make) !== make || name(f.model) !== model) continue;
+    if ([first, ...picks].some(p => p.id === f.id || p.url === f.url ||
+        p.row.observation_id === f.row.observation_id)) continue;
+    picks.push({ ...f, review: f.review });
+    seen.add(f.review.call);
+  }
+  return picks;
 }
 
 // A contrast worth opening in one tap. Do not equate trims, suggest

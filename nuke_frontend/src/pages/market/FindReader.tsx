@@ -9,7 +9,7 @@ import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
 import { ageOf, fullAskCount, listingCautions, sellerRole, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
-import { assessment, question, reason, reported, seller } from './projectRead';
+import { assessment, otherModelCalls, question, reason, reported, seller } from './projectRead';
 import { useFindsHistory } from './useFinds';
 import { clockLabel, hour, money, nameOf, related, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
@@ -244,6 +244,23 @@ function AskEvidence({ item, now, evidence, reviewPending }: {
   </>;
 }
 
+function RelatedAds({ title, items, open, contrast = false }: {
+  title: string; items: Find[]; open: Actions['open']; contrast?: boolean;
+}) {
+  if (!items.length) return null;
+  return <section className="df-related" aria-label={title}>
+    <h3>{title}</h3>
+    {items.map(f => <button type="button" key={f.key} onClick={() => open(f)}>
+      <span className="df-thumb"><Photo item={f} /></span>
+      <span><Identity item={f} />
+        <small>{f.headline}{contrast && f.kind === 'ask' && f.row.region && ' · ' + f.row.region}</small>
+        {contrast && f.kind === 'ask' && f.review && <small>Nuke · {assessment(f.review)}</small>}
+      </span>
+      <ArrowRight size={20} />
+    </button>)}
+  </section>;
+}
+
 export function Reader({ item: current, findKey, waiting, actions, close, back, all, reviewPending = false }: {
   item?: Find; findKey: string; waiting: boolean; actions: Actions; close: () => void; back?: () => void;
   all: Find[]; reviewPending?: boolean;
@@ -260,7 +277,10 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
   const review = current?.kind === 'ask' ? current.review : undefined;
   const { profile, record, listing } = sourcePaths(findKey, current ?
     account?.observation ?? (current.kind === 'ask' && review ? current.row.observation_id ?? undefined : undefined) : saved?.receipt?.observation);
-  const next = item && related(item, all);
+  const alternatives = current ? otherModelCalls(current, all) : [];
+  const next = item && related(item, alternatives.length
+    ? all.filter(f => !alternatives.some(p => p.id === f.id || p.url === f.url ||
+        (f.kind === 'ask' && p.row.observation_id === f.row.observation_id))) : all);
   const seen = item && ageOf(new Date(item.observed).toISOString(), now);
   return <Sheet title={item ? nameOf(item) : 'Listing'} changed={findKey} close={close} back={back}>
     {!item ? <div className="df-sheet-text">
@@ -327,14 +347,8 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
           </>}
         </details>
         <Note item={item} book={book} account={account} />
-        {next && next.items.length > 0 && <section className="df-related">
-          <h3>{next.title}</h3>
-          {next.items.map(f => <button type="button" key={f.key} onClick={() => open(f)}>
-            <span className="df-thumb"><Photo item={f} /></span>
-            <span><Identity item={f} /><small>{f.headline}</small></span>
-            <ArrowRight size={20} />
-          </button>)}
-        </section>}
+        <RelatedAds title="Same model, different calls" items={alternatives} open={open} contrast />
+        {next && <RelatedAds title={next.title} items={next.items} open={open} />}
       </div>
     </div>}
   </Sheet>;
