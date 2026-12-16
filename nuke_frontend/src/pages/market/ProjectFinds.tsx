@@ -1,10 +1,12 @@
-import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useLayoutEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, Columns2, SlidersHorizontal } from 'lucide-react';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { sellerRole } from './listingLabels';
 import type { ProjectCoverage } from '../../lib/projectBoard';
 import { Identity, Photo, Save, type Actions } from './FindReader';
+import { comparisonQuestion, pairStep, projectFilters, reading, type Step } from './discoveryGuide';
+import { useFindsHistory, useRecordStep } from './useFinds';
 import type { Reference } from './findNotebook';
 import { Sheet } from './FindSheet';
 import { clockLabel, nameOf, type Project } from './homeFinds';
@@ -15,7 +17,7 @@ import './ProjectFinds.css';
 
 const FieldNote = lazy(() => import('./FieldNote'));
 const path = '/?tab=projects';
-const pairKey = (items: Project[]) => items.map(p => p.key).join('~');
+const pairKey = (items: Pick<Project, 'key'>[]) => items.map(p => p.key).join('~');
 const place = (p: Project) => [[p.row.city, p.row.region].filter(Boolean).join(', '), sellerRole(p.row)].filter(Boolean).join(' · ');
 type Query = ReturnType<typeof useProjects>;
 
@@ -25,6 +27,14 @@ function Judgment({ item: { review } }: { item: Project }) {
     <span>{reason(review)}</span>
     {seller(review) && <span className="df-seller">Seller · {seller(review)}</span>}
   </span>;
+}
+
+export function ProjectIntro({ item }: { item: Project }) {
+  return <>
+    <h1 className="df-identity"><Identity item={item} /></h1>
+    <div className="df-project-price"><strong>{item.headline}</strong> · {place(item)}</div>
+    <Judgment item={item} />
+  </>;
 }
 
 function PreviewAd({ item: f }: { item: Project }) {
@@ -41,6 +51,12 @@ function PreviewAd({ item: f }: { item: Project }) {
 export function ProjectPreview({ items, loading, retain, remember }: {
   items: Project[]; loading: boolean; retain: (keys: string) => void; remember: () => void;
 }) {
+  const record = useRecordStep();
+  const follow = (step: Step) => (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    remember();
+    record(step);
+  };
   const donor = items.find(f => f.review.call === 'donor');
   const build = items.find(f => f.review.call === 'project');
   const pair = studyPair(items);
@@ -51,18 +67,18 @@ export function ProjectPreview({ items, loading, retain, remember }: {
   return <section className="df-project-preview" aria-label="Parts cars and projects">
     <h2><PrefetchLink to={path} onClick={remember}>Parts cars &amp; projects <ChevronRight /></PrefetchLink></h2>
     <div className="df-project-picks">
-      {chosen.map(f => <PrefetchLink to={path + '&find=' + f.key} key={f.key} onClick={remember}>
+      {chosen.map(f => <PrefetchLink to={path + '&find=' + f.key} key={f.key} onClick={follow(reading(f, false, new URLSearchParams()))}>
         <PreviewAd item={f} />
       </PrefetchLink>)}
       {!chosen.length && loading && <div role="status" aria-label="Loading parts cars"><span className="df-thumb" /></div>}
     </div>
     <div className="df-project-links">
       {two && <PrefetchLink className="df-link" to={path + '&pair=' + keys}
-        state={{ compareFromGrid: true }} onClick={remember}>
+        state={{ compareFromGrid: true }} onClick={follow(pairStep(chosen, new URLSearchParams()))}>
         <Columns2 /> {pair?.label ?? 'Compare these two'}</PrefetchLink>}
       <PrefetchLink className="df-link" to={path} onClick={remember}>Browse the US <ArrowRight /></PrefetchLink>
-      <PrefetchLink className="df-link" to={path + '&view=donor'} onClick={remember}>Nuke’s donor picks <ArrowRight /></PrefetchLink>
-      <PrefetchLink className="df-link" to={path + '&seller=only'} onClick={remember}>Seller says parts only <ArrowRight /></PrefetchLink>
+      <PrefetchLink className="df-link" to={path + '&view=donor'} onClick={follow({ kind: 'browse', filters: 'view=donor' })}>Nuke’s donor picks <ArrowRight /></PrefetchLink>
+      <PrefetchLink className="df-link" to={path + '&seller=only'} onClick={follow({ kind: 'browse', filters: 'seller=only' })}>Seller says parts only <ArrowRight /></PrefetchLink>
     </div>
   </section>;
 }
@@ -140,6 +156,7 @@ function Comparison({ pair, close, actions, write, donors }: {
 export function ProjectFinds({ query, recent, actions, remember }: {
   query: Query; recent: Project[]; actions: Actions; remember: () => void;
 }) {
+  const record = useRecordStep();
   const { result, isFetching, refetch } = query;
   const items = result?.items ?? [];
   const navigate = useNavigate();
@@ -151,6 +168,12 @@ export function ProjectFinds({ query, recent, actions, remember }: {
   const added = Number(params.has('need')) + Number(params.has('order'));
   const selected = items.find(f => f.key === picked);
   const comparing = params.get('pair');
+  // A slow check should not obscure the question that brought someone
+  // back. Use the names only for this exact pair, order and scope. No
+  // prices, seller claims or judgments come from history.
+  const step = useFindsHistory().progress?.step;
+  const returning = step?.kind === 'compare' && !params.has('find') && pairKey(step.cars) === comparing &&
+    step.filters === projectFilters(params) ? step : null;
   const keys = comparing?.split('~', 3) ?? [];
   // A few matching ads are already on this device. They cannot supply
   // nationwide counts, rankings or replacements for a linked pair.
@@ -164,10 +187,12 @@ export function ProjectFinds({ query, recent, actions, remember }: {
   const filter = (key: string, value: string) => {
     if (value) params.set(key, value);
     else params.delete(key);
+    if (key !== 'pair') record({ kind: 'browse', filters: projectFilters(params) });
     navigate('?' + params, { replace: true, preventScrollReset: true });
   };
   const openPair = (both: Project[]) => {
     remember();
+    record(pairStep(both, params));
     params.set('pair', pairKey(both));
     navigate('?' + params, { state: { compareFromGrid: true, discoveryEntry: location.state?.discoveryEntry ?? location.key },
       preventScrollReset: true });
@@ -178,6 +203,7 @@ export function ProjectFinds({ query, recent, actions, remember }: {
     else openPair([selected, item]);
   };
   const close = () => {
+    if (!complete) record({ kind: 'browse', filters: projectFilters(params) });
     if (location.state?.compareFromGrid) navigate(-1);
     else filter('pair', '');
   };
@@ -216,7 +242,11 @@ export function ProjectFinds({ query, recent, actions, remember }: {
       </div>}
     {!result ? <>
       <div className={available.length ? 'df-project-status' : 'df-empty'} role="status">
-        <h2>{isFetching ? 'Checking recent ads…' : 'The latest US sample is unavailable.'}</h2>
+        {returning ? <>
+          <h2>{comparisonQuestion(returning.filters)}</h2>
+          <p>{returning.cars.map(nameOf).join(' & ')}</p>
+          <p>{isFetching ? 'Checking both ads…' : 'We couldn’t check both ads.'}</p>
+        </> : <h2>{isFetching ? 'Checking recent ads…' : 'The latest US sample is unavailable.'}</h2>}
         {!isFetching && <button className="df-link" type="button" onClick={() => void refetch()}>Try again</button>}
         <PrefetchLink to="/?tab=notebook" className="df-link">Open notebook <ArrowRight /></PrefetchLink>
       </div>
@@ -236,11 +266,13 @@ export function ProjectFinds({ query, recent, actions, remember }: {
         <span><strong>{nameOf(selected)}</strong> · Choose another car to compare</span>
         <button type="button" className="df-link" onClick={() => pick('')}>Cancel</button>
       </div>}
-      {comparing && !complete && <p role="status">Both listings need to be current to compare.
+      {comparing && !complete && <p role="status">
+        {returning && <strong>{returning.cars.map(nameOf).join(' & ')} · </strong>}
+        Both listings need to be current to compare.
         {' '}<button type="button" className="df-link" onClick={close}>Dismiss</button></p>}
       {!shown.length && <div className="df-empty" role="status">
         <h2>{items.length ? 'No matches in this sample.' : 'No current leads in this sample.'}</h2>
-        {items.length > 0 && <button className="df-link" type="button" onClick={() => navigate(path, { replace: true })}>Show all leads</button>}
+        {items.length > 0 && <button className="df-link" type="button" onClick={() => { record(null); navigate(path, { replace: true }); }}>Show all leads</button>}
       </div>}
       <div className="df-project-grid">
         {shown.map((f, index) => <article key={f.key} className="df-card">
@@ -263,7 +295,8 @@ export function ProjectFinds({ query, recent, actions, remember }: {
           donors={donors && pairKey(donors.items) === comparing ? donors : null} />}
     </>}
     {writing && <Suspense fallback={<p role="status">Opening field note…</p>}>
-      <FieldNote book={actions.book} initial={writing} close={() => setWriting(null)} />
+      <FieldNote book={actions.book} initial={writing} question={comparisonQuestion(projectFilters(params))}
+        close={() => setWriting(null)} />
     </Suspense>}
   </section>;
 }

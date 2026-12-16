@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useFindsHistory, useRecordStep } from './useFinds';
 import { CANONICAL_APP_ORIGIN, getVehicleProfileUrl } from '../../hooks/usePageTitle';
 import { descriptionFor, keyFor, nameOf, profileFromKey, sourcePaths, type Excerpt, type Find, type Project } from './homeFinds';
 import { sourceLink, sourceName } from './useCapturedListings';
@@ -124,6 +125,8 @@ export function pagesFrom(text: string | null): Page[] {
 // availability, the listing body, or an expiring thumbnail as a current fact.
 export function useNotebook(viewer: string) {
   const client = useQueryClient();
+  const record = useRecordStep();
+  const { progress } = useFindsHistory();
   const key = 'nuke:discovery-notes:1:' + viewer;
   const [pages, setPages] = useState<Page[]>(() => {
     try { return pagesFrom(localStorage.getItem(key)); } catch { return []; }
@@ -139,6 +142,15 @@ export function useNotebook(viewer: string) {
     window.addEventListener('storage', update);
     return () => window.removeEventListener('storage', update);
   }, [key]);
+
+  // Removing or superseding a saved page, including in another tab,
+  // must not leave an invisible reminder suppressing future discoveries.
+  useEffect(() => {
+    const step = progress?.step;
+    if (step?.kind === 'saved' && !pages.some(p => p.key === step.page.key && p.savedAt === step.page.savedAt)) {
+      record(null);
+    }
+  }, [pages, progress, record]);
 
   const persist = (current: Page[]) => {
     localStorage.setItem(key, JSON.stringify(current));
@@ -167,6 +179,10 @@ export function useNotebook(viewer: string) {
         current.unshift(page);
       }
       persist(current);
+      const task = progress?.step;
+      // Bookmarking either side still leaves the comparison open.
+      const inPair = task?.kind === 'compare' && task.cars.some(c => c.key === target);
+      if (page && (!inPair || page.note)) record({ kind: 'saved', page: reference(page) });
       return true;
     } catch {
       setError('Couldn’t save changes in this browser. Check storage and try again.');
@@ -182,7 +198,9 @@ export function useNotebook(viewer: string) {
       const match = descriptionFor(item, specs, page.savedAt);
       if (match && (!page.receipt.observation || page.receipt.observation === match.observation)) {
         const text = !previous && match.caution ? page.receipt.text + ' · “' + match.caution + '”'
-          : !previous && match.ownershipQuestion ? page.receipt.text + '\nNuke asks · ' + match.ownershipQuestion : page.receipt.text;
+          : !previous && match.ownershipQuestion && match.purchasePrefix
+            ? page.receipt.text + '\nFrom the description · “' + match.purchasePrefix + '”\nNuke asks · ' + match.ownershipQuestion
+            : page.receipt.text;
         // A later edit cannot attach today's prices to a historical claim.
         const sample = !previous && askSample(item, page.savedAt);
         page.receipt = { ...page.receipt, text, observation: match.observation, noListing: undefined,

@@ -8,7 +8,7 @@ import { readPulseAuctions } from './useMarketPulse';
 import { useFindsHistory } from './useFinds';
 import type { Look } from './finds';
 import { leadMethod, offerMethod, projectCoverage, type Assessment } from '../../lib/projectBoard';
-import { arrange, descriptionFor, photoFor, readProject, readAuctions, readClassifieds, readsAccount,
+import { arrange, descriptionFor, followProjects, photoFor, readProject, readAuctions, readClassifieds, readsAccount,
   type DiscoveryOffer, type Find } from './homeFinds';
 
 const interval = 3 * 60_000;
@@ -75,10 +75,12 @@ export function useProjects(viewer: string, now: number, enabled: boolean) {
 }
 
 export function useDiscovery(viewer: string, returning?: { interests: Look[]; openingAds: string[] }, enabled = true) {
-  const { looks } = useFindsHistory();
+  const { looks, progress } = useFindsHistory();
   // Hold the opening order while the reader is here, including when a
   // detail closes. Deliberate opens influence the next visit.
-  const [interests, setInterests] = useState(returning?.interests ?? looks);
+  const [interests, setInterests] = useState(() => returning
+    ? returning.interests.filter(l => looks.some(other => other.id === l.id)) : looks);
+  const [inquiry, setInquiry] = useState(returning ? undefined : progress?.step);
   const [openingAds, setOpeningAds] = useState<string[]>(returning?.openingAds ?? []);
   const [now, setNow] = useState(Date.now);
   const board = useQuery({ ...options, enabled, queryKey: ['discover', viewer, 'board'],
@@ -107,8 +109,8 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
     const auctions = readAuctions(board.data?.auctions || [], board.data?.syncedAt ?? null, now);
     const asks = readClassifieds(classifieds.data || [], interests, Math.max(now, classifieds.dataUpdatedAt));
     const all: Find[] = [...auctions, ...asks];
-    return { ...arrange(auctions, asks, now, interests, openingAds), all };
-  }, [board.data, classifieds.data, classifieds.dataUpdatedAt, interests, now, openingAds]);
+    return { ...arrange(auctions, asks, now, interests, openingAds, inquiry), all };
+  }, [board.data, classifieds.data, classifieds.dataUpdatedAt, interests, now, openingAds, inquiry]);
 
   // If both responses are close, don't flash three ads as features,
   // then prepend them to a scroll-snapped shelf. On a slow auction read
@@ -121,7 +123,18 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
     return () => clearTimeout(timer);
   }, [startsWithAds, selection.lead, waiting]);
 
-  return { ...selection, lead: waiting ? [] : selection.lead, openingAds, interests, reset: () => setInterests([]), now, board, classifieds,
+  // A concrete donor or project search gets the same short grace period.
+  // Never replace a visible auction when the offer board arrives late.
+  const waitingForOffers = !!selection.lead.length && followProjects(inquiry) && classifieds.isLoading;
+  useEffect(() => {
+    if (!waitingForOffers) return;
+    const timer = window.setTimeout(() => setInquiry(undefined), 500);
+    return () => clearTimeout(timer);
+  }, [waitingForOffers]);
+
+  return { ...selection, lead: waiting || waitingForOffers ? [] : selection.lead, openingAds, interests, now, board, classifieds,
+    restart: () => { setInterests(looks); setOpeningAds([]); setInquiry(progress?.step); },
+    reset: () => { setInterests([]); setOpeningAds([]); setInquiry(undefined); },
     retry: () => { void board.refetch(); void classifieds.refetch(); } };
 }
 

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { leadMethod, projectCoverage, readAssessment, type Assessment } from '../../lib/projectBoard';
 import { citation, clip, pagesFrom, readingList } from './findNotebook';
-import { readProject, related, type Project } from './homeFinds';
+import { activeProgress, advance, pairStep, projectFilters, reading, type Progress, type Step } from './discoveryGuide';
+import { arrange, hour, readProject, related, type Project } from './homeFinds';
 import { assessmentReceipt, donorPair, otherModelCalls, filterProjects, question, reason, studyPair } from './projectRead';
 import type { AskRow } from './useAskBoard';
 
@@ -19,6 +20,50 @@ function ad(n = 1, changes: Partial<Assessment> = {}) {
     image: 'https://sample.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + id(n) + '/images/car.jpg' } as AskRow;
   return { ...row, project: { ...review, ...changes } };
 }
+
+describe('continuing the question from a public sample', () => {
+  const pair = [readProject(ad(1), now, now)!, readProject(ad(3), now, now)!];
+  const params = new URLSearchParams('seller=only&view=donor&pair=unknown&url=outside&need=bad');
+  const step = pairStep(pair, params);
+
+  it('keeps only explicit filters and stable subjects without freezing claims or prices', () => {
+    expect(projectFilters(params)).toBe('view=donor&seller=only');
+    expect(step).toEqual({ kind: 'compare', filters: 'view=donor&seller=only',
+      cars: pair.map(({ key, make, model, year }) => ({ key, make, model, year })) });
+    const recorded = advance(undefined, step, now)!;
+    expect(advance(recorded, reading(pair[0], false), now + hour)).toBe(recorded);
+    expect(advance(recorded, reading(pair[0], true), now + hour)?.step.kind).toBe('source');
+    expect(activeProgress(recorded, now + 168 * hour)).toBeUndefined();
+    expect(activeProgress(recorded, now - 1)).toBeUndefined();
+    expect(advance(recorded, reading(pair[0], false), now + 168 * hour)?.step.kind).toBe('read');
+  });
+
+  it('ignores malformed restored keys, unrelated paths, duplicate vehicles and invalid bids', () => {
+    const bad: unknown[] = [
+      { kind: 'source', car: { ...pair[0], key: pair[0].key + '&find=another' } },
+      { kind: 'browse', filters: 'view=donor&next=https%3A%2F%2Fexample.org' },
+      { kind: 'compare', filters: '', cars: [null, pair[0]] },
+      { kind: 'compare', filters: '', cars: [pair[0], { ...pair[0], key: 'ask.' + pair[0].id + '.' + id(7) }] },
+      { kind: 'saved', page: { savedAt: now, key: 'https://example.org' } },
+      { kind: 'replay', story: id(2), lot: id(3), bid: -1 },
+    ];
+    for (const value of bad) expect(activeProgress({ step: value, at: now } as Progress, now)).toBeUndefined();
+  });
+
+  it('leads with another eligible car and keeps the seller and Nuke filters independent', () => {
+    const other = readProject(ad(4, { call: 'open', facts: ['engine'] }), now, now)!;
+    const donor = readProject(ad(5, { seller: 'parts', priority: 2, facts: ['body','missing_pair'] }), now, now)!;
+    const both = readProject(ad(6), now, now)!;
+    const asks = [...pair, other, donor, both];
+    const find = (question: Step) => arrange([], asks, now, [], [], question);
+    const next = find(step);
+    expect(next.lead).toEqual([both]);
+    expect(find({ kind: 'browse', filters: 'view=open&seller=only' }).lead).toEqual([other]);
+    expect(find({ kind: 'browse', filters: 'view=donor&seller=parts&need=body' }).lead).toEqual([donor]);
+    expect(new Set([...next.lead, ...next.sections.flatMap(s => s.items)].map(f => f.key)).size).toBe(5);
+    expect(arrange([], asks, now, [], [other.key], step).lead).toEqual([other]);
+  });
+});
 
 describe('project assessment contract', () => {
   it('explains why a higher ask leads without making it a value estimate', () => {
