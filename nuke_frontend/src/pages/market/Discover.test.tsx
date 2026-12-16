@@ -635,6 +635,86 @@ it('puts an exact project assessment ahead of market context on an existing pric
   expect(prices.textContent).not.toContain('This ask is below');
 });
 
+function primeReviewedAd(minutes = 0) {
+  primeAd(null);
+  const projects = primeProjects();
+  const prices = ['discover', visitor(), 'classifieds'];
+  const [offer] = client.getQueryData<object[]>(prices)!;
+  client.setQueryData(prices, [{ ...offer, region: 'NY', project: projects.rows[0].project,
+    observation_id: projects.rows[0].observation_id, reviewedAt: now - minutes * 60_000 }]);
+  client.removeQueries({ queryKey: ['discover', visitor(), 'projects'] });
+  api.rpc.mockReturnValue({ abortSignal: () => new Promise(() => {}) });
+  return projects;
+}
+
+it('keeps a filtered Discover ad usable while waiting, including when a different national offer arrives', async () => {
+  const full = primeReviewedAd();
+  await draw('/?tab=projects&seller=only&view=donor');
+  const fallback = '.df-recent-ads';
+  expect(host.querySelector(fallback)?.textContent).toContain('From Discover');
+  expect(host.querySelector(fallback)?.textContent).toContain('$5,200');
+  expect(host.querySelector(fallback)?.textContent).toContain('Donor candidate');
+  expect(host.querySelector('.df-calls')?.textContent).not.toMatch(/\d/);
+  expect(host.querySelector('.df-study')).toBeNull();
+  expect(host.querySelector('.df-project-grid')).toBeNull();
+  await click('.df-calls button:nth-child(4)');
+  expect(host.querySelector(fallback)).toBeNull();
+  await click('.df-calls button:nth-child(2)');
+  await click(fallback + ' button');
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('Frame rot');
+  expect(host.querySelector('dialog')?.textContent).toContain('$5,200');
+  await act(async () => {
+    client.setQueryData(['discover', visitor(), 'projects'], full);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  // Same vehicle and event, but a different price. Do not silently switch the open source.
+  expect(host.querySelector('dialog')?.textContent).toContain('$5,200');
+  expect(host.querySelector('dialog')?.textContent).not.toContain('$300 asking');
+  await click('dialog .df-save');
+  expect(readingList(pagesFrom(localStorage.getItem(notebook())))).toContain('$5,200');
+  await click('dialog button[aria-label="Close"]');
+  expect(host.querySelector(fallback)).toBeNull();
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(1);
+  expect(host.querySelector('.df-project-grid')?.textContent).toContain('$300 asking');
+  expect(api.rpc).toHaveBeenCalledTimes(1);
+});
+
+it('does not fill in missing or expired evidence from Discover', async () => {
+  primeReviewedAd(20);
+  await draw('/?tab=projects');
+  expect(host.querySelector('.df-recent-ads')).toBeNull();
+  await act(async () => { primeAd(null); await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(host.querySelector('.df-recent-ads')).toBeNull();
+});
+
+it('offers a known ad after a failed national read without inventing a ranking or retrying', async () => {
+  primeReviewedAd();
+  api.rpc.mockReturnValue({ abortSignal: async () => ({ error: new Error('timeout') }) });
+  await draw('/?tab=projects&seller=only&view=donor');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  expect(host.querySelector('.df-recent-ads')?.textContent).toContain('F-100');
+  expect(host.querySelector('.df-projects')?.textContent).toContain('Try again');
+  expect(host.querySelector('.df-study')).toBeNull();
+  await click('.df-recent-ads button');
+  await click('dialog button[aria-label="Close"]');
+  expect(api.rpc).toHaveBeenCalledTimes(1);
+});
+
+it('leaves a direct national listing alone even if Discover already knows the same ad', async () => {
+  primeReviewedAd();
+  await draw('/?tab=projects&find=ask.' + lot(3).id + '.' + lot(4).id);
+  expect(host.querySelector('.df-recent-ads')).toBeNull();
+  expect(host.querySelector('dialog .df-assessment')).toBeNull();
+  expect(host.querySelector('dialog')?.textContent).not.toContain('$5,200');
+});
+
+it('does not substitute fallback cards when waiting for a direct pair', async () => {
+  primeReviewedAd();
+  await draw('/?tab=projects&pair=ask.unknown~ask.unknown');
+  expect(host.querySelector('.df-recent-ads')).toBeNull();
+  expect(host.querySelector('dialog')).toBeNull();
+});
+
 it('does not silently substitute a different vehicle when a comparison link has aged out', async () => {
   primeProjects();
   await draw('/?tab=projects&pair=ask.unknown~ask.unknown');

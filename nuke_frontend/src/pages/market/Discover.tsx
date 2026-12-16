@@ -193,9 +193,16 @@ function FrontPage({ viewer }: { viewer: string }) {
   const research = useProjects(viewer, now, projects || directAd ||
     (notebook && book.pages.some(p => p.receipt?.project)));
   const sample = research.result?.items ?? [];
+  // A visitor can open an ad from Discover while the US sample is pending.
+  // Keep that reader on the same board if the other response arrives mid-note.
+  const readingOffer = projects && !!key && !!location.state?.readFromDiscover && !!classifieds.data;
+  const recent = projects && (!research.result || readingOffer)
+    ? home.filter((f): f is Project => f.kind === 'ask' && !!f.review && f.row.reviewedAt != null)
+    : [];
+  const projectAds = readingOffer ? recent : sample;
   // A board can see a new price or observation before the other catches up.
   // Never attach an old assessment to a changed offer.
-  const all: Find[] = projects ? sample : home.map(f => {
+  const all: Find[] = projects ? projectAds : home.map(f => {
     if (f.kind !== 'ask' || f.row.reviewedAt != null) return f;
     const match = sample.find(p => p.key === f.key && p.url === f.url && p.observed === f.observed &&
       p.row.asking_price === f.row.asking_price && (!f.row.observation_id || f.row.observation_id === p.row.observation_id));
@@ -239,7 +246,8 @@ function FrontPage({ viewer }: { viewer: string }) {
     noteLook({ ...item, family: item.kind === 'ask' ? item.row.position?.family_id : null });
     params.set('find', item.key);
     const direct = !!key && depth === 0;
-    navigate('?' + params, { state: { discoveryDepth: direct ? 0 : depth + 1, discoveryEntry: entry },
+    const readFromDiscover = recent.some(f => f.key === item.key);
+    navigate('?' + params, { state: { discoveryDepth: direct ? 0 : depth + 1, discoveryEntry: entry, readFromDiscover },
       replace: direct, preventScrollReset: true });
   };
   const close = () => {
@@ -282,7 +290,7 @@ function FrontPage({ viewer }: { viewer: string }) {
     {book.error && !key && <p role="alert">{book.error}</p>}
     <div className="df-stream">
       {!notebook && !projects && archiveFirst && <ArchivePreview onOpen={remember} />}
-      {projects ? <ProjectFinds query={research} actions={actions} remember={remember} /> : notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
+      {projects ? <ProjectFinds query={research} recent={recent} actions={actions} remember={remember} /> : notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
         lead.length ? <>
           {archiveFirst && <h2 aria-live="polite">Latest listings</h2>}
           <Feature items={lead} actions={actions} picked={story} select={setStory} />

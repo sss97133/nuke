@@ -14,7 +14,20 @@
 .df-project-picks [role=status] { min-height: 210px; }
 .df-project-picks .df-identity { font-size: 16px; margin-top: 5px; }
 .df-project-links { flex-wrap: wrap; gap: 0 26px; }
-.df-project-picks a:hover .df-identity { text-decoration: underline; }
+.df-project-picks :is(a,button):hover .df-identity { text-decoration: underline; }
+.df .df-project-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border);
+}
+.df .df-project-status h2 { font-size: 17px; margin-right: auto; }
+.df-project-status a { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }
+.df-recent-ads { margin: 22px 0; }
+.df-recent-ads p { font-size: 15px; color: var(--text-secondary); margin-top: 6px; }
+.df .df-recent-ads button { text-align: left; }
 .df-projects { min-height: 74dvh; padding: clamp(14px,3vw,42px) 0 44px; }
 .df .df-projects h1 {
   font: 720 clamp(30px, 4.3vw, 56px)/1.04 var(--font-family);
