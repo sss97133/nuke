@@ -45,7 +45,7 @@ REVOKE ALL ON public.vehicle_sale_price_trust FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.vehicle_sale_price_trust TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.vehicle_sale_price_trust_dirty (
-  vehicle_id uuid PRIMARY KEY,
+  vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id) ON DELETE CASCADE,
   queued_at  timestamptz NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE public.vehicle_sale_price_trust_dirty IS
