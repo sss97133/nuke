@@ -9,7 +9,7 @@ import { comparisonQuestion, pairStep, projectFilters, reading, type Step } from
 import { useFindsHistory, useRecordStep } from './useFinds';
 import type { Reference } from './findNotebook';
 import { Sheet } from './FindSheet';
-import { clockLabel, nameOf, type Project } from './homeFinds';
+import { clockLabel, nameOf, profileFromKey, type Project } from './homeFinds';
 import { assessment, donorPair, filterProjects, question, reason, reported, seller, studyPair } from './projectRead';
 import { sourceName } from './useCapturedListings';
 import type { useProjects } from './useDiscovery';
@@ -153,6 +153,41 @@ function Comparison({ pair, close, actions, write, donors }: {
   </Sheet>;
 }
 
+// The sample can change while the vehicle record remains available.
+// Only use remembered names for the exact pair and filters. A shared
+// link has no such context, so identify missing sides by position.
+function IncompletePair({ keys, pair, returning, open, close }: {
+  keys: string[]; pair: Project[]; returning: Extract<Step, { kind: 'compare' }> | null;
+  open: Actions['open']; close: () => void;
+}) {
+  const profiles = keys.map(key => key.startsWith('ask.') ? profileFromKey(key) ?? '' : '');
+  const dismiss = <button type="button" className="df-link" onClick={event => {
+    if (event.detail === 0) {
+      event.currentTarget.closest('.df-projects')?.querySelector<HTMLButtonElement>('.df-calls [aria-pressed=true]')?.focus();
+    }
+    close();
+  }}>Dismiss</button>;
+  if (keys.length !== 2 || !profiles[0] || !profiles[1] || profiles[0] === profiles[1] || pair.length > 1) {
+    return <p role="status">Both listings need to be current to compare. {dismiss}</p>;
+  }
+  return <div className="df-missing-pair" role="status">
+    <div><h2>{returning ? comparisonQuestion(returning.filters) : 'Compare listings'}</h2>{dismiss}</div>
+    {keys.map((key, index) => {
+      const current = pair.find(item => item.key === key);
+      const car = current ?? returning?.cars[index];
+      const name = car ? nameOf(car) : index ? 'Second vehicle' : 'First vehicle';
+      const label = <span><strong>{name}</strong>
+        <small>{current ? 'In this sample' : 'Outside this sample · Availability unknown'}</small>
+      </span>;
+      return current ? <button type="button" key={key} onClick={() => open(current)}>
+        {label}<span>Read ad <ArrowRight size={16} /></span>
+      </button> : <PrefetchLink key={key} to={profiles[index]}>
+        {label}<span>Vehicle history <ArrowRight size={16} /></span>
+      </PrefetchLink>;
+    })}
+  </div>;
+}
+
 export function ProjectFinds({ query, recent, actions, remember }: {
   query: Query; recent: Project[]; actions: Actions; remember: () => void;
 }) {
@@ -187,7 +222,11 @@ export function ProjectFinds({ query, recent, actions, remember }: {
   const filter = (key: string, value: string) => {
     if (value) params.set(key, value);
     else params.delete(key);
-    if (key !== 'pair') record({ kind: 'browse', filters: projectFilters(params) });
+    if (key !== 'pair') {
+      // A new search replaces an interrupted comparison as well as its reminder.
+      params.delete('pair');
+      record({ kind: 'browse', filters: projectFilters(params) });
+    }
     navigate('?' + params, { replace: true, preventScrollReset: true });
   };
   const openPair = (both: Project[]) => {
@@ -266,10 +305,8 @@ export function ProjectFinds({ query, recent, actions, remember }: {
         <span><strong>{nameOf(selected)}</strong> · Choose another car to compare</span>
         <button type="button" className="df-link" onClick={() => pick('')}>Cancel</button>
       </div>}
-      {comparing && !complete && <p role="status">
-        {returning && <strong>{returning.cars.map(nameOf).join(' & ')} · </strong>}
-        Both listings need to be current to compare.
-        {' '}<button type="button" className="df-link" onClick={close}>Dismiss</button></p>}
+      {comparing && !complete &&
+        <IncompletePair keys={keys} pair={pair} returning={returning} open={actions.open} close={close} />}
       {!shown.length && <div className="df-empty" role="status">
         <h2>{items.length ? 'No matches in this sample.' : 'No current leads in this sample.'}</h2>
         {items.length > 0 && <button className="df-link" type="button" onClick={() => { record(null); navigate(path, { replace: true }); }}>Show all leads</button>}
