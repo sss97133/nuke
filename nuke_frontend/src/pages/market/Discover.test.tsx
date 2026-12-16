@@ -740,6 +740,70 @@ it('offers a known ad after a failed national read without inventing a ranking o
   expect(api.rpc).toHaveBeenCalledTimes(1);
 });
 
+it('retries an interrupted shared listing in place without guessing or replacing the saved filters', async () => {
+  const sample = primeProjects();
+  const [a] = sample.rows;
+  client.removeQueries({ queryKey: ['discover', visitor(), 'projects'] });
+  api.rpc.mockReturnValueOnce({ abortSignal: async () => ({ error: new Error('timeout') }) })
+    .mockReturnValueOnce({ abortSignal: () => new Promise(() => {}) });
+  await draw('/?tab=projects&seller=only&view=donor&find=ask.' + a.vehicle_id + '.' + a.event_id);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  const reader = host.querySelector('dialog')!;
+  expect(reader.textContent).toContain('couldn’t load this listing');
+  expect(reader.textContent).not.toContain('outside the current selection');
+  expect(reader.querySelector('a')?.getAttribute('href')).toBe('/vehicle/' + a.vehicle_id);
+  expect(api.rpc).toHaveBeenCalledTimes(1);
+  await click('dialog .df-primary');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  expect(reader.textContent).toContain('Opening listing');
+  expect(reader.querySelector('.df-primary')).toBeNull();
+  expect(api.rpc).toHaveBeenCalledTimes(2);
+  expect(api.rpc.mock.calls[1]).toEqual(api.rpc.mock.calls[0]);
+  await act(async () => {
+    client.setQueryData(['discover', visitor(), 'projects'], sample);
+    await new Promise(resolve => setTimeout(resolve, 25));
+  });
+  expect(host.querySelector('dialog')).toBe(reader);
+  expect(reader.querySelector('h2')?.textContent).toContain('Truck 3');
+  expect(reader.querySelector('.df-assessment')?.textContent).toContain('Donor candidate');
+  await click('dialog [aria-label="Close"]');
+  expect(host.querySelector<HTMLSelectElement>('.df-seller-filter select')?.value).toBe('only');
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(1);
+});
+
+it('offers a fresh lookup for an expired sample without displaying its old terms', async () => {
+  const sample = primeProjects();
+  const [a] = sample.rows;
+  client.setQueryData(['discover', visitor(), 'projects'], { ...sample, asOf: now - 20 * 60_000 });
+  await draw('/?tab=projects&find=ask.' + a.vehicle_id + '.' + a.event_id);
+  expect(host.querySelector('dialog .df-primary')?.textContent).toBe('Try again');
+  expect(host.querySelector('dialog .df-assessment')).toBeNull();
+  expect(host.querySelector('dialog')?.textContent).not.toContain('$300');
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
+it('keeps a successful lookup without a match distinct from an interrupted lookup', async () => {
+  primeProjects();
+  await draw('/?tab=projects&find=ask.' + lot(1).id + '.' + lot(2).id);
+  expect(host.querySelector('dialog')?.textContent).toContain('outside the current selection');
+  expect(host.querySelector('dialog')?.textContent).not.toContain('Try again');
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['classifieds', 'ask.' + lot(3).id + '.' + lot(4).id],
+  ['board', 'lot.' + lot(1).id + '.1975-ford-f-100-1'],
+])('retries only the failed %s request when opening a Discover link', async (pool, key) => {
+  client.removeQueries({ queryKey: ['discover', visitor(), pool] });
+  api.rpc.mockReturnValue({ abortSignal: async () => ({ error: new Error('timeout') }) });
+  await draw('/?find=' + key);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  expect(host.querySelector('dialog .df-primary')?.textContent).toBe('Try again');
+  await click('dialog .df-primary');
+  expect(api.rpc).toHaveBeenCalledTimes(2);
+  expect(api.rpc.mock.calls[1]).toEqual(api.rpc.mock.calls[0]);
+});
+
 it('leaves a direct national listing alone even if Discover already knows the same ad', async () => {
   primeReviewedAd();
   await draw('/?tab=projects&find=ask.' + lot(3).id + '.' + lot(4).id);
