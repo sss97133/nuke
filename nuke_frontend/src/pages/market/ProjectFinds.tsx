@@ -27,6 +27,17 @@ function Judgment({ item: { review } }: { item: Project }) {
   </span>;
 }
 
+function PreviewAd({ item: f }: { item: Project }) {
+  return <>
+    <span className="df-thumb"><Photo item={f} /></span>
+    <span>
+      <strong>{[f.headline, f.row.region, sellerRole(f.row)].filter(Boolean).join(' · ')}</strong>
+      <span className="df-identity"><Identity item={f} /></span>
+      <Judgment item={f} />
+    </span>
+  </>;
+}
+
 export function ProjectPreview({ items, loading, retain, remember }: {
   items: Project[]; loading: boolean; retain: (keys: string) => void; remember: () => void;
 }) {
@@ -41,12 +52,7 @@ export function ProjectPreview({ items, loading, retain, remember }: {
     <h2><PrefetchLink to={path} onClick={remember}>Parts cars &amp; projects <ChevronRight /></PrefetchLink></h2>
     <div className="df-project-picks">
       {chosen.map(f => <PrefetchLink to={path + '&find=' + f.key} key={f.key} onClick={remember}>
-        <span className="df-thumb"><Photo item={f} /></span>
-        <span>
-          <strong>{[f.headline, f.row.region, sellerRole(f.row)].filter(Boolean).join(' · ')}</strong>
-          <span className="df-identity"><Identity item={f} /></span>
-          <Judgment item={f} />
-        </span>
+        <PreviewAd item={f} />
       </PrefetchLink>)}
       {!chosen.length && loading && <div role="status" aria-label="Loading parts cars"><span className="df-thumb" /></div>}
     </div>
@@ -129,7 +135,9 @@ function Comparison({ pair, close, actions, write, donors }: {
   </Sheet>;
 }
 
-export function ProjectFinds({ query, actions, remember }: { query: Query; actions: Actions; remember: () => void }) {
+export function ProjectFinds({ query, recent, actions, remember }: {
+  query: Query; recent: Project[]; actions: Actions; remember: () => void;
+}) {
   const { result, isFetching, refetch } = query;
   const items = result?.items ?? [];
   const navigate = useNavigate();
@@ -142,6 +150,10 @@ export function ProjectFinds({ query, actions, remember }: { query: Query; actio
   const selected = items.find(f => f.key === picked);
   const comparing = params.get('pair');
   const keys = comparing?.split('~', 3) ?? [];
+  // A few matching ads are already on this device. They cannot supply
+  // nationwide counts, rankings or replacements for a linked pair.
+  const available = !result && !comparing && !params.has('find')
+    ? filterProjects(recent, params).shown.slice(0, 2) : [];
   const pair = keys.length === 2 ? keys.flatMap(key => items.find(f => f.key === key) ?? []) : [];
   const complete = pair.length === 2 && pair[0].id !== pair[1].id && pair[0].url !== pair[1].url;
   const { matches, shown, choice } = filterProjects(items, params);
@@ -200,11 +212,22 @@ export function ProjectFinds({ query, actions, remember }: { query: Query; actio
           </div>
         </div>
       </div>}
-    {!result ? <div className="df-empty" role="status">
-      <h2>{isFetching ? 'Checking recent ads…' : 'The latest US sample is unavailable.'}</h2>
-      {!isFetching && <button className="df-link" type="button" onClick={() => void refetch()}>Try again</button>}
-      <PrefetchLink to="/?tab=notebook" className="df-link">Open notebook <ArrowRight /></PrefetchLink>
-    </div> : <>
+    {!result ? <>
+      <div className={available.length ? 'df-project-status' : 'df-empty'} role="status">
+        <h2>{isFetching ? 'Checking recent ads…' : 'The latest US sample is unavailable.'}</h2>
+        {!isFetching && <button className="df-link" type="button" onClick={() => void refetch()}>Try again</button>}
+        <PrefetchLink to="/?tab=notebook" className="df-link">Open notebook <ArrowRight /></PrefetchLink>
+      </div>
+      {available.length > 0 && <section className="df-recent-ads" aria-label="From Discover">
+        <h2>From Discover</h2>
+        <p>Up to two matching ads from this visit. US ranking {isFetching ? 'pending' : 'unavailable'}.</p>
+        <div className="df-project-picks">
+          {available.map(f => <button key={f.key} type="button" onClick={() => actions.open(f)}>
+            <PreviewAd item={f} />
+          </button>)}
+        </div>
+      </section>}
+    </> : <>
       {idea && <button className="df-link df-study" type="button" onClick={() => openPair(idea.items)}>
         <Columns2 /> {idea.label} <ArrowRight /></button>}
       {selected && <div className="df-choosing" role="status">
