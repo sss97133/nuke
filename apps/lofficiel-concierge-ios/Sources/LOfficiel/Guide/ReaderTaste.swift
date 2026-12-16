@@ -135,6 +135,12 @@ struct ReaderTaste: Codable, Equatable {
             let programme = event.programme.occurrenceKey ?? event.programme.id
             let tags = Self.interests.compactMap { event.programme.tags.contains($0.0) ? $0.0:nil }
             guard let kind = activity(tags) else { continue }
+            // A lineup can accompany a priced meal with separate admission terms.
+            // Music preferences alone say nothing about wanting that meal.
+            if (event.programme.price ?? 0) > 0, tags.contains("music"), tags.contains("dance") {
+                let meals = tags.filter { $0 == "lunch" || $0 == "dinner" }
+                if !meals.isEmpty && !meals.contains(where: { brief?.tastes.contains($0) == true }) { continue }
+            }
             let support = interests.filter {
                 $0.kind == kind && $0.note.programme != programme && compatible($0.tags,tags)
             }

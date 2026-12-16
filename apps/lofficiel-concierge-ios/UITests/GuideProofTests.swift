@@ -162,6 +162,32 @@ final class GuideProofTests: XCTestCase {
         tap("Close event")
     }
 
+    func testMusicSaveLeavesPricedDinnerInTheProgramme() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-28"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "01:11"
+        app.launch()
+        tap("guide.view")
+        tap("guide.preferences")
+        switchOption("choices.personalise",from:"0")
+        XCTAssertEqual(app.switches["choices.share"].firstMatch.value as? String,"0")
+        tap("Close")
+        tap("guide.save."+black)
+        XCTAssertTrue(app.buttons["guide.save."+black].firstMatch.label.contains("Remove"))
+        tap("Choose a date")
+        let day = app.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@", "31 Dec")).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout:5))
+        day.tap()
+        XCTAssertTrue(app.buttons["guide.row."+peggy].firstMatch.waitForExistence(timeout:5))
+        let dinner = app.buttons["guide.row.nikki-nye@2026-12-31"].firstMatch
+        XCTAssertTrue(dinner.waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["guide.suggestion"].exists)
+        capture("Dinner stays in the programme")
+        tap("guide.row.nikki-nye@2026-12-31")
+        XCTAssertTrue(app.buttons["guide.save.nikki-nye@2026-12-31"].firstMatch.waitForExistence(timeout:5))
+        tap("Close event")
+    }
+
     func testGuyGerberPhotoOpensFromTheGuide() {
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
         app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "22:25"

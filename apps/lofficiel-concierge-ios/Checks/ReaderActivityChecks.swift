@@ -53,6 +53,15 @@ import Foundation
         taste = ReaderTaste()
         taste.accept(.save,black,now:now)
         precondition(pick([peggy,ballet,piano]) == nil)
+        let package = item("nikki-nye","2026-12-31")
+        precondition(package.programme.price == 1000)
+        precondition(pick([peggy,package]) == nil)
+        var brief = GuideBrief(from:package.day,through:package.day,people:2,period:"evening",tastes:["music","dance"])
+        precondition(pick([package],now,[],brief) == nil)
+        brief.tastes = ["dinner","dance"]
+        precondition(pick([package],now,[],brief) == package.id)
+        brief.maximum = 100
+        precondition(pick([package],now,[],brief) == nil)
         taste = ReaderTaste()
         taste.accept(.save,peggy,now:now)
         precondition(pick([black]) == nil)
