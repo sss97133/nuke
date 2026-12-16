@@ -36,6 +36,9 @@ final class VehicleFieldTrailTests: XCTestCase {
     func testTheSameTrailServesBothLayouts() {
         let routes = [provenance("year"), provenance("make")]
         let split = VehicleFieldTrail(routes: routes, compact: false) { _ in }
+        let compact = VehicleFieldTrail(routes: routes, compact: true) { _ in }
+        XCTAssertEqual(split.routes.map(\.id), compact.routes.map(\.id), "a fold keeps every open level")
+    }
 
     func testTheModelKeepsTheTrailAcrossARebuiltScene() async {
         await MainActor.run {
