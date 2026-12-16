@@ -3,7 +3,7 @@ import { leadMethod, projectCoverage, readAssessment, type Assessment } from '..
 import { citation, clip, pagesFrom, readingList } from './findNotebook';
 import { activeProgress, advance, pairStep, projectFilters, projectNeed, reading, type Progress, type Step } from './discoveryGuide';
 import { arrange, hour, readProject, related, type Project } from './homeFinds';
-import { assessmentReceipt, donorPair, otherModelCalls, filterProjects, question, reason, studyPair } from './projectRead';
+import { assessmentReceipt, donorPair, otherModelCalls, filterProjects, homeInquiry, homeQuote, question, reason, seller, studyPair } from './projectRead';
 import type { AskRow } from './useAskBoard';
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
@@ -40,6 +40,10 @@ describe('continuing the question from a public sample', () => {
 
   it('ignores malformed restored keys, unrelated paths, duplicate vehicles and invalid bids', () => {
     const bad: unknown[] = [
+      { kind: 'source', fromDiscover: true, car: { ...pair[0], key: 5 }, filters: 'need=body' },
+      { kind: 'source', fromDiscover: 'true', car: pair[0], filters: 'need=body' },
+      { kind: 'source', fromDiscover: true, car: pair[0], filters: 'view=donor' },
+      { kind: 'read', fromDiscover: true, car: pair[0], filters: 'need=body' },
       { kind: 'source', car: { ...pair[0], key: pair[0].key + '&find=another' } },
       { kind: 'browse', filters: 'view=donor&next=https%3A%2F%2Fexample.org' },
       { kind: 'compare', filters: '', cars: [null, pair[0]] },
@@ -48,6 +52,36 @@ describe('continuing the question from a public sample', () => {
       { kind: 'replay', story: id(2), lot: id(3), bid: -1 },
     ];
     for (const value of bad) expect(activeProgress({ step: value, at: now } as Progress, now)).toBeUndefined();
+  });
+
+  it('requires a current match for the home question even after restoring the same source', () => {
+    const item = readProject(ad(3, { facts: ['body','missing_pair'] }), now, now)!;
+    const filters = 'view=donor&seller=only&need=body';
+    const saved = advance(undefined, { ...reading(item, true), fromDiscover: true, filters }, now);
+    const restored = activeProgress(JSON.parse(JSON.stringify(saved)), now + hour);
+    expect(restored).toEqual(saved);
+    const need = homeInquiry(item, restored?.step)?.need;
+    expect(need?.value).toBe('body');
+    expect(seller(item.review, need)).toContain('Usable bodywork');
+    expect(seller(pair[0].review, need)).not.toContain('Usable bodywork');
+    for (const change of [{ facts: ['frame','engine'] }, { call: 'open' }, { seller: 'parts' }] as Partial<Assessment>[]) {
+      const current = readProject(ad(3, { ...item.review, ...change }), now, now)!;
+      expect(homeInquiry(current, restored?.step)).toBeUndefined();
+    }
+    expect(homeInquiry(item, activeProgress(restored, now + 168 * hour)?.step)).toBeUndefined();
+  });
+
+  it('keeps the whole short reader quote and checks topic, platform and observation identity', () => {
+    const item = { ...pair[0], source: 'craigslist', review: { ...review, facts: ['body' as const] } };
+    const need = projectNeed(new URLSearchParams('need=body'));
+    const line = { text: 'Body is solid, NO RUST. … Buyer must tow it.', observation: item.row.observation_id!,
+      recorded: at(-32), ingested: at(-27), captured: null, confidence: 1, method: 'html_parse' };
+    expect(homeQuote(item, need, line)).toBe(line.text);
+    expect(homeQuote(item, undefined, line)).toBeUndefined();
+    expect(homeQuote(pair[0], need, line)).toBeUndefined();
+    expect(homeQuote(item, need, { ...line, observation: id(9) })).toBeUndefined();
+    expect(homeQuote(item, need, { ...line, text: 'Buyer must tow it.' })).toBeUndefined();
+    expect(homeQuote(item, need, { ...line, text: line.text.repeat(3) })).toBeUndefined();
   });
 
   it('leads with another eligible car and keeps the seller and Nuke filters independent', () => {

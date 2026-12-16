@@ -42,7 +42,7 @@ function suggestion(step: Step, all: Find[], pages: Page[]) {
       const question = need?.single ?? (dates ? 'What could confirm the dates?' :
         item?.themes.includes('project') ? 'What work is left?' : 'What would you check next?');
       const action = note ? question : dates ? 'Check the ownership dates' : 'Check the listing source';
-      const prefix = step.filters === undefined ? '/?' : projectPath(step.filters) + '&';
+      const prefix = step.filters === undefined || step.fromDiscover ? '/?' : projectPath(step.filters) + '&';
       return { Icon: note ? FilePenLine : BookOpen, label: (note ? 'Research note' : 'Reading') + ' · ' + nameOf(step.car),
         action, to: prefix + 'find=' + key, focus: note ? 'note' : 'source' };
     }

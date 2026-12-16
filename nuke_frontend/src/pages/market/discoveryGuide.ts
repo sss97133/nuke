@@ -7,7 +7,7 @@ import type { Find, Project } from './homeFinds';
 // from the editor or guesses about the person. Resolve the facts on return.
 type Subject = Pick<Find, 'key' | 'year' | 'make' | 'model'>;
 export type Step =
-  | { kind: 'read' | 'source'; car: Subject; filters?: string }
+  | { kind: 'read' | 'source'; car: Subject; filters?: string; fromDiscover?: true }
   | { kind: 'compare'; cars: [Subject, Subject]; filters: string }
   | { kind: 'browse'; filters: string }
   | { kind: 'saved'; page: Reference }
@@ -53,7 +53,7 @@ function subject({ key, year, make, model }: Find): Subject {
   return { key, year, make, model };
 }
 
-export function reading(item: Find, source: boolean, params?: URLSearchParams): Step {
+export function reading(item: Find, source: boolean, params?: URLSearchParams): Extract<Step, { car: Subject }> {
   return { kind: source ? 'source' : 'read', car: subject(item),
     filters: params ? projectFilters(params) : undefined };
 }
@@ -112,8 +112,10 @@ export function activeProgress(progress: Progress | undefined, now: number) {
   const step = progress.step;
   switch (step.kind) {
     case 'read': case 'source':
-      if (validCar(step.car) && (step.filters === undefined || validFilters(step.filters))) return progress;
-      break;
+      if (!validCar(step.car) || (step.filters !== undefined && !validFilters(step.filters))) return;
+      if (step.fromDiscover !== undefined && (step.fromDiscover !== true || step.kind !== 'source' ||
+          !step.car.key.startsWith('ask.') || !projectNeed(new URLSearchParams(step.filters)))) return;
+      return progress;
     case 'browse':
       if (validFilters(step.filters)) return progress;
       break;

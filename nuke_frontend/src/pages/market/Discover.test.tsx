@@ -1116,6 +1116,59 @@ function primeReviewedAd(minutes = 0) {
   return projects;
 }
 
+it.each([
+  ['body', 'Usable bodywork', 'Can I see both sides of the panels?'],
+  ['clean_title', 'Clean title', 'Can I see the title for this VIN?'],
+  ['running', 'Engine runs', 'Can the seller show a cold start?'],
+  ['whole', 'Whole vehicle', 'Does the price include the whole car?'],
+])('connects the chosen %s question to a matching home ad, its source and an empty note', async (need, report, prompt) => {
+  const { rows } = primeReviewedAd();
+  const prices = ['discover', visitor(), 'classifieds'];
+  const [offer] = client.getQueryData<object[]>(prices)!;
+  const facts = need === 'whole' ? ['engine'] : [need, 'engine'];
+  client.setQueryData(prices, [{ ...offer, project: { ...rows[1].project, whole: need === 'whole', facts } }]);
+  sessionStorage.setItem(visitor(), JSON.stringify({ looks: [], privateEbay: false,
+    progress: { at: now - 1000, step: { kind: 'browse', filters: 'seller=only&need=' + need } } }));
+  await draw();
+  const wording = host.querySelector('.df-feature .df-judgment');
+  expect(wording?.textContent).toContain('Nuke · Still unclear');
+  expect(wording?.textContent).toContain('Seller · Parts only');
+  expect(wording?.textContent).toContain(report);
+  await click('.df-feature-photo');
+  expect(history().progress.step.kind).toBe('browse');
+  expect(host.querySelector('.df-question p')?.textContent).toBe(prompt);
+  await click('dialog .df-provenance ~ .df-evidence summary');
+  await click('dialog [aria-label="Close"]');
+  expect(history().progress.step.kind).toBe('source');
+  expect(reminder()?.textContent).toContain(prompt);
+  expect(reminder()?.getAttribute('href')).toBe('/?find=ask.' + rows[0].vehicle_id + '.' + rows[0].event_id);
+  await click('.df-reminder a');
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Still unclear');
+  expect(host.querySelector('.df-question p')?.textContent).toBe(prompt);
+  expect(host.querySelector<HTMLTextAreaElement>('#find-note')?.value).toBe('');
+  await click('dialog [aria-label="Close"]');
+  await click('[aria-label="Dismiss reminder"]');
+  expect(reminder()).toBeNull();
+  await click('.df-feature-photo');
+  expect(host.querySelector('.df-question p')?.textContent).not.toBe(prompt);
+});
+
+it('does not attach a prior question to a home ad outside the chosen seller scope', async () => {
+  const { rows } = primeReviewedAd();
+  const prices = ['discover', visitor(), 'classifieds'];
+  const [offer] = client.getQueryData<object[]>(prices)!;
+  client.setQueryData(prices, [{ ...offer, project: { ...rows[1].project, facts: ['body','engine'] } }]);
+  sessionStorage.setItem(visitor(), JSON.stringify({ looks: [], privateEbay: false,
+    progress: { at: now - 1000, step: { kind: 'browse', filters: 'seller=project&need=body' } } }));
+  await draw();
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('.df-question p')?.textContent).toMatch(/engine test/);
+  await click('dialog .df-provenance ~ .df-evidence summary');
+  await click('dialog [aria-label="Close"]');
+  expect(reminder()?.textContent).not.toMatch(/panels/);
+  expect(history().progress.step).not.toHaveProperty('filters');
+});
+
 it('keeps a filtered Discover ad usable while waiting, including when a different national offer arrives', async () => {
   const full = primeReviewedAd();
   await draw('/?tab=projects&seller=only&view=donor');

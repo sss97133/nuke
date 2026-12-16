@@ -11,6 +11,7 @@ import { useNotebook } from './findNotebook';
 import { useDiscovery, useListingExcerpt, usePhotoSwipe, useProjects } from './useDiscovery';
 import { useFindsHistory, useNoteLook, useRecordStep } from './useFinds';
 import { reading, withinPair } from './discoveryGuide';
+import { homeInquiry } from './projectRead';
 import { DiscoveryReminder } from './DiscoveryReminder';
 import type { Look } from './finds';
 import { sourceName } from './useCapturedListings';
@@ -56,7 +57,7 @@ function Feature({ items, actions, picked, select, children }: {
     <div className="df-feature-copy">
       <div aria-live="polite" aria-atomic="true">
         <Byline key={item.key} item={item} now={now} />
-        {item.kind === 'ask' && item.review ? <ProjectIntro item={{ ...item, review: item.review }} /> : <>
+        {item.kind === 'ask' && item.review ? <ProjectIntro item={{ ...item, review: item.review }} excerpt={excerpt} /> : <>
           <h1>{item.headline}</h1>
           <div className="df-identity"><Identity item={item} /></div>
           {item.kind === 'ask' && <div className="df-info"><Terms item={item} /></div>}
@@ -344,6 +345,10 @@ function FrontPage({ viewer }: { viewer: string }) {
   const step = (item: Find, source: boolean) => {
     if (projects && withinPair(params, item.key)) return;
     const project = projects || (notebook && !home.some(f => f.key === item.key));
+    // Keep an inspected home listing on its original board. A second
+    // sample may not include it, or may have different terms.
+    const inquiry = source && !projects && !notebook && homeInquiry(item, progress?.step);
+    if (inquiry) return { ...reading(item, true), filters: inquiry.filters, fromDiscover: true as const };
     return reading(item, source, project ? params : undefined);
   };
   const open = (item: Find, follow?: 'source') => {

@@ -13,7 +13,7 @@ import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
 import { ageOf, fullAskCount, listingCautions, sellerRole, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, reference, type Notebook, type Page } from './findNotebook';
-import { askUnit, assessment, otherModelCalls, question, reason, reported, seller } from './projectRead';
+import { askUnit, assessment, homeInquiry, otherModelCalls, question, reason, reported, seller } from './projectRead';
 import { useFindsHistory } from './useFinds';
 import { clockLabel, hour, money, nameOf, related, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
@@ -165,7 +165,9 @@ function Note({ item, book, account }: { item: Find; book: Notebook; account: Ex
   const [draft, setDraft] = useState(page?.note ?? '');
   const [saved, setSaved] = useState(false);
   const params = new URLSearchParams(useLocation().search);
-  const need = params.get('tab') === 'projects' ? projectNeed(params) : undefined;
+  const { progress } = useFindsHistory();
+  const need = params.get('tab') === 'projects' ? projectNeed(params)
+    : !params.has('tab') ? homeInquiry(item, progress?.step)?.need : undefined;
   const prompt = item.kind === 'ask' && item.review ? question(item.review, need)
     : account?.ownershipQuestion ? 'What’s the earliest dated record that could confirm the purchase?'
     : item.themes.includes('project') ? 'What has already been done, and what work is left?'
