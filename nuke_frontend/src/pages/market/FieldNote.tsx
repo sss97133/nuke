@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Download } from 'lucide-react';
+import { BookOpen, Check, Download } from 'lucide-react';
 import { Sheet } from './FindSheet';
 import { type Notebook, type Page, type Reference, reference } from './findNotebook';
 import { downloadNote } from './noteDocument';
@@ -15,13 +15,23 @@ function Stamp({ value }: { value: string }) {
   })} UTC</time>;
 }
 
-function Preview({ item: s, order }: { item: FieldSource; order: number }) {
+function Source({ item: s, order, privateNote }: { item: FieldSource; order: number; privateNote?: string }) {
+  const [reading, setReading] = useState(false);
   return <section className="df-cited">
     <small>{order} / {s.label}</small>
     <h3>{s.title}</h3>
     {s.evidence && <p className="df-copy">{s.evidence}</p>}
     {s.assessment && <small>Nuke interpreted the ad. No independent inspection.</small>}
     {s.writing && <p className="df-copy">My note<br />{s.writing}</p>}
+    {privateNote && !s.writing && <>
+      <button type="button" className="df-link" aria-expanded={reading} onClick={() => setReading(!reading)}>
+        {reading ? 'Hide my note' : 'Read my note'}
+      </button>
+      {reading && <div className="df-private-reading">
+        <small>Only in your notebook. Select “Include my note” to add it to the file.</small>
+        <p className="df-copy">{privateNote}</p>
+      </div>}
+    </>}
     {s.sample && <div className="df-sample">
       <strong>{sampleTitle(s.sample)}</strong>
       <p>{sampleDetail(s.sample)}</p>
@@ -39,7 +49,7 @@ export default function FieldNote({ page, initial, question, book, close }: {
   const [title, setTitle] = useState(page?.title || '');
   const [text, setText] = useState(page?.note || '');
   const [choices, setChoices] = useState<Choice[]>(() => (page?.references ?? initial ?? []).map(reference));
-  const [review, setReview] = useState(false);
+  const [view, setView] = useState<'edit' | 'sources' | 'review'>('edit');
   const [result, setResult] = useState('');
   const sources = book.pages.filter(p => !p.references);
   const byKey = new Map(sources.map(p => [p.key, p]));
@@ -49,7 +59,8 @@ export default function FieldNote({ page, initial, question, book, close }: {
     return item ? [item] : [];
   });
   const references = choices.map(reference);
-  const ready = !!title.trim() && selected.length > 0 && selected.length === choices.length;
+  const readable = selected.length > 0 && selected.length === choices.length;
+  const ready = !!title.trim() && readable;
   const changed = base && !book.pages.some(p => p.key === base.key && p.savedAt === base.savedAt);
   const dirty = title.trim() !== (base?.title || '') || text.trim() !== (base?.note || '') ||
     JSON.stringify(references) !== JSON.stringify(base?.references ?? initial ?? []);
@@ -76,23 +87,34 @@ export default function FieldNote({ page, initial, question, book, close }: {
       setResult('Download requested. Check your downloads.');
     } catch { setResult('Download unavailable. Your writing is still here.'); }
   };
-  // A change in another tab requires another explicit preview. Confirming
-  // an updated source or dropping a missing one must stay in the editor.
-  if (review && !ready) setReview(false);
-  const preview = review && ready;
-  return <Sheet title="Field note" changed={preview ? 'review' : 'edit'} close={leave}
-    back={preview ? () => setReview(false) : undefined} backLabel="Edit field note">
+  // A changed source invalidates both views. Reading a private note never
+  // changes the writer's choices or passes that text to the file preview.
+  if ((view === 'review' && !ready) || (view === 'sources' && !readable)) setView('edit');
+  const preview = view === 'review' && ready;
+  const reading = view === 'sources' && readable;
+  return <Sheet title={reading ? 'Saved evidence' : 'Field note'} changed={view} close={leave}
+    back={preview || reading ? () => setView('edit') : undefined} backLabel="Edit field note">
     <div className="df-sheet-text df-field">
-      {preview ? <>
+      {reading ? <>
+        <h2>Saved evidence</h2>
+        {selected.map((item, i) => <Source item={item} order={i + 1} key={choices[i].key}
+          privateNote={byKey.get(choices[i].key)?.note} />)}
+        <p>{fieldLimit}</p>
+      </> : preview ? <>
         <small>File preview · Only these sources and words will be included.</small>
         <h2>{title.trim()}</h2>
         {text.trim() && <p className="df-copy">{text.trim()}</p>}
-        {selected.map((item, i) => <Preview item={item} order={i + 1} key={choices[i].key} />)}
+        {selected.map((item, i) => <Source item={item} order={i + 1} key={choices[i].key} />)}
         <p>{fieldLimit}</p>
         <button type="button" className="df-primary" onClick={download}><Download size={18} />Download field note</button>
         {result && <p role="status">{result}</p>}
       </> : <>
-        <h2>Field note</h2>
+        <div className="df-field-heading">
+          <h2>Field note</h2>
+          {readable && <button type="button" className="df-link" onClick={() => setView('sources')}>
+            <BookOpen size={17} aria-hidden />Read evidence
+          </button>}
+        </div>
         <p>{initial?.length === 1 ? 'Start with the saved source. Choose which evidence to include below.'
           : question ? question + ' You can change the evidence below.'
           : 'Write what you found, then choose the evidence in reading order.'} Nothing is published.</p>
@@ -137,7 +159,7 @@ export default function FieldNote({ page, initial, question, book, close }: {
           <button type="button" className="df-secondary" disabled={!ready || (!dirty && !changed)} onClick={keep}>
             {changed ? 'Save a copy' : base && !dirty ? <><Check size={16} />Saved</> : 'Save in notebook'}</button>
           <button type="button" className="df-primary" disabled={!ready}
-            onClick={() => { setResult(''); setReview(true); }}>Preview file</button>
+            onClick={() => { setResult(''); setView('review'); }}>Preview file</button>
         </div>
         {changed && <p role="alert">This field note changed or was removed in another tab. Save a copy to keep this draft.</p>}
         {book.error && <p role="alert">{book.error}</p>}
