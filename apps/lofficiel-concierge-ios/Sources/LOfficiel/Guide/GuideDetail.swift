@@ -53,12 +53,17 @@ struct GuideDetail: View {
             let wide = geo.size.fitsGuideColumns
             HStack(spacing:0) {
                 if wide {
-                    ScrollView {
-                        heading(event).frame(minHeight:geo.size.height)
+                    if let image = event.portrait {
+                        portrait(event,image:image,height:geo.size.height - 37)
+                            .frame(width:geo.size.width * 0.45)
+                    } else {
+                        ScrollView {
+                            heading(event).frame(minHeight:geo.size.height)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .background { artwork(event).ignoresSafeArea(edges:[.leading,.bottom,.top]) }
+                        .frame(width:geo.size.width * 0.45)
                     }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .background { artwork(event).ignoresSafeArea(edges:[.leading,.bottom,.top]) }
-                    .frame(width:geo.size.width * 0.45)
                 }
                 information(event,wide:wide)
             }
@@ -76,19 +81,37 @@ struct GuideDetail: View {
         }
     }
 
+    private func posterButtons(_ event:GuideEvent) -> some View {
+        HStack {
+            GlassButton(nested ? "Back":"Close event",nested ? "chevron.left":"xmark") { dismiss() }
+            Spacer(minLength:4)
+            PosterMark(place:event.place)
+            Spacer(minLength:4)
+            ShareLink(item:shareURL(event),subject:Text(event.title),message:Text("L’Officiel St Barth · \(event.title) · \(event.place.name) · \(IslandDay.label(event.day))")) {
+                Image(systemName:"square.and.arrow.up").frame(width:30,height:30)
+            }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large).tint(.primary)
+                .accessibilityLabel("Share event")
+        }.padding(.top,17).environment(\.colorScheme,.dark)
+    }
+
+    private func portrait(_ event:GuideEvent,image:UIImage,height:CGFloat) -> some View {
+        VStack(spacing:8) {
+            BarryPortrait(image:image)
+                .frame(maxWidth:.infinity,maxHeight:max(185,height))
+                .accessibilityIdentifier("event.artist")
+                .overlay(alignment:.top) { posterButtons(event).padding(.horizontal,18) }
+            if let original = event.programme.artwork {
+                Link(BarryPortrait.credit,destination:original)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("event.artist.credit")
+            }
+        }
+    }
+
     private func heading(_ event:GuideEvent) -> some View {
         let p = event.programme
         return VStack {
-            HStack {
-                GlassButton(nested ? "Back":"Close event",nested ? "chevron.left":"xmark") { dismiss() }
-                Spacer(minLength:4)
-                PosterMark(place:event.place)
-                Spacer(minLength:4)
-                ShareLink(item:shareURL(event),subject:Text(event.title),message:Text("L’Officiel St Barth · \(event.title) · \(event.place.name) · \(IslandDay.label(event.day))")) {
-                    Image(systemName:"square.and.arrow.up").frame(width:30,height:30)
-                }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large).tint(.primary)
-                    .accessibilityLabel("Share event")
-            }.padding(.top,17).environment(\.colorScheme,.dark)
+            posterButtons(event)
             Spacer()
             VStack(alignment:.leading,spacing:6) {
                 Eyebrow((event.festival ? "Festive Week" : p.series ?? event.place.name) + "  /  " + IslandDay.label(event.day,"d MMMM"),color:.white)
@@ -108,10 +131,17 @@ struct GuideDetail: View {
         return ScrollView {
             VStack(alignment:.leading,spacing:0) {
                 if !wide {
-                    heading(event).frame(minHeight:event.image == nil ? (event.festival ? 255:220):354)
-                        .background { artwork(event) }
+                    if let image = event.portrait {
+                        portrait(event,image:image,height:515)
+                    } else {
+                        heading(event).frame(minHeight:event.image == nil ? (event.festival ? 255:220):354)
+                            .background { artwork(event) }
+                    }
                 }
                 VStack(alignment:.leading,spacing:0) {
+                    if event.hasBarryPortrait {
+                        Text(event.title).font(.didot(41)).padding(.top,12)
+                    }
                     if event.place.latitude != nil {
                         Button { showLocation = true } label: {
                             HStack {
@@ -155,7 +185,8 @@ struct GuideDetail: View {
                             }.frame(minHeight:41)
                         }
                     } else {
-                        Text(event.place.id == "petite" ? "Party " + event.when.lowercased() : event.when)
+                        Text(event.hasBarryPortrait ? "DJ set · Doors from midnight" :
+                             event.place.id == "petite" ? "Party " + event.when.lowercased() : event.when)
                             .font(.title2.weight(.medium)).monospacedDigit()
                         if event.isParty {
                             Text("Artist set time unconfirmed.").font(.footnote).foregroundStyle(.secondary).padding(.top,6)

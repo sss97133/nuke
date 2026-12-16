@@ -39,6 +39,23 @@ final class GuideProofTests: XCTestCase {
         add(attachment)
     }
 
+    func testGuyGerberPhotoOpensFromTheGuide() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "22:25"
+        app.launch()
+        let lead = app.buttons["guide.artist"].firstMatch
+        XCTAssertTrue(lead.wait(for:\.isHittable,toEqual:true,timeout:5))
+        capture("Photo in the island guide")
+        lead.tap()
+        let image = app.images["event.artist"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout:4))
+        XCTAssertEqual(image.frame.width / image.frame.height,0.8,accuracy:0.03)
+        XCTAssertTrue(app.descendants(matching:.any)["event.artist.credit"].firstMatch.exists)
+        capture("Guy Gerber at Barry")
+        tap("Close event")
+        XCTAssertTrue(lead.waitForExistence(timeout:4))
+    }
+
     func testEveningPulseAndEarlierToday() {
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
         app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "19:36"
@@ -125,6 +142,39 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:4))
     }
 
+    func testChristmasMapCountsVenuesAndOpensTheLogo() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-25"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launch()
+        let scope = app.buttons["map.scope"].firstMatch
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 4 places on map",timeout:6))
+        let lunch = app.buttons["Open Christmas lunch"].firstMatch
+        XCTAssertTrue(lunch.wait(for:\.isHittable,toEqual:true,timeout:4))
+        capture("Christmas on the map")
+        scope.tap()
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 4 places on map",timeout:5))
+        capture("Christmas expanded")
+        XCTAssertTrue(app.buttons["map.programme"].firstMatch.waitForExistence(timeout:4))
+        XCTAssertTrue(app.buttons["map.programme"].firstMatch.label.contains("1 without a pin"))
+        scope.tap()
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 4 places on map",timeout:4))
+        lunch.tap()
+        XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:6))
+        XCTAssertTrue(app.buttons["event.map"].firstMatch.label.contains("Nikki Beach"))
+        capture("Lunch from the glass mark")
+        tap("Close event")
+        XCTAssertTrue(scope.wait(for:\.isHittable,toEqual:true,timeout:5))
+    }
+
+    func testNewYearMapSeparatesListingsFromPlaces() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launch()
+        XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,
+             toEqual:"Expand list, New Year’s Eve, 13 places on map · 14 listings",timeout:6))
+        capture("Thirteen places and fourteen listings")
+    }
+
     func testHarbourMapStaysLocalAndReturnsToTheEvent() {
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2027-01-01"
         app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = "petite-ruckus@2027-01-01"
@@ -135,8 +185,7 @@ final class GuideProofTests: XCTestCase {
         let saintJean = app.buttons["Open New Year’s Day lunch"].firstMatch
         let back = app.buttons["map.back"].firstMatch
         XCTAssertTrue(harbour.wait(for:\.isHittable,toEqual:true,timeout:6))
-        XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,toEqual:"Expand list, Gustavia, 2 in view",timeout:3)
-                        || app.buttons["map.scope"].firstMatch.label.contains("Gustavia"))
+        XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,toEqual:"Expand list, Gustavia · 1 Jan, 2 places on map",timeout:5))
         XCTAssertFalse(saintJean.exists)
         capture("Gustavia in view")
         tap("Fit all locations")
@@ -174,8 +223,9 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(harbour.wait(for:\.isHittable,toEqual:true,timeout:6))
         capture("Harbour list with both marks")
         let chart = app.maps.firstMatch
-        let a = chart.coordinate(withNormalizedOffset:CGVector(dx:0.14,dy:0.58))
-        let b = chart.coordinate(withNormalizedOffset:CGVector(dx:0.89,dy:0.58))
+        // MapKit extends underneath the glass. Pan on the exposed chart.
+        let a = chart.coordinate(withNormalizedOffset:CGVector(dx:0.14,dy:0.34))
+        let b = chart.coordinate(withNormalizedOffset:CGVector(dx:0.89,dy:0.34))
         a.press(forDuration:0.09,thenDragTo:b,withVelocity:.slow,thenHoldForDuration:0.25)
         XCTAssertTrue(harbour.waitForNonExistence(timeout:6))
         capture("After leaving the harbour")

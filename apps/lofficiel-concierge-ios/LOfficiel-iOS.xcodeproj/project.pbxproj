@@ -53,6 +53,7 @@
 		7654F6CB6EC3378A5C4E8E03 /* Closet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EEF9FD4531C4EE08E64F136 /* Closet.swift */; };
 		76D49778D51BEE98AB6C3EEE /* LocalBriefStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17E0009949522FBA756B421 /* LocalBriefStore.swift */; };
 		7CA5900CC59C04B96131B224 /* AnticipationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAABB7E8715C2056FEC2CB12 /* AnticipationEngine.swift */; };
+		7EFD5380302B981108413568 /* BarryGuyGerber.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 8B82ACA68CE05926926C4734 /* BarryGuyGerber.jpg */; };
 		84854D13E9B697240E2B05D7 /* GuideRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A7D7EAF7F5900D7CC9F0B1 /* GuideRoot.swift */; };
 		8765E4804EFF8F2ECE866826 /* AnalystDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A87E8C4F7C015F6F3665363F /* AnalystDock.swift */; };
 		87AD48863B75FB95468DF9EF /* AgentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A5E88DDA46606A130ABC0B8 /* AgentSheet.swift */; };
@@ -147,6 +148,7 @@
 		7AC9B215F879F186439A4FA8 /* HouseModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseModel.swift; sourceTree = "<group>"; };
 		8965D4FA2598C635FF5995F8 /* DarkroomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarkroomView.swift; sourceTree = "<group>"; };
 		89F39BA1E373B19F1537563A /* RequestState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestState.swift; sourceTree = "<group>"; };
+		8B82ACA68CE05926926C4734 /* BarryGuyGerber.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = BarryGuyGerber.jpg; sourceTree = "<group>"; };
 		9104C102E02B82B83F5AED5C /* Datum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Datum.swift; sourceTree = "<group>"; };
 		91A017FC444873129A982DEF /* GuideProofTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideProofTests.swift; sourceTree = "<group>"; };
 		93B36C20363AB4C91D1F67FD /* RootedValue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootedValue.swift; sourceTree = "<group>"; };
@@ -284,6 +286,7 @@
 		C14C645BC926BA237E070A56 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				8B82ACA68CE05926926C4734 /* BarryGuyGerber.jpg */,
 				367D29C69322E5C0EE2C689C /* Boutiques.json */,
 				4B4023A0D35333B350228139 /* CoverCredits.json */,
 				4D240BC907525BEF019D96DB /* IslandAreas.json */,
@@ -437,6 +440,7 @@
 				A9002B378FFAAF2242D74DF7 /* AppIcon.icon in Resources */,
 				8F69B4BF4280829F5B94C336 /* Assets.xcassets in Resources */,
 				1C4C53B86EB51D8DCDC8C0EF /* Assets.xcassets in Resources */,
+				7EFD5380302B981108413568 /* BarryGuyGerber.jpg in Resources */,
 				5C2AC957AD9CEEB5D0F6B231 /* Boutiques.json in Resources */,
 				8A480471D7BC523FE409F978 /* CoverCredits.json in Resources */,
 				9F7210745D641D3BE2045A36 /* DidotHTF-Medium.ttf in Resources */,
@@ -653,7 +657,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1797381847;
+				CURRENT_PROJECT_VERSION = 1797387113;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -733,7 +737,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1797381847;
+				CURRENT_PROJECT_VERSION = 1797387113;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;

@@ -1,6 +1,18 @@
 import SwiftUI
 
+/// The venue's finished portrait artwork stays whole, including its type and marks.
+struct BarryPortrait: View {
+    let image: UIImage
+    var body: some View {
+        Image(uiImage:image).resizable().scaledToFit()
+            .accessibilityLabel("Guy Gerber · Barry Club, Gustavia · 26 December")
+    }
+    static let credit = "Poster courtesy of Barry Saint-Barth"
+}
+
 extension GuideEvent {
+    var portrait: UIImage? { hasBarryPortrait ? UIImage(named:"BarryGuyGerber.jpg") : nil }
+
     var flyer: URL? {
         // Only a vetted, linked original. A post about the venue is not
         // evidence for a particular night or permission to republish it.
