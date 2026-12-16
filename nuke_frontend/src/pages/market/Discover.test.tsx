@@ -515,6 +515,39 @@ function primeProjects() {
   return projects;
 }
 
+it('lets a guest narrow a pending national read without inventing counts or restarting it', async () => {
+  api.rpc.mockReturnValue({ abortSignal: () => new Promise(() => {}) });
+  await draw('/?tab=projects&seller=only');
+  expect(host.querySelector('.df-projects')?.textContent).toContain('Checking recent ads');
+  const select = host.querySelector<HTMLSelectElement>('.df-seller-filter select');
+  expect(select?.value).toBe('only');
+  expect(host.querySelector('.df-calls')?.textContent).not.toMatch(/\d/);
+  expect(host.querySelector('.df-project-grid')).toBeNull();
+  expect(host.querySelector('.df-study')).toBeNull();
+  await click('.df-calls button:nth-child(2)');
+  await click('.df-more');
+  const need = host.querySelector<HTMLSelectElement>('#df-extra select')!;
+  need.focus();
+  await act(() => {
+    need.value = 'whole';
+    need.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(host.querySelector('.df-calls button[aria-pressed=true]')?.textContent).toContain('Donor');
+  await act(async () => {
+    primeProjects();
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(host.querySelector('#df-extra select')).toBe(need);
+  expect(document.activeElement).toBe(need);
+  expect(need.value).toBe('whole');
+  expect(host.querySelector('.df-seller-filter select')).toBe(select);
+  expect(select?.value).toBe('only');
+  expect(host.querySelector('.df-calls button[aria-pressed=true] span')?.textContent).toBe('1');
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(1);
+  expect(host.querySelector('.df-project-grid .df-identity')?.textContent).toContain('Truck 3');
+  expect(api.rpc).toHaveBeenCalledTimes(1);
+});
+
 it('compares sellers with the same label, opens the exact source and returns to the filtered pair', async () => {
   const { rows } = primeProjects();
   await draw('/?tab=projects&seller=only');
