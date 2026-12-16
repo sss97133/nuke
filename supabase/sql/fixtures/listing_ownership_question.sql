@@ -2,7 +2,9 @@
 -- It installs the exact predecessor and already tests the shared visibility gates.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
-  IF current_database() NOT LIKE 'dm_fold_%' THEN RAISE EXCEPTION 'Disposable contract database only'; END IF;
+  IF current_database() NOT LIKE 'dm_fold_%' OR EXISTS (SELECT FROM public.vehicles) THEN
+    RAISE EXCEPTION 'Empty disposable contract database only';
+  END IF;
 END $$;
 ALTER TABLE public.vehicles ADD COLUMN make text, ADD COLUMN model text,
   ADD COLUMN year integer, ADD COLUMN sale_status text, ADD COLUMN title text,
@@ -109,4 +111,10 @@ DO $$ BEGIN
     RAISE EXCEPTION 'Ownership rollback did not restore the previous definition';
   END IF;
 END $$;
+-- Other suites include this bootstrap. Leave their empty synthetic table
+-- exactly as it was before adding the current listing columns above.
+ALTER TABLE public.vehicles DROP COLUMN make, DROP COLUMN model, DROP COLUMN year,
+  DROP COLUMN sale_status, DROP COLUMN title, DROP COLUMN listing_url,
+  DROP COLUMN auction_end_date, DROP COLUMN updated_at;
+DROP TABLE original_specs;
 SELECT 'PASS: ownership question, exact source, withdrawal, UTC, roles, replay and rollback' result;
