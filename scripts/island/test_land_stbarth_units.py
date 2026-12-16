@@ -54,6 +54,14 @@ class RestaurantReadings(unittest.TestCase):
         self.assertEqual([o['state'] for o in self.out['observations']], ['taken', 'unknown', 'unknown', 'request_only'])
         self.assertEqual(self.stats['venue_read_errors'], 2)
 
+    def test_service_with_no_times_is_unknown_not_full(self):
+        self.read(('West', self.day, 'no_times', 'DINNER', 'request_only'))
+        obs, = self.out['observations']
+        self.assertEqual(obs['state'], 'unknown')
+        self.assertEqual(obs['detail']['status_raw'], 'no_times')
+        self.assertEqual(obs['detail']['shift'], 'DINNER')
+        self.assertFalse(self.notes)
+
     def test_unrecognised_values_still_stop_the_import(self):
         for value in ('unexpected', 'error http', 'unknown (beyond booking horizon)'):
             with self.subTest(value=value), self.assertRaisesRegex(SystemExit, 'unknown status'):

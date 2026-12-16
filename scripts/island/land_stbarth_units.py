@@ -35,7 +35,7 @@ from land_stbarth_island import Docs, Psql, Rest, batches  # noqa: E402
 
 VALUE_METHOD = ('booked nights x median published agency rate for those dates; Airbnb quote x season curve fallback; '
                 'EUR->USD at ECB 1.0880')
-VENUE_STATE = {'open': 'free', 'full': 'taken', 'closed': 'blocked', 'no_shift': 'unknown'}
+VENUE_STATE = {'open': 'free', 'full': 'taken', 'closed': 'blocked', 'no_shift': 'unknown', 'no_times': 'unknown'}
 CAR_STATE = {'offered': 'free', 'on_request': 'request_only', 'missing': 'taken', 'stop_sale': 'blocked',
              'online_closed': 'blocked'}
 RENTERS = {'turbe': 'Turbe', 'toploc': 'Top Loc'}
