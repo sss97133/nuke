@@ -159,6 +159,51 @@ struct ReaderTaste: Codable, Equatable {
         }
         return best.map { ($0.event,$0.reason) }
     }
+
+    // Keep an idea distinct from a saved plan. A bookmark made before the
+    // reader opted in can reserve a date but cannot supply the inspiration.
+    func planIdeas(in events:[GuideEvent], saved:Set<String>, brief:GuideBrief?, now:Date)
+        -> (from:GuideEvent,ideas:[GuideEvent])? {
+        guard !saved.isEmpty, !notes.isEmpty else { return nil }
+        let today = IslandDay.key(now)
+        let kept = events.filter { saved.contains($0.id) }
+        guard let anchor = notes.last(where:{ note in
+            guard note.action == .save, let event = kept.first(where: { $0.id == note.listing }),
+                  event.day >= today, event.phase(now) != .ended, choice(for:event) != .less else { return false }
+            if let brief { return event.day >= brief.from && event.day <= brief.through }
+            return true
+        }), let from = kept.first(where: { $0.id == anchor.listing }),
+            let kind = activity(cues(anchor)) else { return nil }
+        var active = ReaderTaste()
+        active.notes = [anchor] + notes.filter { $0.action == .less }
+        let dates = Set(kept.map(\.day))
+        func key(_ event:GuideEvent) -> String { event.programme.occurrenceKey ?? event.programme.id }
+        func titleAtVenue(_ event:GuideEvent) -> String { event.place.id + "|" + event.title }
+        var excluded = Set(kept.map(key))
+        // The same exhibition can have distinct listings for different hours.
+        let hidden = Set(active.notes.map(\.listing))
+        var repeats = Set(events.filter { saved.contains($0.id) || hidden.contains($0.id) }.map(titleAtVenue))
+        var ideas = [GuideEvent]()
+        for offset in 1...7 {
+            let day = IslandDay.shift(from.day,offset)
+            if let brief, day > brief.through { break }
+            if dates.contains(day) { continue }
+            // Only the saved listing supplies a positive signal. Skip unrelated
+            // activities before calculating all the island-time windows.
+            let options = events.filter {
+                $0.day == day && $0.programme.basis != "reported" && $0.programme.start != nil &&
+                activity($0.programme.tags) == kind && compatible(anchor.tags,$0.programme.tags) &&
+                !excluded.contains(key($0)) && !repeats.contains(titleAtVenue($0))
+            }
+            guard !options.isEmpty else { continue }
+            let rows = GuideTimeline(options,day:day,now:now).visible
+            guard let next = active.suggestion(in:rows,saved:saved,brief:brief,now:now)?.event else { continue }
+            ideas.append(next)
+            excluded.insert(key(next))
+            repeats.insert(titleAtVenue(next))
+        }
+        return ideas.isEmpty ? nil : (from,ideas)
+    }
 }
 
 /// A short path for one listing. Only the previous step is counted. No cookie,

@@ -82,6 +82,34 @@ import Foundation
         precondition(pick([piano,ballet,beef],night) == nil)
         precondition(pick([piano,ballet,black]) == black.id)
         precondition(taste.suggestion(in:[peggy],saved:[],brief:nil,now:now)?.reason == "Music & dancing · From your saves")
+        var plans = ReaderTaste()
+        func ideaIDs(_ saved:Set<String> = [guy.id], _ stay:GuideBrief? = nil, _ time:Date = now) -> [String] {
+            plans.planIdeas(in:rows,saved:saved,brief:stay,now:time)?.ideas.map(\.id) ?? []
+        }
+        precondition(ideaIDs().isEmpty)
+        plans.accept(.more,guy,now:now)
+        precondition(ideaIDs().isEmpty)
+        plans.accept(.save,guy,now:now.addingTimeInterval(23))
+        precondition(ideaIDs([]).isEmpty)
+        precondition(ideaIDs().starts(with:["super-whomadewho@2026-12-27",black.id]))
+        precondition(ideaIDs().contains(peggy.id))
+        let shortStay = GuideBrief(from:guy.day,through:black.day,people:2)
+        precondition(ideaIDs([guy.id],shortStay).count == 2)
+        var evenings = shortStay
+        evenings.period = "evening"
+        precondition(ideaIDs([guy.id],evenings).isEmpty)
+        precondition(ideaIDs([guy.id,"nikki-nye@2026-12-31"]).allSatisfy { !$0.hasSuffix(peggy.day) })
+        precondition(ideaIDs([guy.id],nil,IslandDay.clock(black.day,"12:00")!).isEmpty)
+        plans.accept(.less,black,now:now.addingTimeInterval(32))
+        precondition(!ideaIDs().contains(black.id))
+        plans.accept(.remove,guy,now:now.addingTimeInterval(35))
+        precondition(ideaIDs().isEmpty)
+        plans.accept(.save,gallery,now:now.addingTimeInterval(36))
+        let others = plans.planIdeas(in:rows,saved:[gallery.id],brief:nil,now:now)!.ideas
+        precondition(others.allSatisfy { $0.title != gallery.title })
+        precondition(Set(others.map(\.day)).count == others.count)
+        plans.expire(at:now.addingTimeInterval(31*86400))
+        precondition(ideaIDs([gallery.id]).isEmpty)
         taste = ReaderTaste()
         taste.accept(.save,black,now:now)
         precondition(pick([peggy,ballet,piano]) == nil)
