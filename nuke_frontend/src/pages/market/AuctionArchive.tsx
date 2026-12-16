@@ -50,15 +50,15 @@ function Bars({ lot, position, max }: { lot: ArchiveLot; position: number; max: 
 function ArchiveLead({ story, cover, onOpen }: { story: ArchiveStory; cover: ArchiveLot; onOpen: () => void }) {
   const { lot, earlier } = story;
   const [failed, setFailed] = useState(false);
-  const small = optimizeImageUrl(cover.photo, 'medium');
-  const large = optimizeImageUrl(cover.photo, 'large');
+  const small = optimizeImageUrl(cover.photo?.url, 'medium');
+  const large = optimizeImageUrl(cover.photo?.url, 'large');
   return <PrefetchLink className="df-archive-preview df-archive-lead" to={archivePath(lot.id)} onClick={onOpen}>
     <figure>
       <div className="df-lot-photo">
         <div aria-hidden="true"><MakeIdentity make={cover.make} />
           <strong>{money(hammer(cover))}</strong>Winning bid · {day(cover.end)}
         </div>
-        {!failed && small && large && <img className="df-photo" width={600} height={400}
+        {!failed && small && large && <img className="df-photo" data-image-id={cover.photo?.id} width={600} height={400}
           alt={cover.title + ' in the ' + day(cover.end) + ' listing'} loading="eager" decoding="async"
           referrerPolicy="no-referrer" {...{ fetchpriority: 'high' }}
           sizes="(max-width: 850px) 92vw, (max-width: 1360px) 54vw, 735px"
@@ -85,7 +85,7 @@ export function ArchivePreview({ onOpen, opening = false }: { onOpen: () => void
   const story = edition.stories[0];
   if (!story) return null;
   const { lot, earlier } = story;
-  const cover = lot.photo ? lot : earlier?.photo ? earlier : null;
+  const cover = earlier?.photo ? earlier : lot.photo ? lot : null;
   if (opening && cover) return <ArchiveLead story={story} cover={cover} onOpen={onOpen} />;
   const scale = earlier ? Math.max(hammer(earlier), hammer(lot)) : hammer(lot);
   return <PrefetchLink className="df-archive-preview" to={archivePath(lot.id)} onClick={onOpen}>

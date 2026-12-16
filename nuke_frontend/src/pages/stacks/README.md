@@ -16,6 +16,21 @@ node scripts/build-stacks-study.mjs --cache=/absolute/path/to/capture
 
 The capture manifest fixes the selection cutoff and read interval. `--adopt-retained` is only for legacy task captures without a manifest: it records their cache-file timestamps explicitly, rather than claiming new retrieval. Raw caches stay outside the public repository. Candidate and child reads both require public, non-deleted parents; no service-role credential is accepted.
 
+## Refreshing listing photos for the opening replay
+
+Run this from `nuke_frontend` with the existing operator reader available after refreshing the study or correcting or retiring photo evidence.
+
+```
+node scripts/capture-stacks-study-photos.mjs
+node --test scripts/test-stacks-study-photos.mjs
+```
+
+The operator selects at most two episodes from the retained study. For each, the reader checks an active `vehicle_image_listing_links` row against the original URL, auction, vehicle, close date, exact image and a successful, retained BaT page in `listing_page_photo_evidence`. The file must appear in that page's gallery and no other active BaT gallery on the vehicle. An inferred date match alone cannot qualify it. Prefer an eligible primary within that gallery, then position and image ID.
+
+Only the candidate keys and image URL digests pass to a second, read-only query under anonymous RLS. It must prove the same guest role and empty user ID as the study. Only fields from that public read matched to the study enter `bid-study-photos.generated.json`. Check the generated diff, including the independent photo check time. A successful capture replaces the whole file even if no pictures remain. A failed read aborts capture. Resolve that failure before publishing a refresh.
+
+Vite reads both checked-in snapshots without database access. A different study clock, changed episode or missing eligible image leaves the bids available. Corrections reach readers on recapture and release. A running client does not poll for changes.
+
 ## Complete declared populations
 
 The same producer has an explicit full-population mode. It enumerates every matching stored public sold BaT episode, rather than choosing recent episodes within quarters:

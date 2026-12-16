@@ -155,7 +155,15 @@ it('reserves the first row for late classifieds without replacing the parts cars
   expect(host.querySelector('.df-archive-preview img.df-photo')).toBeNull();
 });
 
-it('retains the archive under the reader’s finger if current listings arrive late', async () => {
+it('retains the archive under the reader’s finger if current listings arrive late', async ({ onTestFinished }) => {
+  const opening = edition.stories[0];
+  const earlier = opening.earlier!;
+  // A valid future capture can withdraw this image. Continue exercising
+  // image load failure with a test fixture even if the capture has none.
+  const photo = earlier.photo ?? { id: earlier.id, checkedAt: edition.readAt,
+    url: 'https://bringatrailer.com/wp-content/uploads/2022/03/test.jpg' };
+  edition.stories[0] = { ...opening, earlier: { ...earlier, photo } };
+  onTestFinished(() => { edition.stories[0] = opening; });
   vi.useFakeTimers();
   client.clear();
   api.rpc.mockImplementation(() => ({ abortSignal: () => new Promise(() => {}) }));
@@ -166,7 +174,8 @@ it('retains the archive under the reader’s finger if current listings arrive l
   const image = origin.querySelector<HTMLImageElement>('img.df-photo')!;
   expect(origin.textContent).toContain('Same car, two auctions');
   expect(origin.querySelector('figcaption')?.textContent).toContain('Bring a Trailer · Mar 31, 2022 listing');
-  expect(image?.getAttribute('src')).toBe(edition.stories[0].earlier!.photo + '?w=600');
+  expect(image?.getAttribute('src')).toBe(photo.url + '?w=600');
+  expect(image?.dataset.imageId).toBe(photo.id);
   expect(image?.getAttribute('referrerpolicy')).toBe('no-referrer');
   expect(origin.textContent).toContain('Mar 31, 2022');
   expect(origin.textContent).toContain('Jun 30, 2022');
@@ -184,6 +193,22 @@ it('retains the archive under the reader’s finger if current listings arrive l
   expect(host.querySelector('.df-archive-preview')).toBe(origin);
   expect(host.querySelector('.df-feature')).not.toBeNull();
   expect(host.textContent).toContain('Latest listings');
+});
+it('can still open the bid comparison after both photos are withdrawn', async ({ onTestFinished }) => {
+  const opening = edition.stories[0];
+  edition.stories[0] = {
+    ...opening, earlier: { ...opening.earlier!, photo: undefined }, lot: { ...opening.lot, photo: undefined },
+  };
+  onTestFinished(() => { edition.stories[0] = opening; });
+  vi.useFakeTimers();
+  client.clear();
+  api.rpc.mockImplementation(() => ({ abortSignal: () => new Promise(() => {}) }));
+  await draw();
+  await act(() => vi.advanceTimersByTimeAsync(2100));
+  const link = host.querySelector('.df-archive-preview')!;
+  expect(link.querySelector('img.df-photo')).toBeNull();
+  expect(link.querySelectorAll('svg.df-bid-bars')).toHaveLength(2);
+  expect(link.getAttribute('href')).toBe('/?tab=archive&lot=' + opening.lot.id);
 });
 it('can explore a retained auction without either live read and preserve its sources on a guest page', async () => {
   vi.useFakeTimers();
