@@ -124,7 +124,7 @@ struct ReaderTaste: Codable, Equatable {
         }
         var best: (event:GuideEvent, reason:String, score:Int, shared:Int)?
         for event in entries {
-            guard !saved.contains(event.id), choice(for:event) != .less, !event.hasBarryPortrait,
+            guard !saved.contains(event.id), choice(for:event) != .less,
                   event.programme.basis != "reported", !event.daytimeToCheck(now) else { continue }
             let phase = event.phase(now)
             guard phase == .scheduled || phase == .inWindow else { continue }

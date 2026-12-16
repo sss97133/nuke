@@ -151,9 +151,7 @@ final class GuideProofTests: XCTestCase {
         switchOption("choices.personalise",from:"0")
         XCTAssertEqual(app.switches["choices.share"].firstMatch.value as? String,"0")
         tap("Close")
-        tap("guide.artist")
-        tap("guide.save.barry-guy-gerber@2026-12-26")
-        navigateBack()
+        saveFromArtistSearch()
         let tabs = app.tabBars.firstMatch
         tabs.buttons["Plans"].firstMatch.tap()
         let next = app.buttons["ideas.next"].firstMatch
@@ -213,9 +211,7 @@ final class GuideProofTests: XCTestCase {
         switchOption("choices.personalise",from:"0")
         switchOption("choices.share",from:"0")
         tap("Close")
-        tap("guide.artist")
-        tap("guide.save.barry-guy-gerber@2026-12-26")
-        navigateBack()
+        saveFromArtistSearch()
         app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
         let next = app.buttons["ideas.next"].firstMatch
         let first = app.buttons["plans.idea.super-whomadewho@2026-12-27"].firstMatch
@@ -261,13 +257,8 @@ final class GuideProofTests: XCTestCase {
         switchOption("choices.personalise",from:"0")
         tap("Close")
         capture("Guide with larger text")
-        for _ in 0..<4 {
-            if app.buttons["guide.artist"].firstMatch.isHittable { break }
-            app.swipeUp(velocity:.slow)
-        }
-        tap("guide.artist")
-        tap("guide.save.barry-guy-gerber@2026-12-26")
-        navigateBack()
+        assertNoPromotion()
+        saveFromArtistSearch()
         app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
         let next = app.buttons["ideas.next"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout:6))
@@ -298,10 +289,8 @@ final class GuideProofTests: XCTestCase {
         switchOption("choices.personalise",from:"0")
         XCTAssertEqual(app.switches["choices.share"].firstMatch.value as? String,"0")
         tap("Close")
-        tap("guide.artist")
-        tap("guide.save.barry-guy-gerber@2026-12-26")
-        navigateBack()
-        XCTAssertTrue(app.buttons["guide.artist"].firstMatch.waitForExistence(timeout:4))
+        saveFromArtistSearch()
+        assertNoPromotion()
         let pick = app.buttons["guide.suggestion"].firstMatch
         let piano = app.buttons["guide.row.piano@2026-12-15"].firstMatch
         XCTAssertTrue(piano.waitForExistence(timeout:5))
@@ -358,14 +347,76 @@ final class GuideProofTests: XCTestCase {
         XCTAssertLessThanOrEqual(max(state.frame.maxY,doors.frame.maxY) + 12,ask.frame.minY)
     }
 
-    func testGuyGerberPhotoOpensFromTheGuide() {
-        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
-        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "22:25"
+    private let barryID = "barry-guy-gerber@2026-12-26"
+
+    private func saveFromArtistSearch() {
+        tap("Search the island")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:4))
+        field.tap()
+        field.typeText("Guy Gerber")
+        tap("find." + barryID)
+        tap("guide.save." + barryID)
+        navigateBack()
+        // The native search field can resume active after returning from the event.
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        if !back.wait(for:\.isHittable,toEqual:true,timeout:2) {
+            tap("Close")
+        }
+        navigateBack()
+    }
+
+    private func assertNoPromotion() {
+        XCTAssertFalse(app.buttons["guide.artist"].firstMatch.exists)
+        XCTAssertFalse(app.images["event.artist"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["guide.row." + barryID].firstMatch.exists)
+        XCTAssertFalse(app.buttons["guide.save." + barryID].firstMatch.exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@", "Guy Gerber")).firstMatch.exists)
+    }
+
+    func testTodayShowsOnlyItsOwnProgramme() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "15:45"
         app.launch()
-        let lead = app.buttons["guide.artist"].firstMatch
-        XCTAssertTrue(lead.wait(for:\.isHittable,toEqual:true,timeout:5))
-        capture("Photo in the island guide")
-        lead.tap()
+        let rows = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "guide.row."))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout:5))
+        assertNoPromotion()
+        XCTAssertTrue(rows.allElementsBoundByIndex.allSatisfy { $0.identifier.hasSuffix("@2026-12-16") })
+        capture("Today follows the programme")
+        tap("guide.evening")
+        XCTAssertTrue(app.buttons["guide.evening"].firstMatch.isSelected)
+        assertNoPromotion()
+        capture("Tonight follows the programme")
+    }
+
+    func testDatedListingOpensTheCreditedPortrait() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launch()
+        let brunch = app.buttons["guide.row.christmas@2026-12-26"].firstMatch
+        XCTAssertTrue(brunch.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertFalse(app.buttons["guide.artist"].firstMatch.exists)
+        capture("26 December begins with its programme")
+        let row = app.buttons["guide.row." + barryID].firstMatch
+        let toolbar = app.buttons["guide.evening"].firstMatch
+        let tabs = app.tabBars.firstMatch
+        for _ in 0..<16 {
+            if row.isHittable && row.frame.minY >= toolbar.frame.maxY && row.frame.midY < tabs.frame.minY { break }
+            let height = app.frame.height
+            let distance = row.exists ? (row.frame.midY - height * 0.53) / height : 0.4
+            let drag = min(0.39,max(-0.2,distance))
+            let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.47,dy:0.63))
+            let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.47,dy:0.63 - drag))
+            start.press(forDuration:0.08,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.2)
+        }
+        XCTAssertEqual(app.buttons.matching(identifier:"guide.row." + barryID).count,1)
+        XCTAssertTrue(row.isHittable)
+        XCTAssertGreaterThanOrEqual(row.frame.minY,toolbar.frame.maxY)
+        XCTAssertLessThan(row.frame.midY,tabs.frame.minY)
+        XCTAssertTrue(app.buttons["guide.save." + barryID].firstMatch.exists)
+        capture("Barry in the same list")
+        row.tap()
         let image = app.images["event.artist"].firstMatch
         XCTAssertTrue(image.waitForExistence(timeout:4))
         XCTAssertEqual(image.frame.width / image.frame.height,0.8,accuracy:0.03)
@@ -373,7 +424,7 @@ final class GuideProofTests: XCTestCase {
         capture("Guy Gerber at Barry")
         assertArtistTimingAboveActions()
         navigateBack()
-        XCTAssertTrue(lead.waitForExistence(timeout:4))
+        XCTAssertTrue(row.wait(for:\.isHittable,toEqual:true,timeout:4))
     }
 
     func testArtistWithLargerText() {
@@ -592,8 +643,8 @@ final class GuideProofTests: XCTestCase {
         let area = app.buttons["areas.show"].firstMatch
         XCTAssertTrue(area.wait(for:\.label,toEqual:"Gustavia",timeout:6))
         XCTAssertTrue(evening.isSelected)
-        XCTAssertTrue(app.buttons["guide.artist"].firstMatch.isHittable)
-        XCTAssertFalse(app.buttons["guide.row.barry-guy-gerber@2026-12-26"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["guide.artist"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["guide.row." + barryID].firstMatch.waitForExistence(timeout:5))
         XCTAssertTrue(row.isHittable)
         let anchor = row.frame
         XCTAssertGreaterThanOrEqual(anchor.minY,evening.frame.maxY)

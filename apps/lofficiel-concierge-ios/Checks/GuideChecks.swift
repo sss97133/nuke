@@ -217,6 +217,16 @@ import Foundation
     }
 
     static func checkTimeline(_ rows: [GuideEvent]) {
+        let before = IslandDay.clock("2026-12-14","12:00")!
+        for (date,entries) in Dictionary(grouping:rows,by:\.day) {
+            for selected in [entries,entries.filter(\.eveningStart)] {
+                let shown = GuideTimeline(selected,day:date,now:before).visible
+                precondition(shown.map(\.id).sorted() == selected.map(\.id).sorted())
+                if let firstUntimed = shown.firstIndex(where:{ $0.start == nil }) {
+                    precondition(shown[firstUntimed...].allSatisfy { $0.start == nil })
+                }
+            }
+        }
         let day = "2026-12-15"
         func at(_ hour: String) -> Date { IslandDay.clock(day,hour)! }
         func item(_ name: String) -> GuideEvent { rows.first { $0.id == name + "@" + day }! }
