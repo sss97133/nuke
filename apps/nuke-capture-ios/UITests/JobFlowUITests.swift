@@ -81,9 +81,11 @@ final class JobFlowUITests: XCTestCase {
                             file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let list = app.collectionViews.firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 10), file: file, line: line)
+        // A row with a sliver on screen is hittable, but a tap lands on its middle: that has to be on screen too.
+        let bottom = app.windows.firstMatch.frame.maxY - 40
         for upward in [true, false] {
             for _ in 0..<22 {
-                if element.exists && element.isHittable { return element }
+                if element.exists && element.isHittable && element.frame.midY < bottom { return element }
                 let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70))
                 let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
                 (upward ? lower : upper).press(forDuration: 0.05,
