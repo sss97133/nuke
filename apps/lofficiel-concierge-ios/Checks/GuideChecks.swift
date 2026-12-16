@@ -7,6 +7,7 @@ import Foundation
         let raw = try Data(contentsOf: URL(fileURLWithPath:"Resources/IslandEdition.json"))
         let e = try IslandEdition.decode(raw)
         let rows = e.occurrences
+        checkTimeline(rows)
         precondition(rows.count == Set(rows.map(\.id)).count)
         let two = rows.filter { ["Black Coffee", "Peggy Gou"].contains($0.title) }
         precondition(two.count == 2)
@@ -113,12 +114,69 @@ import Foundation
         precondition(rows.filter { $0.day == "2026-12-27" && $0.place.id == "nao" }.map(\.hour) == ["11:00"])
         let insecure = String(decoding:raw,as:UTF8.self).replacingOccurrences(of:"https:",with:"http:")
         let document = try JSONSerialization.jsonObject(with:raw) as! [String:Any]
+        try checkHostNotes(document)
         for invalid in [document.merging(["places":[]]){ _,b in b },document.merging(["programmes":[]]){ _,b in b },document.merging(["revision":1]){ _,b in b }] {
             let data = try JSONSerialization.data(withJSONObject:invalid)
             precondition((try? IslandEdition.decode(data)) == nil)
         }
         precondition((try? IslandEdition.decode(Data(insecure.utf8))) == nil)
         print("PASS • \(rows.count) dates across \(e.programmes.count) programmes • schedule, fit, bounds, local time, provenance, receipt recovery")
+    }
+
+    static func checkHostNotes(_ document: [String:Any]) throws {
+        var programmes = document["programmes"] as! [[String:Any]]
+        let index = programmes.firstIndex { $0["id"] as? String == "festive-lunch" }!
+        let notice = [
+            "day":"2026-12-31","checked":"2026-12-15","name":"Fixture host","detail":"Use the main entrance.",
+            "source":"https://example.test/announcement","instagram":"example_host","menu":"https://example.test/menu.pdf"
+        ]
+        func read(_ notes: [[String:String]]) throws -> IslandEdition {
+            programmes[index]["notes"] = notes
+            let data = try JSONSerialization.data(withJSONObject:document.merging(["programmes":programmes]) { _,b in b })
+            return try IslandEdition.decode(data)
+        }
+        let updated = try read([notice]).occurrences
+        let target = updated.first { $0.id == "festive-lunch@2026-12-31" }!.programme
+        precondition(target.host?.profile?.absoluteString == "https://www.instagram.com/example_host/")
+        precondition(target.menu?.url.absoluteString == notice["menu"] && target.menu?.dishes == nil)
+        precondition(updated.filter { $0.programme.host?.name == "Fixture host" }.count == 1)
+        precondition((try? read([notice,notice])) == nil)
+        precondition((try? read([notice.merging(["instagram":"bad/profile"]) { _,b in b }])) == nil)
+        precondition((try? read([notice.merging(["day":"2026-12-18"]) { _,b in b }])) == nil)
+        precondition((try? read([notice.merging(["menu":"file:///bad"]) { _,b in b }])) == nil)
+        let beef = updated.first { $0.id == "beefbar@2026-12-19" }!
+        precondition(beef.hour == "18:00" && beef.programme.menu?.dishes?.map(\.euros) == [25,35,75])
+        precondition(beef.cost == nil && beef.place.id == "beefbar")
+    }
+
+    static func checkTimeline(_ rows: [GuideEvent]) {
+        let day = "2026-12-15"
+        func at(_ hour: String) -> Date { IslandDay.clock(day,hour)! }
+        func item(_ name: String) -> GuideEvent { rows.first { $0.id == name + "@" + day }! }
+        let gallery = item("space-winter")
+        precondition(gallery.phase(at("08:59")) == .scheduled)
+        precondition(gallery.phase(at("09:00")) == .inWindow && gallery.windowEnd(at("12:59")) == "13:00")
+        precondition(gallery.phase(at("13:00")) == .intermission && gallery.phase(at("15:59")) == .intermission)
+        precondition(gallery.phase(at("16:00")) == .inWindow && gallery.windowEnd(at("16:00")) == "19:00")
+        let paused = GuideTimeline([gallery],day:day,now:at("13:01"))
+        precondition(paused.active.isEmpty && paused.nextTime == "16:00")
+        let now = at("19:00")
+        let list = rows.filter { $0.day == day }
+        let board = GuideTimeline(list,day:day,now:now)
+        precondition(Set((board.visible + board.earlier + board.daytime).map(\.id)) == Set(list.map(\.id)))
+        precondition(board.visible.count + board.earlier.count + board.daytime.count == list.count)
+        precondition(board.daytime.contains(item("yoga")) && !board.visible.contains(item("nao")))
+        precondition(board.earlier.contains(item("camellia")) && !board.visible.contains(gallery))
+        precondition(board.active.contains(item("beefbar")) && !board.active.contains(item("bonito")))
+        precondition(item("yoga").phase(now) == .unconfirmed && item("bonito").phase(now) == .started)
+        precondition(board.nextTime == "20:00")
+        let midnight = IslandDay.clock("2026-12-16","00:45")!
+        precondition(item("pres").phase(midnight) == .inWindow)
+        precondition(item("bonito").phase(midnight) == .ended)
+        precondition(item("pres").phase(IslandDay.clock("2026-12-16","01:00")!) == .ended)
+        let late = rows.first { $0.id == "barry-nye@2026-12-31" }!
+        precondition(late.phase(IslandDay.clock("2026-12-31","23:59")!) == .scheduled)
+        precondition(late.phase(IslandDay.clock("2027-01-01","00:05")!) == .started)
     }
 
     static func checkRetry(now: Date) throws {
