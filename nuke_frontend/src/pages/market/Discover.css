@@ -147,6 +147,7 @@
   aspect-ratio: 1.52;
 }
 .df-placeholder > div:nth-child(2) { border-radius: var(--radius); background: var(--bg); align-self: center; height: 35%; }
+.df .df-feature-photo { align-self: center; }
 .df .df-feature-photo, .df .df-gallery { touch-action: pan-y pinch-zoom; }
 .df .df-photo {
   display: block;
@@ -380,6 +381,7 @@ html:has(.df-sheet[open]) { overflow: hidden; }
   .app-layout.discover-shell { --gutter: 14px; }
   .df .df-primary { font-size: 14px; padding: 0 14px; }
   .df .df-heading h2 { font-size: 21px; }
+  .df .df-feature-foot .df-controls span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .df .df-photo, .df .df-primary { transition: none; }
@@ -397,84 +399,8 @@ html:has(.df-sheet[open]) { overflow: hidden; }
   left: 50%;
   margin: 0;
   transform: translateX(-50%);
-}
-
-/* One optical layer over the media. Keep the ink independent of the
-   photograph and reserve the clear perimeter for refracted colour. */
-.df .df-glass {
-  --glass-ink: #111215;
-  --glass-body: rgb(250 251 253 / 58%);
-  --glass-edge: rgb(255 255 255 / 54%);
-  --glass-press: rgb(255 255 255 / 20%);
-  background: transparent;
-  color: var(--glass-ink);
-  isolation: isolate;
-  border-radius: 100px;
-}
-:root[data-theme="dark"] .df .df-glass {
-  --glass-ink: white;
-  --glass-body: rgb(17 18 21 / 61%);
-  --glass-edge: rgb(255 255 255 / 38%);
-  --glass-press: rgb(0 0 0 / 17%);
-}
-.df .df-stage { position: relative; align-self: center; min-width: 0; }
-.df .df-stage .df-glass { position: absolute; top: clamp(10px, 1.4vw, 18px); }
-.df .df-stage .df-controls { left: clamp(10px, 1.4vw, 18px); }
-.df .df-stage .df-save { right: clamp(10px, 1.4vw, 18px); }
-.df .df-controls.df-glass > span { color: inherit; font-size: 14px; font-weight: 620; }
-.df .df-glass button { color: inherit; }
-.df .df-glass.is-saved { color: var(--glass-ink); }
-.df .df-glass.is-saved svg { stroke-width: 2; }
-.df .df-lens {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  border-radius: inherit;
-  z-index: -1;
-  overflow: hidden;
-}
-.df .df-lens canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  filter: saturate(145%) blur(1.3px);
-}
-.df .df-lens::before, .df .df-lens::after {
-  content: "";
-  position: absolute;
-  border-radius: inherit;
-  inset: 0;
-  pointer-events: none;
-}
-.df .df-lens::before {
-  z-index: 1;
-  border: 1px solid var(--glass-edge);
-}
-.df .df-lens::after {
-  inset: 4px;
-  background: var(--glass-body);
-  filter: blur(1.7px);
-}
-@media (hover: hover) {
-  .df :is(.df-stage,.df-card) .df-read:hover .df-photo,
-  .df .df-stage .df-feature-photo:hover .df-photo { transform: none; }
-  .df .df-glass:is(.df-save:hover), .df .df-glass button:enabled:hover { background: var(--glass-press); }
-}
-@media (prefers-reduced-motion: no-preference) {
-  /* Move the optics, leaving the full hit target in place. */
-  .df .df-lens { transition: scale var(--ease); }
-  .df .df-glass:has(button:active) .df-lens, .df .df-save.df-glass:active .df-lens { scale: .96; }
-  .df .df-lens canvas { transition: transform var(--ease); }
-  .df .df-glass:has(button:active) canvas, .df .df-save.df-glass:active canvas { transform: scale(1.12); }
-}
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  .df .df-glass, .df .df-glass.is-saved, .df .df-glass.df-save:hover {
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: none;
-    outline: 1px solid currentColor;
-  }
-  .df .df-lens { display: none; }
+  background: var(--surface-glass);
+  border-radius: 24px;
 }
 .df .df-thumb + .df-identity { margin-top: 14px; font-size: 19px; font-weight: 670; }
 .df .df-snippet { width: 100%; margin-top: 5px; font-size: 15px; line-height: 1.38; color: var(--text); }

@@ -13,7 +13,6 @@ import { useFindsHistory, useNoteLook } from './useFinds';
 import type { Look } from './finds';
 import { sourceName } from './useCapturedListings';
 import { ArchivePreview, AuctionArchive } from './AuctionArchive';
-import { PhotoGlass } from './PhotoGlass';
 import './Discover.css';
 import { ProjectFinds, ProjectPreview } from './ProjectFinds';
 
@@ -28,19 +27,10 @@ function Feature({ items, actions, picked, select }: {
   const excerpt = useListingExcerpt(item, now);
   const detail = excerpt?.detail;
   return <section className="df-feature" aria-label="Featured stories">
-    <div className="df-stage">
-      <button className="df-feature-photo" type="button" onClick={() => open(item)} aria-label={'Read about ' + nameOf(item)}
-        {...swipe}>
-        <Photo key={item.key} item={item} large priority />
-      </button>
-      {items.length > 1 && <div className="df-controls df-glass">
-        <button type="button" onClick={() => move(-1)} aria-label="Previous story"><ChevronLeft /></button>
-        <span aria-live="polite">{position + 1} / {items.length}</span>
-        <button type="button" onClick={() => move(1)} aria-label="Next story"><ChevronRight /></button>
-        <PhotoGlass key={item.key} />
-      </div>}
-      <Save item={item} book={book} />
-    </div>
+    <button className="df-feature-photo" type="button" onClick={() => open(item)} aria-label={'Read about ' + nameOf(item)}
+      {...swipe}>
+      <Photo key={item.key} item={item} large priority />
+    </button>
     <div className="df-feature-copy">
       <div aria-live="polite" aria-atomic="true">
         <Byline key={item.key} item={item} now={now} />
@@ -54,7 +44,13 @@ function Feature({ items, actions, picked, select }: {
           <button type="button" className="df-primary" onClick={() => open(item)}>
             {item.kind === 'ask' ? 'View listing' : excerpt?.ownershipQuestion ? 'Check dates' : 'Read story'} <ArrowRight size={18} />
           </button>
+          <Save item={item} book={book} />
         </div>
+        {items.length > 1 && <div className="df-controls">
+          <button type="button" onClick={() => move(-1)} aria-label="Previous story"><ChevronLeft /></button>
+          <span>{position + 1} / {items.length}</span>
+          <button type="button" onClick={() => move(1)} aria-label="Next story"><ChevronRight /></button>
+        </div>}
       </div>
     </div>
   </section>;

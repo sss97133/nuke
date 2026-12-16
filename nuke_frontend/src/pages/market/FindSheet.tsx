@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ChevronLeft, X } from 'lucide-react';
 
 export function Sheet({ children, close, title, back, backLabel = 'Previous find', changed }: {
@@ -6,9 +6,7 @@ export function Sheet({ children, close, title, back, backLabel = 'Previous find
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  // Close while the element is still attached so the browser can
-  // return keyboard focus to the button or link that opened it.
-  useLayoutEffect(() => {
+  useEffect(() => {
     const node = dialog.current!;
     node.showModal();
     return () => node.close();
