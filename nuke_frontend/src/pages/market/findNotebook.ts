@@ -4,7 +4,7 @@ import { useFindsHistory, useRecordStep } from './useFinds';
 import { CANONICAL_APP_ORIGIN, getVehicleProfileUrl } from '../../hooks/usePageTitle';
 import { descriptionFor, keyFor, nameOf, profileFromKey, sourcePaths, type Excerpt, type Find, type Project } from './homeFinds';
 import { sourceLink, sourceName } from './useCapturedListings';
-import { assessmentReceipt } from './projectRead';
+import { assessmentReceipt, shortAdQuote } from './projectRead';
 import { listingCautions, sellerRole } from './listingLabels';
 import { askSample, type AskSample } from './askSample';
 
@@ -58,14 +58,17 @@ export function clip(f: Find, note = ''): Page {
 }
 
 // Never derive a citation from a saved page. It can contain private text.
-export function citation(f: Find, excerpt: Excerpt | null) {
+export function citation(f: Find, account: Excerpt | null) {
   const profile = getVehicleProfileUrl(f.id);
   const project = f.kind === 'ask' && f.review ? f : null;
+  const excerpt = f.kind === 'ask' && f.row.observation_id && f.row.observation_id !== account?.observation ? null : account;
   const { listing, record } = sourcePaths(f.key, excerpt?.observation ?? project?.row.observation_id ?? undefined);
+  const quote = shortAdQuote(f, excerpt) ?? excerpt?.detail;
   return [
     f.kind === 'auction' ? f.title : nameOf(f) + ' · ' + receiptText(f),
     sourceName(f.source) + ' · Observed ' + new Date(f.observed).toISOString(),
-    excerpt?.detail && '“' + excerpt.detail + '”',
+    quote && '“' + quote + '”',
+    excerpt?.caution && !quote?.includes(excerpt.caution) && '“' + excerpt.caution + '”',
     excerpt?.ownershipQuestion && 'Nuke asks · ' + excerpt.ownershipQuestion,
     excerpt && 'Recorded ' + excerpt.recorded + ' · Capture time ' + (excerpt.captured ?? 'unknown'),
     !excerpt && project?.review && 'Ad recorded ' + project.review.recorded_at + ' · Capture time unknown',

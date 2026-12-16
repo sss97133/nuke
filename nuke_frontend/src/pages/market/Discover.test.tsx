@@ -789,6 +789,41 @@ it('keeps a short repair disclosure and its exact source with a saved offer', as
   expect(output).not.toMatch(/Jane|555|been parked/);
 });
 
+it('preserves the seller’s tow requirement and source on a new local receipt and later note edits', async () => {
+  primeAd(null);
+  const key = ['discover', visitor(), 'classifieds'];
+  const [offer] = client.getQueryData<object[]>(key)!;
+  const url = 'https://www.craigslist.org/view/d/truck/example3';
+  const observation = lot(9).id;
+  client.setQueryData(key, [{ ...offer, url, observation_id: observation, source: 'craigslist',
+    image: 'https://images.craigslist.org/car.jpg' }]);
+  const specs = preservedOffer('Body is solid, NO RUST. Buyer must tow it.');
+  const source = specs[0].source_descriptions[0];
+  source.source_url = url;
+  source.extraction_method = 'html_parse';
+  client.setQueryData(['market-row-specs', lot(3).id], specs);
+  await draw();
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('Buyer must tow it.');
+  await click('dialog .df-save');
+  const [first] = pagesFrom(localStorage.getItem(notebook()));
+  const output = readingList([first]);
+  expect(output).toContain('“Buyer must tow it.”');
+  expect(output).toContain('/observation/' + observation);
+  expect(output).toContain('$5,200');
+  expect(output).not.toMatch(/Jane|555|NO RUST/);
+  await act(async () => { client.setQueryData(['market-row-specs', lot(3).id], []); });
+  const editor = host.querySelector<HTMLTextAreaElement>('#find-note')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Check the paperwork.');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('dialog .df-note-controls button');
+  const [edited] = pagesFrom(localStorage.getItem(notebook()));
+  expect(edited.note).toBe('Check the paperwork.');
+  expect(edited.receipt).toEqual(first.receipt);
+});
+
 it('does not present a price comparison while checking a Marketplace ad, and reuses its evidence', async () => {
   primeAd(null);
   let deliver!: (data: { data: ReturnType<typeof preservedOffer>; error: null }) => void;

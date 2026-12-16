@@ -80,6 +80,13 @@ describe('continuing the question from a public sample', () => {
     expect(shortAdQuote(item, { ...line, detail: 'Body is solid, NO RUST.' })).toBe(line.text);
     expect(shortAdQuote({ ...item, review: undefined }, line)).toBeUndefined();
     expect(shortAdQuote(item, { ...line, observation: id(9) })).toBeUndefined();
+    const copy = { ...line, detail: 'Body is solid, NO RUST.', caution: 'Buyer must tow it.' };
+    expect(citation(item, copy)).toContain('“' + line.text + '”');
+    expect(citation(item, copy).split(copy.caution)).toHaveLength(2);
+    expect(citation(item, { ...copy, observation: id(9) })).toBe(citation(item, null));
+    expect(citation(pair[0], { ...line, detail: 'Frame rot.' })).not.toContain('Buyer must tow it.');
+    expect(citation(item, { ...copy, text: line.text.repeat(3) })).not.toContain(line.text.repeat(3));
+    expect(citation(item, { ...copy, text: line.text.repeat(3) })).toContain('“Buyer must tow it.”');
     expect(homeQuote(item, undefined, line)).toBeUndefined();
     expect(homeQuote(pair[0], need, line)).toBeUndefined();
     expect(homeQuote(item, need, { ...line, observation: id(9) })).toBeUndefined();

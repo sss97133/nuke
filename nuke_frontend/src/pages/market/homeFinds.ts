@@ -318,11 +318,22 @@ function classifiedExcerpt(body: string) {
   // Give a complete line about paperwork or operating condition a place
   // even when a seller leads with several lines of background.
   const condition = /\b(?:no title|no drivetrain|no radiator|not run|does not start|won[’']t (?:start|shift)|stuck in (?:(?:first|second|third|fourth|fifth|sixth|[1-6](?:st|nd|rd|th)) )?gear)\b/i;
-  const caution = lines.find(s => condition.test(s));
-  const picked = lines.filter(s => condition.test(s) || /\b(?:since (?:19|20)\d\d|barn|stor(?:ed|age)|re-?home|project|restore[ds]?|engine turns|start it|sitting|tow|needs work|rust|wrecked)\b/i.test(s)).slice(0, 3);
-  if (!picked.length) return null;
-  if (caution && !picked.includes(caution)) picked[2] = caution;
-  return { detail: caution || picked[0], text: picked.join(' … ') };
+  const warning = lines.find(s => condition.test(s));
+  // Only a complete, literal instruction travels with a new saved receipt.
+  // Possibilities, equipment and contact instructions cannot qualify.
+  const instruction = /^(?:(?:the )?buyer must tow(?: it)?|(?:(?:(?:the )?(?:car|truck|vehicle)|it) )?must be towed(?: away)?|tow only)[.!]?$/i;
+  const tow = lines.find(s => instruction.test(s));
+  const selected = new Set<string>();
+  if (warning) selected.add(warning);
+  if (tow) selected.add(tow);
+  const topic = /\b(?:since (?:19|20)\d\d|barn|stor(?:ed|age)|re-?home|project|restore[ds]?|engine turns|start it|sitting|tow|needs work|rust|wrecked)\b/i;
+  for (const line of lines) {
+    if (selected.size === 3) break;
+    if (condition.test(line) || topic.test(line)) selected.add(line);
+  }
+  if (!selected.size) return null;
+  const picked = [...selected].sort((a, b) => lines.indexOf(a) - lines.indexOf(b));
+  return { detail: warning || tow || picked[0], text: picked.join(' … '), caution: tow };
 }
 
 // A longer, complete line about the family should win over a shorter line

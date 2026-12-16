@@ -170,6 +170,29 @@ describe('a discovery always belongs to its source listing', () => {
     expect(descriptionFor(ad, history('No title. No drivetrain.', source), now)?.text).toBe('No title. … No drivetrain.');
   });
 
+  it('only carries a standalone tow requirement from the same screened Craigslist excerpt', () => {
+    const ad = readClassified(classified(1), now)!;
+    const source = { source_observation_id: ad.row.observation_id, source_url: ad.url, extraction_method: 'html_parse' };
+    const check = (line: string) => descriptionFor(ad, history('Body is solid, NO RUST. ' + line, source), now);
+    for (const line of ['Buyer must tow it.', 'Must be towed!', 'The car must be towed away.', 'TOW ONLY.']) {
+      const excerpt = check(line);
+      expect(excerpt?.text).toBe('Body is solid, NO RUST. … ' + line);
+      expect(excerpt?.caution).toBe(line);
+      expect(citation(ad, excerpt)).toContain(line);
+    }
+    for (const line of ['I might need a tow.', 'Truck will most likely need to be towed away.',
+      'No need to tow.', 'Buyer must tow it?', 'Tow package included.', 'Buyer must tow it if the battery dies.',
+      'Ask for Jane. Call 555 555 0100 to tow.', 'Buyer must tow it to 23 Main St.']) {
+      expect(check(line)?.caution, line).toBeUndefined();
+    }
+    expect(check('Barn find. Project. Needs work. Buyer must tow it.')?.caution).toBe('Buyer must tow it.');
+    const combined = check('Barn find. Project. Buyer must tow it. No title.');
+    expect(combined?.text).toBe('Body is solid, NO RUST. … Buyer must tow it. … No title.');
+    expect(combined?.detail).toBe('No title.');
+    expect(citation(ad, combined)).toContain('“Buyer must tow it.”');
+    expect(descriptionFor(ad, history('Buyer must tow it.', { ...source, source_observation_id: id(8) }), now)).toBeNull();
+  });
+
   const marketplace = () => readClassified({ ...classified(1), source: 'facebook_marketplace', observation_id: null,
     url: 'https://www.facebook.com/marketplace/item/77111/', title_status: null,
     image: 'https://sample.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + id(1) + '/images/car.jpg',
