@@ -537,6 +537,8 @@ struct VehicleKeysCard: View {
             ReadFooter(text: "vehicle_graph_edges · vehicle_observations")
         }
         .nukeCard()
+        // A container id, so the tiles and rows inside keep their own.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("vehicle-data-keys")
     }
 }
@@ -569,6 +571,7 @@ struct VehicleEdgesCard: View {
             ReadFooter(text: "vehicle_graph_edges · events, organizations, ownerships, comments")
         }
         .nukeCard()
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("vehicle-data-edges")
     }
 
@@ -626,6 +629,7 @@ struct CohortSellersCard: View {
             }
             .nukeCard()
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("vehicle-data-sellers")
     }
 }
@@ -701,6 +705,7 @@ struct VehicleDataGroupPage: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .vehiclePageTitle(group.title)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("vehicle-data-group.\(group.rawValue)")
     }
 }
@@ -789,6 +794,7 @@ private struct PeopleRows: View {
             ReadFooter(text: "vehicle_graph_edges · vehicle_ownerships")
         }
         .nukeCard()
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("vehicle-data-ownership")
         VStack(alignment: .leading, spacing: NukeSpace.xs) {
             Label("Contribution", systemImage: "text.bubble").font(.subheadline.weight(.semibold))
@@ -813,6 +819,7 @@ private struct PeopleRows: View {
             ReadFooter(text: "vehicle_graph_edges · auction_comments")
         }
         .nukeCard()
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("vehicle-data-contribution")
     }
 }
