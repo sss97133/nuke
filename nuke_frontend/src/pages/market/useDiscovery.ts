@@ -77,7 +77,7 @@ export function useProjects(viewer: string, now: number, enabled: boolean) {
   return { ...query, result };
 }
 
-export function useDiscovery(viewer: string, returning?: { interests: Look[]; openingAds: string[] }, enabled = true) {
+export function useDiscovery(viewer: string, returning?: { interests: Look[]; openingAds: string[]; firstAd?: string }, enabled = true) {
   const { looks, progress } = useFindsHistory();
   // Hold the opening order while the reader is here, including when a
   // detail closes. Deliberate opens influence the next visit.
@@ -85,6 +85,7 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
     ? returning.interests.filter(l => looks.some(other => other.id === l.id)) : looks);
   const [inquiry, setInquiry] = useState(returning ? undefined : progress?.step);
   const [openingAds, setOpeningAds] = useState<string[]>(returning?.openingAds ?? []);
+  const [shelf, setShelf] = useState<{ first?: string } | undefined>(returning?.firstAd ? { first: returning.firstAd } : undefined);
   const [now, setNow] = useState(Date.now);
   const board = useQuery({ ...options, enabled, queryKey: ['discover', viewer, 'board'],
     queryFn: async ({ signal }) => readPulseAuctions(await loadPool('auctions', signal)) });
@@ -108,12 +109,15 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
     };
   }, [board.dataUpdatedAt, classifieds.dataUpdatedAt]);
 
+  // A dismissed or superseded question can't move an incoming ad.
+  // After showing one, keep its position through a read and Back.
+  const scope = followProjects(inquiry) && inquiry !== progress?.step ? undefined : inquiry;
   const selection = useMemo(() => {
     const auctions = readAuctions(board.data?.auctions || [], board.data?.syncedAt ?? null, now);
     const asks = readClassifieds(classifieds.data || [], interests, Math.max(now, classifieds.dataUpdatedAt));
     const all: Find[] = [...auctions, ...asks];
-    return { ...arrange(auctions, asks, now, interests, openingAds, inquiry), all };
-  }, [board.data, classifieds.data, classifieds.dataUpdatedAt, interests, now, openingAds, inquiry]);
+    return { ...arrange(auctions, asks, now, interests, openingAds, scope, shelf), all };
+  }, [board.data, classifieds.data, classifieds.dataUpdatedAt, interests, now, openingAds, scope, shelf]);
 
   // If both responses are close, don't flash three ads as features,
   // then prepend them to a scroll-snapped shelf. On a slow auction read
@@ -128,16 +132,20 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
 
   // A concrete donor or project search gets the same short grace period.
   // Never replace a visible auction when the offer board arrives late.
-  const waitingForOffers = !!selection.lead.length && followProjects(inquiry) && classifieds.isLoading;
+  const auctionFirst = !shelf && selection.lead[0]?.kind === 'auction' && followProjects(scope);
+  const waitingForOffers = auctionFirst && classifieds.isLoading;
   useEffect(() => {
-    if (!waitingForOffers) return;
-    const timer = window.setTimeout(() => setInquiry(undefined), 500);
+    if (!auctionFirst) return;
+    const timer = window.setTimeout(() => setShelf({}), waitingForOffers ? 500 : 0);
     return () => clearTimeout(timer);
-  }, [waitingForOffers]);
+  }, [auctionFirst, waitingForOffers]);
+  useEffect(() => {
+    if (selection.firstAd && !shelf?.first) setShelf({ first: selection.firstAd });
+  }, [selection.firstAd, shelf]);
 
   return { ...selection, lead: waiting || waitingForOffers ? [] : selection.lead, openingAds, interests, now, board, classifieds,
-    restart: () => { setInterests(looks); setOpeningAds([]); setInquiry(progress?.step); },
-    reset: () => { setInterests([]); setOpeningAds([]); setInquiry(undefined); },
+    restart: () => { setInterests(looks); setOpeningAds([]); setInquiry(progress?.step); setShelf(undefined); },
+    reset: () => { setInterests([]); setOpeningAds([]); setInquiry(undefined); setShelf(undefined); },
     retry: () => { void board.refetch(); void classifieds.refetch(); } };
 }
 

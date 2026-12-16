@@ -1169,6 +1169,42 @@ it('does not attach a prior question to a home ad outside the chosen seller scop
   expect(history().progress.step).not.toHaveProperty('filters');
 });
 
+it.each([false, true])('keeps the visible auction and follows the question on a late shelf (dismissed %s)', async dismissed => {
+  vi.useFakeTimers();
+  const { rows } = primeReviewedAd();
+  const key = ['discover', visitor(), 'classifieds'];
+  const [unrelated] = client.getQueryData<object[]>(key)!;
+  const match = { ...unrelated, vehicle_id: lot(5).id, event_id: lot(6).id, model: 'Orchard', image: rows[1].image,
+    url: rows[1].url, observation_id: lot(8).id, project: { ...rows[1].project, facts: ['body'] } };
+  client.removeQueries({ queryKey: key });
+  sessionStorage.setItem(visitor(), JSON.stringify({ looks: [], privateEbay: false,
+    progress: { at: now - 1000, step: { kind: 'browse', filters: 'seller=only&need=body' } } }));
+  await draw();
+  await act(() => vi.advanceTimersByTimeAsync(550));
+  const photo = host.querySelector('.df-feature-photo');
+  expect(photo?.getAttribute('aria-label')).toContain('1975 Ford');
+  if (dismissed) await click('[aria-label="Dismiss reminder"]');
+  const show = (ads: object[]) => act(async () => {
+    client.setQueryData(key, ads);
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  await show([unrelated, match]);
+  const first = () => host.querySelector('.df-shelf .df-identity')?.textContent;
+  expect(host.querySelector('.df-feature-photo')).toBe(photo);
+  expect(photo?.getAttribute('aria-label')).toContain('1975 Ford');
+  expect(first()).toContain(dismissed ? 'F-100' : 'Orchard');
+  expect(host.querySelector('.df-shelf')?.querySelectorAll('.df-read')).toHaveLength(2);
+  if (dismissed) return;
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('dialog .df-question')?.textContent).toMatch(/panels/);
+  await click('dialog .df-provenance ~ .df-evidence summary');
+  await click('dialog [aria-label="Close"]');
+  expect(first()).toContain('Orchard');
+  await show([unrelated]);
+  expect(first()).toContain('F-100');
+  expect(host.querySelector('.df-shelf')?.textContent).not.toContain('Orchard');
+});
+
 it('keeps a filtered Discover ad usable while waiting, including when a different national offer arrives', async () => {
   const full = primeReviewedAd();
   await draw('/?tab=projects&seller=only&view=donor');

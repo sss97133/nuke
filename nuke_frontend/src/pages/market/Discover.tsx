@@ -11,7 +11,7 @@ import { useNotebook } from './findNotebook';
 import { useDiscovery, useListingExcerpt, usePhotoSwipe, useProjects } from './useDiscovery';
 import { useFindsHistory, useNoteLook, useRecordStep } from './useFinds';
 import { reading, withinPair } from './discoveryGuide';
-import { homeInquiry } from './projectRead';
+import { homeInquiry, shortAdQuote } from './projectRead';
 import { DiscoveryReminder } from './DiscoveryReminder';
 import type { Look } from './finds';
 import { sourceName } from './useCapturedListings';
@@ -99,7 +99,8 @@ function useNearViewport(ref: RefObject<HTMLElement | null>, margin = '320px 0px
 function Snippet({ item, now }: { item: Find; now: number }) {
   const ref = useRef<HTMLSpanElement>(null);
   const visible = useNearViewport(ref);
-  const detail = useListingExcerpt(item, now, visible)?.detail;
+  const excerpt = useListingExcerpt(item, now, visible);
+  const detail = shortAdQuote(item, excerpt) ?? excerpt?.detail;
   return <span ref={ref} className={detail ? 'df-snippet' : undefined}>{detail && '“' + detail + '”'}</span>;
 }
 
@@ -218,7 +219,7 @@ function NoStories({ loading, unavailable, retry }: {
   </div>;
 }
 
-type Visit = { interests: Look[]; openingAds: string[]; story: string; projectKeys: string; top: number; offsets: Record<string, number>; archiveFirst: boolean };
+type Visit = { interests: Look[]; openingAds: string[]; firstAd?: string; story: string; projectKeys: string; top: number; offsets: Record<string, number>; archiveFirst: boolean };
 
 function FrontPage({ viewer }: { viewer: string }) {
   const navigate = useNavigate();
@@ -256,7 +257,7 @@ function FrontPage({ viewer }: { viewer: string }) {
   const noteLook = useNoteLook();
   const record = useRecordStep();
   const book = useNotebook(viewer);
-  const { board, classifieds, lead, sections: shelves, all: home, now, retry, interests, openingAds, reset, restart } = useDiscovery(viewer, visit, !projects);
+  const { board, classifieds, lead, sections: shelves, all: home, now, retry, interests, openingAds, firstAd, reset, restart } = useDiscovery(viewer, visit, !projects);
   const directAd = linked && !notebook && key.startsWith('ask.') &&
     home.some(f => f.key === key && f.kind === 'ask' && f.row.reviewedAt == null);
   const research = useProjects(viewer, now, projects || directAd ||
@@ -340,7 +341,7 @@ function FrontPage({ viewer }: { viewer: string }) {
     ? () => { void lookup.refetch({ cancelRefetch: false }); } : undefined;
   const remember = () => {
     pageTop.current[notebook ? 'book' : projects ? 'projects' : 'home'] = window.scrollY;
-    client.setQueryData<Visit>(visitKey, { interests, openingAds, story, projectKeys, top: window.scrollY, offsets: { ...offsets }, archiveFirst });
+    client.setQueryData<Visit>(visitKey, { interests, openingAds, firstAd, story, projectKeys, top: window.scrollY, offsets: { ...offsets }, archiveFirst });
   };
   const step = (item: Find, source: boolean) => {
     if (projects && withinPair(params, item.key)) return;

@@ -145,14 +145,20 @@ export function homeInquiry(item: Find, step?: Step) {
 
 // Quote the reader's complete, already screened excerpt so a caveat
 // stays beside the claim. Never search the unscreened ad for extra copy.
+export function shortAdQuote(item: Find, excerpt?: Excerpt | null) {
+  if (item.kind !== 'ask' || !item.review || item.source !== 'craigslist' || !excerpt?.text || excerpt.text.length > 110 ||
+      !excerpt.observation || excerpt.observation !== item.row.observation_id) return;
+  return excerpt.text;
+}
+
 export function homeQuote(item: Project, need?: ProjectNeed, excerpt?: Excerpt | null) {
-  if (!need || item.source !== 'craigslist' || !excerpt?.text || excerpt.text.length > 110 ||
-      excerpt.observation !== item.row.observation_id) return;
+  const text = shortAdQuote(item, excerpt);
+  if (!need || !text) return;
   const topic = need.value === 'body' ? /\b(body|bodywork|panels?)\b/i
     : need.value === 'clean_title' ? /\btitle\b/i
     : need.value === 'running' ? /\b(runs?|running|starts?|started)\b/i
     : /\b(whole|complete|entire)\b/i;
-  if (topic.test(excerpt.text)) return excerpt.text;
+  if (topic.test(text)) return text;
 }
 
 // Explain the order returned by the reader. A higher asking price is
