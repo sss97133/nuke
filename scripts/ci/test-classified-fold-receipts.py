@@ -748,9 +748,84 @@ def transmission_checks(run, sql, defs, basis, setup, fixture, call, leads, disc
                          reader + ")->'" + key + "') r order by 1;rollback;")
             check("repair vs completed work " + role + " " + reader + "\n"
                   + "\n".join(sorted(set(result.splitlines()) ^ set(expected.splitlines()))), result == expected)
+    display_name_checks(run, sql, defs, basis, setup, fixture, call, leads, discovery)
     run("-f", down, "-f", down)
     check("transmission rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
 
+
+def display_name_checks(run, sql, defs, basis, setup, fixture, call, leads, discovery):
+    """Same listing on each surface, with a separate search event and a detail event."""
+    up = "supabase/migrations/20261216054800_classified_display_names.sql"
+    down = "supabase/rollbacks/20261216054800_classified_display_names_down.sql"
+    before, prior = sql(defs), sql(basis)
+    run("-f", up, "-f", up)
+
+    # Reuse the Craigslist row, including its real pointer rules. Change only
+    # what the public reader can see about its name and the matching title.
+    prefix, data = setup.split("from (values ")
+    _, suffix = data.split(") t(i,ad)")
+    ads = (prefix + "from (values (29,'Project car. Clean title.')) t(i,ad)" + suffix)
+    ads = ads.replace("i>80", "i>0").replace("'model','Truck'", "'model',current_setting('fixture.raw')")
+    ads += fixture + """
+        create table public.canonical_makes as select 'TEST'::text as canonical_name,'Tst'::text as short_name;
+        grant select on public.canonical_makes to anon,authenticated;
+        alter view public.vehicles rename to fixture_vehicles;
+        create view public.vehicles with (security_invoker=true) as
+          select v.*,1989 as year,'Test' as make,current_setting('fixture.raw') as model,
+                 current_setting('fixture.normalized') as normalized_model,
+                 case when current_setting('fixture.problem')='source' then 'verified'
+                      else 'title_only_card' end as model_source
+          from fixture_vehicles v;
+        alter view public.vehicle_events rename to fixture_events;
+        create view public.vehicle_events with (security_invoker=true) as
+          with f as (select *,current_setting('fixture.problem') problem from fixture_events)
+          select e.*,null::text as source_listing_id from fixture_events e
+          union all
+          select md5('card'||n)::uuid,case when problem='id' then md5('wrong')::uuid else vehicle_id end,
+            source_platform,case when problem='url' then source_url||'x' else source_url end,
+            case when problem='price' then 1333 else current_price end,event_type,
+            case when problem='sold' then 'sold' else event_status end,ended_at,
+            jsonb_build_object('card_title',current_setting('fixture.title'),'private','hidden-title-data'),
+            case when problem='token' then 'card:abcd2' else 'card:abcd' end
+          from f,generate_series(1,case when problem='multiple' then 2 else 1 end) n
+          where problem<>'missing';
+        grant select on public.vehicles,public.vehicle_events to anon,authenticated;"""
+    cases = [
+        ("Sport 2", "Sport", "1989 Test Sport 2 Door Coupe T Top", "Sport"),
+        ("nova 2", "Nova", "1989 Tst nova 2 door project car", "nova"),
+        ("Sport 2", "Sport", "1989 Other Sport 2 Door Coupe T Top", "Sport 2"),
+        ("Trail 4", "Trail", "*****1989 Test Trail 4-Door 4x4 Mechanics Special*****", "Trail"),
+        ("Trail Sport 4", "Trail", "1989 Test Trail Sport 4 x 4", "Trail Sport 4x4"),
+        ("C250 coupe 1", "C-Class", "1989 Test C250 coupe. $1,029 cash deal", "C250 coupe"),
+        ("C250 coupe 1", "C-Class", "1989 Test C250 coupe. $1,099 cash deal", "C250 coupe 1"),
+        ("911 Targa 4", "911", "1989 Test 911 Targa 4 (Certificate of Destruction)", "911 Targa 4"),
+        ("Model 3", "Model 3", "1989 Test Model 3", "Model 3"),
+        ("Discovery 4", "Discovery 4", "1989 Test Discovery 4 door SUV", "Discovery 4"),
+        ("Trail 4", "Trail", "1989 Test Trail 4 door parts for sale", "Trail 4"),
+        ("Trail 4", "Trail", "1988 Test Trail 4 door sedan", "Trail 4"),
+        ("Trail 4", "Trail", "1989 Test van / 1989 Test Trail 4 door SUV", "Trail 4"),
+        ("Trail 4", "Trail", "1989 Test Trail 2 door coupe", "Trail 4"),
+        ("Trail 4", "Trail", "1989 Test Trail 4 speed manual", "Trail 4"),
+    ]
+    examples = [(a, b, t, "ok", expected) for a, b, t, expected in cases]
+    examples += [(*cases[0][:3], issue, cases[0][0])
+                 for issue in ("source", "id", "url", "price", "token", "sold", "missing", "multiple")]
+    for role in ["anon", "authenticated"]:
+        query = [ads, "set local role " + role + ";"]
+        for raw, standard, title, problem, _ in examples:
+            query.append(f"""set local fixture.raw='{raw}';set local fixture.normalized='{standard}';
+              set local fixture.title='{title}';set local fixture.problem='{problem}';
+              with boards as materialized (select {call}) a,{leads}) b,{discovery}) c)
+              select a#>>'{{rows,0,model}}',b#>>'{{rows,0,model}}',c#>>'{{rows,0,model}}',c#>>'{{reviews,0,model}}',
+                c#>>'{{reviews,0,project,seller}}',c#>>'{{reviews,0,project,call}}',c#>>'{{rows,0,asking_price}}',
+                jsonb_array_length(c->'rows'),c::text not like '%hidden-title-data%'
+              from boards;""")
+        expected = ["|".join([label] * 4 + ["project", "open", "1029", "1", "t"]) for *_, label in examples]
+        observed = sql("\n".join(query) + "rollback;").splitlines()
+        mismatch = [(x, y, z) for x, y, z in zip(examples, expected, observed) if y != z]
+        check("display names, both halves of the same offer " + role + " " + str(mismatch[:3]), observed == expected)
+    run("-f", down, "-f", down)
+    check("display name rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
 
 
 def parts_only_checks(run, sql):
