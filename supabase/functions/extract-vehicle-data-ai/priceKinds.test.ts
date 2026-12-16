@@ -1,5 +1,5 @@
 // Run: deno test --allow-read=supabase/functions/extract-vehicle-data-ai/fixtures supabase/functions/extract-vehicle-data-ai/priceKinds.test.ts
-import { extractPageFacts, factsPreamble, htmlToText } from "./pageFacts.ts";
+import { declaredAskFor, extractPageFacts, factsPreamble, htmlToText } from "./pageFacts.ts";
 import { kindsOfAmount, resolveListing } from "./priceKinds.ts";
 
 function equal(actual: unknown, expected: unknown) {
@@ -8,7 +8,8 @@ function equal(actual: unknown, expected: unknown) {
 const textOf = (n: string) => {
   const html = Deno.readTextFileSync(new URL(`./fixtures/${n}`, import.meta.url));
   const f = extractPageFacts(html);
-  return { text: factsPreamble(f) + htmlToText(html), f };
+  const t = htmlToText(html);
+  return { text: factsPreamble(f, declaredAskFor(f, t)) + t, f, offerNotAsk: f.declaredAskingFrom === "schema_offer" && declaredAskFor(f, t) === null ? f.declaredAsking : null };
 };
 
 Deno.test("a live auction's current bid is a bid, not an asking price (the Senna that landed with a null ask)", () => {
@@ -79,4 +80,21 @@ Deno.test("labels are read nearest the amount, before or after it", () => {
   equal(kindsOfAmount("Estimate $80,000 - $100,000", 80000), ["estimate"]);
   equal(kindsOfAmount("Total Price: $24,750", 24750), ["asking"]);
   equal(kindsOfAmount("For $24,750 Introducing", 24750), ["asking"]);
+});
+
+Deno.test("ACC auction: the schema.org offer claimed as an ask is dropped even when the state is unknown; the bid stays a bid", () => {
+  const { text, f, offerNotAsk } = textOf("acc-auction-1932-ford.html");
+  const r = resolveListing({ asking_price: 94000, current_bid: 35000, listing_state: "unknown" }, text, null, offerNotAsk);
+  equal([r.asking_price, r.current_bid], [null, 35000]);
+  equal(f.declaredAsking, 94000);
+});
+
+Deno.test("ACC sold auction: the schema.org offer is not an ask", () => {
+  const { text, offerNotAsk } = textOf("acc-sold-riviera.html");
+  equal(resolveListing({ asking_price: 9200, listing_state: "unknown" }, text, null, offerNotAsk).asking_price, null);
+});
+
+Deno.test("ACC buy-now: the schema.org offer is the ask", () => {
+  const { text, f } = textOf("acc-buy-now-harley.html");
+  equal(resolveListing({ asking_price: 34900, listing_state: "for_sale" }, text, f.declaredAsking, null).asking_price, 34900);
 });
