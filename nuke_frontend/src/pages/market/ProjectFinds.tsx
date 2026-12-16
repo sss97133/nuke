@@ -1,18 +1,22 @@
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, Columns2, SlidersHorizontal } from 'lucide-react';
 import { PrefetchLink } from '../../components/PrefetchLink';
+import { sellerRole } from './listingLabels';
 import type { ProjectCoverage } from '../../lib/projectBoard';
 import { Identity, Photo, Save, type Actions } from './FindReader';
+import type { Reference } from './findNotebook';
 import { Sheet } from './FindSheet';
 import { clockLabel, nameOf, type Project } from './homeFinds';
-import { assessment, filterProjects, question, reason, reported, seller } from './projectRead';
+import { assessment, filterProjects, question, reason, reported, seller, studyPair } from './projectRead';
 import { sourceName } from './useCapturedListings';
 import type { useProjects } from './useDiscovery';
 import './ProjectFinds.css';
 
+const FieldNote = lazy(() => import('./FieldNote'));
 const path = '/?tab=projects';
-const place = (p: Project) => [p.row.city, p.row.region].filter(Boolean).join(', ');
+const pairKey = (items: Project[]) => items.map(p => p.key).join('~');
+const place = (p: Project) => [[p.row.city, p.row.region].filter(Boolean).join(', '), sellerRole(p.row)].filter(Boolean).join(' · ');
 type Query = ReturnType<typeof useProjects>;
 
 function Judgment({ item: { review } }: { item: Project }) {
@@ -23,19 +27,23 @@ function Judgment({ item: { review } }: { item: Project }) {
   </span>;
 }
 
-export function ProjectPreview({ items, loading, remember }: {
-  items: Project[]; loading: boolean; remember: () => void;
+export function ProjectPreview({ items, loading, retain, remember }: {
+  items: Project[]; loading: boolean; retain: (keys: string) => void; remember: () => void;
 }) {
   const donor = items.find(f => f.review.call === 'donor');
   const build = items.find(f => f.review.call === 'project');
-  const chosen = [...new Set([donor, build, ...items].filter((f): f is Project => !!f))].slice(0, 2);
+  const pair = studyPair(items);
+  const chosen = pair?.items ?? [...new Set([donor, build, ...items].filter((f): f is Project => !!f))].slice(0, 2);
+  const two = chosen.length === 2 && chosen[0].id !== chosen[1].id && chosen[0].url !== chosen[1].url;
+  const keys = two ? pairKey(chosen) : '';
+  useLayoutEffect(() => { if (keys) retain(keys); }, [keys, retain]);
   return <section className="df-project-preview" aria-label="Parts cars and projects">
     <h2><PrefetchLink to={path} onClick={remember}>Parts cars &amp; projects <ChevronRight /></PrefetchLink></h2>
     <div className="df-project-picks">
       {chosen.map(f => <PrefetchLink to={path + '&find=' + f.key} key={f.key} onClick={remember}>
         <span className="df-thumb"><Photo item={f} /></span>
         <span>
-          <strong>{f.headline} · {f.row.region}</strong>
+          <strong>{[f.headline, f.row.region, sellerRole(f.row)].filter(Boolean).join(' · ')}</strong>
           <span className="df-identity"><Identity item={f} /></span>
           <Judgment item={f} />
         </span>
@@ -43,6 +51,9 @@ export function ProjectPreview({ items, loading, remember }: {
       {!chosen.length && loading && <div role="status" aria-label="Loading parts cars"><span className="df-thumb" /></div>}
     </div>
     <div className="df-project-links">
+      {two && <PrefetchLink className="df-link" to={path + '&pair=' + keys}
+        state={{ compareFromGrid: true }} onClick={remember}>
+        <Columns2 /> {pair?.label ?? 'Compare these two'}</PrefetchLink>}
       <PrefetchLink className="df-link" to={path} onClick={remember}>Browse the US <ArrowRight /></PrefetchLink>
       <PrefetchLink className="df-link" to={path + '&seller=only'} onClick={remember}>Seller says parts only <ArrowRight /></PrefetchLink>
     </div>
@@ -58,6 +69,8 @@ function Coverage({ sample: s, asOf, current }: { sample: ProjectCoverage; asOf:
       We sampled {s.sampled} across {regions}. This covers a slice of the market.</p>
     <p>In each state and DC we take up to six of the lowest asking prices and up to ten unusually low asks
       in the bottom tenth for comparable vehicles. We count each vehicle once and skip asks below $100 and common placeholder prices.</p>
+    {s.added != null && <p>We also checked up to 160 of the newest low asks from the classifieds.
+      After removing overlaps, those added {s.added} to the sample and {s.added_matching} to the results.</p>}
     <p>{s.with_photo} passed the photo and listing checks. We linked {s.with_account} to a public ad,
       found relevant language in {s.with_signal} and assessed {s.assessed}. {s.matching} still matched the recorded price and status.
       {current < s.matching && ' Showing ' + current + ' from the first ' + Math.min(200, s.matching) + ' after checking links and dates.'}</p>
@@ -71,22 +84,29 @@ function Coverage({ sample: s, asOf, current }: { sample: ProjectCoverage; asOf:
 
 const views = [['', 'All'], ['donor', 'Donors'], ['project', 'Projects'], ['open', 'Unclear']] as const;
 
-function Comparison({ pair, close, actions }: { pair: Project[]; close: () => void; actions: Actions }) {
+function Comparison({ pair, close, actions, write }: {
+  pair: Project[]; close: () => void; actions: Actions; write: (sources: Reference[]) => void;
+}) {
+  const saved = pair.filter(item => actions.book.pages.some(p => p.key === item.key)).length;
+  const start = () => {
+    const sources = actions.book.collect(pair);
+    if (sources) write(sources);
+  };
   const row = (label: string, value: (item: Project) => ReactNode) =>
     <div className="df-side-row"><h3>{label}</h3>{pair.map(p => <div key={p.key}>{value(p)}</div>)}</div>;
-  return <Sheet title="Compare listings" close={close} changed={pair.map(p => p.key).join('~')}>
+  return <Sheet title="Compare listings" close={close} changed={pairKey(pair)}>
     <div className="df-sheet-text df-pair">
-      <h2>Side by side</h2>
+      <h2>{studyPair(pair)?.question ?? 'Side by side'}</h2>
       <div className="df-side-row df-pair-cars">{pair.map(p => <div key={p.key}>
         <button type="button" className="df-read" onClick={() => actions.open(p)} aria-label={'Read ' + nameOf(p)}>
-          <span className="df-thumb"><Photo item={p} /></span>
+          <span className="df-thumb"><Photo item={p} priority /></span>
           <span className="df-identity"><Identity item={p} /></span>
           <span className="df-pair-price">{p.headline}</span><span>{place(p)}</span>
         </button>
         <Save item={p} book={actions.book} label />
       </div>)}</div>
       {row('Nuke’s take', p => <><strong>{assessment(p.review)}</strong>{reason(p.review)}</>)}
-      {row('Seller’s description', p => seller(p.review) || 'No label found')}
+      {pair.some(p => seller(p.review)) && row('Seller’s description', p => seller(p.review) || 'No label found')}
       {row('Reported in the ad', p => reported(p.review) || 'Condition unclear')}
       {row('Next question', p => question(p.review))}
       {row('Sources', p => <>
@@ -94,6 +114,13 @@ function Comparison({ pair, close, actions }: { pair: Project[]; close: () => vo
         <span>{clockLabel(p, actions.now)}</span>
         <button type="button" className="df-link" onClick={() => actions.open(p)}>Read ad <ArrowRight /></button>
       </>)}
+      <div className="df-write-pair">
+        <button type="button" className="df-primary" onClick={start}>
+          {saved === 2 ? 'Write about both' : saved ? 'Save the other and write' : 'Save both and write'} <ArrowRight size={17} />
+        </button>
+        <small>{saved ? 'Uses the versions already saved in this browser. Check dates before sharing.'
+          : 'Keeps both ads in your notebook in this browser. Nothing is published.'}</small>
+      </div>
       {actions.book.error && <p role="alert">{actions.book.error}</p>}
     </div>
   </Sheet>;
@@ -106,29 +133,31 @@ export function ProjectFinds({ query, actions, remember }: { query: Query; actio
   const location = useLocation();
   const params = new URLSearchParams(location.search);
   const [picked, pick] = useState('');
+  const [writing, setWriting] = useState<Reference[] | null>(null);
   const [more, expand] = useState(false);
   const added = Number(params.has('need')) + Number(params.has('order'));
   const selected = items.find(f => f.key === picked);
   const comparing = params.get('pair');
   const keys = comparing?.split('~', 3) ?? [];
   const pair = keys.length === 2 ? keys.flatMap(key => items.find(f => f.key === key) ?? []) : [];
-  const complete = pair.length === 2 && pair[0].id !== pair[1].id;
+  const complete = pair.length === 2 && pair[0].id !== pair[1].id && pair[0].url !== pair[1].url;
   const { matches, shown, choice } = filterProjects(items, params);
+  const idea = !selected && !comparing && studyPair(shown);
   const filter = (key: string, value: string) => {
     if (value) params.set(key, value);
     else params.delete(key);
     navigate('?' + params, { replace: true, preventScrollReset: true });
   };
-  const compare = (item: Project) => {
-    if (!selected || selected.key === item.key) {
-      pick(selected ? '' : item.key);
-      return;
-    }
+  const openPair = (both: Project[]) => {
     remember();
-    params.set('pair', selected.key + '~' + item.key);
+    params.set('pair', pairKey(both));
     navigate('?' + params, { state: { compareFromGrid: true, discoveryEntry: location.state?.discoveryEntry ?? location.key },
       preventScrollReset: true });
     pick('');
+  };
+  const compare = (item: Project) => {
+    if (!selected || selected.key === item.key) pick(selected ? '' : item.key);
+    else openPair([selected, item]);
   };
   const close = () => {
     if (location.state?.compareFromGrid) navigate(-1);
@@ -168,6 +197,8 @@ export function ProjectFinds({ query, actions, remember }: { query: Query; actio
           </div>
         </div>
       </div>
+      {idea && <button className="df-link df-study" type="button" onClick={() => openPair(idea.items)}>
+        <Columns2 /> {idea.label} <ArrowRight /></button>}
       {selected && <div className="df-choosing" role="status">
         <span><strong>{nameOf(selected)}</strong> · Choose another car to compare</span>
         <button type="button" className="df-link" onClick={() => pick('')}>Cancel</button>
@@ -194,7 +225,11 @@ export function ProjectFinds({ query, actions, remember }: { query: Query; actio
           </button>
         </article>)}
       </div>
-      {complete && !params.has('find') && <Comparison pair={pair} close={close} actions={actions} />}
+      {complete && !params.has('find') && !writing &&
+        <Comparison pair={pair} close={close} actions={actions} write={setWriting} />}
     </>}
+    {writing && <Suspense fallback={<p role="status">Opening field note…</p>}>
+      <FieldNote book={actions.book} initial={writing} close={() => setWriting(null)} />
+    </Suspense>}
   </section>;
 }

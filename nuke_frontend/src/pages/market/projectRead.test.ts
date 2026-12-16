@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { projectCoverage, readAssessment, type Assessment } from '../../lib/projectBoard';
+import { leadMethod, projectCoverage, readAssessment, type Assessment } from '../../lib/projectBoard';
 import { citation, clip, pagesFrom, readingList } from './findNotebook';
 import { readProject, related, type Project } from './homeFinds';
-import { assessmentReceipt, filterProjects, question, reason } from './projectRead';
+import { assessmentReceipt, filterProjects, question, reason, studyPair } from './projectRead';
 import type { AskRow } from './useAskBoard';
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
@@ -94,4 +94,31 @@ describe('project assessment contract', () => {
     expect(read('')).toEqual([id(1),id(2),id(3),id(4)]);
     expect(related(items[1], items).items).toEqual([items[3]]);
   });
+});
+
+it('treats a missing drivetrain as the reported condition without naming a missing engine', () => {
+  const r: Assessment = { ...review, seller: null, facts: ['missing_drivetrain', 'title_issue'],
+    by_board: true, by_price: false, whole: false };
+  expect(readAssessment(r)).toBeNull();
+  expect(readAssessment(r, leadMethod)).toEqual(r);
+  expect(readAssessment({ ...r, by_share: true }, leadMethod)).toBeNull();
+  expect(readAssessment({ ...r, by_board: false }, leadMethod)).toBeNull();
+  expect(reason(r)).toMatch(/drivetrain/);
+  expect(reason(r)).not.toMatch(/engine|transmission/i);
+  expect(question(r)).toContain('paperwork');
+  expect(assessmentReceipt(r)).toContain('Nuke’s take (v2)');
+  expect(assessmentReceipt(review)).toContain('Nuke’s take (v1)');
+});
+
+it('offers a model comparison before the label comparison and never pairs a car with itself', () => {
+  const donor = readProject(ad(1), now, now)!;
+  const unclear = readProject(ad(2, { call: 'open', facts: ['engine'], whole: false }), now, now)!;
+  const repair = readProject(ad(3, { seller: 'options', call: 'project', facts: ['running','rear'] }), now, now)!;
+  expect(studyPair([donor, unclear])?.label).toContain('“parts only”');
+  expect(studyPair([donor, unclear, { ...repair, model: 'TRUCK' }])?.items.map(f => f.id)).toEqual([donor.id, repair.id]);
+  expect(studyPair([donor, { ...repair, make: 'Other' }])).toBeNull();
+  expect(studyPair([donor, { ...repair, model: 'Truck SE' }])).toBeNull();
+  expect(studyPair([donor, { ...repair, id: donor.id }])).toBeNull();
+  expect(studyPair([donor, { ...repair, url: donor.url }])).toBeNull();
+  expect(studyPair([donor, { ...unclear, review: donor.review }])).toBeNull();
 });

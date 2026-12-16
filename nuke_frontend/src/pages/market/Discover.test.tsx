@@ -583,7 +583,8 @@ it('keeps a structured parts-car condition even when the matched account is unav
   client.setQueryData(['market-row-specs', lot(3).id], []);
   await draw();
   await click('.df-shelf .df-read');
-  expect(host.querySelector('dialog')?.textContent).toContain('parts car');
+  expect(host.querySelector('.df-condition')?.textContent).toContain('Listed as parts car');
+  expect(host.querySelector('dialog')?.textContent).toContain('Listed as parts car');
   expect(host.querySelector('dialog')?.textContent).not.toMatch(/Only the search|below/);
   expect(host.querySelector('dialog a[href*="#listing-"]')).toBeNull();
   expect(host.querySelector('dialog a[href^="https://www.facebook.com/"]')).not.toBeNull();
@@ -821,4 +822,116 @@ it('preserves both edits if a newer field note is already stored before the tab 
   expect(current[0].note).toBe('My new idea');
   expect(current[0].references).toEqual(entry.references);
   expect(button().textContent).toBe('Saved');
+});
+
+it('moves from a suggested comparison to two citations in one write and keeps the editor after expiry', async () => {
+  const projects = primeProjects();
+  await draw('/?tab=projects&seller=only');
+  expect(host.querySelector('.df-study')?.textContent).toContain('Compare two “parts only” ads');
+  await click('.df-study');
+  expect(host.querySelector('dialog h2')?.textContent).toContain('What’s left?');
+  const save = vi.spyOn(localStorage, 'setItem');
+  await act(async () => { host.querySelector<HTMLElement>('.df-write-pair button')!.click(); await import('./FieldNote'); });
+  expect(save.mock.calls.filter(([key]) => key === notebook())).toHaveLength(1);
+  const pages = pagesFrom(localStorage.getItem(notebook()));
+  expect(pages.map(p => p.url)).toEqual(projects.rows.slice(0, 2).map(row => row.url));
+  expect(host.querySelectorAll('.df-choice input:checked')).toHaveLength(2);
+  const title = host.querySelector<HTMLInputElement>('.df-field-text input')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Two takes');
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    client.setQueryData(['discover', visitor(), 'projects'], { ...projects, asOf: now - 20 * 60_000 });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(host.querySelector('.df-project-grid')).toBeNull();
+  expect(host.querySelector<HTMLInputElement>('.df-field-text input')?.value).toBe('Two takes');
+  await click('.df-field-controls .df-secondary');
+  const entry = pagesFrom(localStorage.getItem(notebook()))[0];
+  expect(entry.title).toBe('Two takes');
+  expect(entry.references).toEqual(pages.map(({ key, savedAt }) => ({ key, savedAt })));
+  await click('.df-field-controls .df-primary');
+  expect(host.querySelectorAll('.df-cited')).toHaveLength(2);
+  expect(host.querySelector('.df-field')!.textContent).not.toContain('Jane');
+});
+
+it('never silently replaces a saved price or includes earlier writing when collecting both ads', async () => {
+  primeProjects();
+  await draw('/?tab=projects&seller=only');
+  await click('.df-study');
+  await click('.df-pair-cars .df-save');
+  const entry = pagesFrom(localStorage.getItem(notebook()))[0];
+  const changed = { ...entry, savedAt: entry.savedAt - 100, note: 'Unshared writing',
+    receipt: { ...entry.receipt!, text: '$240 asking' } };
+  localStorage.setItem(notebook(), JSON.stringify([changed]));
+  await click('.df-write-pair button');
+  expect(host.querySelector('.df-pair [role="alert"]')?.textContent).toContain('notebook changed');
+  expect(pagesFrom(localStorage.getItem(notebook()))).toEqual([changed]);
+  await act(async () => { host.querySelector<HTMLElement>('.df-write-pair button')!.click(); await import('./FieldNote'); });
+  expect(pagesFrom(localStorage.getItem(notebook()))[1]).toEqual(changed);
+  expect(host.querySelector('.df-field')?.textContent).toContain('$240 asking');
+  expect(host.querySelector('.df-field')?.textContent).not.toContain('Unshared writing');
+  expect(host.querySelectorAll('.df-choice input:checked')).toHaveLength(2);
+  expect(host.querySelector<HTMLInputElement>('.df-choice label:nth-of-type(2) input')?.checked).toBe(false);
+  await click('dialog button[aria-label="Close"]');
+  expect(host.querySelector('.df-write-pair')?.textContent).toContain('Write about both');
+  const save = vi.spyOn(localStorage, 'setItem');
+  await click('.df-write-pair button');
+  expect(save.mock.calls.filter(([key]) => key === notebook())).toHaveLength(0);
+});
+
+it('leaves the comparison open if storage cannot keep both ads', async () => {
+  primeProjects();
+  await draw('/?tab=projects&seller=only');
+  await click('.df-study');
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw Error('Storage full'); });
+  await click('.df-write-pair button');
+  expect(host.querySelector('.df-pair [role="alert"]')?.textContent).toContain('Check storage');
+  expect(host.querySelector('.df-field')).toBeNull();
+  expect(pagesFrom(localStorage.getItem(notebook()))).toEqual([]);
+});
+
+it('compares the two visible homepage picks and closes back to the same shelf', async () => {
+  const projects = primeProjects();
+  const next = projects.rows.map((r, i) => i === 1 ? { ...r, project: { ...r.project, seller: 'options' } } : r);
+  client.setQueryData(['discover', visitor(), 'projects'], { ...projects, rows: next });
+  await draw();
+  const picks = Array.from(host.querySelectorAll<HTMLAnchorElement>('.df-project-picks a'))
+    .map(a => new URL(a.href).searchParams.get('find'));
+  const shortcut = host.querySelector<HTMLAnchorElement>('.df-project-links a[href*="pair="]')!;
+  expect(shortcut.textContent).toContain('Compare these two');
+  expect(picks).toHaveLength(2);
+  expect(new URL(shortcut.href).searchParams.get('pair')?.split('~')).toEqual(picks);
+  await act(() => shortcut.click());
+  expect(host.querySelector('dialog .df-pair')?.textContent).toContain('Donor candidate');
+  expect(host.querySelector('dialog .df-pair')?.textContent).toContain('Project candidate');
+  await click('button[aria-label="Close"]');
+  expect(host.querySelector('.df-project-picks')).toBeTruthy();
+  expect(host.querySelector('dialog')).toBeNull();
+});
+
+it('retains the shown pair when the same offer arrives late and gives way to changed terms', async () => {
+  vi.useFakeTimers();
+  const projects = primeProjects();
+  const classified = ['discover', visitor(), 'classifieds'];
+  client.removeQueries({ queryKey: classified });
+  api.rpc.mockReturnValue({ abortSignal: () => new Promise(() => {}) });
+  await draw();
+  const shortcut = () => host.querySelector<HTMLAnchorElement>('.df-project-links a[href*="pair="]')?.href;
+  const before = shortcut();
+  expect(before).toContain(lot(3).id);
+  await click('.df-project-links a[href*="pair="]');
+  await act(async () => {
+    primeAd(null);
+    client.setQueryData(classified, (rows: object[] = []) =>
+      rows.map(row => ({ ...row, asking_price: projects.rows[0].asking_price })));
+    await vi.advanceTimersByTimeAsync(35);
+  });
+  await click('button[aria-label="Close"]');
+  expect(shortcut()).toBe(before);
+  expect(host.querySelectorAll('.df-shelf[aria-label="From the classifieds"]')).toHaveLength(0);
+  await act(async () => { primeAd(null); await vi.advanceTimersByTimeAsync(35); });
+  expect(shortcut()).not.toContain(lot(3).id);
+  expect(host.querySelector('.df-shelf[aria-label="From the classifieds"]')?.textContent).toContain('$5,200');
 });

@@ -210,6 +210,8 @@
 .df-card-headline { display: block; margin-top: 14px; font-weight: 680; letter-spacing: -.03em; font-size: 19px; line-height: 1.23; }
 .df-card .df-identity { margin-top: 6px; font-size: 16px; }
 .df .df-info { display: flex; gap: 2px 6px; flex-wrap: wrap; font-size: 14px; color: var(--text-secondary); margin-top: 4px; }
+.df-brief { display: grid; width: 100%; gap: 2px; margin-top: 5px; line-height: 1.4; }
+.df-brief strong { color: var(--text); font-weight: 600; }
 .df-condition { color: var(--text); font-weight: 550; }
 .df-condition::first-letter { text-transform: uppercase; }
 .df-location:not(:empty) + .df-condition::before { content: '· '; }

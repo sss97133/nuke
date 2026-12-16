@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CANONICAL_APP_ORIGIN, getVehicleProfileUrl } from '../../hooks/usePageTitle';
-import { descriptionFor, keyFor, nameOf, profileFromKey, sourcePaths, type Excerpt, type Find } from './homeFinds';
+import { descriptionFor, keyFor, nameOf, profileFromKey, sourcePaths, type Excerpt, type Find, type Project } from './homeFinds';
 import { sourceLink, sourceName } from './useCapturedListings';
 import { assessmentReceipt } from './projectRead';
-import { listingCautions } from './listingLabels';
+import { listingCautions, sellerRole } from './listingLabels';
 import { askSample, type AskSample } from './askSample';
 
 export type Reference = { key: string; savedAt: number };
@@ -45,7 +45,7 @@ export function cues(text: string) {
 
 function receiptText(f: Find) {
   if (f.kind === 'auction') return f.title;
-  const terms = [f.headline, listingCautions(f.row), f.row.city, f.row.region].filter(Boolean).join(' · ');
+  const terms = [f.headline, sellerRole(f.row), listingCautions(f.row), f.row.city, f.row.region].filter(Boolean).join(' · ');
   return f.review ? terms + '\n' + assessmentReceipt(f.review) : terms;
 }
 
@@ -139,6 +139,11 @@ export function useNotebook(viewer: string) {
     return () => window.removeEventListener('storage', update);
   }, [key]);
 
+  const persist = (current: Page[]) => {
+    localStorage.setItem(key, JSON.stringify(current));
+    setPages(current);
+    setError('');
+  };
   const write = (target: string, page?: Page, base?: Reference) => {
     try {
       const stored = pagesFrom(localStorage.getItem(key));
@@ -160,17 +165,14 @@ export function useNotebook(viewer: string) {
         if (!valid(page)) throw Error('Invalid entry');
         current.unshift(page);
       }
-      localStorage.setItem(key, JSON.stringify(current));
-      setPages(current);
-      setError('');
+      persist(current);
       return true;
     } catch {
       setError('Couldn’t save changes in this browser. Check storage and try again.');
       return false;
     }
   };
-  const keep = (item: Find, note = '') => {
-    const previous = pages.find(p => p.key === item.key);
+  const pageFor = (item: Find, note: string, previous?: Page) => {
     const page = previous ? { ...previous, note, savedAt: Date.now() } : clip(item, note);
     // Editing a thought must not replace the original price or clock.
     // Keep a pointer only when the exact listing was already read.
@@ -185,9 +187,41 @@ export function useNotebook(viewer: string) {
           ...(sample && { sample }) };
       }
     }
-    return write(item.key, page);
+    return page;
   };
-  return { pages, error, keep, save: (page: Page, base?: Reference) => write(page.key, page, base), remove: (page: Page) => write(page.key) };
+  const keep = (item: Find, note = '') =>
+    write(item.key, pageFor(item, note, pages.find(p => p.key === item.key)));
+  const collect = (items: Project[]) => {
+    try {
+      // Preserve older receipts, annotations and any drafts citing them.
+      // Add only missing entries, in one write, in comparison order.
+      const stored = pagesFrom(localStorage.getItem(key));
+      const additions: Page[] = [];
+      const references: Reference[] = [];
+      for (const item of items) {
+        const old = stored.find(p => p.key === item.key);
+        if (old?.savedAt !== pages.find(p => p.key === item.key)?.savedAt) {
+          setPages(stored);
+          setError('The notebook changed. Review the saved sources and try again.');
+          return null;
+        }
+        const page = old ?? pageFor(item, '');
+        if (!valid(page) || page.references || references.some(r => r.key === page.key)) throw Error('Invalid source');
+        if (!old) additions.push(page);
+        references.push(reference(page));
+      }
+      if (additions.length) persist([...additions, ...stored]);
+      else {
+        setPages(stored);
+        setError('');
+      }
+      return references;
+    } catch {
+      setError('Couldn’t open both sources in this browser. Check storage and try again.');
+      return null;
+    }
+  };
+  return { pages, error, keep, collect, save: (page: Page, base?: Reference) => write(page.key, page, base), remove: (page: Page) => write(page.key) };
 }
 
 export type Notebook = ReturnType<typeof useNotebook>;

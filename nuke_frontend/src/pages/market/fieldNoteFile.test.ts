@@ -145,3 +145,35 @@ it('keeps writing independent of missing or changed sources and disallows nested
   expect(readingList([field, example])).toContain('1. ' + example.title);
   expect(readingList([field])).toContain('Source changed or removed');
 });
+
+it('offers a model-year sample only on first save of a matching, current reviewed offer', () => {
+  const population = { year_from: 1984, year_to: 1984, n: 21, at_or_below: 2, p25: 3500, p50: 4500, p75: 7000,
+    as_of: iso(-6), by_source: { ...sample.venues }, thin: false };
+  const row = { year: 1984, make: 'Ford', model: 'F-150', vehicle_id: id(1), event_id: id(2), asking_price: 1750,
+    source: example.source, url: example.url, first_seen_at: iso(-4), witnessed_at: iso(-2),
+    live_until: iso(42), low_ask_until: iso(35), observation_id: id(3), region: 'NE',
+    image: 'https://example.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + id(1) + '/images/a.jpg',
+    position: { family: 'F-Series', family_id: id(9), basis: 'asked', asked: population, sold: population } } as AskRow;
+  const project = { call: 'project', seller: null, whole: false, matched_by: 'item', method: 'fb_direct_input',
+    facts: ['gearbox'] as ['gearbox'], by_price: false, by_share: false, by_board: true, priority: 1,
+    recorded_at: iso(-2), ingested_at: iso(-1) } as const;
+  const priced = { ...row, reviewedAt: savedAt - 1000, project };
+  const item = readClassified(priced, savedAt)!;
+  expect(item.review).toEqual(project);
+  for (const patch of [{ reviewedAt: savedAt + 1 }, { reviewedAt: savedAt - 20 * 60000 },
+    { observation_id: null }, { low_ask_until: iso(0) }, { project: { ...project, recorded_at: iso(-3) } }]) {
+    expect(readClassified({ ...priced, ...patch }, savedAt)).toBeNull();
+  }
+  expect(askSample(item, savedAt + 20 * 60000)).toBeUndefined();
+  const context = askSample(item, savedAt);
+  expect(context).toEqual({ ...sample, context: 'model_year' });
+  const page = { ...example, receipt: { ...example.receipt!, project: true, sample: context } };
+  expect(open(page).querySelector('figure')).toBeNull();
+  const use = { ...choice, sample: true };
+  const chart = open(page, use).querySelector('figure');
+  expect(chart?.textContent).toContain('Model-year context only');
+  expect(chart?.textContent).toContain('19 of 21');
+  for (const patch of [{ sample }, { project: false }, { noListing: true }, { observation: undefined }]) {
+    expect(open({ ...page, receipt: { ...page.receipt, ...patch } }, use).querySelector('figure')).toBeNull();
+  }
+});

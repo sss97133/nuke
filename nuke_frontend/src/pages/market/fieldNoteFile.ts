@@ -21,7 +21,10 @@ export function sampleDetail(s: AskSample) {
   const difference = full === s.n + 1
     ? 'The comparison leaves this ad out. Median and sources cover all ' + full.toLocaleString('en-US') + ' ads. '
     : '';
-  return difference + [s.year + ' ' + s.family, '$' + s.median.toLocaleString('en-US') + ' median',
+  const scope = s.context === 'model_year'
+    ? 'Model-year context only. These ads do not establish the value of this vehicle or its parts. '
+    : '';
+  return scope + difference + [s.year + ' ' + s.family, '$' + s.median.toLocaleString('en-US') + ' median',
     '365 days through ' + date + ' UTC', ...Object.entries(s.venues).map(([name, n]) => name + ' ' + n)].join(' · ');
 }
 export const sampleLimit = 'Asking prices only. Condition, options and included parts can differ.';
@@ -29,7 +32,8 @@ export const fieldLimit = 'Saved evidence can be incomplete. Listings, links and
 
 export function sampleFor(p: Page) {
   const { receipt } = p;
-  if (!receipt?.sample || !p.source || !p.key.startsWith('ask.') || receipt.project) return;
+  if (!receipt?.sample || !p.source || !p.key.startsWith('ask.')) return;
+  if (receipt.project ? receipt.sample.context !== 'model_year' : receipt.sample.context != null) return;
   if (receipt.noListing || !sourcePaths(p.key, receipt.observation).record) return;
   if (usableSample(receipt.sample, receipt.text, p.savedAt)) return receipt.sample;
 }

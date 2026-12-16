@@ -1,6 +1,6 @@
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
 import { Text } from '../../kit';
-import { fullAskCount, listingFacts, listingPrice, tidyName } from './listingLabels';
+import { fullAskCount, listedCondition, listingFacts, listingPrice, tidyName } from './listingLabels';
 import type { AskRow } from './useAskBoard';
 
 export function askComparison(row: AskRow, now: number) {
@@ -29,7 +29,6 @@ export function ListingSummary({ row, now }: { row: AskRow; now: number }) {
 
 export function listingTerms(row: AskRow) {
   const said = listingFacts(row);
-  const condition = row.condition && (/^for /i.test(row.condition) ? 'Listed ' : 'Listed as ') + row.condition;
-  return [said.miles, said.title, row.drivetrain, condition]
+  return [said.miles, said.title, row.drivetrain, listedCondition(row.condition)]
     .filter(Boolean).join(' · ');
 }

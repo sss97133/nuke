@@ -10,6 +10,7 @@ const reports: Record<Signal, string> = {
   running: 'Engine runs', body: 'Usable bodywork', rebuilt_gearbox: 'Rebuilt transmission',
   clean_title: 'Clean title', frame: 'Frame or underbody trouble', impact: 'Damage reported',
   inspection_rust: 'Inspection trouble and rust', missing_pair: 'No engine or transmission',
+  missing_drivetrain: 'Drivetrain missing',
   engine: 'Engine trouble', rear: 'Rear end needs work', gearbox: 'Transmission problem',
   reverse_only: 'Only moves in reverse', brakes: 'Soft brake pedal', fuel: 'Needs a fuel pump',
   by_hand: 'Engine turns by hand', radiator: 'Radiator missing or needs replacement',
@@ -33,6 +34,9 @@ export function reported(r: Assessment) {
 export function reason(r: Assessment) {
   const has = (s: Signal) => r.facts.includes(s);
   if (r.call === 'donor') {
+    if (has('missing_drivetrain') && has('title_issue')) {
+      return 'The ad reports a missing drivetrain and a title issue. Check the paperwork and which parts are included.';
+    }
     if (has('missing_pair')) return has('body')
       ? 'The ad mentions usable bodywork. The engine and transmission are missing.'
       : 'With the engine and transmission gone, check what’s left of the body and interior.';
@@ -49,6 +53,7 @@ export function reason(r: Assessment) {
       : has('title_issue') ? '. Check the title before pricing the work.' : '. Start by pricing that repair.');
     return 'Check the repair history and get an estimate.';
   }
+  if (has('missing_drivetrain')) return 'The ad says the drivetrain is missing. Check which components come with the car.';
   if (has('no_run')) return 'It’s unclear what keeps it from running or what it would take to fix.';
   if (has('engine')) return 'The ad flags engine trouble without enough detail to judge the repair.';
   if (has('title_issue')) return 'Check the paperwork and condition before deciding what can be saved.';
@@ -58,6 +63,7 @@ export function reason(r: Assessment) {
 
 export function question(r: Assessment) {
   const has = (s: Signal) => r.facts.includes(s);
+  if (has('missing_drivetrain')) return 'What is still fitted, what comes loose, and what paperwork goes with the car?';
   if (has('missing_pair')) return 'Which panels and interior pieces are intact, and what else has been removed?';
   if (has('frame')) return has('running')
     ? 'Can I see a cold start, the affected frame sections and the drivetrain numbers?'
@@ -76,7 +82,8 @@ export function question(r: Assessment) {
 }
 
 export function assessmentReceipt(r: Assessment) {
-  return ['Nuke’s take (v1) · ' + assessment(r), seller(r) && 'Seller · ' + seller(r),
+  const version = r.by_board == null ? 'v1' : 'v2';
+  return ['Nuke’s take (' + version + ') · ' + assessment(r), seller(r) && 'Seller · ' + seller(r),
     reported(r) && 'Ad reports · ' + reported(r)].filter(Boolean).join('\n');
 }
 
@@ -96,4 +103,31 @@ export function filterProjects(items: Project[], params: URLSearchParams) {
   const shown = matches.filter(f => !choice || f.review.call === choice);
   if (params.get('order') === 'price') shown.sort((a,b) => a.row.asking_price! - b.row.asking_price!);
   return { matches, shown, choice };
+}
+
+// A contrast worth opening in one tap. Do not equate trims, suggest
+// interchangeability, or infer a condition from a seller's choice of words.
+export function studyPair(items: Project[]) {
+  const identities = new Map<string, Project>();
+  let parts: Project | undefined;
+  let labels: Project[] | undefined;
+  for (const item of items) {
+    const distinct = (other: Project) => other.id !== item.id && other.url !== item.url && other.review.call !== item.review.call;
+    if (item.review.call !== 'open') {
+      const key = JSON.stringify([item.make.trim().toLowerCase(), item.model.trim().toLowerCase()]);
+      const other = identities.get(key);
+      if (other && distinct(other)) {
+        const name = other.model.length <= 24 ? other.model : '';
+        return { items: [other, item], label: name ? 'Compare two ' + name + ' ads' : 'Compare two ads for the same model',
+          question: 'Which one would you rebuild?' };
+      }
+      if (!other) identities.set(key, item);
+    }
+    if (item.review.seller === 'parts_only') {
+      if (!parts) parts = item;
+      else if (!labels && distinct(parts)) labels = [parts, item];
+    }
+  }
+  return labels ? { items: labels, label: 'Compare two “parts only” ads',
+    question: 'Both say “parts only.” What’s left?' } : null;
 }
