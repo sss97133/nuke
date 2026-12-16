@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import handler from '../../api/discovery';
@@ -18,6 +20,62 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe('public requests during application startup', () => {
+  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const script = html.match(/<script id="discovery-opening">([\s\S]*?)<\/script>/)?.[1];
+  if (!script) throw Error('Missing discovery opening script');
+
+  function start(url: string, mode = 'production', fail = false) {
+    const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => {
+      if (fail) throw Error('offline');
+      return new Response('ok');
+    });
+    const timer = vi.fn<(_expire: () => void, _ttl: number) => void>();
+    const window = { fetch: request, AbortSignal, AbortController } as unknown as Window;
+    runInNewContext(script!.replace('%MODE%', mode), {
+      window, location: new URL(url, 'https://nuke.ag'), setTimeout: timer,
+      fetch: request, AbortController, AbortSignal,
+    });
+    return { window, request, timer };
+  }
+
+  it('starts only the public reads for the opening route, then releases unclaimed responses', async () => {
+    for (const route of ['/', '/?tab=discover', '/?tab=projects', '/?tab=projects&view=donor', '/?tab=projects&seller=only']) {
+      const { window, request, timer } = start(route);
+      const pools = route.includes('projects') ? ['leads'] : ['auctions', 'offers'];
+      expect(request.mock.calls.map(([url]) => url)).toEqual(pools.map(p => '/api/discovery?pool=' + p));
+      const opened = window.__nukeOpeningBoards!;
+      expect([...opened.keys()]).toEqual(pools);
+      for (const [, init] of request.mock.calls) {
+        expect(init).toEqual({ credentials: 'omit', referrerPolicy: 'no-referrer', signal: expect.any(AbortSignal) });
+      }
+      for (const entry of opened.values()) expect(await entry.read).toHaveProperty('response');
+      expect(timer).toHaveBeenCalledWith(expect.any(Function), 14000);
+      timer.mock.calls[0][0]();
+      expect(opened.size).toBe(0);
+      expect(window.__nukeOpeningBoards).toBeUndefined();
+    }
+  });
+
+  it('leaves other hosts, paths, account links, fragments and unknown parameters alone', () => {
+    for (const url of ['https://cars.nuke.ag/', 'https://preview.vercel.app/', '/login', '/vehicle/id',
+      '/#signin', '/?code=test', '/?tab=discover&code=test', '/?tab=market', '/?tab=projects&view=unknown',
+      '/?tab=projects&seller=only&extra=1', '/?find=lot.test']) {
+      expect(start(url).request).not.toHaveBeenCalled();
+    }
+    expect(start('/', 'development').request).not.toHaveBeenCalled();
+  });
+
+  it('makes a failed read available once without an unhandled rejection or immediate retry', async () => {
+    const { window, request } = start('/?tab=projects', 'production', true);
+    const entry = window.__nukeOpeningBoards!.get('leads')!;
+    expect(await entry.read).toHaveProperty('error.message', 'offline');
+    entry.controller.abort();
+    expect(request.mock.calls[0][1].signal?.aborted).toBe(true);
+    expect(request).toHaveBeenCalledOnce();
+  });
 });
 
 describe('fixed anonymous projections', () => {
@@ -61,6 +119,44 @@ async function invoke(method: string, query: Record<string, unknown>, error = fa
     response as unknown as VercelResponse);
   return { upstream, status, headers, result };
 }
+
+describe('concurrent public reads in the same worker', () => {
+  it('shares one read per pool, then discards the result', async () => {
+    const calls = await Promise.all([
+      ...Array.from({ length: 12 }, () => invoke('GET', { pool: 'auctions' })),
+      invoke('GET', { pool: 'classifieds' }, false, { rows: [], as_of: at(-1) }),
+      invoke('GET', { pool: 'auctions', extra: 'x' }),
+      invoke('POST', { pool: 'auctions' }),
+    ]);
+    expect(calls.slice(0, 12).map(c => c.upstream.mock.calls.length)).toEqual([1, ...Array(11).fill(0)]);
+    for (const c of calls.slice(0, 12)) {
+      expect(c.status).toBe(200);
+      expect(c.result).toEqual(calls[0].result);
+      expect(c.headers).toEqual(calls[0].headers);
+    }
+    expect(calls[12].upstream).toHaveBeenCalledOnce();
+    expect(calls[12].result).toEqual({ rows: [], as_of: at(-1) });
+    expect(calls.slice(13).map(c => c.status)).toEqual([400, 405]);
+    const fresh = await invoke('GET', { pool: 'auctions' });
+    expect(fresh.upstream).toHaveBeenCalledOnce();
+    expect(fresh.status).toBe(200);
+  });
+
+  it('never retains a failed upstream or invalid projection', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const error of [true, false]) {
+      const failures = await Promise.all(Array.from({ length: 5 }, () => invoke('GET', { pool: 'auctions' }, error, {})));
+      expect(failures.filter(c => c.upstream.mock.calls.length)).toHaveLength(1);
+      for (const c of failures) {
+        expect(c.status).toBe(502);
+        expect(c.headers['Cache-Control']).toBe('no-store');
+      }
+      const next = await invoke('GET', { pool: 'auctions' });
+      expect(next.upstream).toHaveBeenCalledOnce();
+      expect(next.status).toBe(200);
+    }
+  });
+});
 
 describe('discovery response', () => {
   it('caches a successful public projection with the fixed RPC only', async () => {

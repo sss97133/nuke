@@ -2,6 +2,31 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- Start only the fixed public reads for the main entrance while the
+         application downloads. Other routes, stores and account links stay cold.
+         useDiscovery consumes each response once, including failures. -->
+    <script id="discovery-opening">
+      (() => {
+        if ('%MODE%' !== 'production' || location.pathname !== '/' || location.hash ||
+            !['nuke.ag', 'www.nuke.ag', '127.0.0.1', 'localhost'].includes(location.hostname) ||
+            !window.fetch || !window.AbortController || !window.AbortSignal ||
+            !AbortSignal.timeout || !AbortSignal.any) return;
+        const pools = !location.search || location.search === '?tab=discover' ? ['auctions', 'offers']
+          : /^\?tab=projects(?:&(?:view=(?:donor|project|open)|seller=only))?$/.test(location.search) ? ['leads'] : [];
+        if (!pools.length) return;
+        const opening = new Map();
+        window.__nukeOpeningBoards = opening;
+        setTimeout(() => { opening.clear(); delete window.__nukeOpeningBoards; }, 14000);
+        for (const pool of pools) {
+          const controller = new AbortController();
+          const read = fetch('/api/discovery?pool=' + pool, {
+            credentials: 'omit', referrerPolicy: 'no-referrer',
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(14000)]),
+          }).then(response => ({ response }), error => ({ error }));
+          opening.set(pool, { read, controller });
+        }
+      })();
+    </script>
     <!-- Deploy skew: a page served by the previous deployment names an entry bundle the new one no longer has, and the
          SPA fallback answers it with HTML, so the app never mounts (src/main.tsx's chunk reload cannot run). Reload once;
          the guard stops a loop when the bundle is truly broken. 2026-11-08: 6 of 309 post-deploy live checks. -->
