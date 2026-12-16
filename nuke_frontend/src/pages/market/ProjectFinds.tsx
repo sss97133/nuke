@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, Columns2, SlidersHorizontal } from 'lucide-react';
 import { PrefetchLink } from '../../components/PrefetchLink';
@@ -221,6 +221,14 @@ export function ProjectFinds({ query, recent, actions, remember }: {
     ? filterProjects(recent, params).shown.slice(0, 2) : [];
   const pair = keys.length === 2 ? keys.flatMap(key => items.find(f => f.key === key) ?? []) : [];
   const complete = pair.length === 2 && pair[0].id !== pair[1].id && pair[0].url !== pair[1].url;
+  // A shared comparison can be the first page. Keep the space behind
+  // the sheet, but only fetch the two photos the visitor came to see.
+  // Once the list has been shown, leave its existing photos in place.
+  const [enteredOnPair, setEnteredOnPair] = useState(!!comparing);
+  const deferOtherPhotos = enteredOnPair && complete;
+  useEffect(() => {
+    if (enteredOnPair && result && !complete) setEnteredOnPair(false);
+  }, [enteredOnPair, result, complete]);
   const { matches, shown, choice } = filterProjects(items, params);
   const donors = choice === 'donor' ? donorPair(shown, params.get('order') === 'price') : null;
   const idea = !selected && !comparing && (donors ?? studyPair(shown));
@@ -328,7 +336,9 @@ export function ProjectFinds({ query, recent, actions, remember }: {
       <div className="df-project-grid">
         {shown.map((f, index) => <article key={f.key} className="df-card">
           <button type="button" className="df-read" onClick={() => actions.open(f)}>
-            <span className="df-thumb"><Photo item={f} priority={index < 3} /></span>
+            <span className="df-thumb">
+              {(!deferOtherPhotos || pair.includes(f)) && <Photo item={f} priority={index < 3} />}
+            </span>
             <span className="df-card-headline">{f.headline}</span>
             <span className="df-identity"><Identity item={f} /></span>
             <span className="df-info">{place(f)} · {sourceName(f.source)} · {clockLabel(f, actions.now)}</span>

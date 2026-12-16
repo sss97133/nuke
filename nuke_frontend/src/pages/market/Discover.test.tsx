@@ -834,6 +834,34 @@ function primeProjects() {
   return projects;
 }
 
+it('requests only the linked pair’s photos on entry and keeps the grid when comparing from the list', async () => {
+  const { rows } = primeProjects();
+  const pair = rows.slice(0, 2).map(row => 'ask.' + row.vehicle_id + '.' + row.event_id).join('~');
+  await draw('/?tab=projects&pair=' + pair);
+  const grid = () => Array.from(host.querySelectorAll<HTMLImageElement>('.df-project-grid img.df-photo'));
+  const displayed = Array.from(host.querySelectorAll<HTMLImageElement>('dialog .df-pair-cars img.df-photo'));
+  expect(displayed).toHaveLength(2);
+  expect(grid().map(img => img.src).sort()).toEqual(displayed.map(img => img.src).sort());
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(3);
+  expect(history()).toBeNull();
+  await click('dialog [aria-label="Close"]');
+  const before = grid();
+  expect(before).toHaveLength(3);
+  await click('.df-project-grid article:nth-child(1) .df-compare');
+  await click('.df-project-grid article:nth-child(2) .df-compare');
+  expect(host.querySelector('dialog .df-pair')).toBeTruthy();
+  expect(grid()).toHaveLength(3);
+  expect(grid().every((img, i) => img === before[i])).toBe(true);
+});
+
+it('keeps list photos available when one of the linked ads is gone', async () => {
+  const { rows } = primeProjects();
+  const one = 'ask.' + rows[0].vehicle_id + '.' + rows[0].event_id;
+  await draw('/?tab=projects&pair=' + one + '~ask.' + lot(7).id + '.' + lot(9).id);
+  expect(host.querySelector('.df-missing-pair')).toBeTruthy();
+  expect(host.querySelectorAll('.df-project-grid img.df-photo')).toHaveLength(3);
+});
+
 it.each([
   ['running', 'Who can show a cold start?', 'Can the seller show a cold start?'],
   ['body', 'Which panels are usable?', 'Can I see both sides of the panels?'],
