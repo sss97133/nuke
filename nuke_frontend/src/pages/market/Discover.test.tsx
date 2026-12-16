@@ -706,3 +706,106 @@ it('separates guest and signed-in notebooks and reports denied storage without c
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save');
   expect(host.querySelector('.df-feature .df-save')?.getAttribute('aria-pressed')).toBe('false');
 });
+
+it('saves an ordered field note and makes re-opening the extras an explicit choice', async () => {
+  const personal = { key: 'note.local', title: 'Truck', note: 'For my eyes only', url: 'https://example.test/a', savedAt: now };
+  const auction = clip(readLot(lot(1), now, now)!, 'Unrelated auction writing');
+  localStorage.setItem(notebook(), JSON.stringify([personal, auction]));
+  await draw('/?tab=notebook');
+  await act(async () => { host.querySelector<HTMLElement>('.df-write')!.click(); await import('./FieldNote'); });
+  const button = (text: string) => Array.from(host.querySelectorAll('dialog button,.df-page button'))
+    .find(el => el.textContent === text) as HTMLButtonElement;
+  const set = (selector: string, value: string) => act(() => {
+    const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const selected = () => host.querySelectorAll('dialog input[type=checkbox]:checked').length;
+  expect(selected()).toBe(0);
+  await set('dialog .df-field-text input', 'One question');
+  await set('dialog textarea', 'Guest writing');
+  expect(button('Preview file').disabled).toBe(true);
+  await act(() => host.querySelectorAll<HTMLInputElement>('.df-choice input')[1].click());
+  await click('.df-choice input');
+  await click('.df-choice label:nth-of-type(2) input');
+  expect(selected()).toBe(3);
+  await act(() => button('Save in notebook').click());
+  const pages = pagesFrom(localStorage.getItem(notebook()));
+  expect(pages).toHaveLength(3);
+  expect(pages[0].references).toEqual([auction, personal].map(p => ({ key: p.key, savedAt: p.savedAt })));
+  expect(JSON.stringify(pages[0])).not.toMatch(/eyes only|example.test|Unrelated auction/);
+  await act(() => button('Preview file').click());
+  const preview = host.querySelector('.df-field')!;
+  expect(preview.textContent).toContain(personal.note);
+  expect(preview.innerHTML).not.toMatch(/example.test|Unrelated auction/);
+  await click('dialog [aria-label="Close"]');
+  await act(() => button('Open field note').click());
+  expect(selected()).toBe(2);
+  await act(() => button('Preview file').click());
+  expect(host.querySelector('.df-field')!.textContent).not.toContain(personal.note);
+  viewer.id = 'another-reader';
+  prime(viewer.id);
+  await draw('/?tab=notebook');
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.textContent).not.toMatch(/Guest writing|Truck|For my eyes only/);
+  expect(localStorage.getItem(notebook(viewer.id))).toBeNull();
+  expect(pagesFrom(localStorage.getItem(notebook()))).toEqual(pages);
+});
+
+it('withdraws the preview if a selected page changes or disappears in a second tab', async () => {
+  const entry = { key: 'note.source', title: 'Original', note: 'secret', savedAt: now, url: '' };
+  const saved = { key: 'note.field', title: 'Field', note: 'Thought', savedAt: now, url: '',
+    references: [{ key: entry.key, savedAt: entry.savedAt }] };
+  localStorage.setItem(notebook(), JSON.stringify([saved, entry]));
+  await draw('/?tab=notebook');
+  await act(async () => { host.querySelector<HTMLElement>('.df-page-links button')!.click(); await import('./FieldNote'); });
+  const notify = (data: object[]) => act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: notebook(), newValue: JSON.stringify(data) }));
+  });
+  await click('.df-field-controls .df-primary');
+  expect(host.querySelector('.df-cited')?.textContent).toContain('Original');
+  await notify([saved, { ...entry, savedAt: now + 10, title: 'Changed', note: 'Updated writing' }]);
+  expect(host.querySelector('.df-cited')).toBeNull();
+  expect(host.querySelector('.df-field')?.textContent).not.toContain('Updated writing');
+  expect(host.querySelector('.df-field [role="alert"]')?.textContent).toContain('source has changed');
+  expect(host.querySelector<HTMLButtonElement>('.df-field-controls .df-primary')?.disabled).toBe(true);
+  await click('dialog .df-choice [role="alert"] button');
+  await click('.df-field-controls .df-primary');
+  expect(host.querySelector('.df-cited')?.textContent).toContain('Changed');
+  expect(host.querySelector('.df-cited')?.textContent).not.toContain('Updated writing');
+  await notify([saved]);
+  expect(host.querySelector('.df-cited')).toBeNull();
+  expect(host.querySelector('.df-field [role="alert"]')?.textContent).toContain('has been removed');
+  expect(host.querySelector<HTMLButtonElement>('.df-field-controls .df-primary')?.disabled).toBe(true);
+});
+
+it('preserves both edits if a newer field note is already stored before the tab is notified', async () => {
+  const lead = { key: 'note.lead', title: 'Truck', note: '', savedAt: now, url: '' };
+  const entry = { key: 'note.writing', title: 'Repairs', note: 'Original', savedAt: now - 20, url: '',
+    references: [{ key: lead.key, savedAt: now }] };
+  localStorage.setItem(notebook(), JSON.stringify([entry, lead]));
+  await draw('/?tab=notebook');
+  await act(async () => { host.querySelector<HTMLElement>('.df-page-links button')!.click(); await import('./FieldNote'); });
+  const button = () => host.querySelector<HTMLButtonElement>('.df-field-controls .df-secondary')!;
+  const field = host.querySelector<HTMLTextAreaElement>('.df-field textarea')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'My new idea');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const other = { ...entry, savedAt: now - 5, note: 'Newer thought' };
+  const saved = JSON.stringify([other, lead]);
+  localStorage.setItem(notebook(), saved);
+  expect(button().textContent).toBe('Save in notebook');
+  await act(() => button().click());
+  expect(localStorage.getItem(notebook())).toBe(saved);
+  expect(field.value).toBe('My new idea');
+  expect(button().textContent).toBe('Save a copy');
+  await act(() => button().click());
+  const current = pagesFrom(localStorage.getItem(notebook()));
+  expect(current).toHaveLength(3);
+  expect(current.slice(1)).toEqual([other, lead]);
+  expect(current[0].key).not.toBe(entry.key);
+  expect(current[0].note).toBe('My new idea');
+  expect(current[0].references).toEqual(entry.references);
+  expect(button().textContent).toBe('Saved');
+});

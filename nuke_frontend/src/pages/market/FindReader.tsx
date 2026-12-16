@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Copy, Plus, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Sheet } from './FindSheet';
+import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Copy, FilePenLine, Plus } from 'lucide-react';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
 import { Text } from '../../kit';
@@ -18,6 +19,8 @@ import type { AskPosition, AskPricePopulation } from './useAskBoard';
 
 export type Actions = { open: (f: Find) => void; book: Notebook; now: number };
 const time = (ms: number) => new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+const FieldNote = lazy(() => import('./FieldNote'));
+
 const away = { target: '_blank', rel: 'noreferrer noopener' } as const;
 
 export function Photo({ item, large = false, priority = false, preview = false }: {
@@ -116,33 +119,6 @@ export function Save({ item, book, label }: { item: Find; book: Notebook; label?
     }}>
     <Bookmark size={20} fill={page ? 'currentColor' : 'none'} />{label && <span>{action}</span>}
   </button>;
-}
-
-export function Sheet({ children, close, title, back, changed }: {
-  children: ReactNode; close: () => void; title: string; back?: () => void; changed: string;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const scroll = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
-    return () => node.close();
-  }, []);
-  useEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = 0;
-    dialog.current?.querySelector('button')?.focus({ preventScroll: true });
-  }, [changed]);
-  return <dialog ref={dialog} aria-label={title} className="df-sheet"
-    onCancel={e => { e.preventDefault(); close(); }}
-    onClick={e => { if (e.target === e.currentTarget) close(); }}>
-    <div className="df-sheet-inner">
-      <div className="df-sheet-tools">
-        {back && <button type="button" onClick={back} aria-label="Previous find"><ChevronLeft />Back</button>}
-        <button type="button" onClick={close} aria-label="Close"><X /></button>
-      </div>
-      <div className="df-scroll" ref={scroll}>{children}</div>
-    </div>
-  </dialog>;
 }
 
 function Note({ item, book }: { item: Find; book: Notebook }) {
@@ -395,6 +371,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
   actions: Actions; all: Find[]; guest: boolean; reset: () => void;
 }) {
   const [edit, setEdit] = useState<Page | 'new' | null>(null);
+  const [field, setField] = useState<Page | 'new' | null>(null);
   const history = useFindsHistory();
   const recent = history.looks.filter(l => Date.now() - l.at < 7 * 24 * hour && /^[\da-f-]{36}$/i.test(l.id)).slice(0, 6);
   return <div className="df-notebook">
@@ -403,6 +380,8 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
       <button type="button" className="df-primary" onClick={() => setEdit('new')}><Plus size={19} />Add a lead</button>
     </div>
     <p>{guest ? 'Saved in this browser. Anyone using it as a guest can see these notes.' : 'Saved for this account in this browser only.'}</p>
+    {book.pages.some(p => !p.references) && <button type="button" className="df-link df-write"
+      onClick={() => setField('new')}><FilePenLine size={17} />Make a field note</button>}
     {!book.pages.length && <div className="df-empty">
       <Bookmark size={36} />
       <h2>Keep a car or start with a clue.</h2>
@@ -411,7 +390,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
     </div>}
     {book.pages.map(page => {
       const current = all.find(f => f.key === page.key);
-      const hints = !page.source ? cues(page.note) : [];
+      const hints = !page.source && !page.references ? cues(page.note) : [];
       const { profile, record, listing } = sourcePaths(page.key, page.receipt?.observation);
       const archive = page.receipt?.archive;
       return <article className="df-page" key={page.key}>
@@ -419,6 +398,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
         <div>
           <Text role="caption">Saved {time(page.savedAt)}</Text>
           <h2>{current ? <button type="button" onClick={() => open(current)}><Identity item={current} /></button> : page.title}</h2>
+          {page.references && <p className="df-hints">Field note · {page.references.length} {page.references.length === 1 ? 'source' : 'sources'}</p>}
           {page.receipt && <p className="df-hints">{page.receipt.text} · Observed {time(page.receipt.observed)}</p>}
           {hints.length > 0 && <p className="df-hints">From your note · {hints.join(' · ')}</p>}
           {page.note && <p className="df-copy">{page.note}</p>}
@@ -430,7 +410,8 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
             {record && <PrefetchLink to={record}>Observation</PrefetchLink>}
             {archive?.earlier && <a href={archive.earlier} {...away}>Earlier auction <ArrowUpRight size={15} /></a>}
             {page.url && <a href={page.url} {...away}>{archive?.earlier ? 'Later auction' : page.source ? sourceName(page.source) : 'Source'} <ArrowUpRight size={15} /></a>}
-            <button type="button" onClick={() => setEdit(page)}>Edit note</button>
+            {page.references ? <button type="button" onClick={() => setField(page)}>Open field note</button> :
+              <button type="button" onClick={() => setEdit(page)}>Edit note</button>}
             <button type="button" onClick={() => { if (window.confirm('Remove this entry from the notebook?')) book.remove(page); }}>Remove</button>
           </div>
         </div>
@@ -453,6 +434,9 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
         </PrefetchLink>;
       })}
     </section>}
+    {field && <Suspense fallback={<div role="status">Opening field note…</div>}>
+      <FieldNote page={field === 'new' ? undefined : field} book={book} close={() => setField(null)} />
+    </Suspense>}
     {edit && <EditPage page={edit === 'new' ? undefined : edit} book={book} close={() => setEdit(null)} />}
   </div>;
 }

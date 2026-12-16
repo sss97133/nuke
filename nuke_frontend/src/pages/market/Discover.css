@@ -306,6 +306,9 @@ html:has(.df-sheet[open]) { overflow: hidden; }
 .df .df-editor p { color: var(--text-secondary); }
 .df [role="alert"] { color: var(--error); }
 .df .df-hints { font-size: 14px; color: var(--text-secondary); }
+.df .df-write { margin: 0 0 16px; }
+.df .df-notebook > p:has(+ .df-write) { margin-bottom: 4px; }
+
 .df-notebook { max-width: 860px; margin: 44px auto; min-height: 64dvh; }
 .df-notebook-heading h1 { font-size: clamp(32px, 4vw, 52px); font-weight: 710; line-height: 1.15; letter-spacing: -.045em; }
 .df-notebook > p { margin: 10px 0 30px; color: var(--text-secondary); }

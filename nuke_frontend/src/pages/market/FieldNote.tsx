@@ -1,0 +1,137 @@
+import { useState } from 'react';
+import { Check, Download } from 'lucide-react';
+import { Sheet } from './FindSheet';
+import { type Notebook, type Page, reference } from './findNotebook';
+import { downloadNote } from './noteDocument';
+import {
+  fieldLimit, fieldNoteFile, fieldSource, sampleDetail, sampleFor, sampleLimit, sampleTitle,
+  type Choice, type FieldSource,
+} from './fieldNoteFile';
+import './FieldNote.css';
+
+function Preview({ item: s, order }: { item: FieldSource; order: number }) {
+  return <section className="df-cited">
+    <small>{order} / {s.label}</small>
+    <h3>{s.title}</h3>
+    {s.evidence && <p className="df-copy">{s.evidence}</p>}
+    {s.assessment && <small>Nuke interpreted the ad. No independent inspection.</small>}
+    {s.writing && <p className="df-copy">My note<br />{s.writing}</p>}
+    {s.sample && <div className="df-sample">
+      <strong>{sampleTitle(s.sample)}</strong>
+      <p>{sampleDetail(s.sample)}</p>
+      <small>{sampleLimit}</small>
+    </div>}
+    {s.links.map(a => <a key={a.label} href={a.href} className="df-link" target="_blank" rel="noreferrer noopener">{a.label}</a>)}
+    <small>{s.observed && 'Observed ' + s.observed + ' · '}Saved {s.saved}</small>
+  </section>;
+}
+
+export default function FieldNote({ page, book, close }: { page?: Page; book: Notebook; close: () => void }) {
+  const [base, setBase] = useState(page);
+  const [title, setTitle] = useState(page?.title || '');
+  const [text, setText] = useState(page?.note || '');
+  const [choices, setChoices] = useState<Choice[]>(page?.references?.map(reference) || []);
+  const [review, setReview] = useState(false);
+  const [result, setResult] = useState('');
+  const sources = book.pages.filter(p => !p.references);
+  const byKey = new Map(sources.map(p => [p.key, p]));
+  const selected = choices.flatMap(c => {
+    const source = byKey.get(c.key);
+    const item = source && fieldSource(source, c);
+    return item ? [item] : [];
+  });
+  const references = choices.map(reference);
+  const ready = !!title.trim() && selected.length > 0 && selected.length === choices.length;
+  const changed = base && !book.pages.some(p => p.key === base.key && p.savedAt === base.savedAt);
+  const dirty = title.trim() !== (base?.title || '') || text.trim() !== (base?.note || '') ||
+    JSON.stringify(references) !== JSON.stringify(base?.references || []);
+  const pick = (p: Page, checked: boolean) => {
+    setChoices(checked ? [...choices, reference(p)] : choices.filter(c => c.key !== p.key));
+  };
+  const replace = (key: string, value: Choice) => setChoices(choices.map(c => c.key === key ? value : c));
+  const leave = () => {
+    if (!dirty || window.confirm('Close without saving your changes in this notebook?')) close();
+  };
+  const keep = () => {
+    if (!ready) return;
+    const previous = changed ? undefined : base;
+    const entry = { key: previous?.key || 'note.' + crypto.randomUUID(), title: title.trim(), note: text.trim(),
+      savedAt: Date.now(), url: '', references };
+    if (book.save(entry, previous)) setBase(entry);
+  };
+  const download = () => {
+    if (!ready) return;
+    try {
+      const now = Date.now();
+      downloadNote(fieldNoteFile(title.trim(), text.trim(), selected, now),
+        'Nuke-field-note-' + new Date(now).toISOString().slice(0, 10) + '.html');
+      setResult('Download requested. Check your downloads.');
+    } catch { setResult('Download unavailable. Your writing is still here.'); }
+  };
+  // A change in another tab requires another explicit preview. Confirming
+  // an updated source or dropping a missing one must stay in the editor.
+  if (review && !ready) setReview(false);
+  const preview = review && ready;
+  return <Sheet title="Field note" changed={preview ? 'review' : 'edit'} close={leave}
+    back={preview ? () => setReview(false) : undefined} backLabel="Edit field note">
+    <div className="df-sheet-text df-field">
+      {preview ? <>
+        <small>File preview · Only these sources and words will be included.</small>
+        <h2>{title.trim()}</h2>
+        {text.trim() && <p className="df-copy">{text.trim()}</p>}
+        {selected.map((item, i) => <Preview item={item} order={i + 1} key={choices[i].key} />)}
+        <p>{fieldLimit}</p>
+        <button type="button" className="df-primary" onClick={download}><Download size={18} />Download field note</button>
+        {result && <p role="status">{result}</p>}
+      </> : <>
+        <h2>Field note</h2>
+        <p>Write what you found, then choose the evidence in reading order. Nothing is published.</p>
+        <label className="df-field-text">Title
+          <input autoComplete="off" maxLength={150} value={title} onChange={e => setTitle(e.target.value)}
+            placeholder="What caught your eye?" /></label>
+        <label className="df-field-text">Your take
+          <textarea rows={4} maxLength={5000} value={text} onChange={e => setText(e.target.value)}
+            placeholder="What do the sources tell you? What would you check next?" /></label>
+        <h3>Evidence · {choices.length} selected</h3>
+        <p>Personal notes and links you added stay out of the file unless you include them here.</p>
+        {choices.filter(c => !byKey.has(c.key)).map(c => <div key={c.key} role="alert">
+          Source {choices.indexOf(c) + 1} has been removed.{' '}
+          <button type="button" className="df-link" onClick={() => setChoices(choices.filter(x => x !== c))}>Remove reference</button>
+        </div>)}
+        {sources.map(p => {
+          const index = choices.findIndex(c => c.key === p.key);
+          const c = choices[index];
+          const s = sampleFor(p);
+          const unavailable = !fieldSource(p, reference(p));
+          return <div key={p.key} className="df-choice">
+            <label>
+              <input type="checkbox" checked={!!c} disabled={unavailable && !c} onChange={e => pick(p, e.target.checked)} />
+              <strong>{c && <span aria-hidden="true">{index + 1} · </span>}{p.title}</strong>
+            </label>
+            {p.receipt && <small>{p.receipt.text.split('\n')[0]}</small>}
+            {unavailable && <small>This source needs a supported HTTPS link to be included.</small>}
+            {c && !unavailable && (c.savedAt !== p.savedAt ? <div role="alert">This source has changed.{' '}
+              <button type="button" className="df-link" onClick={() => replace(c.key, reference(p))}>Use updated source</button>
+            </div> : <>
+              {p.note && <label><input type="checkbox" checked={!!c.writing}
+                onChange={e => replace(c.key, { ...c, writing: e.target.checked })} />Include my note</label>}
+              {!p.source && p.url && <label><input type="checkbox" checked={!!c.link}
+                onChange={e => replace(c.key, { ...c, link: e.target.checked })} />Include my link</label>}
+              {s && <label><input type="checkbox" checked={!!c.sample}
+                onChange={e => replace(c.key, { ...c, sample: e.target.checked })} />Include price sample ({s.n} ads)</label>}
+            </>)}
+          </div>;
+        })}
+        <div className="df-field-controls">
+          <button type="button" className="df-secondary" disabled={!ready || (!dirty && !changed)} onClick={keep}>
+            {changed ? 'Save a copy' : base && !dirty ? <><Check size={16} />Saved</> : 'Save in notebook'}</button>
+          <button type="button" className="df-primary" disabled={!ready}
+            onClick={() => { setResult(''); setReview(true); }}>Preview file</button>
+        </div>
+        {changed && <p role="alert">This field note changed or was removed in another tab. Save a copy to keep this draft.</p>}
+        {book.error && <p role="alert">{book.error}</p>}
+        <small>The notebook keeps your writing and source choices in this browser. You choose extras for each download.</small>
+      </>}
+    </div>
+  </Sheet>;
+}
