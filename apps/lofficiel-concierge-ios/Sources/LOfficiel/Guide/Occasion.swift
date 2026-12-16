@@ -19,7 +19,8 @@ struct Countdown: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let clock = EventClock.read(event,store.now)
-        let ink = clock.color(dark:scheme == .dark)
+        let neutral = clock.tone == .later || clock.tone == .past
+        let ink = neutral && !small ? Color.roomInkSoft : clock.color(dark:scheme == .dark)
         if small {
             Text(clock.short).font(.caption2.weight(.semibold)).foregroundStyle(ink)
                 .monospacedDigit().accessibilityLabel(clock.title)

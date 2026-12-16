@@ -13,6 +13,8 @@ import Foundation
         precondition(portraits[0].programme.start == nil && portraits[0].programme.nextDay == nil)
         precondition(portraits[0].programme.basis == nil && portraits[0].programme.source.host == "festive.barrysbh.com")
         precondition(!portraits[0].finished(IslandDay.clock("2026-12-26","23:15")!))
+        precondition(EventClock.read(portraits[0],IslandDay.clock("2026-12-16","20:00")!).title == "In 10 days · Set time unconfirmed")
+        precondition(EventClock.read(portraits[0],IslandDay.clock("2026-12-26","23:15")!).title == "Today · Set time unconfirmed")
         precondition(portraits[0].finished(IslandDay.clock("2026-12-27","00:01")!))
         func mapped(_ day: String) -> [GuideEvent] {
             rows.filter { $0.day == day && $0.place.latitude != nil && $0.place.longitude != nil }

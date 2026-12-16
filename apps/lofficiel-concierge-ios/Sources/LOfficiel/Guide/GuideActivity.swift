@@ -174,7 +174,7 @@ struct GuideChoices: View {
                 Eyebrow("On this device")
                 Toggle("Personalise my guide",isOn:Binding(get:{activity.learning},set:activity.setLearning))
                     .accessibilityIdentifier("choices.personalise").font(.headline)
-                Text("Use listings you open, save or mark, plus map, menu and venue taps, to suggest what might suit you. Keep up to 30 days of choices here. Turn off to clear them.")
+                Text("Use listings you open, save or mark, plus taps on maps, menus, music and venue links, to suggest what might suit you. Keep up to 30 days of choices here. Turn off to clear them.")
                     .font(.subheadline).foregroundStyle(Color.roomInkSoft)
                 if activity.learning {
                     let themes = activity.taste.themes
@@ -190,7 +190,7 @@ struct GuideChoices: View {
                 Eyebrow("With L’Officiel")
                 Toggle("Share guide activity",isOn:Binding(get:{activity.sharing},set:activity.setSharing))
                     .accessibilityIdentifier("choices.share").font(.headline)
-                Text("Help our editors see which listings are useful. We count views, saves and taps on things like menus and table links.")
+                Text("Help our editors see which listings are useful. We count views, saves and taps on links such as menus, music and tables. We can’t see what you play or book there.")
                     .font(.subheadline).foregroundStyle(Color.roomInkSoft)
                 Text("We keep the listing, screen, action, previous step on that listing and time received for 90 days. We leave out account and device IDs, searches, location and messages. Switch off to stop future sends.")
                     .font(.subheadline).foregroundStyle(Color.roomInkSoft)
