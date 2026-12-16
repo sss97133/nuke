@@ -1159,6 +1159,62 @@ it('does not substitute fallback cards when waiting for a direct pair', async ()
   expect(host.querySelector('dialog')).toBeNull();
 });
 
+it.each([0, 1])('keeps the original question and identifies side %i by event when an ad leaves the sample', async index => {
+  const keys = resumablePair();
+  const sample = primeProjects();
+  const missing = sample.rows[index], current = sample.rows[1 - index];
+  // The same vehicle has a different ad now. That event is not the one the visitor chose.
+  const rows = sample.rows.map(row => row === missing ? { ...row, event_id: lot(8).id, asking_price: 1600 } : row);
+  client.setQueryData(['discover', visitor(), 'projects'], { ...sample, rows });
+  await draw('/?tab=projects&seller=only&pair=' + keys.join('~'));
+  const panel = () => host.querySelector('.df-missing-pair')!;
+  expect(panel().querySelector('h2')?.textContent).toBe('What could still be rebuilt?');
+  expect(Array.from(panel().querySelectorAll('strong'), el => el.textContent)).toEqual(['1986 Test Truck 3', '1986 Test Truck 5']);
+  expect(panel().querySelector('a')?.textContent).toContain(missing.model);
+  expect(panel().querySelector('a')?.textContent).toContain('Availability unknown');
+  expect(panel().querySelector('a')?.getAttribute('href')).toBe('/vehicle/' + missing.vehicle_id);
+  expect(panel().querySelector(':scope > button')?.textContent).toContain(current.model);
+  expect(panel().textContent).not.toContain('$');
+  expect(host.querySelector('dialog')).toBeNull();
+  await click('.df-missing-pair > button');
+  expect(host.querySelector('dialog .df-sheet-text .df-actions a')?.getAttribute('href')).toBe(current.url);
+  await click('dialog [aria-label="Close"]');
+  expect(history().progress.step.kind).toBe('compare');
+  await click('.df-missing-pair .df-link');
+  expect(panel()).toBeNull();
+  expect(document.activeElement).toBe(host.querySelector('.df-calls [aria-pressed=true]'));
+  expect(history().progress.step).toEqual({ kind: 'browse', filters: 'seller=only' });
+  expect(host.querySelector<HTMLSelectElement>('.df-seller-filter select')?.value).toBe('only');
+});
+
+it('offers both histories when neither original ad is in the new sample', async () => {
+  const keys = resumablePair();
+  const sample = primeProjects();
+  client.setQueryData(['discover', visitor(), 'projects'], { ...sample, rows: sample.rows.slice(2) });
+  await draw('/?tab=projects&seller=only&pair=' + keys.join('~'));
+  const links = Array.from(host.querySelectorAll('.df-missing-pair a'));
+  expect(links.map(a => a.getAttribute('href'))).toEqual(sample.rows.slice(0, 2).map(row => '/vehicle/' + row.vehicle_id));
+  expect(links.every(a => a.textContent?.includes('Outside this sample'))).toBe(true);
+  expect(host.querySelector('.df-missing-pair > button')).toBeNull();
+  expect(host.querySelector('dialog')).toBeNull();
+  await click('.df-calls button:nth-child(2)');
+  expect(host.querySelector('.df-missing-pair')).toBeNull();
+  expect(history().progress.step).toEqual({ kind: 'browse', filters: 'view=donor&seller=only' });
+});
+
+it('does not borrow names or the question from another comparison link', async () => {
+  const keys = resumablePair();
+  const sample = primeProjects();
+  client.setQueryData(['discover', visitor(), 'projects'], { ...sample, rows: [sample.rows[0]] });
+  await draw('/?tab=projects&pair=' + keys.slice().reverse().join('~'));
+  const message = host.querySelector('.df-missing-pair')!;
+  expect(message.querySelector('h2')?.textContent).toBe('Compare listings');
+  expect(message.querySelector('a')?.textContent).toContain('First vehicle');
+  expect(message.textContent).not.toContain('Truck 5');
+  expect(message.querySelector(':scope > button')?.textContent).toContain('Truck 3');
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
 it('does not silently substitute a different vehicle when a comparison link has aged out', async () => {
   primeProjects();
   await draw('/?tab=projects&pair=ask.unknown~ask.unknown');
