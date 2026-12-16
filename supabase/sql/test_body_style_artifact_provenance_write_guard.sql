@@ -1,6 +1,6 @@
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
 -- Run: scripts/ci/run-db-contracts.sh test_body_style_artifact_provenance_write_guard.sql
--- Contract for 20261216130000_body_style_artifact_provenance_write_guard.sql: the cab artifact reason names the extractor
+-- Contract for 20261216130000 and its retry 20261216133000_body_style_artifact_provenance_write_guard_retry.sql: the cab artifact reason names the extractor
 -- rule that wrote Convertible; every artifact row has a typed provenance (legacy rows live_migration, the 20261216123000
 -- rows repo_definition, later cited rows source_document); a new or changed vehicle cannot record a body_style that this
 -- run's live artifact rows identify as an artifact, while genuine convertibles, "Cab" cabriolets, real coupes and legacy
@@ -67,6 +67,7 @@ SELECT pg_temp.ok('before: covered rows keep recorded Convertible/Coupe', (SELEC
   WHERE deleted_at IS NULL AND body_style IN ('Convertible', 'Coupe') AND model IN ('F-250 Crew Cab 4×4 4-Speed', 'F-100 Custom Cab', 'Type 2 Double Cab Transporter', 'B2200 Cab Plus 5-Speed', 'Hilux SSR-X Crew Cab 4×4', 'GSX-R 750', 'CT70 Trail')));
 
 \ir ../migrations/20261216130000_body_style_artifact_provenance_write_guard.sql
+\ir ../migrations/20261216133000_body_style_artifact_provenance_write_guard_retry.sql
 
 SELECT pg_temp.ok('existing covered rows are not rewritten by the migration', (SELECT count(*) = 7 FROM public.vehicles
   WHERE deleted_at IS NULL AND body_style IN ('Convertible', 'Coupe') AND model IN ('F-250 Crew Cab 4×4 4-Speed', 'F-100 Custom Cab', 'Type 2 Double Cab Transporter', 'B2200 Cab Plus 5-Speed', 'Hilux SSR-X Crew Cab 4×4', 'GSX-R 750', 'CT70 Trail')));
@@ -115,7 +116,7 @@ SELECT pg_temp.ok('a cab pickup recorded Pickup is stored as written', (SELECT b
 \ir ../migrations/20261216130000_body_style_artifact_provenance_write_guard.sql
 SELECT pg_temp.ok('re-apply keeps provenance', (SELECT count(*) = count(provenance_kind) FROM public.body_style_nameplate_artifacts));
 
-\ir ../rollbacks/20261216130000_body_style_artifact_provenance_write_guard_down.sql
+\ir ../rollbacks/20261216133000_body_style_artifact_provenance_write_guard_retry_down.sql
 SELECT pg_temp.ok('rollback drops guard and provenance', NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_vehicles_body_style_artifact_guard')
   AND NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.body_style_nameplate_artifacts'::regclass AND attname = 'provenance_kind' AND NOT attisdropped));
 SELECT pg_temp.ok('rollback restores previous cab reason', (SELECT reason LIKE '%site navigation%' FROM public.body_style_nameplate_artifacts
