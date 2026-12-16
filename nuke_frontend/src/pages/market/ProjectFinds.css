@@ -81,6 +81,29 @@
 .df-judgment strong { font-weight: 640; }
 .df-seller { font-size: 14px; }
 .df .df-compare { font-size: 14px; margin-top: auto; }
+.df .df-missing-pair { max-width: 720px; margin: 0 0 24px; }
+.df .df-missing-pair > * {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 16px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--border);
+}
+.df .df-missing-pair h2 { font-size: 17px; line-height: 1.25; }
+.df .df-missing-pair > :is(a,button) { padding: 12px 0; font-size: 15px; line-height: 1.35; }
+.df-missing-pair small { display: block; font-size: 14px; color: var(--text-secondary); }
+.df-missing-pair span:first-child { overflow-wrap: anywhere; }
+.df-missing-pair span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-weight: 580;
+  flex: none;
+}
+.df-missing-pair :is(a,button):hover span:last-child { text-decoration: underline; }
 .df .df-choosing {
   display: flex;
   align-items: center;
