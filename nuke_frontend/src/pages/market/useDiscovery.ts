@@ -14,10 +14,35 @@ import { arrange, descriptionFor, photoFor, readProject, readAuctions, readClass
 const interval = 3 * 60_000;
 const options = { refetchInterval: interval, staleTime: 60_000, retry: false } as const;
 
+declare global {
+  interface Window {
+    __nukeOpeningBoards?: Map<Pool, {
+      read: Promise<{ response: Response } | { error: unknown }>;
+      controller: AbortController;
+    }>;
+  }
+}
+
+// The HTML starts only the anonymous boards the initial route always
+// requests. Take an in-flight response once, without retrying a failed RPC.
+async function publicResponse(pool: Pool, signal: AbortSignal) {
+  const opening = window.__nukeOpeningBoards;
+  const started = opening instanceof Map && opening.get(pool);
+  if (!opening || !started) return fetch('/api/discovery?pool=' + pool, { signal, credentials: 'omit' });
+  opening.delete(pool);
+  const { read, controller } = started;
+  if (signal.aborted) controller.abort();
+  else signal.addEventListener('abort', () => controller.abort(), { once: true });
+  const result = await read;
+  signal.throwIfAborted();
+  if ('error' in result) throw result.error;
+  return result.response;
+}
+
 async function loadPool(pool: Pool, outer: AbortSignal) {
   const signal = AbortSignal.any([outer, AbortSignal.timeout(14_000)]);
   if (!import.meta.env.DEV) {
-    const response = await fetch('/api/discovery?pool=' + pool, { signal, credentials: 'omit' });
+    const response = await publicResponse(pool, signal);
     if (response.ok && response.headers.get('content-type')?.includes('application/json')) return response.json();
     // A prior static deployment or a local preview can have no function.
     // A failed upstream read should never generate a second database read.
