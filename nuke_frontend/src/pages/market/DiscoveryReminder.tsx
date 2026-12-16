@@ -1,24 +1,25 @@
 import { ArrowRight, BookOpen, ChartNoAxesColumn, Columns2, FilePenLine, Search, X } from 'lucide-react';
 import edition from 'virtual:discovery-archive';
 import { PrefetchLink } from '../../components/PrefetchLink';
-import { comparisonQuestion, projectPath, type Step } from './discoveryGuide';
+import { comparisonQuestion, projectNeed, projectPath, type Step } from './discoveryGuide';
 import { archivePath, type Page } from './findNotebook';
 import { nameOf, profileFromKey, type Find } from './homeFinds';
 import { useFindsHistory, useRecordStep } from './useFinds';
 
 function browse(filters: string) {
   const values = new URLSearchParams(filters);
+  const need = projectNeed(values);
   const scope = [
     { donor: 'Donors', project: 'Projects', open: 'Unclear' }[values.get('view') ?? ''],
     { only: 'Seller says parts only', parts: 'Mentions parts', project: 'Seller says project or special' }[values.get('seller') ?? ''],
-    { body: 'Usable bodywork', whole: 'Whole vehicle', running: 'Running engine', clean_title: 'Clean title' }[values.get('need') ?? ''],
+    need?.label,
     values.has('order') && 'Lowest ask',
   ].filter(Boolean).join(' · ');
   const action = values.get('view') === 'donor' ? 'What could you salvage?' :
     values.get('view') === 'project' ? 'Which repairs are worth taking on?' :
     values.get('view') === 'open' ? 'What’s missing from the ads?' :
     values.get('seller') === 'only' ? 'Which ones could be projects?' : 'Return to the listings';
-  return { Icon: Search, label: scope || 'Parts cars & projects', action, to: projectPath(filters) };
+  return { Icon: Search, label: scope || 'Parts cars & projects', action: need?.group ?? action, to: projectPath(filters) };
 }
 
 function suggestion(step: Step, all: Find[], pages: Page[]) {
@@ -37,9 +38,10 @@ function suggestion(step: Step, all: Find[], pages: Page[]) {
       const item = all.find(f => f.key === key);
       const note = step.kind === 'source';
       const dates = item?.kind === 'auction' && (item.years || item.themes.includes('family'));
-      const action = note ? (dates ? 'What could confirm the dates?' :
-        item?.themes.includes('project') ? 'What work is left?' : 'What would you check next?') :
-        dates ? 'Check the ownership dates' : 'Check the listing source';
+      const need = key.startsWith('ask.') && step.filters ? projectNeed(new URLSearchParams(step.filters)) : undefined;
+      const question = need?.single ?? (dates ? 'What could confirm the dates?' :
+        item?.themes.includes('project') ? 'What work is left?' : 'What would you check next?');
+      const action = note ? question : dates ? 'Check the ownership dates' : 'Check the listing source';
       const prefix = step.filters === undefined ? '/?' : projectPath(step.filters) + '&';
       return { Icon: note ? FilePenLine : BookOpen, label: (note ? 'Research note' : 'Reading') + ' · ' + nameOf(step.car),
         action, to: prefix + 'find=' + key, focus: note ? 'note' : 'source' };

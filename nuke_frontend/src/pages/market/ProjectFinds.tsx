@@ -5,7 +5,7 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import { sellerRole } from './listingLabels';
 import type { ProjectCoverage } from '../../lib/projectBoard';
 import { Identity, Photo, Save, type Actions } from './FindReader';
-import { comparisonQuestion, pairStep, projectFilters, reading, type Step } from './discoveryGuide';
+import { comparisonQuestion, pairStep, projectFilters, projectNeed, projectNeeds, reading, type ProjectNeed, type Step } from './discoveryGuide';
 import { useFindsHistory, useRecordStep } from './useFinds';
 import type { Reference } from './findNotebook';
 import { Sheet } from './FindSheet';
@@ -109,8 +109,9 @@ function Coverage({ sample: s, asOf, current }: { sample: ProjectCoverage; asOf:
 
 const views = [['', 'All'], ['donor', 'Donors'], ['project', 'Projects'], ['open', 'Unclear']] as const;
 
-function Comparison({ pair, close, actions, write, donors }: {
+function Comparison({ pair, close, actions, write, donors, need }: {
   pair: Project[]; close: () => void; actions: Actions; write: (sources: Reference[]) => void;
+  need?: ProjectNeed;
   donors: ReturnType<typeof donorPair>;
 }) {
   const saved = pair.filter(item => actions.book.pages.some(p => p.key === item.key)).length;
@@ -122,7 +123,7 @@ function Comparison({ pair, close, actions, write, donors }: {
     <div className="df-side-row"><h3>{label}</h3>{pair.map(p => <div key={p.key}>{value(p)}</div>)}</div>;
   return <Sheet title="Compare listings" close={close} changed={pairKey(pair)}>
     <div className="df-sheet-text df-pair">
-      <h2>{donors?.question ?? studyPair(pair)?.question ?? 'Side by side'}</h2>
+      <h2>{need?.group ?? donors?.question ?? studyPair(pair)?.question ?? 'Side by side'}</h2>
       {donors?.reason && <p className="df-donor-order">{donors.reason}</p>}
       <div className="df-side-row df-pair-cars">{pair.map(p => <div key={p.key}>
         <button type="button" className="df-read" onClick={() => actions.open(p)} aria-label={'Read ' + nameOf(p)}>
@@ -135,7 +136,7 @@ function Comparison({ pair, close, actions, write, donors }: {
       {row('Nuke’s take', p => <><strong>{assessment(p.review)}</strong>{reason(p.review)}</>)}
       {pair.some(p => seller(p.review)) && row('Seller’s description', p => seller(p.review) || 'No label found')}
       {row('Reported in the ad', p => reported(p.review) || 'Condition unclear')}
-      {row('Next question', p => question(p.review))}
+      {row('Next question', p => question(p.review, need, 'comparison'))}
       {row('Sources', p => <>
         <a className="df-link" href={p.url} rel="noreferrer noopener" target="_blank">{sourceName(p.source)} <ArrowUpRight /></a>
         <span>{clockLabel(p, actions.now)}</span>
@@ -274,8 +275,8 @@ export function ProjectFinds({ query, recent, actions, remember }: {
             onClick={() => expand(!more)}><SlidersHorizontal /> Filters{added > 0 && ' (' + added + ')'}</button>
           <div id="df-extra" className={more ? 'is-expanded' : ''}>
           <label>Looking for<select value={params.get('need') ?? ''} onChange={e => filter('need', e.target.value)}>
-            <option value="">Anything</option><option value="running">Running engine</option><option value="body">Usable bodywork</option>
-            <option value="whole">Whole vehicle</option><option value="clean_title">Clean title</option>
+            <option value="">Anything</option>
+            {projectNeeds.map(need => <option key={need.value} value={need.value}>{need.label}</option>)}
           </select></label>
           <label>Sort by<select value={params.get('order') ?? ''} onChange={e => filter('order', e.target.value)}>
             <option value="">Nuke’s picks</option><option value="price">Lowest ask</option>
@@ -341,7 +342,7 @@ export function ProjectFinds({ query, recent, actions, remember }: {
         </article>)}
       </div>
       {complete && !params.has('find') && !writing &&
-        <Comparison pair={pair} close={close} actions={actions} write={setWriting}
+        <Comparison pair={pair} close={close} actions={actions} write={setWriting} need={projectNeed(params)}
           donors={donors && pairKey(donors.items) === comparing ? donors : null} />}
     </>}
     {writing && <Suspense fallback={<p role="status">Opening field note…</p>}>
