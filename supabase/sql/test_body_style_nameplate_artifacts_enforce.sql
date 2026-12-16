@@ -83,6 +83,17 @@ SELECT pg_temp.ok('legacy Vantage artifact still applies', public.recorded_body_
 SELECT pg_temp.ok('exactly the 7 covered live vehicles are queued', (SELECT count(*) = 7 FROM public.vehicle_taxonomy_recompute_queue q JOIN public.vehicles v ON v.id = q.vehicle_id
   WHERE q.next_due_at IS NOT NULL AND v.model IN ('F-250 Crew Cab 4×4 4-Speed', 'F-100 Custom Cab', 'Type 2 Double Cab Transporter', 'B2200 Cab Plus 5-Speed', 'Hilux SSR-X Crew Cab 4×4', 'GSX-R 750', 'CT70 Trail')));
 SELECT pg_temp.ok('nothing else is queued (genuine, real coupe, deleted)', (SELECT count(*) = 7 FROM public.vehicle_taxonomy_recompute_queue));
+-- service_role holds only SELECT on the queue (20261007223203); the definer function must still enqueue for it.
+REVOKE ALL ON public.vehicle_taxonomy_recompute_queue FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.vehicle_taxonomy_recompute_queue TO service_role;
+UPDATE public.vehicle_taxonomy_recompute_queue SET next_due_at = NULL;
+SET ROLE service_role;
+SELECT public.queue_body_style_artifact_recompute('body_style_pickup_cab_motorcycle_artifacts_v1_20261216');
+RESET ROLE;
+SELECT pg_temp.ok('service_role can queue through the definer function', (SELECT count(next_due_at) = 7 FROM public.vehicle_taxonomy_recompute_queue));
+SET ROLE anon;
+SELECT pg_temp.ok('anon cannot call it', pg_temp.fails($$SELECT public.queue_body_style_artifact_recompute('body_style_pickup_cab_motorcycle_artifacts_v1_20261216')$$, '42501'));
+RESET ROLE;
 SELECT pg_temp.ok('the done old-generation queue row is due again, reset and moved to the current generation', (SELECT next_due_at IS NOT NULL AND consecutive_failures = 0 AND last_error IS NULL AND generation = 3
   FROM public.vehicle_taxonomy_recompute_queue q JOIN public.vehicles v ON v.id = q.vehicle_id WHERE v.model = 'F-100 Custom Cab'));
 SELECT pg_temp.ok('recorded body_style is not changed', (SELECT count(*) = 0 FROM public.vehicles WHERE body_style IS NULL));

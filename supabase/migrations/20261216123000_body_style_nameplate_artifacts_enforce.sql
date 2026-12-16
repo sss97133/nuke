@@ -127,8 +127,10 @@ WHERE NOT EXISTS (SELECT 1 FROM public.body_style_nameplate_artifacts a
 -- the trigram index idx_vehicles_model_trgm_raw serves (crew-cab pattern: 577 rows in 0.27 s live). The first version
 -- scanned all 1.68M vehicles with every pattern and hit the 50 s statement limit on deploy (2026-12-16 12:19Z), so a
 -- row whose model_pattern matches any model (no literal to index) is refused here.
+-- SECURITY DEFINER: 20261007223203 leaves service_role only SELECT on vehicle_taxonomy_recompute_queue (writers are
+-- definer functions), so an invoker function would fail for its only grantee. Patterns enter the statement through %L.
 CREATE OR REPLACE FUNCTION public.queue_body_style_artifact_recompute(p_run_id text) RETURNS jsonb
-LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $f$
 DECLARE a record; v_gen integer; v_n integer; v_out jsonb := '{}'::jsonb;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.body_style_nameplate_artifacts WHERE run_id = p_run_id) THEN
