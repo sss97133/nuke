@@ -11,7 +11,9 @@
 // one gets a typed receipt through record_image_stage_receipt (stage-queue.mjs); otherwise the worklist is the owner's
 // rows by ai_processing_status, as before, and nothing here writes to the database.
 //
-// After the first reads, one process works two more stages of the same ledger, in this order (deep-stage.mjs):
+// After the first reads, one process works three more stages of the same ledger, in this order (deep-stage.mjs):
+//   photo_work     (--work-limit, default 10, 0 when --deep-limit is 0)  one lean read of a photo the person just took, landed through
+//                                               record_photo_work_readings; none are due until image_stage_photo_work is enabled
 //   deep_reading   (--deep-limit, default 20)   two independent lean reads of the photo, agreed values only, posted through the
 //                                               orchestrator's record_reviewed_analysis; skipped in a fire whose first reads
 //                                               ended on a batch-level fault (usage limit, login refused, API down, missing tool)
@@ -30,8 +32,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEEP_STAGE, KEYED_STAGE, claimStageWork, claimStageWorkUpTo, firstReadAllowance, inputFingerprint, ownerFromStageConfig, receiptForResult, recordStageReceipt, stageQueueEnabled } from './stage-queue.mjs';
-import { DEEP_BUDGET_MS, DEEP_READ_TIMEOUT_MS, DEFAULT_MODEL, REFUSAL_STREAK_STOP, UnclaimedDeepReadingError, admitsFrom, claimAndWork, claudePrint, cliSupportsLean, countReceipt, deepChildEnv, deepReadFrame, keyedValuesForFrame, leanClaudeArgs, legacyClaudeArgs, newRunId, newStageSummary, pool, projectionAnswer, subscriptionEnv, refusalStreak } from './deep-stage.mjs';
+import { DEEP_STAGE, KEYED_STAGE, WORK_STAGE, claimStageWork, claimStageWorkUpTo, firstReadAllowance, inputFingerprint, ownerFromStageConfig, receiptForResult, recordStageReceipt, stageQueueEnabled } from './stage-queue.mjs';
+import { DEEP_BUDGET_MS, DEEP_READ_TIMEOUT_MS, DEFAULT_MODEL, REFUSAL_STREAK_STOP, UnclaimedDeepReadingError, admitsFrom, claimAndWork, claudePrint, cliSupportsLean, countReceipt, deepChildEnv, deepReadFrame, keyedValuesForFrame, leanClaudeArgs, legacyClaudeArgs, newRunId, newStageSummary, pool, workReadingForFrame, projectionAnswer, subscriptionEnv, refusalStreak } from './deep-stage.mjs';
 const run = promisify(execFile);
 
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
@@ -44,6 +46,8 @@ const conc = args.concurrency && args.concurrency !== true ? Number(args.concurr
 const model = args.model && args.model !== true ? String(args.model) : DEFAULT_MODEL;
 const count = (name, fallback) => (args[name] && args[name] !== true && Number.isFinite(Number(args[name])) ? Math.max(0, Math.trunc(Number(args[name]))) : fallback);
 const deepLimit = count('deep-limit', 20), keyedLimit = count('keyed-limit', 60);
+// the fast rounds (--deep-limit 0) only take first reads, so the work readings follow the deep limit unless named
+const workLimit = count('work-limit', Math.min(deepLimit, 10));
 const here = dirname(fileURLToPath(import.meta.url));
 const statuses = (args.status && args.status !== true ? String(args.status) : 'failed,pending').split(',').map((s) => s.trim()).filter(Boolean);
 const dry = args['dry-run'] === true;
@@ -367,7 +371,38 @@ async function keyedPhase() {
   });
   return s;
 }
+// What the person was doing, for photos they just took (stage photo_work): the database says which are due, and none are
+// until platform_config image_stage_photo_work is enabled.
+async function workPhase() {
+  const s = newStageSummary();
+  if (workLimit < 1) { s.skipped = 'off'; return s; }
+  if (summary.stopped) { s.skipped = 'first_read_fault'; return s; }
+  if (!lean) { s.skipped = 'cli_without_safe_mode'; return s; }
+  s.documents_work = 0;
+  const halt = new AbortController();
+  const dir = mkdtempSync(join(tmpdir(), 'nuke-work-'));
+  const deps = { ...deepDeps(dir), record: (reading) => rpc('record_photo_work_readings', { p_person: OWNER, p_readings: [reading] }) };
+  try {
+    const r = await claimAndWork({
+      limit: workLimit, chunk: Math.max(1, 2 * conc), width: conc, halted: () => halt.signal.aborted, deadline: Date.now() + DEEP_BUDGET_MS,
+      claim: async (n) => { const c = await claimStageWorkUpTo(rpc, { stage: WORK_STAGE, limit: n, leaseSeconds: 900, userId: OWNER }); if (c.error) console.error(`${WORK_STAGE}: ${c.error}`); return { work: c.work.map(toFrame), error: c.error }; },
+      work: async (f) => {
+        s.started++;
+        const res = await workReadingForFrame(f, deps, { dir, model, reader: READER, signal: halt.signal });
+        if (!res.receipt) { s.aborted = (s.aborted || 0) + 1; return; }
+        if (res.documentsWork) s.documents_work++;
+        if (res.receipt.stop) { s.stopped = res.receipt.error_class; halt.abort(); }
+        await settleStage(WORK_STAGE, s, f, res.receipt);
+        console.error(`${f.id} ${WORK_STAGE} ${res.receipt.outcome}${res.receipt.error_class ? ' ' + res.receipt.error_class : ''}`);
+      },
+    });
+    s.claimed = r.claimed;
+    if (r.error) s.claim_error = r.error;
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  return s;
+}
 if (fromQueue && !dry) {
+  stages[WORK_STAGE] = await workPhase().catch((e) => { console.error(`${WORK_STAGE} phase failed: ${String(e?.message || e).slice(0, 160)}`); return phaseFailed(e); });
   stages[DEEP_STAGE] = await deepPhase().catch((e) => { console.error(`${DEEP_STAGE} phase failed: ${String(e?.message || e).slice(0, 160)}`); return phaseFailed(e); });
   stages[KEYED_STAGE] = await keyedPhase().catch((e) => { console.error(`${KEYED_STAGE} phase failed: ${String(e?.message || e).slice(0, 160)}`); return phaseFailed(e); });
   summary.stages = stages;
