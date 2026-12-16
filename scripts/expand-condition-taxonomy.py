@@ -393,8 +393,9 @@ def main():
         try:
             wcur.execute("""
                 INSERT INTO condition_taxonomy
-                    (canonical_key, domain, descriptor_type, display_label, taxonomy_version)
-                VALUES (%s, %s, %s, %s, %s)
+                    (canonical_key, domain, descriptor_type, display_label, taxonomy_version, provenance_kind, provenance_ref)
+                VALUES (%s, %s, %s, %s, %s, 'generated',
+                        'generated_by:scripts/expand-condition-taxonomy.py@58bebe4fa expanded from condition_knowledge as taxonomy_version ' || %s)
                 ON CONFLICT (canonical_key) DO NOTHING
                 RETURNING descriptor_id
             """, (
@@ -402,6 +403,7 @@ def main():
                 desc["domain"],
                 desc["descriptor_type"],
                 desc["display_label"],
+                TAXONOMY_VERSION,
                 TAXONOMY_VERSION,
             ))
             row = wcur.fetchone()
@@ -433,10 +435,11 @@ def main():
 
         try:
             wcur.execute("""
-                INSERT INTO condition_aliases (alias_key, descriptor_id, taxonomy_version)
-                VALUES (%s, %s, %s)
+                INSERT INTO condition_aliases (alias_key, descriptor_id, taxonomy_version, provenance_kind, provenance_ref)
+                VALUES (%s, %s, %s, 'generated',
+                        'generated_by:scripts/expand-condition-taxonomy.py@58bebe4fa expanded from condition_knowledge as taxonomy_version ' || %s)
                 ON CONFLICT (alias_key) DO NOTHING
-            """, (alias_key, descriptor_id, TAXONOMY_VERSION))
+            """, (alias_key, descriptor_id, TAXONOMY_VERSION, TAXONOMY_VERSION))
             if wcur.rowcount > 0:
                 alias_written += 1
         except Exception as e:
