@@ -455,6 +455,26 @@ def national_project_checks(run, sql):
         ("Frame work completed.", "", "", ""),
         ("Frame needs no repairs.", "", "", ""),
         ("Project car. No frame rot or other damage.", "open", "project", ""),
+        ("Project car. Runs and drives. Failed inspection for brakes. No rust.", "open", "project", "running"),
+        ("Project truck. Runs well. Failed inspection for rust.", "donor", "project", "running,inspection_rust"),
+        ("Project car. Runs and drives. Failed inspection for rust? No.", "open", "project", "running"),
+        ("Parts car. Runs and drives. Failed inspection for lights. Minor rust.", "open", "parts", "running"),
+        ("Parts truck. Runs and drives. Won't pass inspection because of frame rust.", "donor", "parts", "running,inspection_rust"),
+        ("Engine runs. Failed inspection for brakes, but no frame rust.", "", "", ""),
+        ("Project car. Runs well. Failed inspection for rust. Rust has been repaired.", "open", "project", "running"),
+        ("Runs great. Failed inspection for rust, now passes inspection.", "", "", ""),
+        ("Runs great. Never failed inspection for rust.", "", "", ""),
+        ("Runs great. Failed inspection for brakes, not rust.", "", "", ""),
+        ("Parts car. Runs and drives. Failed inspection for rust protection sticker.", "open", "parts", "running"),
+        ("Parts truck. Runs well. NYS inspection says cannot be road worthy after January 2027 due to inspection/rust - farm truck.", "donor", "parts", "running,inspection_rust"),
+        ("Project car. Runs and drives. No collision damage.", "open", "project", "running"),
+        ("Project car. Engine runs. Flood damage? No.", "open", "project", "running"),
+        ("Project truck. Engine runs. No evidence of flood damage.", "open", "project", "running"),
+        ("Project car. Engine runs. Accident last year. Airbags deployed.", "donor", "project", "running,impact"),
+        ("Project car. Engine runs. Airbags deployed? No.", "open", "project", "running"),
+        ("Project car. Engine runs. No airbags deployed.", "open", "project", "running"),
+        ("Project car. Engine runs. Collision damage repaired.", "open", "project", "running"),
+        ("Project car. Engine runs. Flood damage to interior.", "donor", "project", "running,impact"),
     ]
     values = ",".join("(%d,'%s')" % (i, body.replace("'", "''")) for i, (body, *_) in enumerate(cases, 1))
     # Each region gets room, including asks outside any price or taste cohort.
@@ -471,7 +491,7 @@ def national_project_checks(run, sql):
             case when i=29 then 'https://www.craigslist.org/view/d/repair/abcd'
                  when i=30 then 'https://www.ebay.com/itm/123456789012'
                  else 'https://www.facebook.com/marketplace/item/912345678'||i||'/' end as url,
-            (array['NC','FL','VA','AL','DC','AK','NY','GA','TX','MA','NM','CA'])[1+(i-1)/5] as st
+            (array['NC','FL','VA','AL','DC','AK','NY','GA','TX','MA','NM','CA','UT','TN','OK','MD'])[1+(i-1)/5] as st
           from (values """ + values + """) t(i,ad);
         create view public.candidate with (security_invoker=true) as
           select *,case when current_setting('fixture.broken',true)='yes' then i else 0 end fault
@@ -498,7 +518,7 @@ def national_project_checks(run, sql):
             case when fault=13 then md5('wrong')::uuid else observation_source_id end source_id,
             case when fault=4 then url||'2' else url end source_url, 'listing' kind, fault=2 is_superseded,
             case when fault=3 then 'image' else 'vehicle' end subject_type,
-            case when fault=8 then now()-interval '1 day' else now() end observed_at,
+            case when fault=8 or i in (29,30) then now()-interval '1 day' else now() end observed_at,
             case when fault=7 then now()+interval '1 day' else now() end ingested_at,
             case when fault=30 then 'ebay_browse_search_v1' when i=29 then 'html_parse'
               when i=30 then 'ebay_browse_api_v1' else 'fb_direct_input' end extraction_method,
@@ -527,6 +547,10 @@ def national_project_checks(run, sql):
         actual = sql(setup + "set local role " + role + ";" + rows + "rollback;")
         check("separate poster and Nuke assessments, including disagreement " + role + "\n" +
               "\n".join(sorted(set(actual.splitlines()) ^ set(expected.splitlines()))), actual == expected)
+        linkage = sql(setup + "set local role " + role + ";select r#>>'{project,matched_by}' " +
+                      "from jsonb_array_elements(" + call + ")->'rows') r " +
+                      "where (r->>'asking_price')::int in (1001,1029,1030) order by r->>'asking_price';rollback;")
+        check("unique fallback and revisited keyed captures " + role, linkage == "item\npointer\npointer")
         ranked = sql(setup + "set local role " + role + ";select r#>>'{rows,0,asking_price}'," +
                      "r#>>'{rows,1,asking_price}',r::text not like '%private_sentinel%'," +
                      "r::text not like '%Frame rot%',r#>>'{rows,0,project,priority}' from (select " +
@@ -538,7 +562,7 @@ def national_project_checks(run, sql):
                       "r#>>'{coverage,by_call,project}',jsonb_array_length(r->'rows') " +
                       "from (select " + call + ",p_limit=>1) r) q;rollback;")
         check("coverage precedes paging " + role,
-              summary == f"12|60|60|{len(expected.splitlines())}|1|1|{sum(c[1] == 'project' for c in cases)}|1")
+              summary == f"16|80|80|{len(expected.splitlines())}|1|1|{sum(c[1] == 'project' for c in cases)}|1")
     broken = setup.replace("begin;", "begin;set local fixture.broken='yes';")
     check("withdrawn, conflicting, stale, private and ambiguous evidence suppressed",
           sql(broken + "set local role anon;" + rows + "rollback;") == "")

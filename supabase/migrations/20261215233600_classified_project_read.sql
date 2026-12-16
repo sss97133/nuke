@@ -20,7 +20,7 @@ BEGIN
   SELECT prosrc INTO STRICT src FROM pg_proc WHERE oid=target AND NOT prosecdef
     AND provolatile='s' AND pg_get_userbyid(proowner)='postgres'
     AND proconfig=ARRAY['search_path=public, pg_temp','plan_cache_mode=force_custom_plan'];
-  IF md5(src)='6fc23909bc100f7157f7edea46708f44' THEN RETURN; END IF;
+  IF md5(src)='c6e0930829e4370c851d45a2f9fbfdbd' THEN RETURN; END IF;
   IF md5(src)<>'e135b64a026ddc8c98a31ef77cf67775' OR strpos(src,anchor)=0 THEN
     RAISE EXCEPTION 'Unexpected classifieds reader before project change';
   END IF;
@@ -100,9 +100,11 @@ BEGIN
           WHERE x.vehicle_id=f.vehicle_id AND x.source_id=f.observation_source_id AND x.source_url=f.url
             AND x.kind='listing' AND x.is_superseded IS FALSE AND x.subject_type='vehicle'
             AND coalesce(x.structured_data->>'subject_type','vehicle')='vehicle'
-            AND x.observed_at BETWEEN f.witnessed_at-interval '5 minutes' AND f.witnessed_at+interval '5 minutes'
             AND x.observed_at<=now() AND x.ingested_at<=now()
-            AND (x.id=f.observation_id OR (f.observation_id IS NULL AND f.platform='facebook_marketplace'))
+            -- A recheck can advance the event witness while keeping the exact
+            -- ad pointer. Only an unkeyed item match needs a time window.
+            AND (x.id=f.observation_id OR (f.observation_id IS NULL AND f.platform='facebook_marketplace'
+                 AND x.observed_at BETWEEN f.witnessed_at-interval '5 minutes' AND f.witnessed_at+interval '5 minutes'))
             AND public.observation_is_public(x.kind,x.structured_data)
           LIMIT 2
         ) m
@@ -195,10 +197,18 @@ BEGIN
                      '(fixed|repaired|treated|surface only|not bad|removed|done|completed)\M'
                      '|\m(frame (is )?(solid|rust free)|no longer needs frame (work|repairs?|welding))\M'
           AND txt !~ '\m(frame rot|frame rust|frame is shot|rotted frame) *(is |was )?([?]|none|not present|repaired|addressed)' AS structure,
+        -- The inspection has to be about rust in the same affirmative clause.
+        -- A failed emissions test followed by a denial of rust is unrelated.
         txt ~ '\m(cannot be road worthy|can''?t pass inspection|won''?t pass inspection|will not pass inspection'
-              '|failed inspection)\M.{0,70}\mrust\M' AS inspection,
+              '|failed inspection)( after [a-z]+ [0-9]{4})? (for|due to|because of) (the )?'
+              '(frame |underbody |significant |inspection/)?rust *([.,!);:-]|$)'
+          AND txt !~ '\m(no|without|never|not|formerly|if it|previously|hasn''?t|has not) (failed|rust|frame rust)\M'
+                     '|\m(rust (was |is |has been )?(fixed|repaired|treated|removed)|now passes inspection|passed reinspection)\M' AS inspection,
         txt ~ '\m(airbags? deployed|collision damage|flood (damage|car)|caught in (the |a )?flood)\M'
-          AND txt !~ '\m(no|without|never|repaired) (airbags?|collision|flood)\M' AS impact,
+          AND txt !~ '\m(no|not|no signs? of|no evidence of|without|never|repaired|suspect(ed)?|possible|if|check for)'
+                     ' (any |a |in a |the )?(airbags?|collision|flood|caught in)\M'
+                     '|\m(airbags? deployed|collision damage|flood damage|flood car|caught in (the |a )?flood) *(was |has been |is )?'
+                     '([?]|(fixed|repaired|none|denied)\M)' AS impact,
         (txt ~ '\m(needs (a |an )?(new )?(engine|motor)([.!;,]|$| locked up)|engine is bad\M|blown (motor|engine'
               '|head gasket)|engine (is )?knocking|bad (engine|motor)([.!;,]|$)|engine has no oil pressure and is knocking)'
           OR txt ~ '(^|[.,(;!:-]) *(the )?([0-9]{1,3}([.][0-9]+)?l? |v[0-9]+ )?(motor|engine) needs '
@@ -330,13 +340,14 @@ BEGIN
         'city',c.card->>'city','region',c.region_code,'observation_id',c.origin,
         'project',jsonb_build_object('call',c.call,'priority',c.priority,'facts',c.facts,'seller',c.seller,
           'whole',c.whole,'recorded_at',c.observed_at,'ingested_at',c.ingested_at,'method',c.extraction_method,
+          'matched_by',CASE WHEN c.observation_id IS NULL THEN 'item' ELSE 'pointer' END,
           'by_price',c.by_price,'by_share',c.by_share)
       ) ORDER BY c.ord),'[]'::jsonb)
     ) INTO v_out FROM selected c;
     RETURN v_out;
   END IF;
 $project$ || anchor);
-  IF md5(replacement)<>'6fc23909bc100f7157f7edea46708f44' THEN
+  IF md5(replacement)<>'c6e0930829e4370c851d45a2f9fbfdbd' THEN
     RAISE EXCEPTION 'Unexpected classifieds project branch';
   END IF;
   EXECUTE replace(pg_get_functiondef(target),src,replacement);

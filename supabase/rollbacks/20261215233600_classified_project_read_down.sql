@@ -18,7 +18,7 @@ BEGIN
     AND provolatile='s' AND pg_get_userbyid(proowner)='postgres'
     AND proconfig=ARRAY['search_path=public, pg_temp','plan_cache_mode=force_custom_plan'];
   IF md5(src)='e135b64a026ddc8c98a31ef77cf67775' THEN RETURN; END IF;
-  IF md5(src)<>'6fc23909bc100f7157f7edea46708f44' OR strpos(src,anchor)=0 THEN
+  IF md5(src)<>'c6e0930829e4370c851d45a2f9fbfdbd' OR strpos(src,anchor)=0 THEN
     RAISE EXCEPTION 'Unexpected classifieds reader before project change';
   END IF;
   replacement := left(src,strpos(src,'  -- National project sample.')-1) ||
