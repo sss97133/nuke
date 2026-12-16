@@ -830,6 +830,16 @@ def display_name_checks(run, sql, defs, basis, setup, fixture, call, leads, disc
     check("display name rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
 
 
+def disclosure_fixture(setup, fixture, cases):
+    values = ",".join("(%d,'%s')" % (i, body.replace("'", "''")) for i, (body, _) in enumerate(cases, 1))
+    prefix, data = setup.split("from (values ")
+    _, suffix = data.split(") t(i,ad)")
+    ads = (prefix + "from (values " + values + ") t(i,ad)" + suffix).replace("i>80", "i>0") + fixture
+    ads += """set local fixture.problem='missing';set local fixture.raw='Truck';
+        set local fixture.normalized='Truck';set local fixture.title='';"""
+    return ads
+
+
 def combined_absence_checks(run, sql, defs, basis, setup, fixture, call, leads, discovery):
     """The ad's opinion stays separate from its concrete, current disclosures."""
     up = "supabase/migrations/20261216075000_classified_missing_drivetrain.sql"
@@ -854,12 +864,7 @@ def combined_absence_checks(run, sql, defs, basis, setup, fixture, call, leads, 
         "No drivetrain and no interior. Both now installed.",
         "No interior.", "No drivetrain leaks and no interior damage.",
     ]]
-    values = ",".join("(%d,'%s')" % (i, body.replace("'", "''")) for i, (body, _) in enumerate(cases, 1))
-    prefix, data = setup.split("from (values ")
-    _, suffix = data.split(") t(i,ad)")
-    ads = (prefix + "from (values " + values + ") t(i,ad)" + suffix).replace("i>80", "i>0") + fixture
-    ads += """set local fixture.problem='missing';set local fixture.raw='Truck';
-        set local fixture.normalized='Truck';set local fixture.title='';"""
+    ads = disclosure_fixture(setup, fixture, cases)
     expected = "\n".join(f"{1000+i}|{result}" for i, (_, result) in enumerate(cases, 1))
 
     def outcomes(reader, key, role):
@@ -874,9 +879,64 @@ def combined_absence_checks(run, sql, defs, basis, setup, fixture, call, leads, 
             result = outcomes(reader, key, role)
             check("combined drivetrain disclosure " + role + " " + key + "\n"
                   + "\n".join(sorted(set(result.splitlines()) ^ set(expected.splitlines()))), result == expected)
+    frame_disclosure_checks(run, sql, defs, basis, setup, fixture, call, leads, discovery)
     run("-f", down, "-f", down)
     check("combined disclosure rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
     check("legacy project sample stays identical", legacy == outcomes(call, "rows", "anon"))
+
+
+def frame_disclosure_checks(run, sql, defs, basis, setup, fixture, call, leads, discovery):
+    """Assess what might be useful without losing a seller's warning about driving."""
+    up = "supabase/migrations/20261216082700_classified_frame_disclosures.sql"
+    down = "supabase/rollbacks/20261216082700_classified_frame_disclosures_down.sql"
+    before, prior = sql(defs), sql(basis)
+    cases = [
+        ("Truck runs but is too dangerous to drive. I am selling it for parts. "
+         "The body and bed are still in good condition with decent tires. "
+         "It needs a tow as the battery is dead and the frame is unsafe to drive on. Clean title.",
+         "donor|parts|running,body,clean_title,frame|3|true|true"),
+        ("For parts only. Frame rot, engine needs work.", "donor|parts_only|frame,engine|0||"),
+        ("Parts car. The frame is unsafe to drive on.", "donor|parts|frame|0|true|"),
+        ("Clean title. Truck runs. The frame is unsafe to drive.", "donor||running,clean_title,frame|2|true|"),
+        ("Project car. The battery is dead.", "open|project||0||true"),
+        ("Parts car. The body is in good condition.", "open|parts|body|0||"),
+        ("Parts car. Battery is dead. Does not run.", "open|parts|no_run|0||true"),
+        ("Parts truck. The frame is unsafe to drive on. The battery is dead. Battery replaced.",
+         "donor|parts|frame|0|true|"),
+        ("Truck runs. Frame rot. Does not run.", "donor||frame|0||"),
+    ] + [("Parts car. " + text, "open|parts||0||") for text in [
+        "The window frame is unsafe to drive on.", "The frame is unsafe to drive on?",
+        "The frame is unsafe to drive on. Frame replaced.", "If the frame is unsafe to drive, tow it.",
+        "I am not saying the frame is unsafe to drive on.", "The frame was unsafe to drive on.",
+        "The frame is unsafe to drive on. Frame is solid.", "Look closely. Frame is not unsafe to drive.",
+        "Truck runs, but stalls.", "Truck runs, poorly.", "Truck runs. The engine is seized.",
+        "Truck runs?", "Truck runs hot.", "The truck runs but stalls.", "Not sure if the truck runs.",
+        "The battery is dead?", "If the battery is dead and it will not crank, try another.",
+        "The body and bed were in good condition.", "The body is in good condition?",
+        "The body is in good condition with holes.", "The body is in good condition, except for rust.",
+        "The body is in good condition. The bed has holes.", "The body is in good condition with dents.",
+        "The body is not in good condition.", "The body is in good condition. Body damage.",
+    ]]
+    ads = disclosure_fixture(setup, fixture, cases)
+    expected = "\n".join(f"{1000+i}|{result}" for i, (_, result) in enumerate(cases, 1))
+
+    def outcomes(reader, key, role):
+        return sql(ads + "set local role " + role + ";select r->>'asking_price', r#>>'{project,call}',"
+                   "coalesce(r#>>'{project,seller}',''),array_to_string(array(select jsonb_array_elements_text("
+                   "r#>'{project,facts}')),','),r#>>'{project,priority}',r#>'{project,unsafe_frame}',"
+                   "r#>'{project,dead_battery}' from jsonb_array_elements(" + reader + ")->'" + key +
+                   "') r order by 1;rollback;")
+
+    legacy = outcomes(call, "rows", "anon")
+    run("-f", up, "-f", up)
+    for role in ["anon", "authenticated"]:
+        for reader, key in [(leads, "rows"), (discovery, "reviews")]:
+            result = outcomes(reader, key, role)
+            check("frame and battery disclosures " + role + " " + key + "\n"
+                  + "\n".join(sorted(set(result.splitlines()) ^ set(expected.splitlines()))), result == expected)
+    check("legacy frame rules stay unchanged", legacy == outcomes(call, "rows", "anon"))
+    run("-f", down, "-f", down)
+    check("frame disclosure rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
 
 
 def parts_only_checks(run, sql):

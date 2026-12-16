@@ -276,6 +276,23 @@ describe('priced offers and the wider US project sample', () => {
     }
   });
 
+  it('carries only typed seller warnings with the matching review on both public boards', () => {
+    const warning = { ...project, call: 'donor', priority: 3, facts: ['running', 'body', 'frame'],
+      unsafe_frame: true, dead_battery: true, phone: 'do not disclose' };
+    const proof = { ...review, project: warning };
+    const ranking = { ...board, rows: [proof], coverage: { ...coverage, by_call: { donor: 1 } } };
+    for (const result of [publicBoard('leads', ranking, now),
+      publicBoard('offers', { ...offers, reviews: [proof] }, now)]) {
+      expect(result).toMatchObject({ rows: expect.arrayContaining([expect.objectContaining({
+        project: expect.objectContaining({ unsafe_frame: true, dead_battery: true }),
+      })]) });
+      expect(JSON.stringify(result)).not.toContain('do not disclose');
+    }
+    const invalid = { ...warning, unsafe_frame: { text: 'do not disclose' }, dead_battery: 'yes' };
+    const output = publicBoard('leads', { ...ranking, rows: [{ ...review, project: invalid }] }, now);
+    expect(JSON.stringify(output)).not.toMatch(/do not disclose|unsafe_frame|dead_battery/);
+  });
+
   it('keeps both method versions distinct and accounts for additional price leads once', async () => {
     const r = await invoke('GET', { pool: 'leads' }, false, board);
     expect(r.headers['Cache-Control']).toContain('s-maxage=600');

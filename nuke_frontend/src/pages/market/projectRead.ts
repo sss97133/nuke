@@ -26,7 +26,8 @@ export function seller(r: Assessment) {
 }
 
 export function reported(r: Assessment) {
-  return r.facts.map(key => reports[key]).join(' · ');
+  return [r.unsafe_frame && 'Frame unsafe to drive on', r.dead_battery && 'Dead battery',
+    ...r.facts.filter(key => !(r.unsafe_frame && key === 'frame')).map(key => reports[key])].filter(Boolean).join(' · ');
 }
 
 // The server makes the judgment. Explain the evidence that supports it,
@@ -34,6 +35,13 @@ export function reported(r: Assessment) {
 export function reason(r: Assessment) {
   const has = (s: Signal) => r.facts.includes(s);
   if (r.call === 'donor') {
+    if (r.unsafe_frame) {
+      const warning = 'The seller warns against driving on this frame. ';
+      if (has('body') && has('running')) return warning + (r.dead_battery
+        ? 'The ad reports usable bodywork and a running engine, but also a dead battery.'
+        : 'The ad reports usable bodywork and a running engine.');
+      return warning + 'Check which parts are usable and what it would cost to move the car.';
+    }
     if (has('missing_drivetrain') && has('title_issue')) {
       return 'The ad reports a missing drivetrain and a title issue. Check the paperwork and which parts are included.';
     }
@@ -63,6 +71,7 @@ export function reason(r: Assessment) {
 
 export function question(r: Assessment) {
   const has = (s: Signal) => r.facts.includes(s);
+  if (r.dead_battery && has('running')) return 'Can the seller show a cold start with a working battery?';
   if (has('missing_drivetrain')) return 'What is still fitted, what comes loose, and what paperwork goes with the car?';
   if (has('missing_pair')) return 'Which panels and interior pieces are intact, and what else has been removed?';
   if (has('frame')) return has('running')
