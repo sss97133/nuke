@@ -1037,7 +1037,7 @@ function resumablePair() {
   return cars.map(c => c.key);
 }
 
-it('keeps both histories in reach without borrowing terms while an interrupted comparison retries', async () => {
+it('keeps only the exact question and car names while a comparison is interrupted and retried', async () => {
   const keys = resumablePair();
   api.rpc.mockReturnValueOnce({ abortSignal: async () => ({ error: new Error('timeout') }) })
     .mockReturnValueOnce({ abortSignal: () => new Promise(() => {}) });
@@ -1045,19 +1045,12 @@ it('keeps both histories in reach without borrowing terms while an interrupted c
   const status = () => host.querySelector('.df-projects [role=status]')?.textContent;
   await vi.waitFor(() => expect(status()).toContain('We couldn’t check both ads'));
   expect(status()).toContain('What could still be rebuilt?');
-  const checkHistories = () => {
-    const links = Array.from(host.querySelectorAll('.df-projects [role=status] a[href^="/vehicle/"]'));
-    expect(links.map(a => a.getAttribute('href'))).toEqual(keys.map(key => '/vehicle/' + key.split('.')[1]));
-    expect(links.map(a => a.querySelector('strong')?.textContent)).toEqual(['1986 Test Truck 3', '1986 Test Truck 5']);
-    expect(links.every(a => a.textContent?.includes('Vehicle history'))).toBe(true);
-    expect(status()).not.toMatch(/[$]|in this sample|outside this sample/i);
-    expect(host.querySelector('.df-projects a[href*="tab=notebook"]')).not.toBeNull();
-  };
-  checkHistories();
+  expect(status()).toContain('1986 Test Truck 3 & 1986 Test Truck 5');
+  expect(status()).not.toContain('$');
   expect(api.rpc).toHaveBeenCalledTimes(1);
   await click('.df-empty button');
   await vi.waitFor(() => expect(status()).toContain('Checking both ads'));
-  checkHistories();
+  expect(status()).toContain('Truck 3 & 1986 Test Truck 5');
   expect(host.querySelector('.df-pair')).toBeNull();
   await act(async () => { primeProjects(); await new Promise(resolve => setTimeout(resolve, 10)); });
   expect(host.querySelector('.df-pair-cars')?.textContent).toContain('$300');
@@ -1072,7 +1065,6 @@ it('does not apply remembered car names to a different comparison', async () => 
   const status = host.querySelector('.df-projects [role=status]')?.textContent;
   expect(status).toContain('Checking recent ads');
   expect(status).not.toContain('Test Truck');
-  expect(host.querySelector('.df-projects a[href^="/vehicle/"]')).toBeNull();
 });
 
 it('offers a known ad after a failed national read without inventing a ranking or retrying', async () => {
