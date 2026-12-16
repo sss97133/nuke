@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -177,6 +177,21 @@ function FrontPage({ viewer }: { viewer: string }) {
   const key = params.get('find') ?? '';
   const depth = location.state?.discoveryDepth || 0;
   const entry = location.state?.discoveryEntry ?? location.key;
+  // A shared URL starts on a car. Only the subsequent choices are history
+  // entries we can pop without taking the visitor out of Discover.
+  const linked = !!key && (!depth || !!location.state?.discoveryLink);
+  const closingLink = useRef<string | null>(null);
+  const dismissLink = useCallback(() => {
+    const list = new URLSearchParams(location.search);
+    list.delete('find');
+    navigate({ search: list.toString() }, { replace: true, preventScrollReset: true });
+  }, [location.search, navigate]);
+  useLayoutEffect(() => {
+    if (closingLink.current === null) return;
+    const target = closingLink.current;
+    closingLink.current = null;
+    if (location.key === target) dismissLink();
+  }, [location.key, dismissLink]);
   const client = useQueryClient();
   const visitKey = ['discover', viewer, 'visit', entry];
   // ViewerWorkspace owns this cache. Preserve what the person was viewing
@@ -188,7 +203,7 @@ function FrontPage({ viewer }: { viewer: string }) {
   const noteLook = useNoteLook();
   const book = useNotebook(viewer);
   const { board, classifieds, lead, sections: shelves, all: home, now, retry, interests, openingAds, reset } = useDiscovery(viewer, visit, !projects);
-  const directAd = !depth && !notebook && key.startsWith('ask.') &&
+  const directAd = linked && !notebook && key.startsWith('ask.') &&
     home.some(f => f.key === key && f.kind === 'ask' && f.row.reviewedAt == null);
   const research = useProjects(viewer, now, projects || directAd ||
     (notebook && book.pages.some(p => p.receipt?.project)));
@@ -245,17 +260,18 @@ function FrontPage({ viewer }: { viewer: string }) {
     if (!key) remember();
     noteLook({ ...item, family: item.kind === 'ask' ? item.row.position?.family_id : null });
     params.set('find', item.key);
-    const direct = !!key && depth === 0;
     const readFromDiscover = recent.some(f => f.key === item.key);
-    navigate('?' + params, { state: { discoveryDepth: direct ? 0 : depth + 1, discoveryEntry: entry, readFromDiscover },
-      replace: direct, preventScrollReset: true });
+    navigate('?' + params, {
+      state: { discoveryDepth: depth + 1, discoveryEntry: entry, discoveryLink: linked, readFromDiscover },
+      preventScrollReset: true,
+    });
   };
   const close = () => {
-    if (depth > 0) navigate(-depth);
-    else {
-      params.delete('find');
-      navigate({ search: params.toString() }, { replace: true, preventScrollReset: true });
-    }
+    if (!depth) return dismissLink();
+    // Close the entire chain. For a shared start, strip only its original
+    // find parameter after the browser has returned to that exact entry.
+    if (linked) closingLink.current = entry;
+    navigate(-depth);
   };
   const actions = { open, book, now };
 
@@ -326,7 +342,7 @@ function FrontPage({ viewer }: { viewer: string }) {
     </footer>
     {key && <Reader item={current} findKey={key} waiting={waiting} actions={actions} all={all}
       reviewPending={research.isLoading && !research.result && current?.kind === 'ask' && current.row.reviewedAt == null}
-      close={close} back={depth > 1 ? () => navigate(-1) : undefined} />}
+      close={close} back={depth > (linked ? 0 : 1) ? () => navigate(-1) : undefined} />}
   </div>;
 }
 
