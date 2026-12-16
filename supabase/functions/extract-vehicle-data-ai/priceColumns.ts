@@ -57,7 +57,10 @@ export function listingStateColumns(r: {
   } else if (r.state === 'auction_ended_unsold') {
     cols.sale_status = 'ended'
     cols.auction_outcome = 'ended'
-  } else if (r.state === 'auction_live') {
+  } else if (r.state === 'auction_live' || (r.state === 'unknown' && cols.high_bid)) {
+    // 1.9: a current bid is kept only on an auction (priceKinds), so an unverified state with a current bid is a live
+    // auction whose state quote the model did not prove (2026-12-16: ACC 9202c333, e47feb4c, 03e25a9d, 58488aed stayed
+    // 'available' with a current bid).
     cols.sale_status = 'auction_live'
   }
   return cols

@@ -236,3 +236,19 @@ export function factsPreamble(f: PageFacts, declaredAsk: number | null = f.decla
   if (f.declaredWas) lines.push(`Struck-through earlier list price (not the current ask): $${f.declaredWas.toLocaleString('en-US')}`)
   return lines.length > 1 ? lines.join('\n') + '\n\n' : ''
 }
+
+/**
+ * The VIN or chassis number the page's own spec table states, read without the model. ACC's VIN row carries its label
+ * only as the icon file name ("vin: 50DA52957M" once the rows are lines). The model's VIN is not reliable: it is asked
+ * for a "17-character VIN", and on 2026-12-16 it returned none for ACC lots whose table showed a classic chassis number
+ * (1950 Mercury 50DA52957M, 1963 Pontiac 963K42586). Those lots were inserted with vin = null although another vehicle
+ * held that chassis number.
+ */
+export function pageTableVin(text: string): string | null {
+  const found = new Set<string>()
+  for (const m of text.matchAll(/^\s*(?:vin|chassis(?:\s*(?:no\.?|number|#))?|serial(?:\s*(?:no\.?|number|#))?)\s*:\s*([^\n|]+?)\s*$/gim)) {
+    const v = m[1].toUpperCase().replace(/[\s.\/-]+/g, '')
+    if (/^[A-Z0-9]{6,17}$/.test(v) && !/^(?:NA|NONE|UNKNOWN|TBD)$/.test(v) && /\d/.test(v)) found.add(v)
+  }
+  return found.size === 1 ? [...found][0] : null
+}

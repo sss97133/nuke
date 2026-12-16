@@ -6,10 +6,10 @@
  * that creates nothing never answers success with no vehicle: a refused insert, an insert that returns
  * no row, and a client that throws all come back as { ok: false }.
  */
-import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts'
+import { normalizeVehicleFields, normalizeVin } from '../_shared/normalizeVehicle.ts'
 import { listingPriceColumns, listingStateColumns, listingStateRefresh, type ListingStateColumns } from './priceColumns.ts'
 
-export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.8'
+export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.9'
 import { insertRefusal } from './insertRefusal.ts'
 
 /** The slice of the supabase-js client this write uses. */
@@ -34,10 +34,12 @@ export interface VehicleWriteInput {
   sourceSlug?: string | null
   /** The page's schema.org offer price when the page is an auction that does not present it as an ask (pageFacts.declaredAskFor). */
   auctionOfferNotAsk?: number | null
+  /** The VIN or chassis number the page's spec table states (pageFacts.pageTableVin), used when the model returned none. */
+  pageVin?: string | null
 }
 
 export type VehicleWriteResult =
-  | { ok: true; vehicleId: string; action: 'created' | 'gap_filled'; filled: string[]; gapFillError: string | null; otherListing?: boolean }
+  | { ok: true; vehicleId: string; action: 'created' | 'gap_filled'; filled: string[]; gapFillError: string | null; otherListing?: boolean; recordedSale?: boolean }
   | { ok: false; status: number; body: Record<string, unknown> }
 
 /**
@@ -57,6 +59,9 @@ const sameListing = (a: unknown, b: string) =>
   typeof a === 'string' && a.trim().replace(/\/+$/, '').toLowerCase() === b.trim().replace(/\/+$/, '').toLowerCase()
 
 /** The row is another listing: it names a listing page and that page is not this one. */
+/** Price columns a relist must not write onto a vehicle whose sale is recorded. */
+export const RELIST_PRICE_FIELDS = new Set(['asking_price', 'high_bid', 'current_bid', 'price'])
+
 export function isOtherListing(row: Record<string, unknown> | null | undefined, url: string): boolean {
   if (!row || !url) return false
   const own = [row.listing_url, row.discovery_url].filter((v) => typeof v === 'string' && v.trim() !== '')
@@ -66,7 +71,7 @@ export function isOtherListing(row: Record<string, unknown> | null | undefined, 
 
 export async function writeVehicle(
   client: VehicleWriteClient,
-  { normalized, url, source, sourceSlug, auctionOfferNotAsk }: VehicleWriteInput,
+  { normalized, url, source, sourceSlug, auctionOfferNotAsk, pageVin }: VehicleWriteInput,
   log: VehicleWriteLog = console,
 ): Promise<VehicleWriteResult> {
   try {
@@ -91,16 +96,34 @@ export async function writeVehicle(
       return null
     }
     const findByVin = async (): Promise<{ id: string } | null> => {
-      if (normalized.vin && normalized.vin.length >= 11) {
-        const { data } = await client.from('vehicles').select('id').eq('vin', normalized.vin).limit(1).maybeSingle()
+      const key = vinKey()
+      if (key) {
+        const { data } = await client.from('vehicles').select('id').eq('vin', key).is('deleted_at', null).limit(1).maybeSingle()
         if (data) return data
       }
       return null
     }
+    // 1.9: a chassis number of 6 to 10 characters is a VIN too (normalizeVin accepts 6 to 17). The >= 11 floor skipped
+    // the lookup for classics, so a new lot whose chassis number another vehicle held was never matched to it.
+    const vinKey = (): string | null => {
+      const v = typeof normalized.vin === 'string' ? normalized.vin.trim().toUpperCase() : ''
+      return v.length >= 6 ? v : null
+    }
     const findExisting = async (): Promise<{ id: string } | null> => (await findByUrl()) ?? (await findByVin())
     // After a refused insert the VIN holder is the vehicle to resolve to, as before.
     const findAfterRefusal = async (): Promise<{ id: string } | null> => (await findByVin()) ?? (await findByUrl())
-    const existing = await findExisting()
+    let existing = await findExisting()
+    // 1.9: no vehicle holds this URL. When the model gave no VIN, the page's own spec-table VIN decides whether this car
+    // is already a vehicle (2026-12-16: ACC lots 795a7cfc and c63a58f4 were inserted vin-less, e3bbace9 and 8706ca64,
+    // while 771a72a8 and ca821f92 held their chassis numbers).
+    if (!existing && !vinKey() && pageVin) {
+      const fromPage = normalizeVin(pageVin)
+      if (fromPage) {
+        normalized.vin = fromPage
+        existing = await findByVin()
+        if (existing) log.log('[extract-vehicle-data-ai] VIN ' + fromPage + ' read from the page spec table; resolves to vehicle ' + existing.id)
+      }
+    }
 
     // Normalize make/model/transmission/drivetrain/VIN via shared canonical layer
     normalizeVehicleFields(normalized)
@@ -169,16 +192,21 @@ export async function writeVehicle(
       // deno-lint-ignore no-explicit-any
       const updates: Record<string, any> = {}
       const otherListing = isOtherListing(existingRow, url)
+      // 1.9: a recorded sale stays as recorded. A later relist of the same URL (ACC Riviera d5477b67: sold 9,660, then
+      // Buy It Now at 12,900 on the same page) is testimony on the observation only: no ask or bid from it is written.
+      const recordedSale = Boolean(existingRow) && (existingRow.sale_status === 'sold' || existingRow.auction_outcome === 'sold')
+      if (recordedSale) log.log('[extract-vehicle-data-ai] ' + vehicleId + ' has a recorded sale; a later listing ask and bid stay in the observation')
       if (otherListing) log.log(`[extract-vehicle-data-ai] ${vehicleId} is another listing of this car; spec fields only, listing fields stay in the observation`)
       if (existingRow) {
         for (const [key, val] of Object.entries(vehiclePayload)) {
           if (val === null || key === 'discovery_url' || key === 'status' || key === 'entry_type' || key === 'sale_price') continue
           if (otherListing && LISTING_FIELDS.has(key)) continue
+          if (recordedSale && RELIST_PRICE_FIELDS.has(key)) continue
           if (existingRow[key] === null || existingRow[key] === undefined) {
             updates[key] = val
           }
         }
-        if (normalized.listing_prices && !otherListing) Object.assign(updates, listingStateRefresh(existingRow, priceColumns as ListingStateColumns, vehiclePayload.extractor_version, {
+        if (normalized.listing_prices && !otherListing && !recordedSale) Object.assign(updates, listingStateRefresh(existingRow, priceColumns as ListingStateColumns, vehiclePayload.extractor_version, {
           storedAskIsAuctionOffer: Boolean(auctionOfferNotAsk) && Number(existingRow.asking_price) === auctionOfferNotAsk,
         }))
       }
@@ -215,7 +243,7 @@ export async function writeVehicle(
       } else {
         log.log(`[extract-vehicle-data-ai] Gap-filled ${attempted.length} NULL fields on existing vehicle: ${vehicleId}`)
       }
-      return { ok: true, vehicleId, action: 'gap_filled', filled: gapFillError ? [] : attempted, gapFillError, otherListing }
+      return { ok: true, vehicleId, action: 'gap_filled', filled: gapFillError ? [] : attempted, gapFillError, otherListing, recordedSale }
     }
     if (existing) return await applyToExisting(existing.id)
 
