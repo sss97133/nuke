@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { DiscoveryReminder } from './DiscoveryReminder';
 import { Sheet } from './FindSheet';
 import { PhotoGlass } from './PhotoGlass';
 import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Copy, FilePenLine, Plus } from 'lucide-react';
@@ -9,7 +11,7 @@ import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
 import { ageOf, fullAskCount, listingCautions, sellerRole, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
-import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
+import { archivePath, citation, cues, noteUrl, readingList, reference, type Notebook, type Page } from './findNotebook';
 import { askUnit, assessment, otherModelCalls, question, reason, reported, seller } from './projectRead';
 import { useFindsHistory } from './useFinds';
 import { clockLabel, hour, money, nameOf, related, sourcePaths, type Excerpt, type Find } from './homeFinds';
@@ -18,7 +20,7 @@ import { sourceName } from './useCapturedListings';
 import { useAdPhotos, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
 import type { AskPosition, AskPricePopulation } from './useAskBoard';
 
-export type Actions = { open: (f: Find) => void; book: Notebook; now: number };
+export type Actions = { open: (f: Find, follow?: 'source') => void; book: Notebook; now: number };
 const time = (ms: number) => new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 const FieldNote = lazy(() => import('./FieldNote'));
 
@@ -134,7 +136,10 @@ function Note({ item, book, account }: { item: Find; book: Notebook; account: Ex
   const [draft, setDraft] = useState(page?.note ?? '');
   const [saved, setSaved] = useState(false);
   const prompt = item.kind === 'ask' && item.review ? question(item.review)
-    : account?.ownershipQuestion ? 'What’s the earliest dated record that could confirm the purchase?' : null;
+    : account?.ownershipQuestion ? 'What’s the earliest dated record that could confirm the purchase?'
+    : item.themes.includes('project') ? 'What has already been done, and what work is left?'
+    : item.themes.some(t => ['held', 'original', 'family'].includes(t)) ? 'Which dates can I confirm, and what record is missing?'
+    : item.themes.includes('miles') ? 'What dated record would help verify the mileage?' : null;
   return <div className="df-note">
     <label htmlFor="find-note">Research note</label>
     {prompt && !draft && <div className="df-question">
@@ -264,9 +269,9 @@ function RelatedAds({ title, items, open, contrast = false }: {
   </section>;
 }
 
-export function Reader({ item: current, findKey, waiting, retry, actions, close, back, all, reviewPending = false }: {
+export function Reader({ item: current, findKey, waiting, retry, actions, close, back, all, reviewPending = false, follow, inspected }: {
   item?: Find; findKey: string; waiting: boolean; retry?: () => void; actions: Actions; close: () => void; back?: () => void;
-  all: Find[]; reviewPending?: boolean;
+  all: Find[]; reviewPending?: boolean; follow?: string; inspected: (item: Find) => void;
 }) {
   const { book, open, now } = actions;
   const evidence = useListingExcerpt(current, now);
@@ -277,6 +282,19 @@ export function Reader({ item: current, findKey, waiting, retry, actions, close,
   useEffect(() => { if (current) setLast(current); }, [current]);
   const item = current || (last?.key === findKey ? last : undefined);
   const saved = book.pages.find(p => p.key === findKey);
+  const source = useRef<HTMLDetailsElement>(null);
+  const subject = useRef<HTMLHeadingElement>(null);
+  const checking = follow === 'source';
+  const writing = follow === 'note';
+  const itemKey = item?.key;
+  useEffect(() => {
+    if (!itemKey || (!checking && !writing)) return;
+    if (checking && source.current) source.current.open = true;
+    // Land on the car and the question, not the capture metadata or a
+    // blank keyboard. A late excerpt can then fill in under the title.
+    subject.current?.focus({ preventScroll: true });
+    subject.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+  }, [checking, writing, itemKey]);
   const review = current?.kind === 'ask' ? current.review : undefined;
   const { profile, record, listing } = sourcePaths(findKey, current ?
     account?.observation ?? (current.kind === 'ask' && review ? current.row.observation_id ?? undefined : undefined) : saved?.receipt?.observation);
@@ -303,11 +321,20 @@ export function Reader({ item: current, findKey, waiting, retry, actions, close,
       <Gallery item={item} />
       <div className="df-sheet-text">
         {current && <Byline item={item} now={now} />}
-        <h2><Identity item={item} /></h2>
-        {current && <div className="df-dek">{item.kind === 'auction' && account?.ownershipQuestion
+        <h2 ref={subject} tabIndex={-1} className="df-subject"><Identity item={item} /></h2>
+        {checking && item.kind === 'auction' ? <div className="df-proof">
+          <small>Listing title</small>
+          <blockquote>“{item.title}”</blockquote>
+          {account?.text && <>
+            <small>From the description</small>
+            <blockquote>“{account.detail || account.text}”</blockquote>
+          </>}
+          {account?.ownershipQuestion && <p><strong>Nuke asks</strong> · {account.ownershipQuestion}</p>}
+        </div> : current && <div className="df-dek">{item.kind === 'auction' && account?.ownershipQuestion
           ? 'The title says ' + item.years + (item.years === 1 ? ' year. ' : ' years. ') + account.ownershipQuestion
           : item.headline}</div>}
-        {account?.text && <figure className="df-excerpt">
+        {writing && <Note item={item} book={book} account={account} />}
+        {account?.text && !(checking && item.kind === 'auction') && <figure className="df-excerpt">
           <blockquote>“{account.text}”</blockquote>
           <figcaption>{item.kind === 'ask' ? 'Seller on ' : ''}{sourceName(item.source)} · {account.captured
             ? 'Captured ' + time(Date.parse(account.captured)) : 'Recorded ' + time(Date.parse(account.recorded))}</figcaption>
@@ -323,14 +350,18 @@ export function Reader({ item: current, findKey, waiting, retry, actions, close,
           {' '}Check the original for updates.
         </div>
         <div className="df-actions">
-          <a href={item.url} className="df-primary" {...away}>Original listing <ArrowUpRight size={17} /></a>
+          <a href={item.url} onClick={() => inspected(item)} className="df-primary" {...away}>Original listing <ArrowUpRight size={17} /></a>
           <Save item={item} book={book} label />
         </div>
         {book.error && <p role="alert">{book.error}</p>}
         <ResearchLinks item={item} account={account} />
-        <details className="df-evidence">
-          <summary>{item.kind === 'auction' ? 'Listing title and source' : 'Listing source'}</summary>
-          {item.kind === 'auction' && <p>“{item.title}”</p>}
+        <details className="df-evidence" ref={source}>
+          <summary onClick={() => { if (!source.current?.open) inspected(item); }}>
+            {checking ? 'How Nuke recorded this' : item.kind === 'auction' ? 'Listing title and source' : 'Listing source'}
+          </summary>
+          {item.kind === 'auction' && !checking && <p>“{item.title}”</p>}
+          {checking && item.kind === 'auction' && account?.detail && account.text !== account.detail &&
+            <p>“{account.text}”</p>}
           <p>{sourceName(item.source)} · {item.kind === 'auction' ? 'Board updated' : 'Listing observed'} {time(item.observed)}</p>
           <a href={item.url} {...away}>{item.url}</a>
           {review && <p>{review.matched_by === 'pointer' ? 'Observation linked by the listing.' :
@@ -353,7 +384,7 @@ export function Reader({ item: current, findKey, waiting, retry, actions, close,
             </PrefetchLink>}
           </>}
         </details>
-        <Note item={item} book={book} account={account} />
+        {!writing && <Note item={item} book={book} account={account} />}
         <RelatedAds title="Same model, different calls" items={alternatives} open={open} contrast />
         {next && <RelatedAds title={next.title} items={next.items} open={open} />}
       </div>
@@ -403,9 +434,18 @@ function download(pages: Page[]) {
 export function NotebookView({ actions: { book, open }, all, guest, reset }: {
   actions: Actions; all: Find[]; guest: boolean; reset: () => void;
 }) {
-  const [edit, setEdit] = useState<Page | 'new' | null>(null);
-  const [field, setField] = useState<Page | 'new' | null>(null);
   const history = useFindsHistory();
+  const { state } = useLocation();
+  const [resume] = useState(() => {
+    const progress = history.progress;
+    if (!progress || state?.follow !== 'saved' || state.at !== progress.at || progress.step.kind !== 'saved') return;
+    const { page } = progress.step;
+    return book.pages.find(p => p.key === page.key && p.savedAt === page.savedAt);
+  });
+  const [edit, setEdit] = useState<Page | 'new' | null>(() =>
+    resume && !resume.references && !resume.note ? resume : null);
+  const [field, setField] = useState<Page | 'new' | 'from-note' | null>(() =>
+    resume?.references ? resume : resume?.note ? 'from-note' : null);
   const recent = history.looks.filter(l => Date.now() - l.at < 7 * 24 * hour && /^[\da-f-]{36}$/i.test(l.id)).slice(0, 6);
   return <div className="df-notebook">
     <div className="df-notebook-heading">
@@ -413,6 +453,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
       <button type="button" className="df-primary" onClick={() => setEdit('new')}><Plus size={19} />Add a lead</button>
     </div>
     <p>{guest ? 'Saved in this browser. Anyone using it as a guest can see these notes.' : 'Saved for this account in this browser only.'}</p>
+    <DiscoveryReminder pages={book.pages} all={all} notebook />
     {book.pages.some(p => !p.references) && <button type="button" className="df-link df-write"
       onClick={() => setField('new')}><FilePenLine size={17} />Make a field note</button>}
     {!book.pages.length && <div className="df-empty">
@@ -453,12 +494,16 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
     {book.pages.length > 0 && <button className="df-secondary" type="button" onClick={() => download(book.pages)}>
       Download notes and sources
     </button>}
-    {recent.length > 0 && <section className="df-recent">
+    <section className="df-recent">
       <div className="df-heading">
-        <h2>Recently viewed</h2>
-        <button type="button" onClick={() => { history.forget(); reset(); }}>Clear history</button>
+        <h2>{recent.length ? 'Recently viewed' : 'This tab'}</h2>
+        {(history.looks.length > 0 || history.progress) && <button type="button" onClick={() => { history.forget(); reset(); }}>Clear history</button>}
       </div>
-      <p>Opens in this tab help choose future finds.</p>
+      <p>{history.paused ? 'History and reminders are paused. Saved notes stay in this browser.' :
+        'Opens in this tab help choose future finds. Your last step gives you a way back. Pausing clears this history and keeps your notes.'}</p>
+      <button type="button" onClick={() => { history.pause(!history.paused); reset(); }}>
+        {history.paused ? 'Resume history' : 'Pause history'}
+      </button>
       {recent.map(look => {
         const f = all.find(x => x.id === look.id);
         return <PrefetchLink key={look.id} to={'/vehicle/' + look.id}>
@@ -466,9 +511,10 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
           <ArrowRight size={18} />
         </PrefetchLink>;
       })}
-    </section>}
+    </section>
     {field && <Suspense fallback={<div role="status">Opening field note…</div>}>
-      <FieldNote page={field === 'new' ? undefined : field} book={book} close={() => setField(null)} />
+      <FieldNote page={typeof field === 'string' ? undefined : field}
+        initial={field === 'from-note' && resume ? [reference(resume)] : undefined} book={book} close={() => setField(null)} />
     </Suspense>}
     {edit && <EditPage page={edit === 'new' ? undefined : edit} book={book} close={() => setEdit(null)} />}
   </div>;

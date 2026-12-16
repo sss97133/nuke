@@ -36,11 +36,11 @@ export function listingDescriptionText(text: string): string {
 // Only get_vehicle_specs decides whether there is an ownership question.
 // The board may predate a changed title, new capture or extended auction.
 // Require the returned question to still match what the reader will see.
-export function listingOwnershipQuestion(
+export function listingOwnershipEvidence(
   specs: unknown, source: ListingDescription,
   lot: { id: string; title: string; years: number; end: number },
   displayed: string | undefined, now: number,
-): string | undefined {
+): { ownershipQuestion: string; purchasePrefix: string } | undefined {
   if (!displayed || !Array.isArray(specs)) return;
   const check = specs.find(row => row?.field === 'description')?.ownership_check;
   if (check?.basis !== 'auction_title_purchase_v1' || check.vehicle_id !== lot.id ||
@@ -49,9 +49,14 @@ export function listingOwnershipQuestion(
       check.title_years !== lot.years || typeof check.ends_at !== 'string' ||
       Date.parse(check.ends_at) !== lot.end || lot.end <= now ||
       typeof check.vehicle_updated_at !== 'string' || !(Date.parse(check.vehicle_updated_at) <= now) ||
-      typeof check.purchase_prefix !== 'string' || !check.purchase_prefix ||
-      !displayed.startsWith(check.purchase_prefix) ||
       !Number.isInteger(check.purchase_year) || check.purchase_year < 1800 || check.purchase_year > 2099 ||
+      typeof check.purchase_prefix !== 'string' || check.purchase_prefix.length > 180 ||
+      !displayed.startsWith(check.purchase_prefix) || !check.purchase_prefix.endsWith(' ' + check.purchase_year) ||
       check.auction_year !== new Date(lot.end).getUTCFullYear()) return;
-  return 'Was ownership continuous from ' + check.purchase_year + ' to the ' + check.auction_year + ' auction?';
+  // Keep the short phrase chosen by the reader with the question it
+  // prompted. A saved source can show both sides without the full ad.
+  return {
+    purchasePrefix: check.purchase_prefix,
+    ownershipQuestion: 'Was ownership continuous from ' + check.purchase_year + ' to the ' + check.auction_year + ' auction?',
+  };
 }
