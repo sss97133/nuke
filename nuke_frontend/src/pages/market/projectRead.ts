@@ -1,4 +1,5 @@
 import type { Assessment, ProjectCall, SellerTerm, Signal } from '../../lib/projectBoard';
+import type { ProjectNeed } from './discoveryGuide';
 import type { Find, Project } from './homeFinds';
 import { listingPrice } from './listingLabels';
 
@@ -70,9 +71,18 @@ export function reason(r: Assessment) {
   return 'The ad gives too little detail to choose between repair and parts.';
 }
 
-export function question(r: Assessment) {
+export function question(r: Assessment, need?: ProjectNeed, where: 'note' | 'comparison' = 'note') {
   const has = (s: Signal) => r.facts.includes(s);
-  if (r.dead_battery && has('running')) return 'Can the seller show a cold start with a working battery?';
+  // The comparison already asks the shared question above both cars.
+  // Keep the individual checks tied to each ad in the two columns.
+  const prompt = where === 'note' ? need : undefined;
+  if ((!prompt || prompt.value === 'running') && r.dead_battery && has('running')) {
+    return 'Can the seller show a cold start with a working battery?';
+  }
+  if (need?.value === 'running' && has('running') && has('fuel')) {
+    return 'Was the last cold start before or after the reported fuel pump issue?';
+  }
+  if (prompt) return prompt.single;
   if (has('missing_drivetrain')) return 'What is still fitted, what comes loose, and what paperwork goes with the car?';
   if (has('missing_pair')) return 'Which panels and interior pieces are intact, and what else has been removed?';
   if (has('frame')) return has('running')

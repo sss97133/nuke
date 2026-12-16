@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { DiscoveryReminder } from './DiscoveryReminder';
+import { projectNeed } from './discoveryGuide';
 import { Sheet } from './FindSheet';
 import { PhotoGlass } from './PhotoGlass';
 import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Copy, FilePenLine, Plus } from 'lucide-react';
@@ -135,7 +136,9 @@ function Note({ item, book, account }: { item: Find; book: Notebook; account: Ex
   const page = book.pages.find(p => p.key === item.key);
   const [draft, setDraft] = useState(page?.note ?? '');
   const [saved, setSaved] = useState(false);
-  const prompt = item.kind === 'ask' && item.review ? question(item.review)
+  const params = new URLSearchParams(useLocation().search);
+  const need = params.get('tab') === 'projects' ? projectNeed(params) : undefined;
+  const prompt = item.kind === 'ask' && item.review ? question(item.review, need)
     : account?.ownershipQuestion ? 'What’s the earliest dated record that could confirm the purchase?'
     : item.themes.includes('project') ? 'What has already been done, and what work is left?'
     : item.themes.some(t => ['held', 'original', 'family'].includes(t)) ? 'Which dates can I confirm, and what record is missing?'

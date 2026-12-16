@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { leadMethod, projectCoverage, readAssessment, type Assessment } from '../../lib/projectBoard';
 import { citation, clip, pagesFrom, readingList } from './findNotebook';
-import { activeProgress, advance, pairStep, projectFilters, reading, type Progress, type Step } from './discoveryGuide';
+import { activeProgress, advance, pairStep, projectFilters, projectNeed, reading, type Progress, type Step } from './discoveryGuide';
 import { arrange, hour, readProject, related, type Project } from './homeFinds';
 import { assessmentReceipt, donorPair, otherModelCalls, filterProjects, question, reason, studyPair } from './projectRead';
 import type { AskRow } from './useAskBoard';
@@ -166,6 +166,20 @@ describe('project assessment contract', () => {
       { url: 'https://example.com' }, { price_kind: 'monthly' }, { image: null }, { asking_price: null }]) {
       expect(readProject({ ...offer, ...change }, now, now)).toBeNull();
     }
+  });
+
+  it('uses the specific running claim without transferring a problem to another car or search', () => {
+    const need = projectNeed(new URLSearchParams('need=running'));
+    const battery = { ...review, facts: ['running', 'frame'], dead_battery: true } satisfies Assessment;
+    const pump = { ...review, facts: ['running', 'fuel'] } satisfies Assessment;
+    expect(question(battery, need)).toMatch(/cold start.*working battery/i);
+    expect(question(pump, need)).toMatch(/cold start.*fuel pump/i);
+    expect(question(pump)).toMatch(/test pointed to the fuel pump/i);
+    const body = projectNeed(new URLSearchParams('need=body'));
+    expect(question(battery, body)).toMatch(/panels/i);
+    expect(question(battery, body, 'comparison')).toMatch(/working battery/i);
+    expect(question(pump, body, 'comparison')).toMatch(/test pointed to the fuel pump/i);
+    expect(projectNeed(new URLSearchParams('need=constructor'))).toBeUndefined();
   });
 
   it('keeps the seller warning ahead of positive parts evidence in the question and the saved note', () => {

@@ -14,10 +14,29 @@ export type Step =
   | { kind: 'replay'; story: string; lot: string; bid: number };
 export type Progress = { at: number; step: Step };
 
+// "Looking for" is a question the viewer chose. The same choice drives
+// the picker, the reminder, a comparison and the optional writing prompt.
+export const projectNeeds = [
+  { value: 'running', label: 'Running engine',
+    group: 'Who can show a cold start?', single: 'Can the seller show a cold start?' },
+  { value: 'body', label: 'Usable bodywork',
+    group: 'Which panels are usable?', single: 'Can I see both sides of the panels?' },
+  { value: 'whole', label: 'Whole vehicle',
+    group: 'What comes with each car?', single: 'Does the price include the whole car?' },
+  { value: 'clean_title', label: 'Clean title',
+    group: 'Which titles can you verify?', single: 'Can I see the title for this VIN?' },
+];
+export type ProjectNeed = typeof projectNeeds[number];
+
+export function projectNeed(params: URLSearchParams) {
+  const value = params.get('need');
+  return projectNeeds.find(need => need.value === value);
+}
+
 const choices = {
   view: ['donor', 'project', 'open'],
   seller: ['only', 'parts', 'project'],
-  need: ['body', 'running', 'whole', 'clean_title'],
+  need: projectNeeds.map(need => need.value),
   order: ['price'],
 };
 
@@ -45,6 +64,8 @@ export function pairStep(pair: Project[], params: URLSearchParams): Step {
 
 export function comparisonQuestion(filters: string) {
   const values = new URLSearchParams(filters);
+  const need = projectNeed(values);
+  if (need) return need.group;
   if (values.get('view') === 'donor') return 'What would you keep from each?';
   if (values.get('view') === 'project') return 'Which would you rebuild first?';
   if (values.get('seller') === 'only') return 'What could still be rebuilt?';

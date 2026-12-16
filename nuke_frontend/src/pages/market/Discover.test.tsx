@@ -783,6 +783,57 @@ function primeProjects() {
   return projects;
 }
 
+it.each([
+  ['running', 'Who can show a cold start?', 'Can the seller show a cold start?'],
+  ['body', 'Which panels are usable?', 'Can I see both sides of the panels?'],
+  ['clean_title', 'Which titles can you verify?', 'Can I see the title for this VIN?'],
+  ['whole', 'What comes with each car?', 'Does the price include the whole car?'],
+])('keeps the chosen %s question across a side trip, a pair and an individual source', async (need, group, single) => {
+  const sample = primeProjects();
+  const rows = sample.rows.slice(0, 2).map((row, i) => ({ ...row, observation_id: lot(8 + i).id,
+    project: { ...row.project, whole: true, facts: ['running', 'body', 'clean_title', 'frame'] } }));
+  client.setQueryData(['discover', visitor(), 'projects'], { ...sample, rows });
+  await draw('/?tab=projects&view=donor');
+  await click('.df-more');
+  const choose = (key: string) => act(() => {
+    const select = host.querySelector<HTMLSelectElement>('#df-extra select')!;
+    select.value = key;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await choose(need);
+  const resume = async (prompt: string) => {
+    await click('.back-home');
+    expect(host.querySelectorAll('.df-reminder')).toHaveLength(1);
+    expect(host.querySelector('.df-reminder strong')?.textContent).toBe(prompt);
+    expect(reminder()?.href).toContain('need=' + need);
+    await click('.df-reminder a');
+  };
+  await resume(group);
+  await click('.df-calls button:first-child');
+  await click('.df-project-grid article:nth-child(1) .df-compare');
+  await click('.df-project-grid article:nth-child(2) .df-compare');
+  expect(host.querySelector('.df-pair h2')?.textContent).toBe(group);
+  await click('dialog [aria-label="Close"]');
+  await resume(group);
+  expect(host.querySelector('.df-pair h2')?.textContent).toBe(group);
+  await act(async () => { host.querySelector<HTMLElement>('.df-write-pair button')!.click(); await import('./FieldNote'); });
+  expect(host.querySelector('.df-field')?.textContent).toContain(group);
+  expect(host.querySelector<HTMLTextAreaElement>('.df-field textarea')?.value).toBe('');
+  await click('dialog [aria-label="Close"]');
+  await click('dialog [aria-label="Close"]');
+  await click('.df-project-grid .df-read');
+  await click('dialog .df-evidence summary');
+  await click('dialog [aria-label="Close"]');
+  await resume(single);
+  expect(host.querySelector('.df-question p')?.textContent).toBe(single);
+  expect(host.querySelector<HTMLTextAreaElement>('#find-note')?.value).toBe('');
+  await click('dialog [aria-label="Close"]');
+  await choose('');
+  await click('.back-home');
+  expect(reminder()?.textContent).not.toContain(group);
+  expect(reminder()?.textContent).not.toContain(single);
+});
+
 it('explains a higher donor ask only for the current recommended order', async () => {
   const projects = primeProjects();
   const [a, b] = projects.rows;
