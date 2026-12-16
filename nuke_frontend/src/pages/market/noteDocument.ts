@@ -12,7 +12,7 @@ export const vehicleName = (row: MarketRecord) =>
   [row.year, row.make, row.model].filter(Boolean).join(' ') || 'Vehicle record';
 export const noteNumber = (n: number) => n.toLocaleString('en-US');
 
-export function marketNoteFile(evidence: NoteEvidence, title: string, text: string, examples: MarketRecord[]) {
+export function portableNote(title: string) {
   // A self-contained, printable document. No scripts, external media, session
   // state or content taken from the live DOM. User and source text stay text.
   const doc = document.implementation.createHTMLDocument(title);
@@ -46,6 +46,24 @@ export function marketNoteFile(evidence: NoteEvidence, title: string, text: stri
     @media(max-width:32rem){table{font-size:.8rem}td{padding-left:.4rem}}
     @media print{body{margin:0 auto;padding:0}:root{color-scheme:light}}
   `);
+  return { doc, el, html: () => '<!doctype html>\n' + doc.documentElement.outerHTML };
+}
+
+export function downloadNote(content: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/html;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  try { link.click(); }
+  finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+}
+
+export function marketNoteFile(evidence: NoteEvidence, title: string, text: string, examples: MarketRecord[]) {
+  const { doc, el, html } = portableNote(title);
   const link = (parent: Element, name: string, path: string) => {
     const url = new URL(path, window.location.origin);
     if (url.origin !== window.location.origin || !['https:', 'http:'].includes(url.protocol)) throw new Error('Invalid public view');
@@ -84,5 +102,5 @@ export function marketNoteFile(evidence: NoteEvidence, title: string, text: stri
   const footer = el(body, 'footer');
   el(footer, 'div', 'Data as of ' + new Date(asOf).toUTCString() + ' · Saved ' + new Date().toUTCString());
   el(footer, 'div', 'One priced result per vehicle record. Resales can replace earlier results. Market coverage is incomplete. Profile links show current evidence. The chart may change or no longer cover these dates.');
-  return '<!doctype html>\n' + doc.documentElement.outerHTML;
+  return html();
 }

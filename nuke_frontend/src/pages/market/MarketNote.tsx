@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { marketNoteFile, noteNumber, vehicleName, type NoteEvidence } from './noteDocument';
+import { downloadNote, marketNoteFile, noteNumber, vehicleName, type NoteEvidence } from './noteDocument';
 import type { MarketRecord } from './marketRecords';
 import './MarketNote.css';
 
@@ -17,14 +17,7 @@ export default function MarketNote({ evidence, rows }: { evidence: NoteEvidence;
     const examples = pick === 'top' ? rows.slice(0, 3) : rows.filter(row => row.vehicleId === pick);
     try {
       const content = marketNoteFile(evidence, title, text, examples);
-      const url = URL.createObjectURL(new Blob([content], { type: 'text/html;charset=utf-8' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'Nuke-market-' + evidence.asOf.slice(0, 10) + '.html';
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      downloadNote(content, 'Nuke-market-' + evidence.asOf.slice(0, 10) + '.html');
       setResult('requested');
     } catch { setResult('failed'); }
   };

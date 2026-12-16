@@ -1,5 +1,18 @@
 import type { AskRow } from './useAskBoard';
 
+// The classified reader subtracts one from n and at_or_below when
+// comparing an older ad against its annual cohort. It leaves quartiles
+// and by_source on the full cohort. The fold keeps one ask per vehicle,
+// so a later venue for that vehicle could differ from the displayed ad.
+// Keep source counts intact. Never guess which venue to decrement.
+export function fullAskCount(n: number, sources: Record<string, number>) {
+  if (!Number.isSafeInteger(n) || n < 1 || !sources || typeof sources !== 'object' || Array.isArray(sources)) return null;
+  const entries = Object.entries(sources);
+  if (!entries.every(([name, count]) => name.trim() && Number.isSafeInteger(count) && count > 0)) return null;
+  const total = entries.reduce((sum, [, count]) => sum + count, 0);
+  return Number.isSafeInteger(total) && (total === n || total === n + 1) ? total : null;
+}
+
 // The seller's stated amount can include cents. Keep the offer type
 // with that amount, independently of how medians are rounded.
 export function listingPrice(row: Pick<AskRow, 'asking_price' | 'price_kind'>, compact = false) {

@@ -5,6 +5,10 @@ import { descriptionFor, keyFor, nameOf, profileFromKey, sourcePaths, type Excer
 import { sourceLink, sourceName } from './useCapturedListings';
 import { assessmentReceipt } from './projectRead';
 import { listingCautions } from './listingLabels';
+import { askSample, type AskSample } from './askSample';
+
+export type Reference = { key: string; savedAt: number };
+export const reference = ({ key, savedAt }: Reference): Reference => ({ key, savedAt });
 
 export type Page = {
   key: string;
@@ -13,7 +17,8 @@ export type Page = {
   url: string;
   savedAt: number;
   source?: string;
-  receipt?: { text: string; observed: number; observation?: string; project?: boolean; noListing?: boolean; archive?: { id: string; earlier?: string } };
+  references?: Reference[];
+  receipt?: { sample?: AskSample; text: string; observed: number; observation?: string; project?: boolean; noListing?: boolean; archive?: { id: string; earlier?: string } };
 };
 
 export function archivePath(id: string) {
@@ -74,6 +79,10 @@ export function readingList(pages: Page[]) {
     return [
       p.title, 'Saved ' + new Date(p.savedAt).toISOString(),
       p.note && '\n' + p.note + '\n',
+      p.references?.map(({ key, savedAt }, i) => {
+        const source = pages.find(other => other.key === key && other.savedAt === savedAt && !other.references);
+        return (i + 1) + '. ' + (source?.title || 'Source changed or removed');
+      }).join('\n'),
       p.source && sourceName(p.source),
       p.receipt && p.receipt.text + ' · Observed ' + new Date(p.receipt.observed).toISOString(),
       archive?.earlier, p.url, profile && CANONICAL_APP_ORIGIN + (p.receipt?.noListing ? profile : listing ?? profile),
@@ -92,6 +101,12 @@ function valid(page: Page) {
   const archive = page.receipt?.archive;
   if (archive != null && (page.source !== 'bat' || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(archive.id) ||
       (archive.earlier !== undefined && !sourceLink('bat', archive.earlier)))) return false;
+  if (page.references !== undefined) {
+    const refs = page.references;
+    return page.key.startsWith('note.') && !page.source && !page.url && !page.receipt &&
+      Array.isArray(refs) && refs.length > 0 && refs.every(r => r && typeof r.key === 'string' &&
+        r.key !== page.key && Number.isFinite(r.savedAt)) && new Set(refs.map(r => r.key)).size === refs.length;
+  }
   if (page.key.startsWith('note.')) return !page.source && (!page.url || !!noteUrl(page.url));
   const [kind, id, event] = page.key.split('.');
   return !!profileFromKey(page.key) && !!page.source && (page.source === 'bat') === (kind === 'lot') &&
@@ -124,9 +139,23 @@ export function useNotebook(viewer: string) {
     return () => window.removeEventListener('storage', update);
   }, [key]);
 
-  const write = (target: string, page?: Page) => {
+  const write = (target: string, page?: Page, base?: Reference) => {
     try {
-      const current = pagesFrom(localStorage.getItem(key)).filter(p => p.key !== target);
+      const stored = pagesFrom(localStorage.getItem(key));
+      // Another tab's storage event may still be queued when Save is pressed.
+      // Recheck both the draft's version and each source before replacing it.
+      if (page?.references) {
+        const latest = new Map(stored.map(p => [p.key, p]));
+        if (latest.get(target)?.savedAt !== base?.savedAt || page.references.some(r => {
+          const source = latest.get(r.key);
+          return !source || source.references || source.savedAt !== r.savedAt;
+        })) {
+          setPages(stored);
+          setError('The notebook changed. Review the current sources and save again.');
+          return false;
+        }
+      }
+      const current = stored.filter(p => p.key !== target);
       if (page) {
         if (!valid(page)) throw Error('Invalid entry');
         current.unshift(page);
@@ -150,12 +179,15 @@ export function useNotebook(viewer: string) {
       const match = descriptionFor(item, specs, page.savedAt);
       if (match && (!page.receipt.observation || page.receipt.observation === match.observation)) {
         const text = !previous && match.caution ? page.receipt.text + ' · “' + match.caution + '”' : page.receipt.text;
-        page.receipt = { ...page.receipt, text, observation: match.observation, noListing: undefined };
+        // A later edit cannot attach today's prices to a historical claim.
+        const sample = !previous && askSample(item, page.savedAt);
+        page.receipt = { ...page.receipt, text, observation: match.observation, noListing: undefined,
+          ...(sample && { sample }) };
       }
     }
     return write(item.key, page);
   };
-  return { pages, error, keep, save: (page: Page) => write(page.key, page), remove: (page: Page) => write(page.key) };
+  return { pages, error, keep, save: (page: Page, base?: Reference) => write(page.key, page, base), remove: (page: Page) => write(page.key) };
 }
 
 export type Notebook = ReturnType<typeof useNotebook>;

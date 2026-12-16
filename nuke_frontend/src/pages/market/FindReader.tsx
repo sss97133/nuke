@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Copy, Plus, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Sheet } from './FindSheet';
+import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Copy, FilePenLine, Plus } from 'lucide-react';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
 import { Text } from '../../kit';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
-import { ageOf, listingCautions, tidyName } from './listingLabels';
+import { ageOf, fullAskCount, listingCautions, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
 import { assessment, question, reason, reported, seller } from './projectRead';
@@ -18,6 +19,8 @@ import type { AskPosition, AskPricePopulation } from './useAskBoard';
 
 export type Actions = { open: (f: Find) => void; book: Notebook; now: number };
 const time = (ms: number) => new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+const FieldNote = lazy(() => import('./FieldNote'));
+
 const away = { target: '_blank', rel: 'noreferrer noopener' } as const;
 
 export function Photo({ item, large = false, priority = false, preview = false }: {
@@ -118,33 +121,6 @@ export function Save({ item, book, label }: { item: Find; book: Notebook; label?
   </button>;
 }
 
-export function Sheet({ children, close, title, back, changed }: {
-  children: ReactNode; close: () => void; title: string; back?: () => void; changed: string;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const scroll = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
-    return () => node.close();
-  }, []);
-  useEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = 0;
-    dialog.current?.querySelector('button')?.focus({ preventScroll: true });
-  }, [changed]);
-  return <dialog ref={dialog} aria-label={title} className="df-sheet"
-    onCancel={e => { e.preventDefault(); close(); }}
-    onClick={e => { if (e.target === e.currentTarget) close(); }}>
-    <div className="df-sheet-inner">
-      <div className="df-sheet-tools">
-        {back && <button type="button" onClick={back} aria-label="Previous find"><ChevronLeft />Back</button>}
-        <button type="button" onClick={close} aria-label="Close"><X /></button>
-      </div>
-      <div className="df-scroll" ref={scroll}>{children}</div>
-    </div>
-  </dialog>;
-}
-
 function Note({ item, book }: { item: Find; book: Notebook }) {
   const page = book.pages.find(p => p.key === item.key);
   const [draft, setDraft] = useState(page?.note ?? '');
@@ -190,9 +166,9 @@ function ResearchLinks({ item, account }: { item: Find; account: Excerpt | null 
   </>;
 }
 
-function Sources({ sample }: { sample: AskPricePopulation }) {
+function Sources({ sample, total = sample.n }: { sample: AskPricePopulation; total?: number }) {
   const sources = Object.entries(sample.by_source ?? {}).sort((a,b) => b[1] - a[1]);
-  if (!sources.length || sources.reduce((sum, [, count]) => sum + count, 0) !== sample.n) return null;
+  if (!sources.length || sources.reduce((sum, [, count]) => sum + count, 0) !== total) return null;
   return <div className="df-sources">{sources.map(([name, count]) => name + ' (' + count + ')').join(' · ')}</div>;
 }
 
@@ -219,6 +195,8 @@ function AskEvidence({ item, now, evidence, reviewPending }: {
   const unconfirmed = !evidence && item.source !== 'craigslist';
   const terms = listingTerms(row);
   const { family, family_id: familyId, asked, sold } = row.position ?? {};
+  const total = asked && fullAskCount(asked.n, asked.by_source);
+  const excludesOne = asked && total === asked.n + 1;
   const market = familyId && family && buildMarketScopeUrl({ make: item.make, family: familyId, family_name: family });
   const review = item.review;
   return <>
@@ -235,17 +213,18 @@ function AskEvidence({ item, now, evidence, reviewPending }: {
     </div>}
     {comparison && market && asked && <div className="df-comparison">
       {!unconfirmed && !review && <>
-        <Text role="label">Other asking prices for the {row.year} {family}</Text>
+        <Text role="label">{excludesOne ? 'Asking prices' : 'Other asking prices'} for the {row.year} {family}</Text>
         <Text role="entity" as="p">{comparison}</Text>
         <Text role="body">This ask is below {asked.n - asked.at_or_below!} of {asked.n} others. Condition and equipment vary.</Text>
       </>}
       <details className="df-evidence">
         <summary>See price evidence</summary>
-        <strong>Other classified ads</strong>
+        <strong>{excludesOne ? 'Full asking price sample' : 'Other classified ads'}</strong>
+        {excludesOne && <p>The median and source counts cover {total} ads. The price comparison leaves this ad out and uses {asked.n} others.</p>}
         {review && <p>These are model-year asking prices. Condition, included parts and repair needs can differ.</p>}
         {(unconfirmed || review) && <p>{row.year} {family} · {comparison}</p>}
         <p>Middle half from {money(asked.p25!)} to {money(asked.p75!)}. The sample covers the 365 days through {time(Date.parse(asked.as_of))}.</p>
-        <Sources sample={asked} />
+        <Sources sample={asked} total={total ?? asked.n} />
         {sold && sold.n >= 10 && sold.p50 && sold.as_of === asked.as_of && <>
           <strong>Recorded sales</strong>
           <p>{money(sold.p50)} median across {sold.n} sales.</p>
@@ -395,6 +374,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
   actions: Actions; all: Find[]; guest: boolean; reset: () => void;
 }) {
   const [edit, setEdit] = useState<Page | 'new' | null>(null);
+  const [field, setField] = useState<Page | 'new' | null>(null);
   const history = useFindsHistory();
   const recent = history.looks.filter(l => Date.now() - l.at < 7 * 24 * hour && /^[\da-f-]{36}$/i.test(l.id)).slice(0, 6);
   return <div className="df-notebook">
@@ -403,6 +383,8 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
       <button type="button" className="df-primary" onClick={() => setEdit('new')}><Plus size={19} />Add a lead</button>
     </div>
     <p>{guest ? 'Saved in this browser. Anyone using it as a guest can see these notes.' : 'Saved for this account in this browser only.'}</p>
+    {book.pages.some(p => !p.references) && <button type="button" className="df-link df-write"
+      onClick={() => setField('new')}><FilePenLine size={17} />Make a field note</button>}
     {!book.pages.length && <div className="df-empty">
       <Bookmark size={36} />
       <h2>Keep a car or start with a clue.</h2>
@@ -411,7 +393,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
     </div>}
     {book.pages.map(page => {
       const current = all.find(f => f.key === page.key);
-      const hints = !page.source ? cues(page.note) : [];
+      const hints = !page.source && !page.references ? cues(page.note) : [];
       const { profile, record, listing } = sourcePaths(page.key, page.receipt?.observation);
       const archive = page.receipt?.archive;
       return <article className="df-page" key={page.key}>
@@ -419,6 +401,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
         <div>
           <Text role="caption">Saved {time(page.savedAt)}</Text>
           <h2>{current ? <button type="button" onClick={() => open(current)}><Identity item={current} /></button> : page.title}</h2>
+          {page.references && <p className="df-hints">Field note · {page.references.length} {page.references.length === 1 ? 'source' : 'sources'}</p>}
           {page.receipt && <p className="df-hints">{page.receipt.text} · Observed {time(page.receipt.observed)}</p>}
           {hints.length > 0 && <p className="df-hints">From your note · {hints.join(' · ')}</p>}
           {page.note && <p className="df-copy">{page.note}</p>}
@@ -430,7 +413,8 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
             {record && <PrefetchLink to={record}>Observation</PrefetchLink>}
             {archive?.earlier && <a href={archive.earlier} {...away}>Earlier auction <ArrowUpRight size={15} /></a>}
             {page.url && <a href={page.url} {...away}>{archive?.earlier ? 'Later auction' : page.source ? sourceName(page.source) : 'Source'} <ArrowUpRight size={15} /></a>}
-            <button type="button" onClick={() => setEdit(page)}>Edit note</button>
+            {page.references ? <button type="button" onClick={() => setField(page)}>Open field note</button> :
+              <button type="button" onClick={() => setEdit(page)}>Edit note</button>}
             <button type="button" onClick={() => { if (window.confirm('Remove this entry from the notebook?')) book.remove(page); }}>Remove</button>
           </div>
         </div>
@@ -453,6 +437,9 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
         </PrefetchLink>;
       })}
     </section>}
+    {field && <Suspense fallback={<div role="status">Opening field note…</div>}>
+      <FieldNote page={field === 'new' ? undefined : field} book={book} close={() => setField(null)} />
+    </Suspense>}
     {edit && <EditPage page={edit === 'new' ? undefined : edit} book={book} close={() => setEdit(null)} />}
   </div>;
 }
