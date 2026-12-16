@@ -71,7 +71,7 @@ final class VehicleGraphGroupsTests: XCTestCase {
         XCTAssertEqual(segs.count, 5)
         XCTAssertEqual(segs.last?.isRest, true)
         XCTAssertEqual(segs.last?.label, "3 more")
-        XCTAssertEqual(segs.last?.n, 3 + 2 + 1)
+        XCTAssertEqual(segs.last?.n, 5 + 4 + 3, "items 5, 6 and 7 (n 5, 4, 3)")
         XCTAssertEqual(segs.reduce(0) { $0 + $1.n }, items.reduce(0) { $0 + $1.n }, "every row counted once")
         XCTAssertEqual(VehicleGraphGroups.segments([(id: "z", label: "Z", n: 0)]).count, 0)
     }
