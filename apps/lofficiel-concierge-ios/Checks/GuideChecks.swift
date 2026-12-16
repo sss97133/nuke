@@ -8,6 +8,22 @@ import Foundation
         let e = try IslandEdition.decode(raw)
         let rows = e.occurrences
         checkTimeline(rows)
+        let portraits = rows.filter(\.hasBarryPortrait)
+        precondition(portraits.count == 1 && portraits[0].id == "barry-guy-gerber@2026-12-26")
+        precondition(portraits[0].programme.start == nil && portraits[0].programme.nextDay == nil)
+        precondition(portraits[0].programme.basis == nil && portraits[0].programme.source.host == "festive.barrysbh.com")
+        precondition(!portraits[0].finished(IslandDay.clock("2026-12-26","23:15")!))
+        precondition(portraits[0].finished(IslandDay.clock("2026-12-27","00:01")!))
+        func mapped(_ day: String) -> [GuideEvent] {
+            rows.filter { $0.day == day && $0.place.latitude != nil && $0.place.longitude != nil }
+        }
+        let xmas = MapProgrammeSummary(events:mapped("2026-12-25"),day:"2026-12-25",today:"2026-12-15",evening:false)
+        precondition(xmas.count == 4 && xmas.listings == 4 && xmas.accessibility == "Christmas Day, 4 places on map")
+        let eve = MapProgrammeSummary(events:mapped("2026-12-31"),day:"2026-12-31",today:"2026-12-15",evening:false)
+        precondition(eve.count == 13 && eve.listings == 14 && eve.detail == "13 places on map · 14 listings")
+        let room = MapProgrammeSummary(events:[mapped("2026-12-31").first { $0.place.area == "Gustavia" }!],day:"2026-12-31",today:"2026-12-31",evening:true)
+        precondition(room.accessibility == "Gustavia · Tonight, 1 place on map")
+        precondition(MapProgrammeSummary(events:[],day:portraits[0].day,today:portraits[0].day,evening:false).detail == "No places on this map")
         precondition(rows.count == Set(rows.map(\.id)).count)
         let two = rows.filter { ["Black Coffee", "Peggy Gou"].contains($0.title) }
         precondition(two.count == 2)

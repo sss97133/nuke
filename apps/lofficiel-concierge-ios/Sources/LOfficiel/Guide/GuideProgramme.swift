@@ -51,6 +51,35 @@ enum IslandDay {
     }
 }
 
+
+/// A listing and a location are different things. Count stable venue IDs in the
+/// camera, after the day/period/area filters, independent of pin clustering.
+struct MapProgrammeSummary: Equatable {
+    let count: Int
+    let listings: Int
+    let area: String?
+    let title: String
+    let detail: String
+    let accessibility: String
+
+    init(events: [GuideEvent], day: String, today: String, evening: Bool) {
+        let areas = Set(events.map(\.place.area))
+        area = areas.count == 1 ? areas.first : nil
+        let n = Set(events.map(\.place.id)).count
+        count = n
+        listings = events.count
+        let date = IslandDay.label(day, "d MMM")
+        let when: String
+        if evening { when = day == today ? "Tonight" : date + " evening" }
+        else if ["12-25","12-31","01-01"].contains(String(day.suffix(5))) { when = IslandDay.title(day) }
+        else { when = day == today ? "Today" : IslandDay.label(day, "EEE d MMM") }
+        title = area.map { $0 + " · " + (day == today || evening ? when : date) } ?? when
+        let noun = n == 1 ? "place" : "places"
+        detail = n == 0 ? "No places on this map" : "\(n) \(noun) on map" + (events.count > n ? " · \(events.count) listings" : "")
+        accessibility = "\(title), \(detail)"
+    }
+}
+
 /// Public, selected programme. No private guest, capacity, or sales fields.
 struct IslandEdition: Decodable, Equatable {
     let version: Int
@@ -264,6 +293,12 @@ struct GuideEvent: Hashable, Identifiable {
         ([title, place.name, place.area, day, programme.series ?? "", programme.articleTitle ?? "", IslandDay.label(day, "d MMMM EEEE")] + programme.tags).joined(separator:" ")
     }
     var image: URL? { programme.photo ?? place.photo }
+
+    // Only the complete poster for this occurrence has been cleared.
+    var hasBarryPortrait: Bool {
+        id == "barry-guy-gerber@2026-12-26" && place.id == "barry"
+        && programme.artwork?.absoluteString == "https://festive.barrysbh.com/photos/guy-gerber.jpg"
+    }
     // Doors announced at midnight belong to the advertised evening.
     // An afternoon set that runs late still starts in the daytime.
     var eveningStart: Bool { programme.period == "evening" }

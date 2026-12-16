@@ -1,7 +1,7 @@
 {
   "version": 1,
   "checked": "2026-12-15",
-  "revision": 2026121511,
+  "revision": 2026121512,
   "cover": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-81.jpg",
   "bay": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-87.jpg",
   "places": [
@@ -2943,14 +2943,16 @@
         "dance",
         "music"
       ],
-      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 27 December. Check the door and set times independently.",
-      "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
+      "description": "Guy Gerber plays the second night of Barry’s festive line-up in Gustavia.",
+      "source": "https://festive.barrysbh.com/#lineup",
       "more": [
+        "https://guygerber.bandcamp.com/track/no-distance-original-mix",
+        "https://ra.co/labels/11007",
         "https://www.barrysbh.com/club/"
       ],
-      "basis": "reported",
-      "start": "00:00",
-      "nextDay": true
+      "artwork": "https://festive.barrysbh.com/photos/guy-gerber.jpg",
+      "check": "Barry advertises the night of 26 December. Check the exact set time and arrival with the club.",
+      "series": "Barry Festive"
     },
     {
       "id": "barry-deep-dish",

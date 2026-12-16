@@ -301,10 +301,36 @@ struct GuideDayView: View {
         }.accessibilityIdentifier("guide.consult").buttonStyle(.glass).tint(.primary)
     }
 
+    @ViewBuilder private var featuredArtist: some View {
+        if store.area.isEmpty, !store.compact,
+           let event = store.events.first(where: { $0.hasBarryPortrait }),
+           (store.day == store.today && !store.eveningOnly || store.day == event.day),
+           !event.finished(store.now), let image = event.portrait {
+            Button { store.sheet = .event(event.id) } label: {
+                let arrangement = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)) : AnyLayout(HStackLayout(spacing:16))
+                arrangement {
+                    BarryPortrait(image:image)
+                        .frame(width:size.isAccessibilitySize ? 129:103)
+                        .clipShape(.rect(cornerRadius:7))
+                    VStack(alignment:.leading,spacing:6) {
+                        Eyebrow("DJ set · " + IslandDay.label(event.day,"EEE d MMM"))
+                        Text(event.title).font(.didot(32,relativeTo:.title)).tracking(-0.65)
+                        Text(event.place.name + " · " + event.place.area + " ↗").font(.footnote.weight(.medium))
+                        Text(BarryPortrait.credit).font(.caption2).foregroundStyle(.secondary)
+                    }.fixedSize(horizontal:false,vertical:true)
+                }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).multilineTextAlignment(.leading)
+                .accessibilityLabel("Guy Gerber at Barry Club, 26 December. " + BarryPortrait.credit)
+                .accessibilityIdentifier("guide.artist").padding(.vertical,16)
+            Divider()
+        }
+    }
+
     @ViewBuilder private func programme(canShowCover:Bool) -> some View {
         let events = store.dayEvents
         let board = store.timeline
         VStack(alignment:.leading,spacing:0) {
+            if canShowCover { featuredArtist }
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:9) {
                     programmeTitle(canShowCover:canShowCover)
