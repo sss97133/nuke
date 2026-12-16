@@ -125,6 +125,167 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:4))
     }
 
+    func testHarbourMapStaysLocalAndReturnsToTheEvent() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2027-01-01"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = "petite-ruckus@2027-01-01"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        app.launch()
+        tap("event.map")
+        let harbour = app.buttons["Open DJ Ruckus"].firstMatch
+        let saintJean = app.buttons["Open New Year’s Day lunch"].firstMatch
+        let back = app.buttons["map.back"].firstMatch
+        XCTAssertTrue(harbour.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,toEqual:"Expand list, Gustavia, 2 in view",timeout:3)
+                        || app.buttons["map.scope"].firstMatch.label.contains("Gustavia"))
+        XCTAssertFalse(saintJean.exists)
+        capture("Gustavia in view")
+        tap("Fit all locations")
+        XCTAssertTrue(saintJean.waitForExistence(timeout:6))
+        capture("Whole island after fit")
+        let start = back.coordinate(withNormalizedOffset:CGVector(dx:0.51,dy:0.62))
+        start.press(forDuration:0.08,thenDragTo:start.withOffset(CGVector(dx:0,dy:168)))
+        XCTAssertTrue(back.waitForNonExistence(timeout:4))
+        XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:4))
+        tap("event.map")
+        XCTAssertTrue(back.waitForExistence(timeout:4))
+        let left = app.maps.firstMatch.coordinate(withNormalizedOffset:CGVector(dx:0.02,dy:0.58))
+        left.press(forDuration:0.08,thenDragTo:left.withOffset(CGVector(dx:185,dy:0)))
+        XCTAssertTrue(back.waitForNonExistence(timeout:4))
+        tap("event.map")
+        tap("map.back")
+        XCTAssertTrue(app.staticTexts["DJ Ruckus"].firstMatch.waitForExistence(timeout:5))
+        tap("Close event")
+        app.tabBars.buttons["Map"].firstMatch.tap()
+        let date = app.buttons.matching(NSPredicate(format:"label == %@", "Choose a date"))
+        XCTAssertTrue(date.firstMatch.waitForExistence(timeout:4))
+        XCTAssertEqual(date.count,1)
+        XCTAssertFalse(app.buttons["Change map style"].firstMatch.exists)
+        app.buttons["Fit all locations"].firstMatch.press(forDuration:0.9)
+        capture("Map style on hold")
+        tap("Street map")
+    }
+
+    func testMapPanClearsAnOffscreenAddress() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2027-01-01"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = "petite-ruckus@2027-01-01"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launch()
+        let harbour = app.buttons["Open DJ Ruckus"].firstMatch
+        XCTAssertTrue(harbour.wait(for:\.isHittable,toEqual:true,timeout:6))
+        capture("Harbour list with both marks")
+        let chart = app.maps.firstMatch
+        let a = chart.coordinate(withNormalizedOffset:CGVector(dx:0.14,dy:0.58))
+        let b = chart.coordinate(withNormalizedOffset:CGVector(dx:0.89,dy:0.58))
+        a.press(forDuration:0.09,thenDragTo:b,withVelocity:.slow,thenHoldForDuration:0.25)
+        XCTAssertTrue(harbour.waitForNonExistence(timeout:6))
+        capture("After leaving the harbour")
+        tap("Fit all locations")
+        XCTAssertTrue(harbour.waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Open New Year’s Day lunch"].firstMatch.waitForExistence(timeout:4))
+        capture("Restored island")
+    }
+
+    func testCoverPhotographyAndIssueLabels() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
+        app.launch()
+        let byline = app.buttons["guide.coverStory"].firstMatch
+        XCTAssertTrue(byline.waitForExistence(timeout:5))
+        XCTAssertTrue(byline.label.contains("Skylar Williams"))
+        for _ in 0..<12 where !byline.isHittable { app.swipeUp() }
+        tap("guide.coverStory")
+        XCTAssertTrue(app.buttons["reader.close"].firstMatch.waitForExistence(timeout:5))
+        capture("Cover story opens in magazine")
+        tap("reader.close")
+        let magazine = app.tabBars.buttons["Magazine"].firstMatch
+        XCTAssertTrue(magazine.wait(for:\.isHittable,toEqual:true,timeout:5))
+        magazine.tap()
+        let shelf = app.buttons["issue.lofficiel-stbarth-05"].firstMatch
+        for _ in 0..<4 where !shelf.isHittable { app.swipeUp() }
+        XCTAssertTrue(shelf.waitForExistence(timeout:4))
+        XCTAssertTrue(shelf.label.contains("Lindsey Wixson"))
+        capture("Issue names")
+    }
+
+    func testAreaChoosesAQuietNeighbourhoodAndResets() {
+        tap("areas.show")
+        tap("areas.start")
+        tap("Gustavia")
+        capture("Distance from Gustavia")
+        let find = app.searchFields.firstMatch
+        find.tap()
+        find.typeText("Saline")
+        XCTAssertTrue(app.buttons["areas.Grande Saline"].firstMatch.waitForExistence(timeout:4))
+        capture("Saline near the guest")
+        tap("areas.Grande Saline")
+        tap("Show all areas")
+        XCTAssertTrue(app.buttons["guide.row." + black].firstMatch.waitForExistence(timeout:4))
+    }
+
+    func testLateMatchShowsOnlyRemainingIdeasAndNoCeiling() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "23:00"
+        app.launchEnvironment["LOFFICIEL_GUIDE_VIEW"] = "here"
+        app.launch()
+        tap("guide.consult")
+        XCTAssertTrue(app.staticTexts["consult.today"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["taste.lunch"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["taste.beach"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Daytime"].firstMatch.exists)
+        XCTAssertFalse(app.textFields["Maximum euros per guest"].firstMatch.exists)
+        capture("Late island match")
+        tap("consult.people-Increment")
+        tap("consult.results")
+        XCTAssertTrue(app.staticTexts["match.dates"].firstMatch.waitForExistence(timeout:4))
+    }
+
+    func testFestiveWeekSourcesDinnerAndShopping() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2027-01-01"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = "petite-ruckus@2027-01-01"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["event.state"].firstMatch.waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["event.state"].firstMatch.label.contains("Party in"))
+        XCTAssertTrue(app.staticTexts["Party 19:00 – 02:00"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["DJ set time unconfirmed."].firstMatch.exists)
+        for id in ["event.flyer","event.instagram","event.hostTables"] {
+            XCTAssertTrue(app.descendants(matching:.any)[id].firstMatch.isHittable,id)
+        }
+        capture("Ruckus source poster")
+        let plus = app.buttons["price.guests-Increment"].firstMatch
+        for _ in 0..<4 where !plus.isHittable { app.swipeUp() }
+        tap("price.guests-Increment")
+        let value = app.staticTexts["price.petite-ruckus@2027-01-01"].firstMatch
+        XCTAssertTrue(value.waitForExistence(timeout:4))
+        XCTAssertTrue(value.label.contains("€339 for 3"))
+        capture("Festive dinner example")
+        tap("beforeDinner.toggle")
+        app.swipeUp()
+        capture("Holiday boutique check")
+        tap("event.ask")
+        XCTAssertTrue(app.buttons["enquiry.review"].firstMatch.waitForExistence(timeout:5))
+        tap("enquiry.review")
+        let summary=app.staticTexts["enquiry.summary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout:4))
+        XCTAssertTrue(summary.label.contains("3 guests"))
+        XCTAssertFalse(summary.label.contains("339"))
+    }
+
+    func testBeforeDinnerTimingAndSource() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = "barry-dinner@2026-12-16"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        app.launch()
+        let button = app.buttons["beforeDinner.toggle"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout:5))
+        for _ in 0..<3 where !button.isHittable { app.swipeUp() }
+        tap("beforeDinner.toggle")
+        app.swipeUp()
+        let stop = app.staticTexts["beforeDinner.shop"].firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout:4))
+        XCTAssertTrue(stop.label.contains("Lolita Jaca"))
+        capture("Night Shop before Barry")
+    }
+
     func testLandscapeKeepsTonightAndTheMapUsable() {
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }
@@ -149,7 +310,7 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(open.isHittable)
         XCTAssertLessThan(open.frame.maxY,bar.frame.minY)
         let search = app.buttons["Search the island"].firstMatch
-        let style = app.buttons["Change map style"].firstMatch
+        let style = app.buttons["Fit all locations"].firstMatch
         XCTAssertLessThan(search.frame.maxY,style.frame.minY)
         XCTAssertLessThan(style.frame.maxX,open.frame.minX)
         open.tap()
@@ -279,6 +440,12 @@ final class GuideProofTests: XCTestCase {
         tap("event.map")
         XCTAssertTrue(app.buttons["Open Peggy Gou"].firstMatch.waitForExistence(timeout:5))
         capture("Peggy on the map")
+        tap("map.back")
+        tap("Back")
+        // The system first closes an active search field when returning from a hit.
+        if !app.buttons["search.close"].firstMatch.exists { tap("Close") }
+        tap("search.close")
+        XCTAssertTrue(app.tabBars.buttons["Plans"].firstMatch.wait(for:\.isHittable,toEqual:true,timeout:4))
         app.tabBars.buttons["Plans"].firstMatch.tap()
         XCTAssertTrue(saved.waitForExistence(timeout:5))
         XCTAssertTrue(saved.label.contains("Remove from plans"))

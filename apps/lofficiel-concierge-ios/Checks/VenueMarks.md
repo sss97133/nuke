@@ -12,7 +12,8 @@ These are identification marks for the named venues. The files are PNG rendering
 | Gyp Sea Hotel | hotel | [Artwork](https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/org-assets/marks/1d684d4e-3ec6-4926-a110-5bffa1da9c24.png) |
 | Nikki Beach | nikki | [Artwork](https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/org-assets/marks/492005a7-2eee-4890-a3c7-c90e78ab7369.png) |
 | Bar des Prés | pres | [Artwork](https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/org-assets/marks/399d631c-a3be-4d42-92eb-02a5d27041e7.png) |
-| La Petite Plage | petite | [Artwork](https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/org-assets/marks/fe783426-1726-4aba-b0ed-1d5bc398f107.png) |
+| Pablo | pablo | [Artwork](https://www.indiegroup.fr/wp-content/uploads/2025/12/pablo-saint-barth-logo.svg) |
+| La Petite Plage | petite | [Saint-Barth artwork](https://cdn.prod.website-files.com/67e51580d1804b4d2ffaf9b6/67e51580d1804b4d2ffafa02_AFG-STZ-LA%20PETITE%20PLAGE_logo%202%20lignes-CMJN-SBH.webp) |
 | La Guérite Beach | guerite | [Artwork](https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/org-assets/marks/176554a2-4266-4ae4-a9ce-47273bab553a.png) |
 | NAŌ Beach | nao | [Artwork](https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/org-assets/marks/97b59b8e-fd47-451c-9eec-66f557a7a8bf.webp) |
 | Pearl Beach | pearl | [Artwork](https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/org-assets/marks/a5a32676-9a83-4a9a-8a56-89ad7a0feecc.webp) |

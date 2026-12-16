@@ -24,7 +24,6 @@ struct GuideEnquiry: View {
     let event: GuideEvent?
     @State private var draft: GuideBrief
     @State private var note = ""
-    @State private var budget: String
     @FocusState private var editing: Bool
     @State private var wantsAlternatives = false
     @State private var reviewed = false
@@ -44,10 +43,9 @@ struct GuideEnquiry: View {
         }
         if event?.programme.offersTables == false { value.table = false }
         _draft = State(initialValue:value)
-        _budget = State(initialValue:value.maximum.map(String.init) ?? "")
     }
 
-    private var valid: Bool { budget.isEmpty || (1...999999).contains(Int(budget) ?? 0) }
+    private var valid: Bool { (1...40).contains(draft.people) && (draft.maximum.map { (1...999999).contains($0) } ?? true) }
     private var duplicate: IslandRequest? {
         guard let event else { return nil }
         return requests.request(for:event.key)
@@ -130,9 +128,8 @@ struct GuideEnquiry: View {
                             Toggle("Ask for a table",isOn:$draft.table).tint(.roomRed)
                                 .accessibilityIdentifier("enquiry.table")
                         }
-                        GuestBudget(amount:$budget,editing:$editing)
-                            .onChange(of:budget) { draft.maximum = Int(budget) }
-                        if !valid { Text("Enter a whole amount in euros.").font(.caption).foregroundStyle(Color.roomRed) }
+                        PreviousLimit(maximum:$draft.maximum)
+                        if let event { CostLine(event:event,people:draft.people) }
                         if let event {
                             Toggle("Suggest alternatives for this stay",isOn:$wantsAlternatives).tint(.roomRed)
                             let fit = GuideMatch.evaluate(event,visibleBrief,now:store.now)
@@ -145,7 +142,7 @@ struct GuideEnquiry: View {
                             Text(visibleBrief.criteria).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Divider()
-                        TextField("Anything we should know?",text:$note,axis:.vertical)
+                        TextField("Anything we should know?",text:$note,axis:.vertical).focused($editing)
                             .lineLimit(3...6).onChange(of:note) { note = String(note.prefix(600)) }
                         Divider()
                         Button("Review enquiry") { editing = false; reviewed = true }

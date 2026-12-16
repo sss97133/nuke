@@ -139,7 +139,7 @@ struct UnitDossier: View {
     private var stateDefinition: String {
         switch pin.kind {
         case .villa: return "Whether tonight is blocked on the calendars we can read for this villa (agency and booking-site calendars). Unknown means no calendar we read covers tonight."
-        case .restaurant: return "How full tonight's online booking page is for this restaurant. Request only means it takes requests, not instant bookings."
+        case .restaurant: return "A public calendar observation. Only the restaurant can confirm a table for your party."
         case .event: return "This event is on tonight, from the island's party and event schedule."
         case .harbour: return "Harbour capacity from the port's published figures."
         }
@@ -198,28 +198,17 @@ struct UnitDossier: View {
     // ─── Restaurant ─────────────────────────────────────────────────────────
 
     @ViewBuilder private var restaurantSections: some View {
-        let night = live.venues.first { ($0.orgId != nil && $0.orgId == pin.orgId) || $0.unitId == pin.id }
-        SectionCard(title: "Tonight") {
-            VStack(spacing: 10) {
-                if night?.requestOnly == true || pin.state == .requestOnly {
-                    Text("This restaurant takes requests only. The Request below goes to the house, who asks the restaurant.")
-                        .font(.callout)
+        let services = live.venues.filter { $0.date == IslandDay.key(.now) && $0.matches(pin) }
+        SectionCard(title: "Restaurant calendar") {
+            VStack(alignment:.leading,spacing:10) {
+                if services.isEmpty {
+                    Text("No service checked for today. Ask the restaurant.").font(.callout).foregroundStyle(.secondary)
                 }
-                if night == nil {
-                    Text("No booking page read for tonight. The house can still ask.")
-                        .font(.callout).foregroundStyle(.secondary)
+                ForEach(services) { night in
+                    VenueRow(name:night.venue,area:pin.area,night:night)
                 }
-                if let m = night?.coversFill ?? pin.metric {
-                    DatumRow(datum: Datum(key: "venue.fill", label: "tables taken tonight", value: Fmt.pct(m),
-                                          definition: "Share of the tables \(displayName) publishes online for tonight that are already taken.",
-                                          cite: "restaurant covers snapshot (\(night?.platform ?? "booking page"))",
-                                          asOf: night?.observedAt ?? pin.asOf, isEstimate: false))
-                }
-                if let b = night?.baselineFill {
-                    DatumRow(datum: Datum(key: "venue.baseline", label: "usual for this restaurant", value: Fmt.pct(b),
-                                          definition: "Average share of tables taken on quiet nights well ahead (a March window read the same day), for this restaurant. Tonight is compared with it, not with other restaurants.",
-                                          cite: "restaurant covers baseline (same booking page)", asOf: night?.observedAt, isEstimate: false))
-                }
+                Text("A time seen online can change. Confirm your preferred service and party size with the venue.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         if let org = pin.orgId {

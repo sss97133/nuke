@@ -322,13 +322,6 @@ enum HeaderDatums {
                 definition: "Share of the villas whose calendars we can read that are taken on the night of 31 December.",
                 cite: n.source ?? "availability_observation", asOf: n.asOf, isEstimate: n.isEstimate, method: n.method))
         }
-        if let r = f["tonight_restaurant_fill"] {
-            out.append(Datum(
-                key: "header.tonight_tables", label: "tables taken tonight",
-                value: Fmt.pct(r.value),
-                definition: "Share of tonight's online-bookable covers already taken, across the restaurants whose booking pages we read at 16:00. Restaurants that only take requests are not counted.",
-                cite: r.source ?? "restaurant covers (SevenRooms, Zenchef)", asOf: r.asOf, isEstimate: r.isEstimate, method: r.method))
-        }
         if let p = f["people_on_island"] {
             let range = (p.low != nil && p.high != nil) ? " The range is \(Fmt.count(p.low))–\(Fmt.count(p.high))." : ""
             // The counter is for one named night ("night of YYYY-MM-DD" in its method).

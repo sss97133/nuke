@@ -340,7 +340,7 @@ final class IslandLive {
     func refreshVenues() async {
         let today = LooseDate.dayString(Date().addingTimeInterval(-4 * 3600)) // island time is UTC−4
         if let rows = await fetch("venues", IslandEndpoint.venueNight, [
-            .init(name: "select", value: "*"),
+            .init(name: "select", value: "unit_id,org_id,date,shift,venue,platform,request_only,status,observed_at"),
             .init(name: "date", value: "eq.\(today)"),
             .init(name: "limit", value: "500")], as: VenueNightRow.self) {
             venues = rows.map(\.night)

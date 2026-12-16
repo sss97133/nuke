@@ -1,9 +1,9 @@
 {
   "version": 1,
   "checked": "2026-12-15",
-  "revision": 2026121510,
-  "cover": "https://letoiny.com/wp-content/uploads/2024/12/hero-le-toiny-st-barth-scaled.jpg",
-  "bay": "https://nikkibeach.com/saint-barth/wp-content/uploads/sites/5/2024/11/Nikki-Beach-Saint-Barth212.jpg",
+  "revision": 2026121511,
+  "cover": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-81.jpg",
+  "bay": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-87.jpg",
   "places": [
     {
       "id": "gyp",
@@ -19,8 +19,7 @@
       "area": "Colombier",
       "orgId": "1d684d4e-3ec6-4926-a110-5bffa1da9c24",
       "latitude": 17.91627,
-      "longitude": -62.8628,
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/69650860fd23b8cb4b3968b3_Yoga%20in%20Saint%20Barth%20Wake%20Up%20to%20Wellness%20at%20Gyp%20Sea%20Hotel.jpg"
+      "longitude": -62.8628
     },
     {
       "id": "nikki",
@@ -28,8 +27,7 @@
       "area": "Saint-Jean",
       "orgId": "492005a7-2eee-4890-a3c7-c90e78ab7369",
       "latitude": 17.902611,
-      "longitude": -62.835139,
-      "photo": "https://nikkibeach.com/saint-barth/wp-content/uploads/sites/5/2024/11/Nikki-Beach-Saint-Barth96.jpg"
+      "longitude": -62.835139
     },
     {
       "id": "toiny",
@@ -37,8 +35,7 @@
       "area": "Toiny",
       "orgId": "5b5a088d-63b9-4837-9e9b-58f417a8c645",
       "latitude": 17.89968,
-      "longitude": -62.79783,
-      "photo": "https://letoiny.com/wp-content/uploads/2026/02/1771614040488_cpfyz3_photo-beach-club-new.jpg"
+      "longitude": -62.79783
     },
     {
       "id": "nao",
@@ -46,8 +43,7 @@
       "area": "Saint-Jean",
       "orgId": "97b59b8e-fd47-451c-9eec-66f557a7a8bf",
       "latitude": 17.90333,
-      "longitude": -62.83866,
-      "photo": "https://cdn.prod.website-files.com/6a310f56c9e0efe99ed002a9/6a58c654e3dd1fd0d63f4a02_Design%20sans%20titre.jpg"
+      "longitude": -62.83866
     },
     {
       "id": "pearl",
@@ -223,14 +219,12 @@
       "name": "Barry Club",
       "area": "Gustavia",
       "orgId": "162ba8e0-f587-400b-9e74-7c4998b80fe7",
-      "photo": "https://www.barrysbh.com/media/_w/960/images/club/disco-ball.webp",
       "address": "2 rue des Dinzey, Gustavia"
     },
     {
       "id": "barry-roof",
       "name": "Barry Rooftop",
       "area": "Gustavia",
-      "photo": "https://www.barrysbh.com/media/_w/960/images/rooftop/sunset-gustavia.webp",
       "address": "2 rue des Dinzey, Gustavia"
     },
     {
@@ -305,8 +299,7 @@
       "orgId": "0358df78-bfd9-4f9e-9475-c795a484c89e",
       "latitude": 17.91914,
       "longitude": -62.85449,
-      "mapSource": "https://www.openstreetmap.org/node/12469032667",
-      "photo": "https://www.datocms-assets.com/63762/1796048037-langosteria-st-barth.jpg?auto=format&fit=max&w=1200"
+      "mapSource": "https://www.openstreetmap.org/node/12469032667"
     },
     {
       "id": "cabane",
@@ -471,7 +464,6 @@
           "Live music & cocktails"
         ]
       ],
-      "photo": "https://letoiny.com/wp-content/uploads/2026/02/c8-p1-beach-extravaganza-scaled.jpg",
       "basis": "hours",
       "take": "Dinner on the sand, then cocktails.",
       "host": {
@@ -497,7 +489,6 @@
       ],
       "description": "An unhurried Sunday lunch on Saint-Jean Bay. Ask for the seating time.",
       "source": "https://www.gypsea-stbarth.com/news-agenda/sunday-lunch-st-barts-long-lunch-society",
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ae8acf58e379993a9b4de24_long%20lunch%20society%20(3).png",
       "basis": "hours",
       "take": "Leave the afternoon free."
     },
@@ -520,7 +511,6 @@
       "source": "https://www.gypsea-stbarth.com/news-agenda/christmas-brunch-st-barts-gyp-sea-hotel",
       "price": 85,
       "start": "11:00",
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6b1280643dd736cd13cad66a_christmas-brunch-st-barts-gyp-sea-hotel.png",
       "take": "Take the family up to Colombier Hill."
     },
     {
@@ -755,8 +745,6 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/whomadewho-super-island"
       ],
-      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e544056623f3725fff9b_whomadewho-super-island-st-barth.png",
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e544056623f3725fff9b_whomadewho-super-island-st-barth.png",
       "take": "Open the week with a hybrid set on the sand."
     },
     {
@@ -782,8 +770,6 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/black-coffee-super-island"
       ],
-      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6abe615af894ae4273735dcd_BLACK-COFFEE-1920-1080%20(1).png",
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6abe615af894ae4273735dcd_BLACK-COFFEE-1920-1080%20(1).png",
       "take": "Deep house in daylight."
     },
     {
@@ -808,8 +794,6 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/fisher-super-island"
       ],
-      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5eb24f5ab1ae2fb13c4_fisher-super-island-st-barth.png",
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5eb24f5ab1ae2fb13c4_fisher-super-island-st-barth.png",
       "take": "Give the afternoon over to dancing."
     },
     {
@@ -834,8 +818,6 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/dj-tennis-kaz-james-super-island"
       ],
-      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad73b325f856aea5c428064_super%20island.png",
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad73b325f856aea5c428064_super%20island.png",
       "take": "Two DJs, back to back before the big night."
     },
     {
@@ -861,8 +843,6 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/peggy-gou-super-island"
       ],
-      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5a2350d7164bdcac8d6_peggy-gou-super-island-st-barth.png",
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5a2350d7164bdcac8d6_peggy-gou-super-island-st-barth.png",
       "take": "Dance into January."
     },
     {
@@ -887,8 +867,6 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/moojo-villanova-matteo-diop-super-island"
       ],
-      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad764f55fc630ac66214efe_super%20island%20jan%2001%20(1).png",
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad764f55fc630ac66214efe_super%20island%20jan%2001%20(1).png",
       "take": "For the friends still keen to dance on the first."
     },
     {
@@ -913,8 +891,6 @@
       "more": [
         "https://www.gypsea-stbarth.com/news-agenda/miguelle-tons-super-island"
       ],
-      "artwork": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5d57037746ae7fde88b_miguelle-tons-super-island-st-barth.png",
-      "photo": "https://cdn.prod.website-files.com/67bd7c23d7f9559b8e602017/6ad0e5d57037746ae7fde88b_miguelle-tons-super-island-st-barth.png",
       "take": "One last afternoon on the festival beach."
     },
     {
@@ -947,9 +923,6 @@
           "Shows"
         ]
       ],
-      "photo": "https://letoiny.com/wp-content/uploads/2026/02/c8-p1-beach-extravaganza-scaled.jpg",
-      "artwork": "https://letoiny.com/wp-content/uploads/2026/11/nye-texte-mobile-v2.png",
-      "background": "https://letoiny.com/wp-content/uploads/2026/11/nye-fond-mobile-portrait.jpg",
       "take": "Stay by the sea for dinner and a show.",
       "host": {
         "name": "Le Toiny",
@@ -1307,7 +1280,6 @@
       ],
       "article": "https://www.lofficielstbarth.com/art/camellia-menard-st-barth-through-the-lens",
       "articleTitle": "St Barth Through the Lens · Jenny Mannerheim",
-      "photo": "https://www.datocms-assets.com/63762/1796466463-seance-photo-vintage-sur-les-hauteurs-de-la-ville.jpg?auto=format&fit=max&w=1200",
       "take": "See a decade of island portraits at La Cave."
     },
     {
@@ -1344,7 +1316,6 @@
       ],
       "article": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
       "articleTitle": "Drawing, Matter and Gravity · Coco Dolle",
-      "photo": "https://www.datocms-assets.com/63762/1795890253-cadrage-exemple.png?auto=format&fit=max&w=1200",
       "take": "Read our interview, then see Venet on paper."
     },
     {
@@ -1398,7 +1369,6 @@
       ],
       "article": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
       "articleTitle": "Drawing, Matter and Gravity · Coco Dolle",
-      "photo": "https://www.datocms-assets.com/63762/1795890253-cadrage-exemple.png?auto=format&fit=max&w=1200",
       "take": "Read our interview, then see Venet on paper."
     },
     {
@@ -1744,7 +1714,6 @@
       "end": "01:00",
       "article": "https://www.lofficielstbarth.com/food/c-est-pres",
       "articleTitle": "C’est Prés · Philippe Combres",
-      "photo": "https://www.datocms-assets.com/63762/1767805385-4.tiff?auto=format&fit=max&w=1200",
       "take": "Try Cyril Lignac’s take on Japan.",
       "host": {
         "name": "Bar des Prés",
@@ -2152,13 +2121,42 @@
         "dance",
         "music"
       ],
-      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "description": "Dinner on the quay for La Petite Plage’s Festive Week. Check the evening menu and access to the party with the restaurant.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "start": "19:00",
       "more": [
-        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
-      ]
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy",
+        "https://stbarthexperience.com/fr/events/la-petite-plage-festive-week",
+        "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/f3219c11-244c-40a7-a5e3-a644b7e29a6f/original.jpg"
+      ],
+      "take": "Begin the week on the quay.",
+      "host": {
+        "name": "La Petite Plage",
+        "instagram": "lapetiteplagestbarthelemy",
+        "detail": "Hosted by Cathy Guetta. Ask for the Festive Week menu and minimum spend."
+      },
+      "check": "DJ set time unconfirmed.",
+      "end": "02:00",
+      "menu": {
+        "label": "Restaurant menu",
+        "url": "https://cdn.prod.website-files.com/67e51580d1804b4d2ffaf9de/6aee1bbc53799582d42d705f_261106_LPP_SBH_FOOD_EXT_A3.pdf",
+        "checked": "2026-12-15",
+        "dishes": [
+          {
+            "name": "Beef carpaccio with truffle",
+            "euros": 48
+          },
+          {
+            "name": "Beef fillet with pepper sauce",
+            "euros": 65
+          },
+          {
+            "name": "Crispy broccoli",
+            "euros": 32
+          }
+        ]
+      }
     },
     {
       "id": "petite-bedouin",
@@ -2173,13 +2171,42 @@
         "dance",
         "music"
       ],
-      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "description": "Dinner on the quay for La Petite Plage’s Festive Week. Check the evening menu and access to the party with the restaurant.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "start": "19:00",
       "more": [
-        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
-      ]
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy",
+        "https://stbarthexperience.com/fr/events/la-petite-plage-festive-week",
+        "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/f3219c11-244c-40a7-a5e3-a644b7e29a6f/original.jpg"
+      ],
+      "take": "Let Sunday dinner run late.",
+      "host": {
+        "name": "La Petite Plage",
+        "instagram": "lapetiteplagestbarthelemy",
+        "detail": "Hosted by Cathy Guetta. Ask for the Festive Week menu and minimum spend."
+      },
+      "check": "DJ set time unconfirmed.",
+      "end": "02:00",
+      "menu": {
+        "label": "Restaurant menu",
+        "url": "https://cdn.prod.website-files.com/67e51580d1804b4d2ffaf9de/6aee1bbc53799582d42d705f_261106_LPP_SBH_FOOD_EXT_A3.pdf",
+        "checked": "2026-12-15",
+        "dishes": [
+          {
+            "name": "Beef carpaccio with truffle",
+            "euros": 48
+          },
+          {
+            "name": "Beef fillet with pepper sauce",
+            "euros": 65
+          },
+          {
+            "name": "Crispy broccoli",
+            "euros": 32
+          }
+        ]
+      }
     },
     {
       "id": "petite-elvis",
@@ -2194,13 +2221,42 @@
         "dance",
         "music"
       ],
-      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "description": "Dinner on the quay for La Petite Plage’s Festive Week. Check the evening menu and access to the party with the restaurant.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "start": "19:00",
       "more": [
-        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
-      ]
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy",
+        "https://stbarthexperience.com/fr/events/la-petite-plage-festive-week",
+        "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/f3219c11-244c-40a7-a5e3-a644b7e29a6f/original.jpg"
+      ],
+      "take": "A Monday for the dance floor.",
+      "host": {
+        "name": "La Petite Plage",
+        "instagram": "lapetiteplagestbarthelemy",
+        "detail": "Hosted by Cathy Guetta. Ask for the Festive Week menu and minimum spend."
+      },
+      "check": "DJ set time unconfirmed.",
+      "end": "02:00",
+      "menu": {
+        "label": "Restaurant menu",
+        "url": "https://cdn.prod.website-files.com/67e51580d1804b4d2ffaf9de/6aee1bbc53799582d42d705f_261106_LPP_SBH_FOOD_EXT_A3.pdf",
+        "checked": "2026-12-15",
+        "dishes": [
+          {
+            "name": "Beef carpaccio with truffle",
+            "euros": 48
+          },
+          {
+            "name": "Beef fillet with pepper sauce",
+            "euros": 65
+          },
+          {
+            "name": "Crispy broccoli",
+            "euros": 32
+          }
+        ]
+      }
     },
     {
       "id": "petite-martinez",
@@ -2215,13 +2271,42 @@
         "dance",
         "music"
       ],
-      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "description": "Dinner on the quay for La Petite Plage’s Festive Week. Check the evening menu and access to the party with the restaurant.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "start": "19:00",
       "more": [
-        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
-      ]
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy",
+        "https://stbarthexperience.com/fr/events/la-petite-plage-festive-week",
+        "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/f3219c11-244c-40a7-a5e3-a644b7e29a6f/original.jpg"
+      ],
+      "take": "Come for the brothers. Stay by the port.",
+      "host": {
+        "name": "La Petite Plage",
+        "instagram": "lapetiteplagestbarthelemy",
+        "detail": "Hosted by Cathy Guetta. Ask for the Festive Week menu and minimum spend."
+      },
+      "check": "DJ set time unconfirmed.",
+      "end": "02:00",
+      "menu": {
+        "label": "Restaurant menu",
+        "url": "https://cdn.prod.website-files.com/67e51580d1804b4d2ffaf9de/6aee1bbc53799582d42d705f_261106_LPP_SBH_FOOD_EXT_A3.pdf",
+        "checked": "2026-12-15",
+        "dishes": [
+          {
+            "name": "Beef carpaccio with truffle",
+            "euros": 48
+          },
+          {
+            "name": "Beef fillet with pepper sauce",
+            "euros": 65
+          },
+          {
+            "name": "Crispy broccoli",
+            "euros": 32
+          }
+        ]
+      }
     },
     {
       "id": "petite-shimza",
@@ -2236,13 +2321,42 @@
         "dance",
         "music"
       ],
-      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "description": "Dinner on the quay for La Petite Plage’s Festive Week. Check the evening menu and access to the party with the restaurant.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "start": "19:00",
       "more": [
-        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
-      ]
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy",
+        "https://stbarthexperience.com/fr/events/la-petite-plage-festive-week",
+        "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/f3219c11-244c-40a7-a5e3-a644b7e29a6f/original.jpg"
+      ],
+      "take": "Save a night for the waterfront.",
+      "host": {
+        "name": "La Petite Plage",
+        "instagram": "lapetiteplagestbarthelemy",
+        "detail": "Hosted by Cathy Guetta. Ask for the Festive Week menu and minimum spend."
+      },
+      "check": "DJ set time unconfirmed.",
+      "end": "02:00",
+      "menu": {
+        "label": "Restaurant menu",
+        "url": "https://cdn.prod.website-files.com/67e51580d1804b4d2ffaf9de/6aee1bbc53799582d42d705f_261106_LPP_SBH_FOOD_EXT_A3.pdf",
+        "checked": "2026-12-15",
+        "dishes": [
+          {
+            "name": "Beef carpaccio with truffle",
+            "euros": 48
+          },
+          {
+            "name": "Beef fillet with pepper sauce",
+            "euros": 65
+          },
+          {
+            "name": "Crispy broccoli",
+            "euros": 32
+          }
+        ]
+      }
     },
     {
       "id": "petite-massuma",
@@ -2258,13 +2372,23 @@
         "music",
         "celebration"
       ],
-      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "description": "Dinner on the quay for La Petite Plage’s Festive Week. Check the evening menu and access to the party with the restaurant.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "start": "19:00",
       "more": [
-        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
-      ]
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy",
+        "https://stbarthexperience.com/fr/events/la-petite-plage-festive-week",
+        "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/f3219c11-244c-40a7-a5e3-a644b7e29a6f/original.jpg"
+      ],
+      "take": "Midnight on the harbour.",
+      "host": {
+        "name": "La Petite Plage",
+        "instagram": "lapetiteplagestbarthelemy",
+        "detail": "Festive Week with Cathy Guetta. Ask about seating and party access."
+      },
+      "check": "DJ set time unconfirmed.",
+      "end": "02:00"
     },
     {
       "id": "petite-ruckus",
@@ -2279,13 +2403,42 @@
         "dance",
         "music"
       ],
-      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "description": "On New Year’s Day, take a late table by the harbour. DJ Ruckus is on the bill. Ask the house whether dinner includes the party.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "start": "19:00",
       "more": [
-        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
-      ]
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy",
+        "https://stbarthexperience.com/fr/events/la-petite-plage-festive-week",
+        "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/f3219c11-244c-40a7-a5e3-a644b7e29a6f/original.jpg"
+      ],
+      "take": "The first dance of the year.",
+      "host": {
+        "name": "La Petite Plage",
+        "instagram": "lapetiteplagestbarthelemy",
+        "detail": "Hosted by Cathy Guetta. Ask for the Festive Week menu and minimum spend."
+      },
+      "check": "DJ set time unconfirmed.",
+      "end": "02:00",
+      "menu": {
+        "label": "Restaurant menu",
+        "url": "https://cdn.prod.website-files.com/67e51580d1804b4d2ffaf9de/6aee1bbc53799582d42d705f_261106_LPP_SBH_FOOD_EXT_A3.pdf",
+        "checked": "2026-12-15",
+        "dishes": [
+          {
+            "name": "Beef carpaccio with truffle",
+            "euros": 48
+          },
+          {
+            "name": "Beef fillet with pepper sauce",
+            "euros": 65
+          },
+          {
+            "name": "Crispy broccoli",
+            "euros": 32
+          }
+        ]
+      }
     },
     {
       "id": "petite-arodes",
@@ -2300,13 +2453,42 @@
         "dance",
         "music"
       ],
-      "description": "An evening on the Gustavia waterfront. The published dinner window does not give a set time. Check seating and access with the restaurant.",
+      "description": "Dinner on the quay for La Petite Plage’s Festive Week. Check the evening menu and access to the party with the restaurant.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "start": "19:00",
       "more": [
-        "https://www.restaurant-lapetiteplage.com/saint-barthelemy"
-      ]
+        "https://www.restaurant-lapetiteplage.com/saint-barthelemy",
+        "https://stbarthexperience.com/fr/events/la-petite-plage-festive-week",
+        "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/f3219c11-244c-40a7-a5e3-a644b7e29a6f/original.jpg"
+      ],
+      "take": "One last night on the quay.",
+      "host": {
+        "name": "La Petite Plage",
+        "instagram": "lapetiteplagestbarthelemy",
+        "detail": "Hosted by Cathy Guetta. Ask for the Festive Week menu and minimum spend."
+      },
+      "check": "DJ set time unconfirmed.",
+      "end": "02:00",
+      "menu": {
+        "label": "Restaurant menu",
+        "url": "https://cdn.prod.website-files.com/67e51580d1804b4d2ffaf9de/6aee1bbc53799582d42d705f_261106_LPP_SBH_FOOD_EXT_A3.pdf",
+        "checked": "2026-12-15",
+        "dishes": [
+          {
+            "name": "Beef carpaccio with truffle",
+            "euros": 48
+          },
+          {
+            "name": "Beef fillet with pepper sauce",
+            "euros": 65
+          },
+          {
+            "name": "Crispy broccoli",
+            "euros": 32
+          }
+        ]
+      }
     },
     {
       "id": "bagatelle-white",
@@ -2536,8 +2718,6 @@
       ],
       "description": "Tapas and a live set on the sand at Grand Cul-de-Sac. Check the first set and beach access with the hotel.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
-      "photo": "https://assets.airelles.com/images/airelles2023/zZnVi0HADVRo64zk_SaltSound1.png?auto=format%2Ccompress&rect=0%2C274%2C1053%2C1053&w=1200&h=1200",
-      "artwork": "https://assets.airelles.com/images/airelles2023/zZnVi0HADVRo64zk_SaltSound1.png?auto=format%2Ccompress&rect=0%2C274%2C1053%2C1053&w=1200&h=1200",
       "noTable": true,
       "take": "Tapas and a live set with your feet in the sand."
     },
@@ -2559,8 +2739,6 @@
       ],
       "description": "Wear white for an evening of live music, fire performers and dancing on the sand. The food stations include a seafood bar and a grill.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
-      "photo": "https://assets.airelles.com/images/airelles2023/MSo9oTr_foEP1wrh_FullMoon.png?auto=format%2Ccompress&rect=0%2C532%2C3013%2C3013&w=1200&h=1200",
-      "artwork": "https://assets.airelles.com/images/airelles2023/MSo9oTr_foEP1wrh_FullMoon.png?auto=format%2Ccompress&rect=0%2C532%2C3013%2C3013&w=1200&h=1200",
       "more": [
         "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2026-12-23&lang=en"
       ],
@@ -2582,8 +2760,6 @@
       ],
       "description": "For a family gathering over a candlelit dinner. Ask for the pool deck or the dining room when enquiring.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
-      "photo": "https://assets.airelles.com/images/airelles2023/OoHtvIm_So9VL0mO_NoelEnfants.png?auto=format%2Ccompress&rect=0%2C334%2C3022%2C3571&w=1100&h=1300",
-      "artwork": "https://assets.airelles.com/images/airelles2023/OoHtvIm_So9VL0mO_NoelEnfants.png?auto=format%2Ccompress&rect=0%2C334%2C3022%2C3571&w=1100&h=1300",
       "more": [
         "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2026-12-24&lang=en"
       ],
@@ -2604,8 +2780,6 @@
       ],
       "description": "A Christmas buffet on the Grand Cul-de-Sac side of the island. Check the lunch seating with the hotel.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
-      "photo": "https://assets.airelles.com/images/airelles2023/QglfrfkC9vbiZ7YE_TableChef.png?auto=format%2Ccompress&rect=110%2C0%2C2800%2C3309&w=1100&h=1300",
-      "artwork": "https://assets.airelles.com/images/airelles2023/QglfrfkC9vbiZ7YE_TableChef.png?auto=format%2Ccompress&rect=110%2C0%2C2800%2C3309&w=1100&h=1300",
       "take": "Gather the family for a lagoon-side buffet."
     },
     {
@@ -2623,8 +2797,6 @@
       ],
       "description": "A 1920s theme with stage performances and music by the beach. Ask about access, dinner arrangements and dress before committing.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
-      "photo": "https://assets.airelles.com/images/airelles2023/S_dnW1DtAcToA2T6_GG-NYE.png?auto=format%2Ccompress&rect=0%2C491%2C5793%2C3259&w=1920&h=1080",
-      "artwork": "https://assets.airelles.com/images/airelles2023/S_dnW1DtAcToA2T6_GG-NYE.png?auto=format%2Ccompress&rect=0%2C491%2C5793%2C3259&w=1920&h=1080",
       "take": "Go all in on the twenties by the beach."
     },
     {
@@ -2643,8 +2815,6 @@
       ],
       "description": "A slow start to January. Brunch moves to the pool for music and cocktails. Check access with the hotel.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
-      "photo": "https://assets.airelles.com/images/airelles2023/pmHMWtbjUnyqiST6_Unknown-94.png?auto=format%2Ccompress&w=1200&h=1200",
-      "artwork": "https://assets.airelles.com/images/airelles2023/pmHMWtbjUnyqiST6_Unknown-94.png?auto=format%2Ccompress&w=1200&h=1200",
       "more": [
         "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2027-01-01&lang=en"
       ],
@@ -2710,7 +2880,35 @@
       "start": "19:00",
       "end": "00:00",
       "basis": "hours",
-      "take": "Nikkei on the roof. Dancing downstairs later."
+      "take": "Nikkei on the roof. Dancing downstairs later.",
+      "host": {
+        "name": "Barry Rooftop",
+        "instagram": "barrystbarth",
+        "detail": "Ask the rooftop about tonight’s menu. The club has a separate programme."
+      },
+      "menu": {
+        "label": "Rooftop menu",
+        "url": "https://www.barrysbh.com/menus/",
+        "checked": "2026-12-15",
+        "dishes": [
+          {
+            "name": "Chicken karaage",
+            "euros": 43
+          },
+          {
+            "name": "Creamy black rice",
+            "euros": 46
+          },
+          {
+            "name": "Miso black cod",
+            "euros": 47
+          }
+        ]
+      },
+      "more": [
+        "https://www.barrysbh.com/rooftop/",
+        "https://www.barrysbh.com/media/files/barry-rooftop-menu.pdf?v=da485ff31233"
+      ]
     },
     {
       "id": "barry-chesster",
@@ -2940,7 +3138,8 @@
       "basis": "reported",
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
-      ]
+      ],
+      "take": "Start the year above the port."
     },
     {
       "id": "pablo-bernardini",
@@ -3150,7 +3349,8 @@
       "basis": "reported",
       "start": "19:30",
       "more": [
-        "https://letoiny.com/"
+        "https://letoiny.com/",
+        "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/52c2672d-3baf-4f70-aa2a-8b536fcdbe37/medium.webp"
       ],
       "take": "A dinner for anyone who loves a spectacle.",
       "host": {
@@ -3471,7 +3671,6 @@
       "end": "17:30",
       "basis": "hours",
       "checked": "2026-12-15",
-      "photo": "https://images.prismic.io/lvmh-chevalblanc/Z9vo4TiBA97GisrB_WebRGB-ChevalBlancSt-Barth-LaCabaneLunch-OliverFly.jpg?auto=format&fit=max&w=1200",
       "more": [
         "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/"
       ],
@@ -3531,7 +3730,6 @@
       "end": "20:00",
       "basis": "hours",
       "checked": "2026-12-15",
-      "photo": "https://images.prismic.io/lvmh-chevalblanc/Z9vntTiBA97Gisn9_WebRGB-ChevalBlancSt-Barth-BarLaCabane-OliverFly.jpg?auto=format&fit=max&w=1200",
       "more": [
         "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/"
       ],
@@ -3555,8 +3753,6 @@
       "basis": "reported",
       "checked": "2026-12-15",
       "noTable": true,
-      "photo": "https://st-barth.shop/uploads/publications/aee15355-760f-4fb1-84e2-662425e81be4/7b9ed8ea-1cbc-42f0-bb0a-c3ad0c340757.jpg",
-      "artwork": "https://st-barth.shop/uploads/publications/aee15355-760f-4fb1-84e2-662425e81be4/7b9ed8ea-1cbc-42f0-bb0a-c3ad0c340757.jpg",
       "take": "Come for the makers. Bring the children for Santa."
     }
   ]

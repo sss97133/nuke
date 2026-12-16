@@ -33,6 +33,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Sort areas by approximate distance to you on St Barth. Your location stays on this device.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>DidotHTF-Medium.ttf</string>
