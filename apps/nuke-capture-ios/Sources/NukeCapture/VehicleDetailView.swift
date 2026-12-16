@@ -586,7 +586,12 @@ struct VehicleDetailView: View {
     @State private var dayDrill: DayRecord?                 // calendar cell → that day's evidence
     @State private var viewerStart: GalleryStart?           // grid tap → swipeable Photos-style viewer
     @State private var pendingAnalyze: VehicleGalleryImage? // viewer "Analysis" → atoms after dismiss
-    @State private var provenanceDrill: SpecDrill?          // spec value → its source
+    // A field (spec value → its source, header token, claim, identity mark) never opens a sheet: it goes on
+    // the field trail. Regular width shows it in the data pane beside the card; compact pushes it. The trail
+    // lives in NukeNavigationModel when there is one, so a fold or unfold keeps it.
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(NukeNavigationModel.self) private var navModel: NukeNavigationModel?
+    @State private var localFieldTrail: [VehicleFieldRoute] = []
     @State private var cohortTarget: CohortDrill?           // identity chip → its market cohort
     @State private var workLaborRoute: WorkLaborRoute?
     /// Where the car stands on the market (open lot, counts, estimate, seller): one read, drawn by the header's
@@ -599,8 +604,6 @@ struct VehicleDetailView: View {
     /// The auctioneer's page is open (from the header's auction form or its roster row).
     @State private var auctioneerShown = false
     @State private var appearancesShown = false
-    /// The title word whose line items are open.
-    @State private var titleTokenDrill: TokenDrill?
     /// The header tokens the read carries line items for: the title words that are doors.
     private var titleTokenDoors: Set<String> {
         guard let items = profile?.masthead?.tokenItems else { return [] }
@@ -648,7 +651,7 @@ struct VehicleDetailView: View {
         Group {
             if embedInNavigationStack {
                 NavigationStack {
-                    content
+                    layout
                         // The hero owns expanded identity. Native navigation owns
                         // the compact title and controls as the record scrolls.
                         .navigationBarTitleDisplayMode(.inline)
@@ -674,7 +677,7 @@ struct VehicleDetailView: View {
                         }
                 }
             } else {
-                content
+                layout
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbarBackground(.automatic, for: .navigationBar)
                     .modifier(VehicleNavigationChrome(hidden: headerScroll.isHidden, accessible: voiceOverEnabled || mapContext != nil, forceVisible: forceNavigationVisible))
@@ -707,9 +710,6 @@ struct VehicleDetailView: View {
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadEngagement() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadCommentIntel() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded, isOwner { await loadLiveListing() } }
-        .sheet(item: $provenanceDrill) { drill in
-            FieldProvenanceSheet(vehicleId: vehicleId, drill: drill)
-        }
         .sheet(isPresented: $showComments) {
             VehicleDiscussionSheet(vehicleId: vehicleId, onPosted: { await loadEngagement() })
         }
@@ -919,6 +919,69 @@ struct VehicleDetailView: View {
             // platforms or someone resident in the vehicle's ZIP.
             return String(key.prefix { $0 != "/" }) + "|" + handle.lowercased()
         }).count
+    }
+
+    // MARK: card | data
+
+    /// Card and data side by side on a wide window (iPhone Duo unfolded, a regular-width window): the card
+    /// keeps the left half, the data pane the right, so the hinge falls between them. Compact keeps the card
+    /// alone and pushes the field's page. The map's vehicle sheet stays a card.
+    private var isSplit: Bool { horizontalSizeClass == .regular && mapContext == nil }
+
+    private var fieldTrailRoutes: [VehicleFieldRoute] {
+        (navModel?.vehicleFieldTrail ?? localFieldTrail).filter { $0.vehicleId == vehicleId }
+    }
+
+    private var fieldTrail: VehicleFieldTrail {
+        VehicleFieldTrail(routes: fieldTrailRoutes, compact: !isSplit) { routes in
+            if let navModel { navModel.vehicleFieldTrail = routes } else { localFieldTrail = routes }
+        }
+    }
+
+    private var fieldContext: VehicleFieldContext {
+        VehicleFieldContext(vehicleId: vehicleId, year: profile?.masthead?.year ?? vehicle?.year,
+                            make: profile?.masthead?.make ?? vehicle?.make,
+                            model: profile?.masthead?.model ?? vehicle?.model,
+                            price: profile?.masthead?.price?.value.number,
+                            tokenItems: profile?.masthead?.tokenItems,
+                            identity: profileArtworkSubject ?? .init(vehicleID: vehicleId, year: nil, make: nil, model: nil),
+                            recordedModel: profile?.masthead?.model ?? vehicle?.model)
+    }
+
+    /// The card opens a field as the trail's root: a new field replaces what the pane showed.
+    private func openFieldPage(_ kind: VehicleFieldRoute.Kind) {
+        fieldTrail.set([VehicleFieldRoute(vehicleId: vehicleId, kind: kind)])
+    }
+
+    private var compactRoot: Binding<VehicleFieldRoute?> {
+        Binding(
+            get: { isSplit ? nil : fieldTrailRoutes.first },
+            set: { if $0 == nil, !isSplit { fieldTrail.set([]) } }
+        )
+    }
+
+    @ViewBuilder private var layout: some View {
+        let opener = OpenVehicleFieldAction { route in fieldTrail.set([route]) }
+        if isSplit {
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    content
+                        .frame(width: geo.size.width / 2)
+                    Divider().ignoresSafeArea()
+                    VehicleDataPane(vehicleId: vehicleId, trail: fieldTrail, context: fieldContext)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .environment(\.openVehicleField, opener)
+            .environment(\.vehicleFieldContext, fieldContext)
+        } else {
+            content
+                .environment(\.openVehicleField, opener)
+                .environment(\.vehicleFieldContext, fieldContext)
+                .navigationDestination(item: compactRoot) { r in
+                    VehicleFieldDestination(route: r, depth: 0, trail: fieldTrail, context: fieldContext)
+                }
+        }
     }
 
     private var content: some View {
@@ -1133,19 +1196,13 @@ struct VehicleDetailView: View {
             identityTokens: identity.map { VehicleIdentity.tokens($0).all },
             identitySubject: artworkSubject,
             titleTokenDoors: titleTokenDoors,
-            onTitleToken: { token in titleTokenDrill = TokenDrill(dimension: token.dimension, title: token.text) },
+            onTitleToken: { token in openFieldPage(.token(TokenDrill(dimension: token.dimension, title: token.text))) },
             takenAt: heroImage?.isImported == true ? nil : heroImage?.taken_at,
             loaded: loaded,
             onOpenPhoto: { i in openHeroPhoto(i) },
             onDrillCohort: cohortDrillAction()
         )
-        // A title word opens its token's line items: the sheet the table's row opened before the title's
-        // values stopped being repeated there.
-        .sheet(item: $titleTokenDrill) { d in
-            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: profile?.masthead?.tokenItems[d.dimension] ?? [],
-                            identity: artworkSubject ?? .init(vehicleID: vehicleId, year: nil, make: nil, model: nil),
-                            recordedModel: profile?.masthead?.model ?? vehicle?.model)
-        }
+        // A title word opens its token's line items as a field page (the pane, or a push).
     }
 
     // ─── Hero — sized render thumb (NOT the raw original), tap → full gallery.
@@ -1606,8 +1663,8 @@ struct VehicleDetailView: View {
             status: s.reported_conflict == true ? .conflicting : (s.rooted || s.reported_value != nil ? .attributed : .facade),
             decay: s.reported_conflict == true ? "reports disagree · not resolved" : (s.reported_value != nil ? "reported · not verified" : nil),
             onDrill: s.rooted || s.reported_value != nil || s.reported_conflict == true
-                ? { provenanceDrill = SpecDrill(label: s.label, value: s.value ?? s.reported_value ?? "Unknown",
-                                                field: s.field, reportedConflict: s.reported_conflict == true) }
+                ? { openFieldPage(.provenance(SpecDrill(label: s.label, value: s.value ?? s.reported_value ?? "Unknown",
+                                                         field: s.field, reportedConflict: s.reported_conflict == true))) }
                 : nil
         )
         Divider()
@@ -1635,8 +1692,8 @@ struct VehicleDetailView: View {
             }
             if spec.rooted || spec.reported_value != nil || spec.reported_conflict == true {
                 Button {
-                    provenanceDrill = SpecDrill(label: spec.label, value: spec.value ?? spec.reported_value ?? "Unknown",
-                                               field: spec.field, reportedConflict: spec.reported_conflict == true)
+                    openFieldPage(.provenance(SpecDrill(label: spec.label, value: spec.value ?? spec.reported_value ?? "Unknown",
+                                                        field: spec.field, reportedConflict: spec.reported_conflict == true)))
                 } label: {
                     Label("Description source", systemImage: "doc.text.magnifyingglass")
                 }
@@ -2642,7 +2699,7 @@ struct VehicleDetailView: View {
             specs = rows
             #if DEBUG
             if let f = debugOpenField, let s = specs.first(where: { $0.field == f && $0.rooted }) {
-                provenanceDrill = SpecDrill(label: s.label, value: s.value ?? "", field: f)
+                openFieldPage(.provenance(SpecDrill(label: s.label, value: s.value ?? "", field: f)))
             }
             #endif
         } catch {

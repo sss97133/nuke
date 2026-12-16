@@ -318,13 +318,17 @@ struct ProfileHeaderBlock: View {
     /// does not say such a value again, because its door is up there.
     var titleTokens: [VehicleFirstScreen.TitleToken] = []
 
-    @State private var drill: ClaimDrill?
-    @State private var tokenDrill: TokenDrill?
+    /// Every field opens through the vehicle's router (VehicleDetailView): the data pane beside the card on a
+    /// wide window, a pushed page on a compact one. Never a sheet.
+    @Environment(\.openVehicleField) private var openField
     @State private var descriptionExpanded = false
     @State private var identityMarks: [VehicleIdentityMark] = []
     @State private var identityArtwork: IdentityArtworkRead?
     @State private var identityVehicleId: String?
-    @State private var selectedIdentityMark: VehicleIdentityMark?
+
+    private func open(_ kind: VehicleFieldRoute.Kind) {
+        openField?(VehicleFieldRoute(vehicleId: vehicleId, kind: kind))
+    }
 
     /// Builds the ordered HUD chips (`identityMarks` up to 4 + orthogonal `SERIES`, `TRIM`, `BODY` facets)
     /// rendered in the vehicle profile header strip, matching web `VehicleBadgeBar`.
@@ -530,7 +534,7 @@ struct ProfileHeaderBlock: View {
     }
 
     private func openToken(_ dimension: String, title: String, claim: Claim? = nil, spec: SpecDrill? = nil) {
-        tokenDrill = TokenDrill(dimension: Self.tokenDimension(for: dimension), title: title, claim: claim, spec: spec)
+        open(.token(TokenDrill(dimension: Self.tokenDimension(for: dimension), title: title, claim: claim, spec: spec)))
     }
 
     /// True when a strip dimension opens its line items (the read carries them, or location reads them on open).
@@ -567,10 +571,9 @@ struct ProfileHeaderBlock: View {
             identityMarks = []
             identityArtwork = nil
             identityVehicleId = nil
-            selectedIdentityMark = nil
             #if DEBUG
             // Screenshot loop: NUKE_DEBUG_TOKEN=<token> opens that token's line items (DEBUG only).
-            if let token = ProcessInfo.processInfo.environment["NUKE_DEBUG_TOKEN"], !token.isEmpty, tokenDrill == nil {
+            if let token = ProcessInfo.processInfo.environment["NUKE_DEBUG_TOKEN"], !token.isEmpty {
                 let label = read.strip?.facets.first { Self.tokenDimension(for: $0.dimension) == token }?.label ?? Self.name(for: token)
                 openToken(token, title: label)
             }
@@ -584,21 +587,11 @@ struct ProfileHeaderBlock: View {
             identityVehicleId = vehicleId
             #if DEBUG
             if ProcessInfo.processInfo.environment["NUKE_DEBUG_IDENTITY_MARK"] == "1" {
-                selectedIdentityMark = identityMarks.first(where: { $0.markKind == "trim_badge" }) ?? identityMarks.first
+                if let mark = identityMarks.first(where: { $0.markKind == "trim_badge" }) ?? identityMarks.first {
+                    open(.identity(mark))
+                }
             }
             #endif
-        }
-        // The sheet rides this subview, not the page: the page already hosts provenance + comments.
-        .sheet(item: $drill) { d in ClaimSourceSheet(vehicleId: vehicleId, drill: d) }
-        .sheet(item: $selectedIdentityMark) { mark in
-            IdentityMarkSheet(mark: mark, vehicleId: vehicleId)
-        }
-        .sheet(item: $tokenDrill) { d in
-            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: read.masthead?.tokenItems[d.dimension] ?? [],
-                            identity: .init(vehicleID: vehicleId, year: read.masthead?.year,
-                                            make: read.masthead?.make,
-                                            model: read.masthead?.identity_source.normalized_model ?? read.masthead?.model),
-                            recordedModel: read.masthead?.model)
         }
     }
 
@@ -676,7 +669,7 @@ struct ProfileHeaderBlock: View {
     @ViewBuilder private func identityButtons(_ artwork: VehicleIdentityArtwork) -> some View {
         ForEach(headerHUDChips) { chip in
             if let mark = chip.mark {
-                Button { selectedIdentityMark = mark } label: {
+                Button { open(.identity(mark)) } label: {
                     identityChipLabel(eraAnswered
                                         ? Self.chipLettering(chip: chip, make: recordedMake, year: recordedYear, candidates: eraCandidates)
                                         : .text(Self.isMakeChip(chip, make: recordedMake) ? (recordedMake ?? chip.label) : chip.label),
@@ -691,7 +684,7 @@ struct ProfileHeaderBlock: View {
                 let matched = Self.artworkMark(for: chip, marks: currentMarks)
                 Button {
                     if let matched {
-                        selectedIdentityMark = matched
+                        open(.identity(matched))
                     } else {
                         let dimension = chip.kind == .bodyFacet ? "body_style" : "trim"
                         openToken(dimension, title: chip.label)
@@ -885,7 +878,7 @@ struct ProfileHeaderBlock: View {
             value: value,
             status: claim.rootStatus,
             decay: claim.decayLine,
-            onDrill: { drill = ClaimDrill(title: label, claim: claim, spec: spec) }
+            onDrill: { open(.claim(ClaimDrill(title: label, claim: claim, spec: spec))) }
         )
     }
 
@@ -1005,8 +998,10 @@ struct ProfileTimelineCard: View {
 struct ClaimSourceSheet: View {
     let vehicleId: String
     let drill: ClaimDrill
+    /// true = a page in the vehicle's navigation (the data pane or a push), no sheet chrome.
+    var asPage = false
     @Environment(\.dismiss) private var dismiss
-    @State private var fullProvenance: SpecDrill?
+    @State private var detent: PresentationDetent = .medium
     @EnvironmentObject private var session: SessionStore
     @State private var initialAccount = SupabaseService.currentUserId
 
@@ -1028,7 +1023,8 @@ struct ClaimSourceSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        EvidenceShell(asPage: asPage, title: accountMatches ? drill.title : "Evidence",
+                      donePlacement: .confirmationAction, detent: $detent) {
             ScrollView {
                 if accountMatches {
                     VStack(alignment: .leading, spacing: 22) {
@@ -1074,7 +1070,8 @@ struct ClaimSourceSheet: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         if let spec = drill.spec, drill.claim.source.kind != .legacy {
-                            Button { fullProvenance = spec } label: {
+                            // The full trace is the next page (pushed, or the pane's next level), never a sheet on a sheet.
+                            VehicleFieldButton(route: VehicleFieldRoute(vehicleId: vehicleId, kind: .provenance(spec))) {
                                 Label("Where this came from", systemImage: "doc.text.magnifyingglass")
                             }
                             .buttonStyle(.glass)
@@ -1092,16 +1089,8 @@ struct ClaimSourceSheet: View {
                     Text("Reopen this evidence for the current account.").foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle(accountMatches ? drill.title : "Evidence")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .onChange(of: session.viewerId) { _, _ in fullProvenance = nil; dismiss() }
-        .sheet(item: $fullProvenance) { spec in
-            if accountMatches { FieldProvenanceSheet(vehicleId: vehicleId, drill: spec) }
-        }
+        .onChange(of: session.viewerId) { _, _ in if !asPage { dismiss() } }
     }
 }
 
@@ -1172,6 +1161,8 @@ struct IdentityArtworkAsset: Decodable, Identifiable {
 struct IdentityMarkSheet: View {
     let mark: VehicleIdentityMark
     var vehicleId: String? = nil
+    /// true = a page in the vehicle's navigation (the data pane or a push), no sheet chrome.
+    var asPage = false
     @EnvironmentObject private var session: SessionStore
     @Environment(\.dismiss) private var dismiss
     @State private var items: [FacetItem] = []
@@ -1215,7 +1206,7 @@ struct IdentityMarkSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        EvidenceShell(asPage: asPage, title: "Identity", donePlacement: .confirmationAction, detent: $selectedDetent) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     identityHeader
@@ -1236,12 +1227,7 @@ struct IdentityMarkSheet: View {
                 }
                 .padding(20)
             }
-            .navigationTitle("Identity")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large], selection: $selectedDetent)
-        .presentationDragIndicator(.visible)
         .task(id: readKey) { await load() }
         .fullScreenCover(item: $zoomSelection) { selection in
             // Carry the image into presentation atomically, and remove the
