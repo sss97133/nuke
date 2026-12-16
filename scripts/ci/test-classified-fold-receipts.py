@@ -694,8 +694,63 @@ def project_lead_checks(run, sql, defs, basis, setup, rows, expected, call, brok
           "r#>>'{coverage,added}',r#>>'{coverage,sampled}',r#>>'{coverage,added_matching}',"
           "jsonb_array_length(r->'rows') from (select "
           + leads + ",p_limit=>1) r) q;rollback;") == "150|240|150|1")
+    transmission_checks(run, sql, defs, basis, setup, fixture, call, leads, discovery)
     run("-f", down, "-f", down)
     check("exact project leads rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
+
+
+def transmission_checks(run, sql, defs, basis, setup, fixture, call, leads, discovery):
+    """The same testimony must mean the same thing on every project surface."""
+    up = "supabase/migrations/20261216030400_classified_transmission_evidence.sql"
+    down = "supabase/rollbacks/20261216030400_classified_transmission_evidence_down.sql"
+    before, prior = sql(defs), sql(basis)
+    run("-f", up, "-f", up)
+    # Include the observed repair wording, plus high-risk false positives
+    # where a running donor would otherwise be credited with another asset.
+    cases = [
+        ("Sedan. Needs transmission rebuilt,, will go into low gear and reverse. Great for parts or put another trans.",
+         "project|options|gearbox|1"),
+        ("The transmission needs to be rebuilt.", "project||gearbox|1"),
+        ("It needs a rebuilt transmission.", "project||gearbox|1"),
+        ("Needs the transmission rebuilt.", "project||gearbox|1"),
+        ("Transmission needs a rebuild.", "project||gearbox|1"),
+        ("Needs a trans rebuild.", "project||gearbox|1"),
+        ("Truck needs trans rebuilt, runs great. Frame rot.", "donor||running,frame,gearbox|2"),
+        ("Runs great. Rebuilt 5 speed transmission. Frame rot.", "donor||running,rebuilt_gearbox,frame|3"),
+        ("Project car. The transmission was rebuilt in 2021.", "open|project|rebuilt_gearbox|0"),
+        ("Project car. Has a rebuilt transmission.", "open|project|rebuilt_gearbox|0"),
+        ("Project car. I had the transmission rebuilt.", "open|project|rebuilt_gearbox|0"),
+        ("Project car. Transmission rebuilt.", "open|project|rebuilt_gearbox|0"),
+        ("Parts car. Transmission was rebuilt. Now needs a transmission.", "open|parts||0"),
+        ("Parts car. Transmission was rebuilt. Transmission needs another rebuild.", "open|parts||0"),
+        ("Parts car. Rebuilt transmission. Only moves in reverse.", "project|parts|reverse_only|1"),
+        ("Parts car. Rebuilt transmission. Needs installation.", "open|parts||0"),
+    ] + [("Parts car. " + phrase, "open|parts||0") for phrase in [
+        "Needs transmission rebuilt?", "Transmission needs a rebuild?", "Maybe it needs a rebuilt transmission.",
+        "If it needs transmission rebuilt, let me know.", "No longer needs transmission rebuilt.",
+        "Transmission not rebuilt.", "Not a rebuilt transmission.", "Was the transmission rebuilt?",
+        "Transmission was rebuilt?", "Rebuilt transmission?", "Looking for a rebuilt transmission.",
+        "Might need a rebuilt transmission.", "It needed the transmission rebuilt.", "Want the transmission rebuilt.",
+        "Needs a motor mount, rebuilt transmission.", "Cost to get transmission rebuilt.",
+        "Includes a spare rebuilt transmission.", "Will have transmission rebuilt.", "Without a rebuilt transmission.",
+    ]]
+    values = ",".join("(%d,'%s')" % (i, body.replace("'", "''")) for i, (body, _) in enumerate(cases, 1))
+    # Keep these same items in the state sample and on the low-ask page.
+    prefix, data = setup.split("from (values ")
+    _, suffix = data.split(") t(i,ad)")
+    ads = (prefix + "from (values " + values + ") t(i,ad)" + suffix).replace("i>80", "i>0") + fixture
+    expected = "\n".join(f"{1000+i}|{result}" for i, (_, result) in enumerate(cases, 1))
+    for role in ["anon", "authenticated"]:
+        for reader, key in [(call, "rows"), (leads, "rows"), (discovery, "reviews")]:
+            result = sql(ads + "set local role " + role + ";select r->>'asking_price', r#>>'{project,call}',"
+                         "coalesce(r#>>'{project,seller}',''),array_to_string(array(select jsonb_array_elements_text("
+                         "r#>'{project,facts}')),','),r#>>'{project,priority}' from jsonb_array_elements(" +
+                         reader + ")->'" + key + "') r order by 1;rollback;")
+            check("repair vs completed work " + role + " " + reader + "\n"
+                  + "\n".join(sorted(set(result.splitlines()) ^ set(expected.splitlines()))), result == expected)
+    run("-f", down, "-f", down)
+    check("transmission rollback and unchanged source cards", sql(defs) == before and sql(basis) == prior)
+
 
 
 def parts_only_checks(run, sql):
