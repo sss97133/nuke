@@ -546,54 +546,18 @@ struct GuideDayView: View {
         .accessibilityIdentifier("guide.consult").buttonStyle(.plain).foregroundStyle(Color.roomRed)
     }
 
-    // The feature is the same public listing, wherever it appears. Keep its
-    // art when the reader narrows to that venue's day and district. An
-    // advance feature only belongs in an unfiltered browse of today.
-    private func feature(in board:GuideTimeline) -> GuideEvent? {
-        let selection = board.visible.first { $0.hasBarryPortrait }
-        let preview = store.day == store.today && !store.eveningOnly && store.area.isEmpty
-        let upcoming = preview ? store.events.first { $0.hasBarryPortrait && $0.day > store.day } : nil
-        guard let event = selection ?? upcoming, !event.finished(store.now), event.portrait != nil else { return nil }
-        return event
-    }
-
-    @ViewBuilder private func featuredArtist(_ event:GuideEvent?) -> some View {
-        if let event, let image = event.portrait {
-            Button { store.follow(.event(event.id,.feature)) } label: {
-                let arrangement = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)) : AnyLayout(HStackLayout(spacing:16))
-                arrangement {
-                    BarryPortrait(image:image)
-                        .frame(width:size.isAccessibilitySize ? 129:103)
-                    VStack(alignment:.leading,spacing:6) {
-                        Eyebrow((store.day == event.day ? "DJ set · ":"Coming up · ") + IslandDay.label(event.day,"EEE d MMM"))
-                        Text(event.title).font(.didot(32,relativeTo:.title)).tracking(-0.65)
-                        Text(event.place.name + " · " + event.place.area + " ↗").font(.footnote.weight(.medium))
-                        Text(BarryPortrait.credit).font(.caption2).foregroundStyle(.secondary)
-                    }.fixedSize(horizontal:false,vertical:true)
-                }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).multilineTextAlignment(.leading)
-                .accessibilityLabel("Guy Gerber at Barry Club, 26 December. " + BarryPortrait.credit)
-                .accessibilityIdentifier("guide.artist").padding(.vertical,16)
-                .guideExposure(event,surface:.feature,enabled:store.activity.sharing)
-            Divider()
-        }
-    }
-
     @ViewBuilder private func programme() -> some View {
         let events = store.dayEvents
         let board = store.timeline
-        let artist = feature(in:board)
+        // The selected timeline owns inclusion and order. A photograph belongs
+        // to the listing a reader opens, never to a slot above another date.
         VStack(alignment:.leading,spacing:0) {
-            let onIsland = store.view == .here && store.day == store.today && !board.sections.isEmpty
-            if !onIsland { featuredArtist(artist) }
             let pick = store.suggestedEvent
             ForEach(board.sections) { section in
-                let rows = section.events.filter { $0.id != artist?.id }
-                if !rows.isEmpty && !section.title.isEmpty {
+                if !section.title.isEmpty {
                     Eyebrow(section.title,color:section.title.hasPrefix("Now") ? .roomRed:.secondary).padding(.vertical,13)
                 }
-                if !rows.isEmpty { GuideList(events:rows,pick:pick) }
-                if onIsland && section.id == board.sections.first?.id { featuredArtist(artist) }
+                GuideList(events:section.events,pick:pick)
             }
             if !board.earlier.isEmpty {
                 DisclosureGroup(isExpanded:$showEarlier) {

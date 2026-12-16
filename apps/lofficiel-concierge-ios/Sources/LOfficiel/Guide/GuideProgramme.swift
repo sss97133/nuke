@@ -406,21 +406,24 @@ struct GuideTimeline {
         add("Now · On the programme",current.filter { $0.programme.basis == nil })
         add("Now · Published hours",current.filter { $0.programme.basis == "hours" })
         add("Reported now · Check first",active.filter { $0.programme.basis == "reported" })
-        let dated = future.filter { $0.programme.basis == nil }
-        add(live ? "Later today" : "",dated.filter { $0.programme.start != nil })
-        add("Time unconfirmed",dated.filter { $0.programme.start == nil })
-        add("Reported · Check with the host",future.filter { $0.programme.basis == "reported" })
-        let regular = future.filter { $0.programme.basis == "hours" }
+        // Keep the source distinctions, but never put an untimed listing ahead
+        // of a start the reader can plan around.
+        let timed = future.filter { $0.programme.start != nil }
+        add(live ? "Later today" : "",timed.filter { $0.programme.basis == nil })
+        add("Reported · Check with the host",timed.filter { $0.programme.basis == "reported" })
+        let regular = timed.filter { $0.programme.basis == "hours" }
         if live {
-            let timed = regular.filter { $0.programme.start != nil }.sorted {
+            let later = regular.sorted {
                 ($0.phase(now) == .intermission ? $0.programme.breakEnd ?? "" : $0.sortKey) <
                 ($1.phase(now) == .intermission ? $1.programme.breakEnd ?? "" : $1.sortKey)
             }
-            add("Later · Regular hours",timed)
-            add("Time to check · Regular programme",regular.filter { $0.programme.start == nil })
+            add("Later · Regular hours",later)
         } else {
             add("Regular hours & weekly programmes",regular)
         }
+        let untimed = future.filter { $0.programme.start == nil }
+        add("Time unconfirmed",untimed.filter { $0.programme.basis != "hours" })
+        add("Time to check · Regular programme",untimed.filter { $0.programme.basis == "hours" })
         add("Start passed · End unconfirmed",uncertain.reversed())
     }
 }
