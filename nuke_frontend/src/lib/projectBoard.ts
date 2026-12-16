@@ -45,6 +45,9 @@ export type ProjectCoverage = Record<typeof countFields[number], number> & {
 function oneOf<T extends string>(choices: readonly T[], value: unknown): value is T {
   return typeof value === 'string' && choices.some(s => s === value);
 }
+function validSellerLabel(value: unknown): value is SellerTerm | null {
+  return value === null || oneOf(terms, value);
+}
 function instant(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value));
 }
@@ -54,7 +57,7 @@ export function readAssessment(input: unknown, version: Method = projectMethod):
   const { call, seller, facts, priority, whole, by_price, by_share, by_board, unsafe_frame, dead_battery,
     method, matched_by, recorded_at, ingested_at } =
     input as Record<string, unknown>;
-  if (!oneOf(calls, call) || (seller !== null && !oneOf(terms, seller)) || !oneOf(methods, method) ||
+  if (!oneOf(calls, call) || !validSellerLabel(seller) || !oneOf(methods, method) ||
       (matched_by !== 'pointer' && (matched_by !== 'item' || method !== 'fb_direct_input')) ||
       !Array.isArray(facts) || facts.length > signals.length || !facts.every(f => oneOf(signals, f)) ||
       typeof priority !== 'number' || !Number.isInteger(priority) || priority < 0 || priority > 3 ||

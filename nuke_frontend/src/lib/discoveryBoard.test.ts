@@ -276,6 +276,24 @@ describe('priced offers and the wider US project sample', () => {
     }
   });
 
+  it('keeps seller labels independent of the assessment and rejects unknown labels on both boards', () => {
+    const readers = (seller: unknown) => {
+      const proof = { ...review, project: { ...project, seller } };
+      return [
+        () => publicBoard('leads', { ...board, rows: [proof] }, now),
+        () => publicBoard('offers', { ...offers, reviews: [proof] }, now),
+      ];
+    };
+    for (const seller of [null, 'parts_only', 'parts', 'options', 'project', 'mechanic']) {
+      for (const read of readers(seller)) {
+        expect(read()).toHaveProperty('rows.0.project', expect.objectContaining({ seller, call: 'open' }));
+      }
+    }
+    for (const invalid of [undefined, '', 'donor', { label: 'parts_only' }]) {
+      for (const read of readers(invalid)) expect(read).toThrow();
+    }
+  });
+
   it('carries only typed seller warnings with the matching review on both public boards', () => {
     const warning = { ...project, call: 'donor', priority: 3, facts: ['running', 'body', 'frame'],
       unsafe_frame: true, dead_battery: true, phone: 'do not disclose' };
