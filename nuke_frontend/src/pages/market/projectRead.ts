@@ -1,0 +1,99 @@
+import type { Assessment, ProjectCall, SellerTerm, Signal } from '../../lib/projectBoard';
+import type { Project } from './homeFinds';
+
+const calls: Record<ProjectCall, string> = { donor: 'Donor candidate', project: 'Project candidate', open: 'Still unclear' };
+const terms: Record<SellerTerm, string> = {
+  parts_only: 'Parts only', parts: 'For parts', options: 'Parts are an option',
+  project: 'Project', mechanic: 'Mechanic’s special',
+};
+const reports: Record<Signal, string> = {
+  running: 'Engine runs', body: 'Usable bodywork', rebuilt_gearbox: 'Rebuilt transmission',
+  clean_title: 'Clean title', frame: 'Frame or underbody trouble', impact: 'Damage reported',
+  inspection_rust: 'Inspection trouble and rust', missing_pair: 'No engine or transmission',
+  engine: 'Engine trouble', rear: 'Rear end needs work', gearbox: 'Transmission problem',
+  reverse_only: 'Only moves in reverse', brakes: 'Soft brake pedal', fuel: 'Needs a fuel pump',
+  by_hand: 'Engine turns by hand', radiator: 'Radiator missing or needs replacement',
+  no_run: 'Starting or running trouble', rust: 'Rust', title_issue: 'Title issue',
+};
+
+export function assessment(r: Assessment) {
+  return calls[r.call];
+}
+
+export function seller(r: Assessment) {
+  return [r.seller && terms[r.seller], r.whole && 'Whole vehicle'].filter(Boolean).join(' · ');
+}
+
+export function reported(r: Assessment) {
+  return r.facts.map(key => reports[key]).join(' · ');
+}
+
+// The server makes the judgment. Explain the evidence that supports it,
+// and leave room for the reader to take a different view.
+export function reason(r: Assessment) {
+  const has = (s: Signal) => r.facts.includes(s);
+  if (r.call === 'donor') {
+    if (has('missing_pair')) return has('body')
+      ? 'The ad mentions usable bodywork. The engine and transmission are missing.'
+      : 'With the engine and transmission gone, check what’s left of the body and interior.';
+    if (has('frame')) return has('running')
+      ? 'With frame trouble reported, the running engine is the draw.'
+      : has('engine') ? 'With frame and engine trouble, check what’s left before valuing the parts.'
+      : 'With frame trouble reported, start by checking which parts are usable.';
+    return has('inspection_rust') ? 'A running engine stands out against the rust and inspection problems.'
+      : 'The engine reportedly runs despite the damage. Check what survived.';
+  }
+  if (r.call === 'project') {
+    const repair = r.facts.find(s => ['engine','rear','gearbox','reverse_only','brakes','fuel','radiator'].includes(s));
+    if (repair) return reports[repair] + (has('running') ? '. The ad says the engine runs.'
+      : has('title_issue') ? '. Check the title before pricing the work.' : '. Start by pricing that repair.');
+    return 'Check the repair history and get an estimate.';
+  }
+  if (has('no_run')) return 'It’s unclear what keeps it from running or what it would take to fix.';
+  if (has('engine')) return 'The ad flags engine trouble without enough detail to judge the repair.';
+  if (has('title_issue')) return 'Check the paperwork and condition before deciding what can be saved.';
+  if (has('running')) return 'A running engine alone tells us little about the rest of the car.';
+  return 'The ad gives too little detail to choose between repair and parts.';
+}
+
+export function question(r: Assessment) {
+  const has = (s: Signal) => r.facts.includes(s);
+  if (has('missing_pair')) return 'Which panels and interior pieces are intact, and what else has been removed?';
+  if (has('frame')) return has('running')
+    ? 'Can I see a cold start, the affected frame sections and the drivetrain numbers?'
+    : 'Which parts still work, and do photos show how far the frame damage goes?';
+  if (has('impact')) return 'What caused the damage, and which systems have been tested since?';
+  if (has('inspection_rust')) return 'What does the inspection report say about the rust?';
+  if (has('rear')) return 'What failed in the rear end, and is there a written estimate?';
+  if (has('fuel')) return 'What test pointed to the fuel pump, and is there a repair estimate?';
+  if (has('gearbox') || has('reverse_only')) return 'Which gears still engage, and has a shop diagnosed the problem?';
+  if (has('engine')) return 'What did the last engine test show, and is there an estimate for the work?';
+  if (has('brakes')) return 'Has a shop identified the cause of the soft brake pedal?';
+  if (has('radiator')) return 'Why does it need a radiator, and has the engine overheated?';
+  if (has('title_issue')) return 'What paperwork comes with it, and does it match the VIN?';
+  if (has('no_run') || has('by_hand')) return 'When did it last run, and what has been tested since?';
+  return 'What still works, what is missing, and can it be bought whole?';
+}
+
+export function assessmentReceipt(r: Assessment) {
+  return ['Nuke’s take (v1) · ' + assessment(r), seller(r) && 'Seller · ' + seller(r),
+    reported(r) && 'Ad reports · ' + reported(r)].filter(Boolean).join('\n');
+}
+
+export function filterProjects(items: Project[], params: URLSearchParams) {
+  const term = params.get('seller');
+  const need = params.get('need');
+  const view = params.get('view');
+  const matches = items.filter(({ review: r }) => {
+    if (term === 'only' && r.seller !== 'parts_only') return false;
+    if (term === 'parts' && !['parts_only', 'parts', 'options'].includes(r.seller ?? '')) return false;
+    if (term === 'project' && r.seller !== 'project' && r.seller !== 'mechanic') return false;
+    if (need === 'whole') return r.whole;
+    if (need === 'running' || need === 'body' || need === 'clean_title') return r.facts.includes(need);
+    return true;
+  });
+  const choice = view === 'donor' || view === 'project' || view === 'open' ? view : '';
+  const shown = matches.filter(f => !choice || f.review.call === choice);
+  if (params.get('order') === 'price') shown.sort((a,b) => a.row.asking_price! - b.row.asking_price!);
+  return { matches, shown, choice };
+}

@@ -1,0 +1,97 @@
+import { describe, expect, it, vi } from 'vitest';
+import { projectCoverage, readAssessment, type Assessment } from '../../lib/projectBoard';
+import { citation, clip, pagesFrom, readingList } from './findNotebook';
+import { readProject, related, type Project } from './homeFinds';
+import { assessmentReceipt, filterProjects, question, reason } from './projectRead';
+import type { AskRow } from './useAskBoard';
+
+vi.mock('../../lib/supabase', () => ({ supabase: {} }));
+const now = Date.now();
+const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+const id = (n: number) => '00000000-0000-4000-8000-00000000000' + n;
+const review: Assessment = { call: 'donor', seller: 'parts_only', whole: true, facts: ['frame','engine'], priority: 1,
+  method: 'fb_direct_input', by_price: true, by_share: false, matched_by: 'item', recorded_at: at(-32), ingested_at: at(-27) };
+function ad(n = 1, changes: Partial<Assessment> = {}) {
+  const row = { year: 1986, make: 'Test', model: 'Truck', source: 'facebook_marketplace', vehicle_id: id(n),
+    event_id: id(n + 1), observation_id: id(n + 2), region: 'NY',
+    url: 'https://www.facebook.com/marketplace/item/9123456' + n + '/', asking_price: 1300 - 100 * n,
+    first_seen_at: at(-300), witnessed_at: at(-30), live_until: at(200), condition: 'for parts only',
+    image: 'https://sample.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + id(n) + '/images/car.jpg' } as AskRow;
+  return { ...row, project: { ...review, ...changes } };
+}
+
+describe('project assessment contract', () => {
+  it('accepts a real whole-vehicle lead without a family comparison or taste score', () => {
+    const p = readProject(ad(6), now, now)!;
+    expect(p.headline).toBe('$700 asking');
+    expect(p.review).toEqual(review);
+    expect(reason(p.review)).toMatch(/frame and engine/i);
+    expect(question(p.review)).toMatch(/photos/);
+  });
+
+  it('preserves the original observation clock after a recheck, and never loosens the unkeyed match', () => {
+    const old = ad(1, { recorded_at: at(-280) });
+    expect(readProject(old, now, now)).toBeNull();
+    const linked = ad(1, { recorded_at: at(-280), matched_by: 'pointer' });
+    expect(readProject(linked, now, now)?.review.recorded_at).toBe(at(-280));
+    expect(readProject({ ...linked, source: 'craigslist' }, now, now)).toBeNull();
+    expect(readProject({ ...linked, observation_id: null }, now, now)).toBeNull();
+    expect(readProject(ad(1, { ingested_at: at(1) }), now, now)).toBeNull();
+  });
+
+  it('retires expired or incomplete terms and handles exact age boundaries', () => {
+    const offer = ad();
+    expect(readProject(offer, now, now + 20 * 60_000)).toBeNull();
+    expect(readProject(offer, now + 1, now)).toBeNull();
+    for (const change of [{ live_until: at(0) }, { first_seen_at: at(-4320) }, { event_id: 'changed' },
+      { url: 'https://example.com' }, { price_kind: 'monthly' }, { image: null }, { asking_price: null }]) {
+      expect(readProject({ ...offer, ...change }, now, now)).toBeNull();
+    }
+  });
+
+  it('never promotes free-form testimony, unknown categories or impossible totals', () => {
+    expect(readAssessment({ ...review, ad: 'private' })).toEqual(review);
+    for (const change of [{ priority: 4 }, { facts: ['engine', 'unrelated'] }, { call: 'junk' },
+      { seller: 'stripped' }, { method: 'html_parse' }, { by_price: false }]) {
+      expect(readAssessment({ ...review, ...change })).toBeNull();
+    }
+    const zero = { priced: 15, sampled: 9, regions: 2, with_photo: 4, with_account: 2, with_signal: 0,
+      assessed: 0, matching: 0, by_call: null, by_source: null };
+    expect(projectCoverage(zero).by_call.open).toBe(0);
+    for (const change of [{ assessed: 1 }, { sampled: 18 }, { regions: 52 }, { by_call: { donor: 1 } },
+      { with_signal: -1 }, { with_account: 1.5 }]) expect(() => projectCoverage({ ...zero, ...change })).toThrow();
+  });
+
+  it('keeps the original and the observation in a save even if the linked text is too short for the profile', () => {
+    const p = readProject(ad(), now, now)!;
+    const c = citation(p, null);
+    const saved = clip(p, 'Personal thought');
+    const text = readingList(pagesFrom(JSON.stringify([saved])));
+    for (const output of [c, text]) {
+      expect(output).toContain(assessmentReceipt(review));
+      expect(output).toContain('Seller · Parts only · Whole vehicle');
+      expect(output).toContain('Nuke’s take (v1) · Donor candidate');
+      expect(output).toContain('Ad reports · Frame or underbody trouble · Engine trouble');
+      expect(output).toContain(p.url);
+      expect(output).toContain('/observation/' + id(3));
+      expect(output).not.toContain('#listing-');
+    }
+    expect(text).toContain('Personal thought');
+    expect(c).not.toContain('Personal thought');
+  });
+
+  it('filters the server order by independent seller, use and component choices', () => {
+    const items = [ad(1, { seller: 'options', call: 'project', facts: ['running','rear'], whole: false }),
+      ad(2), ad(3, { call: 'open', facts: ['engine'], whole: false }), ad(4, { seller: null, facts: ['body','missing_pair'] })]
+      .map(row => readProject(row, now, now) as Project);
+    const read = (q: string) => filterProjects(items, new URLSearchParams(q)).shown.map(f => f.id);
+    expect(read('seller=only')).toEqual([id(2),id(3)]);
+    expect(read('seller=only&view=open')).toEqual([id(3)]);
+    expect(read('seller=only&need=whole')).toEqual([id(2)]);
+    expect(read('seller=parts&need=running&view=project')).toEqual([id(1)]);
+    expect(read('view=donor&need=body')).toEqual([id(4)]);
+    expect(read('order=price')).toEqual([id(4),id(3),id(2),id(1)]);
+    expect(read('')).toEqual([id(1),id(2),id(3),id(4)]);
+    expect(related(items[1], items).items).toEqual([items[3]]);
+  });
+});

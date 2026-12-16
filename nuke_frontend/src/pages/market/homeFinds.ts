@@ -1,3 +1,4 @@
+import type { Assessment } from '../../lib/projectBoard';
 import { titleFacts } from '../../lib/discoveryBoard';
 import { listingDescriptionsFromSpecs, listingDescriptionText } from '../../components/vehicle/listingDescriptions';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
@@ -8,7 +9,7 @@ import { sourceLink } from './useCapturedListings';
 import type { LiveAuction } from './useMarketPulse';
 
 export const themes = {
-  project: 'Projects', family: 'In the family', held: 'Twenty years or more', original: 'First owners',
+  project: 'Projects at auction', family: 'In the family', held: 'Twenty years or more', original: 'First owners',
   miles: 'Low miles', classified: 'From the classifieds', closing: 'Closing within a day',
 };
 type Theme = keyof typeof themes;
@@ -27,7 +28,8 @@ type Entry = {
   observed: number;
 };
 export type Auction = Entry & { kind: 'auction'; end: number; bid: number | null; noReserve: boolean; years: number };
-export type Ask = Entry & { kind: 'ask'; row: AskRow };
+export type Ask = Entry & { kind: 'ask'; row: AskRow; review?: Assessment };
+export type Project = Ask & { review: Assessment };
 export type Find = Auction | Ask;
 
 export const hour = 3600_000;
@@ -119,14 +121,42 @@ export function readClassified(row: AskRow, now: number): Ask | null {
   // A tiny search-page price without any listing evidence is frequently
   // a component, a deposit or a payment. Keep documented project cars.
   if (row.asking_price! < 1000 && !row.observation_id && !row.title_status && !row.condition && !row.listing_mileage) return null;
+  return offer(row, year);
+}
+
+function offer(row: AskRow, year: number, review?: Assessment): Ask | null {
+  const { vehicle_id: id, event_id, source } = row;
   const photo = photoFor(row.image, source, id);
   const url = sourceLink(source, row.url);
-  if (!photo || !url || !url.startsWith('https:') || parts.test(new URL(url).pathname.replace(/[-_]/g, ' '))) return null;
+  if (!photo || !url || !url.startsWith('https:') || (!review && parts.test(new URL(url).pathname.replace(/[-_]/g, ' ')))) return null;
   const make = tidyName(row.make), model = tidyName(row.model);
   const title = nameOf({ year, make, model });
   const headline = listingPrice(row);
   return { kind: 'ask', key: keyFor(id, url, event_id), id, year, make, model, photo, url, source,
-    title, themes: ['classified'], observed: Date.parse(row.witnessed_at!), headline, row };
+    title, themes: ['classified'], observed: Date.parse(row.witnessed_at!), headline, row, review };
+}
+
+// This is an evidence sample, with no price-promotion or taste gate.
+// Keep the exact ad and observation links, including on a $300 donor.
+export function readProject(row: AskRow & { project: Assessment }, asOf: number, now: number): Project | null {
+  const { project: r, vehicle_id: id, source, year, asking_price: ask } = row;
+  const seen = Date.parse(row.first_seen_at);
+  const witness = Date.parse(row.witnessed_at || '');
+  const end = Date.parse(row.live_until || '');
+  const observed = Date.parse(r.recorded_at);
+  const ingested = Date.parse(r.ingested_at);
+  const method = source === 'facebook_marketplace' ? 'fb_direct_input' : source === 'craigslist' ? 'html_parse'
+    : source === 'ebay_motors' ? 'ebay_browse_api_v1' : null;
+  if (!method || r.method !== method || !uuid.test(id) || !uuid.test(row.event_id) || !uuid.test(row.observation_id || '') ||
+      !year || !Number.isInteger(year) || !row.make || !row.model || !row.region ||
+      !Number.isFinite(ask) || !ask || ask < 100 || !row.image ||
+      (source === 'ebay_motors' ? row.price_kind !== 'buy_it_now' : !!row.price_kind && row.price_kind !== 'asking') ||
+      !(now >= asOf && now - asOf < 20 * 60_000 && seen <= witness && witness <= asOf &&
+        now < end && now - seen < 72 * hour && observed <= asOf && ingested <= asOf &&
+        (r.matched_by === 'pointer' || (r.matched_by === 'item' && source === 'facebook_marketplace' &&
+          Math.abs(observed - witness) <= 5 * 60_000)))) return null;
+  const item = offer(row, year, r);
+  return item ? { ...item, review: r } : null;
 }
 
 export function readAuctions(auctions: LiveAuction[], syncedAt: number | null, now: number) {
@@ -195,6 +225,11 @@ export function arrange(auctions: Auction[], asks: Ask[], now: number, interests
 
 export function related(f: Find, all: Find[]) {
   const others = all.filter(x => x.id !== f.id && x.url !== f.url);
+  if (f.kind === 'ask' && f.review) {
+    const more = others.filter(x => x.kind === 'ask' && x.review?.call === f.review?.call);
+    if (more.length) return { title: f.review.call === 'donor' ? 'More donor leads' :
+      f.review.call === 'project' ? 'More projects' : 'More open questions', items: more.slice(0, 3) };
+  }
   const circumstance = f.themes.find(t => t !== 'closing' && t !== 'classified' && others.some(x => x.themes.includes(t)));
   if (circumstance) return { title: themes[circumstance], items: others.filter(x => x.themes.includes(circumstance)).slice(0, 3) };
   const make = others.filter(x => x.make.toLowerCase() === f.make.toLowerCase());
@@ -226,6 +261,7 @@ export function readsAccount(f: Find) {
 function conditionQuote(body: string) {
   const lines = body.split(/\n+|(?<=[.!?])\s+/).map(s => s.trim());
   for (const line of lines) {
+    if (/^frame rot, (?:\d{2,3} )?(?:motor|engine) needs work[.!]?$/i.test(line)) return line;
     if (/^(?:the )?(?:engine|motor|transmission) (?:is bad and )?needs (?:to be replaced|replacement|a rebuild|work)[.!]?$/i.test(line)) return line;
     if (/^(?:does not run|non[- ]?running|no title|frame rot|no (?:motor|engine)(?: or transmission)?)[.!]?$/i.test(line)) return line;
     if (/\b(?:not|unless|but|if|maybe|except)\b/i.test(line)) continue;
@@ -304,7 +340,7 @@ export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | 
       return caution ? { text: caution, detail: caution, caution, ...receipt } : { text: '', ...receipt };
     }
     const snippet = classifiedExcerpt(body);
-    return snippet ? { ...snippet, ...receipt } : null;
+    return snippet ? { ...snippet, ...receipt } : f.review ? { text: '', ...receipt } : null;
   }
   // Never push links, contact information or incomplete fragments into the feature.
   const sentences = body.slice(0, 1000).match(/.*?[.!?](?<!\bSt\.)(?=\s+[A-Z“"]|$)/g) || [];

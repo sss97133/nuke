@@ -43,10 +43,10 @@ describe('fixed anonymous projections', () => {
   });
 });
 
-async function invoke(method: string, query: Record<string, unknown>, error = false) {
+async function invoke(method: string, query: Record<string, unknown>, error = false, data: unknown = source) {
   vi.stubEnv('SUPABASE_URL', 'https://test.example');
   vi.stubEnv('SUPABASE_PUBLISHABLE_KEY', 'publishable');
-  const upstream = vi.fn().mockResolvedValue(error ? new Response('', { status: 500 }) : Response.json(source));
+  const upstream = vi.fn().mockResolvedValue(error ? new Response('', { status: 500 }) : Response.json(data));
   vi.stubGlobal('fetch', upstream);
   const headers: Record<string,string> = {};
   let status = 0;
@@ -72,6 +72,34 @@ describe('discovery response', () => {
       body: JSON.stringify(discoveryRequests.auctions.body),
     }));
     expect(JSON.stringify(r.result)).not.toContain('extra');
+  });
+
+  it('shares one public project sample and drops ad text, metadata and incidental fields', async () => {
+    const input = {
+      method: 'classified_projects_v1', as_of: at(-0.2), window_hours: 72,
+      coverage: { priced: 28, sampled: 16, regions: 2, with_photo: 12, with_account: 9, with_signal: 5, assessed: 2,
+        matching: 1, by_source: { facebook_marketplace: 1, other: 'private' }, by_call: { donor: 1 }, internal: 'private' },
+      rows: [{ year: 1986, content_text: 'private', position: { family: 'private' },
+        project: { call: 'donor', seller: 'parts_only', whole: true, facts: ['frame'], priority: 1, by_price: true,
+          by_share: false, matched_by: 'item', method: 'fb_direct_input', recorded_at: at(-1), ingested_at: at(-1),
+          metadata: 'private' } }],
+    };
+    const r = await invoke('GET', { pool: 'projects' }, false, input);
+    expect(r.status).toBe(200);
+    expect(r.headers['Cache-Control']).toContain('s-maxage=600');
+    expect(JSON.stringify(r.result)).not.toContain('private');
+    expect(r.upstream).toHaveBeenCalledOnce();
+    expect(r.upstream).toHaveBeenCalledWith('https://test.example/rest/v1/rpc/classified_ask_finds', expect.objectContaining({
+      headers: { 'Content-Type': 'application/json', apikey: 'publishable' },
+      body: JSON.stringify({ p_low_ask: false, p_ebay_private: false, p_hours: 72, p_min_taste: null,
+        p_sort: 'projects', p_limit: 200, p_offset: 0 }),
+    }));
+    expect(() => publicBoard('projects', { ...input, rows: [] }, now)).toThrow();
+    expect(() => publicBoard('projects', { ...input, method: 'unknown' }, now)).toThrow();
+    expect(() => publicBoard('projects', { ...input, rows: [{ project: { ...input.rows[0].project, facts: ['private'] } }] }, now)).toThrow();
+    const filtered = await invoke('GET', { pool: 'projects', seller: 'only' }, false, input);
+    expect(filtered.status).toBe(400);
+    expect(filtered.upstream).not.toHaveBeenCalled();
   });
 
   it('rejects unknown requests before the database read, without caching an error', async () => {

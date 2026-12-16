@@ -8,6 +8,7 @@ import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
 import { ageOf, listingCautions, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
+import { assessment, question, reason, reported, seller } from './projectRead';
 import { useFindsHistory } from './useFinds';
 import { clockLabel, hour, money, nameOf, related, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
@@ -117,7 +118,7 @@ export function Save({ item, book, label }: { item: Find; book: Notebook; label?
   </button>;
 }
 
-function Sheet({ children, close, title, back, changed }: {
+export function Sheet({ children, close, title, back, changed }: {
   children: ReactNode; close: () => void; title: string; back?: () => void; changed: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -148,8 +149,17 @@ function Note({ item, book }: { item: Find; book: Notebook }) {
   const page = book.pages.find(p => p.key === item.key);
   const [draft, setDraft] = useState(page?.note ?? '');
   const [saved, setSaved] = useState(false);
+  const prompt = item.kind === 'ask' && item.review ? question(item.review) : null;
   return <div className="df-note">
     <label htmlFor="find-note">Research note</label>
+    {prompt && !draft && <div className="df-question">
+      <p>{prompt}</p>
+      <button type="button" className="df-link" onClick={() => {
+        setDraft(prompt);
+        setSaved(false);
+        document.getElementById('find-note')?.focus();
+      }}>Use this question</button>
+    </div>}
     <textarea id="find-note" rows={3} value={draft} maxLength={5000} onChange={e => { setDraft(e.target.value); setSaved(false); }}
       placeholder="What’s worth coming back to?" />
     <div className="df-note-controls">
@@ -201,22 +211,30 @@ function SaleDates({ sold }: { sold: NonNullable<AskPosition['sold']> }) {
   </>;
 }
 
-function AskEvidence({ item, now, evidence }: {
-  item: Extract<Find, { kind: 'ask' }>; now: number; evidence: Excerpt | null | undefined;
+function AskEvidence({ item, now, evidence, reviewPending }: {
+  item: Extract<Find, { kind: 'ask' }>; now: number; evidence: Excerpt | null | undefined; reviewPending: boolean;
 }) {
   const { row } = item;
-  const comparison = evidence === undefined ? null : askComparison(row, now);
+  const comparison = reviewPending || evidence === undefined ? null : askComparison(row, now);
   const unconfirmed = !evidence && item.source !== 'craigslist';
   const terms = listingTerms(row);
-  const { family, family_id: familyId, asked, sold } = row.position!;
-  const market = buildMarketScopeUrl({ make: item.make, family: familyId, family_name: family });
+  const { family, family_id: familyId, asked, sold } = row.position ?? {};
+  const market = familyId && family && buildMarketScopeUrl({ make: item.make, family: familyId, family_name: family });
+  const review = item.review;
   return <>
     <div className="df-place">{[row.city, row.region].filter(Boolean).join(', ')}</div>
     {terms && <p>{terms}</p>}
     {item.source === 'craigslist' && !row.observation_id && <p>Only the search result is linked. Check the original ad for condition and terms.</p>}
     {unconfirmed && evidence === null && <p>Check the original ad for condition and terms.</p>}
-    {comparison && asked && <div className="df-comparison">
-      {!unconfirmed && <>
+    {review && <div className="df-assessment">
+      <strong>Nuke’s take · {assessment(review)}</strong>
+      <p>{reason(review)}</p>
+      {seller(review) && <p>Seller · {seller(review)}</p>}
+      {reported(review) && <p>Ad reports · {reported(review)}</p>}
+      <small>Based on the ad. No independent inspection.</small>
+    </div>}
+    {comparison && market && asked && <div className="df-comparison">
+      {!unconfirmed && !review && <>
         <Text role="label">Other asking prices for the {row.year} {family}</Text>
         <Text role="entity" as="p">{comparison}</Text>
         <Text role="body">This ask is below {asked.n - asked.at_or_below!} of {asked.n} others. Condition and equipment vary.</Text>
@@ -224,7 +242,8 @@ function AskEvidence({ item, now, evidence }: {
       <details className="df-evidence">
         <summary>See price evidence</summary>
         <strong>Other classified ads</strong>
-        {unconfirmed && <p>{row.year} {family} · {comparison}</p>}
+        {review && <p>These are model-year asking prices. Condition, included parts and repair needs can differ.</p>}
+        {(unconfirmed || review) && <p>{row.year} {family} · {comparison}</p>}
         <p>Middle half from {money(asked.p25!)} to {money(asked.p75!)}. The sample covers the 365 days through {time(Date.parse(asked.as_of))}.</p>
         <Sources sample={asked} />
         {sold && sold.n >= 10 && sold.p50 && sold.as_of === asked.as_of && <>
@@ -239,9 +258,9 @@ function AskEvidence({ item, now, evidence }: {
   </>;
 }
 
-export function Reader({ item: current, findKey, waiting, actions, close, back, all }: {
+export function Reader({ item: current, findKey, waiting, actions, close, back, all, reviewPending = false }: {
   item?: Find; findKey: string; waiting: boolean; actions: Actions; close: () => void; back?: () => void;
-  all: Find[];
+  all: Find[]; reviewPending?: boolean;
 }) {
   const { book, open, now } = actions;
   const evidence = useListingExcerpt(current, now);
@@ -252,7 +271,9 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
   useEffect(() => { if (current) setLast(current); }, [current]);
   const item = current || (last?.key === findKey ? last : undefined);
   const saved = book.pages.find(p => p.key === findKey);
-  const { profile, record, listing } = sourcePaths(findKey, current ? account?.observation : saved?.receipt?.observation);
+  const review = current?.kind === 'ask' ? current.review : undefined;
+  const { profile, record, listing } = sourcePaths(findKey, current ?
+    account?.observation ?? (current.kind === 'ask' && review ? current.row.observation_id ?? undefined : undefined) : saved?.receipt?.observation);
   const next = item && related(item, all);
   const seen = item && ageOf(new Date(item.observed).toISOString(), now);
   return <Sheet title={item ? nameOf(item) : 'Listing'} changed={findKey} close={close} back={back}>
@@ -261,7 +282,7 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
       {!waiting && <>
         <p>This listing is outside the current selection. Its availability is unknown.</p>
         {profile && <PrefetchLink to={profile} className="df-link">Open vehicle history <ArrowRight /></PrefetchLink>}
-        {listing && <PrefetchLink to={listing} className="df-link">Preserved listing text <ArrowRight /></PrefetchLink>}
+        {listing && !saved?.receipt?.noListing && <PrefetchLink to={listing} className="df-link">Preserved listing text <ArrowRight /></PrefetchLink>}
         {record && <PrefetchLink to={record} className="df-link">Saved observation <ArrowRight /></PrefetchLink>}
         {saved && <a href={saved.url} {...away} className="df-link">Original listing <ArrowUpRight /></a>}
       </>}
@@ -273,11 +294,11 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
         {current && <div className="df-dek">{item.headline}</div>}
         {account?.text && <figure className="df-excerpt">
           <blockquote>“{account.text}”</blockquote>
-          <figcaption>{item.source === 'craigslist' ? 'Seller on ' : ''}{sourceName(item.source)} · {account.captured
+          <figcaption>{item.kind === 'ask' ? 'Seller on ' : ''}{sourceName(item.source)} · {account.captured
             ? 'Captured ' + time(Date.parse(account.captured)) : 'Recorded ' + time(Date.parse(account.recorded))}</figcaption>
         </figure>}
         {!current ? <p role="status">This listing left the current selection. Its availability is unknown. You can still save your note.</p>
-        : item.kind === 'ask' ? <AskEvidence item={item} now={now} evidence={evidence} /> : <>
+        : item.kind === 'ask' ? <AskEvidence item={item} now={now} evidence={evidence} reviewPending={reviewPending} /> : <>
           <div className="df-sale">{item.bid ? <strong>{money(item.bid)} bid</strong> : null}
             {item.noReserve && <span>No reserve</span>}<span>Scheduled close {time(item.end)}</span>
           </div>
@@ -297,6 +318,15 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
           {item.kind === 'auction' && <p>“{item.title}”</p>}
           <p>{sourceName(item.source)} · {item.kind === 'auction' ? 'Board updated' : 'Listing observed'} {time(item.observed)}</p>
           <a href={item.url} {...away}>{item.url}</a>
+          {review && <p>{review.matched_by === 'pointer' ? 'Observation linked by the listing.' :
+            'Only matching Marketplace ad within five minutes of the listing check.'}</p>}
+          {review && !account && <>
+            <p>Ad recorded {time(Date.parse(review.recorded_at))}. Received {time(Date.parse(review.ingested_at))}.
+              {' '}Capture time and completeness unknown. Seller claims remain unverified.</p>
+            <p>Extraction method {review.method}</p>
+            <p>The observation shows selected fields. Check the original ad for the seller’s words.</p>
+            {record && <PrefetchLink className="df-link" to={record}>Inspect the observation <ArrowRight /></PrefetchLink>}
+          </>}
           {account && <>
             <p>{account.text ? 'Excerpt' : 'Listing'} recorded {time(Date.parse(account.recorded))}. Received {time(Date.parse(account.ingested))}.
               {' '}Capture time {account.captured ? time(Date.parse(account.captured)) : 'unknown'}.</p>
@@ -396,7 +426,7 @@ export function NotebookView({ actions: { book, open }, all, guest, reset }: {
             {archive && <PrefetchLink to={archivePath(archive.id)}>Replay bids</PrefetchLink>}
             {current ? <button type="button" onClick={() => open(current)}>Read</button>
               : profile && <PrefetchLink to={profile}>Vehicle history</PrefetchLink>}
-            {listing && <PrefetchLink to={listing}>Listing text</PrefetchLink>}
+            {listing && !page.receipt?.noListing && <PrefetchLink to={listing}>Listing text</PrefetchLink>}
             {record && <PrefetchLink to={record}>Observation</PrefetchLink>}
             {archive?.earlier && <a href={archive.earlier} {...away}>Earlier auction <ArrowUpRight size={15} /></a>}
             {page.url && <a href={page.url} {...away}>{archive?.earlier ? 'Later auction' : page.source ? sourceName(page.source) : 'Source'} <ArrowUpRight size={15} /></a>}

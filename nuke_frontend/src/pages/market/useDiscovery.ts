@@ -7,7 +7,8 @@ import { useMarketRowSpecs } from './useMarketRowDetails';
 import { readPulseAuctions } from './useMarketPulse';
 import { useFindsHistory } from './useFinds';
 import type { Look } from './finds';
-import { arrange, descriptionFor, photoFor, readAuctions, readClassifieds, readsAccount, type Find } from './homeFinds';
+import { projectCoverage, projectMethod, type Assessment } from '../../lib/projectBoard';
+import { arrange, descriptionFor, photoFor, readProject, readAuctions, readClassifieds, readsAccount, type Find } from './homeFinds';
 
 const interval = 3 * 60_000;
 const options = { refetchInterval: interval, staleTime: 60_000, retry: false } as const;
@@ -27,16 +28,36 @@ async function loadPool(pool: Pool, outer: AbortSignal) {
   return publicBoard(pool, data, Date.now());
 }
 
-export function useDiscovery(viewer: string, returning?: { interests: Look[]; openingAds: string[] }) {
+export function useProjects(viewer: string, now: number, enabled: boolean) {
+  const query = useQuery({ queryKey: ['discover', viewer, 'projects'], enabled, staleTime: 5 * 60_000,
+    refetchInterval: enabled ? 10 * 60_000 : false, retry: false,
+    queryFn: async ({ signal }) => {
+      const raw = await loadPool('projects', signal);
+      if (raw?.method !== projectMethod || !Array.isArray(raw.rows) ||
+          !Number.isFinite(Date.parse(raw.as_of))) throw Error('Missing project data');
+      return { rows: raw.rows as (AskRow & { project: Assessment })[],
+        asOf: Date.parse(raw.as_of), coverage: projectCoverage(raw.coverage) };
+    } });
+  const result = useMemo(() => {
+    const data = query.data;
+    const clock = Math.max(now, query.dataUpdatedAt);
+    if (!data || clock - data.asOf >= 20 * 60_000 || data.asOf > clock) return null;
+    const items = data.rows.flatMap(row => readProject(row, data.asOf, clock) ?? []);
+    return { items, coverage: data.coverage, asOf: data.asOf };
+  }, [now, query.data, query.dataUpdatedAt]);
+  return { ...query, result };
+}
+
+export function useDiscovery(viewer: string, returning?: { interests: Look[]; openingAds: string[] }, enabled = true) {
   const { looks } = useFindsHistory();
   // Hold the opening order while the reader is here, including when a
   // detail closes. Deliberate opens influence the next visit.
   const [interests, setInterests] = useState(returning?.interests ?? looks);
   const [openingAds, setOpeningAds] = useState<string[]>(returning?.openingAds ?? []);
   const [now, setNow] = useState(Date.now);
-  const board = useQuery({ ...options, queryKey: ['discover', viewer, 'board'],
+  const board = useQuery({ ...options, enabled, queryKey: ['discover', viewer, 'board'],
     queryFn: async ({ signal }) => readPulseAuctions(await loadPool('auctions', signal)) });
-  const classifieds = useQuery({ ...options, queryKey: ['discover', viewer, 'classifieds'],
+  const classifieds = useQuery({ ...options, enabled, queryKey: ['discover', viewer, 'classifieds'],
     queryFn: async ({ signal }) => {
       const { rows } = await loadPool('classifieds', signal);
       if (!Array.isArray(rows)) throw Error('Missing classified board');
