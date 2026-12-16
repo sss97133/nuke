@@ -38,6 +38,25 @@
           }).then(response => ({ response }), error => ({ error }));
           opening.set(pool, { read, controller });
         }
+        // Keep the readable homepage available if the app bundle never mounts.
+        const page = document.documentElement;
+        page.setAttribute('data-opening-discovery', '');
+        setTimeout(() => page.removeAttribute('data-opening-discovery'), 4000);
+        // Match ThemeContext before its first render. Only read appearance
+        // settings here, after the anonymous requests have already started.
+        try {
+          const choice = localStorage.getItem('themePreference') || localStorage.getItem('theme');
+          if (choice === 'dark' || choice === 'light') page.setAttribute('data-theme', choice);
+          else if (localStorage.getItem('themeAutoSource_v2') === 'system') {
+            page.setAttribute('data-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          } else {
+            const now = new Date();
+            const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+            const { start = '19:00', end = '07:00' } = JSON.parse(localStorage.getItem('themeSchedule') || '{}');
+            const dark = start < end ? start <= time && time < end : time >= start || time < end;
+            page.setAttribute('data-theme', dark ? 'dark' : 'light');
+          }
+        } catch { /* The public page also works without storage. */ }
       })();
     </script>
     <!-- Deploy skew: a page served by the previous deployment names an entry bundle the new one no longer has, and the
