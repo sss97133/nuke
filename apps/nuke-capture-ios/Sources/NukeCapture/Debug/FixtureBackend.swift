@@ -348,6 +348,8 @@ enum FixtureBackend {
         "card_lot_engagement", "card_cohort",
         // The feed's cabinets and the card's county (20261204203500): STABLE readers.
         "card_cabinets", "card_county",
+        // The data pane's Postgres groups (Duo step 3): STABLE SECURITY DEFINER readers.
+        "vehicle_graph_edges", "cohort_sellers", "vehicle_cohort_field_coverage",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
@@ -709,6 +711,9 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "vehicle_graph_edges": return ok(DataGroupFixtures.edges(args["p_vehicle_id"] as? String))
+        case "cohort_sellers": return ok(DataGroupFixtures.sellers)
+        case "vehicle_cohort_field_coverage": return ok(DataGroupFixtures.coverage)
         case "vehicle_identity_artwork": return ok(#"{"marks":[]}"#)
         case "vehicle_identity_artwork_batch": return ok("[]")
         case "vehicle_working_concept_media": return (200, WorkingConceptFixtures.manifest(args))
@@ -1425,3 +1430,36 @@ enum CardClaimsFixtures {
       "reader":"vehicle_card_face.seller_type","reasoning":"The listing's own statement of who is selling."}]
     """
 }
+
+#if DEBUG
+/// The data pane's groups for the fixture car: live-shaped answers of vehicle_graph_edges, cohort_sellers and
+/// vehicle_cohort_field_coverage (sampled from a 1972 Porsche 914, renamed to the fixture's cohort).
+enum DataGroupFixtures {
+    static func edges(_ vehicleId: String?) -> String {
+        guard vehicleId?.lowercased() == FixtureBackend.navigationVehicleId else {
+            return #"{"sources":[],"events":[],"organizations":[],"owners":{"n":0,"current_n":0,"verified_n":0},"contributors":{"n":0,"comments":0,"top":[]}}"#
+        }
+        return #"""
+        {"sources":[{"source_id":"00000000-0000-4000-8000-0000000005a1","slug":"bat","name":"Bring a Trailer","kind":"specification","n":8,"latest":"2026-09-29T17:00:00+00:00"},
+        {"source_id":"00000000-0000-4000-8000-0000000005a1","slug":"bat","name":"Bring a Trailer","kind":"listing","n":1,"latest":"2026-09-29T17:00:00+00:00"},
+        {"source_id":"00000000-0000-4000-8000-0000000005a2","slug":"classic-driver","name":"Classic Driver","kind":"listing","n":3,"latest":"2026-06-02T12:00:00+00:00"},
+        {"source_id":"00000000-0000-4000-8000-0000000005a3","slug":"owner","name":"Owner testimony","kind":"testimony","n":2,"latest":"2026-10-31T12:00:00+00:00"}],
+        "events":[{"event_type":"auction_listed","n":2,"first_at":"2026-06-02","last_at":"2026-09-22"},{"event_type":"auction_reserve_not_met","n":1,"first_at":"2026-09-29","last_at":"2026-09-29"},{"event_type":"mileage_reading","n":1,"first_at":"2026-09-22","last_at":"2026-09-22"}],
+        "organizations":[{"id":"00000000-0000-4000-8000-0000000006a1","name":"Bring a Trailer","logo_url":null,"slug":"bat","relationship_type":"consigner","status":"active","sale_date":null,"sale_price":null}],
+        "owners":{"n":2,"current_n":1,"verified_n":1},
+        "contributors":{"n":50,"comments":116,"top":[{"username":"fixture_dudley","n":10,"latest":"2026-09-29T16:40:00+00:00"},{"username":"fixture_chef","n":7,"latest":"2026-09-29T16:10:00+00:00"},{"username":"fixture_rally","n":4,"latest":"2026-09-28T12:00:00+00:00"}]}}
+        """#
+    }
+
+    static let sellers = #"""
+    [{"organization_id":"00000000-0000-4000-8000-0000000006a1","name":"Bring a Trailer","logo_url":null,"relationship_type":"consigner","vehicles":26,"sold":15,"median_price":18000},
+    {"organization_id":"00000000-0000-4000-8000-0000000006a1","name":"Bring a Trailer","logo_url":null,"relationship_type":"sold_by","vehicles":5,"sold":5,"median_price":20750},
+    {"organization_id":"00000000-0000-4000-8000-0000000006a2","name":"Fixture Collection","logo_url":null,"relationship_type":"sold_by","vehicles":5,"sold":3,"median_price":86500},
+    {"organization_id":"00000000-0000-4000-8000-0000000006a3","name":"Fixture Auctions","logo_url":null,"relationship_type":"consigner","vehicles":4,"sold":3,"median_price":17600},
+    {"organization_id":"00000000-0000-4000-8000-0000000006a4","name":"Fixture Marketplace","logo_url":null,"relationship_type":"consigner","vehicles":3,"sold":0,"median_price":null},
+    {"organization_id":"00000000-0000-4000-8000-0000000006a5","name":"Fixture Garage","logo_url":null,"relationship_type":"sold_by","vehicles":2,"sold":1,"median_price":50000}]
+    """#
+
+    static let coverage = #"{"population":103,"vin_recorded":44,"vin_from_photo":0,"year_sourced":0,"title_recorded":7,"year_conf_median":50,"source_mix":[{"source":"bat","n":51},{"source":"classic-driver","n":14},{"source":"barnfinds","n":9},{"source":"mecum","n":6},{"source":"facebook-marketplace","n":5},{"source":"craigslist","n":3}]}"#
+}
+#endif
