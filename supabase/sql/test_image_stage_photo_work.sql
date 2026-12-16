@@ -9,11 +9,13 @@
 ALTER TABLE public.vehicle_images ADD COLUMN IF NOT EXISTS latitude numeric, ADD COLUMN IF NOT EXISTS longitude numeric,
   ADD COLUMN IF NOT EXISTS is_video boolean, ADD COLUMN IF NOT EXISTS duplicate_of uuid, ADD COLUMN IF NOT EXISTS superseded_by uuid,
   ADD COLUMN IF NOT EXISTS superseded_at timestamptz;
+-- guardrail-allow(center-key-fk): image_analysis_records.vehicle_id: disposable test fixture; the test database has no vehicles table to reference
 CREATE TABLE public.image_analysis_records(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid NOT NULL REFERENCES public.vehicle_images(id),
   vehicle_id uuid, analysis_tier integer NOT NULL, analyzed_at timestamptz DEFAULT now(), analyzed_by_model text, confirmed_findings jsonb,
   inferred_findings jsonb, unknown_items jsonb, handoff_notes text, supersedes uuid, superseded_by uuid, superseded_at timestamptz,
   superseded_reason text, overall_confidence numeric, citation_count integer DEFAULT 0, inference_count integer DEFAULT 0,
   unknown_count integer DEFAULT 0, created_at timestamptz DEFAULT now());
+-- guardrail-allow(center-key-fk): assets.vehicle_id: disposable test fixture; the test database has no vehicles table to reference
 CREATE TABLE public.assets(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), asset_type text NOT NULL, title text, description text,
   creator_id uuid, owner_id uuid, organization_id uuid, status text DEFAULT 'active', visibility text DEFAULT 'private', vehicle_id uuid,
   attributes jsonb DEFAULT '{}'::jsonb, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(),
