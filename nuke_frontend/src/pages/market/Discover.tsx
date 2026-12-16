@@ -43,7 +43,7 @@ function Feature({ items, actions, picked, select, children }: {
     <div className="df-stage">
       <button className="df-feature-photo" type="button" onClick={() => open(item)} aria-label={'Read about ' + nameOf(item)}
         {...swipe}>
-        <Photo key={item.key} item={item} large priority />
+        <Photo key={item.key} item={item} large priority nextStory={reading ? undefined : items[position + 1]} />
       </button>
       {items.length > 1 && <div className="df-controls df-glass">
         <button type="button" onClick={() => move(-1)} aria-label="Previous story"><ChevronLeft /></button>

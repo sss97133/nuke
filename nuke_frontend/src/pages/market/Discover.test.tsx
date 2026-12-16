@@ -237,6 +237,56 @@ it('can return to a specific archived auction and bid without recording automati
   expect(host.querySelector('[aria-label="Play bids"]')).not.toBeNull();
 });
 
+it('waits for the visible story and prepares only the next responsive photo without an open', async () => {
+  vi.useFakeTimers();
+  const warm = vi.fn();
+  vi.stubGlobal('Image', class {
+    set src(url: string) { warm(url, { ...this }); }
+  });
+  prime('', [lot(1), { ...lot(2), title: '1975 Ford F-100 Project' }, { ...lot(3), title: 'One-Owner 1975 Ford F-100' }]);
+  await draw();
+  const image = () => host.querySelector<HTMLImageElement>('.df-feature-photo img')!;
+  vi.spyOn(image(), 'getBoundingClientRect').mockReturnValue(new DOMRect(14, 60, 350, 240));
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(warm).not.toHaveBeenCalled();
+  await act(() => { image().dispatchEvent(new Event('load')); });
+  expect(warm).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(warm).toHaveBeenCalledOnce();
+  expect(host.querySelectorAll('.df-stage img')).toHaveLength(1);
+  expect(history()).toBeNull();
+  expect(reminder()).toBeNull();
+  await click('[aria-label="Next story"]');
+  expect(warm).toHaveBeenCalledWith(image().src, expect.objectContaining({
+    sizes: image().sizes, srcset: image().srcset, referrerPolicy: 'no-referrer', fetchPriority: 'low',
+  }));
+  expect(image().src).toContain('truck-2');
+  expect(history()).toBeNull();
+});
+
+it.each(['save data', 'reduced data', '2g', '3g', 'offscreen', 'hidden', 'reading', 'moved on', 'other host'])(
+  'skips an unneeded next story download when %s', async reason => {
+    vi.useFakeTimers();
+    const warm = vi.fn();
+    vi.stubGlobal('Image', class { set src(url: string) { warm(url); } });
+    const connection = { saveData: reason === 'save data', effectiveType: reason === '2g' || reason === '3g' ? reason : '4g' };
+    vi.stubGlobal('navigator', Object.create(navigator, { connection: { value: connection } }));
+    if (reason === 'reduced data') vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-data') }));
+    const next = { ...lot(2), title: '1975 Ford F-100 Project' };
+    if (reason === 'other host') next.imageUrl = 'https://test.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + next.id + '/images/car.jpg';
+    prime('', [lot(1), next]);
+    await draw();
+    expect(host.querySelector('[aria-label="Next story"]')).not.toBeNull();
+    const photo = host.querySelector<HTMLImageElement>('.df-feature-photo img')!;
+    vi.spyOn(photo, 'getBoundingClientRect').mockReturnValue(new DOMRect(14, reason === 'offscreen' ? -650 : 60, 350, 240));
+    await act(() => { photo.dispatchEvent(new Event('load')); });
+    if (reason === 'hidden') vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    if (reason === 'reading') await click('.df-feature-photo');
+    if (reason === 'moved on') await click('[aria-label="Next story"]');
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(warm).not.toHaveBeenCalled();
+  });
+
 it('keeps photo gestures, paging and saving independent as the featured car changes', async () => {
   viewer.id = 'photo-control-paging';
   prime(viewer.id, [lot(1), { ...lot(2), title: '1975 Ford F-100 Project' }]);
