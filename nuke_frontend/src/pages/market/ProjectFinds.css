@@ -23,6 +23,7 @@
   margin-bottom: 10px;
 }
 .df-projects > header > p, .df-seller, .df-assessment small, .df-question { color: var(--text-secondary); }
+.df-projects > header > p { font-size: 14px; min-height: 44px; margin: 0; padding-block: 12px; }
 .df-projects .df-evidence { margin: 0; max-width: 720px; }
 .df-projects .df-evidence p { margin-bottom: 10px; }
 .df .df-projects summary { color: var(--accent); font-weight: 520; }
@@ -35,7 +36,7 @@
   border-radius: var(--radius);
   box-shadow: 0 1px 5px rgba(0,0,0,.1);
 }
-.df-calls span { font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 13px; }
+.df-calls span { min-width: 2ch; display: inline-block; font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 13px; }
 .df .df-options { display: grid; grid-template-columns: 1fr 1.06fr .87fr; gap: 14px; max-width: 100%; }
 .df .df-options .df-more { display: none; }
 .df .df-options #df-extra { display: contents; }
@@ -142,7 +143,7 @@
   .df .df-calls span { display: block; }
   .df-options .df-seller-filter { font-size: 13px; }
   .df .df-options .df-more svg { display: none; }
-  .df .df-projects summary { font-size: 13px; }
+  .df .df-projects summary, .df-projects > header > p { font-size: 13px; }
   .df .df-side-row { gap: 8px 11px; }
   .df .df-side-row > div { font-size: 14px; }
 }

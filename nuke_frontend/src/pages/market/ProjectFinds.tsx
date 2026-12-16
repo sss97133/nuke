@@ -173,15 +173,14 @@ export function ProjectFinds({ query, actions, remember }: { query: Query; actio
       {result ? <Coverage sample={result.coverage} asOf={result.asOf} current={items.length} /> :
         <p>US sample · First seen in the last 72 hours</p>}
     </header>
-    {!result ? <div className="df-empty" role="status">
-      <h2>{isFetching ? 'Checking recent ads…' : 'The latest US sample is unavailable.'}</h2>
-      {!isFetching && <button className="df-link" type="button" onClick={() => void refetch()}>Try again</button>}
-      <PrefetchLink to="/?tab=notebook" className="df-link">Open notebook <ArrowRight /></PrefetchLink>
-    </div> : <>
+    {/* Filtering is local. Keep the controls mounted while the one sample arrives or retries. */}
+    {(result || (!comparing && !params.has('find'))) &&
       <div className="df-project-tools">
         <div className="df-calls" role="group" aria-label="Nuke’s take">
           {views.map(([key, title]) => <button key={key} type="button" aria-pressed={choice === key}
-            onClick={() => filter('view', key)}>{title} <span>{key ? matches.filter(f => f.review.call === key).length : matches.length}</span></button>)}
+            onClick={() => filter('view', key)}>{title}{' '}
+            <span aria-hidden={!result}>{result ? (key ? matches.filter(f => f.review.call === key).length : matches.length) : '\u00a0'}</span>
+          </button>)}
         </div>
         <div className="df-options">
           <label className="df-seller-filter">Seller says<select value={params.get('seller') ?? ''} onChange={e => filter('seller', e.target.value)}>
@@ -200,7 +199,12 @@ export function ProjectFinds({ query, actions, remember }: { query: Query; actio
           </select></label>
           </div>
         </div>
-      </div>
+      </div>}
+    {!result ? <div className="df-empty" role="status">
+      <h2>{isFetching ? 'Checking recent ads…' : 'The latest US sample is unavailable.'}</h2>
+      {!isFetching && <button className="df-link" type="button" onClick={() => void refetch()}>Try again</button>}
+      <PrefetchLink to="/?tab=notebook" className="df-link">Open notebook <ArrowRight /></PrefetchLink>
+    </div> : <>
       {idea && <button className="df-link df-study" type="button" onClick={() => openPair(idea.items)}>
         <Columns2 /> {idea.label} <ArrowRight /></button>}
       {selected && <div className="df-choosing" role="status">
