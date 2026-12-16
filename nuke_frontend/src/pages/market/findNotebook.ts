@@ -65,6 +65,7 @@ export function citation(f: Find, excerpt: Excerpt | null) {
     f.kind === 'auction' ? f.title : nameOf(f) + ' · ' + receiptText(f),
     sourceName(f.source) + ' · Observed ' + new Date(f.observed).toISOString(),
     excerpt?.detail && '“' + excerpt.detail + '”',
+    excerpt?.ownershipQuestion && 'Nuke asks · ' + excerpt.ownershipQuestion,
     excerpt && 'Recorded ' + excerpt.recorded + ' · Capture time ' + (excerpt.captured ?? 'unknown'),
     !excerpt && project?.review && 'Ad recorded ' + project.review.recorded_at + ' · Capture time unknown',
     (excerpt || project) && 'Original event time and completeness unknown.',
@@ -180,7 +181,8 @@ export function useNotebook(viewer: string) {
       const specs = client.getQueryData(['market-row-specs', item.id]);
       const match = descriptionFor(item, specs, page.savedAt);
       if (match && (!page.receipt.observation || page.receipt.observation === match.observation)) {
-        const text = !previous && match.caution ? page.receipt.text + ' · “' + match.caution + '”' : page.receipt.text;
+        const text = !previous && match.caution ? page.receipt.text + ' · “' + match.caution + '”'
+          : !previous && match.ownershipQuestion ? page.receipt.text + '\nNuke asks · ' + match.ownershipQuestion : page.receipt.text;
         // A later edit cannot attach today's prices to a historical claim.
         const sample = !previous && askSample(item, page.savedAt);
         page.receipt = { ...page.receipt, text, observation: match.observation, noListing: undefined,

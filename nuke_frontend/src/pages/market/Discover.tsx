@@ -24,7 +24,8 @@ function Feature({ items, actions, picked, select }: {
   const move = (offset: number) => select(items[(position + offset + items.length) % items.length].key);
   const swipe = usePhotoSwipe(move);
   const item = items[position];
-  const detail = useListingExcerpt(item, now)?.detail;
+  const excerpt = useListingExcerpt(item, now);
+  const detail = excerpt?.detail;
   return <section className="df-feature" aria-label="Featured stories">
     <button className="df-feature-photo" type="button" onClick={() => open(item)} aria-label={'Read about ' + nameOf(item)}
       {...swipe}>
@@ -41,7 +42,7 @@ function Feature({ items, actions, picked, select }: {
       <div className="df-feature-foot">
         <div className="df-actions">
           <button type="button" className="df-primary" onClick={() => open(item)}>
-            {item.kind === 'ask' ? 'View listing' : 'Read story'} <ArrowRight size={18} />
+            {item.kind === 'ask' ? 'View listing' : excerpt?.ownershipQuestion ? 'Check dates' : 'Read story'} <ArrowRight size={18} />
           </button>
           <Save item={item} book={book} />
         </div>

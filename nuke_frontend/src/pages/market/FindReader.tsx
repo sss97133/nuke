@@ -126,11 +126,12 @@ export function Save({ item, book, label }: { item: Find; book: Notebook; label?
   </button>;
 }
 
-function Note({ item, book }: { item: Find; book: Notebook }) {
+function Note({ item, book, account }: { item: Find; book: Notebook; account: Excerpt | null }) {
   const page = book.pages.find(p => p.key === item.key);
   const [draft, setDraft] = useState(page?.note ?? '');
   const [saved, setSaved] = useState(false);
-  const prompt = item.kind === 'ask' && item.review ? question(item.review) : null;
+  const prompt = item.kind === 'ask' && item.review ? question(item.review)
+    : account?.ownershipQuestion ? 'What’s the earliest dated record that could confirm the purchase?' : null;
   return <div className="df-note">
     <label htmlFor="find-note">Research note</label>
     {prompt && !draft && <div className="df-question">
@@ -276,7 +277,9 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
       <div className="df-sheet-text">
         {current && <Byline item={item} now={now} />}
         <h2><Identity item={item} /></h2>
-        {current && <div className="df-dek">{item.headline}</div>}
+        {current && <div className="df-dek">{item.kind === 'auction' && account?.ownershipQuestion
+          ? 'The title says ' + item.years + (item.years === 1 ? ' year. ' : ' years. ') + account.ownershipQuestion
+          : item.headline}</div>}
         {account?.text && <figure className="df-excerpt">
           <blockquote>“{account.text}”</blockquote>
           <figcaption>{item.kind === 'ask' ? 'Seller on ' : ''}{sourceName(item.source)} · {account.captured
@@ -323,7 +326,7 @@ export function Reader({ item: current, findKey, waiting, actions, close, back, 
             </PrefetchLink>}
           </>}
         </details>
-        <Note item={item} book={book} />
+        <Note item={item} book={book} account={account} />
         {next && next.items.length > 0 && <section className="df-related">
           <h3>{next.title}</h3>
           {next.items.map(f => <button type="button" key={f.key} onClick={() => open(f)}>
