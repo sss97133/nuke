@@ -5,7 +5,10 @@ import UIKit
 struct FieldProvenanceSheet: View {
     let vehicleId: String
     let drill: SpecDrill
+    /// true = a page in the vehicle's navigation (the data pane or a push), no sheet chrome.
+    var asPage = false
     @Environment(\.dismiss) private var dismiss
+    @State private var sheetDetent: PresentationDetent = .medium
 
     @EnvironmentObject private var session: SessionStore
     @State private var initialAccount: String? = SupabaseService.currentUserId
@@ -14,7 +17,6 @@ struct FieldProvenanceSheet: View {
     @State private var loaded = false
     @State private var loadFailed = false
     @State private var selectedPhoto: SourcePhoto?
-    @State private var sheetDetent: PresentationDetent = .medium
 
     private struct SourcePhoto: Identifiable {
         let url: URL
@@ -26,7 +28,7 @@ struct FieldProvenanceSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        EvidenceShell(asPage: asPage, title: "Sources", detent: $sheetDetent) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if !accountMatches {
@@ -63,20 +65,14 @@ struct FieldProvenanceSheet: View {
                 .padding(20)
             }
             .refreshable { VehicleImageLoader.invalidate(vehicleId: vehicleId); await load() }
-            .navigationTitle("Sources")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
-            }
         }
-        .presentationDetents([.medium, .large], selection: $sheetDetent)
-        .presentationDragIndicator(.visible)
         .task(id: drill.id) { await load() }
         .onChange(of: session.viewerId) { _, _ in
             prov = nil
             context = nil
             selectedPhoto = nil
-            dismiss()
+            // A page stays and says "Reopen this evidence for the current account."; a sheet closes.
+            if !asPage { dismiss() }
         }
         .fullScreenCover(item: $selectedPhoto) { photo in
             if accountMatches { FullScreenGalleryView(recordedImageURL: photo.url) }

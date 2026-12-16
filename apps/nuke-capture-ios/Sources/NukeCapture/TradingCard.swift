@@ -3183,11 +3183,16 @@ struct NukeCardClaims: View {
         .accessibilityIdentifier("card-claims")
         .task(id: vehicleId) { face = await CardFaceReads.face(vehicleId) }
         .sheet(item: $tap) { t in
-            CardZonePanel(tap: t, frame: TradingCardFrame(rawValue: face?.frameKey ?? "") ?? .house, face: face,
-                          vehicleId: UUID(uuidString: vehicleId)) { tap = nil }
-                // The panel follows the reader's appearance when presented outside a printed card.
-                .frame(maxHeight: .infinity, alignment: .top)
-                .presentationDetents([.medium, .large])
+            // Its own stack so the panel's "Inspect field sources" pushes the trace inside this sheet.
+            NavigationStack {
+                CardZonePanel(tap: t, frame: TradingCardFrame(rawValue: face?.frameKey ?? "") ?? .house, face: face,
+                              vehicleId: UUID(uuidString: vehicleId)) { tap = nil }
+                    // The panel follows the reader's appearance when presented outside a printed card.
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .toolbarVisibility(.hidden, for: .navigationBar)
+                    .hostsVehicleFieldPages()
+            }
+            .presentationDetents([.medium, .large])
         }
     }
 }
@@ -3292,7 +3297,6 @@ struct CardZonePanel: View {
     @State private var provFailed = false
     @State private var loaded = false
     @State private var loadedReadKey: String?
-    @State private var fieldDrill: SpecDrill?
     /// The make zone's reader (get_make_market_stats); nil until read or when the read fails.
     @State private var makeStats: MakeMarketStats?
     @State private var makeModels: [LedgerNode] = []
@@ -3369,14 +3373,8 @@ struct CardZonePanel: View {
         .task(id: readKey) { await load() }
         .onChange(of: session.viewerId) { _, _ in
             prov = nil
-            fieldDrill = nil
             loadedReadKey = nil
             close()
-        }
-        .sheet(item: $fieldDrill) { drill in
-            if currentSource, let vehicleId {
-                FieldProvenanceSheet(vehicleId: vehicleId.uuidString.lowercased(), drill: drill)
-            }
         }
     }
 
@@ -3479,16 +3477,17 @@ struct CardZonePanel: View {
                 } else {
                     ProgressView().controlSize(.small)
                 }
-                if let prov, prov.withheld != true, vehicleId != nil {
-                    Button {
-                        guard currentSource else { return }
-                        fieldDrill = SpecDrill(label: tap.stat?.label ?? CardZonePresentation.title(tap.zone),
-                                               value: value ?? "Not on record", field: field)
-                    } label: {
+                if let prov, prov.withheld != true, let vehicleId {
+                    // The full trace is a pushed page (or the vehicle's data pane), never a sheet over the card.
+                    VehicleFieldButton(route: VehicleFieldRoute(
+                        vehicleId: vehicleId.uuidString.lowercased(),
+                        kind: .provenance(SpecDrill(label: tap.stat?.label ?? CardZonePresentation.title(tap.zone),
+                                                    value: value ?? "Not on record", field: field)))) {
                         Label("Inspect field sources", systemImage: "doc.text.magnifyingglass")
                             .frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
+                    .disabled(!currentSource)
                 }
             }
         case .reader:

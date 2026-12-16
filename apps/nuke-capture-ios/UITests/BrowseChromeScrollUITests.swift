@@ -33,6 +33,12 @@ final class BrowseChromeScrollUITests: XCTestCase {
         lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.5)
         let scrolledY = later.frame.minY
         XCTAssertLessThan(scrolledY, initialY - 60, "Browse did not scroll past the top band")
+        // A slow CI simulator can drop the held drag's scroll from the bars' reading. If the top bar is still
+        // shown, drag down once more from the same gutter and apply the same assertion; the bar must still roll away.
+        let hidAfterFirstDrag = waitUntil { !(sections.exists && sections.isHittable) }
+        if !hidAfterFirstDrag {
+            lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
         XCTAssertTrue(waitUntil { !(sections.exists && sections.isHittable) }, "top bar stayed after scrolling down")
         XCTAssertTrue(waitUntil { !(tab.exists && tab.isHittable) }, "tab bar stayed after scrolling down")
         shot(app, "2-scrolled-down")

@@ -631,6 +631,9 @@ private struct DebugVehicleDeepLink: View {
                 Color(.systemBackground).overlay { ProgressView() }
             }
         }
+        // NUKE_DEBUG_ORIENTATION=landscape: a large phone in landscape is the regular-width stand-in for the
+        // card | data split when no unfolded device is at hand.
+        .task { ExploreDebugOrientation.apply() }
         .task {
             let env = ProcessInfo.processInfo.environment
             if let at = env["NUKE_DEBUG_ACCESS_TOKEN"], !at.isEmpty,

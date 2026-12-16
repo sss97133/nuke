@@ -284,6 +284,9 @@ struct ExploreClockSheet: View {
                             if item.liveStatusUnavailable {
                                 EvidenceSheetHeader(eyebrow: "Auction clock", title: "Status unavailable")
                                     .accessibilityElement(children: .combine)
+                                    #if DEBUG
+                                    .onAppear { if FixtureBackend.isActive { FixtureBackend.clockUnavailable.record() } }
+                                    #endif
                             } else {
                                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                                     // One combined element, as the old "Remaining" drill line was:
