@@ -25,6 +25,8 @@ CREATE FUNCTION public.model_fold_config() RETURNS jsonb LANGUAGE sql STABLE AS 
 CREATE FUNCTION public.model_fold_logic_key() RETURNS text LANGUAGE sql STABLE AS $$ select 'k1' $$;
 CREATE TABLE public.model_fold_ticks (tick_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), started_at timestamptz DEFAULT clock_timestamp(),
   finished_at timestamptz, status text, skip_reason text);
+-- guardrail-allow(center-key-fk): model_fold_signal.vehicle_id: fixture of the live table (live has the FK to vehicles; no vehicles table here)
+-- guardrail-allow(center-key-fk): model_fold_work.vehicle_id: fixture of the live table (live has the FK to vehicles; no vehicles table here)
 CREATE TABLE public.model_fold_signal (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, vehicle_id uuid, at timestamptz DEFAULT now());
 CREATE TABLE public.model_fold_cursor (scope text PRIMARY KEY, cursor uuid, cycle int DEFAULT 0, snapshot_n int, snapshot_at timestamptz, verified_key text, wrapped_at timestamptz);
 CREATE TABLE public.model_fold_work (vehicle_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), state text NOT NULL DEFAULT 'pending',
