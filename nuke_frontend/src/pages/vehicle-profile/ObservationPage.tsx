@@ -313,7 +313,7 @@ const ObservationPageContent: React.FC<{ publicViewer: boolean }> = ({ publicVie
 
   // Original documents and OCR labels have no verified name-publication consent.
   const sourceArtifact = publicObservationArtifact();
-  const visibleData = useMemo(() => publicObservationData(obs?.structured_data ?? null), [obs]);
+  const visibleData = useMemo(() => publicObservationData(obs?.structured_data ?? null, obs?.kind), [obs]);
   const cowlExtract = !obs?.is_superseded && !obs?.superseded_by && publicCowlTagExtract(obs?.structured_data ?? null);
 
   const vehLabel = vehicle && vehicle.id === vehicleId
@@ -515,8 +515,11 @@ const ObservationPageContent: React.FC<{ publicViewer: boolean }> = ({ publicVie
                   borderBottom: '1px solid var(--border)',
                 }}
               >
-                Structured Data
+                {visibleData.reported_title || visibleData.reported_odometer ? 'Listing fields' : 'Structured Data'}
               </h2>
+              {(visibleData.reported_title || visibleData.reported_odometer) ? (
+                <p>Nuke has not verified these listing fields.</p>
+              ) : null}
               <StructuredDataTable data={visibleData} />
             </section>
           )}
@@ -766,7 +769,11 @@ const AnnotatedImage: React.FC<{
 };
 
 const StructuredDataTable: React.FC<{ data: Record<string, unknown> }> = ({ data }) => {
-  const rows = Object.entries(data).filter(([, v]) => v !== null && v !== undefined && v !== '');
+  const meter = data.reported_odometer;
+  const reading = (key: string) => (key === 'mileage' || key === 'odometer') && typeof data[key] === 'number';
+  const hasReading = reading('mileage') || reading('odometer');
+  const rows = Object.entries(data).filter(([k, v]) => v != null && v !== '' &&
+    !(hasReading && k === 'reported_odometer'));
   if (rows.length === 0) {
     return <div style={{ color: 'var(--text-secondary)' }}>(no fields)</div>;
   }
@@ -794,10 +801,16 @@ const StructuredDataTable: React.FC<{ data: Record<string, unknown> }> = ({ data
                 color: 'var(--text-secondary)',
               }}
             >
-              {labelCase(k)}
+              {k === 'reported_title' ? 'Title in ad' : k === 'reported_odometer' ? 'Odometer in ad' : labelCase(k)}
             </span>
             <span style={{ wordBreak: 'break-word' }}>
-              {looksImg ? (
+              {meter && reading(k) ? (
+                <>
+                  <strong>Odometer reported {String(meter)}</strong>
+                  <br />
+                  {Number.isSafeInteger(v) ? Number(v).toLocaleString('en-US') : String(v)} entered. Actual mileage unknown.
+                </>
+              ) : k === 'reported_odometer' ? 'Reported ' + String(v) : looksImg ? (
                 <a href={v as string} target="_blank" rel="noopener noreferrer">
                   <img
                     width={240}
