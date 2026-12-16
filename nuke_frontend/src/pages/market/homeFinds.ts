@@ -100,10 +100,10 @@ export function readLot(lot: LiveAuction, syncedAt: number | null, now: number):
   if (miles) topics.push('miles');
   if (end < now + 24 * hour) topics.push('closing');
   if (!topics.length) return null;
-  const headline = years ? years + (family ? ' years in one family.' : ' years with one owner.')
+  const headline = years ? years + (years === 1 ? ' year' : ' years') + (family ? ' in one family.' : ' with one owner?')
     : family ? 'One family since new.'
     : original ? 'One owner since new.'
-    : project ? 'A project at auction.'
+    : project ? 'Listed as a project.'
     : miles ? miles + (miles === '1' ? ' mile' : ' miles') + ' on the clock.'
     : lot.noReserve ? 'Offered without reserve.' : 'Closing within a day.';
   return {
@@ -245,6 +245,7 @@ export function related(f: Find, all: Find[]) {
 export type Excerpt = {
   text: string;
   detail?: string;
+  ownershipQuestion?: string;
   // Only short, verbatim condition phrases can travel with a saved ask.
   caution?: string;
   observation: string;
@@ -301,12 +302,37 @@ function classifiedExcerpt(body: string) {
 function storyDetail(lot: Auction, lines: string[]) {
   const subject = lot.themes.includes('family') ? /\b(inherit\w*|mother|father|grand(?:parents?|father|mother)|family|son|daughter|parents?|aunt|uncle|brother|sister)\b/i
     : lot.years || lot.themes.includes('original') ? /\b(since|purchased|acquired|bought|new by|original owner)\b/i
-    : lot.themes.includes('project') ? /\b(project|non-running|stored|storage|dismantled|disassembled|inoperable|does not run|has not run)\b/i
+    : lot.themes.includes('project') ? /\b(project|non-running|stored|storage|dismantled|disassembled|inoperable|does not run|has not run|got the (?:engine|car|truck) running|freed the brakes|last ran)\b/i
     : lot.themes.includes('miles') ? /\b(miles?|odometer|mileage)\b/i : null;
   const matches = subject && lines.filter(line => subject.test(line));
   if (matches?.length) return matches.find(line => line.length <= 215);
   return lines.find(s => /\b(inherit\w*|family|non-running|since|purchased|acquired|restored|original owner)\b/i.test(s) && s.length <= 160)
     ?? lines.find(s => s.length <= 160);
+}
+
+// Compare two statements in the same ad, never infer an ownership interval.
+// Only ask about a direct purchase of this vehicle in the displayed sentence.
+// A family transfer, a component or a prior owner can have a different clock.
+function ownershipQuestion(lot: Auction, line?: string) {
+  if (!lot.years || lot.themes.includes('family') || !line) return;
+  const purchase = line.match(/^(.*?) was (?:purchased|acquired|bought) by the (?:seller|current owner) in ((?:18|19|20)\d{2})(?=[,.]| and )/i);
+  if (!purchase) return;
+  const subject = purchase[1].toLowerCase();
+  const vehicle = 'this ' + lot.year + ' ' + lot.make.toLowerCase() + ' ';
+  if (!/^the (car|truck|vehicle|pickup|motorcycle)$/.test(subject)) {
+    if (!subject.startsWith(vehicle)) return;
+    const name = subject.slice(vehicle.length);
+    const model = lot.model.toLowerCase();
+    // Allow a series before the model and a body style after it. Don't
+    // turn a purchase of e.g. a car's spare engine into a purchase date.
+    const short = name.replace(/^[a-z]{1,3}\d{1,4} /, '').replace(/ (?:pickup|sedan|coupe|convertible|roadster|wagon)$/, '');
+    if (name !== model && short !== model.split(' ')[0]) return;
+  }
+  const year = Number(purchase[2]);
+  const auction = new Date(lot.end).getUTCFullYear();
+  // Neither the anniversary nor the exact purchase date is known.
+  if (year < lot.year - 1 || year > auction || Math.abs(auction - year - lot.years) <= 1) return;
+  return 'Was ownership continuous from ' + year + ' to the ' + auction + ' auction?';
 }
 
 // The vehicle reader gates the subject, public visibility and knowledge
@@ -348,10 +374,15 @@ export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | 
   }
   // Never push links, contact information or incomplete fragments into the feature.
   const sentences = body.slice(0, 1000).match(/.*?[.!?](?<!\bSt\.)(?=\s+[A-Z“"]|$)/g) || [];
-  const first = sentences.slice(0, 2).map(s => s.trim());
-  const copy = first.join(' ');
-  if (!copy || copy.length > 550 || /<|@|https?:|(?:\d[\s().-]*){7}/i.test(copy)) return null;
-  return { text: copy, detail: storyDetail(f, first), ...receipt };
+  const pair = sentences.slice(0, 2).map(s => s.trim());
+  const copy = pair.join(' ');
+  if (!copy || /<|@|https?:|(?:\d[\s().-]*){7}/i.test(copy)) return null;
+  // A long second sentence shouldn't hide the first or its source link.
+  // Keep the contact check above on both, even if only one fits.
+  const first = copy.length > 550 ? pair.slice(0, 1) : pair;
+  if (first[0].length > 550) return null;
+  const detail = storyDetail(f, first);
+  return { text: first.join(' '), detail, ownershipQuestion: ownershipQuestion(f, detail), ...receipt };
 }
 
 export function clockLabel(item: Find, now: number) {

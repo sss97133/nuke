@@ -254,6 +254,34 @@ it('changes photos for deliberate horizontal swipes only', async () => {
   expect(move.mock.calls).toEqual([[1], [-1]]);
 });
 
+it('keeps a disputed ownership date with its title, observation and saved question', async () => {
+  const auction = { ...lot(1), title: '26-Years-Owned 1975 Ford F-100' };
+  viewer.id = 'ownership-reader';
+  prime(viewer.id, [auction]);
+  const key = ['market-row-specs', auction.id];
+  const row = client.getQueryData<Array<{ source_descriptions: { text: string }[] }>>(key)![0];
+  const text = 'This 1975 Ford F-100 was purchased by the seller in 1986 and modified in 1998. It has a blue exterior and cabin.';
+  client.setQueryData(key, [{ ...row, source_descriptions: [{ ...row.source_descriptions[0], text }] }]);
+  await draw();
+  expect(host.querySelector('h1')?.textContent).toBe('26 years with one owner?');
+  expect(host.querySelector('.df-feature .df-primary')?.textContent).toContain('Check dates');
+  await click('.df-feature .df-primary');
+  expect(host.querySelector('.df-dek')?.textContent).toContain('The title says 26 years. Was ownership continuous from 1986');
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain(text);
+  await click('dialog .df-save');
+  const notes = pagesFrom(localStorage.getItem(notebook(viewer.id)));
+  const receipt = readingList(notes);
+  for (const part of [auction.title, 'Nuke asks · Was ownership continuous from 1986', '#listing-' + lot(5).id]) expect(receipt).toContain(part);
+  expect(notes[0].note).toBe('');
+  await click('dialog .df-question button');
+  expect(host.querySelector<HTMLTextAreaElement>('#find-note')?.value).toContain('earliest dated record');
+  expect(pagesFrom(localStorage.getItem(notebook(viewer.id)))[0].note).toBe('');
+  await click('dialog .df-note-controls button');
+  const [updated] = pagesFrom(localStorage.getItem(notebook(viewer.id)));
+  expect(updated.note).toContain('earliest dated record');
+  expect(updated.receipt).toEqual(notes[0].receipt);
+});
+
 it('delivers a sourced story without intent, then permits a deliberate open, save, second find and return', async () => {
   await draw();
   expect(host.querySelector('h1')?.textContent).toBe('35 years in one family.');

@@ -92,6 +92,48 @@ describe('a discovery always belongs to its source listing', () => {
     expect(descriptionFor(family, history(father + ' Call 555 555 0100.'), now)).toBeNull();
   });
 
+  it('keeps a short repair sentence when a long project history would leave the feature empty', () => {
+    const item = readLot(lot(1, '1964 Ford Galaxie Project'), now, now)!;
+    const long = 'This project was stored in a garage after a long trip across the country, where the previous owner bought it from a neighbor who had been saving up for a restoration but decided to go back to school instead of having the work done. ';
+    const repair = 'The current seller got the engine running and freed the brakes.';
+    expect(long.length).toBeGreaterThan(215);
+    expect(descriptionFor(item, history(long + repair), now)).toMatchObject({ text: long + repair, detail: repair });
+    expect(descriptionFor(item, history(long + 'Call 555 555 0100.'), now)).toBeNull();
+  });
+
+  it('keeps a safe first sentence and citation if a second sentence exceeds the excerpt budget', () => {
+    const item = readLot(lot(1), now, now)!;
+    const first = 'The family acquired it in 1984 and has kept it ever since.';
+    const second = 'Included are ' + 'several boxes of spare parts, '.repeat(17) + 'and a manual.';
+    expect(first.length + second.length).toBeGreaterThan(550);
+    const account = descriptionFor(item, history(first + ' ' + second), now);
+    expect(account).toMatchObject({ text: first, detail: first, observation: id(4) });
+    expect(citation(item, account)).toContain('#listing-' + id(4));
+    expect(descriptionFor(item, history(first + ' ' + second.replace('manual', 'manual from 555 555 0100')), now)).toBeNull();
+    expect(descriptionFor(item, history('This ' + 'long '.repeat(120) + 'line goes on.'), now)).toBeNull();
+  });
+
+  it('questions an ownership span only against a specific purchase in the matched account', () => {
+    const item = readLot(lot(1, '26-Years-Owned 1964 Ford Galaxie'), now, now)!;
+    const line = 'This 1964 Ford Galaxie was purchased by the seller in 1986 and was modified in 1998.';
+    const account = descriptionFor(item, history(line), now);
+    expect(item.headline).toBe('26 years with one owner?');
+    expect(account?.ownershipQuestion).toBe('Was ownership continuous from 1986 to the 2026 auction?');
+    const cited = citation(item, account);
+    for (const fragment of [item.title, line, 'Nuke asks · ' + account!.ownershipQuestion, '#listing-' + id(4)]) expect(cited).toContain(fragment);
+    expect(cited).not.toContain('40 years');
+    for (const year of [1999, 2000, 2001, 2029, 1940]) {
+      expect(descriptionFor(item, history(line.replace('1986', String(year))), now)?.ownershipQuestion).toBeUndefined();
+    }
+    for (const text of [line.replace('seller', 'prior owner'), line.replace('seller', 'seller’s father'),
+      line.replace('Galaxie', 'Galaxie spare engine'), line.replace('Galaxie', 'F-100'),
+      line.replace('was purchased', 'was not purchased'), line.replace('in 1986', 'in 1986 or 1987')]) {
+      expect(descriptionFor(item, history(text), now)?.ownershipQuestion).toBeUndefined();
+    }
+    expect(descriptionFor(readLot(lot(1), now, now)!, history(line), now)?.ownershipQuestion).toBeUndefined();
+    expect(descriptionFor(item, history(line, { source_url: lot(2).listingUrl }), now)).toBeNull();
+  });
+
   it('keeps a seller’s complete operating caveat ahead of a promotional line and in source order', () => {
     const ad = readClassified(classified(1), now)!;
     const source = { source_observation_id: ad.row.observation_id, source_url: ad.url, extraction_method: 'html_parse' };
