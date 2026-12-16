@@ -263,8 +263,7 @@ enum VehicleGraphGroups {
             guard let rows = bySlug[slug] else { return nil }
             let kinds = rows.sorted { $0.n != $1.n ? $0.n > $1.n : $0.kind < $1.kind }
                 .map { (kind: $0.kind, n: $0.n, latest: $0.latest) }
-            let name = rows.compactMap(\.name).first(where: { !$0.isEmpty })
-                ?? EvidenceWords.source(label: nil, slug: slug)
+            let name = rows.compactMap(\.name).first(where: { !$0.isEmpty }) ?? sourceName(slug)
             return SourceKey(slug: slug, name: name, rows: rows.reduce(0) { $0 + $1.n },
                              kinds: kinds, latest: rows.compactMap(\.latest).max())
         }
@@ -340,6 +339,16 @@ enum VehicleGraphGroups {
         case "": return "Listed"
         default: return words(relationship ?? "")
         }
+    }
+
+    /// A source slug in words: the app's known name, else the slug title-cased ("classic-driver" → "Classic
+    /// Driver"), so two unknown sources never share the generic label.
+    static func sourceName(_ slug: String) -> String {
+        let known = EvidenceWords.source(label: nil, slug: slug)
+        if known != EvidenceWords.source(label: nil, slug: nil) { return known }
+        let parts = slug.split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == " " })
+        guard !parts.isEmpty else { return known }
+        return parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 
     /// "auction_reserve_not_met" → "Auction reserve not met".
@@ -536,20 +545,23 @@ struct VehicleKeysCard: View {
 struct VehicleEdgesCard: View {
     let vehicleId: String
     let edges: VehicleGraphEdges
-    private let columns = [GridItem(.adaptive(minimum: 140), spacing: NukeSpace.sm, alignment: .top)]
-
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             Text("Edges").font(.subheadline.weight(.semibold))
-            LazyVGrid(columns: columns, alignment: .leading, spacing: NukeSpace.sm) {
-                tile(.timeline, "Timeline", "calendar", VehicleGraphGroups.eventRows(edges.events),
-                     NukeDisplay.count(edges.events.count, "type"))
-                tile(.organizations, "Organizations", "building.2", edges.organizations.count,
-                     edges.organizations.isEmpty ? "none recorded" : "dealing roles")
-                tile(.people, "Ownership", "key", edges.owners.n,
-                     edges.owners.n == 0 ? "no records" : "\(edges.owners.verified_n) verified", id: "ownership")
-                tile(.people, "Contribution", "text.bubble", edges.contributors.n,
-                     NukeDisplay.count(edges.contributors.comments, "comment"), id: "contribution")
+            // Two rows: what happened to the car, then who holds it beside who worked on its record.
+            Grid(alignment: .topLeading, horizontalSpacing: NukeSpace.sm, verticalSpacing: NukeSpace.sm) {
+                GridRow {
+                    tile(.timeline, "Timeline", "calendar", VehicleGraphGroups.eventRows(edges.events),
+                         NukeDisplay.count(edges.events.count, "type"))
+                    tile(.organizations, "Organizations", "building.2", edges.organizations.count,
+                         edges.organizations.isEmpty ? "none recorded" : "dealing roles")
+                }
+                GridRow {
+                    tile(.people, "Ownership", "key", edges.owners.n,
+                         edges.owners.n == 0 ? "no records" : "\(edges.owners.verified_n) verified", id: "ownership")
+                    tile(.people, "Contribution", "text.bubble", edges.contributors.n,
+                         NukeDisplay.count(edges.contributors.comments, "comment"), id: "contribution")
+                }
             }
             Text("Ownership counts title-holder records and never names them. Contribution is the public people who commented on its listings.")
                 .font(.caption).foregroundStyle(.secondary)

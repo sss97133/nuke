@@ -117,7 +117,7 @@ struct CohortCoverageCard: View {
                         // The cohort's sources, one strip: the whole population, not this car's keys.
                         Text("Where the cohort’s records came from").font(.caption.weight(.semibold)).padding(.top, 4)
                         GroupStrip(segments: VehicleGraphGroups.segments(
-                            mix.map { (id: $0.source, label: EvidenceWords.source(label: nil, slug: $0.source), n: $0.n) }))
+                            mix.map { (id: $0.source, label: VehicleGraphGroups.sourceName($0.source), n: $0.n) }))
                     }
                 }
             }

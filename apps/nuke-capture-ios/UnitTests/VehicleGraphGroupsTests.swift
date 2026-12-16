@@ -124,6 +124,12 @@ final class VehicleGraphGroupsTests: XCTestCase {
         XCTAssertNil(VehicleGraphGroups.day("soon"))
     }
 
+    func testUnknownSourcesKeepTheirOwnNames() {
+        XCTAssertEqual(VehicleGraphGroups.sourceName("classic-driver"), "Classic Driver")
+        XCTAssertNotEqual(VehicleGraphGroups.sourceName("barnfinds"), VehicleGraphGroups.sourceName("classic-driver"))
+        XCTAssertEqual(VehicleGraphGroups.sourceName("bat"), EvidenceWords.source(label: nil, slug: "bat"))
+    }
+
     func testGroupRoutesAreOnePagePerGroupPerCar() {
         let keys = VehicleFieldRoute(vehicleId: car, kind: .group(.sources))
         XCTAssertTrue(keys.id.hasSuffix("|group:sources"))

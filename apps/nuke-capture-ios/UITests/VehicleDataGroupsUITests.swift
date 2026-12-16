@@ -11,6 +11,13 @@ final class VehicleDataGroupsUITests: XCTestCase {
         app.descendants(matching: .any)[id].firstMatch
     }
 
+    /// A short drag inside the pane: a swipe flings the overview past whole cards.
+    private func nudge(_ pane: XCUIElement, up: Bool = true) {
+        let from = pane.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.8 : 0.35))
+        let to = pane.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.35 : 0.8))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
     private func shot(_ name: String) {
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         a.name = name; a.lifetime = .keepAlways; add(a)
@@ -35,18 +42,20 @@ final class VehicleDataGroupsUITests: XCTestCase {
         shot("data-pane-keys")
 
         let contribution = app.buttons["vehicle-data-edge.contribution"].firstMatch
-        let ownership = app.buttons["vehicle-data-edge.ownership"].firstMatch
-        for _ in 0..<4 where !(contribution.exists && contribution.isHittable) { pane.swipeUp() }
+        for id in ["timeline", "organizations", "ownership", "contribution"] {
+            XCTAssertTrue(app.buttons["vehicle-data-edge.\(id)"].waitForExistence(timeout: 10), "edge tile \(id): \(app.debugDescription)")
+        }
+        for _ in 0..<6 where !(contribution.isHittable && contribution.frame.maxY < pane.frame.maxY) { nudge(pane) }
         XCTAssertTrue(contribution.isHittable, app.debugDescription)
-        XCTAssertTrue(ownership.exists, "ownership is its own tile, beside contribution")
         shot("data-pane-edges")
 
-        for _ in 0..<6 where !any(app, "vehicle-data-sellers").exists { pane.swipeUp() }
-        XCTAssertTrue(any(app, "vehicle-data-sellers").waitForExistence(timeout: 10), app.debugDescription)
+        let sellers = app.staticTexts["Who sells this cohort"].firstMatch
+        for _ in 0..<10 where !(sellers.exists && sellers.frame.maxY < pane.frame.maxY) { nudge(pane) }
+        XCTAssertTrue(sellers.exists, app.debugDescription)
         XCTAssertTrue(any(app, "vehicle-data-coverage").exists)
         shot("data-pane-cohort")
 
-        for _ in 0..<4 where !(contribution.exists && contribution.isHittable) { pane.swipeDown() }
+        for _ in 0..<10 where !(contribution.isHittable && contribution.frame.minY > pane.frame.minY + 44) { nudge(pane, up: false) }
         contribution.tap()
         let title = app.staticTexts["vehicle-data-pane.title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 10))
