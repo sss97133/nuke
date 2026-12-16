@@ -572,6 +572,46 @@ it('follows contrasting ads on one model and returns to the original filtered li
   expect(pagesFrom(localStorage.getItem(notebook()))[0].url).toBe(rows[1].url);
 });
 
+async function openSharedAd() {
+  const sample = primeProjects();
+  const rows = sample.rows.map((r, i) => ({ ...r, model: 'Orchard', year: 1986 + i, observation_id: lot(9 - i).id }));
+  client.setQueryData(['discover', visitor(), 'projects'], { ...sample, rows });
+  await draw('/?tab=projects&view=donor&find=ask.' + rows[0].vehicle_id + '.' + rows[0].event_id);
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Donor candidate');
+  expect(host.querySelector('dialog [aria-label="Previous find"]')).toBeNull();
+  const next = 'dialog .df-related[aria-label="Same model, different calls"] button';
+  await click(next);
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Still unclear');
+  await click(next + ':last-child');
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Project candidate');
+}
+
+it('retraces a shared ad through both related listings without backing out of the site', async () => {
+  await openSharedAd();
+  const previous = 'dialog button[aria-label="Previous find"]';
+  expect(host.querySelector(previous)).not.toBeNull();
+  await click(previous);
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Still unclear');
+  await click(previous);
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Donor candidate');
+  expect(host.querySelector(previous)).toBeNull();
+  await click('dialog [aria-label="Close"]');
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(1);
+});
+
+it('closes a shared ad chain in one tap and keeps the original filters', async () => {
+  await openSharedAd();
+  await click('dialog [aria-label="Close"]');
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(1);
+  await click('.df-project-grid .df-read');
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Donor candidate');
+  expect(host.querySelector('dialog [aria-label="Previous find"]')).toBeNull();
+  await click('dialog [aria-label="Close"]');
+  expect(host.querySelector('dialog')).toBeNull();
+});
+
 it('compares sellers with the same label, opens the exact source and returns to the filtered pair', async () => {
   const { rows } = primeProjects();
   await draw('/?tab=projects&seller=only');
