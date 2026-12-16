@@ -3,7 +3,7 @@
 // to write and can answer with an error, with no row, or by throwing.
 import { listingPriceColumns } from "./priceColumns.ts";
 import { insertRefusal } from "./insertRefusal.ts";
-import { writeVehicle } from "./vehicleWrite.ts";
+import { writeVehicle, isOtherListing, LISTING_FIELDS } from "./vehicleWrite.ts";
 
 function equal(actual: unknown, expected: unknown) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -99,17 +99,25 @@ interface Script {
   queueRow?: { vehicle_id: string | null } | null;
   /** Insert answers 23505 and the vehicle exists only for lookups made after it. */
   holderAfterRefusal?: { id: string };
+  /** Insert answers 23505 on the VIN and this vehicle holds it for lookups made after it. */
+  vinHolderAfterRefusal?: { id: string };
   row?: Record<string, unknown> | null;
   insert?: Reply;
   update?: Reply;
   throwOnInsert?: boolean;
   throwOnUpdate?: boolean;
+  /** The vehicles VIN guard refuses any update that sets a VIN another vehicle holds. */
+  refuseVinHeldByOther?: boolean;
 }
 
 function stubClient(script: Script) {
   const calls: Call[] = [];
   function reply(call: Call): Promise<Reply> {
     if (call.op === "insert") {
+      if (script.vinHolderAfterRefusal) {
+        script.byVin = script.vinHolderAfterRefusal;
+        return Promise.resolve({ data: null, error: { code: "23505", message: 'duplicate key value violates unique constraint "vehicles_vin_unique_short_v2"' } });
+      }
       if (script.holderAfterRefusal) {
         script.byListing = script.holderAfterRefusal;
         return Promise.resolve({ data: null, error: { code: "23505", message: 'duplicate key value violates unique constraint "idx_vehicles_listing_url_unique"' } });
@@ -120,6 +128,9 @@ function stubClient(script: Script) {
     if (call.table === "import_queue") return Promise.resolve({ data: script.queueRow ?? null, error: null });
     if (call.op === "update") {
       if (script.throwOnUpdate) throw new Error("connection reset by peer");
+      if (script.refuseVinHeldByOther && call.payload && "vin" in call.payload) {
+        return Promise.resolve({ error: { code: "23505", message: "VIN or chassis identifier 1GCEK14T5XZ123456 already exists on vehicle 7b35e4a9-2253-4d76-a2d4-4438630fb3a8" } });
+      }
       return Promise.resolve(script.update ?? { error: null });
     }
     if ("vin" in call.filters) return Promise.resolve({ data: script.byVin ?? null, error: null });
@@ -236,7 +247,7 @@ Deno.test("a new vehicle is created with the ask in asking_price and sale_price 
   equal(payload.sale_price, null);
   equal(payload.source, "craigslist");
   equal(payload.discovery_source, "craigslist");
-  equal(payload.extractor_version, "extract-vehicle-data-ai:1.7");
+  equal(payload.extractor_version, "extract-vehicle-data-ai:1.8");
   equal(normalized.sold_price, 31000); // still in the extraction, so the observation keeps it for a later sale writer
   equal(lines.log, ["[extract-vehicle-data-ai] Created vehicle: veh-1"]);
   equal(lines.error.length, 0);
@@ -354,7 +365,7 @@ Deno.test("a new vehicle from a live auction is written with the bid in high_bid
   equal(p.asking_price, null);
   equal(p.high_bid, 326000);
   equal(p.sale_status, "auction_live");
-  equal(p.extractor_version, "extract-vehicle-data-ai:1.7");
+  equal(p.extractor_version, "extract-vehicle-data-ai:1.8");
 });
 
 Deno.test("a new vehicle from a sold page is written sold, with the stated sale price", async () => {
@@ -398,7 +409,7 @@ Deno.test("re-extraction corrects the bid this extractor once wrote as an asking
   equal(patch.asking_price, null);
   equal(patch.high_bid, 12500);
   equal(patch.sale_status, "auction_live");
-  equal(patch.extractor_version, "extract-vehicle-data-ai:1.7");
+  equal(patch.extractor_version, "extract-vehicle-data-ai:1.8");
 });
 
 Deno.test("another source's row is gap-filled and nothing more: its prices and status are not refreshed", () => {
@@ -429,19 +440,19 @@ Deno.test("1.5: a bid copied into the legacy price column is cleared when the ro
   await writeVehicle(client, { normalized, url: URL_1 }, stubLog().log);
   const patch = updates(calls)[0].payload!;
   equal("price" in patch && patch.price === null, true);
-  equal(patch.extractor_version, "extract-vehicle-data-ai:1.7");
+  equal(patch.extractor_version, "extract-vehicle-data-ai:1.8");
 });
 
 Deno.test("1.5: the legacy price is left alone when it is not the bid, when the page states an ask, on a sale, or on another source's row", () => {
   const live = listingStateColumns(resolved({ state: "auction_live", current_bid: 800000 }));
   const base = { id: "v", extractor_version: "extract-vehicle-data-ai:1.3", asking_price: null, high_bid: 800000, sale_price: null };
-  equal(listingStateRefresh({ ...base, price: 750000 }, live, "extract-vehicle-data-ai:1.7").price, undefined);
-  equal(listingStateRefresh({ ...base, price: 800000, asking_price: 800000 }, live, "extract-vehicle-data-ai:1.7").price, undefined);
-  equal(listingStateRefresh({ ...base, price: 800000, sale_status: "sold" }, live, "extract-vehicle-data-ai:1.7").price, undefined);
-  equal(listingStateRefresh({ ...base, price: 800000, extractor_version: "extract-bat-core:4" }, live, "extract-vehicle-data-ai:1.7"), {});
+  equal(listingStateRefresh({ ...base, price: 750000 }, live, "extract-vehicle-data-ai:1.8").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000, asking_price: 800000 }, live, "extract-vehicle-data-ai:1.8").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000, sale_status: "sold" }, live, "extract-vehicle-data-ai:1.8").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000, extractor_version: "extract-bat-core:4" }, live, "extract-vehicle-data-ai:1.8"), {});
   const ask = listingStateColumns(resolved({ asking_price: 800000 }));
-  equal(listingStateRefresh({ ...base, price: 800000, high_bid: null }, ask, "extract-vehicle-data-ai:1.7").price, undefined);
-  equal(listingStateRefresh({ ...base, price: 800000 }, live, "extract-vehicle-data-ai:1.7").price, null);
+  equal(listingStateRefresh({ ...base, price: 800000, high_bid: null }, ask, "extract-vehicle-data-ai:1.8").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000 }, live, "extract-vehicle-data-ai:1.8").price, null);
 });
 
 Deno.test("1.6: a 1.5 row holding an ACC auction's schema.org offer as its ask is cleared on re-run, and the bid lands in high_bid", async () => {
@@ -456,9 +467,9 @@ Deno.test("1.6: a 1.5 row holding an ACC auction's schema.org offer as its ask i
 Deno.test("1.6: a stored ask that is not the auction's offer, or a page with no such offer, is left alone", () => {
   const live = listingStateColumns(resolved({ state: "auction_live", current_bid: 35000 }));
   const row = { id: "v", extractor_version: "extract-vehicle-data-ai:1.5", asking_price: 50000, high_bid: 35000, sale_status: "auction_live" };
-  equal(listingStateRefresh(row, live, "extract-vehicle-data-ai:1.7", { storedAskIsAuctionOffer: false }), {});
-  equal(listingStateRefresh(row, live, "extract-vehicle-data-ai:1.7"), {});
-  equal(listingStateRefresh({ ...row, extractor_version: "extract-bat-core:4" }, live, "extract-vehicle-data-ai:1.7", { storedAskIsAuctionOffer: true }), {});
+  equal(listingStateRefresh(row, live, "extract-vehicle-data-ai:1.8", { storedAskIsAuctionOffer: false }), {});
+  equal(listingStateRefresh(row, live, "extract-vehicle-data-ai:1.8"), {});
+  equal(listingStateRefresh({ ...row, extractor_version: "extract-bat-core:4" }, live, "extract-vehicle-data-ai:1.8", { storedAskIsAuctionOffer: true }), {});
 });
 
 Deno.test("1.7: with no URL match, the VIN still finds the vehicle; with neither, a new vehicle is created", async () => {
@@ -485,4 +496,88 @@ Deno.test("1.7: a listing_url match beats the VIN (the ACC lot whose VIN sits on
   const r = await writeVehicle(l.client, { normalized: extraction({ vin: "1GCEK14T5XZ123456" }), url: URL_1 }, stubLog().log);
   assert(r.ok, "found");
   equal(r.vehicleId, "veh-acc");
+});
+
+Deno.test("1.8: a gap-fill refused because another vehicle holds the VIN is written again without the VIN", async () => {
+  const t = stubClient({
+    byListing: { id: "veh-acc" },
+    row: { id: "veh-acc", vin: null, extractor_version: "extract-vehicle-data-ai:1.5", asking_price: 47500, high_bid: null, sale_status: "available" },
+    refuseVinHeldByOther: true,
+  });
+  const r = await writeVehicle(t.client, {
+    normalized: extraction({ vin: "1GCEK14T5XZ123456", listing_prices: { state: "auction_live", asking_price: null, current_bid: 4250, sold_price: null } }),
+    url: URL_1,
+  }, stubLog().log);
+  assert(r.ok, "ok");
+  equal(r.vehicleId, "veh-acc");
+  equal(r.gapFillError, null);
+  const ups = updates(t.calls);
+  equal(ups.length, 2);
+  assert("vin" in (ups[0].payload ?? {}), "first update carries the VIN");
+  assert(!("vin" in (ups[1].payload ?? {})), "retry drops the VIN");
+  equal((ups[1].payload ?? {}).high_bid, 4250);
+  assert((ups[1].payload ?? {}).asking_price !== 47500, "the stored auction offer is not kept as the ask");
+  assert(!r.filled.includes("vin"), "vin not reported filled");
+});
+
+Deno.test("1.8: a gap-fill refused for another reason is not retried", async () => {
+  const t = stubClient({
+    byListing: { id: "veh-acc" },
+    row: { id: "veh-acc", vin: null },
+    update: { error: { code: "23514", message: "new row violates check constraint" } },
+  });
+  const r = await writeVehicle(t.client, { normalized: extraction({ vin: "1GCEK14T5XZ123456" }), url: URL_1 }, stubLog().log);
+  assert(r.ok, "ok");
+  equal(updates(t.calls).length, 1);
+  assert(r.gapFillError !== null, "error reported");
+});
+
+Deno.test("1.8: isOtherListing: a row naming a different listing page is another listing; same page or no page is not", () => {
+  equal(isOtherListing({ listing_url: "https://ebay.com/itm/1" }, URL_1), true);
+  equal(isOtherListing({ listing_url: "https://ebay.com/itm/1", discovery_url: URL_1 + "/" }, URL_1), false);
+  equal(isOtherListing({ listing_url: null, discovery_url: null }, URL_1), false);
+  equal(isOtherListing(null, URL_1), false);
+});
+
+Deno.test("1.8: a VIN holder that is another listing gets spec fields only, never this page's listing fields", async () => {
+  const t = stubClient({
+    byVin: { id: "veh-ebay" },
+    row: {
+      id: "veh-ebay", listing_url: "https://ebay.com/itm/880208120617", discovery_url: null, vin: "1GCEK14T5XZ123456",
+      extractor_version: "extract-vehicle-data-ai:1.6", asking_price: null, high_bid: null, price: null, sale_status: "available",
+      discovery_source: null, drivetrain: null, engine_type: null, trim: null, listing_title: null, source: "ebay_motors",
+    },
+  });
+  const r = await writeVehicle(t.client, {
+    normalized: extraction({
+      vin: "1GCEK14T5XZ123456", drivetrain: "RWD", engine: "350 V8", trim: "Silverado", price: null, sold_price: null,
+      listing_prices: { state: "auction_live", asking_price: null, current_bid: 28000, sold_price: null },
+    }),
+    url: URL_1, source: "allcollectorcars", sourceSlug: "allcollectorcars",
+  }, stubLog().log);
+  assert(r.ok, "ok");
+  equal(r.vehicleId, "veh-ebay");
+  assert(r.ok && r.otherListing === true, "reported as another listing");
+  const payload = updates(t.calls)[0]?.payload ?? {};
+  equal(payload.drivetrain, "RWD");
+  equal(payload.engine_type, "350 V8");
+  for (const k of LISTING_FIELDS) assert(!(k in payload), k + " must not be written to another listing's vehicle");
+  equal(inserts(t.calls).length, 0);
+});
+
+Deno.test("1.8: the refused-insert fallback to a VIN holder that is another listing also writes spec fields only", async () => {
+  const t = stubClient({
+    vinHolderAfterRefusal: { id: "veh-mecum" },
+    row: { id: "veh-mecum", listing_url: "https://www.mecum.com/lots/1/x/", high_bid: null, asking_price: null, drivetrain: null, extractor_version: "extract-vehicle-data-ai:1.6" },
+  });
+  const r = await writeVehicle(t.client, {
+    normalized: extraction({ vin: "1GCEK14T5XZ123456", drivetrain: "RWD", listing_prices: { state: "auction_live", asking_price: null, current_bid: 9250, sold_price: null } }),
+    url: URL_1,
+  }, stubLog().log);
+  assert(r.ok, "ok");
+  equal(r.vehicleId, "veh-mecum");
+  equal(inserts(t.calls).length, 1);
+  const payload = updates(t.calls)[0]?.payload ?? {};
+  equal(payload.drivetrain, "RWD");
+  for (const k of LISTING_FIELDS) assert(!(k in payload), k + " must not be written to another listing's vehicle");
 });

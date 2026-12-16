@@ -9,7 +9,7 @@
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts'
 import { listingPriceColumns, listingStateColumns, listingStateRefresh, type ListingStateColumns } from './priceColumns.ts'
 
-export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.7'
+export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.8'
 import { insertRefusal } from './insertRefusal.ts'
 
 /** The slice of the supabase-js client this write uses. */
@@ -37,8 +37,32 @@ export interface VehicleWriteInput {
 }
 
 export type VehicleWriteResult =
-  | { ok: true; vehicleId: string; action: 'created' | 'gap_filled'; filled: string[]; gapFillError: string | null }
+  | { ok: true; vehicleId: string; action: 'created' | 'gap_filled'; filled: string[]; gapFillError: string | null; otherListing?: boolean }
   | { ok: false; status: number; body: Record<string, unknown> }
+
+/**
+ * Columns that describe one listing, not the car. When the vehicle found is another listing of the same car (its own
+ * listing_url or discovery_url is a different page: the VIN-holder case), none of these are written to it. The values
+ * stay in this page's listing observation. Physical spec columns (drivetrain, engine, trim...) still gap-fill: same VIN,
+ * same car. extractor_version is here because it marks the row as this extractor's, and listingStateRefresh then
+ * treats its price columns as ours to correct (2026-12-16: an ACC re-run wrote ACC bids onto 25 eBay/Mecum/BaT rows).
+ */
+export const LISTING_FIELDS = new Set([
+  'asking_price', 'high_bid', 'current_bid', 'price', 'sale_status', 'sale_price', 'sold_price', 'auction_outcome',
+  'winning_bid', 'discovery_source', 'discovery_url', 'listing_url', 'listing_title', 'listing_source', 'source',
+  'profile_origin', 'extractor_version',
+])
+
+const sameListing = (a: unknown, b: string) =>
+  typeof a === 'string' && a.trim().replace(/\/+$/, '').toLowerCase() === b.trim().replace(/\/+$/, '').toLowerCase()
+
+/** The row is another listing: it names a listing page and that page is not this one. */
+export function isOtherListing(row: Record<string, unknown> | null | undefined, url: string): boolean {
+  if (!row || !url) return false
+  const own = [row.listing_url, row.discovery_url].filter((v) => typeof v === 'string' && v.trim() !== '')
+  if (own.length === 0) return false
+  return !own.some((v) => sameListing(v, url))
+}
 
 export async function writeVehicle(
   client: VehicleWriteClient,
@@ -121,6 +145,8 @@ export async function writeVehicle(
       // 1.5 (2026-12-15): the legacy price column is no longer gap-filled from observations; a bid stored in it is cleared on re-run
       // 1.6 (2026-12-16): table rows reach the model; an auction page's schema.org offer is not an ask and is cleared on re-run
       // 1.7 (2026-12-16): a vehicle holding this listing URL (or named by its queue row) is matched before the VIN
+      // 1.8 (2026-12-16): a gap-fill refused because another vehicle holds the VIN is retried without the VIN; a vehicle
+      // that is another listing of the car (VIN holder) gets spec fields only, never this page's listing fields
       extractor_version: EXTRACTOR_VERSION,
       status: 'active',
     }
@@ -142,14 +168,17 @@ export async function writeVehicle(
         .maybeSingle()
       // deno-lint-ignore no-explicit-any
       const updates: Record<string, any> = {}
+      const otherListing = isOtherListing(existingRow, url)
+      if (otherListing) log.log(`[extract-vehicle-data-ai] ${vehicleId} is another listing of this car; spec fields only, listing fields stay in the observation`)
       if (existingRow) {
         for (const [key, val] of Object.entries(vehiclePayload)) {
           if (val === null || key === 'discovery_url' || key === 'status' || key === 'entry_type' || key === 'sale_price') continue
+          if (otherListing && LISTING_FIELDS.has(key)) continue
           if (existingRow[key] === null || existingRow[key] === undefined) {
             updates[key] = val
           }
         }
-        if (normalized.listing_prices) Object.assign(updates, listingStateRefresh(existingRow, priceColumns as ListingStateColumns, vehiclePayload.extractor_version, {
+        if (normalized.listing_prices && !otherListing) Object.assign(updates, listingStateRefresh(existingRow, priceColumns as ListingStateColumns, vehiclePayload.extractor_version, {
           storedAskIsAuctionOffer: Boolean(auctionOfferNotAsk) && Number(existingRow.asking_price) === auctionOfferNotAsk,
         }))
       }
@@ -163,12 +192,30 @@ export async function writeVehicle(
           gapFillError = e instanceof Error ? e.message : String(e)
         }
       }
+      // 1.8: the update is one statement, so a VIN that another vehicle already holds (the same car listed by another
+      // source) refused the whole gap-fill, price refresh included (2026-12-16: all 25 ACC rows that 1.7 now matched
+      // by URL). The VIN stays on the vehicle that holds it; the rest of this row's update is written without it.
+      if (gapFillError && 'vin' in updates && /VIN or chassis identifier .* already exists on vehicle|vin/i.test(gapFillError)
+          && /already exists|duplicate key/i.test(gapFillError)) {
+        const { vin: _heldVin, ...withoutVin } = updates
+        log.log(`[extract-vehicle-data-ai] VIN already held by another vehicle; gap-filling ${vehicleId} without it`)
+        gapFillError = null
+        if (Object.keys(withoutVin).length > 0) {
+          try {
+            const { error } = await client.from('vehicles').update(withoutVin).eq('id', vehicleId)
+            if (error) gapFillError = error.message || 'the update failed without a message'
+          } catch (e) {
+            gapFillError = e instanceof Error ? e.message : String(e)
+          }
+        }
+        if (!gapFillError) attempted.splice(attempted.indexOf('vin'), 1)
+      }
       if (gapFillError) {
         log.error(`[extract-vehicle-data-ai] Gap-fill failed for ${vehicleId}: ${gapFillError}`)
       } else {
         log.log(`[extract-vehicle-data-ai] Gap-filled ${attempted.length} NULL fields on existing vehicle: ${vehicleId}`)
       }
-      return { ok: true, vehicleId, action: 'gap_filled', filled: gapFillError ? [] : attempted, gapFillError }
+      return { ok: true, vehicleId, action: 'gap_filled', filled: gapFillError ? [] : attempted, gapFillError, otherListing }
     }
     if (existing) return await applyToExisting(existing.id)
 
