@@ -91,6 +91,7 @@
 .df .df-side-row .df-identity { line-height: 1.32; font-size: 16px; }
 .df .df-pair-price, .df .df-card-headline { font-variant-numeric: tabular-nums; }
 .df-pair-cars > div { display: flex; flex-direction: column; align-items: start; justify-content: space-between; }
+.df .df-donor-order { margin: 8px 0 0; color: var(--text-secondary); font-size: 15px; line-height: 1.4; }
 .df .df-side-row .df-thumb { margin-bottom: 10px; }
 .df .df-side-row h3 {
   grid-column: 1 / -1;

@@ -8,7 +8,7 @@ import { Identity, Photo, Save, type Actions } from './FindReader';
 import type { Reference } from './findNotebook';
 import { Sheet } from './FindSheet';
 import { clockLabel, nameOf, type Project } from './homeFinds';
-import { assessment, filterProjects, question, reason, reported, seller, studyPair } from './projectRead';
+import { assessment, donorPair, filterProjects, question, reason, reported, seller, studyPair } from './projectRead';
 import { sourceName } from './useCapturedListings';
 import type { useProjects } from './useDiscovery';
 import './ProjectFinds.css';
@@ -55,6 +55,7 @@ export function ProjectPreview({ items, loading, retain, remember }: {
         state={{ compareFromGrid: true }} onClick={remember}>
         <Columns2 /> {pair?.label ?? 'Compare these two'}</PrefetchLink>}
       <PrefetchLink className="df-link" to={path} onClick={remember}>Browse the US <ArrowRight /></PrefetchLink>
+      <PrefetchLink className="df-link" to={path + '&view=donor'} onClick={remember}>Nuke’s donor picks <ArrowRight /></PrefetchLink>
       <PrefetchLink className="df-link" to={path + '&seller=only'} onClick={remember}>Seller says parts only <ArrowRight /></PrefetchLink>
     </div>
   </section>;
@@ -84,8 +85,9 @@ function Coverage({ sample: s, asOf, current }: { sample: ProjectCoverage; asOf:
 
 const views = [['', 'All'], ['donor', 'Donors'], ['project', 'Projects'], ['open', 'Unclear']] as const;
 
-function Comparison({ pair, close, actions, write }: {
+function Comparison({ pair, close, actions, write, donors }: {
   pair: Project[]; close: () => void; actions: Actions; write: (sources: Reference[]) => void;
+  donors: ReturnType<typeof donorPair>;
 }) {
   const saved = pair.filter(item => actions.book.pages.some(p => p.key === item.key)).length;
   const start = () => {
@@ -96,7 +98,8 @@ function Comparison({ pair, close, actions, write }: {
     <div className="df-side-row"><h3>{label}</h3>{pair.map(p => <div key={p.key}>{value(p)}</div>)}</div>;
   return <Sheet title="Compare listings" close={close} changed={pairKey(pair)}>
     <div className="df-sheet-text df-pair">
-      <h2>{studyPair(pair)?.question ?? 'Side by side'}</h2>
+      <h2>{donors?.question ?? studyPair(pair)?.question ?? 'Side by side'}</h2>
+      {donors?.reason && <p className="df-donor-order">{donors.reason}</p>}
       <div className="df-side-row df-pair-cars">{pair.map(p => <div key={p.key}>
         <button type="button" className="df-read" onClick={() => actions.open(p)} aria-label={'Read ' + nameOf(p)}>
           <span className="df-thumb"><Photo item={p} priority /></span>
@@ -142,7 +145,8 @@ export function ProjectFinds({ query, actions, remember }: { query: Query; actio
   const pair = keys.length === 2 ? keys.flatMap(key => items.find(f => f.key === key) ?? []) : [];
   const complete = pair.length === 2 && pair[0].id !== pair[1].id && pair[0].url !== pair[1].url;
   const { matches, shown, choice } = filterProjects(items, params);
-  const idea = !selected && !comparing && studyPair(shown);
+  const donors = choice === 'donor' ? donorPair(shown, params.get('order') === 'price') : null;
+  const idea = !selected && !comparing && (donors ?? studyPair(shown));
   const filter = (key: string, value: string) => {
     if (value) params.set(key, value);
     else params.delete(key);
@@ -226,7 +230,8 @@ export function ProjectFinds({ query, actions, remember }: { query: Query; actio
         </article>)}
       </div>
       {complete && !params.has('find') && !writing &&
-        <Comparison pair={pair} close={close} actions={actions} write={setWriting} />}
+        <Comparison pair={pair} close={close} actions={actions} write={setWriting}
+          donors={donors && pairKey(donors.items) === comparing ? donors : null} />}
     </>}
     {writing && <Suspense fallback={<p role="status">Opening field note…</p>}>
       <FieldNote book={actions.book} initial={writing} close={() => setWriting(null)} />

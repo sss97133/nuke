@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { leadMethod, projectCoverage, readAssessment, type Assessment } from '../../lib/projectBoard';
 import { citation, clip, pagesFrom, readingList } from './findNotebook';
 import { readProject, related, type Project } from './homeFinds';
-import { assessmentReceipt, filterProjects, question, reason, studyPair } from './projectRead';
+import { assessmentReceipt, donorPair, filterProjects, question, reason, studyPair } from './projectRead';
 import type { AskRow } from './useAskBoard';
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
@@ -21,6 +21,34 @@ function ad(n = 1, changes: Partial<Assessment> = {}) {
 }
 
 describe('project assessment contract', () => {
+  it('keeps the first two visible donors and attributes a price tiebreak only in reader order', () => {
+    const shell = readProject(ad(6, { priority: 2, seller: 'parts', facts: ['missing_pair', 'body'] }), now, now)!;
+    const motor = readProject(ad(3, { priority: 2, seller: 'options', facts: ['running', 'impact'] }), now, now)!;
+    const other = readProject(ad(2), now, now)!;
+    const ranked = donorPair([shell, motor, other], false)!;
+    expect(ranked.items).toEqual([shell, motor]);
+    expect(ranked.label).toBe('Bodywork or a running engine?');
+    expect(ranked.reason).toContain('lower asking price');
+    expect(donorPair([shell, motor], true)?.reason).toBeNull();
+    expect(donorPair([motor, shell], false)?.reason).toBeNull();
+    expect(donorPair([motor, shell], false)?.label).toBe(ranked.label);
+    expect(donorPair([shell, other, motor], false)).toMatchObject({
+      items: [shell, other], reason: null, label: 'Compare the first two donors',
+    });
+    expect(donorPair([shell, { ...motor, row: { ...motor.row, asking_price: shell.row.asking_price } }], false)?.reason).toBeNull();
+    expect(donorPair([shell], false)).toBeNull();
+    expect(donorPair([shell, { ...motor, url: shell.url }], false)).toBeNull();
+    expect(donorPair([shell, { ...motor, id: shell.id }], false)).toBeNull();
+    expect(donorPair([shell, { ...motor, row: { ...motor.row, observation_id: shell.row.observation_id } }], false)).toBeNull();
+    const unclear = readProject(ad(4, { call: 'open', facts: ['engine'] }), now, now)!;
+    expect(donorPair([shell, unclear], false)).toBeNull();
+    expect(studyPair([shell, motor])).toBeNull();
+    // Narrowing the filters never creates new matches from a seller label.
+    const narrowed = filterProjects([shell, motor, other], new URLSearchParams('view=donor&need=running'));
+    expect(narrowed.shown).toEqual([motor]);
+    expect(donorPair(narrowed.shown, false)).toBeNull();
+  });
+
   it('accepts a real whole-vehicle lead without a family comparison or taste score', () => {
     const p = readProject(ad(6), now, now)!;
     expect(p.headline).toBe('$700 asking');

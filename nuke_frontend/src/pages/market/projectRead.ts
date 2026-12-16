@@ -105,6 +105,27 @@ export function filterProjects(items: Project[], params: URLSearchParams) {
   return { matches, shown, choice };
 }
 
+// Keep the reader's actual order. Never skip a higher-priority car to
+// manufacture a contrast, or imply these parts are interchangeable.
+export function donorPair(shown: Project[], priceOrder: boolean) {
+  const [a, b] = shown;
+  if (!a || !b || a.review.call !== 'donor' || b.review.call !== 'donor' ||
+      a.id === b.id || a.url === b.url || a.row.observation_id === b.row.observation_id) return null;
+  const panels = (p: Project) => p.review.facts.includes('body') && !p.review.facts.includes('running');
+  const motor = (p: Project) => p.review.facts.includes('running') && !p.review.facts.includes('body');
+  const contrast = (panels(a) && motor(b)) || (motor(a) && panels(b));
+  const cheaperFirst = a.row.asking_price != null && b.row.asking_price != null &&
+    a.row.asking_price < b.row.asking_price;
+  const tie = !priceOrder && cheaperFirst && a.review.priority === b.review.priority;
+  return {
+    items: [a, b],
+    label: contrast ? 'Bodywork or a running engine?' : 'Compare the first two donors',
+    question: 'What would you keep?',
+    reason: tie ? 'Nuke gave both ads equal priority. The lower asking price put the ' +
+      a.year + ' ' + a.make + ' first.' : null,
+  };
+}
+
 // A contrast worth opening in one tap. Do not equate trims, suggest
 // interchangeability, or infer a condition from a seller's choice of words.
 export function studyPair(items: Project[]) {
