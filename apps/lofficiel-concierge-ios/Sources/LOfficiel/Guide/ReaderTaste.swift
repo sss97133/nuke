@@ -69,8 +69,33 @@ struct ReaderTaste: Codable, Equatable {
             return group.max { $0.action.weight < $1.action.weight }
         }
     }
-    private func signal(_ tag:String, from notes:[GuidePreference], excluding:String = "") -> (score:Int,why:String)? {
-        let hits = notes.filter { $0.programme != excluding && $0.tags.contains(tag) }
+    // A meal link says something about dining, even when the listing is a DJ set.
+    private func cues(_ note:GuidePreference) -> [String] {
+        if note.action == .menu || note.action == .tables {
+            return note.tags.filter { $0 == "lunch" || $0 == "dinner" }
+        }
+        return note.tags
+    }
+
+    // Match the activity behind a choice. A setting or soundtrack on its own
+    // is too broad (a dance set, a recital and a dinner can all say "music").
+    private func activity(_ tags:[String]) -> String? {
+        if tags.contains("music") && tags.contains("dance") { return "Music & dancing" }
+        if tags.contains("dinner") { return "Dinner" }
+        if tags.contains("lunch") { return "Lunch" }
+        if tags.contains("culture") { return tags.contains("music") ? "Performing arts" : "Arts" }
+        if tags.contains("sailing") { return "Sailing" }
+        if tags.contains("beach") && tags.contains("sunset") { return "Beach at sunset" }
+        if tags.contains("live") && tags.contains("music") { return "Live music" }
+        return nil
+    }
+    private func compatible(_ a:[String], _ b:[String]) -> Bool {
+        func opposite(_ x:String,_ y:String) -> Bool {
+            a.contains(x) && b.contains(y) || a.contains(y) && b.contains(x)
+        }
+        return !opposite("deep","disco") && !opposite("relaxed","dance")
+    }
+    private func signal(_ hits:[GuidePreference]) -> (score:Int,why:String)? {
         let total = hits.reduce(0) { $0 + $1.action.weight }
         guard total >= 3 || hits.count >= 2 else { return nil }
         let reason = hits.contains { $0.action == .more } ? "You asked for more"
@@ -80,7 +105,7 @@ struct ReaderTaste: Codable, Equatable {
     var themes: [String] {
         let interests = strongest
         return Self.interests.compactMap { interest -> (String,Int)? in
-            guard let signal = signal(interest.0,from:interests) else { return nil }
+            guard let signal = signal(interests.filter { cues($0).contains(interest.0) }) else { return nil }
             return (interest.1,signal.score)
         }.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }.prefix(3).map(\.0)
     }
@@ -89,8 +114,11 @@ struct ReaderTaste: Codable, Equatable {
     /// underlying editorial order or loosen someone’s stated constraints.
     func suggestion(in entries:[GuideEvent], saved:Set<String>, brief:GuideBrief?, now:Date) -> (event:GuideEvent,reason:String)? {
         guard !notes.isEmpty else { return nil }
-        let interests = strongest
-        var best: (event:GuideEvent, reason:String, score:Int)?
+        let interests = strongest.map { note in
+            let tags = cues(note)
+            return (note:note,tags:tags,kind:activity(tags))
+        }
+        var best: (event:GuideEvent, reason:String, score:Int, shared:Int)?
         for event in entries {
             guard !saved.contains(event.id), choice(for:event) != .less, !event.hasBarryPortrait,
                   event.programme.basis != "reported", !event.daytimeToCheck(now) else { continue }
@@ -105,12 +133,19 @@ struct ReaderTaste: Codable, Equatable {
                 guard m.fit != .outside, brief.tastes.isSubset(of:event.programme.tags) else { continue }
             }
             let programme = event.programme.occurrenceKey ?? event.programme.id
-            for (tag,name) in Self.interests where event.programme.tags.contains(tag) {
-                guard let hit = signal(tag,from:interests,excluding:programme) else { continue }
-                if best == nil || hit.score > (best?.score ?? 0) {
-                    best = (event,name+" · "+hit.why,hit.score)
-                }
+            let tags = Self.interests.compactMap { event.programme.tags.contains($0.0) ? $0.0:nil }
+            guard let kind = activity(tags) else { continue }
+            let support = interests.filter {
+                $0.kind == kind && $0.note.programme != programme && compatible($0.tags,tags)
             }
+            guard let hit = signal(support.map(\.note)) else { continue }
+            // Break ties with shared details, then keep the original editorial order.
+            let shared = support.map { $0.tags.filter(tags.contains).count }.max() ?? 0
+            if let best, best.score > hit.score || best.score == hit.score && best.shared >= shared { continue }
+            let style = Self.interests.first { tag,_ in
+                (tag == "deep" || tag == "disco") && tags.contains(tag) && support.contains { $0.tags.contains(tag) }
+            }
+            best = (event,(style?.1 ?? kind)+" · "+hit.why,hit.score,shared)
         }
         return best.map { ($0.event,$0.reason) }
     }

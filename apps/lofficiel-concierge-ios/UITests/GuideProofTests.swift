@@ -130,6 +130,38 @@ final class GuideProofTests: XCTestCase {
         XCTAssertFalse(last.exists)
     }
 
+    func testOneDanceSaveDoesNotPromoteAnUnrelatedDinner() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "01:11"
+        app.launch()
+        tap("guide.view")
+        tap("guide.preferences")
+        switchOption("choices.personalise",from:"0")
+        XCTAssertEqual(app.switches["choices.share"].firstMatch.value as? String,"0")
+        tap("Close")
+        tap("guide.artist")
+        tap("guide.save.barry-guy-gerber@2026-12-26")
+        tap("Close event")
+        XCTAssertTrue(app.buttons["guide.artist"].firstMatch.waitForExistence(timeout:4))
+        let pick = app.buttons["guide.suggestion"].firstMatch
+        let piano = app.buttons["guide.row.piano@2026-12-15"].firstMatch
+        XCTAssertTrue(piano.waitForExistence(timeout:5))
+        XCTAssertFalse(pick.exists)
+        capture("Piano stays on the page")
+        tap("Choose a date")
+        let day = app.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@", "28 Dec")).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout:5))
+        day.tap()
+        XCTAssertTrue(pick.waitForExistence(timeout:5))
+        XCTAssertTrue(pick.label.contains("Black Coffee"),pick.label)
+        XCTAssertTrue(pick.label.localizedCaseInsensitiveContains("Music & dancing"))
+        capture("From Gerber to Black Coffee")
+        pick.tap()
+        XCTAssertTrue(app.buttons["guide.save."+black].firstMatch.waitForExistence(timeout:5))
+        tap("Close event")
+    }
+
     func testGuyGerberPhotoOpensFromTheGuide() {
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
         app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "22:25"
