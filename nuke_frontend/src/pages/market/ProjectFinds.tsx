@@ -83,6 +83,8 @@ function Coverage({ sample: s, asOf, current }: { sample: ProjectCoverage; asOf:
       {current < s.matching && ' Showing ' + current + ' from the first ' + Math.min(200, s.matching) + ' after checking links and dates.'}</p>
     <p>{Object.entries(s.by_source).map(([id, n]) => sourceName(id) + ' ' + n).join(' · ')}</p>
     <p>{s.by_call.donor} donor candidates · {s.by_call.project} project candidates · {s.by_call.open} unclear</p>
+    <p>We show asking prices in US dollars. This feed gives us amounts without currency codes.
+      Confirm the currency in the original ad.</p>
     <p>We look for usable components on donor cars and a specific repair on projects.
       A running engine helps either case. A lower ask breaks ties, then a more recent sighting.
       A seller’s label alone leaves the call open. This first pass can miss context. Check the original before deciding.</p>

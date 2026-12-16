@@ -21,6 +21,52 @@ function ad(n = 1, changes: Partial<Assessment> = {}) {
 }
 
 describe('project assessment contract', () => {
+  it('explains why a higher ask leads without making it a value estimate', () => {
+    const truck = readProject({ ...ad(1, { priority: 3, whole: false, seller: 'parts',
+      facts: ['running','body','clean_title','frame'] }), asking_price: 750 }, now, now)!;
+    const shell = readProject({ ...ad(3, { priority: 2, whole: false, seller: 'parts',
+      facts: ['body','missing_pair'] }), asking_price: 300 }, now, now)!;
+    const first = donorPair([truck, shell], false)!;
+    expect(first.items).toEqual([truck, shell]);
+    expect(first.label).toBe('Why start with the higher ask?');
+    expect(first.reason).toContain('The $450 gap assumes US dollars.');
+    expect(assessmentReceipt(truck.review)).toContain('US dollars assumed.');
+    expect(citation(truck, null)).toContain('US dollars assumed.');
+    expect(clip(truck).receipt?.text).toContain('US dollars assumed.');
+    expect(first.question).toBe('Why rank $750 above $300?');
+    expect(first.reason).toMatch(/both sellers.*bodywork.*running engine.*frame/i);
+    expect(first.reason).not.toMatch(/worth|premium|drive it|fits|more valuable/i);
+    const warned = { ...truck, make: 'Toyota', review: { ...truck.review, unsafe_frame: true as const } };
+    expect(donorPair([warned, shell], false)?.reason).toMatch(/Toyota.*running engine.*warns against driving/i);
+    const impact = { ...warned, review: { ...warned.review, facts: ['running','body','impact'] as Assessment['facts'] } };
+    expect(donorPair([impact, shell], false)?.reason).not.toContain('warns against driving');
+    expect(donorPair([truck, shell], true)?.reason).toBeNull();
+    expect(donorPair([shell, truck], false)?.reason).toBeNull();
+    const priced = (price: number) => ({ ...truck, row: { ...truck.row, asking_price: price } });
+    expect(donorPair([priced(300), shell], false)?.reason).toBeNull();
+    expect(donorPair([priced(300.01), shell], false)?.reason).toContain('The $0.01 gap assumes US dollars.');
+    expect(donorPair([priced(3450.99), shell], false)?.question).toBe('Why rank $3,450.99 above $300?');
+    expect(donorPair([priced(300.001), shell], false)?.reason).toBeNull();
+    expect(donorPair([priced(NaN), shell], false)?.reason).toBeNull();
+    const same = { ...shell, review: { ...truck.review, priority: 2 } };
+    expect(donorPair([truck, same], false)?.reason).toBeNull();
+  });
+
+  it('distinguishes a reported rebuild, bodywork and a whole-car offer in higher asks', () => {
+    const car = (i: number, priority: number, facts: Assessment['facts'], whole = false) =>
+      readProject(ad(i, { priority, facts, whole }), now, now)!;
+    const runs = car(3, 2, ['running','impact']);
+    const gearbox = car(1, 3, ['running','rebuilt_gearbox','impact']);
+    const panels = car(2, 3, ['running','body','impact']);
+    const whole = car(4, 1, ['frame'], true);
+    const bare = car(5, 0, ['missing_pair']);
+    expect(donorPair([gearbox, runs], false)?.reason).toMatch(/both sellers.*engine.*rebuilt transmission/i);
+    expect(donorPair([panels, runs], false)?.reason).toMatch(/both sellers.*engine.*bodywork/i);
+    expect(donorPair([runs, whole], false)?.reason).toContain('running engine');
+    expect(donorPair([whole, bare], false)?.reason).toMatch(/whole/i);
+    expect(donorPair([whole, { ...bare, review: whole.review }], false)?.reason).toBeNull();
+  });
+
   it('keeps the first two visible donors and attributes a price tiebreak only in reader order', () => {
     const shell = readProject(ad(6, { priority: 2, seller: 'parts', facts: ['missing_pair', 'body'] }), now, now)!;
     const motor = readProject(ad(3, { priority: 2, seller: 'options', facts: ['running', 'impact'] }), now, now)!;

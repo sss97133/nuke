@@ -9,7 +9,7 @@ import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
 import { ageOf, fullAskCount, listingCautions, sellerRole, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
-import { assessment, otherModelCalls, question, reason, reported, seller } from './projectRead';
+import { askUnit, assessment, otherModelCalls, question, reason, reported, seller } from './projectRead';
 import { useFindsHistory } from './useFinds';
 import { clockLabel, hour, money, nameOf, related, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
@@ -215,7 +215,7 @@ function AskEvidence({ item, now, evidence, reviewPending }: {
       <p>{reason(review)}</p>
       {seller(review) && <p>Seller · {seller(review)}</p>}
       {reported(review) && <p>Ad reports · {reported(review)}</p>}
-      <small>Based on the ad. No independent inspection.</small>
+      <small>Based on the ad. No independent inspection. {askUnit}</small>
     </div>}
     {comparison && market && asked && <div className="df-comparison">
       {!unconfirmed && !review && <>
