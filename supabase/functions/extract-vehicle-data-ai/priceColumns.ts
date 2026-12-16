@@ -79,6 +79,10 @@ export function listingStateRefresh(
   row: Record<string, unknown>,
   cols: ListingStateColumns,
   version: string,
+  opts: {
+    /** The stored asking_price is this auction page's schema.org offer, which the page does not present as an ask. */
+    storedAskIsAuctionOffer?: boolean
+  } = {},
 ): Record<string, unknown> {
   const ours = typeof row.extractor_version === 'string' && row.extractor_version.startsWith('extract-vehicle-data-ai:')
   if (!ours) return {}
@@ -87,6 +91,9 @@ export function listingStateRefresh(
   const want: Record<string, unknown> = {}
   if (legacy) want.asking_price = cols.asking_price
   else if (cols.asking_price) want.asking_price = cols.asking_price
+  // 1.6: a 1.5 row can hold an auction page's schema.org offer as its ask (ACC 1932 Ford coupe: ask 94,000, current bid
+  // 35,000). When the page proves that, the re-run clears it, but only while the stored ask is still that offer.
+  else if (opts.storedAskIsAuctionOffer && cols.asking_price === null && row.asking_price != null) want.asking_price = null
   if (cols.high_bid) want.high_bid = cols.high_bid
   const alreadySold = row.sale_status === 'sold' || row.auction_outcome === 'sold'
   if (!alreadySold) {

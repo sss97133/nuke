@@ -95,6 +95,8 @@ interface Script {
   byVin?: { id: string } | null;
   byUrl?: { id: string } | null;
   byListing?: { id: string } | null;
+  /** import_queue row for this listing_url. */
+  queueRow?: { vehicle_id: string | null } | null;
   /** Insert answers 23505 and the vehicle exists only for lookups made after it. */
   holderAfterRefusal?: { id: string };
   row?: Record<string, unknown> | null;
@@ -115,6 +117,7 @@ function stubClient(script: Script) {
       if (script.throwOnInsert) throw new Error("connection reset by peer");
       return Promise.resolve(script.insert ?? { data: { id: "new-vehicle" }, error: null });
     }
+    if (call.table === "import_queue") return Promise.resolve({ data: script.queueRow ?? null, error: null });
     if (call.op === "update") {
       if (script.throwOnUpdate) throw new Error("connection reset by peer");
       return Promise.resolve(script.update ?? { error: null });
@@ -233,7 +236,7 @@ Deno.test("a new vehicle is created with the ask in asking_price and sale_price 
   equal(payload.sale_price, null);
   equal(payload.source, "craigslist");
   equal(payload.discovery_source, "craigslist");
-  equal(payload.extractor_version, "extract-vehicle-data-ai:1.5");
+  equal(payload.extractor_version, "extract-vehicle-data-ai:1.7");
   equal(normalized.sold_price, 31000); // still in the extraction, so the observation keeps it for a later sale writer
   equal(lines.log, ["[extract-vehicle-data-ai] Created vehicle: veh-1"]);
   equal(lines.error.length, 0);
@@ -295,11 +298,12 @@ Deno.test("a gap-fill UPDATE that throws is logged as a failure too", async () =
   assert(!lines.log.some((line) => line.includes("Gap-filled")), "a thrown update is never logged as Gap-filled");
 });
 
-Deno.test("an existing vehicle is found by VIN first, then by discovery_url", async () => {
-  const byVin = stubClient({ byVin: { id: "veh-vin" }, byUrl: { id: "veh-url" }, row: { id: "veh-vin" } });
+Deno.test("1.7: a vehicle holding this listing URL is found before a VIN held by another source's vehicle", async () => {
+  const byVin = stubClient({ byVin: { id: "veh-vin" }, byUrl: { id: "veh-url" }, row: { id: "veh-url" } });
   const first = await writeVehicle(byVin.client, { normalized: extraction({ vin: "1GCEK14T5XZ123456" }), url: URL_1 }, stubLog().log);
   assert(first.ok, "found");
-  equal(first.vehicleId, "veh-vin");
+  equal(first.vehicleId, "veh-url");
+  equal(inserts(byVin.calls).length, 0);
   const byUrl = stubClient({ byUrl: { id: "veh-url" }, row: { id: "veh-url" } });
   const second = await writeVehicle(byUrl.client, { normalized: extraction(), url: URL_1 }, stubLog().log);
   assert(second.ok, "found");
@@ -350,7 +354,7 @@ Deno.test("a new vehicle from a live auction is written with the bid in high_bid
   equal(p.asking_price, null);
   equal(p.high_bid, 326000);
   equal(p.sale_status, "auction_live");
-  equal(p.extractor_version, "extract-vehicle-data-ai:1.5");
+  equal(p.extractor_version, "extract-vehicle-data-ai:1.7");
 });
 
 Deno.test("a new vehicle from a sold page is written sold, with the stated sale price", async () => {
@@ -394,7 +398,7 @@ Deno.test("re-extraction corrects the bid this extractor once wrote as an asking
   equal(patch.asking_price, null);
   equal(patch.high_bid, 12500);
   equal(patch.sale_status, "auction_live");
-  equal(patch.extractor_version, "extract-vehicle-data-ai:1.5");
+  equal(patch.extractor_version, "extract-vehicle-data-ai:1.7");
 });
 
 Deno.test("another source's row is gap-filled and nothing more: its prices and status are not refreshed", () => {
@@ -425,17 +429,60 @@ Deno.test("1.5: a bid copied into the legacy price column is cleared when the ro
   await writeVehicle(client, { normalized, url: URL_1 }, stubLog().log);
   const patch = updates(calls)[0].payload!;
   equal("price" in patch && patch.price === null, true);
-  equal(patch.extractor_version, "extract-vehicle-data-ai:1.5");
+  equal(patch.extractor_version, "extract-vehicle-data-ai:1.7");
 });
 
 Deno.test("1.5: the legacy price is left alone when it is not the bid, when the page states an ask, on a sale, or on another source's row", () => {
   const live = listingStateColumns(resolved({ state: "auction_live", current_bid: 800000 }));
   const base = { id: "v", extractor_version: "extract-vehicle-data-ai:1.3", asking_price: null, high_bid: 800000, sale_price: null };
-  equal(listingStateRefresh({ ...base, price: 750000 }, live, "extract-vehicle-data-ai:1.5").price, undefined);
-  equal(listingStateRefresh({ ...base, price: 800000, asking_price: 800000 }, live, "extract-vehicle-data-ai:1.5").price, undefined);
-  equal(listingStateRefresh({ ...base, price: 800000, sale_status: "sold" }, live, "extract-vehicle-data-ai:1.5").price, undefined);
-  equal(listingStateRefresh({ ...base, price: 800000, extractor_version: "extract-bat-core:4" }, live, "extract-vehicle-data-ai:1.5"), {});
+  equal(listingStateRefresh({ ...base, price: 750000 }, live, "extract-vehicle-data-ai:1.7").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000, asking_price: 800000 }, live, "extract-vehicle-data-ai:1.7").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000, sale_status: "sold" }, live, "extract-vehicle-data-ai:1.7").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000, extractor_version: "extract-bat-core:4" }, live, "extract-vehicle-data-ai:1.7"), {});
   const ask = listingStateColumns(resolved({ asking_price: 800000 }));
-  equal(listingStateRefresh({ ...base, price: 800000, high_bid: null }, ask, "extract-vehicle-data-ai:1.5").price, undefined);
-  equal(listingStateRefresh({ ...base, price: 800000 }, live, "extract-vehicle-data-ai:1.5").price, null);
+  equal(listingStateRefresh({ ...base, price: 800000, high_bid: null }, ask, "extract-vehicle-data-ai:1.7").price, undefined);
+  equal(listingStateRefresh({ ...base, price: 800000 }, live, "extract-vehicle-data-ai:1.7").price, null);
+});
+
+Deno.test("1.6: a 1.5 row holding an ACC auction's schema.org offer as its ask is cleared on re-run, and the bid lands in high_bid", async () => {
+  const row = { id: "veh-acc", extractor_version: "extract-vehicle-data-ai:1.5", asking_price: 94000, high_bid: 35000, sale_status: "available", sale_price: null, price: null };
+  const { client, calls } = stubClient({ byUrl: { id: "veh-acc" }, row });
+  const normalized = extraction({ price: null, listing_prices: resolved({ state: "auction_live", current_bid: 35000 }) });
+  await writeVehicle(client, { normalized, url: URL_1, auctionOfferNotAsk: 94000 }, stubLog().log);
+  const patch = updates(calls)[0].payload!;
+  equal("asking_price" in patch && patch.asking_price === null, true);
+});
+
+Deno.test("1.6: a stored ask that is not the auction's offer, or a page with no such offer, is left alone", () => {
+  const live = listingStateColumns(resolved({ state: "auction_live", current_bid: 35000 }));
+  const row = { id: "v", extractor_version: "extract-vehicle-data-ai:1.5", asking_price: 50000, high_bid: 35000, sale_status: "auction_live" };
+  equal(listingStateRefresh(row, live, "extract-vehicle-data-ai:1.7", { storedAskIsAuctionOffer: false }), {});
+  equal(listingStateRefresh(row, live, "extract-vehicle-data-ai:1.7"), {});
+  equal(listingStateRefresh({ ...row, extractor_version: "extract-bat-core:4" }, live, "extract-vehicle-data-ai:1.7", { storedAskIsAuctionOffer: true }), {});
+});
+
+Deno.test("1.7: with no URL match, the VIN still finds the vehicle; with neither, a new vehicle is created", async () => {
+  const byVin = stubClient({ byVin: { id: "veh-vin" }, row: { id: "veh-vin" } });
+  const r = await writeVehicle(byVin.client, { normalized: extraction({ vin: "1GCEK14T5XZ123456" }), url: URL_1 }, stubLog().log);
+  assert(r.ok, "found");
+  equal(r.vehicleId, "veh-vin");
+  const none = stubClient({});
+  const c = await writeVehicle(none.client, { normalized: extraction({ vin: "1GCEK14T5XZ123456" }), url: URL_1 }, stubLog().log);
+  assert(c.ok, "created");
+  equal(inserts(none.calls).length, 1);
+});
+
+Deno.test("1.7: the queue row's vehicle_id names the vehicle when neither URL column matches", async () => {
+  const q = stubClient({ queueRow: { vehicle_id: "veh-queued" }, byVin: { id: "veh-vin" }, row: { id: "veh-queued" } });
+  const r = await writeVehicle(q.client, { normalized: extraction({ vin: "1GCEK14T5XZ123456" }), url: URL_1 }, stubLog().log);
+  assert(r.ok, "found");
+  equal(r.vehicleId, "veh-queued");
+  equal(inserts(q.calls).length, 0);
+});
+
+Deno.test("1.7: a listing_url match beats the VIN (the ACC lot whose VIN sits on an older eBay vehicle)", async () => {
+  const l = stubClient({ byListing: { id: "veh-acc" }, byVin: { id: "veh-ebay" }, row: { id: "veh-acc" } });
+  const r = await writeVehicle(l.client, { normalized: extraction({ vin: "1GCEK14T5XZ123456" }), url: URL_1 }, stubLog().log);
+  assert(r.ok, "found");
+  equal(r.vehicleId, "veh-acc");
 });

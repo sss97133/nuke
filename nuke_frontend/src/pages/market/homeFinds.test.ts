@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { reading } from './discoveryGuide';
 import { citation, clip, cues, noteUrl, pagesFrom, readingList } from './findNotebook';
 import { arrange, descriptionFor, hour, profileFromKey, readAuctions, readClassified, readClassifieds, readLot, related } from './homeFinds';
 import type { AskRow } from './useAskBoard';
@@ -27,6 +28,17 @@ function classified(n: number): AskRow {
 }
 
 describe('a discovery always belongs to its source listing', () => {
+  it('returns to an auction topic with a different story after a deliberate source check', () => {
+    const family = readLot(lot(1), now, now)!;
+    const first = readLot(lot(2, '1964 Ford Galaxie Project'), now, now)!;
+    const another = readLot(lot(3, '1964 Ford Galaxie Project'), now, now)!;
+    const seen = [{ id: first.id, year: first.year, make: 'ford', model: 'galaxie', family: '', at: now }];
+    const opening = (inspect: boolean) => arrange([family, first, another], [], now, seen, [], reading(first, inspect));
+    expect(opening(false).lead[0]).toBe(family);
+    expect(opening(true).lead[0]).toBe(another);
+    expect(arrange([family, another], [], now, seen, [], reading(first, true)).lead[0]).toBe(family);
+  });
+
   it('distinguishes a family, an owner, a project and a mileage claim', () => {
     const a = readLot(lot(1), now, now)!;
     expect(a.headline).toBe('42 years in one family.');
@@ -124,15 +136,18 @@ describe('a discovery always belongs to its source listing', () => {
     expect(descriptionFor(item, history(line), now)?.ownershipQuestion).toBeUndefined();
     const account = descriptionFor(item, reported(), now);
     expect(item.headline).toBe('26 years with one owner?');
+    expect(account?.purchasePrefix).toBe(check.purchase_prefix);
     expect(account?.ownershipQuestion).toBe('Was ownership continuous from 1986 to the 2026 auction?');
     const cited = citation(item, account);
     for (const fragment of [item.title, line, 'Nuke asks · ' + account!.ownershipQuestion, '#listing-' + id(4)]) expect(cited).toContain(fragment);
     expect(cited).not.toContain('40 years');
     for (const change of [{ basis: 'other' }, { vehicle_id: id(8) }, { title: item.title + ' changed' },
       { title_years: 40 }, { ends_at: iso(2) }, { vehicle_updated_at: iso(1) }, { vehicle_updated_at: '?' },
-      { source_observation_id: id(6) }, { purchase_year: '1986' }, { auction_year: 2030 },
+      { source_observation_id: id(6) }, { purchase_year: '1986' }, { purchase_year: 1985 }, { auction_year: 2030 },
       { purchase_prefix: '' }, { purchase_prefix: 'A different account.' }]) {
-      expect(descriptionFor(item, reported(change), now)?.ownershipQuestion).toBeUndefined();
+      const invalid = descriptionFor(item, reported(change), now);
+      expect(invalid?.ownershipQuestion).toBeUndefined();
+      expect(invalid?.purchasePrefix).toBeUndefined();
     }
     expect(descriptionFor(item, reported({}, line.replace('1986', '2000')), now)?.ownershipQuestion).toBeUndefined();
     expect(descriptionFor(item, reported(), now + hour)?.ownershipQuestion).toBeUndefined();

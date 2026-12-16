@@ -1,8 +1,10 @@
 import type { Assessment } from '../../lib/projectBoard';
+import type { Step } from './discoveryGuide';
+import { filterProjects } from './projectRead';
 import { titleFacts } from '../../lib/discoveryBoard';
-import { listingDescriptionsFromSpecs, listingDescriptionText, listingOwnershipQuestion } from '../../components/vehicle/listingDescriptions';
+import { listingDescriptionsFromSpecs, listingDescriptionText, listingOwnershipEvidence } from '../../components/vehicle/listingDescriptions';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
-import { currentLead, rankFinds, type Look } from './finds';
+import { currentLead, historyWindowMs, profileFromKey, rankFinds, uuid, type Look } from './finds';
 import { listingAgeLabel, listingPrice, tidyName } from './listingLabels';
 import type { AskRow } from './useAskBoard';
 import { sourceLink } from './useCapturedListings';
@@ -34,7 +36,7 @@ export type Project = Ask & { review: Assessment };
 export type Find = Auction | Ask;
 
 export const hour = 3600_000;
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+export { profileFromKey };
 const parts = /\b(?:body cart|parts only|for parts|part(?:ing|ed) out|wheel set|wheels and tires|engines? only|rolling chassis|kits? only|hardtop only|washer nozzles?|wanted|service manual|repair service|literature|brochures?|tool kits?|posters?|memorabilia|scale model|pedal car|replica sign|neon sign)\b/i;
 const component = /\b(?:fiberglass top|intercooler|floor mats?|body panels?|parts|carburetors?|tailgates?|bumpers?|fenders?|interior|seat covers?|grilles?|wheels?|headlights?|doors?|dash pads?|axles?|windshields?|exhaust system|wiper motor|frames?)\s*$/i;
 export const nameOf = (f: Pick<Entry, 'year' | 'make' | 'model'>) => [f.year, f.make, f.model].join(' ');
@@ -42,12 +44,6 @@ export const money = (dollars: number) => '$' + dollars.toLocaleString('en-US', 
 
 export function keyFor(id: string, url: string, event?: string) {
   return event ? 'ask.' + id + '.' + event : 'lot.' + id + '.' + new URL(url).pathname.split('/')[2];
-}
-
-export function profileFromKey(key: string) {
-  const [kind, id, lot, extra] = key.split('.');
-  return extra == null && uuid.test(id) && ((kind === 'lot' && /^[\w-]{1,250}$/.test(lot || '')) ||
-    (kind === 'ask' && uuid.test(lot))) ? '/vehicle/' + id : null;
 }
 
 // The observation page shows a restricted field projection. The preserved
@@ -190,7 +186,16 @@ export function readClassifieds(rows: DiscoveryOffer[], looks: Look[], now: numb
   return [...new Set([...first, ...older, ...ranked.map(c => byEvent.get(c.row.event_id)!), ...qualified])];
 }
 
-export function arrange(auctions: Auction[], asks: Ask[], now: number, interests: Look[] = [], openingAds: string[] = []) {
+// Follow a deliberately chosen scope with one more car on the next visit.
+// This is an example from the existing home board, never a US ranking.
+// Neither a seller label nor a low price is a substitute for an assessment.
+export function followProjects(step?: Step) {
+  return step?.kind === 'browse' || step?.kind === 'compare' ||
+    (step?.kind === 'source' && step.filters !== undefined);
+}
+
+export function arrange(auctions: Auction[], asks: Ask[], now: number, interests: Look[] = [],
+  openingAds: string[] = [], step?: Step) {
   const used = new Set<string>();
   const urls = new Set<string>();
   const take = (rows: Find[], count: number) => {
@@ -209,8 +214,16 @@ export function arrange(auctions: Auction[], asks: Ask[], now: number, interests
   const opening = take(openingAds.flatMap(key => asks.find(f => f.key === key) ?? []), 3);
   // Feature different stories. Prefer near-term deadlines within each
   // subject, with long holds ahead of unquantified claims in that window.
-  const recent = interests.filter(l => l.at <= now && now - l.at < 7 * 24 * hour);
+  const recent = interests.filter(l => l.at <= now && now - l.at < historyWindowMs);
   const seen = new Set(recent.map(l => l.id));
+  if (!opening.length && followProjects(step) && step && 'filters' in step) {
+    const skip = new Set(seen);
+    const previous = step.kind === 'compare' ? step.cars : step.kind === 'source' ? [step.car] : [];
+    for (const car of previous) skip.add(car.key.split('.')[1]);
+    const pool = asks.filter((a): a is Project => !!a.review && !skip.has(a.id));
+    const { shown } = filterProjects(pool, new URLSearchParams(step.filters));
+    opening.push(...take(shown, 1));
+  }
   const score = (f: Auction) => {
     const familiar = recent.slice(0, 4).some(l => f.make.toLowerCase() === l.make && l.year && Math.abs(f.year - l.year) <= 15);
     return (seen.has(f.id) ? 10000 : 0) + Math.floor((f.end - now) / (24 * hour)) * 100 - f.years - (familiar ? 120 : 0);
@@ -219,6 +232,12 @@ export function arrange(auctions: Auction[], asks: Ask[], now: number, interests
   const lead = (['family', 'project', 'held', 'original', 'miles'] as const)
     .flatMap(t => take(sorted.filter(f => f.themes[0] === t), 1))
     .sort((a,b) => Number(seen.has(a.id)) - Number(seen.has(b.id)));
+  if (step?.kind === 'source') {
+    const prior = auctions.find(a => a.key === step.car.key);
+    const topic = prior?.themes.find(t => t !== 'closing');
+    const index = topic ? lead.findIndex(f => f.themes.includes(topic) && !seen.has(f.id)) : -1;
+    if (index > 0) lead.unshift(...lead.splice(index, 1));
+  }
   lead.unshift(...opening);
   if (!lead.length) lead.push(...take([...auctions, ...asks], 3));
   const sections = (['classified', 'project', 'family', 'held', 'original', 'miles', 'closing'] as const)
@@ -246,6 +265,7 @@ export type Excerpt = {
   text: string;
   detail?: string;
   ownershipQuestion?: string;
+  purchasePrefix?: string;
   // Only short, verbatim condition phrases can travel with a saved ask.
   caution?: string;
   observation: string;
@@ -357,8 +377,8 @@ export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | 
   const first = copy.length > 550 ? pair.slice(0, 1) : pair;
   if (first[0].length > 550) return null;
   const detail = storyDetail(f, first);
-  const ownershipQuestion = listingOwnershipQuestion(specs, row, f, detail, now);
-  return { text: first.join(' '), detail, ownershipQuestion, ...receipt };
+  const ownership = listingOwnershipEvidence(specs, row, f, detail, now);
+  return { text: first.join(' '), detail, ...ownership, ...receipt };
 }
 
 export function clockLabel(item: Find, now: number) {

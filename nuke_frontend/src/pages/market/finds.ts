@@ -1,6 +1,15 @@
 import type { AskRow } from './useAskBoard';
 
 const hour = 3600_000;
+export const historyWindowMs = 7 * 24 * hour;
+export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export function profileFromKey(key: string) {
+  const [kind, id, lot, extra] = key.split('.');
+  return extra == null && uuid.test(id) && ((kind === 'lot' && /^[\w-]{1,250}$/.test(lot || '')) ||
+    (kind === 'ask' && uuid.test(lot))) ? '/vehicle/' + id : null;
+}
+
 const clean = (s?: string | null) => s?.trim().toLowerCase().replace(/[\s-]+/g, ' ') ?? '';
 export type Look = {
   id: string; make: string; model: string; family: string; year: number | null; at: number;
@@ -19,7 +28,7 @@ export function remember(looks: Look[], car: Subject, now: number): Look[] {
   const make = clean(car.make);
   if (!car.id || !make || make === 'unknown') return looks;
   const entry = { id: car.id, make, model: clean(car.model), family: clean(car.family), year: car.year ?? null, at: now };
-  return [entry, ...looks.filter(x => x.id !== entry.id && x.at <= now && now - x.at < 7 * 24 * hour)].slice(0, 24);
+  return [entry, ...looks.filter(x => x.id !== entry.id && x.at <= now && now - x.at < historyWindowMs)].slice(0, 24);
 }
 
 export function shownRecently(value: string | null | undefined, now: number, hours: number) {
@@ -83,7 +92,7 @@ function match(row: AskRow, looks: Look[]) {
 // Give the first two places to the strongest affinity. Leave every third
 // one open to a different source or family. Never use photo volume.
 export function rankFinds(pool: AskRow[], history: Look[], now: number, take = 6) {
-  const looks = history.filter(l => l.at <= now && now - l.at < 7 * 24 * hour);
+  const looks = history.filter(l => l.at <= now && now - l.at < historyWindowMs);
   const seen = new Set(looks.map(l => l.id));
   const candidates = pool.flatMap(row => {
     if (!currentLead(row, now) || seen.has(row.vehicle_id)) return [];

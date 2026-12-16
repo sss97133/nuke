@@ -32,8 +32,8 @@ function Preview({ item: s, order }: { item: FieldSource; order: number }) {
   </section>;
 }
 
-export default function FieldNote({ page, initial, book, close }: {
-  page?: Page; initial?: Reference[]; book: Notebook; close: () => void;
+export default function FieldNote({ page, initial, question, book, close }: {
+  page?: Page; initial?: Reference[]; question?: string; book: Notebook; close: () => void;
 }) {
   const [base, setBase] = useState(page);
   const [title, setTitle] = useState(page?.title || '');
@@ -93,7 +93,8 @@ export default function FieldNote({ page, initial, book, close }: {
         {result && <p role="status">{result}</p>}
       </> : <>
         <h2>Field note</h2>
-        <p>{initial ? 'Write what you found in the comparison. You can change the evidence below.'
+        <p>{initial?.length === 1 ? 'Start with the saved source. Choose which evidence to include below.'
+          : question ? question + ' You can change the evidence below.'
           : 'Write what you found, then choose the evidence in reading order.'} Nothing is published.</p>
         <label className="df-field-text">Title
           <input autoComplete="off" maxLength={150} value={title} onChange={e => setTitle(e.target.value)}

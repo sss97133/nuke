@@ -36,9 +36,12 @@ const draw = (path = '/') => act(() => root.render(
     <QueryClientProvider client={client}>
       <Link to="/?tab=notebook">Notebook</Link>
       <Discover />
+      <Link to="/" className="back-home">Discover</Link>
     </QueryClientProvider>
   </MemoryRouter>));
 const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
+const history = (id = '') => JSON.parse(sessionStorage.getItem(visitor(id)) ?? 'null');
+const reminder = () => host.querySelector<HTMLAnchorElement>('.df-reminder a');
 
 function prime(id = '', auctions = [lot(1), lot(2)]) {
   const key = ['discover', visitor(id)];
@@ -86,6 +89,176 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('lets a visitor explore first and only advances to a note after an intentional source check', async () => {
+  prime('', [lot(1), { ...lot(2), title: '1975 Ford F-100 Project' }]);
+  await draw();
+  await click('[aria-label="Next story"]');
+  await click('[aria-label="Previous story"]');
+  expect(history()).toBeNull();
+  expect(reminder()).toBeNull();
+  await click('.df-feature-photo');
+  await click('dialog [aria-label="Close"]');
+  expect(reminder()?.textContent).toContain('Check the ownership dates');
+  const first = reminder()?.href;
+  await click('.df-reminder a');
+  expect(host.querySelector('dialog .df-proof')?.textContent).toContain(quote);
+  expect(host.querySelector('dialog .df-evidence[open]')).not.toBeNull();
+  await click('dialog [aria-label="Close"]');
+  expect(reminder()?.textContent).toContain('What could confirm the dates?');
+  expect(reminder()?.href).toBe(first);
+  await click('.df-reminder a');
+  expect(document.activeElement).toBe(host.querySelector('dialog h2'));
+  expect(host.querySelector<HTMLTextAreaElement>('#find-note')!.value).toBe('');
+  await click('.df-question button');
+  const writing = host.querySelector<HTMLTextAreaElement>('#find-note')!.value;
+  expect(writing).not.toBe('');
+  expect(localStorage.getItem(notebook())).toBeNull();
+  await click('.df-note-controls button');
+  await click('dialog [aria-label="Close"]');
+  expect(reminder()?.textContent).toContain('Build a field note');
+  expect(sessionStorage.getItem(visitor())).not.toContain(writing);
+  expect(sessionStorage.getItem(visitor())).not.toContain(quote);
+  await click('.df-reminder a');
+  await vi.waitFor(() => expect(host.querySelectorAll('.df-field input[type=checkbox]:checked')).toHaveLength(1));
+  expect(pagesFrom(localStorage.getItem(notebook()))).toHaveLength(1);
+});
+
+it('keeps one exact comparison through inspecting a member, skimming a third car and returning home', async () => {
+  const { rows } = primeProjects();
+  await draw('/?tab=projects&seller=only');
+  expect(history()).toBeNull();
+  await click('.df-project-grid article:nth-child(2) .df-compare');
+  await click('.df-project-grid article:nth-child(1) .df-compare');
+  const sources = () => Array.from(host.querySelectorAll<HTMLAnchorElement>('.df-pair .df-side-row a'), a => a.href);
+  expect(sources()).toEqual([rows[1].url, rows[0].url]);
+  const step = history().progress;
+  expect(step.step).toMatchObject({ kind: 'compare', filters: 'seller=only' });
+  await click('.df-pair-cars .df-save');
+  expect(pagesFrom(localStorage.getItem(notebook()))).toHaveLength(1);
+  expect(history().progress).toEqual(step);
+  expect(JSON.stringify(step)).not.toMatch(/https:|price|observation|facts/);
+  await click('dialog .df-read');
+  await click('dialog .df-evidence summary');
+  await click('dialog [aria-label="Close"]');
+  await click('dialog [aria-label="Close"]');
+  await click('.back-home');
+  await click('.df-feature-photo');
+  await click('dialog [aria-label="Close"]');
+  expect(history().progress).toEqual(step);
+  expect(reminder()?.href).toContain('seller=only&pair=');
+  await click('.df-reminder a');
+  expect(sources()).toEqual([rows[1].url, rows[0].url]);
+  await click('dialog [aria-label="Close"]');
+  await click('.df-calls button:nth-child(2)');
+  await click('.back-home');
+  expect(reminder()?.href).toMatch(/\?tab=projects&view=donor&seller=only$/);
+  expect(reminder()?.textContent).toContain('Donors · Seller says parts only');
+});
+
+it('separates dismiss, clear and pause across viewers and keeps explicit saves independent', async () => {
+  await draw();
+  await click('.df-feature-photo');
+  await click('dialog [aria-label="Close"]');
+  viewer.id = 'signed-in';
+  prime(viewer.id);
+  await draw();
+  expect(reminder()).toBeNull();
+  viewer.id = '';
+  await draw();
+  expect(reminder()).not.toBeNull();
+  await click('[aria-label="Dismiss reminder"]');
+  expect(reminder()).toBeNull();
+  expect(history().looks).toHaveLength(1);
+  await click('.df-footer a[href="/?tab=notebook"]');
+  await click('.df-recent .df-heading button');
+  expect(history().looks).toEqual([]);
+  await click('.df-recent > button');
+  expect(history().paused).toBe(true);
+  await click('.back-home');
+  await click('.df-feature-photo');
+  await click('dialog .df-evidence summary');
+  await click('dialog .df-save');
+  await click('dialog [aria-label="Close"]');
+  expect(pagesFrom(localStorage.getItem(notebook()))).toHaveLength(1);
+  expect(history()).toEqual({ privateEbay: false, paused: true, looks: [] });
+  expect(reminder()).toBeNull();
+  await click('.df-footer a[href="/?tab=notebook"]');
+  await click('.df-recent > button');
+  expect(history().paused).toBe(false);
+  await click('.back-home');
+  await click('.df-feature-photo');
+  await click('dialog [aria-label="Close"]');
+  expect(reminder()).not.toBeNull();
+  expect(history(viewer.id).looks).toHaveLength(1);
+  expect(history('signed-in')).toBeNull();
+});
+
+it('retires the saved reminder when its page disappears and allows another question', async () => {
+  await draw();
+  await click('.df-stage .df-save');
+  expect(reminder()?.textContent).toContain('What caught your eye?');
+  await click('.df-stage .df-save');
+  expect(reminder()).toBeNull();
+  await click('.df-feature-photo');
+  await click('dialog [aria-label="Close"]');
+  expect(history().progress.step.kind).toBe('read');
+  await click('.df-stage .df-save');
+  expect(history().progress.step.kind).toBe('saved');
+  await act(() => {
+    localStorage.setItem(notebook(), '[]');
+    window.dispatchEvent(new StorageEvent('storage', { key: notebook(), newValue: '[]' }));
+  });
+  expect(history().progress).toBeUndefined();
+});
+
+it('can return to a specific archived auction and bid without recording automatic ticks or restarting', async () => {
+  vi.useFakeTimers();
+  const { lot, earlier } = edition.stories[0];
+  const episode = earlier ?? lot;
+  await draw('/?tab=archive');
+  expect(history()).toBeNull();
+  await click(earlier ? '.df-lot-row button' : '[aria-label="Play bids"]');
+  const started = history().progress;
+  await act(() => vi.advanceTimersByTimeAsync(800));
+  expect(history().progress).toEqual(started);
+  if (host.querySelector('[aria-label="Pause"]')) await click('[aria-label="Pause"]');
+  await click('[aria-label="Previous bid"]');
+  const step = history().progress.step;
+  expect(step).toMatchObject({ kind: 'replay', story: lot.id, lot: episode.id });
+  await click('.back-home');
+  expect(reminder()?.textContent).toContain('Resume at bid ' + (step.bid + 1));
+  await click('.df-reminder a');
+  expect(host.querySelector('.df-playback a')?.getAttribute('href')).toContain('lot=' + episode.id);
+  await act(() => vi.advanceTimersByTimeAsync(1200));
+  expect(host.querySelector<HTMLInputElement>('.df-playback input[type=range]')!.value).toBe(String(step.bid));
+  expect(host.querySelector('[aria-label="Play bids"]')).not.toBeNull();
+});
+
+it('keeps photo gestures, paging and saving independent as the featured car changes', async () => {
+  viewer.id = 'photo-control-paging';
+  prime(viewer.id, [lot(1), { ...lot(2), title: '1975 Ford F-100 Project' }]);
+  await draw();
+  const cover = host.querySelector('.df-stage .df-feature-photo')!;
+  const save = host.querySelector<HTMLButtonElement>('.df-stage .df-save')!;
+  const first = cover.querySelector('img')!;
+  expect(first.getAttribute('src')).toContain('truck-1');
+  expect(cover.querySelector('button')).toBeNull();
+  expect(host.querySelectorAll('.df-stage .df-lens[aria-hidden="true"]')).toHaveLength(2);
+  expect(host.querySelectorAll('.df-stage img')).toHaveLength(1);
+  expect(host.querySelector('.df-stage .df-controls [aria-live]')?.textContent).toBe('1 / 2');
+  await click('[aria-label="Next story"]');
+  expect(cover.querySelector('img')?.getAttribute('src')).toContain('truck-2');
+  expect(first.isConnected).toBe(false);
+  await click('.df-stage .df-save');
+  expect(save.getAttribute('aria-pressed')).toBe('true');
+  expect(pagesFrom(localStorage.getItem(notebook(viewer.id)))[0].url).toBe(lot(2).listingUrl);
+  await click('[aria-label="Previous story"]');
+  expect(save.getAttribute('aria-pressed')).toBe('false');
+  expect(host.querySelector('dialog')).toBeNull();
+  await click('.df-feature-photo');
+  expect(host.querySelector('dialog a.df-primary')?.getAttribute('href')).toBe(lot(1).listingUrl);
 });
 
 it('sets photo request options before a URL can start a download on return', async () => {
@@ -153,6 +326,38 @@ it('reserves the first row for late classifieds without replacing the parts cars
   expect(host.querySelectorAll('.df-shelf .df-card')).toHaveLength(2);
   expect(host.querySelectorAll('.df-archive-preview')).toHaveLength(1);
   expect(host.querySelector('.df-archive-preview img.df-photo')).toBeNull();
+});
+
+it('offers a saved search before a slow first paint and keeps the link when the live board arrives', async () => {
+  vi.useFakeTimers();
+  client.clear();
+  api.rpc.mockImplementation(() => ({ abortSignal: () => new Promise(() => {}) }));
+  sessionStorage.setItem(visitor(), JSON.stringify({ looks: [], privateEbay: false,
+    progress: { at: now - 1000, step: { kind: 'browse', filters: 'view=donor&seller=only' } } }));
+  await draw();
+  const link = reminder();
+  expect(host.querySelector('.df-placeholder')).not.toBeNull();
+  expect(link?.getAttribute('href')).toBe('/?tab=projects&view=donor&seller=only');
+  await act(() => vi.advanceTimersByTimeAsync(2100));
+  expect(host.querySelector('.df-archive-preview')).not.toBeNull();
+  expect(reminder()).toBe(link);
+  await act(async () => { prime(); await vi.advanceTimersByTimeAsync(40); });
+  expect(host.querySelector('.df-feature')).not.toBeNull();
+  expect(host.querySelectorAll('.df-reminder')).toHaveLength(1);
+  expect(reminder()).toBe(link);
+});
+
+it('does not turn a missing listing into a completed source check', async () => {
+  const absent = readLot(lot(6), now, now)!;
+  const { key, year, make, model } = absent;
+  const progress = { at: now - 5000, step: { kind: 'read', car: { key, year, make, model } } };
+  sessionStorage.setItem(visitor(), JSON.stringify({ privateEbay: false, looks: [], progress }));
+  await draw();
+  await click('.df-reminder a');
+  expect(host.querySelector('dialog a[href="/vehicle/' + absent.id + '"]')).not.toBeNull();
+  expect(history().progress).toEqual(progress);
+  await click('dialog [aria-label="Close"]');
+  expect(reminder()?.textContent).not.toContain('Research note');
 });
 
 it('retains the archive under the reader’s finger if current listings arrive late', async ({ onTestFinished }) => {
@@ -296,6 +501,16 @@ it('changes photos for deliberate horizontal swipes only', async () => {
   expect(move.mock.calls).toEqual([[1], [-1]]);
 });
 
+it('returns keyboard focus to the new source link when the original story action is hidden', async () => {
+  await draw();
+  const button = host.querySelector<HTMLButtonElement>('.df-feature-foot .df-primary')!;
+  button.focus();
+  await act(() => button.click());
+  await click('dialog [aria-label="Close"]');
+  expect(reminder()?.textContent).toContain('Check');
+  expect(document.activeElement).toBe(reminder());
+});
+
 it('keeps a disputed ownership date with its title, observation and saved question', async () => {
   const auction = { ...lot(1), title: '26-Years-Owned 1975 Ford F-100' };
   viewer.id = 'ownership-reader';
@@ -312,12 +527,23 @@ it('keeps a disputed ownership date with its title, observation and saved questi
   expect(host.querySelector('h1')?.textContent).toBe('26 years with one owner?');
   expect(host.querySelector('.df-feature .df-primary')?.textContent).toContain('Check dates');
   await click('.df-feature .df-primary');
+  const proof = host.querySelector('.df-proof')!;
+  expect(proof.textContent).toContain(auction.title);
+  expect(proof.textContent).toContain('purchased by the seller in 1986');
+  expect(proof.textContent).toContain('Nuke asks · Was ownership continuous from 1986');
+  expect(host.querySelector('.df-evidence')?.textContent).toContain(text);
+  expect(document.activeElement).toBe(host.querySelector('dialog h2'));
+  await click('dialog [aria-label="Close"]');
+  expect(host.querySelector('.df-reminder strong')?.textContent).toBe('What could confirm the dates?');
+  await click('.df-feature-photo');
   expect(host.querySelector('.df-dek')?.textContent).toContain('The title says 26 years. Was ownership continuous from 1986');
   expect(host.querySelector('dialog blockquote')?.textContent).toContain(text);
   await click('dialog .df-save');
   const notes = pagesFrom(localStorage.getItem(notebook(viewer.id)));
   const receipt = readingList(notes);
   for (const part of [auction.title, 'Nuke asks · Was ownership continuous from 1986', '#listing-' + lot(5).id]) expect(receipt).toContain(part);
+  expect(receipt).toContain('From the description · “' + ownership_check.purchase_prefix + '”');
+  expect(receipt).not.toContain('modified in 1998');
   expect(notes[0].note).toBe('');
   await click('dialog .df-question button');
   expect(host.querySelector<HTMLTextAreaElement>('#find-note')?.value).toContain('earliest dated record');
@@ -798,6 +1024,47 @@ it('does not fill in missing or expired evidence from Discover', async () => {
   expect(host.querySelector('.df-recent-ads')).toBeNull();
   await act(async () => { primeAd(null); await new Promise(resolve => setTimeout(resolve, 10)); });
   expect(host.querySelector('.df-recent-ads')).toBeNull();
+});
+
+function resumablePair() {
+  const { rows } = primeProjects();
+  client.removeQueries({ queryKey: ['discover', visitor(), 'projects'] });
+  const cars = rows.slice(0, 2).map(({ vehicle_id, event_id, year, make, model }) => ({
+    key: 'ask.' + vehicle_id + '.' + event_id, year, make, model,
+  }));
+  sessionStorage.setItem(visitor(), JSON.stringify({ looks: [], privateEbay: false,
+    progress: { at: now - 1000, step: { kind: 'compare', filters: 'seller=only', cars } } }));
+  return cars.map(c => c.key);
+}
+
+it('keeps only the exact question and car names while a comparison is interrupted and retried', async () => {
+  const keys = resumablePair();
+  api.rpc.mockReturnValueOnce({ abortSignal: async () => ({ error: new Error('timeout') }) })
+    .mockReturnValueOnce({ abortSignal: () => new Promise(() => {}) });
+  await draw('/?tab=projects&seller=only&pair=' + keys.join('~'));
+  const status = () => host.querySelector('.df-projects [role=status]')?.textContent;
+  await vi.waitFor(() => expect(status()).toContain('We couldn’t check both ads'));
+  expect(status()).toContain('What could still be rebuilt?');
+  expect(status()).toContain('1986 Test Truck 3 & 1986 Test Truck 5');
+  expect(status()).not.toContain('$');
+  expect(api.rpc).toHaveBeenCalledTimes(1);
+  await click('.df-empty button');
+  await vi.waitFor(() => expect(status()).toContain('Checking both ads'));
+  expect(status()).toContain('Truck 3 & 1986 Test Truck 5');
+  expect(host.querySelector('.df-pair')).toBeNull();
+  await act(async () => { primeProjects(); await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(host.querySelector('.df-pair-cars')?.textContent).toContain('$300');
+  expect(history().progress.step.cars.map((c: { key: string }) => c.key)).toEqual(keys);
+  expect(api.rpc).toHaveBeenCalledTimes(2);
+});
+
+it('does not apply remembered car names to a different comparison', async () => {
+  const keys = resumablePair();
+  api.rpc.mockReturnValue({ abortSignal: () => new Promise(() => {}) });
+  await draw('/?tab=projects&seller=only&pair=' + keys.reverse().join('~'));
+  const status = host.querySelector('.df-projects [role=status]')?.textContent;
+  expect(status).toContain('Checking recent ads');
+  expect(status).not.toContain('Test Truck');
 });
 
 it('offers a known ad after a failed national read without inventing a ranking or retrying', async () => {
