@@ -9,6 +9,7 @@ final class GuideProofTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        if XCUIDevice.shared.orientation.isLandscape { XCUIDevice.shared.orientation = .portrait }
         app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1"
         app.launchEnvironment["LOFFICIEL_TEST_DESK"] = "online"
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-28"
@@ -16,20 +17,30 @@ final class GuideProofTests: XCTestCase {
         app.launch()
     }
 
+    private func navigateBack() {
+        let control = app.navigationBars.buttons["BackButton"].firstMatch
+        XCTAssertTrue(control.wait(for:\.isHittable,toEqual:true,timeout:4))
+        control.tap()
+    }
+
     private func tap(_ id: String) {
         precondition(id != "enquiry.send")
         let button = app.buttons[id].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), id)
-        // SwiftUI reports content underneath a pinned action bar as hittable.
-        // Bring the source link above the bar before interacting with it.
+        // Confirm that both the target and the fixed action rail are usable.
         let ask = app.buttons["event.ask"].firstMatch
-        if !button.isHittable || id == "event.evidence" && ask.exists && button.frame.maxY >= ask.frame.minY - 16 {
+        if !button.isHittable || id == "event.evidence" && ask.exists && obscured(button,by:ask) {
             app.swipeUp()
         }
         if id == "event.evidence" && ask.exists {
-            XCTAssertLessThan(button.frame.midY,ask.frame.minY)
+            XCTAssertTrue(button.isHittable && app.frame.contains(button.frame))
+            XCTAssertFalse(obscured(button,by:ask))
         }
         button.tap()
+    }
+
+    private func obscured(_ target:XCUIElement,by action:XCUIElement) -> Bool {
+        target.frame.maxY > action.frame.minY - 6 && target.frame.minY < action.frame.maxY + 6
     }
 
     private func capture(_ name: String) {
@@ -119,7 +130,7 @@ final class GuideProofTests: XCTestCase {
         tabs.buttons["Guide"].firstMatch.tap()
         XCTAssertFalse(suggestion.exists)
         tap("guide.row.beefbar@2026-12-15")
-        tap("Close event")
+        navigateBack()
         tabs.buttons["Plans"].firstMatch.tap()
         tap("plans.preferences")
         let last = app.staticTexts["choices.delivery"].firstMatch
@@ -142,7 +153,7 @@ final class GuideProofTests: XCTestCase {
         tap("Close")
         tap("guide.artist")
         tap("guide.save.barry-guy-gerber@2026-12-26")
-        tap("Close event")
+        navigateBack()
         let tabs = app.tabBars.firstMatch
         tabs.buttons["Plans"].firstMatch.tap()
         let next = app.buttons["ideas.next"].firstMatch
@@ -159,21 +170,28 @@ final class GuideProofTests: XCTestCase {
         second.tap()
         XCTAssertTrue(app.buttons["guide.save."+black].firstMatch.waitForExistence(timeout:5))
         capture("Open Black Coffee from Plans")
-        tap("Close event")
+        navigateBack()
         XCTAssertTrue(second.wait(for:\.isHittable,toEqual:true,timeout:4))
         second.swipeRight()
         XCTAssertTrue(first.wait(for:\.isHittable,toEqual:true,timeout:4))
         first.swipeLeft()
         XCTAssertTrue(second.wait(for:\.isHittable,toEqual:true,timeout:4))
-        XCTAssertFalse(app.buttons["Close event"].exists)
+        XCTAssertFalse(app.scrollViews["event.article"].exists)
         next.tap(); next.tap(); next.tap()
         let last = app.buttons["plans.idea."+peggy].firstMatch
         XCTAssertTrue(last.wait(for:\.isHittable,toEqual:true,timeout:4))
         capture("New Year’s Eve from a save")
         last.tap()
         XCTAssertTrue(app.buttons["guide.save."+peggy].firstMatch.waitForExistence(timeout:5))
+        let adjust = app.buttons["event.less"].firstMatch
+        XCTAssertTrue(adjust.waitForExistence(timeout:5))
+        XCTAssertGreaterThanOrEqual(adjust.frame.height,44)
+        if app.frame.height < 800 && adjust.frame.maxY > app.frame.maxY - 38 { app.swipeUp() }
+        XCTAssertLessThanOrEqual(adjust.frame.maxY,app.frame.maxY - 38)
         tap("event.less")
-        tap("Close event")
+        XCTAssertTrue(adjust.wait(for:\.isSelected,toEqual:true,timeout:4))
+        capture("Suggest less beside the recommendation")
+        navigateBack()
         XCTAssertTrue(last.waitForNonExistence(timeout:5))
         if !app.buttons["plans.preferences"].firstMatch.isHittable { app.swipeDown() }
         tap("plans.preferences")
@@ -197,7 +215,7 @@ final class GuideProofTests: XCTestCase {
         tap("Close")
         tap("guide.artist")
         tap("guide.save.barry-guy-gerber@2026-12-26")
-        tap("Close event")
+        navigateBack()
         app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
         let next = app.buttons["ideas.next"].firstMatch
         let first = app.buttons["plans.idea.super-whomadewho@2026-12-27"].firstMatch
@@ -219,7 +237,7 @@ final class GuideProofTests: XCTestCase {
         first.swipeLeft()
         XCTAssertTrue(second.wait(for:\.isHittable,toEqual:true,timeout:4))
         // A visible listing needs a full second in the foreground.
-        XCTAssertTrue(app.buttons["Close event"].waitForNonExistence(timeout:2))
+        XCTAssertTrue(app.scrollViews["event.article"].waitForNonExistence(timeout:2))
         Thread.sleep(forTimeInterval:1.2)
         checkCount("seen")
         tap("Close")
@@ -227,7 +245,7 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(second.wait(for:\.isHittable,toEqual:true,timeout:4))
         second.tap()
         XCTAssertTrue(app.buttons["guide.save."+black].firstMatch.waitForExistence(timeout:5))
-        tap("Close event")
+        navigateBack()
         checkCount("open")
         switchOption("choices.share",from:"1")
         XCTAssertFalse(delivery.exists)
@@ -249,7 +267,7 @@ final class GuideProofTests: XCTestCase {
         }
         tap("guide.artist")
         tap("guide.save.barry-guy-gerber@2026-12-26")
-        tap("Close event")
+        navigateBack()
         app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
         let next = app.buttons["ideas.next"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout:6))
@@ -266,7 +284,7 @@ final class GuideProofTests: XCTestCase {
         capture("Black Coffee at large type")
         item.tap()
         XCTAssertTrue(app.buttons["guide.save."+black].firstMatch.waitForExistence(timeout:5))
-        tap("Close event")
+        navigateBack()
         XCTAssertTrue(item.wait(for:\.isHittable,toEqual:true,timeout:4))
     }
 
@@ -282,7 +300,7 @@ final class GuideProofTests: XCTestCase {
         tap("Close")
         tap("guide.artist")
         tap("guide.save.barry-guy-gerber@2026-12-26")
-        tap("Close event")
+        navigateBack()
         XCTAssertTrue(app.buttons["guide.artist"].firstMatch.waitForExistence(timeout:4))
         let pick = app.buttons["guide.suggestion"].firstMatch
         let piano = app.buttons["guide.row.piano@2026-12-15"].firstMatch
@@ -299,7 +317,7 @@ final class GuideProofTests: XCTestCase {
         capture("From Gerber to Black Coffee")
         pick.tap()
         XCTAssertTrue(app.buttons["guide.save."+black].firstMatch.waitForExistence(timeout:5))
-        tap("Close event")
+        navigateBack()
     }
 
     func testMusicSaveLeavesPricedDinnerInTheProgramme() {
@@ -325,7 +343,7 @@ final class GuideProofTests: XCTestCase {
         capture("Dinner stays in the programme")
         tap("guide.row.nikki-nye@2026-12-31")
         XCTAssertTrue(app.buttons["guide.save.nikki-nye@2026-12-31"].firstMatch.waitForExistence(timeout:5))
-        tap("Close event")
+        navigateBack()
     }
 
     // SwiftUI can report covered scroll content as hittable. Check the first
@@ -354,7 +372,7 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching:.any)["event.artist.credit"].firstMatch.exists)
         capture("Guy Gerber at Barry")
         assertArtistTimingAboveActions()
-        tap("Close event")
+        navigateBack()
         XCTAssertTrue(lead.waitForExistence(timeout:4))
     }
 
@@ -422,8 +440,9 @@ final class GuideProofTests: XCTestCase {
         app.launch()
         let tables = app.descendants(matching:.any)["event.hostTables"].firstMatch
         XCTAssertTrue(tables.waitForExistence(timeout:4))
-        if tables.frame.maxY >= ask.frame.minY - 12 { app.swipeUp(velocity:.slow) }
+        if !app.frame.contains(tables.frame) || obscured(tables,by:ask) { app.swipeUp(velocity:.slow) }
         XCTAssertTrue(tables.isHittable && app.frame.contains(tables.frame))
+        XCTAssertFalse(obscured(tables,by:ask))
         XCTAssertTrue(tables.label.contains("La Table du Guanahani"))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "24 December 2026 on SevenRooms")).firstMatch.exists)
         XCTAssertFalse(app.staticTexts["Time unconfirmed"].exists)
@@ -474,7 +493,9 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["€25"].firstMatch.exists)
         XCTAssertTrue(app.descendants(matching:.any)["event.menu"].firstMatch.exists)
         capture("Menu and prices")
-        tap("Close event")
+        navigateBack()
+        XCTAssertTrue(app.buttons["pulse.row.beefbar@2026-12-15"].firstMatch.wait(for:\.isHittable,toEqual:true,timeout:4))
+        navigateBack()
         let history = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Earlier today'")).firstMatch
         for _ in 0..<4 {
             if history.exists && history.isHittable { break }
@@ -531,7 +552,7 @@ final class GuideProofTests: XCTestCase {
         app.launch()
         tap("guide.row.beefbar@2026-12-16")
         tap("event.map")
-        let current = app.buttons.matching(NSPredicate(format:"label CONTAINS %@ AND label CONTAINS %@", "Beefbar", "Until 23:00")).firstMatch
+        let current = app.buttons.matching(NSPredicate(format:"value CONTAINS %@ AND value CONTAINS %@", "Beefbar", "Until 23:00")).firstMatch
         XCTAssertTrue(current.waitForExistence(timeout:6))
         capture("Current dinner on map")
     }
@@ -550,6 +571,255 @@ final class GuideProofTests: XCTestCase {
         capture("Bonito from the cluster")
         open.tap()
         XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:4))
+    }
+
+    func testReadOneEveningAcrossGuideMapAndSavedPlans() {
+        let id = "petite-cedric@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launch()
+        let row = app.buttons["guide.row."+id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout:6))
+        let from = app.coordinate(withNormalizedOffset:CGVector(dx:0.47,dy:0.81))
+        let to = app.coordinate(withNormalizedOffset:CGVector(dx:0.47,dy:0.26))
+        from.press(forDuration:0.1,thenDragTo:to,withVelocity:.slow,thenHoldForDuration:0.18)
+        let evening = app.buttons["guide.evening"].firstMatch
+        XCTAssertTrue(evening.isHittable && evening.frame.minY < app.frame.height * 0.12)
+        tap("guide.evening")
+        tap("areas.show")
+        let town = app.buttons["areas.Gustavia"].firstMatch
+        XCTAssertTrue(town.waitForExistence(timeout:4))
+        town.tap()
+        let area = app.buttons["areas.show"].firstMatch
+        XCTAssertTrue(area.wait(for:\.label,toEqual:"Gustavia",timeout:6))
+        XCTAssertTrue(evening.isSelected)
+        XCTAssertTrue(app.buttons["guide.artist"].firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["guide.row.barry-guy-gerber@2026-12-26"].firstMatch.exists)
+        XCTAssertTrue(row.isHittable)
+        let anchor = row.frame
+        XCTAssertGreaterThanOrEqual(anchor.minY,evening.frame.maxY)
+        capture("Gustavia after the cover")
+        row.tap()
+        let address = app.buttons["event.map"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout:5))
+        XCTAssertTrue(address.label.contains("La Petite Plage"))
+        tap("guide.save."+id)
+        tap("event.map")
+        let scope = app.buttons["map.scope"].firstMatch
+        XCTAssertTrue(scope.waitForExistence(timeout:6))
+        XCTAssertTrue(scope.label.contains("Gustavia · 26 Dec evening"),scope.label)
+        tap("map.back")
+        navigateBack()
+        XCTAssertTrue(row.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertEqual(row.frame.minY,anchor.minY,accuracy:2)
+        XCTAssertTrue(app.buttons["guide.save."+id].firstMatch.label.contains("Remove"))
+        app.tabBars.buttons["Plans"].firstMatch.tap()
+        tap("Cedric Gervais")
+        XCTAssertTrue(address.waitForExistence(timeout:5))
+        XCTAssertTrue(address.label.contains("La Petite Plage"))
+        navigateBack()
+        app.tabBars.buttons["Map"].firstMatch.tap()
+        XCTAssertTrue(scope.waitForExistence(timeout:6))
+        XCTAssertTrue(evening.isSelected && area.label == "Gustavia")
+        XCTAssertTrue(scope.label.contains("26 Dec evening"),scope.label)
+        capture("Same evening on the map")
+        let listed = app.buttons["Open Cedric Gervais"].firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout:6))
+        listed.tap()
+        tap("event.map")
+        XCTAssertTrue(scope.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertFalse(app.buttons["map.back"].firstMatch.exists)
+        XCTAssertTrue(listed.isSelected)
+        capture("Back to the original map")
+        app.tabBars.buttons["Guide"].firstMatch.tap()
+        XCTAssertTrue(row.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertTrue(evening.isSelected && area.label == "Gustavia")
+        XCTAssertEqual(row.frame.minY,anchor.minY,accuracy:2)
+        capture("Back to the same line")
+    }
+
+    func testHotelMarkReturnsToBrunchAndUpdatesTheEstimate() {
+        let id = "christmas@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "10:12"
+        app.launchEnvironment["LOFFICIEL_GUIDE_EVENT"] = id
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "detail"
+        app.launch()
+        let room = app.buttons["event.map"].firstMatch
+        XCTAssertTrue(room.waitForExistence(timeout:6))
+        XCTAssertTrue(room.label.contains("Gyp Sea Hotel") && room.label.contains("Colombier Hill"),room.label)
+        XCTAssertTrue(app.staticTexts["event.state"].firstMatch.label.contains("Starts in 10d"))
+        let estimate = app.staticTexts["price." + id].firstMatch
+        XCTAssertTrue(estimate.label.contains("€170 for 2"))
+        capture("Brunch on the hill")
+        tap("event.mark")
+        let back = app.buttons["map.back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout:6))
+        XCTAssertTrue(back.label.contains("Christmas brunch"))
+        capture("Colombier from the coral")
+        tap("map.back")
+        XCTAssertTrue(room.wait(for:\.isHittable,toEqual:true,timeout:6))
+        // The underlying programme has a bookmark for this same date.
+        let saves = app.buttons.matching(identifier:"guide.save."+id)
+        guard let visibleSave = saves.allElementsBoundByIndex.first(where:{ $0.isHittable }) else {
+            return XCTFail("No accessible Save on the event")
+        }
+        visibleSave.tap()
+        XCTAssertTrue(visibleSave.label.contains("Remove"))
+        let plus = app.buttons["price.guests-Increment"].firstMatch
+        if !plus.isHittable || !app.frame.contains(estimate.frame) { app.swipeUp() }
+        XCTAssertGreaterThanOrEqual(plus.frame.height,44)
+        tap("price.guests-Increment")
+        XCTAssertTrue(estimate.wait(for:\.label,toEqual:"€255 for 3",timeout:4))
+        capture("Three places for brunch")
+        tap("price.guests-Decrement")
+        tap("price.guests-Decrement")
+        XCTAssertTrue(estimate.wait(for:\.label,toEqual:"€85 for 1",timeout:4))
+        XCTAssertFalse(app.buttons["price.guests-Decrement"].firstMatch.isEnabled)
+        tap("event.map")
+        tap("map.back")
+        XCTAssertTrue(estimate.waitForExistence(timeout:5))
+        XCTAssertTrue(estimate.label.contains("€85 for 1"))
+    }
+
+    func testBrunchKeepsItsPartyThroughTheMapPlansAndReview() {
+        let id = "christmas@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launch()
+        tap("guide.row." + id)
+        let total = app.staticTexts["price." + id].firstMatch
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€170 for 2",timeout:5))
+        tap("price.guests-Increment")
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€255 for 3",timeout:4))
+        tap("event.map")
+        tap("map.back")
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€255 for 3",timeout:4))
+        tap("guide.save." + id)
+        navigateBack()
+        app.tabBars.buttons["Plans"].firstMatch.tap()
+        let plan = app.staticTexts["plans.estimate." + id].firstMatch
+        XCTAssertTrue(plan.wait(for:\.label,toEqual:"€255 for 3",timeout:5))
+        capture("Brunch for three in Plans")
+        tap("Christmas brunch")
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€255 for 3",timeout:5))
+        tap("price.guests-Increment")
+        navigateBack()
+        XCTAssertTrue(plan.wait(for:\.label,toEqual:"€340 for 4",timeout:4))
+        tap("Christmas brunch")
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€340 for 4",timeout:4))
+        tap("event.ask")
+        tap("enquiry.review")
+        let summary=app.staticTexts["enquiry.summary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout:4))
+        XCTAssertTrue(summary.label.contains("4 guests"))
+        XCTAssertFalse(summary.label.contains("340"))
+        capture("Party on the unsent review")
+    }
+
+    private func chooseFamily() {
+        // On short phones, later choices are created as the reader scrolls.
+        let family = app.buttons["taste.family"].firstMatch
+        let results = app.buttons["consult.results"].firstMatch
+        XCTAssertTrue(results.waitForExistence(timeout:4))
+        let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.43,dy:0.74))
+        let finish = app.coordinate(withNormalizedOffset:CGVector(dx:0.43,dy:0.34))
+        for _ in 0..<3 where !family.exists || !family.isHittable || family.frame.maxY > results.frame.minY {
+            start.press(forDuration:0.09,thenDragTo:finish,withVelocity:.slow,thenHoldForDuration:0.14)
+        }
+        XCTAssertTrue(family.isHittable)
+        XCTAssertLessThanOrEqual(family.frame.maxY,results.frame.minY)
+        tap("taste.family")
+    }
+
+    func testSaveThePartyShownInGuideAfterChangingTheStay() {
+        let id = "christmas@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launch()
+        tap("guide.consult")
+        tap("consult.people-Increment")
+        tap("consult.people-Increment")
+        tap("consult.results")
+        let dates = app.staticTexts["match.dates"].firstMatch
+        XCTAssertTrue(dates.waitForExistence(timeout:4))
+        XCTAssertTrue(dates.label.contains("4 guests"))
+        tap("consult.edit")
+        tap("Close")
+        tap("guide.row." + id)
+        let total=app.staticTexts["price." + id].firstMatch
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€340 for 4",timeout:5))
+        tap("guide.save." + id)
+        navigateBack()
+        app.tabBars.buttons["Plans"].firstMatch.tap()
+        let plan=app.staticTexts["plans.estimate." + id].firstMatch
+        XCTAssertTrue(plan.wait(for:\.label,toEqual:"€340 for 4",timeout:5))
+        capture("Saved as shown in the Guide")
+    }
+
+    func testTodayOnlyCanChangeAnUnsavedParty() {
+        let id = "christmas@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "08:15"
+        app.launchEnvironment["LOFFICIEL_GUIDE_VIEW"] = "here"
+        app.launch()
+        tap("guide.row." + id)
+        let total=app.staticTexts["price." + id].firstMatch
+        tap("price.guests-Increment")
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€255 for 3",timeout:5))
+        navigateBack()
+        tap("guide.consult")
+        XCTAssertTrue(app.staticTexts["consult.today"].firstMatch.waitForExistence(timeout:4))
+        tap("consult.people-Increment")
+        tap("consult.people-Increment")
+        if app.buttons["More"].firstMatch.exists { tap("More") }
+        chooseFamily()
+        tap("consult.results")
+        tap("match." + id)
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€340 for 4",timeout:5))
+        tap("event.ask")
+        tap("enquiry.review")
+        let review=app.staticTexts["enquiry.summary"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout:4))
+        XCTAssertTrue(review.label.contains("4 guests"))
+        capture("A different party for today only")
+    }
+
+    func testConsultHonoursTheDatedPartyAndLeavesTheStayAlone() {
+        let id = "christmas@2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launch()
+        tap("guide.row." + id)
+        tap("price.guests-Increment")
+        let total = app.staticTexts["price." + id].firstMatch
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€255 for 3",timeout:4))
+        navigateBack()
+        tap("guide.consult")
+        chooseFamily()
+        tap("consult.results")
+        let dates = app.staticTexts["match.dates"].firstMatch
+        XCTAssertTrue(dates.waitForExistence(timeout:4))
+        XCTAssertTrue(dates.label.contains("2 guests"))
+        tap("match." + id)
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€255 for 3",timeout:4))
+        tap("guide.save." + id)
+        navigateBack()
+        XCTAssertTrue(dates.label.contains("2 guests"))
+        tap("match." + id)
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€255 for 3",timeout:4))
+        tap("price.guests-Increment")
+        navigateBack()
+        XCTAssertTrue(dates.label.contains("2 guests"))
+        tap("match." + id)
+        XCTAssertTrue(total.wait(for:\.label,toEqual:"€340 for 4",timeout:4))
+        capture("Saved brunch for four from a stay for two")
+        tap("event.ask")
+        tap("enquiry.review")
+        let review=app.staticTexts["enquiry.summary"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout:4))
+        XCTAssertTrue(review.label.contains("4 guests"))
     }
 
     func testChristmasMapCountsVenuesAndOpensTheLogo() {
@@ -572,7 +842,7 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:6))
         XCTAssertTrue(app.buttons["event.map"].firstMatch.label.contains("Nikki Beach"))
         capture("Lunch from the glass mark")
-        tap("Close event")
+        navigateBack()
         XCTAssertTrue(scope.wait(for:\.isHittable,toEqual:true,timeout:5))
     }
 
@@ -613,7 +883,7 @@ final class GuideProofTests: XCTestCase {
         tap("event.map")
         tap("map.back")
         XCTAssertTrue(app.staticTexts["DJ Ruckus"].firstMatch.waitForExistence(timeout:5))
-        tap("Close event")
+        navigateBack()
         app.tabBars.buttons["Map"].firstMatch.tap()
         let date = app.buttons.matching(NSPredicate(format:"label == %@", "Choose a date"))
         XCTAssertTrue(date.firstMatch.waitForExistence(timeout:4))
@@ -646,7 +916,7 @@ final class GuideProofTests: XCTestCase {
     }
 
     func testCoverPhotographyAndIssueLabels() {
-        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
         app.launch()
         let byline = app.buttons["guide.coverStory"].firstMatch
         XCTAssertTrue(byline.waitForExistence(timeout:5))
@@ -664,6 +934,317 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(shelf.waitForExistence(timeout:4))
         XCTAssertTrue(shelf.label.contains("Lindsey Wixson"))
         capture("Issue names")
+    }
+
+    func testCoverOpensItsPageCreditsAndFacingSpread() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launch()
+        let link = app.buttons["guide.photo"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout:6))
+        XCTAssertTrue(link.label.contains("Eye on the wave, Issue 10, page 87"))
+        capture("Guide photograph at Le Toiny")
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.51,dy:0.165)).tap()
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout:5))
+        XCTAssertEqual(page.label,"p. 87")
+        capture("The original page 87")
+        let credit = app.buttons["reader.credits"].firstMatch
+        let photo = app.buttons["reader.photo"].firstMatch
+        let spread = app.buttons["reader.spread"].firstMatch
+        let positions = [credit.frame,photo.frame,spread.frame]
+        tap("reader.credits")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 80",timeout:5))
+        capture("Print credits on 80")
+        tap("reader.spread")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"pp. 86–87",timeout:5))
+        capture("Facing spread 86 and 87")
+        for (i,button) in [credit,photo,spread].enumerated() {
+            XCTAssertTrue(button.isHittable)
+            XCTAssertEqual(button.frame.midY,positions[i].midY,accuracy:1)
+            XCTAssertEqual(button.frame.midX,positions[i].midX,accuracy:1)
+        }
+        tap("reader.photo")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:5))
+        tap("reader.close")
+        XCTAssertTrue(link.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertTrue(link.label.contains("page 87"))
+        tap("guide.evening")
+        XCTAssertTrue(link.label.contains("Gustavia, Issue 5, page 115"))
+        capture("The evening in Gustavia")
+        tap("guide.photo")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 115",timeout:5))
+        tap("reader.credits")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 114",timeout:5))
+        capture("Printed credits in issue five")
+        tap("reader.close")
+        XCTAssertTrue(link.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertTrue(link.label.contains("page 115"))
+        capture("Return to the same evening")
+    }
+
+    func testASecondPhotographKeepsTheStoryAndTheDay() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-17"
+        app.launch()
+        let cover = app.buttons["guide.photo"].firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout:6))
+        XCTAssertTrue(cover.label.contains("Heaven on Earth, Issue 7, page 83"))
+        tap("guide.photo")
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 83",timeout:6))
+        let coast = app.buttons["reader.frame.79"].firstMatch
+        XCTAssertTrue(coast.waitForExistence(timeout:6))
+        capture("Heaven on Earth in print")
+        if !coast.isHittable {
+            // Scroll the printed page itself, starting clear of its mode switch.
+            let pageStart = app.coordinate(withNormalizedOffset:CGVector(dx:0.47,dy:0.64))
+            pageStart.press(forDuration:0.1,thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.47,dy:0.30)))
+        }
+        XCTAssertTrue(coast.wait(for:\.isHittable,toEqual:true,timeout:4))
+        coast.tap()
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 79",timeout:5))
+        XCTAssertTrue(coast.isSelected)
+        capture("A different photograph from this story")
+        tap("reader.credits")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 77",timeout:5))
+        tap("reader.photo")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 79",timeout:5))
+        tap("reader.close")
+        XCTAssertTrue(cover.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertTrue(cover.label.contains("page 83"))
+    }
+
+    func testTurnTheShootAndScrollItsCreditsWithoutChangingTheDay() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launch()
+        tap("guide.photo")
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:5))
+        let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.80,dy:0.43))
+        let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.23,dy:0.43))
+        start.press(forDuration:0.13,thenDragTo:end)
+        let changed = page.wait(for:\.label,toEqual:"p. 89",timeout:5)
+        capture("Page after a horizontal gesture")
+        XCTAssertTrue(changed,page.label)
+        XCTAssertTrue(app.buttons["reader.frame.89"].firstMatch.isSelected)
+        capture("Next fashion photograph")
+        let controls = app.buttons["reader.credits"].firstMatch
+        let baseline = controls.frame
+        let print = app.coordinate(withNormalizedOffset:CGVector(dx:0.48,dy:0.67))
+        let top = app.coordinate(withNormalizedOffset:CGVector(dx:0.48,dy:0.31))
+        print.press(forDuration:0.08,thenDragTo:top,withVelocity:.slow,thenHoldForDuration:0.15)
+        let index = app.buttons["reader.frame.89"].firstMatch
+        XCTAssertTrue(index.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertLessThan(index.frame.maxY,controls.frame.minY)
+        XCTAssertEqual(controls.frame.midY,baseline.midY,accuracy:1)
+        XCTAssertEqual(page.label,"p. 89")
+        capture("Reading under the photograph")
+        top.press(forDuration:0.12,thenDragTo:print)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 89",timeout:4))
+        tap("reader.credits")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 80",timeout:5))
+        tap("reader.photo")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 89",timeout:5))
+        end.press(forDuration:0.13,thenDragTo:start)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:5))
+        tap("reader.close")
+        let cover = app.buttons["guide.photo"].firstMatch
+        XCTAssertTrue(cover.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertTrue(cover.label.contains("page 87"))
+    }
+
+    private func turnToIndex(_ part:String) -> XCUIElement {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-26"
+        app.launch()
+        tap("guide.photo")
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:6))
+        let control = app.buttons["reader.index."+part].firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout:18))
+        let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.45,dy:0.71))
+        let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.45,dy:0.25))
+        for _ in 0..<4 where !control.isHittable || control.frame.maxY > app.frame.height - 98 {
+            start.press(forDuration:0.09,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.14)
+        }
+        XCTAssertTrue(control.isHittable)
+        XCTAssertLessThan(control.frame.maxY,app.buttons["reader.credits"].firstMatch.frame.minY)
+        return control
+    }
+
+    func testPortraitPullStepsBackThroughPrintBeforeClosing() {
+        let control = turnToIndex("pieces")
+        let start = control.frame.midY
+        control.tap()
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:6))
+        let item = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "reader.print.pieces.")).firstMatch
+        XCTAssertTrue(item.wait(for:\.isHittable,toEqual:true,timeout:6))
+        let number = item.identifier.split(separator:".").last!.split(separator:"-").first!
+        item.tap()
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. " + number,timeout:6))
+        let down = app.coordinate(withNormalizedOffset:CGVector(dx:0.51,dy:0.25))
+        let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.51,dy:0.84))
+        down.press(forDuration:0.1,thenDragTo:end,withVelocity:.fast,thenHoldForDuration:0.15)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:5))
+        XCTAssertTrue(item.isHittable)
+        capture("Portrait pull back to pieces")
+        down.press(forDuration:0.1,thenDragTo:end,withVelocity:.fast,thenHoldForDuration:0.15)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:5))
+        XCTAssertTrue(control.wait(for:\.isHittable,toEqual:true,timeout:5))
+        XCTAssertEqual(control.frame.midY,start,accuracy:2)
+        capture("Portrait after returning to the photograph")
+    }
+
+    func testWideReaderPullReturnsTheIndexAndKeepsControlsInReach() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        let control = turnToIndex("pieces")
+        control.tap()
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:6))
+        let item = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "reader.print.pieces.")).firstMatch
+        XCTAssertTrue(item.wait(for:\.isHittable,toEqual:true,timeout:6))
+        let number = item.identifier.split(separator:".").last!.split(separator:"-").first!
+        item.tap()
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. " + number,timeout:6))
+        device.orientation = .landscapeLeft
+        let back = app.buttons["reader.back"].firstMatch
+        XCTAssertTrue(back.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertGreaterThan(app.frame.width,app.frame.height)
+        let y = back.frame.midY
+        let down = app.coordinate(withNormalizedOffset:CGVector(dx:0.31,dy:0.30))
+        func pull(to offset:CGFloat) {
+            let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.31,dy:offset))
+            down.press(forDuration:0.10,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.17)
+        }
+        func assertSettled(_ button:XCUIElement) {
+            let atRest = NSPredicate { _,_ in button.exists && abs(button.frame.midY-y) <= 2 }
+            let settled = XCTNSPredicateExpectation(predicate:atRest,object:button)
+            XCTAssertEqual(XCTWaiter.wait(for:[settled],timeout:2),.completed)
+            XCTAssertEqual(button.frame.midY,y,accuracy:2)
+        }
+        capture("Landscape from an indexed page")
+        pull(to:0.43)
+        assertSettled(back)
+        XCTAssertEqual(page.label,"p. " + number)
+        pull(to:0.85)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:5))
+        assertSettled(back)
+        capture("Landscape pull back to pieces")
+        XCTAssertTrue(item.isHittable)
+        pull(to:0.85)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:5))
+        let close = app.buttons["reader.close"].firstMatch
+        let photo = app.buttons["reader.photo"].firstMatch
+        XCTAssertTrue(close.isHittable && photo.isHittable && app.frame.contains(photo.frame))
+        assertSettled(close)
+        capture("Landscape after returning to the photograph")
+        tap("reader.close")
+        XCTAssertTrue(close.waitForNonExistence(timeout:4))
+    }
+
+    func testIssueIndexReturnsToTheExactPrintAndPosition() {
+        let control = turnToIndex("pieces")
+        let startY = control.frame.midY
+        let count = Int(control.label.split(separator:" ").first.map(String.init) ?? "")
+        capture("From the photograph to the issue index")
+        control.tap()
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:6))
+        let refs = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "reader.print.pieces."))
+        XCTAssertTrue(refs.firstMatch.waitForExistence(timeout:6))
+        XCTAssertEqual(refs.count,count)
+        capture("The issue in print order")
+        let last = refs.element(boundBy:refs.count-1)
+        for _ in 0..<6 where !last.isHittable { app.swipeUp() }
+        XCTAssertTrue(last.isHittable)
+        let y = last.frame.midY
+        let number = last.identifier.split(separator:".").last!.split(separator:"-").first!
+        last.tap()
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. " + number,timeout:6))
+        capture("The indexed page")
+        tap("reader.back")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:6))
+        XCTAssertTrue(last.wait(for:\.isHittable,toEqual:true,timeout:5))
+        XCTAssertEqual(last.frame.midY,y,accuracy:2)
+        tap("reader.back")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:6))
+        XCTAssertTrue(control.wait(for:\.isHittable,toEqual:true,timeout:5))
+        XCTAssertEqual(control.frame.midY,startY,accuracy:2)
+        capture("Back to the same photograph and index")
+    }
+
+    func testFollowACreditIntoAnotherIssueAndBack() {
+        let brands = turnToIndex("brands")
+        let originY = brands.frame.midY
+        brands.tap()
+        let entry = app.buttons["reader.entry.dolce & gabbana"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout:6))
+        let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.45,dy:0.72))
+        let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.45,dy:0.32))
+        for _ in 0..<8 where !entry.isHittable || entry.frame.maxY > app.frame.height - 45 {
+            start.press(forDuration:0.08,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.12)
+        }
+        XCTAssertTrue(entry.isHittable)
+        let initialY = entry.frame.midY
+        entry.tap()
+        let feature = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "reader.feature.")).firstMatch
+        XCTAssertTrue(feature.waitForExistence(timeout:16))
+        XCTAssertTrue(feature.identifier.hasSuffix(".40"))
+        let issue = app.staticTexts["reader.issue"].firstMatch
+        XCTAssertTrue(issue.label.contains("N°10"))
+        capture("Dolce and Gabbana in print")
+        feature.tap()
+        XCTAssertTrue(issue.wait(for:\.label,toEqual:"L'Officiel St Barth · N°8",timeout:6),issue.label)
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"pp. 40–41",timeout:6))
+        capture("Casa in issue eight")
+        tap("reader.back")
+        XCTAssertTrue(feature.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertTrue(issue.label.contains("N°10"))
+        tap("reader.back")
+        XCTAssertTrue(entry.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertEqual(entry.frame.midY,initialY,accuracy:2)
+        capture("Back in the brand index")
+        tap("reader.back")
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:6))
+        XCTAssertTrue(brands.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertEqual(brands.frame.midY,originY,accuracy:2)
+        capture("Back from issue eight to the photograph")
+    }
+
+    func testMagazineMastheadsAndShortAndLongNamesAlign() {
+        app.tabBars.buttons["Magazine"].firstMatch.tap()
+        let perse = app.buttons["issue.lofficiel-stbarth-02"].firstMatch
+        XCTAssertTrue(perse.waitForExistence(timeout:6))
+        let magazine = app.tabBars.buttons["Magazine"].firstMatch
+        XCTAssertLessThan(perse.frame.maxY,magazine.frame.minY)
+        capture("James Perse complete cover")
+        let frankie = app.buttons["issue.lofficiel-stbarth-07"].firstMatch
+        let moda = app.buttons["issue.lofficiel-stbarth-10"].firstMatch
+        for _ in 0..<8 where !frankie.isHittable || frankie.frame.maxY > app.frame.height - 100 {
+            app.swipeUp(velocity:.slow)
+        }
+        let head = app.buttons["All issues"].firstMatch
+        XCTAssertTrue(head.waitForExistence(timeout:4))
+        if frankie.frame.minY < head.frame.maxY {
+            app.swipeDown(velocity:.slow)
+        }
+        XCTAssertTrue(frankie.isHittable && moda.isHittable)
+        XCTAssertGreaterThanOrEqual(frankie.frame.minY,head.frame.maxY)
+        XCTAssertLessThan(moda.frame.maxY,magazine.frame.minY)
+        XCTAssertTrue(moda.label.contains("Gabriela, Erika & Romeo"))
+        XCTAssertEqual(frankie.frame.minY,moda.frame.minY,accuracy:1)
+        XCTAssertEqual(frankie.frame.maxY,moda.frame.maxY,accuracy:1)
+        XCTAssertEqual(frankie.frame.width,moda.frame.width,accuracy:1)
+        capture("Frankie and Alta Moda share a baseline")
+        let line = moda.frame.minY
+        moda.tap()
+        XCTAssertTrue(app.buttons["reader.close"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["reader.credits"].firstMatch.exists)
+        tap("reader.close")
+        XCTAssertTrue(moda.wait(for:\.isHittable,toEqual:true,timeout:6))
+        XCTAssertEqual(moda.frame.minY,line,accuracy:2)
+        capture("Back to the same issue row")
     }
 
     func testAreaChoosesAQuietNeighbourhoodAndResets() {
@@ -771,7 +1352,10 @@ final class GuideProofTests: XCTestCase {
         XCTAssertLessThan(open.frame.maxY,bar.frame.minY)
         let search = app.buttons["Search the island"].firstMatch
         let style = app.buttons["Fit all locations"].firstMatch
-        XCTAssertLessThan(search.frame.maxY,style.frame.minY)
+        XCTAssertFalse(search.frame.intersects(style.frame))
+        XCTAssertTrue(style.isHittable && search.isHittable)
+        XCTAssertLessThanOrEqual(style.frame.maxX,search.frame.minX)
+        XCTAssertEqual(search.frame.midY,style.frame.midY,accuracy:2)
         XCTAssertLessThan(style.frame.maxX,open.frame.minX)
         open.tap()
         let time = app.staticTexts["17:30 – 20:00"].firstMatch
@@ -782,6 +1366,8 @@ final class GuideProofTests: XCTestCase {
         XCTAssertGreaterThan(time.frame.minX,app.frame.midX - 60)
         device.orientation = .portrait
         XCTAssertTrue(time.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertTrue(app.frame.contains(time.frame))
+        XCTAssertTrue(ask.isHittable && app.frame.contains(ask.frame))
         XCTAssertLessThan(time.frame.maxY,ask.frame.minY)
         capture("Tapas after rotation")
     }
@@ -905,15 +1491,14 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(back.wait(for:\.isHittable,toEqual:true,timeout:4))
         XCTAssertEqual(back.label,"Search")
         back.tap()
-        // The system first closes an active search field when returning from a hit.
-        let close = app.buttons["search.close"].firstMatch
-        if !close.waitForExistence(timeout:2) {
-            capture("Search after returning")
+        XCTAssertTrue(search.waitForExistence(timeout:4))
+        XCTAssertEqual(search.value as? String,"Peggy")
+        capture("Back to search")
+        let leave = app.navigationBars.buttons["BackButton"].firstMatch
+        if !leave.wait(for:\.isHittable,toEqual:true,timeout:2) {
             tap("Close")
         }
-        XCTAssertTrue(close.waitForExistence(timeout:3))
-        capture("Back to search")
-        tap("search.close")
+        self.navigateBack()
         XCTAssertTrue(app.tabBars.buttons["Plans"].firstMatch.wait(for:\.isHittable,toEqual:true,timeout:4))
         app.tabBars.buttons["Plans"].firstMatch.tap()
         XCTAssertTrue(saved.waitForExistence(timeout:5))
@@ -1016,7 +1601,7 @@ final class GuideProofTests: XCTestCase {
         capture("Flamands")
     }
 
-    func testReadingRoomCanCloseWhileBottomDrawerIsVisible() {
+    func testReadingRoomReturnsToSameCover() {
         app.tabBars.buttons["Magazine"].firstMatch.tap()
         tap("issue.lofficiel-stbarth-02")
         XCTAssertTrue(app.buttons["reader.close"].firstMatch.waitForExistence(timeout:5))

@@ -119,7 +119,7 @@ struct IslandEdition: Decodable, Equatable {
     struct Programme: Decodable, Hashable, Identifiable {
         let id, venue, title, period, description: String
         let occurrenceKey: String?
-        let take: String?
+        let take, priceNote: String?
         var host: PublicHost?
         var menu: RestaurantMenu?
         let notes: [PublicHost]?
@@ -189,6 +189,10 @@ struct IslandEdition: Decodable, Equatable {
                   p.steps?.allSatisfy({ $0.count == 2 }) ?? true else { throw Invalid.document }
             if let take = p.take {
                 guard (1...68).contains(take.count), !take.contains(where:\.isNewline) else { throw Invalid.document }
+            }
+            if let note = p.priceNote {
+                guard (p.price ?? 0) > 0, (1...160).contains(note.count),
+                      !note.contains(where:\.isNewline) else { throw Invalid.document }
             }
             if let notes = p.notes {
                 guard !notes.isEmpty, Set(notes.compactMap(\.day)).count == notes.count else { throw Invalid.document }

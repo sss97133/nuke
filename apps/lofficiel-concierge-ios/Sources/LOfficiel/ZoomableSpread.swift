@@ -15,6 +15,8 @@ import SwiftUI
 struct ZoomableSpread: View {
     let issue: MagazineService.Issue
     let pages: [Int]                 // one page (cover/last) or a facing pair
+    let pageAspect:CGFloat
+    let selected:Bool
     @ObservedObject var lift: SubjectLiftEngine
     @Binding var lifted: SubjectLiftEngine.Subject?
     @Binding var liftedPage: Int?
@@ -58,8 +60,9 @@ struct ZoomableSpread: View {
     private func pageCell(_ n: Int, stage: CGSize) -> some View {
         GeometryReader { geo in
             let rect = fittedRect(in: geo.size)
+            let url = MagazineService.pageURL(slug:issue.slug,page:n)
             ZStack {
-                CachedAsyncImage(url: MagazineService.pageURL(slug: issue.slug, page: n), retryLabel: "Reload page \(n)") { image in
+                CachedAsyncImage(url:url, retryLabel: "Reload page \(n)") { image in
                     image.resizable().scaledToFit()
                 } placeholder: {
                     Color.roomBackground.overlay(ProgressView().tint(Color.roomInkSoft))
@@ -67,7 +70,7 @@ struct ZoomableSpread: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if lifted != nil && liftedPage == n {
-                    SubjectLiftOverlay(analysis: lift.analysis(for: n), lifted: lifted, pageRect: rect)
+                    SubjectLiftOverlay(analysis: lift.analysis(for:url), lifted: lifted, pageRect: rect)
                 }
             }
             .contentShape(Rectangle())
@@ -76,11 +79,17 @@ struct ZoomableSpread: View {
                     guard scale <= 1.01, rect.contains(v.location) else { return }
                     let p = CGPoint(x: (v.location.x - rect.minX) / rect.width,
                                     y: (v.location.y - rect.minY) / rect.height)
-                    let subject = lift.subject(for: n, at: p)
+                    let subject = lift.subject(for:url,at:p)
                     onLift(n, subject)
                 }
             )
-            .task(id: n) { await primeLift(page: n) }
+            .task(id:selected ? url:nil) {
+                // A paged strip can prepare adjacent views. Run image
+                // analysis only for the page the reader settles on.
+                guard selected else { return }
+                do { try await Task.sleep(for:.milliseconds(220)) } catch { return }
+                await primeLift(url)
+            }
         }
     }
 
@@ -137,16 +146,15 @@ struct ZoomableSpread: View {
                       height: min(max(proposed.height, -maxY), maxY))
     }
 
-    private func primeLift(page n: Int) async {
-        guard lift.analysis(for: n) == nil,
-              let url = MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 1400),
-              let img = await RemoteImageCache.shared.image(url) else { return }
-        lift.analyze(page: n, image: img)
+    private func primeLift(_ url:URL) async {
+        guard lift.analysis(for:url) == nil,
+              let img = await RemoteImageCache.shared.image(url), !Task.isCancelled else { return }
+        lift.analyze(page:url,image:img)
     }
 
     /// The rect the fitted page image actually occupies inside its cell.
     private func fittedRect(in size: CGSize) -> CGRect {
-        let aspect: CGFloat = 0.707
+        let aspect = pageAspect
         let target = size.width / size.height
         var w = size.width, h = size.height
         if aspect > target { h = w / aspect } else { w = h * aspect }
@@ -167,7 +175,6 @@ struct SpreadRest: View {
     var onTurn: (Int) -> Void
     var onDescend: (_ page: Int) -> Void
     var onGrid: () -> Void
-    var onTapChrome: () -> Void
 
     var body: some View {
         GeometryReader { geo in
@@ -187,7 +194,7 @@ struct SpreadRest: View {
                 SpatialTapGesture().onEnded { tap in
                     if tap.location.x < 64 { onTurn(-1) }
                     else if tap.location.x > geo.size.width - 64 { onTurn(1) }
-                    else { onTapChrome() }
+                    else { onDescend(pageUnder(x:tap.location.x,width:geo.size.width)) }
                 }
             )
             .simultaneousGesture(

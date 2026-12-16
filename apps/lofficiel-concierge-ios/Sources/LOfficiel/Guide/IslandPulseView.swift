@@ -6,12 +6,6 @@ struct PulseControls: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var overPhoto = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var scheme
-    private var glass: Glass {
-        (overPhoto && !reduceTransparency ? Glass.clear : Glass.regular).interactive()
-    }
-
     private var mode: some View {
         Menu {
             ForEach(GuestView.allCases,id:\.rawValue) { option in
@@ -30,8 +24,8 @@ struct PulseControls: View {
             HStack(spacing:5) {
                 Text(store.view.title).lineLimit(1).minimumScaleFactor(0.82)
                 Image(systemName:"chevron.down").font(.caption2.weight(.bold))
-            }.font(.footnote.weight(.semibold)).padding(.horizontal,14).frame(minHeight:46)
-        }.buttonStyle(.plain).glassEffect(glass,in:Capsule()).accessibilityIdentifier("guide.view")
+            }.font(.footnote.weight(.semibold)).frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("guide.view")
     }
 
     private var summary: some View {
@@ -39,7 +33,7 @@ struct PulseControls: View {
         let live = store.day == store.today
         let listed = board.active.filter { $0.programme.basis != "reported" }.count
         return Button {
-            if live { store.sheet = .pulse }
+            if live { store.follow(.pulse) }
             else if store.view == .planning && store.day >= store.today { store.sheet = .consult }
             else { store.select(store.today) }
         } label: {
@@ -61,18 +55,17 @@ struct PulseControls: View {
                 }
                 Image(systemName:"chevron.right").font(.caption2.weight(.bold))
             }.font(.footnote.weight(.semibold)).lineLimit(size.isAccessibilitySize ? nil:1)
-                .minimumScaleFactor(0.85).padding(.horizontal,14).frame(minHeight:46).contentShape(Capsule())
-        }.buttonStyle(.plain).glassEffect(glass,in:Capsule()).accessibilityIdentifier("guide.pulse")
+                .minimumScaleFactor(0.85).frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("guide.pulse")
     }
 
     var body: some View {
-        GlassEffectContainer(spacing:8) {
-            ViewThatFits(in:.horizontal) {
-                HStack(spacing:10) { mode; Spacer(minLength:0); summary }
-                VStack(alignment:.leading,spacing:10) { mode; summary }
-            }.frame(maxWidth:.infinity,alignment:.leading)
-        }.foregroundStyle(overPhoto ? Color.white:Color.primary)
-            .environment(\.colorScheme,overPhoto ? .dark:scheme)
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:12) { mode; Spacer(minLength:0); summary }
+            VStack(alignment:.leading,spacing:4) { mode; summary }
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .foregroundStyle(overPhoto ? Color.white:Color.primary)
     }
 }
 
@@ -102,7 +95,7 @@ struct IslandPulseView: View {
                     GuideList(events:section.events,scope:"pulse.row.")
                 }
                 if store.view == .following {
-                    Button { store.sheet = nil; store.tab = .magazine } label: {
+                    Button { store.returnTo(.magazine) } label: {
                         Label("Read L’Officiel",systemImage:"book")
                     }.buttonStyle(.glass).padding(.top,14)
                 } else {
@@ -114,6 +107,6 @@ struct IslandPulseView: View {
                 }
             }.padding(.horizontal,21).padding(.vertical,14)
         }.background(Color.roomBackground).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { GuideClose() } }
+            .navigationTitle("Now")
     }
 }

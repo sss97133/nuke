@@ -20,6 +20,25 @@ import SwiftUI
 import UIKit
 import ImageIO
 
+/// The Guide crop, the page in the issue and the printed credits use the
+/// same original JPEG. Only these exact public page URLs have offline copies.
+enum BundledPages {
+    static let resources: [URL:String] = {
+        guard let folio = GuideFolio.bundled else { return [:] }
+        var files: [URL:String] = [:]
+        for pair in folio.rotation {
+            for frame in [pair.day,pair.evening] {
+                guard let shot = folio.resolve(frame) else { continue }
+                for page in [shot.page,shot.story.credits] {
+                    files[MagazineService.pageURL(slug:shot.story.slug,page:page)] =
+                        GuideFolio.resource(slug:shot.story.slug,page:page)
+                }
+            }
+        }
+        return files
+    }()
+}
+
 /// A turn can request the same page for the reader, prefetch and subject
 /// selection. Share a single load, including when the storage service is slow.
 private actor PageDownloads {
@@ -28,6 +47,9 @@ private actor PageDownloads {
     func bytes(_ url: URL, session: URLSession) async -> Data? {
         if let task = active[url] { return await task.value }
         let task = Task<Data?, Never> {
+            if let name = BundledPages.resources[url],
+               let file = Bundle.main.url(forResource:name,withExtension:nil),
+               let data = try? Data(contentsOf:file,options:.mappedIfSafe) { return data }
             let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
             guard let (data, response) = try? await session.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,

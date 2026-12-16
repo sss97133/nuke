@@ -7,6 +7,11 @@ import Foundation
         let raw = try Data(contentsOf: URL(fileURLWithPath:"Resources/IslandEdition.json"))
         let e = try IslandEdition.decode(raw)
         let rows = e.occurrences
+        let hotel = rows.first { $0.id == "christmas@2026-12-26" }!
+        precondition(hotel.place.address == "Colombier Hill" && hotel.programme.priceNote != nil)
+        precondition(PartyPrice.estimate(hotel,people:3)?.total == 255)
+        precondition(e.places.first { $0.id == "gyp" }?.address == "Saint-Jean Bay")
+        precondition(e.places.filter { $0.latitude != nil }.allSatisfy { $0.address != nil && $0.mapSource != nil })
         checkTimeline(rows)
         let portraits = rows.filter(\.hasBarryPortrait)
         precondition(portraits.count == 1 && portraits[0].id == "barry-guy-gerber@2026-12-26")

@@ -10,6 +10,7 @@
 		022CC72AC87520EA5F99DCC0 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDB7FECFEF6C05F59D369163 /* NetworkMonitor.swift */; };
 		05CA81DE1568F0A4B246E2EA /* VenueMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD8E765682CEFB95D5B84516 /* VenueMark.swift */; };
 		077567C91108ED97A5DA6A63 /* Brand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A2AF8575F9A52036DC80CE5 /* Brand.swift */; };
+		0C52C416EC94FE16C26037EA /* GuideFolio in Resources */ = {isa = PBXBuildFile; fileRef = 3B5D812FF75D8CF3C0950C12 /* GuideFolio */; };
 		178B7BCF40EA3EA837755C07 /* HouseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07AE0D20BE83EF49E88BDDD9 /* HouseView.swift */; };
 		17E189855B7405D8170ED8AA /* IslandProofTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7062694E0EF4AA429F6C7B07 /* IslandProofTests.swift */; };
 		1C4C53B86EB51D8DCDC8C0EF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C24F31172FC948160E105658 /* Assets.xcassets */; };
@@ -37,6 +38,7 @@
 		4ABD730DAD1714C33E96065D /* Consultation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9936E3AE8A8E469F8047913C /* Consultation.swift */; };
 		4C2B1DBDE4F66377D4E76337 /* BriefView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C5E50CE15DC86A2B0909584 /* BriefView.swift */; };
 		4C5A4E067361820A31E87016 /* IslandEdition.json in Resources */ = {isa = PBXBuildFile; fileRef = BDC556FC4463A6E4DE36DC8F /* IslandEdition.json */; };
+		4F4271B9CF9F0175607FC901 /* GuideFolio.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F3FECF8B9A8C42A88E6E10 /* GuideFolio.swift */; };
 		535626B0133B7B290CB7E107 /* IslandLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5618F105AA41AE17AB941785 /* IslandLive.swift */; };
 		5C2AC957AD9CEEB5D0F6B231 /* Boutiques.json in Resources */ = {isa = PBXBuildFile; fileRef = 367D29C69322E5C0EE2C689C /* Boutiques.json */; };
 		6027E24CC6F8CEC265494B05 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994CBEF20E46192E3E8905AA /* Haptics.swift */; };
@@ -129,6 +131,7 @@
 		3883722DB02458A694C88BE2 /* GuideProgramme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideProgramme.swift; sourceTree = "<group>"; };
 		3A1A5841C2A647A42BDB60DC /* ZoomableSpread.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoomableSpread.swift; sourceTree = "<group>"; };
 		3A5E88DDA46606A130ABC0B8 /* AgentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSheet.swift; sourceTree = "<group>"; };
+		3B5D812FF75D8CF3C0950C12 /* GuideFolio */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GuideFolio; path = Resources/GuideFolio; sourceTree = SOURCE_ROOT; };
 		3DAD18D8AA71CBD8448FC64C /* GuideStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideStore.swift; sourceTree = "<group>"; };
 		3DD6A97D38C25D314AFA8FDD /* ConciergeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConciergeService.swift; sourceTree = "<group>"; };
 		3EEF9FD4531C4EE08E64F136 /* Closet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Closet.swift; sourceTree = "<group>"; };
@@ -186,6 +189,7 @@
 		EE1F95D7227F28F155E3EA83 /* AreaSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AreaSelection.swift; sourceTree = "<group>"; };
 		EF4CD52CB2B62BFC37D02A8A /* GuideActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideActivity.swift; sourceTree = "<group>"; };
 		EFABC6B137256B206A09B398 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		F5F3FECF8B9A8C42A88E6E10 /* GuideFolio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideFolio.swift; sourceTree = "<group>"; };
 		F6974F309DDA5292EFD3552E /* RemoteImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteImage.swift; sourceTree = "<group>"; };
 		F6C2BDE3C7F12316D2F38A76 /* NavSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavSheets.swift; sourceTree = "<group>"; };
 		F6EF75ECAF080ECF2E7C04AE /* LOfficiel-iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "LOfficiel-iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -297,6 +301,7 @@
 				8B82ACA68CE05926926C4734 /* BarryGuyGerber.jpg */,
 				367D29C69322E5C0EE2C689C /* Boutiques.json */,
 				4B4023A0D35333B350228139 /* CoverCredits.json */,
+				3B5D812FF75D8CF3C0950C12 /* GuideFolio */,
 				4D240BC907525BEF019D96DB /* IslandAreas.json */,
 				BDC556FC4463A6E4DE36DC8F /* IslandEdition.json */,
 				21861AE25F7525EAA8314AEE /* LindseyWixsonLeToiny81.jpg */,
@@ -346,6 +351,7 @@
 				7539EFA0AF373BAA4E3999F5 /* GuideConversation.swift */,
 				61F045D9F44065316421ADCB /* GuideDetail.swift */,
 				ABFE127B47096EFA7714128A /* GuideEnquiry.swift */,
+				F5F3FECF8B9A8C42A88E6E10 /* GuideFolio.swift */,
 				17416C03385EFCDAD5CDE7F2 /* GuideMap.swift */,
 				3883722DB02458A694C88BE2 /* GuideProgramme.swift */,
 				D4A7D7EAF7F5900D7CC9F0B1 /* GuideRoot.swift */,
@@ -456,6 +462,7 @@
 				5C2AC957AD9CEEB5D0F6B231 /* Boutiques.json in Resources */,
 				8A480471D7BC523FE409F978 /* CoverCredits.json in Resources */,
 				9F7210745D641D3BE2045A36 /* DidotHTF-Medium.ttf in Resources */,
+				0C52C416EC94FE16C26037EA /* GuideFolio in Resources */,
 				A41F472150A1BDDED65E2B4C /* IslandAreas.json in Resources */,
 				4C5A4E067361820A31E87016 /* IslandEdition.json in Resources */,
 				A50A78E546A666966B202AE7 /* LindseyWixsonLeToiny81.jpg in Resources */,
@@ -499,6 +506,7 @@
 				ECC3DD1F1B10EDB38BF4856C /* GuideConversation.swift in Sources */,
 				CD6DD2B32BCDB1E702FC7A18 /* GuideDetail.swift in Sources */,
 				F6ED2396458F7269050724EB /* GuideEnquiry.swift in Sources */,
+				4F4271B9CF9F0175607FC901 /* GuideFolio.swift in Sources */,
 				70B065649120D33B7361427A /* GuideMap.swift in Sources */,
 				35F5FDE2953A3D96A4A578B6 /* GuideProgramme.swift in Sources */,
 				84854D13E9B697240E2B05D7 /* GuideRoot.swift in Sources */,
@@ -673,7 +681,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1797414497;
+				CURRENT_PROJECT_VERSION = 1797435174;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -753,7 +761,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1797414497;
+				CURRENT_PROJECT_VERSION = 1797435174;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
