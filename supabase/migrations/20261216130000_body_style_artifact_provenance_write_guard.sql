@@ -56,8 +56,12 @@ CREATE TRIGGER body_style_nameplate_artifacts_provenance_fill
   BEFORE INSERT ON public.body_style_nameplate_artifacts
   FOR EACH ROW EXECUTE FUNCTION public.body_style_nameplate_artifacts_provenance_fill();
 ALTER TABLE public.body_style_nameplate_artifacts ALTER COLUMN provenance_kind SET NOT NULL;
+COMMIT;
 
--- 3. Write guard.
+-- 3. Write guard, in its own transaction: vehicle writes read body_style_nameplate_artifacts (trg_set_vehicle_canonical_taxonomy),
+--    so waiting for a vehicles lock while holding the ALTER TABLE lock above would block the writers being waited for.
+BEGIN;
+SET LOCAL statement_timeout = '110s';
 CREATE OR REPLACE FUNCTION public.vehicles_body_style_artifact_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
 BEGIN
@@ -71,10 +75,26 @@ BEGIN
   END IF;
   RETURN NEW;
 END $f$;
-DROP TRIGGER IF EXISTS trg_vehicles_body_style_artifact_guard ON public.vehicles;
-CREATE TRIGGER trg_vehicles_body_style_artifact_guard
-  BEFORE INSERT OR UPDATE OF body_style, make, model ON public.vehicles
-  FOR EACH ROW EXECUTE FUNCTION public.vehicles_body_style_artifact_guard();
+-- No DROP TRIGGER first: it takes ACCESS EXCLUSIVE on vehicles even when the trigger is absent, and readers hold
+-- ACCESS SHARE there almost continuously (24 of 25 samples on 2026-12-16, the oldest 170 s), so deploy runs 49813881759
+-- and 49820123173 both hit the 3 s lock timeout on it. CREATE OR REPLACE TRIGGER takes only SHARE ROW EXCLUSIVE, which
+-- readers do not block; writers do, so take it in short tries (same pattern as 20261210013000).
+DO $$
+BEGIN
+  FOR i IN 1..25 LOOP
+    BEGIN
+      PERFORM set_config('lock_timeout', '2s', true);
+      CREATE OR REPLACE TRIGGER trg_vehicles_body_style_artifact_guard
+        BEFORE INSERT OR UPDATE OF body_style, make, model ON public.vehicles
+        FOR EACH ROW EXECUTE FUNCTION public.vehicles_body_style_artifact_guard();
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'trg_vehicles_body_style_artifact_guard: no lock on vehicles after 25 tries';
+END
+$$;
 COMMENT ON FUNCTION public.vehicles_body_style_artifact_guard() IS
   'Stores NULL instead of a vehicles.body_style that a live body_style_nameplate_artifacts row of run body_style_pickup_cab_motorcycle_artifacts_v1_20261216 identifies as an artifact (cab pickup recorded Convertible, Suzuki GSX / Honda CT70 recorded Coupe), so no extractor can record it again.';
 
