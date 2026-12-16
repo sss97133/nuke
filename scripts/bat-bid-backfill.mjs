@@ -13,6 +13,7 @@
  */
 import pg from 'pg';
 import crypto from 'crypto';
+import { snapshotResponseText } from './lib/snapshot-storage-body.mjs';
 const { Client } = pg;
 
 const BATCH_SIZE = 50;
@@ -36,7 +37,7 @@ async function downloadHtml(storagePath) {
       { headers: { Authorization: `Bearer ${SERVICE_KEY}` } }
     );
     if (!res.ok) return null;
-    return await res.text();
+    return await snapshotResponseText(res, storagePath);
   } catch { return null; }
 }
 

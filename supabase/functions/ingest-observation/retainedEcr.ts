@@ -1,4 +1,5 @@
 import { observationClockMicroseconds } from "../_shared/observationContentHash.ts";
+import { decodeSnapshotStorageBytes } from "../_shared/snapshotStorageBody.ts";
 
 export const ECR_MODE = "retained_ecr_capture_v1";
 export const ECR_METHOD = "protected_retained_ecr_capture_v1";
@@ -150,7 +151,7 @@ export async function readEcrCapture(db: any, snapshotId: string, includePresent
       || path.split("/").some((p: string) => !p || p === "." || p === "..")) return refuse("source_storage_locator_invalid");
     const stored = await db.storage.from("listing-snapshots").download(path);
     if (stored.error || !stored.data || stored.data.size > 2_097_152) return refuse("source_body_unavailable_or_oversize");
-    try { html = new TextDecoder("utf-8", { fatal: true }).decode(await stored.data.arrayBuffer()); }
+    try { html = new TextDecoder("utf-8", { fatal: true }).decode(await decodeSnapshotStorageBytes(stored.data, path)); }
     catch { return refuse("source_encoding_invalid"); }
   }
   const checked = await qualifyEcrCapture(s, html);

@@ -8,6 +8,7 @@
  * This handles snapshots where html_storage_path is set but html is NULL.
  */
 import pg from 'pg';
+import { snapshotResponseText } from './lib/snapshot-storage-body.mjs';
 const { Client } = pg;
 
 const BATCH = 50; // Small batches since we're downloading from storage
@@ -111,7 +112,7 @@ async function downloadFromStorage(storagePath) {
       headers: { 'Authorization': `Bearer ${SERVICE_KEY}` },
     });
     if (!res.ok) return null;
-    return await res.text();
+    return await snapshotResponseText(res, storagePath);
   } catch {
     return null;
   }

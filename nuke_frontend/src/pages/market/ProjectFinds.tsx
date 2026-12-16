@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, Columns2, SlidersHorizontal } from 'lucide-react';
 import { PrefetchLink } from '../../components/PrefetchLink';
@@ -9,8 +9,8 @@ import { comparisonQuestion, pairStep, projectFilters, projectNeed, projectNeeds
 import { useFindsHistory, useRecordStep } from './useFinds';
 import type { Reference } from './findNotebook';
 import { Sheet } from './FindSheet';
-import { clockLabel, nameOf, profileFromKey, type Project } from './homeFinds';
-import { assessment, donorPair, filterProjects, question, reason, reported, seller, studyPair } from './projectRead';
+import { clockLabel, nameOf, profileFromKey, type Excerpt, type Project } from './homeFinds';
+import { assessment, donorPair, filterProjects, homeInquiry, homeQuote, question, reason, reported, seller, studyPair } from './projectRead';
 import { sourceName } from './useCapturedListings';
 import type { useProjects } from './useDiscovery';
 import './ProjectFinds.css';
@@ -21,19 +21,24 @@ const pairKey = (items: Pick<Project, 'key'>[]) => items.map(p => p.key).join('~
 const place = (p: Project) => [[p.row.city, p.row.region].filter(Boolean).join(', '), sellerRole(p.row)].filter(Boolean).join(' · ');
 type Query = ReturnType<typeof useProjects>;
 
-function Judgment({ item: { review } }: { item: Project }) {
+function Judgment({ item: { review }, need, quote }: { item: Project; need?: ProjectNeed; quote?: string }) {
+  const description = seller(review, need);
+  const ad = description && <span className="df-seller">Seller · {description}</span>;
   return <span className="df-judgment">
+    {need && ad}
+    {quote && <span>“{quote}”</span>}
     <strong>Nuke · {assessment(review)}</strong>
     <span>{reason(review)}</span>
-    {seller(review) && <span className="df-seller">Seller · {seller(review)}</span>}
+    {!need && ad}
   </span>;
 }
 
-export function ProjectIntro({ item }: { item: Project }) {
+export function ProjectIntro({ item, excerpt }: { item: Project; excerpt?: Excerpt | null }) {
+  const inquiry = homeInquiry(item, useFindsHistory().progress?.step);
   return <>
     <h1 className="df-identity"><Identity item={item} /></h1>
     <div className="df-project-price"><strong>{item.headline}</strong> · {place(item)}</div>
-    <Judgment item={item} />
+    <Judgment item={item} need={inquiry?.need} quote={homeQuote(item, inquiry?.need, excerpt)} />
   </>;
 }
 
@@ -221,7 +226,16 @@ export function ProjectFinds({ query, recent, actions, remember }: {
     ? filterProjects(recent, params).shown.slice(0, 2) : [];
   const pair = keys.length === 2 ? keys.flatMap(key => items.find(f => f.key === key) ?? []) : [];
   const complete = pair.length === 2 && pair[0].id !== pair[1].id && pair[0].url !== pair[1].url;
+  // A shared comparison can be the first page. Keep the space behind
+  // the sheet, but only fetch the two photos the visitor came to see.
+  // Once the list has been shown, leave its existing photos in place.
+  const [enteredOnPair, setEnteredOnPair] = useState(!!comparing);
+  const deferOtherPhotos = enteredOnPair && complete;
+  useEffect(() => {
+    if (enteredOnPair && result && !complete) setEnteredOnPair(false);
+  }, [enteredOnPair, result, complete]);
   const { matches, shown, choice } = filterProjects(items, params);
+  const need = projectNeed(params);
   const donors = choice === 'donor' ? donorPair(shown, params.get('order') === 'price') : null;
   const idea = !selected && !comparing && (donors ?? studyPair(shown));
   const filter = (key: string, value: string) => {
@@ -328,11 +342,13 @@ export function ProjectFinds({ query, recent, actions, remember }: {
       <div className="df-project-grid">
         {shown.map((f, index) => <article key={f.key} className="df-card">
           <button type="button" className="df-read" onClick={() => actions.open(f)}>
-            <span className="df-thumb"><Photo item={f} priority={index < 3} /></span>
+            <span className="df-thumb">
+              {(!deferOtherPhotos || pair.includes(f)) && <Photo item={f} priority={index < 3} />}
+            </span>
             <span className="df-card-headline">{f.headline}</span>
             <span className="df-identity"><Identity item={f} /></span>
             <span className="df-info">{place(f)} · {sourceName(f.source)} · {clockLabel(f, actions.now)}</span>
-            <Judgment item={f} />
+            <Judgment item={f} need={need} />
           </button>
           <Save item={f} book={actions.book} />
           <button className="df-link df-compare" type="button" aria-pressed={selected?.key === f.key}
@@ -342,7 +358,7 @@ export function ProjectFinds({ query, recent, actions, remember }: {
         </article>)}
       </div>
       {complete && !params.has('find') && !writing &&
-        <Comparison pair={pair} close={close} actions={actions} write={setWriting} need={projectNeed(params)}
+        <Comparison pair={pair} close={close} actions={actions} write={setWriting} need={need}
           donors={donors && pairKey(donors.items) === comparing ? donors : null} />}
     </>}
     {writing && <Suspense fallback={<p role="status">Opening field note…</p>}>

@@ -13,6 +13,7 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
+import { snapshotBlobText } from './lib/snapshot-storage-body.mjs';
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -50,7 +51,7 @@ async function readHtmlFromStorage(storagePath) {
       return null;
     }
     if (!data) return null;
-    const text = await data.text();
+    const text = await snapshotBlobText(data, storagePath);
     return text && text.length > 100 ? text : null;
   } catch (e) {
     if (verbose) console.error(`  Storage exception for ${storagePath}: ${e.message}`);

@@ -316,7 +316,8 @@ struct VehiclePriceHeadline: View {
     let masthead: ProfileSection.Masthead
     let price: Claim
 
-    @State private var drill: ClaimDrill?
+    /// The price's source opens through the vehicle's router: the data pane (wide) or a pushed page (compact).
+    @Environment(\.openVehicleField) private var openField
     @State private var lotProvenance: LotProvenance?
 
     var body: some View {
@@ -324,7 +325,7 @@ struct VehiclePriceHeadline: View {
         let label = masthead.priceLabel ?? "Recorded price"
         let status = claim.rootStatus
         Button {
-            if status.isDrillable { drill = ClaimDrill(title: label, claim: claim, spec: nil) }
+            if status.isDrillable { openField?(VehicleFieldRoute(vehicleId: vehicleId, kind: .claim(ClaimDrill(title: label, claim: claim, spec: nil)))) }
         } label: {
             HStack(alignment: .center, spacing: NukeSpace.md) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -362,7 +363,6 @@ struct VehiclePriceHeadline: View {
             }
         }
         .task(id: vehicleId) { await loadLotProvenance() }
-        .sheet(item: $drill) { d in ClaimSourceSheet(vehicleId: vehicleId, drill: d) }
     }
 
     private func enrichedPriceClaim(_ base: Claim, masthead: ProfileSection.Masthead) -> Claim {

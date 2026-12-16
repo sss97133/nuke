@@ -87,6 +87,7 @@ afterEach(async () => {
   await act(() => root.unmount());
   client.clear();
   host.remove();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -123,6 +124,21 @@ it('lets a visitor explore first and only advances to a note after an intentiona
   await click('.df-reminder a');
   await vi.waitFor(() => expect(host.querySelectorAll('.df-field input[type=checkbox]:checked')).toHaveLength(1));
   expect(pagesFrom(localStorage.getItem(notebook()))).toHaveLength(1);
+  const saved = localStorage.getItem(notebook());
+  expect(host.querySelector<HTMLButtonElement>('.df-field-controls .df-primary')?.disabled).toBe(true);
+  await click('.df-field-heading button');
+  expect(host.querySelector('.df-cited .df-copy')?.textContent).toBe(lot(1).title);
+  expect(host.querySelector('.df-cited a')?.textContent).toBe('Original listing');
+  expect(host.querySelector('.df-cited')?.textContent).toContain('Observation');
+  expect(host.querySelector('.df-cited')?.textContent).not.toContain(writing);
+  await click('.df-cited button');
+  expect(host.querySelector('.df-private-reading')?.textContent).toContain(writing);
+  await click('[aria-label="Edit field note"]');
+  expect(host.querySelector<HTMLInputElement>('.df-field-text input')?.value).toBe('');
+  expect(host.querySelector<HTMLTextAreaElement>('.df-field-text textarea')?.value).toBe('');
+  expect(host.querySelectorAll('.df-field input:checked')).toHaveLength(1);
+  expect(localStorage.getItem(notebook())).toBe(saved);
+  expect(sessionStorage.getItem(visitor())).not.toContain(writing);
 });
 
 it('keeps one exact comparison through inspecting a member, skimming a third car and returning home', async () => {
@@ -235,6 +251,56 @@ it('can return to a specific archived auction and bid without recording automati
   expect(host.querySelector<HTMLInputElement>('.df-playback input[type=range]')!.value).toBe(String(step.bid));
   expect(host.querySelector('[aria-label="Play bids"]')).not.toBeNull();
 });
+
+it('waits for the visible story and prepares only the next responsive photo without an open', async () => {
+  vi.useFakeTimers();
+  const warm = vi.fn();
+  vi.stubGlobal('Image', class {
+    set src(url: string) { warm(url, { ...this }); }
+  });
+  prime('', [lot(1), { ...lot(2), title: '1975 Ford F-100 Project' }, { ...lot(3), title: 'One-Owner 1975 Ford F-100' }]);
+  await draw();
+  const image = () => host.querySelector<HTMLImageElement>('.df-feature-photo img')!;
+  vi.spyOn(image(), 'getBoundingClientRect').mockReturnValue(new DOMRect(14, 60, 350, 240));
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(warm).not.toHaveBeenCalled();
+  await act(() => { image().dispatchEvent(new Event('load')); });
+  expect(warm).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(warm).toHaveBeenCalledOnce();
+  expect(host.querySelectorAll('.df-stage img')).toHaveLength(1);
+  expect(history()).toBeNull();
+  expect(reminder()).toBeNull();
+  await click('[aria-label="Next story"]');
+  expect(warm).toHaveBeenCalledWith(image().src, expect.objectContaining({
+    sizes: image().sizes, srcset: image().srcset, referrerPolicy: 'no-referrer', fetchPriority: 'low',
+  }));
+  expect(image().src).toContain('truck-2');
+  expect(history()).toBeNull();
+});
+
+it.each(['save data', 'reduced data', '2g', '3g', 'offscreen', 'hidden', 'reading', 'moved on', 'other host'])(
+  'skips an unneeded next story download when %s', async reason => {
+    vi.useFakeTimers();
+    const warm = vi.fn();
+    vi.stubGlobal('Image', class { set src(url: string) { warm(url); } });
+    const connection = { saveData: reason === 'save data', effectiveType: reason === '2g' || reason === '3g' ? reason : '4g' };
+    vi.stubGlobal('navigator', Object.create(navigator, { connection: { value: connection } }));
+    if (reason === 'reduced data') vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-data') }));
+    const next = { ...lot(2), title: '1975 Ford F-100 Project' };
+    if (reason === 'other host') next.imageUrl = 'https://test.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + next.id + '/images/car.jpg';
+    prime('', [lot(1), next]);
+    await draw();
+    expect(host.querySelector('[aria-label="Next story"]')).not.toBeNull();
+    const photo = host.querySelector<HTMLImageElement>('.df-feature-photo img')!;
+    vi.spyOn(photo, 'getBoundingClientRect').mockReturnValue(new DOMRect(14, reason === 'offscreen' ? -650 : 60, 350, 240));
+    await act(() => { photo.dispatchEvent(new Event('load')); });
+    if (reason === 'hidden') vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    if (reason === 'reading') await click('.df-feature-photo');
+    if (reason === 'moved on') await click('[aria-label="Next story"]');
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(warm).not.toHaveBeenCalled();
+  });
 
 it('keeps photo gestures, paging and saving independent as the featured car changes', async () => {
   viewer.id = 'photo-control-paging';
@@ -738,6 +804,41 @@ it('keeps a short repair disclosure and its exact source with a saved offer', as
   expect(output).not.toMatch(/Jane|555|been parked/);
 });
 
+it('preserves the seller’s tow requirement and source on a new local receipt and later note edits', async () => {
+  primeAd(null);
+  const key = ['discover', visitor(), 'classifieds'];
+  const [offer] = client.getQueryData<object[]>(key)!;
+  const url = 'https://www.craigslist.org/view/d/truck/example3';
+  const observation = lot(9).id;
+  client.setQueryData(key, [{ ...offer, url, observation_id: observation, source: 'craigslist',
+    image: 'https://images.craigslist.org/car.jpg' }]);
+  const specs = preservedOffer('Body is solid, NO RUST. Buyer must tow it.');
+  const source = specs[0].source_descriptions[0];
+  source.source_url = url;
+  source.extraction_method = 'html_parse';
+  client.setQueryData(['market-row-specs', lot(3).id], specs);
+  await draw();
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('Buyer must tow it.');
+  await click('dialog .df-save');
+  const [first] = pagesFrom(localStorage.getItem(notebook()));
+  const output = readingList([first]);
+  expect(output).toContain('“Buyer must tow it.”');
+  expect(output).toContain('/observation/' + observation);
+  expect(output).toContain('$5,200');
+  expect(output).not.toMatch(/Jane|555|NO RUST/);
+  await act(async () => { client.setQueryData(['market-row-specs', lot(3).id], []); });
+  const editor = host.querySelector<HTMLTextAreaElement>('#find-note')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Check the paperwork.');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('dialog .df-note-controls button');
+  const [edited] = pagesFrom(localStorage.getItem(notebook()));
+  expect(edited.note).toBe('Check the paperwork.');
+  expect(edited.receipt).toEqual(first.receipt);
+});
+
 it('does not present a price comparison while checking a Marketplace ad, and reuses its evidence', async () => {
   primeAd(null);
   let deliver!: (data: { data: ReturnType<typeof preservedOffer>; error: null }) => void;
@@ -782,6 +883,34 @@ function primeProjects() {
   client.setQueryData(['market-row-specs', b.vehicle_id], []);
   return projects;
 }
+
+it('requests only the linked pair’s photos on entry and keeps the grid when comparing from the list', async () => {
+  const { rows } = primeProjects();
+  const pair = rows.slice(0, 2).map(row => 'ask.' + row.vehicle_id + '.' + row.event_id).join('~');
+  await draw('/?tab=projects&pair=' + pair);
+  const grid = () => Array.from(host.querySelectorAll<HTMLImageElement>('.df-project-grid img.df-photo'));
+  const displayed = Array.from(host.querySelectorAll<HTMLImageElement>('dialog .df-pair-cars img.df-photo'));
+  expect(displayed).toHaveLength(2);
+  expect(grid().map(img => img.src).sort()).toEqual(displayed.map(img => img.src).sort());
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(3);
+  expect(history()).toBeNull();
+  await click('dialog [aria-label="Close"]');
+  const before = grid();
+  expect(before).toHaveLength(3);
+  await click('.df-project-grid article:nth-child(1) .df-compare');
+  await click('.df-project-grid article:nth-child(2) .df-compare');
+  expect(host.querySelector('dialog .df-pair')).toBeTruthy();
+  expect(grid()).toHaveLength(3);
+  expect(grid().every((img, i) => img === before[i])).toBe(true);
+});
+
+it('keeps list photos available when one of the linked ads is gone', async () => {
+  const { rows } = primeProjects();
+  const one = 'ask.' + rows[0].vehicle_id + '.' + rows[0].event_id;
+  await draw('/?tab=projects&pair=' + one + '~ask.' + lot(7).id + '.' + lot(9).id);
+  expect(host.querySelector('.df-missing-pair')).toBeTruthy();
+  expect(host.querySelectorAll('.df-project-grid img.df-photo')).toHaveLength(3);
+});
 
 it.each([
   ['running', 'Who can show a cold start?', 'Can the seller show a cold start?'],
@@ -1037,6 +1166,95 @@ function primeReviewedAd(minutes = 0) {
   return projects;
 }
 
+it.each([
+  ['body', 'Usable bodywork', 'Can I see both sides of the panels?'],
+  ['clean_title', 'Clean title', 'Can I see the title for this VIN?'],
+  ['running', 'Engine runs', 'Can the seller show a cold start?'],
+  ['whole', 'Whole vehicle', 'Does the price include the whole car?'],
+])('connects the chosen %s question to a matching home ad, its source and an empty note', async (need, report, prompt) => {
+  const { rows } = primeReviewedAd();
+  const prices = ['discover', visitor(), 'classifieds'];
+  const [offer] = client.getQueryData<object[]>(prices)!;
+  const facts = need === 'whole' ? ['engine'] : [need, 'engine'];
+  client.setQueryData(prices, [{ ...offer, project: { ...rows[1].project, whole: need === 'whole', facts } }]);
+  sessionStorage.setItem(visitor(), JSON.stringify({ looks: [], privateEbay: false,
+    progress: { at: now - 1000, step: { kind: 'browse', filters: 'seller=only&need=' + need } } }));
+  await draw();
+  const wording = host.querySelector('.df-feature .df-judgment');
+  expect(wording?.textContent).toContain('Nuke · Still unclear');
+  expect(wording?.textContent).toContain('Seller · Parts only');
+  expect(wording?.textContent).toContain(report);
+  await click('.df-feature-photo');
+  expect(history().progress.step.kind).toBe('browse');
+  expect(host.querySelector('.df-question p')?.textContent).toBe(prompt);
+  await click('dialog .df-provenance ~ .df-evidence summary');
+  await click('dialog [aria-label="Close"]');
+  expect(history().progress.step.kind).toBe('source');
+  expect(reminder()?.textContent).toContain(prompt);
+  expect(reminder()?.getAttribute('href')).toBe('/?find=ask.' + rows[0].vehicle_id + '.' + rows[0].event_id);
+  await click('.df-reminder a');
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Still unclear');
+  expect(host.querySelector('.df-question p')?.textContent).toBe(prompt);
+  expect(host.querySelector<HTMLTextAreaElement>('#find-note')?.value).toBe('');
+  await click('dialog [aria-label="Close"]');
+  await click('[aria-label="Dismiss reminder"]');
+  expect(reminder()).toBeNull();
+  await click('.df-feature-photo');
+  expect(host.querySelector('.df-question p')?.textContent).not.toBe(prompt);
+});
+
+it('does not attach a prior question to a home ad outside the chosen seller scope', async () => {
+  const { rows } = primeReviewedAd();
+  const prices = ['discover', visitor(), 'classifieds'];
+  const [offer] = client.getQueryData<object[]>(prices)!;
+  client.setQueryData(prices, [{ ...offer, project: { ...rows[1].project, facts: ['body','engine'] } }]);
+  sessionStorage.setItem(visitor(), JSON.stringify({ looks: [], privateEbay: false,
+    progress: { at: now - 1000, step: { kind: 'browse', filters: 'seller=project&need=body' } } }));
+  await draw();
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('.df-question p')?.textContent).toMatch(/engine test/);
+  await click('dialog .df-provenance ~ .df-evidence summary');
+  await click('dialog [aria-label="Close"]');
+  expect(reminder()?.textContent).not.toMatch(/panels/);
+  expect(history().progress.step).not.toHaveProperty('filters');
+});
+
+it.each([false, true])('keeps the visible auction and follows the question on a late shelf (dismissed %s)', async dismissed => {
+  vi.useFakeTimers();
+  const { rows } = primeReviewedAd();
+  const key = ['discover', visitor(), 'classifieds'];
+  const [unrelated] = client.getQueryData<object[]>(key)!;
+  const match = { ...unrelated, vehicle_id: lot(5).id, event_id: lot(6).id, model: 'Orchard', image: rows[1].image,
+    url: rows[1].url, observation_id: lot(8).id, project: { ...rows[1].project, facts: ['body'] } };
+  client.removeQueries({ queryKey: key });
+  sessionStorage.setItem(visitor(), JSON.stringify({ looks: [], privateEbay: false,
+    progress: { at: now - 1000, step: { kind: 'browse', filters: 'seller=only&need=body' } } }));
+  await draw();
+  await act(() => vi.advanceTimersByTimeAsync(550));
+  const photo = host.querySelector('.df-feature-photo');
+  expect(photo?.getAttribute('aria-label')).toContain('1975 Ford');
+  if (dismissed) await click('[aria-label="Dismiss reminder"]');
+  const show = (ads: object[]) => act(async () => {
+    client.setQueryData(key, ads);
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  await show([unrelated, match]);
+  const first = () => host.querySelector('.df-shelf .df-identity')?.textContent;
+  expect(host.querySelector('.df-feature-photo')).toBe(photo);
+  expect(photo?.getAttribute('aria-label')).toContain('1975 Ford');
+  expect(first()).toContain(dismissed ? 'F-100' : 'Orchard');
+  expect(host.querySelector('.df-shelf')?.querySelectorAll('.df-read')).toHaveLength(2);
+  if (dismissed) return;
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('dialog .df-question')?.textContent).toMatch(/panels/);
+  await click('dialog .df-provenance ~ .df-evidence summary');
+  await click('dialog [aria-label="Close"]');
+  expect(first()).toContain('Orchard');
+  await show([unrelated]);
+  expect(first()).toContain('F-100');
+  expect(host.querySelector('.df-shelf')?.textContent).not.toContain('Orchard');
+});
+
 it('keeps a filtered Discover ad usable while waiting, including when a different national offer arrives', async () => {
   const full = primeReviewedAd();
   await draw('/?tab=projects&seller=only&view=donor');
@@ -1114,6 +1332,29 @@ it('keeps both histories in reach without borrowing terms while an interrupted c
   expect(host.querySelector('.df-pair-cars')?.textContent).toContain('$300');
   expect(history().progress.step.cars.map((c: { key: string }) => c.key)).toEqual(keys);
   expect(api.rpc).toHaveBeenCalledTimes(2);
+});
+
+it('consumes an interrupted opening read once and leaves the comparison URL off a deliberate retry', async () => {
+  const keys = resumablePair();
+  const opening = new Map([['leads', {
+    read: Promise.resolve({ response: new Response(null, { status: 502 }) }),
+    controller: new AbortController(),
+  }]]);
+  const request = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubEnv('DEV', false);
+  vi.stubGlobal('__nukeOpeningBoards', opening);
+  vi.stubGlobal('fetch', request);
+  await draw('/?tab=projects&seller=only&pair=' + keys.join('~'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  expect(opening.size).toBe(0);
+  expect(host.querySelector('.df-check-actions button')?.textContent).toBe('Try again');
+  expect(api.rpc).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+  await click('.df-check-actions button');
+  expect(request).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledWith('/api/discovery?pool=leads', {
+    signal: expect.any(AbortSignal), credentials: 'omit', referrerPolicy: 'no-referrer',
+  });
 });
 
 it('does not apply remembered car names to a different comparison', async () => {
@@ -1464,11 +1705,25 @@ it('saves an ordered field note and makes re-opening the extras an explicit choi
   });
   const selected = () => host.querySelectorAll('dialog input[type=checkbox]:checked').length;
   expect(selected()).toBe(0);
+  expect(host.querySelector('.df-field-heading button')).toBeNull();
   await set('dialog .df-field-text input', 'One question');
   await set('dialog textarea', 'Guest writing');
   expect(button('Preview file').disabled).toBe(true);
   await act(() => host.querySelectorAll<HTMLInputElement>('.df-choice input')[1].click());
   await click('.df-choice input');
+  await click('.df-field-heading button');
+  expect(Array.from(host.querySelectorAll('.df-cited h3'), h => h.textContent)).toEqual([auction.title, personal.title]);
+  expect(host.querySelector('.df-field')!.innerHTML).not.toMatch(/eyes only|example.test|Unrelated auction/);
+  await act(() => host.querySelectorAll<HTMLButtonElement>('.df-cited button')[1].click());
+  expect(host.querySelector('.df-private-reading')?.textContent).toContain(personal.note);
+  expect(host.querySelector('.df-field')!.innerHTML).not.toMatch(/example.test|Unrelated auction/);
+  await click('[aria-label="Edit field note"]');
+  expect(selected()).toBe(2);
+  expect(host.querySelector<HTMLInputElement>('.df-field-text input')?.value).toBe('One question');
+  expect(host.querySelector<HTMLTextAreaElement>('.df-field-text textarea')?.value).toBe('Guest writing');
+  await act(() => button('Preview file').click());
+  expect(host.querySelector('.df-field')!.innerHTML).not.toMatch(/eyes only|example.test|Unrelated auction/);
+  await click('[aria-label="Edit field note"]');
   await click('.df-choice label:nth-of-type(2) input');
   expect(selected()).toBe(3);
   await act(() => button('Save in notebook').click());
@@ -1504,6 +1759,14 @@ it('withdraws the preview if a selected page changes or disappears in a second t
   const notify = (data: object[]) => act(() => {
     window.dispatchEvent(new StorageEvent('storage', { key: notebook(), newValue: JSON.stringify(data) }));
   });
+  await click('.df-field-heading button');
+  await click('.df-cited button');
+  expect(host.querySelector('.df-private-reading')?.textContent).toContain('secret');
+  await notify([saved, { ...entry, savedAt: now + 5, note: 'Changed elsewhere' }]);
+  expect(host.querySelector('.df-field')?.textContent).not.toMatch(/secret|Changed elsewhere/);
+  expect(host.querySelector('.df-field-heading button')).toBeNull();
+  await notify([saved, entry]);
+  expect(host.querySelector('.df-cited')).toBeNull();
   await click('.df-field-controls .df-primary');
   expect(host.querySelector('.df-cited')?.textContent).toContain('Original');
   await notify([saved, { ...entry, savedAt: now + 10, title: 'Changed', note: 'Updated writing' }]);

@@ -478,6 +478,7 @@ struct ExplorePagerCard: View {
         .sheet(isPresented: $showFrames) {
             NavigationStack {
                 TradingCardGallery(print: cardPrint, photoURL: CardArtGate.photoURL(item.image))
+                    .hostsVehicleFieldPages()
             }
             .presentationDetents([.large])
         }

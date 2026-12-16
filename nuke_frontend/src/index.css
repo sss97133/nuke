@@ -37,6 +37,41 @@ html, body, #root {
   background: var(--bg);
 }
 
+/* Match the discovery header while the app opens. Only the script for a
+   recognized entrance marks the static introduction, and the mark expires. */
+html[data-opening-discovery] #root > main:has(#connect-assistant) > :not(h1) {
+  display: none;
+}
+:is(html[data-opening-discovery] #root > main:has(#connect-assistant), .discovery-opening) {
+  min-height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  color: var(--text);
+  background: var(--surface);
+}
+:is(html[data-opening-discovery] #root > main:has(#connect-assistant), .discovery-opening) > :first-child {
+  display: flex;
+  align-items: center;
+  width: min(1232px, 100% - 2 * clamp(20px, 5vw, 88px));
+  margin: 0 auto;
+  height: 74px;
+  font: 950 26px/1 var(--font-family);
+  text-transform: uppercase;
+  letter-spacing: -.065em;
+  -webkit-font-smoothing: antialiased;
+}
+@media (max-width: 850px) {
+  :is(html[data-opening-discovery] #root > main:has(#connect-assistant), .discovery-opening) > :first-child {
+    height: 60px;
+  }
+}
+@media (max-width: 600px) {
+  :is(html[data-opening-discovery] #root > main:has(#connect-assistant), .discovery-opening) > :first-child {
+    height: 56px;
+    font-size: 23px;
+    letter-spacing: -.055em;
+  }
+}
+
 /* Layout shells should not paint white behind cards */
 .app-layout,
 .main-content {

@@ -44,6 +44,7 @@ import { admitSnapshotObservation, isUniqueViolation, salePriceWritable } from "
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import { identityConflict } from '../_shared/identityMatch.ts';
 import { judge, pickBjLotPrice, urlVariants, type LotPage } from "./snapshotCompare.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -258,7 +259,7 @@ Deno.serve(async (req) => {
           .from("listing-snapshots")
           .download(storagePath);
         if (error || !data) return null;
-        return await data.text();
+        return await decodeSnapshotStorageText(data, storagePath);
       } catch {
         return null;
       }
@@ -691,7 +692,7 @@ async function replayNativeProperties(supabase: any, body: any): Promise<Respons
       if (!/^[a-zA-Z0-9_./-]+$/.test(s.html_storage_path) || s.html_storage_path.startsWith("/") || s.html_storage_path.split("/").includes("..")) throw Error("Invalid archive locator");
       const stored = await supabase.storage.from("listing-snapshots").download(s.html_storage_path);
       if (stored.error || !stored.data || stored.data.size > 2_097_152) throw Error("Retained body unavailable");
-      html = await stored.data.text();
+      html = await decodeSnapshotStorageText(stored.data, s.html_storage_path);
     }
     if (typeof html !== "string" || !html || new TextEncoder().encode(html).length > 2_097_152) throw Error("Retained body unavailable or oversized");
     const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(html)))].map(x => x.toString(16).padStart(2, "0")).join("");
@@ -845,7 +846,7 @@ async function compareSnapshots(supabase: any, body: any): Promise<Response> {
       let html: string | null = snap?.html && snap.html.length > 500 ? snap.html : null;
       if (!html && snap?.html_storage_path) {
         const { data: file } = await supabase.storage.from("listing-snapshots").download(snap.html_storage_path);
-        html = file ? await file.text() : null;
+        html = file ? await decodeSnapshotStorageText(file, snap.html_storage_path) : null;
       }
       const parsed = html ? parseBarrettJacksonHtml(html) : null;
       if (parsed) pagesRead++;

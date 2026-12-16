@@ -1,6 +1,6 @@
 import type { Assessment, ProjectCall, SellerTerm, Signal } from '../../lib/projectBoard';
-import type { ProjectNeed } from './discoveryGuide';
-import type { Find, Project } from './homeFinds';
+import { projectNeed, type ProjectNeed, type Step } from './discoveryGuide';
+import type { Excerpt, Find, Project } from './homeFinds';
 import { listingPrice } from './listingLabels';
 
 const calls: Record<ProjectCall, string> = { donor: 'Donor candidate', project: 'Project candidate', open: 'Still unclear' };
@@ -23,8 +23,11 @@ export function assessment(r: Assessment) {
   return calls[r.call];
 }
 
-export function seller(r: Assessment) {
-  return [r.seller && terms[r.seller], r.whole && 'Whole vehicle'].filter(Boolean).join(' · ');
+export function seller(r: Assessment, need?: ProjectNeed) {
+  const key = need?.value;
+  const fact = key === 'running' || key === 'body' || key === 'clean_title' ? key : null;
+  return [r.seller && terms[r.seller], r.whole && 'Whole vehicle',
+    fact && r.facts.includes(fact) && reports[fact]].filter(Boolean).join(' · ');
 }
 
 export function reported(r: Assessment) {
@@ -127,6 +130,35 @@ export function filterProjects(items: Project[], params: URLSearchParams) {
   const shown = matches.filter(f => !choice || f.review.call === choice);
   if (params.get('order') === 'price') shown.sort((a,b) => a.row.asking_price! - b.row.asking_price!);
   return { matches, shown, choice };
+}
+
+// A question on Home belongs to a car only if the current ad still
+// satisfies the whole search, including the seller and Nuke filters.
+export function homeInquiry(item: Find, step?: Step) {
+  if (item.kind !== 'ask' || !item.review || !step || !('filters' in step) || !step.filters) return;
+  const params = new URLSearchParams(step.filters);
+  const need = projectNeed(params);
+  if (need && filterProjects([{ ...item, review: item.review }], params).shown.length) {
+    return { need, filters: step.filters };
+  }
+}
+
+// Quote the reader's complete, already screened excerpt so a caveat
+// stays beside the claim. Never search the unscreened ad for extra copy.
+export function shortAdQuote(item: Find, excerpt?: Excerpt | null) {
+  if (item.kind !== 'ask' || !item.review || item.source !== 'craigslist' || !excerpt?.text || excerpt.text.length > 110 ||
+      !excerpt.observation || excerpt.observation !== item.row.observation_id) return;
+  return excerpt.text;
+}
+
+export function homeQuote(item: Project, need?: ProjectNeed, excerpt?: Excerpt | null) {
+  const text = shortAdQuote(item, excerpt);
+  if (!need || !text) return;
+  const topic = need.value === 'body' ? /\b(body|bodywork|panels?)\b/i
+    : need.value === 'clean_title' ? /\btitle\b/i
+    : need.value === 'running' ? /\b(runs?|running|starts?|started)\b/i
+    : /\b(whole|complete|entire)\b/i;
+  if (topic.test(text)) return text;
 }
 
 // Explain the order returned by the reader. A higher asking price is

@@ -292,19 +292,20 @@ struct TokenItemsSheet: View {
     let carried: [FacetItem]
     let identity: VehicleIdentityArtwork.Subject
     var recordedModel: String? = nil
+    /// true = a page in the vehicle's navigation (the data pane or a push), no sheet chrome.
+    var asPage = false
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: [FacetItem]?
     @State private var loadFailed = false
     @EnvironmentObject private var session: SessionStore
     @State private var initialAccount: String? = SupabaseService.currentUserId
-    @State private var claimDrill: ClaimDrill?
     @State private var selectedDetent: PresentationDetent = .large
 
     private var readsOnOpen: Bool { drill.dimension == "location" }
     private var items: [FacetItem] { readsOnOpen ? (loaded ?? []) : carried }
 
     var body: some View {
-        NavigationStack {
+        EvidenceShell(asPage: asPage, title: drill.title, detent: $selectedDetent) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if initialAccount != session.viewerId || initialAccount != SupabaseService.currentUserId {
@@ -329,15 +330,9 @@ struct TokenItemsSheet: View {
                 .padding(20)
             }
             .accessibilityIdentifier("token-items-\(drill.dimension)")
-            .navigationTitle(drill.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large], selection: $selectedDetent)
-        .presentationDragIndicator(.visible)
-        .onChange(of: session.viewerId) { _, _ in claimDrill = nil; dismiss() }
+        .onChange(of: session.viewerId) { _, _ in if !asPage { dismiss() } }
         .task(id: drill.id) { if readsOnOpen && loaded == nil { await loadLocation() } }
-        .sheet(item: $claimDrill) { d in ClaimSourceSheet(vehicleId: vehicleId, drill: d) }
     }
 
     private func evidenceContent(_ art: VehicleIdentityArtwork) -> some View {
@@ -371,9 +366,9 @@ struct TokenItemsSheet: View {
                 }
             }
             if let claim = drill.claim {
-                Button {
-                    claimDrill = ClaimDrill(title: drill.title, claim: claim, spec: drill.spec)
-                } label: {
+                // The claim's source is the next page, never a sheet on this one.
+                VehicleFieldButton(route: VehicleFieldRoute(vehicleId: vehicleId,
+                                                            kind: .claim(ClaimDrill(title: drill.title, claim: claim, spec: drill.spec)))) {
                     Label("Inspect reported value", systemImage: "doc.text.magnifyingglass")
                 }
                 .buttonStyle(.glass)

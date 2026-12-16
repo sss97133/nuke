@@ -13,6 +13,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { parseBatLocation } from "./parse.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 type Row = { id: string; listing_url: string; html_storage_path: string | null; fetched_at?: string };
 
@@ -63,7 +64,7 @@ Deno.serve(async (req) => {
     let html = (h?.html as string | null) ?? null;
     if (!html && r.html_storage_path) {
       const { data: blob } = await sb.storage.from("listing-snapshots").download(r.html_storage_path);
-      html = blob ? await blob.text() : null;
+      html = blob ? await decodeSnapshotStorageText(blob, r.html_storage_path) : null;
     }
     const loc = html ? parseBatLocation(html) : null;
     if (loc) out.push({ snapshot_id: r.id, listing_url: r.listing_url, ...loc, run_id: runId });

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { snapshotResponseText } from './lib/snapshot-storage-body.mjs';
 
 /** Source response integrity only: never a database or public-readiness verdict.
  * Counts refer to this response, not the site's historical population. C&B's
@@ -131,7 +132,7 @@ async function main() {
     SUPABASE_URL + "/storage/v1/object/listing-snapshots/carsandbids/2026/02/27/a357bfd1-edd8-439b-8d81-dc20f78e1474.html",
     { headers: { Authorization: "Bearer " + KEY } }
   );
-  const html = await res.text();
+  const html = await snapshotResponseText(res, "carsandbids/2026/02/27/a357bfd1-edd8-439b-8d81-dc20f78e1474.html");
 
   console.log("Title:", html.match(/<title>([^<]+)<\/title>/)?.[1]);
   console.log("HTML length:", html.length);

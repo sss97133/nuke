@@ -230,12 +230,34 @@ final class NavigationFlowTests: XCTestCase {
 
     func testLosingPhotoAccessLeavesAReachableTabWithoutMovingOtherTabs() {
         XCTAssertEqual(MainTabView.availableTab(.library, signedIn: true, fullAccess: false), .profile)
-        XCTAssertEqual(MainTabView.availableTab(.today, signedIn: true, fullAccess: false), .today)
+        XCTAssertEqual(MainTabView.availableTab(.work, signedIn: true, fullAccess: false), .work)
         XCTAssertEqual(MainTabView.availableTab(.explore, signedIn: true, fullAccess: false), .explore)
         XCTAssertEqual(MainTabView.availableTab(.library, signedIn: false, fullAccess: false), .explore)
-        XCTAssertEqual(MainTabView.availableTab(.today, signedIn: false, fullAccess: false), .explore)
+        XCTAssertEqual(MainTabView.availableTab(.work, signedIn: false, fullAccess: false), .explore)
         XCTAssertEqual(MainTabView.availableTab(.garage, signedIn: true, fullAccess: false), .garage)
         XCTAssertEqual(MainTabView.availableTab(.garage, signedIn: false, fullAccess: false), .explore)
+    }
+
+    func testSceneRestoresTheSameAccountsSectionOnly() {
+        let stored = NukeNavigationModel.stored(.garage, accountScope: "user-a")
+        XCTAssertEqual(stored, "user-a|garage")
+        XCTAssertEqual(NukeNavigationModel.restored(stored, accountScope: "user-a", signedIn: true, fullAccess: false), .garage)
+        XCTAssertNil(NukeNavigationModel.restored(stored, accountScope: "user-b", signedIn: true, fullAccess: false),
+                     "another account's place is never restored")
+        XCTAssertNil(NukeNavigationModel.restored("", accountScope: "user-a", signedIn: true, fullAccess: false))
+        XCTAssertNil(NukeNavigationModel.restored("user-a|browse", accountScope: "user-a", signedIn: true, fullAccess: false),
+                     "an unknown section falls back to the default")
+        XCTAssertEqual(NukeNavigationModel.restored("user-a|library", accountScope: "user-a", signedIn: true, fullAccess: false),
+                       .profile, "a gone Photos grant does not restore Library")
+        XCTAssertEqual(NukeNavigationModel.restored("visitor|work", accountScope: "visitor", signedIn: false, fullAccess: false),
+                       .explore)
+    }
+
+    func testEverySectionKeepsItsStorageKey() {
+        for d in NukeDestination.allCases {
+            XCTAssertEqual(NukeDestination(storageKey: d.storageKey), d)
+        }
+        XCTAssertEqual(NukeDestination.allCases.map(\.title), ["Library", "Garage", "Explore", "Profile", "Work"])
     }
 
     func testGarageFindsAnExistingZeroPhotoProfileByVehicleNotVINWithoutClaimingOwnership() {

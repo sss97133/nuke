@@ -13,7 +13,7 @@ import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
 import { ageOf, fullAskCount, listingCautions, sellerRole, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, reference, type Notebook, type Page } from './findNotebook';
-import { askUnit, assessment, otherModelCalls, question, reason, reported, seller } from './projectRead';
+import { askUnit, assessment, homeInquiry, otherModelCalls, question, reason, reported, seller } from './projectRead';
 import { useFindsHistory } from './useFinds';
 import { clockLabel, hour, money, nameOf, related, sourcePaths, type Excerpt, type Find } from './homeFinds';
 import { sourceLogoInk } from './sourceLogoInk';
@@ -27,8 +27,11 @@ const FieldNote = lazy(() => import('./FieldNote'));
 
 const away = { target: '_blank', rel: 'noreferrer noopener' } as const;
 
-export function Photo({ item, large = false, priority = false, preview = false }: {
-  item: Find; large?: boolean; priority?: boolean; preview?: boolean;
+const storySizes = '(max-width: 850px) 90vw, 735px';
+const storySources = (photo: string, large: string) => optimizeImageUrl(photo, 'medium') + ' 600w, ' + large + ' 1200w';
+
+export function Photo({ item, large = false, priority = false, preview = false, nextStory }: {
+  item: Find; large?: boolean; priority?: boolean; preview?: boolean; nextStory?: Find;
 }) {
   const [failed, setFailed] = useState('');
   const [portrait, setPortrait] = useState(false);
@@ -38,17 +41,42 @@ export function Photo({ item, large = false, priority = false, preview = false }
   const fallback = preferred === item.photo ? small : item.photo;
   const src = failed === preferred ? fallback : preferred;
   const responsive = large && !failed && item.kind === 'auction';
+  const image = useRef<HTMLImageElement>(null);
+  const next = responsive && nextStory?.kind === 'auction' ? nextStory.photo : undefined;
+  useEffect(() => {
+    // Let the current cover finish. Prepare at most one resized photo
+    // from the same auction host while the visitor stays on the story.
+    if (!loaded || !next || next === item.photo || !item.photo.startsWith('https://bringatrailer.com/') ||
+        !next.startsWith('https://bringatrailer.com/')) return;
+    const timer = window.setTimeout(() => {
+      const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
+      if (document.hidden || connection?.saveData || (connection?.effectiveType && connection.effectiveType !== '4g')
+          || window.matchMedia?.('(prefers-reduced-data: reduce)').matches) return;
+      const rect = image.current?.getBoundingClientRect();
+      if (!rect?.width || !rect.height || rect.bottom <= 0 || rect.top >= window.innerHeight || document.querySelector('dialog[open]')) return;
+      const url = optimizeImageUrl(next, 'large');
+      if (!url) return;
+      const cover = new Image();
+      cover.referrerPolicy = 'no-referrer';
+      cover.fetchPriority = 'low';
+      cover.decoding = 'async';
+      cover.sizes = storySizes;
+      cover.srcset = storySources(next, url);
+      cover.src = url;
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [loaded, next, item.photo]);
   if (failed === fallback) return <span className="df-no-photo">{item.year}<small>Photo unavailable</small></span>;
   // React 18 sets attributes in order. Chromium can start a request as
   // soon as it sees the URL on a warm visit, before loading="lazy" is set.
   return <>
     {preview && !loaded && !failed && small !== item.photo &&
       <img className="df-preview" alt="" referrerPolicy="no-referrer" src={small} onError={() => setLoaded(true)} />}
-    <img className={'df-photo' + (portrait ? ' df-portrait' : '')} width={large ? 1200 : 600}
+    <img ref={image} className={'df-photo' + (portrait ? ' df-portrait' : '')} width={large ? 1200 : 600}
     height={large ? 800 : 400} alt={nameOf(item)} loading={priority ? 'eager' : 'lazy'}
     {...(priority && large && { fetchpriority: 'high' })} decoding="async" referrerPolicy="no-referrer"
-    sizes={responsive ? '(max-width: 850px) 90vw, 735px' : undefined}
-    srcSet={responsive ? optimizeImageUrl(item.photo, 'medium') + ' 600w, ' + preferred + ' 1200w' : undefined}
+    sizes={responsive ? storySizes : undefined}
+    srcSet={responsive ? storySources(item.photo, preferred) : undefined}
     src={src}
     onLoad={e => { setLoaded(true); setPortrait(e.currentTarget.naturalWidth < e.currentTarget.naturalHeight); }}
     onError={() => setFailed(src)} />
@@ -137,7 +165,9 @@ function Note({ item, book, account }: { item: Find; book: Notebook; account: Ex
   const [draft, setDraft] = useState(page?.note ?? '');
   const [saved, setSaved] = useState(false);
   const params = new URLSearchParams(useLocation().search);
-  const need = params.get('tab') === 'projects' ? projectNeed(params) : undefined;
+  const { progress } = useFindsHistory();
+  const need = params.get('tab') === 'projects' ? projectNeed(params)
+    : !params.has('tab') ? homeInquiry(item, progress?.step)?.need : undefined;
   const prompt = item.kind === 'ask' && item.review ? question(item.review, need)
     : account?.ownershipQuestion ? 'What’s the earliest dated record that could confirm the purchase?'
     : item.themes.includes('project') ? 'What has already been done, and what work is left?'

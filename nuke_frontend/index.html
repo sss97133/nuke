@@ -11,9 +11,22 @@
             !['nuke.ag', 'www.nuke.ag', '127.0.0.1', 'localhost'].includes(location.hostname) ||
             !window.fetch || !window.AbortController || !window.AbortSignal ||
             !AbortSignal.timeout || !AbortSignal.any) return;
-        const pools = !location.search || location.search === '?tab=discover' ? ['auctions', 'offers']
-          : /^\?tab=projects(?:&(?:view=(?:donor|project|open)|seller=only))?$/.test(location.search) ? ['leads'] : [];
-        if (!pools.length) return;
+        const home = !location.search || location.search === '?tab=discover';
+        if (!home) {
+          // Project links share one public sample. Only the app applies the
+          // filters and resolves ad keys, including a URL-encoded pair.
+          const params = new URLSearchParams(location.search);
+          if (params.get('tab') !== 'projects') return;
+          const id = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
+          const ad = 'ask\\.' + id + '\\.' + id;
+          const subject = new RegExp('^(?:find=' + ad + '|pair=' + ad + '~' + ad + ')$');
+          const filter = /^(?:tab=projects|view=(?:donor|project|open)|seller=(?:only|parts|project)|need=(?:running|body|whole|clean_title)|order=price)$/;
+          for (const [key, value] of params) {
+            const field = key + '=' + value;
+            if (params.getAll(key).length !== 1 || !(filter.test(field) || subject.test(field))) return;
+          }
+        }
+        const pools = home ? ['auctions', 'offers'] : ['leads'];
         const opening = new Map();
         window.__nukeOpeningBoards = opening;
         setTimeout(() => { opening.clear(); delete window.__nukeOpeningBoards; }, 14000);
@@ -25,6 +38,25 @@
           }).then(response => ({ response }), error => ({ error }));
           opening.set(pool, { read, controller });
         }
+        // Keep the readable homepage available if the app bundle never mounts.
+        const page = document.documentElement;
+        page.setAttribute('data-opening-discovery', '');
+        setTimeout(() => page.removeAttribute('data-opening-discovery'), 4000);
+        // Match ThemeContext before its first render. Only read appearance
+        // settings here, after the anonymous requests have already started.
+        try {
+          const choice = localStorage.getItem('themePreference') || localStorage.getItem('theme');
+          if (choice === 'dark' || choice === 'light') page.setAttribute('data-theme', choice);
+          else if (localStorage.getItem('themeAutoSource_v2') === 'system') {
+            page.setAttribute('data-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          } else {
+            const now = new Date();
+            const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+            const { start = '19:00', end = '07:00' } = JSON.parse(localStorage.getItem('themeSchedule') || '{}');
+            const dark = start < end ? start <= time && time < end : time >= start || time < end;
+            page.setAttribute('data-theme', dark ? 'dark' : 'light');
+          }
+        } catch { /* The public page also works without storage. */ }
       })();
     </script>
     <!-- Deploy skew: a page served by the previous deployment names an entry bundle the new one no longer has, and the

@@ -11,6 +11,7 @@ import { useNotebook } from './findNotebook';
 import { useDiscovery, useListingExcerpt, usePhotoSwipe, useProjects } from './useDiscovery';
 import { useFindsHistory, useNoteLook, useRecordStep } from './useFinds';
 import { reading, withinPair } from './discoveryGuide';
+import { homeInquiry, shortAdQuote } from './projectRead';
 import { DiscoveryReminder } from './DiscoveryReminder';
 import type { Look } from './finds';
 import { sourceName } from './useCapturedListings';
@@ -43,7 +44,7 @@ function Feature({ items, actions, picked, select, children }: {
     <div className="df-stage">
       <button className="df-feature-photo" type="button" onClick={() => open(item)} aria-label={'Read about ' + nameOf(item)}
         {...swipe}>
-        <Photo key={item.key} item={item} large priority />
+        <Photo key={item.key} item={item} large priority nextStory={reading ? undefined : items[position + 1]} />
       </button>
       {items.length > 1 && <div className="df-controls df-glass">
         <button type="button" onClick={() => move(-1)} aria-label="Previous story"><ChevronLeft /></button>
@@ -56,7 +57,7 @@ function Feature({ items, actions, picked, select, children }: {
     <div className="df-feature-copy">
       <div aria-live="polite" aria-atomic="true">
         <Byline key={item.key} item={item} now={now} />
-        {item.kind === 'ask' && item.review ? <ProjectIntro item={{ ...item, review: item.review }} /> : <>
+        {item.kind === 'ask' && item.review ? <ProjectIntro item={{ ...item, review: item.review }} excerpt={excerpt} /> : <>
           <h1>{item.headline}</h1>
           <div className="df-identity"><Identity item={item} /></div>
           {item.kind === 'ask' && <div className="df-info"><Terms item={item} /></div>}
@@ -98,7 +99,8 @@ function useNearViewport(ref: RefObject<HTMLElement | null>, margin = '320px 0px
 function Snippet({ item, now }: { item: Find; now: number }) {
   const ref = useRef<HTMLSpanElement>(null);
   const visible = useNearViewport(ref);
-  const detail = useListingExcerpt(item, now, visible)?.detail;
+  const excerpt = useListingExcerpt(item, now, visible);
+  const detail = shortAdQuote(item, excerpt) ?? excerpt?.detail;
   return <span ref={ref} className={detail ? 'df-snippet' : undefined}>{detail && '“' + detail + '”'}</span>;
 }
 
@@ -217,7 +219,7 @@ function NoStories({ loading, unavailable, retry }: {
   </div>;
 }
 
-type Visit = { interests: Look[]; openingAds: string[]; story: string; projectKeys: string; top: number; offsets: Record<string, number>; archiveFirst: boolean };
+type Visit = { interests: Look[]; openingAds: string[]; firstAd?: string; story: string; projectKeys: string; top: number; offsets: Record<string, number>; archiveFirst: boolean };
 
 function FrontPage({ viewer }: { viewer: string }) {
   const navigate = useNavigate();
@@ -255,7 +257,7 @@ function FrontPage({ viewer }: { viewer: string }) {
   const noteLook = useNoteLook();
   const record = useRecordStep();
   const book = useNotebook(viewer);
-  const { board, classifieds, lead, sections: shelves, all: home, now, retry, interests, openingAds, reset, restart } = useDiscovery(viewer, visit, !projects);
+  const { board, classifieds, lead, sections: shelves, all: home, now, retry, interests, openingAds, firstAd, reset, restart } = useDiscovery(viewer, visit, !projects);
   const directAd = linked && !notebook && key.startsWith('ask.') &&
     home.some(f => f.key === key && f.kind === 'ask' && f.row.reviewedAt == null);
   const research = useProjects(viewer, now, projects || directAd ||
@@ -339,11 +341,15 @@ function FrontPage({ viewer }: { viewer: string }) {
     ? () => { void lookup.refetch({ cancelRefetch: false }); } : undefined;
   const remember = () => {
     pageTop.current[notebook ? 'book' : projects ? 'projects' : 'home'] = window.scrollY;
-    client.setQueryData<Visit>(visitKey, { interests, openingAds, story, projectKeys, top: window.scrollY, offsets: { ...offsets }, archiveFirst });
+    client.setQueryData<Visit>(visitKey, { interests, openingAds, firstAd, story, projectKeys, top: window.scrollY, offsets: { ...offsets }, archiveFirst });
   };
   const step = (item: Find, source: boolean) => {
     if (projects && withinPair(params, item.key)) return;
     const project = projects || (notebook && !home.some(f => f.key === item.key));
+    // Keep an inspected home listing on its original board. A second
+    // sample may not include it, or may have different terms.
+    const inquiry = source && !projects && !notebook && homeInquiry(item, progress?.step);
+    if (inquiry) return { ...reading(item, true), filters: inquiry.filters, fromDiscover: true as const };
     return reading(item, source, project ? params : undefined);
   };
   const open = (item: Find, follow?: 'source') => {

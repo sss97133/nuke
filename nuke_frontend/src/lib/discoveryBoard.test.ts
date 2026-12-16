@@ -27,19 +27,51 @@ describe('public requests during application startup', () => {
   const script = html.match(/<script id="discovery-opening">([\s\S]*?)<\/script>/)?.[1];
   if (!script) throw Error('Missing discovery opening script');
 
-  function start(url: string, mode = 'production', fail = false) {
+  function start(url: string, mode = 'production', fail = false, appearance?: Record<string, string>) {
     const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => {
       if (fail) throw Error('offline');
       return new Response('ok');
     });
     const timer = vi.fn<(_expire: () => void, _ttl: number) => void>();
     const window = { fetch: request, AbortSignal, AbortController } as unknown as Window;
+    const documentElement = { setAttribute: vi.fn(), removeAttribute: vi.fn() };
+    const getItem = vi.fn((name: string) => appearance?.[name] ?? null);
     runInNewContext(script!.replace('%MODE%', mode), {
-      window, location: new URL(url, 'https://nuke.ag'), setTimeout: timer,
+      document: { documentElement },
+      localStorage: appearance && { getItem }, matchMedia: () => ({ matches: true }),
+      Date: class extends Date { constructor() { super(2026, 11, 16, 8, 0); } },
+      window, location: new URL(url, 'https://nuke.ag'), URLSearchParams, setTimeout: timer,
       fetch: request, AbortController, AbortSignal,
     });
-    return { window, request, timer };
+    return { window, request, timer, documentElement, getItem };
   }
+
+  it('restores the full readable homepage when the app cannot mount', () => {
+    const { documentElement, timer } = start('/');
+    expect(documentElement.setAttribute).toHaveBeenCalledWith('data-opening-discovery', '');
+    const restore = timer.mock.calls.find(([, delay]) => delay === 4000);
+    expect(restore).toBeDefined();
+    restore![0]();
+    expect(documentElement.removeAttribute).toHaveBeenCalledWith('data-opening-discovery');
+    for (const url of ['/market', '/journal', '/?tab=market', '/?code=test', '/#signin', 'https://cars.nuke.ag/']) {
+      const skipped = start(url, 'production', false, { themePreference: 'dark' });
+      expect(skipped.documentElement.setAttribute).not.toHaveBeenCalled();
+      expect(skipped.getItem).not.toHaveBeenCalled();
+    }
+  });
+
+  it('only reads appearance settings after starting both fixed requests and respects the morning boundary', () => {
+    const example = (settings: Record<string, string>) => start('/', 'production', false, settings);
+    const dark = example({ themePreference: 'dark' });
+    expect(dark.documentElement.setAttribute).toHaveBeenCalledWith('data-theme', 'dark');
+    expect(dark.getItem.mock.calls).toEqual([['themePreference']]);
+    expect(dark.getItem.mock.invocationCallOrder[0]).toBeGreaterThan(dark.request.mock.invocationCallOrder[1]);
+    expect(example({ themeAutoSource_v2: 'system' }).documentElement.setAttribute).toHaveBeenCalledWith('data-theme', 'dark');
+    expect(example({}).documentElement.setAttribute).toHaveBeenCalledWith('data-theme', 'light');
+    const scheduled = (end: string) => example({ themeSchedule: JSON.stringify({ start: '22:00', end }) });
+    expect(scheduled('08:01').documentElement.setAttribute).toHaveBeenCalledWith('data-theme', 'dark');
+    expect(scheduled('08:00').documentElement.setAttribute).toHaveBeenCalledWith('data-theme', 'light');
+  });
 
   it('starts only the public reads for the opening route, then releases unclaimed responses', async () => {
     for (const route of ['/', '/?tab=discover', '/?tab=projects', '/?tab=projects&view=donor', '/?tab=projects&seller=only']) {
@@ -59,10 +91,33 @@ describe('public requests during application startup', () => {
     }
   });
 
+  const ad = 'ask.00000000-0000-0000-0000-000000000001.00000000-0000-0000-0000-000000000002';
+  const other = ad.replace('001.', '003.').replace(/2$/, '4');
+
+  it('starts the same anonymous read for a question, a comparison or an ad within Projects', () => {
+    for (const search of [
+      'need=running', 'need=whole&order=price', 'seller=parts&view=open&need=body',
+      'view=project&seller=project&need=clean_title&order=price',
+      'seller=only&find=' + ad, 'pair=' + ad + '~' + other,
+      new URLSearchParams({ need: 'running', pair: ad + '~' + other, find: other }).toString(),
+    ]) {
+      const { window, request } = start('/?tab=projects&' + search);
+      expect([...window.__nukeOpeningBoards!.keys()]).toEqual(['leads']);
+      expect(request).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledWith('/api/discovery?pool=leads', {
+        credentials: 'omit', referrerPolicy: 'no-referrer', signal: expect.any(AbortSignal),
+      });
+    }
+  });
+
   it('leaves other hosts, paths, account links, fragments and unknown parameters alone', () => {
     for (const url of ['https://cars.nuke.ag/', 'https://preview.vercel.app/', '/login', '/vehicle/id',
       '/#signin', '/?code=test', '/?tab=discover&code=test', '/?tab=market', '/?tab=projects&view=unknown',
-      '/?tab=projects&seller=only&extra=1', '/?find=lot.test']) {
+      '/?tab=projects&seller=only&extra=1', '/?find=lot.test', '/?tab=projects&need=body#signin',
+      '/?tab=projects&need=running&code=test', '/?tab=projects&need=body&need=whole',
+      '/?tab=projects&need=engine', '/?tab=projects&seller=dealer', '/?tab=projects&order=date',
+      '/?tab=projects&pair=' + ad, '/?tab=projects&pair=' + ad + '~' + other + '~' + ad,
+      '/?tab=projects&find=ask.abc', '/?tab=projects&find=' + ad + '&tab=garage']) {
       expect(start(url).request).not.toHaveBeenCalled();
     }
     expect(start('/', 'development').request).not.toHaveBeenCalled();
