@@ -88,6 +88,31 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it('keeps photo gestures, paging and saving independent as the featured car changes', async () => {
+  viewer.id = 'photo-control-paging';
+  prime(viewer.id, [lot(1), { ...lot(2), title: '1975 Ford F-100 Project' }]);
+  await draw();
+  const cover = host.querySelector('.df-stage .df-feature-photo')!;
+  const save = host.querySelector<HTMLButtonElement>('.df-stage .df-save')!;
+  const first = cover.querySelector('img')!;
+  expect(first.getAttribute('src')).toContain('truck-1');
+  expect(cover.querySelector('button')).toBeNull();
+  expect(host.querySelectorAll('.df-stage .df-lens[aria-hidden="true"]')).toHaveLength(2);
+  expect(host.querySelectorAll('.df-stage img')).toHaveLength(1);
+  expect(host.querySelector('.df-stage .df-controls [aria-live]')?.textContent).toBe('1 / 2');
+  await click('[aria-label="Next story"]');
+  expect(cover.querySelector('img')?.getAttribute('src')).toContain('truck-2');
+  expect(first.isConnected).toBe(false);
+  await click('.df-stage .df-save');
+  expect(save.getAttribute('aria-pressed')).toBe('true');
+  expect(pagesFrom(localStorage.getItem(notebook(viewer.id)))[0].url).toBe(lot(2).listingUrl);
+  await click('[aria-label="Previous story"]');
+  expect(save.getAttribute('aria-pressed')).toBe('false');
+  expect(host.querySelector('dialog')).toBeNull();
+  await click('.df-feature-photo');
+  expect(host.querySelector('dialog a.df-primary')?.getAttribute('href')).toBe(lot(1).listingUrl);
+});
+
 it('sets photo request options before a URL can start a download on return', async () => {
   const assign = HTMLImageElement.prototype.setAttribute;
   const starts: string[][] = [];
