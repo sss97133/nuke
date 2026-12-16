@@ -12,8 +12,8 @@ enum GuestView: String, CaseIterable {
     }
 }
 enum GuideSheet: Identifiable {
-    case calendar, search, consult, evening, operations, inbox, shelf, pulse, today
-    case event(String), place(IslandPin)
+    case calendar, search, consult, evening, operations, inbox, shelf, pulse, today, preferences
+    case event(String, GuideSurface = .guide), place(IslandPin)
     var id: String {
         switch self {
         case .calendar: "calendar"
@@ -25,7 +25,8 @@ enum GuideSheet: Identifiable {
         case .operations: "island"
         case .inbox: "inbox"
         case .shelf: "shelf"
-        case let .event(id): "event/" + id
+        case .preferences: "preferences"
+        case let .event(id,_): "event/" + id
         case let .place(pin): "place/" + pin.id
         }
     }
@@ -41,6 +42,7 @@ struct SavedDate: Identifiable, Codable {
 
 @Observable @MainActor
 final class GuideStore {
+    let activity: GuideActivity
     var tab = GuideTab.guide
     var sheet: GuideSheet?
     var day = IslandDay.key(.now)
@@ -112,6 +114,7 @@ final class GuideStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        activity = GuideActivity(defaults:defaults)
         if let raw = defaults.data(forKey: Self.saveKey),
            let values = try? JSONDecoder().decode([SavedDate].self, from: raw) { saved = values }
         if let raw = defaults.data(forKey: Self.briefKey),
@@ -158,6 +161,7 @@ final class GuideStore {
         case "plans": tab = .plans
         case "consult": sheet = .consult
         case "calendar": sheet = .calendar
+        case "privacy": sheet = .preferences
         case "search": sheet = .search
         case "detail": if let focus { sheet = .event(focus.id) }
         default: break
@@ -211,6 +215,7 @@ final class GuideStore {
         if Self.testing { return }
         #endif
         now = time
+        activity.expire(at:time)
         if followsToday, day != IslandDay.key(time) { select(IslandDay.key(time)) }
         if !areas.contains(area) { area = "" }
     }
@@ -224,13 +229,15 @@ final class GuideStore {
     }
     func event(_ id: String) -> GuideEvent? { events.first { $0.id == id } }
     func hasSaved(_ id: String) -> Bool { saved.contains { $0.id == id } }
-    func removeSaved(_ id: String) {
+    func removeSaved(_ id: String, surface:GuideSurface = .plans) {
+        if hasSaved(id), let item = event(id) { observe(.remove,item,at:surface) }
         saved.removeAll { $0.id == id }
         saveChoices()
     }
-    func toggle(_ event: GuideEvent) {
-        if hasSaved(event.id) { removeSaved(event.id) }
+    func toggle(_ event: GuideEvent, surface:GuideSurface = .detail) {
+        if hasSaved(event.id) { removeSaved(event.id,surface:surface) }
         else {
+            observe(.save,event,at:surface)
             saved.append(SavedDate(event))
             saved.sort { ($0.day, $0.time) < ($1.day, $1.time) }
             saveChoices()

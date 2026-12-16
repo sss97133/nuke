@@ -331,6 +331,15 @@ extension GuideEvent {
         return programme.end
     }
 
+    /// A current service has one next change, shared by the programme and its map.
+    func serviceBoundary(_ now:Date) -> (label:String,time:String)? {
+        switch phase(now) {
+        case .inWindow: return windowEnd(now).map { ("Until",$0) }
+        case .intermission: return programme.breakEnd.map { ("Returns",$0) }
+        default: return nil
+        }
+    }
+
     func status(_ now: Date) -> String? {
         switch phase(now) {
         case .ended: return "Past listing"

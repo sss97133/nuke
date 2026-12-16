@@ -181,7 +181,7 @@ struct ReaderView: View {
         _model = StateObject(wrappedValue: ReaderModel(issue: issue, initialPage: initialPage, initialDetent: initialDetent))
     }
 
-    static let handleDetent = PresentationDetent.height(96)
+    nonisolated static let handleDetent = PresentationDetent.height(96)
     static let peekDetent = PresentationDetent.fraction(0.5)
     /// Caps below full-screen so the ⌄ exit strip always shows above the drawer.
     static let expandedDetent = PresentationDetent.fraction(0.9)

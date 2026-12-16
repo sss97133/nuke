@@ -20,7 +20,8 @@ struct GuideRoot: View {
             case .evening: NavigationStack { Consultation(evening:true) }
             case .today: NavigationStack { Consultation(todayOnly:true) }
             case .pulse: NavigationStack { IslandPulseView() }
-            case .event(let id): NavigationStack { GuideDetail(id:id) }
+            case .preferences: NavigationStack { GuideChoices() }
+            case .event(let id,let source): NavigationStack { GuideDetail(id:id,source:source) }
             case .operations: NavigationStack { HubView().toolbar {
                 ToolbarItem(placement:.cancellationAction) { GuideClose() }
             } }
@@ -34,6 +35,9 @@ struct GuideRoot: View {
             }
         }
         .environment(store)
+        .onChange(of:phase) { _, value in
+            if value == .background { store.activity.resetVisit() }
+        }
         .task(id:phase) {
             guard phase == .active else { return }
             while !Task.isCancelled {
@@ -79,10 +83,15 @@ struct HouseBar: View {
     @Environment(GuideStore.self) private var store
     var overPhoto = false
     var library = false
+    var plans = false
     var narrow = false
     var body: some View {
         HStack {
-            if library {
+            if plans {
+                GlassButton("Requests",RequestStore.shared.requests.isEmpty ? "tray":"tray.full") {
+                    store.sheet = .inbox
+                }.accessibilityIdentifier("plans.requests")
+            } else if library {
                 GlassButton("All issues", "books.vertical") { store.sheet = .shelf }
             } else {
                 GlassButton("Choose a date","calendar") { store.sheet = .calendar }
@@ -102,22 +111,40 @@ struct HouseBar: View {
 struct EditionPhoto: View {
     let url: URL?
     var contain = false
+    var anchor: Alignment = .center
+
+    // The magazine pages already in this edition can lead immediately,
+    // even on the first offline launch. Other URLs keep the usual loader.
+    private var local: UIImage? {
+        let pages = "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-"
+        switch url?.absoluteString {
+        case pages + "81.jpg": return UIImage(named:"LindseyWixsonLeToiny81.jpg")
+        case pages + "87.jpg": return UIImage(named:"LindseyWixsonLeToiny87.jpg")
+        default: return nil
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 LinearGradient(colors:[Color(red:0.11,green:0.25,blue:0.31), Color(red:0.06,green:0.11,blue:0.14)],
                                startPoint:.topLeading,endPoint:.bottomTrailing)
-                CachedAsyncImage(url:url) { image in
-                    if contain {
-                        image.resizable().scaledToFill()
-                            .frame(width:geo.size.width,height:geo.size.height)
-                            .clipped().blur(radius:22,opaque:true)
-                            .overlay { image.resizable().scaledToFit() }
-                    } else {
-                        image.resizable().scaledToFill()
-                            .frame(width:geo.size.width,height:geo.size.height)
-                    }
-                } placeholder: { Color.clear }.id(url)
+                if let local {
+                    Image(uiImage:local).resizable().scaledToFill()
+                        .frame(width:geo.size.width,height:geo.size.height,alignment:anchor)
+                } else {
+                    CachedAsyncImage(url:url) { image in
+                        if contain {
+                            image.resizable().scaledToFill()
+                                .frame(width:geo.size.width,height:geo.size.height)
+                                .clipped().blur(radius:22,opaque:true)
+                                .overlay { image.resizable().scaledToFit() }
+                        } else {
+                            image.resizable().scaledToFill()
+                                .frame(width:geo.size.width,height:geo.size.height,alignment:anchor)
+                        }
+                    } placeholder: { Color.clear }.id(url)
+                }
             }.frame(width:geo.size.width,height:geo.size.height).clipped()
         }.accessibilityHidden(true)
     }
@@ -180,7 +207,7 @@ struct GuideDayView: View {
 
     private func singleDay(_ geo:GeometryProxy) -> some View {
         let top = geo.safeAreaInsets.top
-        let coverHeight = min(475, max(325,geo.size.width * 1.04))
+        let coverHeight = min(452, max(318,geo.size.width * 0.94))
         let canShowCover = geo.size.height >= 500 && !size.isAccessibilitySize
         return ScrollViewReader { reader in
             ScrollView {
@@ -189,6 +216,15 @@ struct GuideDayView: View {
                         compact(top:top).id("top")
                     } else {
                         cover(top:top).frame(height:coverHeight).id("top")
+                            .contentShape(Rectangle())
+                            .simultaneousGesture(DragGesture(minimumDistance:32).onEnded { value in
+                                let shift = value.translation
+                                guard abs(shift.width) > max(54,geo.size.width / 6),
+                                      abs(shift.width) > 2 * abs(shift.height) else { return }
+                                moveDay(shift.width < 0 ? 1 : -1)
+                            })
+                            .accessibilityAction(named:"Previous day") { moveDay(-1) }
+                            .accessibilityAction(named:"Next day") { moveDay(1) }
                     }
                     programme(canShowCover:canShowCover)
                 }.frame(maxWidth:.infinity,alignment:.leading)
@@ -198,7 +234,7 @@ struct GuideDayView: View {
                 g.contentOffset.y > coverHeight - top - 40
             } action: { _, raised in offsetHigh = raised }
             .overlay(alignment:.top) {
-                if offsetHigh {
+                if offsetHigh && !size.isAccessibilitySize {
                     HStack(spacing:10) {
                         Button { store.sheet = .calendar } label: {
                             Label(IslandDay.label(store.day),systemImage:"calendar")
@@ -216,38 +252,75 @@ struct GuideDayView: View {
         }
     }
 
+    private func moveDay(_ step: Int) {
+        let next = IslandDay.shift(store.day,step)
+        guard next != store.day else { return }
+        store.select(next)
+        Haptics.select()
+    }
+
     private var coverImage: some View {
         ZStack {
-            EditionPhoto(url:store.hero)
-            LinearGradient(stops:[.init(color:.black.opacity(0.39),location:0),
-                .init(color:.black.opacity(0.16),location:0.29),.init(color:.clear,location:0.49),
-                .init(color:.black.opacity(0.59),location:1)],startPoint:.top,endPoint:.bottom)
+            EditionPhoto(url:store.hero,anchor:.top)
+            LinearGradient(stops:[.init(color:.black.opacity(0.52),location:0),
+                .init(color:.black.opacity(0.08),location:0.29),.init(color:.clear,location:0.42),
+                .init(color:.black.opacity(0.49),location:0.61),.init(color:.black.opacity(0.72),location:1)],
+                           startPoint:.top,endPoint:.bottom)
         }
+    }
+
+    private var issue: MagazineService.Issue? {
+        guard let issue = store.issues.first(where:{ $0.slug == "lofficiel-stbarth-05" }),
+              let hero = store.hero, [81,87].contains(where:{ MagazineService.pageURL(slug:issue.slug,page:$0) == hero }) else { return nil }
+        return issue
+    }
+
+    private var masthead: some View {
+        HStack(spacing:8) {
+            Button {
+                if let issue { coverStory = issue } else { store.tab = .magazine }
+            } label: {
+                VStack(spacing:3) {
+                    Image("LOfficielWordmark").renderingMode(.template).resizable().scaledToFit()
+                        .frame(maxWidth:124)
+                    Text("ST BARTH").font(.system(size:8,weight:.semibold)).tracking(3.2).padding(.leading,4)
+                }.foregroundStyle(.white).shadow(color:.black.opacity(0.18),radius:3)
+                    .frame(minHeight:46).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel(issue == nil ? "Open the magazine":"Read the cover story")
+                .accessibilityIdentifier("guide.masthead")
+            Spacer(minLength:0)
+            GlassButton("Search the island","magnifyingglass") { store.sheet = .search }
+        }.padding(.horizontal,19)
     }
 
     private func cover(top:CGFloat) -> some View {
         ZStack {
             coverImage
             VStack(spacing:0) {
-                HouseBar(overPhoto:true).padding(.top,top+5)
-                Spacer()
+                masthead.padding(.top,top+6)
+                Spacer(minLength:10)
                 VStack(alignment:.leading,spacing:4) {
-                    HStack(spacing:6) {
+                    HStack(spacing:10) {
                         Button { store.sheet = .calendar } label: {
-                            HStack(spacing:5) {
-                                Text(IslandDay.label(store.day,"EEEE  d  MMMM  yyyy").uppercased())
-                                    .font(.system(size:11,weight:.semibold)).tracking(1.25)
-                                    .minimumScaleFactor(0.82)
+                            HStack(spacing:6) {
+                                Image(systemName:"calendar").font(.subheadline)
+                                Text(IslandDay.label(store.day,"EEE  d  MMM").uppercased())
+                                    .font(.system(size:12,weight:.semibold)).tracking(1.15)
+                                    .minimumScaleFactor(0.84).lineLimit(1)
                                 Image(systemName:"chevron.down").font(.caption2.weight(.bold))
                             }.frame(minHeight:44).contentShape(Rectangle())
                         }.buttonStyle(.plain)
+                            .accessibilityLabel("Choose a date")
+                            .accessibilityValue(IslandDay.label(store.day,"EEEE d MMMM yyyy"))
                         Spacer(minLength:0)
                         EveningSwitch().environment(\.colorScheme,.dark)
                     }
                     Text(store.dayTitle).font(.didot(46)).tracking(-1.6)
-                        .minimumScaleFactor(0.61).lineLimit(1)
-                    PulseControls().environment(\.colorScheme,.dark).padding(.top,5)
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,21)
+                        .minimumScaleFactor(0.60).lineLimit(1)
+                        .contentTransition(.opacity)
+                    PulseControls(overPhoto:true).padding(.top,9)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20)
                     .padding(.bottom,19).foregroundStyle(.white)
             }
         }
@@ -258,15 +331,13 @@ struct GuideDayView: View {
             HouseBar(overPhoto:photo,narrow:sidebar)
             if sidebar { Spacer(minLength:0) }
             HStack(alignment:.center) {
-                Button { store.sheet = .calendar } label: {
-                    VStack(alignment:.leading,spacing:5) {
-                        Text(IslandDay.label(store.day,"EEEE, d MMMM yyyy").uppercased())
-                            .font(.caption2.weight(.semibold)).tracking(1)
-                            .foregroundStyle(photo ? Color.white:Color.secondary)
-                        Text(store.dayTitle).font(.didot(35)).tracking(-1.1)
-                            .minimumScaleFactor(0.7).lineLimit(size.isAccessibilitySize ? nil:1)
-                    }
-                }.buttonStyle(.plain)
+                VStack(alignment:.leading,spacing:5) {
+                    Text(IslandDay.label(store.day,"EEE, d MMMM yyyy").uppercased())
+                        .font(.caption2.weight(.semibold)).tracking(1)
+                        .foregroundStyle(photo ? Color.white:Color.secondary)
+                    Text(store.dayTitle).font(.didot(35)).tracking(-1.1)
+                        .minimumScaleFactor(0.7).lineLimit(size.isAccessibilitySize ? nil:1)
+                }
                 Spacer(minLength:4)
                 if !size.isAccessibilitySize && !sidebar { DayArrows() }
             }.padding(.horizontal,21)
@@ -306,7 +377,7 @@ struct GuideDayView: View {
            let event = store.events.first(where: { $0.hasBarryPortrait }),
            (store.day == store.today && !store.eveningOnly || store.day == event.day),
            !event.finished(store.now), let image = event.portrait {
-            Button { store.sheet = .event(event.id) } label: {
+            Button { store.sheet = .event(event.id,.feature) } label: {
                 let arrangement = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)) : AnyLayout(HStackLayout(spacing:16))
                 arrangement {
                     BarryPortrait(image:image)
@@ -322,6 +393,7 @@ struct GuideDayView: View {
             }.buttonStyle(.plain).multilineTextAlignment(.leading)
                 .accessibilityLabel("Guy Gerber at Barry Club, 26 December. " + BarryPortrait.credit)
                 .accessibilityIdentifier("guide.artist").padding(.vertical,16)
+                .guideExposure(event,surface:.feature,enabled:store.activity.sharing)
             Divider()
         }
     }
@@ -330,7 +402,8 @@ struct GuideDayView: View {
         let events = store.dayEvents
         let board = store.timeline
         VStack(alignment:.leading,spacing:0) {
-            if canShowCover { featuredArtist }
+            let onIsland = store.view == .here && store.day == store.today && !board.sections.isEmpty
+            if canShowCover && !onIsland { featuredArtist }
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:9) {
                     programmeTitle(canShowCover:canShowCover)
@@ -347,13 +420,15 @@ struct GuideDayView: View {
                 }
             }.padding(.vertical,4)
             if store.eveningOnly && !events.isEmpty {
-                Text("Evening starts · Island time").font(.footnote).foregroundStyle(.secondary).padding(.bottom,12)
+                Text("Evening programme · Island time").font(.footnote).foregroundStyle(.secondary).padding(.bottom,10)
             }
+            let pick = store.suggestedEvent
             ForEach(board.sections) { section in
                 if !section.title.isEmpty {
                     Eyebrow(section.title,color:section.title.hasPrefix("Now") ? .roomRed:.secondary).padding(.vertical,13)
                 }
-                GuideList(events:section.events)
+                GuideList(events:section.events,pick:pick)
+                if canShowCover && onIsland && section.id == board.sections.first?.id { featuredArtist }
             }
             if !board.earlier.isEmpty {
                 DisclosureGroup(isExpanded:$showEarlier) {
@@ -392,8 +467,7 @@ struct GuideDayView: View {
                     Spacer()
                     DayArrows()
                 }.padding(.vertical,20)
-                if !store.compact, let story = store.issues.first(where:{ $0.slug == "lofficiel-stbarth-05" }),
-                   let hero = store.hero, hero == MagazineService.pageURL(slug:story.slug,page:81) || hero == MagazineService.pageURL(slug:story.slug,page:87) {
+                if !store.compact, let story = issue {
                     Button { coverStory = story } label: {
                         VStack(alignment:.leading,spacing:4) {
                             Text("Lindsey Wixson at Le Toiny · Issue 10 ↗").font(.footnote.weight(.medium))
@@ -419,11 +493,20 @@ struct GuideDayView: View {
 struct EveningSwitch: View {
     @Environment(GuideStore.self) private var store
     var body: some View {
+        let title = store.day == store.today ? "Tonight" : "Evening"
         Button { store.changePeriod() } label: {
-            Label(store.eveningOnly ? "All day" : store.day == store.today ? "Tonight" : "Evening",
-                  systemImage:store.eveningOnly ? "sun.max" : "moon")
-                .font(.footnote.weight(.semibold))
-        }.buttonStyle(.glass).tint(.primary).accessibilityIdentifier("guide.evening")
+            HStack(spacing:7) {
+                Image(systemName:store.eveningOnly ? "moon.fill":"moon")
+                Text(title)
+                if store.eveningOnly { Image(systemName:"xmark").font(.caption2.weight(.bold)) }
+            }.font(.footnote.weight(.semibold)).frame(minHeight:28).padding(.horizontal,2)
+                .contentShape(Capsule())
+        }.buttonStyle(.glass).tint(.primary)
+            .accessibilityIdentifier("guide.evening")
+            .accessibilityLabel(title)
+            .accessibilityValue(store.eveningOnly ? "Selected":"All day")
+            .accessibilityHint(store.eveningOnly ? "Show all day" : "Show evening starts")
+            .accessibilityAddTraits(store.eveningOnly ? .isSelected:[])
     }
 }
 
@@ -444,11 +527,15 @@ struct DayArrows: View {
 struct GuideList: View {
     let events: [GuideEvent]
     var scope = "guide.row."
+    var pick: (event:GuideEvent,reason:String)?
     @Environment(GuideStore.self) private var store
     var body: some View {
         Divider()
         ForEach(events) { event in
-            GuideRow(event:event,scope:scope) { store.sheet = .event(event.id) }
+            let reason = pick?.event.id == event.id ? pick?.reason : nil
+            let source: GuideSurface = scope == "pulse.row." ? .pulse : reason == nil ? .guide : .suggestion
+            GuideRow(event:event,scope:scope,reason:reason,source:source) { store.sheet = .event(event.id,source) }
+                .guideExposure(event,surface:source,enabled:source != .pulse && store.activity.sharing)
             Divider()
         }
     }
@@ -458,6 +545,8 @@ struct GuideRow: View {
     let event: GuideEvent
     var scope = "guide.row."
     var dated = false
+    var reason: String?
+    var source: GuideSurface = .guide
     var open: () -> Void
     @Environment(GuideStore.self) private var store
     @Environment(\.dynamicTypeSize) private var size
@@ -489,12 +578,9 @@ struct GuideRow: View {
                 layout {
                     VStack(alignment:.leading,spacing:4) {
                         if dated { Text(IslandDay.label(event.day,"d MMM")).font(.caption.weight(.medium)) }
-                        if event.phase(store.now) == .inWindow, let end = event.windowEnd(store.now), !dated {
-                            Text("Until").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                            Text(end).font(.subheadline.weight(.medium)).monospacedDigit()
-                        } else if event.phase(store.now) == .intermission, let resume = event.programme.breakEnd {
-                            Text("Returns").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                            Text(resume).font(.subheadline.weight(.medium)).monospacedDigit()
+                        if let next = event.serviceBoundary(store.now), !dated || event.phase(store.now) == .intermission {
+                            Text(next.label).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                            Text(next.time).font(.subheadline.weight(.medium)).monospacedDigit()
                         } else {
                             Text(event.hour).font(.subheadline.weight(.medium)).monospacedDigit()
                         }
@@ -504,23 +590,27 @@ struct GuideRow: View {
                         }
                     }.frame(minWidth:dated ? 62:53,alignment:.leading)
                     VStack(alignment:.leading,spacing:4) {
+                        if let reason {
+                            Eyebrow("For you · "+reason).accessibilityLabel(Text("For you. "+reason))
+                        }
                         copy
                     }
                     Spacer(minLength:0)
                 }.contentShape(Rectangle()).padding(.vertical,13)
-            }.buttonStyle(.plain).accessibilityIdentifier(scope + event.id)
+            }.buttonStyle(.plain).accessibilityIdentifier(reason == nil ? scope + event.id : "guide.suggestion")
             Spacer(minLength:0)
-            SaveAction(event:event).padding(.trailing,-9)
+            SaveAction(event:event,surface:source).padding(.trailing,-9)
         }
     }
 }
 
 struct SaveAction: View {
     let event: GuideEvent
+    var surface:GuideSurface = .plans
     @Environment(GuideStore.self) private var store
     var body: some View {
         let saved = store.hasSaved(event.id)
-        Button { store.toggle(event) } label: {
+        Button { store.toggle(event,surface:surface) } label: {
             Image(systemName:saved ? "bookmark.fill":"bookmark").font(.body)
                 .foregroundStyle(saved ? Color.roomRed:Color.primary).frame(width:44,height:44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel((saved ? "Remove from plans, ":"Save to plans, ") + event.title)

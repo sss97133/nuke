@@ -5,6 +5,13 @@ struct PulseControls: View {
     @Environment(GuideStore.self) private var store
     @Environment(\.dynamicTypeSize) private var size
 
+    var overPhoto = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+    private var glass: Glass {
+        (overPhoto && !reduceTransparency ? Glass.clear : Glass.regular).interactive()
+    }
+
     private var mode: some View {
         Menu {
             ForEach(GuestView.allCases,id:\.rawValue) { option in
@@ -15,12 +22,16 @@ struct PulseControls: View {
                     else { Text(option.title) }
                 }.accessibilityIdentifier("view." + option.rawValue)
             }
+            Divider()
+            Button { store.sheet = .preferences } label: {
+                Label("Guide preferences",systemImage:"slider.horizontal.3")
+            }.accessibilityIdentifier("guide.preferences")
         } label: {
             HStack(spacing:5) {
                 Text(store.view.title).lineLimit(1).minimumScaleFactor(0.82)
                 Image(systemName:"chevron.down").font(.caption2.weight(.bold))
-            }.font(.footnote.weight(.semibold)).padding(.horizontal,2)
-        }.buttonStyle(.glass).tint(.primary).accessibilityIdentifier("guide.view")
+            }.font(.footnote.weight(.semibold)).padding(.horizontal,14).frame(minHeight:46)
+        }.buttonStyle(.plain).glassEffect(glass,in:Capsule()).accessibilityIdentifier("guide.view")
     }
 
     private var summary: some View {
@@ -44,21 +55,24 @@ struct PulseControls: View {
                     else if let time = board.nextTime { Text("Next " + time) }
                     else { Text("Island time") }
                 } else if store.view == .planning && store.day >= store.today {
-                    Text("Plan my stay")
+                    Text("My dates")
                 } else {
                     Text("Back to today")
                 }
                 Image(systemName:"chevron.right").font(.caption2.weight(.bold))
             }.font(.footnote.weight(.semibold)).lineLimit(size.isAccessibilitySize ? nil:1)
-                .minimumScaleFactor(0.79).frame(minHeight:44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityIdentifier("guide.pulse")
+                .minimumScaleFactor(0.85).padding(.horizontal,14).frame(minHeight:46).contentShape(Capsule())
+        }.buttonStyle(.plain).glassEffect(glass,in:Capsule()).accessibilityIdentifier("guide.pulse")
     }
 
     var body: some View {
-        ViewThatFits(in:.horizontal) {
-            HStack(spacing:8) { mode; Spacer(minLength:0); summary }
-            VStack(alignment:.leading,spacing:4) { mode; summary }
-        }.frame(maxWidth:.infinity,alignment:.leading)
+        GlassEffectContainer(spacing:8) {
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:10) { mode; Spacer(minLength:0); summary }
+                VStack(alignment:.leading,spacing:10) { mode; summary }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }.foregroundStyle(overPhoto ? Color.white:Color.primary)
+            .environment(\.colorScheme,overPhoto ? .dark:scheme)
     }
 }
 
