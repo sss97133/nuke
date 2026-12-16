@@ -1,4 +1,9 @@
-# Draft: pre-1981 VIN engine-code reference (NOT created)
+# Pre-1981 VIN engine-code reference
+
+Status 2026-12-16: built as rows in vehicle_decode_rules (not a new table) plus vin_engine_decode_v1(); measured in README.md (v3).
+The draft below is kept as written.
+
+## Draft (2026-12-15)
 Problem: vin_decoded_data decodes engine for 1981+ only (1 of 581 pre-1981 labelled vehicles). Pre-1981 holdout accuracy is 47% (strong prior).
 Existing: vehicle_decode_rules has vin_engine_char = 48 rows, Pontiac Firebird 1973 only; engine_stamp_code 1,176 rows (Pontiac, engine-pad stamps, not VIN).
 
