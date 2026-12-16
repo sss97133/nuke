@@ -24,6 +24,58 @@
   letter-spacing: -.026em;
 }
 .df .df-archive-preview .df-link { margin-top: 15px; }
+
+/* Only the opening fallback leads with media. The smaller archive row
+   below live stories keeps the two original bid plots. */
+.df .df-archive-preview.df-archive-lead {
+  background: transparent;
+  padding: 0;
+  grid-template-columns: minmax(0, 1.65fr) minmax(338px, 1fr);
+  gap: clamp(27px, 4vw, 65px);
+}
+.df-archive-lead figure { margin: 0; min-width: 0; }
+.df-lot-photo {
+  background: var(--bg);
+  border-radius: var(--radius-lg);
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 1.5;
+  display: grid;
+  place-items: center;
+}
+.df-lot-photo > div {
+  display: grid;
+  justify-items: center;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.df-lot-photo strong {
+  margin: 12px auto 3px;
+  color: var(--text);
+  font-size: clamp(32px, 4vw, 60px);
+  letter-spacing: -.05em;
+  line-height: 1.1;
+}
+.df-lot-photo .df-photo { position: absolute; inset: 0; }
+.df-archive-lead figcaption { margin-top: 8px; color: var(--text-secondary); font-size: 13px; }
+.df-winning-bids { margin: 20px 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+.df-winning-bids > span { color: var(--text-secondary); font-size: 14px; }
+.df-winning-bids > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  align-items: baseline;
+  padding: 8px 0;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.df-winning-bids strong { font-size: 18px; letter-spacing: -.025em; }
+@media (max-width: 850px) {
+  .df .df-archive-preview.df-archive-lead { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+}
+@media (max-width: 440px) {
+  .df-winning-bids { margin: 15px 0; font-size: 14px; }
+  .df-winning-bids strong { font-size: 16px; }
+}
 .df-archive-label, .df-playback > span, .df-playback .df-playback-top,
 .df-mini-auctions small, .df-mini-auctions > div > div, .df-playback p, .df-playback-foot {
   font-size: 14px;

@@ -1,4 +1,5 @@
-import { decodeStudy, type LotReading } from '../stacks/bidMeasurements';
+import { decodeStudy, type LotReading } from '../stacks/bidMeasurements.ts';
+import { photoForLot, type StudyPhoto } from '../stacks/bidStudyPhotos.ts';
 
 export type ArchiveLot = {
   id: string;
@@ -7,6 +8,7 @@ export type ArchiveLot = {
   title: string;
   make: string;
   end: string;
+  photo?: StudyPhoto;
   bids: number[];
   gaps: number[];
 };
@@ -45,7 +47,7 @@ export function bidSequence(lot: LotReading): ArchiveLot | null {
 
 // Build time only. Keep the existing study public at its original URL, but
 // send a phone just a handful of complete lots. Do not copy bidder identities.
-export function auctionEdition(raw: unknown) {
+export function auctionEdition(raw: unknown, media?: unknown) {
   const study = decodeStudy(raw);
   const lots = study.lots.map(bidSequence).filter((l): l is ArchiveLot =>
     !!l && Date.parse(l.end) <= Date.parse(study.readAt));
@@ -78,5 +80,12 @@ export function auctionEdition(raw: unknown) {
   choose('project', l => project(l) ? l.bids.length : -Infinity);
   choose('raise', l => finish(l) - l.bids[l.bids.length - 2]);
   choose('entry', l => project(l) && l.bids.length >= 10 ? -finish(l) : -Infinity);
+  const lead = stories[0];
+  if (lead && media) {
+    for (const lot of lead.earlier ? [lead.earlier, lead.lot] : [lead.lot]) {
+      const photo = photoForLot(study.readAt, lot, media);
+      if (photo) lot.photo = photo;
+    }
+  }
   return { readAt: study.readAt, sample: study.lots.length, method: study.method, stories };
 }

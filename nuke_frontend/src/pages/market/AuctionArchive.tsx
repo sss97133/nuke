@@ -5,6 +5,7 @@ import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, P
 import edition from 'virtual:discovery-archive';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { MakeIdentity } from '../../components/common/MakeIdentity';
+import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import type { ArchiveLot, ArchiveStory } from './auctionArchiveStudy';
 import { archivePath, useNotebook, type Page } from './findNotebook';
@@ -46,10 +47,46 @@ function Bars({ lot, position, max }: { lot: ArchiveLot; position: number; max: 
   </svg>;
 }
 
-export function ArchivePreview({ onOpen }: { onOpen: () => void }) {
+function ArchiveLead({ story, cover, onOpen }: { story: ArchiveStory; cover: ArchiveLot; onOpen: () => void }) {
+  const { lot, earlier } = story;
+  const [failed, setFailed] = useState(false);
+  const small = optimizeImageUrl(cover.photo?.url, 'medium');
+  const large = optimizeImageUrl(cover.photo?.url, 'large');
+  return <PrefetchLink className="df-archive-preview df-archive-lead" to={archivePath(lot.id)} onClick={onOpen}>
+    <figure>
+      <div className="df-lot-photo">
+        <div aria-hidden="true"><MakeIdentity make={cover.make} />
+          <strong>{money(hammer(cover))}</strong>Winning bid · {day(cover.end)}
+        </div>
+        {!failed && small && large && <img className="df-photo" data-image-id={cover.photo?.id} width={600} height={400}
+          alt={cover.title + ' in the ' + day(cover.end) + ' listing'} loading="eager" decoding="async"
+          referrerPolicy="no-referrer" {...{ fetchpriority: 'high' }}
+          sizes="(max-width: 850px) 92vw, (max-width: 1360px) 54vw, 735px"
+          srcSet={small + ' 600w, ' + large + ' 1200w'} src={small} onError={() => setFailed(true)} />}
+      </div>
+      <figcaption>Bring a Trailer · {day(cover.end)} listing</figcaption>
+    </figure>
+    <div>
+      <span className="df-archive-label">Auction archive{earlier && ' · Same car, two auctions'}</span>
+      <h2>{headline(story)}</h2>
+      <p>{lot.title}</p>
+      <div className="df-winning-bids">
+        <span>Winning bids</span>
+        {(earlier ? [earlier, lot] : [lot]).map(l => <div key={l.id}>
+          <time dateTime={l.end}>{day(l.end)}</time><span>{l.bids.length} bids</span><strong>{money(hammer(l))}</strong>
+        </div>)}
+      </div>
+      <span className="df-primary">Replay the bids <ArrowRight size={18} /></span>
+    </div>
+  </PrefetchLink>;
+}
+
+export function ArchivePreview({ onOpen, opening = false }: { onOpen: () => void; opening?: boolean }) {
   const story = edition.stories[0];
   if (!story) return null;
   const { lot, earlier } = story;
+  const cover = earlier?.photo ? earlier : lot.photo ? lot : null;
+  if (opening && cover) return <ArchiveLead story={story} cover={cover} onOpen={onOpen} />;
   const scale = earlier ? Math.max(hammer(earlier), hammer(lot)) : hammer(lot);
   return <PrefetchLink className="df-archive-preview" to={archivePath(lot.id)} onClick={onOpen}>
     <div>
