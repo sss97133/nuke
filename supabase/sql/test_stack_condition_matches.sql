@@ -5,9 +5,10 @@
 ALTER TABLE public.vehicle_images ADD COLUMN image_vehicle_match_status text, ADD COLUMN created_at timestamptz, ADD COLUMN is_video boolean, ADD COLUMN is_duplicate boolean, ADD COLUMN duplicate_of uuid,
   ADD COLUMN is_document boolean, ADD COLUMN doc_flag boolean, ADD COLUMN is_superseded boolean,
   ADD COLUMN superseded_by uuid, ADD COLUMN superseded_at timestamptz;
+-- guardrail-allow(center-key-fk): work_sessions.vehicle_id: disposable test fixture; the test database has no vehicles table to reference
 CREATE TABLE public.work_sessions (
   id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid, session_date date,
-  session_type text, start_image_id uuid, end_image_id uuid, created_at timestamptz
+  session_type text, start_image_id uuid REFERENCES public.vehicle_images(id), end_image_id uuid REFERENCES public.vehicle_images(id), created_at timestamptz
 );
 \ir ../migrations/20261216170100_stack_condition_matches.sql
 

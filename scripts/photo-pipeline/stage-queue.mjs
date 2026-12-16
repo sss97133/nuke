@@ -19,6 +19,7 @@
 export const STAGE = 'classifier';
 export const DEEP_STAGE = 'deep_reading';
 export const KEYED_STAGE = 'keyed_values';
+export const WORK_STAGE = 'photo_work';
 /** Holds a deep reading can recover from; they are receipts a gap rule reopens, never a policy_skip. */
 export const TRANSIENT_HOLDS = ['gate_not_approved'];
 
