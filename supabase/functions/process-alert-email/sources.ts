@@ -148,7 +148,8 @@ export const SOURCES: SourceConfig[] = [
     slug: "hagerty",
     displayName: "Hagerty Marketplace",
     senderPatterns: [dom("hagerty.com")],
-    urlPatterns: [/^https?:\/\/(?:www\.)?hagerty\.com\/marketplace\/auction\/[^/\s?#]+\/[0-9a-f-]{36}/i],
+    // Lot ids are UUIDs or short base62 ids (e.g. 1969-Plymouth-GTX/2JsEplHYF3eXUcctyFlP3q, 21-22 chars).
+    urlPatterns: [/^https?:\/\/(?:www\.)?hagerty\.com\/marketplace\/auction\/[^/\s?#]+\/(?:[0-9a-f-]{36}|[0-9A-Za-z]{16,28})(?:[/?#]|$)/i],
     dropQuery: true,
   },
   {

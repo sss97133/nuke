@@ -86,17 +86,20 @@ Deno.serve(async (req) => {
         return json({ error: "Unsupported content type. Send multipart/form-data or JSON." }, 400);
       }
     }
-    const { from, to, subject, text, html, messageId } = email;
+    const { from, to, subject, text, html, messageId, truncated } = email;
 
     console.log("[alert-email] From: " + from.slice(0, 80) + " | To: " + to.slice(0, 60) + " | Subject: " + subject.slice(0, 100) + " | MsgID: " + messageId.slice(0, 40));
 
     // Idempotence: a message already processed is not queued again (no_urls / failed ones are retried).
+    // A message processed from a truncated body is logged "processed_truncated": it does not block a later
+    // send of the full body (same messageId), and re-sending the truncated body itself is still a duplicate.
     if (messageId) {
+      const done = truncated ? ["processed", "processed_truncated"] : ["processed"];
       const { data: prior } = await supabase
         .from("alert_email_log")
         .select("id, source_slug, urls_found, urls_queued")
         .eq("message_id", messageId)
-        .eq("status", "processed")
+        .in("status", done)
         .limit(1);
       if (prior && prior.length > 0) {
         return json({ success: true, duplicate: true, source_slug: prior[0].source_slug, urls_found: prior[0].urls_found, queued: 0, message: "Message already processed" });
@@ -116,7 +119,7 @@ Deno.serve(async (req) => {
         source_slug: source?.slug || "unknown",
         urls_found: 0,
         message_id: messageId || null,
-        status: "no_urls",
+        status: truncated ? "no_urls_truncated" : "no_urls",
         urls: x.unmatched,
         raw_snippet: (text || html).slice(0, 2000),
       }).then(() => {}, () => {});
@@ -130,6 +133,7 @@ Deno.serve(async (req) => {
         queued: 0,
         tracking: x.tracking,
         articles: x.articles,
+        truncated,
         message: "No listing URLs found in email",
       });
     }
@@ -168,7 +172,7 @@ Deno.serve(async (req) => {
     let drainIds: string[] = [];
     if (!insertError) {
       const { data: pendingRows } = await supabase.from("import_queue")
-        .select("id").in("listing_url", x.urls).eq("status", "pending").limit(50);
+        .select("id").in("listing_url", x.urls).eq("status", "pending").limit(300);
       drainIds = (pendingRows ?? []).map((r: { id: string }) => r.id);
     }
     if (drainIds.length > 0) {
@@ -190,7 +194,7 @@ Deno.serve(async (req) => {
       urls_queued: queuedCount,
       urls_deduped: dedupedCount,
       message_id: messageId || null,
-      status: insertError ? "queue_error" : "processed",
+      status: insertError ? "queue_error" : truncated ? "processed_truncated" : "processed",
       urls: x.urls,
     }).then(() => {}, () => {});
 
@@ -207,6 +211,7 @@ Deno.serve(async (req) => {
       drain_requested: drainIds.length,
       tracking: x.tracking,
         articles: x.articles,
+      truncated,
       hints: x.hints,
       ...(insertError ? { error: insertError.message } : {}),
     });

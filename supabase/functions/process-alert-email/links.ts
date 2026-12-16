@@ -324,37 +324,93 @@ export async function resolveRedirect(url: string, opts: ResolveOptions = {}): P
   return { original: url, final: cur, hops: maxHops, status: "unresolved", error: "hop limit" };
 }
 
+/** Anchor / label text of links that are never a listing: social profiles, web view, app stores, address book. */
+export const NON_LISTING_LABEL_RE =
+  /^\W*(?:\[image:\s*)?(?:facebook|instagram|x|twitter|youtube|linkedin|tiktok|pinterest|threads)\s*\]?\W*$|view\s+(?:this\s+email\s+)?(?:in\s+(?:your\s+)?browser|online)|add us to your address book/i;
+
+/** Social networks and video hosts: a tracking link that lands here is never a listing. */
+const NON_LISTING_HOST_RE = /(?:^|\.)(?:facebook\.com|instagram\.com|twitter\.com|x\.com|youtube\.com|youtu\.be|linkedin\.com|tiktok\.com|pinterest\.com|threads\.net)$/i;
+
+export function isNonListingLabel(label: string): boolean {
+  return NON_LISTING_LABEL_RE.test(label.trim());
+}
+
+export function isNonListingHost(url: string): boolean {
+  try {
+    return NON_LISTING_HOST_RE.test(new URL(url).hostname);
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Tracking link plus the label text beside it (used to skip obvious non-listing links). */
+export interface TrackingCandidate {
+  url: string;
+  label?: string;
+}
+
+/** Max tracking links resolved per email. */
+export const DEFAULT_MAX_LINKS = 300;
+/** Wall-clock budget for resolving one email's tracking links, ms (edge wall clock is several minutes). */
+export const DEFAULT_BUDGET_MS = 60000;
+
 /**
  * Resolve every tracking link in "urls" (de-duplicated, capped, bounded concurrency, time budget).
+ * Links are taken in the order given (listing order in the email). A link whose label is an obvious
+ * non-listing (social icon, view in browser) is not fetched; once one link resolves to a social/video
+ * host, later links with that same label are not fetched either. Identical tracking URLs are resolved once.
  * Returns original -> ResolvedLink. Non-tracking URLs are not fetched.
  */
-export async function resolveTrackingLinks(urls: string[], opts: ResolveOptions = {}): Promise<Map<string, ResolvedLink>> {
-  const maxLinks = opts.maxLinks ?? 40;
+export async function resolveTrackingLinks(
+  urls: (string | TrackingCandidate)[],
+  opts: ResolveOptions = {},
+): Promise<Map<string, ResolvedLink>> {
+  const maxLinks = opts.maxLinks ?? DEFAULT_MAX_LINKS;
   const concurrency = Math.max(1, opts.concurrency ?? 8);
-  const deadline = Date.now() + (opts.budgetMs ?? 20000);
+  const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_BUDGET_MS);
   const out = new Map<string, ResolvedLink>();
   const todo: string[] = [];
-  for (const u of new Set(urls)) {
+  const labels = new Map<string, string>();
+  const seen = new Set<string>();
+  for (const c of urls) {
+    const u = typeof c === "string" ? c : c.url;
+    const label = typeof c === "string" ? "" : (c.label ?? "");
+    if (seen.has(u)) continue;
+    seen.add(u);
     if (!isTrackingUrl(u)) continue;
     if (isSkippedLink(u)) {
       out.set(u, { original: u, final: u, hops: 0, status: "skipped" });
+      continue;
+    }
+    if (label && isNonListingLabel(label)) {
+      out.set(u, { original: u, final: u, hops: 0, status: "skipped", error: "non-listing label" });
       continue;
     }
     if (todo.length >= maxLinks) {
       out.set(u, { original: u, final: u, hops: 0, status: "capped" });
       continue;
     }
+    labels.set(u, label.trim());
     todo.push(u);
   }
+  // labels proven to lead to social/video hosts by an earlier link in this email
+  const socialLabels = new Set<string>();
   let next = 0;
   const worker = async () => {
     while (next < todo.length) {
       const u = todo[next++];
+      const label = labels.get(u) ?? "";
+      if (label && socialLabels.has(label)) {
+        out.set(u, { original: u, final: u, hops: 0, status: "skipped", error: "label seen on social host" });
+        continue;
+      }
       if (Date.now() > deadline) {
         out.set(u, { original: u, final: u, hops: 0, status: "capped", error: "time budget" });
         continue;
       }
-      out.set(u, await resolveRedirect(u, opts));
+      const r = await resolveRedirect(u, opts);
+      if (label && (r.status === "resolved" || r.status === "unresolved") && isNonListingHost(r.final)) socialLabels.add(label);
+      out.set(u, r);
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, todo.length) }, worker));
