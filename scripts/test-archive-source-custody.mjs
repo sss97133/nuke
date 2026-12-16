@@ -246,7 +246,7 @@ function fixture(options = {}) {
   function load(name) {
     if(modules.has(name))return modules.get(name);
     const exports={};modules.set(name,exports);
-    runInNewContext(sources.get(name),{exports,URL,Request,Response,Headers,TextEncoder,TextDecoder,Uint8Array,Date,crypto:webcrypto,AbortSignal,atob,btoa,fetch:http,
+    runInNewContext(sources.get(name),{exports,URL,Request,Response,Headers,TextEncoder,TextDecoder,Uint8Array,Date,Blob,DecompressionStream,CompressionStream,crypto:webcrypto,AbortSignal,atob,btoa,fetch:http,
       console:{log(){},warn(){},error(){}},Deno:{env:{get:key=>env[key]},serve:callback=>{handlers.set(name,callback);}},
       require:specifier=>{
         if(specifier.startsWith('https://esm.sh/@supabase/supabase-js@'))return {createClient:(url,key,config={})=>createClient(url,key,{

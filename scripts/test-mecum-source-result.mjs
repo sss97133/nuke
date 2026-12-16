@@ -258,7 +258,7 @@ function previewFixture(options = {}) {
     if (modules.has(name)) return modules.get(name);
     const exports = {}; modules.set(name, exports);
     runInNewContext(previewSources.get(name), {
-      exports, URL, URLSearchParams, Request, Response, Headers, TextEncoder, TextDecoder, Uint8Array, Date,
+      exports, URL, URLSearchParams, Request, Response, Headers, TextEncoder, TextDecoder, Uint8Array, Date, Blob, DecompressionStream, CompressionStream,
       crypto: webcrypto, AbortSignal, atob, btoa, fetch: http,
       console: { log() {}, warn() {}, error() {} },
       Deno: { env: { get: key => env[key] }, serve: callback => handlers.set(name, callback) },
