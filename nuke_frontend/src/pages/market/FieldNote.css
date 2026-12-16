@@ -1,6 +1,7 @@
 .df .df-field { overflow-wrap: anywhere; }
 .df .df-field-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
-.df .df-field-heading .df-link, .df .df-cited button.df-link { font-size: 15px; }
+.df .df-field-heading .df-link { font-size: 15px; }
+.df .df-cited button.df-link { display: flex; width: fit-content; font-size: 15px; }
 .df .df-private-reading { padding: 12px 16px; background: var(--bg); border-radius: var(--radius); }
 .df .df-private-reading p.df-copy { margin: 6px 0 0; }
 .df .df-field h2 { margin: 6px 0 12px; }
