@@ -9,6 +9,7 @@
 // Nothing is sent to any supplier and no payment is taken. The house is told by
 // concierge-notify, which sweeps new rows every five minutes.
 
+import Combine
 import SwiftUI
 import Supabase
 

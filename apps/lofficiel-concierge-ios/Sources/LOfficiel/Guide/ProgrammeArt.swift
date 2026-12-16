@@ -37,7 +37,12 @@ extension GuideEvent {
         guard readings.count == 1, readings[0].reading != "Unclear" else { return nil }
         return readings[0]
     }
-    var mapTime: String {
+    func mapTime(at now:Date) -> String {
+        if let next = serviceBoundary(now) {
+            if programme.basis == "reported", phase(now) == .inWindow { return "Reported to " + next.time }
+            return next.label + " " + next.time
+        }
+        if phase(now) == .started { return "End unconfirmed" }
         if programme.start == nil { return "Time to confirm" }
         if festival { return "Party " + hour }
         return listedStart

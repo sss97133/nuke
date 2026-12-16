@@ -7,6 +7,8 @@
   include the installation ID used to restore replies, the submitted brief
   and messages. Local favourites and unsubmitted guide preferences stay
   on this device. These features use the data for app functionality.
+  Optional Guide activity counts include listing interactions without
+  the account, installation ID, search, message or location.
 
   Required-reason API: UserDefaults (CA92.1 — the app reads/writes only its
   own defaults).
@@ -19,6 +21,18 @@
     <array/>
     <key>NSPrivacyCollectedDataTypes</key>
     <array>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeProductInteraction</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+            </array>
+        </dict>
         <dict>
             <key>NSPrivacyCollectedDataType</key>
             <string>NSPrivacyCollectedDataTypeDeviceID</string>

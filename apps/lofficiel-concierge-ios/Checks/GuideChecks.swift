@@ -218,6 +218,12 @@ import Foundation
         precondition(gallery.phase(at("09:00")) == .inWindow && gallery.windowEnd(at("12:59")) == "13:00")
         precondition(gallery.phase(at("13:00")) == .intermission && gallery.phase(at("15:59")) == .intermission)
         precondition(gallery.phase(at("16:00")) == .inWindow && gallery.windowEnd(at("16:00")) == "19:00")
+        precondition(gallery.serviceBoundary(at("12:59"))?.time == "13:00")
+        precondition(gallery.serviceBoundary(at("13:00"))?.label == "Returns")
+        precondition(gallery.serviceBoundary(at("13:00"))?.time == "16:00")
+        precondition(gallery.serviceBoundary(at("16:00"))?.time == "19:00")
+        precondition(item("beefbar").serviceBoundary(at("20:04"))?.time == "23:00")
+        precondition(item("beefbar").serviceBoundary(at("23:00")) == nil)
         let paused = GuideTimeline([gallery],day:day,now:at("13:01"))
         precondition(paused.active.isEmpty && paused.nextTime == "16:00")
         let now = at("19:00")
@@ -232,6 +238,7 @@ import Foundation
         precondition(board.nextTime == "20:00")
         let midnight = IslandDay.clock("2026-12-16","00:45")!
         precondition(item("pres").phase(midnight) == .inWindow)
+        precondition(item("pres").serviceBoundary(midnight)?.time == "01:00")
         precondition(item("bonito").phase(midnight) == .ended)
         precondition(item("pres").phase(IslandDay.clock("2026-12-16","01:00")!) == .ended)
         let late = rows.first { $0.id == "barry-nye@2026-12-31" }!

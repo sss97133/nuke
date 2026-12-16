@@ -22,12 +22,15 @@ struct GuideMap: View {
         if let origin {
             if origin.id == event.id { dismiss() }
             else { anotherListing = event }
-        } else { store.sheet = .event(event.id) }
+        } else { store.sheet = .event(event.id,.map) }
     }
 
     @Environment(GuideStore.self) private var store
     @State private var camera: MapCameraPosition = .automatic
     @State private var imagery = true
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
     @State private var selection: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -72,6 +75,7 @@ struct GuideMap: View {
 
     private func panel(wide:Bool, height:CGFloat) -> some View {
         let rows = addresses
+        let overImage = imagery && !wide && !opaque && contrast != .increased
         let context = MapProgrammeSummary(events:rows,day:origin?.day ?? store.day,
             today:store.today,evening:origin == nil && store.eveningOnly)
         return VStack(alignment:.leading,spacing:0) {
@@ -127,9 +131,20 @@ struct GuideMap: View {
                 ScrollViewReader { reader in
                     ScrollView {
                         VStack(alignment:.leading,spacing:0) {
-                            ForEach(rows) { event in
-                                row(event,singleArea:context.area != nil)
+                            VStack(alignment:.leading,spacing:0) {
+                                ForEach(rows) { event in
+                                    if event.id != rows.first?.id {
+                                        Divider().padding(.leading,19).padding(.trailing,104)
+                                    }
+                                    row(event,singleArea:context.area != nil)
+                                }
+                            }.background {
+                                // Keep the text on one continuous reading surface.
+                                // Each separate opening control lenses the chart directly.
+                                Color.clear.glassEffect(overImage ? .clear.tint(.black.opacity(0.56)):.regular,in:.rect(cornerRadius:34))
+                                    .padding(.trailing,86)
                             }
+                            .environment(\.colorScheme,overImage ? .dark:scheme)
                             if origin == nil {
                                 Button { store.tab = .guide } label: {
                                     HStack {
@@ -158,29 +173,50 @@ struct GuideMap: View {
         .frame(height:wide ? nil : trayHeight(height))
     }
 
+    @ViewBuilder private func mapClock(_ event:GuideEvent) -> some View {
+        Text(event.mapTime(at:store.now)).monospacedDigit()
+        Text("·")
+        Countdown(event:event,small:true)
+    }
+
     private func row(_ event:GuideEvent,singleArea:Bool) -> some View {
         let place = event.place
         let focused = selection == event.id
         return HStack(spacing:8) {
             Button { if focused { openListing(event) } else { choose(event) } } label: {
                 VStack(alignment:.leading,spacing:3) {
-                    Text(place.name).font(.didot(23,relativeTo:.title2))
-                        .fixedSize(horizontal:false,vertical:true)
+                    HStack(spacing:6) {
+                        Text(place.name).font(.didot(23,relativeTo:.title2))
+                            .fixedSize(horizontal:false,vertical:true)
+                        if focused {
+                            Image(systemName:"mappin.circle.fill").font(.footnote)
+                                .foregroundStyle(Color.roomRed).accessibilityHidden(true)
+                        }
+                    }
                     Text(event.title).font(.subheadline.weight(.medium))
-                    HStack(spacing:5) {
-                        if !singleArea { Text(place.area).lineLimit(1); Text("·") }
-                        Text(event.mapTime).monospacedDigit().layoutPriority(1)
-                        Text("·")
-                        Countdown(event:event,small:true)
-                    }.font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.73))
-                        .lineLimit(1).minimumScaleFactor(0.84)
+                    ViewThatFits(in:.horizontal) {
+                        HStack(spacing:5) {
+                            if !singleArea { Text(place.area); Text("·") }
+                            mapClock(event)
+                        }.fixedSize()
+                        VStack(alignment:.leading,spacing:2) {
+                            if !singleArea { Text(place.area) }
+                            ViewThatFits(in:.horizontal) {
+                                HStack(spacing:5) { mapClock(event) }.fixedSize()
+                                VStack(alignment:.leading,spacing:2) {
+                                    Text(event.mapTime(at:store.now)).monospacedDigit()
+                                    Countdown(event:event,small:true)
+                                }
+                            }
+                        }
+                    }.font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.87))
                     if expanded && focused, let take = event.programme.take {
                         Text(take).font(.footnote).fixedSize(horizontal:false,vertical:true)
                     }
                 }.frame(maxWidth:.infinity,minHeight:60,alignment:.leading).padding(.vertical,9)
                     .padding(.horizontal,20).contentShape(.rect(cornerRadius:30))
             }.buttonStyle(.plain)
-                .glassEffect(.regular.interactive(),in:.rect(cornerRadius:35))
+                .accessibilityAddTraits(focused ? .isSelected:[])
                 .accessibilityHint(focused ? "Opens listing":"Centre on this address")
             Button { openListing(event) } label: {
                 VenueBubble(place:place)
@@ -241,7 +277,7 @@ struct GuideMap: View {
         }
         .onAppear { frameDay() }
         .sheet(item:$anotherListing) { event in
-            NavigationStack { GuideDetail(id:event.id,nested:true) }.presentationDragIndicator(.visible)
+            NavigationStack { GuideDetail(id:event.id,nested:true,source:.map) }.presentationDragIndicator(.visible)
         }
         .onChange(of:store.day) { frameDay() }
         .onChange(of:store.eveningOnly) { frameDay() }
@@ -379,7 +415,7 @@ struct GuideMap: View {
                                 .lineLimit(place.name.count > 22 ? 2:1).minimumScaleFactor(0.8)
                                 .fixedSize(horizontal:false,vertical:true)
                             if selection != nil {
-                                Text(event.mapTime).font(.caption.weight(.medium)).monospacedDigit()
+                                Text(event.mapTime(at:store.now)).font(.caption.weight(.medium)).monospacedDigit()
                             }
                         }.frame(maxWidth:145,alignment:.leading)
                         if count > 1 {
@@ -410,6 +446,7 @@ struct GuideMap: View {
         }.buttonStyle(.plain)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .accessibilityLabel(count > 1 ? "\(count) places including \(place.name)" : place.name)
+            .accessibilityValue(selected && selection != nil ? event.mapTime(at:store.now) : "")
             .accessibilityIdentifier((count > 1 ? "map.group.":"map.mark.") + place.id)
     }
 
@@ -521,7 +558,8 @@ private struct VenueBubble: View {
                         .clipShape(Circle())
                         .blendMode(paper ? .multiply:.normal)
                 } else {
-                    Image(systemName:"mappin.and.ellipse").font(.title2)
+                    Image(systemName:"mappin.and.ellipse").font(.title2.weight(.medium))
+                        .foregroundStyle(Color(red:0.72,green:0.01,blue:0.09))
                 }
             }
             .overlay(alignment:.topTrailing) {

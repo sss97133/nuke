@@ -7,11 +7,22 @@ struct GuideSearch: View {
     @State private var search = ""
     @State private var reading: MagazineService.Issue?
     @State private var pin: IslandPin?
+
+    private func searchResults(_ term:String) -> [GuideEvent] {
+        let now = store.now
+        if term.isEmpty {
+            return store.events.filter { $0.programme.days.count == 1 && !$0.finished(now) }
+        }
+        let hits = store.events.filter { $0.matches(term) }
+        let upcoming = hits.filter { !$0.finished(now) }
+        return upcoming + hits.filter { $0.finished(now) }.reversed()
+    }
+
     var body: some View {
         let term = search.trimmingCharacters(in:.whitespacesAndNewlines)
-        let matches = store.events.filter { e in
-            term.isEmpty ? (e.isParty && !e.finished(store.now)):e.matches(term)
-        }
+        // One-off dates across the island are more useful here than a long
+        // run of identical dinner shifts. A query still finds every date.
+        let matches = searchResults(term)
         let places = term.isEmpty ? [] : live.pins.filter {
             $0.kind != .event && ($0.name + " " + ($0.area ?? "")).localizedStandardContains(term)
         }
@@ -21,14 +32,20 @@ struct GuideSearch: View {
         ScrollView {
             LazyVStack(alignment:.leading,spacing:0) {
                 if !matches.isEmpty {
-                    Eyebrow(term.isEmpty ? "Super Island" : "Programme").padding(.vertical,14)
+                    Eyebrow(term.isEmpty ? "Coming up on the island" : "Programme").padding(.vertical,14)
                     ForEach(matches) { event in
-                        NavigationLink { GuideDetail(id:event.id,nested:true) } label: {
+                        NavigationLink { GuideDetail(id:event.id,nested:true,source:.search) } label: {
                             HStack {
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(event.title).font(.didot(23,relativeTo:.title3))
-                                    Text(IslandDay.label(event.day) + "  ·  " + event.listedStart + "  ·  " + event.place.name)
+                                    let when = event.hasBarryPortrait ? "Doors at midnight" : event.programme.start == nil ? "Time to confirm" : event.listedStart
+                                    Text(IslandDay.label(event.day) + "  ·  " + when + "  ·  " + event.place.name)
                                         .font(.footnote).foregroundStyle(.secondary)
+                                    if event.finished(store.now) {
+                                        Text("Passed").font(.caption).foregroundStyle(.secondary)
+                                    } else if event.programme.basis == "reported" {
+                                        Text("Reported · Check with the host").font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }
                                 Spacer()
                                 Image(systemName:"chevron.right").font(.caption)
@@ -168,21 +185,32 @@ struct GuidePlans: View {
     @Environment(GuideStore.self) private var store
     @State private var requests = RequestStore.shared
 
+    private var heading: some View {
+        Text("My plans").font(.didot(44)).tracking(-1.7)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var preferences: some View {
+        Button { store.sheet = .preferences } label: {
+            Label(store.activity.learning ? "Your guide" : "Personalise",systemImage:"slider.horizontal.3")
+                .font(.subheadline.weight(.medium)).frame(minHeight:32)
+        }.buttonStyle(.glass).tint(.primary)
+            .accessibilityIdentifier("plans.preferences")
+            .accessibilityHint("Choose personal picks and whether to share activity with the editors.")
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:0) {
-                HouseBar().padding(.top,5)
-                HStack {
-                    Text("My plans").font(.didot(44)).tracking(-1.7)
-                    Spacer()
-                    Button { store.sheet = .inbox } label: {
-                        Label("Requests",systemImage:"tray").font(.subheadline.weight(.medium))
-                    }.tint(.primary).buttonStyle(.glass)
+                HouseBar(plans:true).padding(.top,5)
+                ViewThatFits(in:.horizontal) {
+                    HStack { heading.fixedSize(); Spacer(minLength:12); preferences.fixedSize() }
+                    VStack(alignment:.leading,spacing:12) { heading; preferences }
                 }.padding(.horizontal,21).padding(.vertical,23)
                 if store.saved.isEmpty {
                     VStack(alignment:.leading,spacing:14) {
                         Text("Keep an idea for later.").font(.didot(28))
-                        Text("Tap a bookmark in the guide to keep a date here. The desk’s replies are in Requests.")
+                        Text("Tap a bookmark to keep the date, the place and the details together. Saving doesn’t reserve a place.")
                             .foregroundStyle(.secondary)
                         Button("Explore the guide") { store.tab = .guide }.buttonStyle(.glass)
                     }.padding(.horizontal,21).padding(.bottom,26)
@@ -198,12 +226,16 @@ struct GuidePlans: View {
                         }
                     }
                 }
+                if !store.saved.isEmpty {
+                    Text(requests.requests.isEmpty ? "Saving an idea doesn’t reserve a place." : "Check the inbox for replies to your requests.")
+                        .font(.footnote).foregroundStyle(Color.roomInkSoft).padding(.horizontal,21).padding(.bottom,14)
+                }
                 Divider().padding(.horizontal,21)
                 Button { store.sheet = .consult } label: {
                     HStack {
                         VStack(alignment:.leading,spacing:6) {
-                            Text("Ask for advice").font(.didot(25))
-                            Text(store.currentStay?.caption ?? "Tell us about your stay").foregroundStyle(.secondary).font(.subheadline)
+                            Text("Plan a stay").font(.didot(25))
+                            Text(store.currentStay?.caption ?? "Find ideas for your dates").foregroundStyle(.secondary).font(.subheadline)
                         }
                         Spacer()
                         Image(systemName:"arrow.up.right")
@@ -217,7 +249,7 @@ struct GuidePlans: View {
                         Image(systemName:"chevron.right")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("guide.operations")
-            }.padding(.bottom,18)
+            }.padding(.bottom,22)
         }.background(Color.roomBackground)
             .refreshable { await store.refresh(force:true) }.task { await requests.refresh() }
     }
@@ -226,8 +258,15 @@ struct GuidePlans: View {
         let request = requests.request(for:event.key)
         return VStack(alignment:.leading,spacing:0) {
             Eyebrow(IslandDay.label(event.day,"EEEE  d  MMMM")).padding(.horizontal,21).padding(.bottom,15)
-            if let photo = event.image {
-                Button { store.sheet = .event(event.id) } label: {
+            if let portrait = event.portrait {
+                Button { store.sheet = .event(event.id,.plans) } label: {
+                    HStack(spacing:16) {
+                        BarryPortrait(image:portrait).frame(width:96).clipShape(.rect(cornerRadius:6))
+                        Text(BarryPortrait.credit).font(.caption).foregroundStyle(Color.roomInkSoft)
+                    }.padding(.horizontal,21)
+                }.buttonStyle(.plain).accessibilityLabel("Open " + event.title)
+            } else if let photo = event.image {
+                Button { store.sheet = .event(event.id,.plans) } label: {
                     EditionPhoto(url:photo,contain:event.isParty).frame(height:212)
                 }.buttonStyle(.plain).accessibilityLabel("Open " + event.title)
             }
@@ -244,7 +283,7 @@ struct GuidePlans: View {
                 if saved.time != event.when {
                     Text("Time changed from \(saved.time)").foregroundStyle(Color.roomRed).font(.footnote)
                 }
-                Button { store.sheet = .event(event.id) } label: {
+                Button { store.sheet = .event(event.id,.plans) } label: {
                     Text(event.title).font(.didot(33)).tracking(-1)
                 }.buttonStyle(.plain)
                 Text(event.place.name + " · " + event.place.area).font(.body).foregroundStyle(.secondary)
@@ -256,9 +295,10 @@ struct GuidePlans: View {
                     if let reply = request.houseReply { Text(reply).font(.subheadline) }
                 } else if event.finished(store.now) { Text("Past event").font(.subheadline) }
                 else {
-                    Text("No reservation yet").font(.headline)
-                    Text("Ask the desk about arrangements at \(event.place.name).").font(.subheadline).foregroundStyle(.secondary)
-                    Button("View details and ask") { store.sheet = .event(event.id) }.buttonStyle(.glass).tint(.primary).padding(.top,8)
+                    Button { store.sheet = .event(event.id,.plans) } label: {
+                        Label("View details",systemImage:"arrow.up.right").font(.subheadline.weight(.medium))
+                            .frame(minHeight:33)
+                    }.buttonStyle(.glass).tint(.primary).padding(.top,5)
                 }
             }.padding(.horizontal,21).padding(.top,8).padding(.bottom,31)
         }

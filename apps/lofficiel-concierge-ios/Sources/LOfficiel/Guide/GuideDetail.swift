@@ -6,6 +6,11 @@ struct GuideDetail: View {
     let id: String
     var brief: GuideBrief?
     var nested = false
+    var source: GuideSurface = .related
+    // A hit pushed from Search or a match must participate in the system
+    // navigation stack, including its interactive edge swipe and Back menu.
+    private var pushed: Bool { nested && (source == .search || source == .matches) }
+    @State private var opened: String?
     @Environment(GuideStore.self) private var store
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.dismiss) private var dismiss
@@ -17,15 +22,35 @@ struct GuideDetail: View {
 
     var body: some View {
         Group {
-            if let event = store.event(id) { page(event) }
+            if let event = store.event(id) {
+                page(event)
+                    .onAppear {
+                        if opened != id { opened = id; store.observe(.open,event,at:source) }
+                    }
+                    .environment(\.openURL,OpenURLAction { url in
+                        recordLink(url,for:event)
+                        return .systemAction
+                    })
+            }
             else {
                 ContentUnavailableView("Listing changed",systemImage:"calendar.badge.exclamationmark",
                                        description:Text("This date is no longer in the current selection. Check with the desk."))
             }
         }.background(Color.roomBackground).navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-            .toolbarBackground(.hidden,for:.navigationBar)
-            .toolbarVisibility(.hidden,for:.navigationBar)
+            .navigationBarBackButtonHidden(!pushed)
+            .toolbarVisibility(pushed ? .visible : .hidden,for:.navigationBar)
+            .toolbar {
+                if pushed, let item = store.event(id) {
+                    ToolbarItem(placement:.principal) {
+                        Text(item.place.name).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                    ToolbarItem(placement:.topBarTrailing) {
+                        ShareLink(item:shareURL(item),subject:Text(item.title)) {
+                            Label("Share event",systemImage:"square.and.arrow.up")
+                        }
+                    }
+                }
+            }
             .sheet(isPresented:$showLocation) {
                 if let event = store.event(id) {
                     GuideMap(origin:event).presentationDragIndicator(.visible)
@@ -36,6 +61,16 @@ struct GuideDetail: View {
             }.sheet(isPresented:$showConsult) {
                 NavigationStack { Consultation(startingWith:store.event(id)) }
             }
+    }
+
+    private func recordLink(_ url:URL,for event:GuideEvent) {
+        let p = event.programme
+        if url == event.serviceLink { store.observe(.tables,event) }
+        else if url == p.menu?.url { store.observe(.menu,event) }
+        else if url == p.article { store.observe(.story,event) }
+        else if url.host == "maps.apple.com" { store.observe(.map,event) }
+        else if url.host == "www.instagram.com" || url.host == "instagram.com" { store.observe(.social,event) }
+        else if url == p.source || url == p.host?.source { store.observe(.venue,event) }
     }
 
     /// Share a dated house link only after this edition was read from the web.
@@ -99,7 +134,7 @@ struct GuideDetail: View {
             BarryPortrait(image:image)
                 .frame(maxWidth:.infinity,maxHeight:max(185,height))
                 .accessibilityIdentifier("event.artist")
-                .overlay(alignment:.top) { posterButtons(event).padding(.horizontal,18) }
+                .overlay(alignment:.top) { if !pushed { posterButtons(event).padding(.horizontal,18) } }
             if let original = event.programme.artwork {
                 Link(BarryPortrait.credit,destination:original)
                     .font(.caption).foregroundStyle(.secondary)
@@ -111,7 +146,7 @@ struct GuideDetail: View {
     private func heading(_ event:GuideEvent) -> some View {
         let p = event.programme
         return VStack {
-            posterButtons(event)
+            if !pushed { posterButtons(event) }
             Spacer()
             VStack(alignment:.leading,spacing:6) {
                 Eyebrow((event.festival ? "Festive Week" : p.series ?? event.place.name) + "  /  " + IslandDay.label(event.day,"d MMMM"),color:.white)
@@ -127,7 +162,7 @@ struct GuideDetail: View {
         let p = event.programme
         let upcoming = !event.finished(store.now)
         // At large sizes a pinned action bar can cover the entire schedule.
-        let inlineActions = wide && size >= .xxxLarge
+        let inlineActions = size.isAccessibilitySize || (wide && size >= .xxxLarge)
         return ScrollView {
             VStack(alignment:.leading,spacing:0) {
                 if !wide {
@@ -143,7 +178,7 @@ struct GuideDetail: View {
                         Text(event.title).font(.didot(41)).padding(.top,12)
                     }
                     if event.place.latitude != nil {
-                        Button { showLocation = true } label: {
+                        Button { store.observe(.map,event); showLocation = true } label: {
                             HStack {
                                 Image(systemName:"mappin.and.ellipse").foregroundStyle(Color.roomRed)
                                 let layout = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout())
@@ -179,10 +214,16 @@ struct GuideDetail: View {
                     }.padding(.bottom,9)
                     if let steps = p.steps {
                         ForEach(steps.indices,id:\.self) { i in
-                            HStack {
-                                Text(steps[i][0]).font(.subheadline.weight(.medium)).monospacedDigit().frame(minWidth:68,alignment:.leading)
+                            let layout = size >= .xxxLarge
+                                ? AnyLayout(VStackLayout(alignment:.leading,spacing:4))
+                                : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:10))
+                            layout {
+                                Text(steps[i][0]).font(.subheadline.weight(.medium)).monospacedDigit()
+                                    .fixedSize(horizontal:false,vertical:true).layoutPriority(1)
+                                    .frame(minWidth:68,alignment:.leading)
                                 Text(steps[i][1]).font(.didot(22,relativeTo:.title3))
-                            }.frame(minHeight:41)
+                                    .fixedSize(horizontal:false,vertical:true)
+                            }.frame(minHeight:41).padding(.bottom,size >= .xxxLarge ? 13:0)
                         }
                     } else {
                         Text(event.hasBarryPortrait ? "DJ set · Doors from midnight" :
@@ -210,15 +251,18 @@ struct GuideDetail: View {
                         publicHost(host,reported:p.basis == "reported")
                     }
                     Divider().padding(.top,18)
-                    Button { showSource = true } label: {
-                        HStack {
-                        Text(p.basis == "hours" ? "See published hours" : p.tickets == true ? "See ticket details" : "See the programme").font(.subheadline.weight(.medium))
-                            Image(systemName:"arrow.up.right").font(.caption)
-                            Spacer()
+                    Button { store.observe(.source,event); showSource = true } label: {
+                        scheduleHeader {
+                            Label {
+                                Text(p.basis == "hours" ? "See published hours" : p.tickets == true ? "See ticket details" : "See the programme")
+                                    .font(.subheadline.weight(.medium)).fixedSize(horizontal:false,vertical:true)
+                            } icon: { Image(systemName:"arrow.up.right").font(.caption) }
+                            if size < .xxxLarge { Spacer() }
                             if let checked = p.checked ?? store.edition?.checked {
                                 Text("Checked " + IslandDay.label(checked,"d MMM")).font(.caption).foregroundStyle(.secondary)
                             }
-                        }.frame(minHeight:52).contentShape(Rectangle())
+                        }.frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:52)
+                            .padding(.vertical,size >= .xxxLarge ? 10:0).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("event.evidence")
                     Text(p.description).font(.body).lineSpacing(3).padding(.top,8)
                     if let menu = p.menu {
@@ -242,6 +286,7 @@ struct GuideDetail: View {
                         Eyebrow(match.verdict).padding(.top,24)
                         Text(match.explanation).font(.subheadline).padding(.top,6)
                     }
+                    if store.activity.learning && upcoming { feedback(event) }
                     if !upcoming {
                         if let next = store.events.first(where:{ ($0.programme.occurrenceKey ?? $0.programme.id) == (p.occurrenceKey ?? p.id) && $0.day > event.day && !$0.finished(store.now) }) {
                             NavigationLink {
@@ -263,9 +308,31 @@ struct GuideDetail: View {
                 if inlineActions { actions(event) }
             }.padding(.bottom,10)
         }.ignoresSafeArea(.container,edges:nested ? .top : [])
-        .safeAreaInset(edge:.bottom) {
+        .scrollEdgeEffectStyle(.soft,for:.bottom)
+        .safeAreaBar(edge:.bottom,spacing:0) {
             if !inlineActions { actions(event) }
         }
+    }
+
+    private func feedback(_ event:GuideEvent) -> some View {
+        let choice = store.activity.taste.choice(for:event)
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:9)) : AnyLayout(HStackLayout(spacing:10))
+        return VStack(alignment:.leading,spacing:10) {
+            Divider()
+            Eyebrow("Your picks")
+            layout {
+                Button { store.observe(choice == .more ? .undo:.more,event) } label: {
+                    Label(choice == .more ? "More like this ✓" : "More like this",systemImage:"hand.thumbsup")
+                }.accessibilityIdentifier("event.more")
+                Button { store.observe(choice == .less ? .undo:.less,event) } label: {
+                    Label(choice == .less ? "Hidden ✓" : "Suggest less",systemImage:"minus.circle")
+                }.accessibilityIdentifier("event.less")
+            }.font(.footnote.weight(.medium)).buttonStyle(.glass).tint(.primary)
+            if let choice {
+                Text(choice == .less ? "Left out of your picks. Tap again to undo." : "Use this for your picks. Tap again to undo.")
+                    .font(.footnote).foregroundStyle(Color.roomInkSoft)
+            }
+        }.padding(.top,18)
     }
 
     private static func organizerLink(_ id: String) -> URL? {
@@ -328,35 +395,46 @@ struct GuideDetail: View {
     }
 
     private func actions(_ event: GuideEvent) -> some View {
-        let p = event.programme
+        let saved = store.hasSaved(event.id)
         let upcoming = !event.finished(store.now)
         let request = requests.request(for:event.key)
-        return VStack(spacing:10) {
-            HStack(spacing:11) {
-                SaveAction(event:event).padding(4).glassEffect()
+        let buttons = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:10)) : AnyLayout(HStackLayout(spacing:11))
+        return GlassEffectContainer(spacing:9) {
+            buttons {
+                Button { store.toggle(event) } label: {
+                    actionTitle(saved ? "Saved":"Save", saved ? "bookmark.fill":"bookmark")
+                        .foregroundStyle(saved ? Color.roomRed:Color.roomInk)
+                }.accessibilityLabel((saved ? "Remove from plans, ":"Save to plans, ") + event.title)
+                    .accessibilityIdentifier("guide.save."+event.id)
                 if upcoming && brief == nil {
-                    GlassButton("Compare other dates","arrow.left.arrow.right") { showConsult = true }
-                        .accessibilityIdentifier("event.compare")
+                    Button { store.observe(.compare,event); showConsult = true } label: {
+                        actionTitle("Compare","arrow.left.arrow.right")
+                    }.accessibilityLabel("Compare other dates").accessibilityIdentifier("event.compare")
                 }
-                if let request {
+                if request != nil {
                     Button { store.sheet = .inbox } label: {
-                        Text(RequestLadder.label(request.status) + " · View request").font(.headline)
-                            .frame(maxWidth:.infinity,minHeight:34)
-                    }.buttonStyle(.glass).controlSize(.large)
+                        actionTitle("Request","tray")
+                    }.accessibilityLabel("View request")
                 } else if upcoming {
-                    NavigationLink { GuideEnquiry(event:event,brief:enquiryBrief(event)) } label: {
-                        Text(p.tickets == true ? "Ask about tickets" : "Ask L’Officiel")
-                            .font(.headline).frame(maxWidth:.infinity,minHeight:34)
-                    }.accessibilityIdentifier("event.ask").buttonStyle(.glassProminent)
-                        .tint(.roomInk).foregroundStyle(Color.roomBackground).controlSize(.large)
+                    NavigationLink {
+                        GuideEnquiry(event:event,brief:enquiryBrief(event))
+                            .onAppear { store.observe(.ask,event) }
+                    } label: {
+                        actionTitle("Ask","bubble.left")
+                    }.accessibilityLabel(event.programme.tickets == true ? "Ask about tickets":"Ask L’Officiel")
+                        .accessibilityIdentifier("event.ask")
                 }
-            }
-            if request == nil && upcoming {
-                Text(store.hasSaved(id) ? "Saved to plans. No reservation made." : "Availability must be confirmed by the host.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-        }.padding(.horizontal,21).padding(.vertical,12)
-            .background(Color.roomBackground.ignoresSafeArea(edges:.bottom))
+            }.buttonStyle(.glass).tint(.primary)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth:510)
+        }.padding(.horizontal,16).padding(.vertical,9)
+    }
+
+    private func actionTitle(_ title:String,_ symbol:String) -> some View {
+        HStack(spacing:6) {
+            Image(systemName:symbol).imageScale(.medium)
+            Text(title).lineLimit(1).minimumScaleFactor(0.82)
+        }.frame(maxWidth:.infinity,minHeight:38).contentShape(Capsule())
     }
 
     private static func addressLink(_ address:String) -> URL? {

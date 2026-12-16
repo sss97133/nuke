@@ -112,7 +112,10 @@ private struct DinnerFold: View {
         if let plan = guide.plan(event, now: store.now, requested: time) {
             VStack(alignment: .leading, spacing: 0) {
                 Divider()
-                Button { expanded.toggle() } label: {
+                Button {
+                    expanded.toggle()
+                    if expanded { store.observe(.shop,event) }
+                } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "bag")
                         Text("Before dinner").font(.subheadline.weight(.semibold))
@@ -192,7 +195,7 @@ private struct DinnerFold: View {
             if let slug = shop.cover,
                let issue = store.issues.first(where: { $0.slug == slug && $0.publisher == "lofficiel_stbarth" }),
                let credit = issue.printed, credit.label == shop.name {
-                Button { reading = issue } label: {
+                Button { store.observe(.story,event); reading = issue } label: {
                     Label("On our cover · " + credit.subject, systemImage: "book").frame(minHeight: 44)
                 }.font(.subheadline).accessibilityIdentifier("beforeDinner.cover")
             }

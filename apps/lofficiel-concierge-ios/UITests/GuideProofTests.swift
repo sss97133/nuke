@@ -39,6 +39,97 @@ final class GuideProofTests: XCTestCase {
         add(attachment)
     }
 
+    func testSwipeThePhotographAndSwitchBackToToday() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "20:42"
+        app.launchEnvironment["LOFFICIEL_GUIDE_VIEW"] = "here"
+        app.launch()
+        let date = app.buttons["Choose a date"].firstMatch
+        XCTAssertTrue(date.waitForExistence(timeout:4))
+        XCTAssertEqual(app.buttons.matching(identifier:"Choose a date").count,1)
+        let meal = app.buttons["guide.row.beefbar@2026-12-15"].firstMatch
+        XCTAssertTrue(meal.isHittable)
+        let right = app.coordinate(withNormalizedOffset:CGVector(dx:0.83,dy:0.175))
+        let left = app.coordinate(withNormalizedOffset:CGVector(dx:0.17,dy:0.175))
+        capture("On the island now")
+        right.press(forDuration:0.15,thenDragTo:left)
+        let workshop = app.buttons["guide.row.arawak-collage@2026-12-16"].firstMatch
+        XCTAssertTrue(workshop.waitForExistence(timeout:5))
+        capture("Swipe to tomorrow")
+        left.press(forDuration:0.15,thenDragTo:right)
+        XCTAssertTrue(meal.waitForExistence(timeout:4))
+        tap("guide.evening")
+        XCTAssertTrue(app.buttons["guide.evening"].firstMatch.isSelected)
+        capture("Evening selected")
+        tap("guide.evening")
+        XCTAssertFalse(app.buttons["guide.evening"].firstMatch.isSelected)
+        tap("guide.view")
+        tap("guide.preferences")
+        XCTAssertTrue(app.switches["choices.personalise"].firstMatch.waitForExistence(timeout:5))
+        capture("Your guide")
+    }
+
+    private func switchOption(_ id:String,from expected:String) {
+        let control = app.switches[id].firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout:5))
+        XCTAssertEqual(control.value as? String,expected)
+        control.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
+        let changed = expectation(for:NSPredicate(format:"value == %@",expected == "1" ? "0":"1"),evaluatedWith:control)
+        wait(for:[changed],timeout:4)
+    }
+
+    func testPersonalGuideAndEditorialCountsAreIndependent() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "20:42"
+        app.launchEnvironment["LOFFICIEL_GUIDE_VIEW"] = "here"
+        app.launch()
+        let tabs = app.tabBars.firstMatch
+        let suggestion = app.buttons["guide.suggestion"].firstMatch
+        XCTAssertFalse(suggestion.exists)
+        tabs.buttons["Plans"].firstMatch.tap()
+        let settings = app.buttons["plans.preferences"].firstMatch
+        XCTAssertTrue(settings.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertTrue(settings.label.contains("Personalise"))
+        capture("Personalise from plans")
+        tap("plans.requests")
+        XCTAssertTrue(app.navigationBars["Requests"].firstMatch.waitForExistence(timeout:4))
+        tap("Close")
+        tap("plans.preferences")
+        switchOption("choices.personalise",from:"0")
+        XCTAssertEqual(app.switches["choices.share"].firstMatch.value as? String,"0")
+        tap("Close")
+        tabs.buttons["Guide"].firstMatch.tap()
+        tap("guide.save.beefbar@2026-12-15")
+        XCTAssertTrue(suggestion.waitForExistence(timeout:4))
+        XCTAssertTrue(suggestion.label.contains("From your saves"))
+        capture("A pick explained")
+        tabs.buttons["Plans"].firstMatch.tap()
+        capture("Saved dinner")
+        XCTAssertTrue(settings.label.contains("Your guide"))
+        tap("plans.preferences")
+        XCTAssertFalse(app.staticTexts["choices.delivery"].exists)
+        tap("choices.clear")
+        tap("Clear history")
+        XCTAssertTrue(app.buttons["choices.clear"].firstMatch.waitForNonExistence(timeout:4))
+        switchOption("choices.personalise",from:"1")
+        switchOption("choices.share",from:"0")
+        tap("Close")
+        let saved = app.buttons["guide.save.beefbar@2026-12-15"].firstMatch
+        XCTAssertTrue(saved.label.contains("Remove from plans"))
+        tabs.buttons["Guide"].firstMatch.tap()
+        XCTAssertFalse(suggestion.exists)
+        tap("guide.row.beefbar@2026-12-15")
+        tap("Close event")
+        tabs.buttons["Plans"].firstMatch.tap()
+        tap("plans.preferences")
+        let last = app.staticTexts["choices.delivery"].firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout:5))
+        XCTAssertTrue(last.label.contains("Preview only"))
+        XCTAssertFalse(app.staticTexts["choices.themes"].exists)
+        switchOption("choices.share",from:"1")
+        XCTAssertFalse(last.exists)
+    }
+
     func testGuyGerberPhotoOpensFromTheGuide() {
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-15"
         app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "22:25"
@@ -124,6 +215,19 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["enquiry.recheck"].firstMatch.exists)
         XCTAssertFalse(app.buttons["enquiry.send"].exists)
         capture("Copy while desk is unavailable")
+    }
+
+    func testMapUsesTheCurrentDinnerWindow() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "20:04"
+        app.launchEnvironment["LOFFICIEL_GUIDE_VIEW"] = "here"
+        app.launch()
+        tap("guide.row.beefbar@2026-12-16")
+        tap("event.map")
+        let current = app.buttons.matching(NSPredicate(format:"label CONTAINS %@ AND label CONTAINS %@", "Beefbar", "Until 23:00")).firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout:6))
+        capture("Current dinner on map")
     }
 
     func testGroupedVenuesStayReachable() {
@@ -491,15 +595,43 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["Open Peggy Gou"].firstMatch.waitForExistence(timeout:5))
         capture("Peggy on the map")
         tap("map.back")
-        tap("Back")
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertEqual(back.label,"Search")
+        back.tap()
         // The system first closes an active search field when returning from a hit.
-        if !app.buttons["search.close"].firstMatch.exists { tap("Close") }
+        let close = app.buttons["search.close"].firstMatch
+        if !close.waitForExistence(timeout:2) {
+            capture("Search after returning")
+            tap("Close")
+        }
+        XCTAssertTrue(close.waitForExistence(timeout:3))
+        capture("Back to search")
         tap("search.close")
         XCTAssertTrue(app.tabBars.buttons["Plans"].firstMatch.wait(for:\.isHittable,toEqual:true,timeout:4))
         app.tabBars.buttons["Plans"].firstMatch.tap()
         XCTAssertTrue(saved.waitForExistence(timeout:5))
         XCTAssertTrue(saved.label.contains("Remove from plans"))
         capture("Peggy in plans")
+    }
+
+    func testSwipeBackToSearch() {
+        tap("Search the island")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:4))
+        field.tap()
+        field.typeText("Guy Gerber")
+        let result = app.buttons["find.barry-guy-gerber@2026-12-26"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout:5))
+        result.tap()
+        XCTAssertTrue(app.images["event.artist"].firstMatch.waitForExistence(timeout:5))
+        capture("Artist from search")
+        let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.003,dy:0.41))
+        let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.86,dy:0.41))
+        start.press(forDuration:0.08,thenDragTo:end)
+        XCTAssertTrue(result.wait(for:\.isHittable,toEqual:true,timeout:5))
+        XCTAssertEqual(field.value as? String,"Guy Gerber")
+        capture("Edge swipe to search")
     }
 
     func testTasteChangesRecommendationForSamePair() {
