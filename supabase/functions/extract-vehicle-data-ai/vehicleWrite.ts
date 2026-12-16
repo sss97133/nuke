@@ -9,7 +9,7 @@
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts'
 import { listingPriceColumns, listingStateColumns, listingStateRefresh, type ListingStateColumns } from './priceColumns.ts'
 
-export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.7'
+export const EXTRACTOR_VERSION = 'extract-vehicle-data-ai:1.8'
 import { insertRefusal } from './insertRefusal.ts'
 
 /** The slice of the supabase-js client this write uses. */
@@ -121,6 +121,7 @@ export async function writeVehicle(
       // 1.5 (2026-12-15): the legacy price column is no longer gap-filled from observations; a bid stored in it is cleared on re-run
       // 1.6 (2026-12-16): table rows reach the model; an auction page's schema.org offer is not an ask and is cleared on re-run
       // 1.7 (2026-12-16): a vehicle holding this listing URL (or named by its queue row) is matched before the VIN
+      // 1.8 (2026-12-16): a gap-fill refused because another vehicle holds the VIN is retried without the VIN
       extractor_version: EXTRACTOR_VERSION,
       status: 'active',
     }
@@ -162,6 +163,24 @@ export async function writeVehicle(
         } catch (e) {
           gapFillError = e instanceof Error ? e.message : String(e)
         }
+      }
+      // 1.8: the update is one statement, so a VIN that another vehicle already holds (the same car listed by another
+      // source) refused the whole gap-fill, price refresh included (2026-12-16: all 25 ACC rows that 1.7 now matched
+      // by URL). The VIN stays on the vehicle that holds it; the rest of this row's update is written without it.
+      if (gapFillError && 'vin' in updates && /VIN or chassis identifier .* already exists on vehicle|vin/i.test(gapFillError)
+          && /already exists|duplicate key/i.test(gapFillError)) {
+        const { vin: _heldVin, ...withoutVin } = updates
+        log.log(`[extract-vehicle-data-ai] VIN already held by another vehicle; gap-filling ${vehicleId} without it`)
+        gapFillError = null
+        if (Object.keys(withoutVin).length > 0) {
+          try {
+            const { error } = await client.from('vehicles').update(withoutVin).eq('id', vehicleId)
+            if (error) gapFillError = error.message || 'the update failed without a message'
+          } catch (e) {
+            gapFillError = e instanceof Error ? e.message : String(e)
+          }
+        }
+        if (!gapFillError) attempted.splice(attempted.indexOf('vin'), 1)
       }
       if (gapFillError) {
         log.error(`[extract-vehicle-data-ai] Gap-fill failed for ${vehicleId}: ${gapFillError}`)
