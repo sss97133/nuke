@@ -14,6 +14,7 @@
  */
 
 import pg from 'pg';
+import { snapshotResponseText } from './lib/snapshot-storage-body.mjs';
 const { Client } = pg;
 
 const PLATFORM = process.argv[2] || 'mecum';
@@ -170,7 +171,7 @@ async function downloadFromStorage(storagePath) {
       },
     });
     if (!resp.ok) return null;
-    return await resp.text();
+    return await snapshotResponseText(resp, storagePath);
   } catch {
     return null;
   }

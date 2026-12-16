@@ -43,6 +43,7 @@ import { readSale, salesInWindow } from "./saleRoster.ts";
 import { patchForLiveRow, vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-mecum");
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 const EXTRACTOR_VERSION = "2.0.0";
 const TARGETS_TAG = "mecum-targets:1";
@@ -811,7 +812,7 @@ async function fetchAndParse(url: string, opts?: { skipFirecrawl?: boolean }): P
         const { data: blob } = await supabaseInner.storage
           .from("listing-snapshots")
           .download(bestSnapshot.html_storage_path);
-        if (blob) archiveHtml = await blob.text();
+        if (blob) archiveHtml = await decodeSnapshotStorageText(blob, bestSnapshot.html_storage_path);
       } catch (_) {}
     }
     if (archiveHtml) {
@@ -1678,7 +1679,7 @@ Deno.serve(async (req) => {
             const { data: snap } = await supabase.from("listing_page_snapshots").select("html, html_storage_path").eq("id", it.snapshot_id).maybeSingle();
             if (snap?.html_storage_path) {
               const { data: blob } = await supabase.storage.from("listing-snapshots").download(snap.html_storage_path);
-              if (blob) html = await blob.text();
+              if (blob) html = await decodeSnapshotStorageText(blob, snap.html_storage_path);
             }
             html = html ?? snap?.html ?? null;
           }
@@ -1745,7 +1746,7 @@ Deno.serve(async (req) => {
           let html: string | null = null;
           if (snap.html_storage_path) {
             const { data: blob } = await supabase.storage.from("listing-snapshots").download(snap.html_storage_path);
-            if (blob) html = await blob.text();
+            if (blob) html = await decodeSnapshotStorageText(blob, snap.html_storage_path);
           }
           if (!html) {
             const { data: inline } = await supabase.from("listing_page_snapshots").select("html").eq("id", snap.id).maybeSingle();

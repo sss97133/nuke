@@ -3,6 +3,7 @@ import { admissionConfirmed, type AuctionDispatchBudget } from "./postObservatio
 import { archiveFetch, stripNul, type ArchiveFetchResult } from "../_shared/archiveFetch.ts";
 import { sha256Hex } from "../_shared/batAuctionRecord.ts";
 import { parsePcarBids, type PcarBid } from "./boards.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 export type PcarBidCapture = { snapshot_id: string; html_sha256: string; fetched_at: string; received_at: string; url: string };
 
@@ -38,7 +39,7 @@ export async function pcarBidCapture(db: any, fetched: ArchiveFetchResult, recei
       || path.split("/").some((p:string)=>p==="." || p==="..")) throw Error("PCar bid storage locator invalid");
     const stored = await db.storage.from("listing-snapshots").download(path);
     if (stored.error || !stored.data || stored.data.size>2_097_152) throw Error("PCar bid retained body unavailable");
-    body = await stored.data.text();
+    body = await decodeSnapshotStorageText(stored.data, path);
   }
   if (typeof body !== "string" || !body || new TextEncoder().encode(body).byteLength>2_097_152 || await sha256Hex(body)!==hash)
     throw Error("PCar bid retained body hash mismatch");
