@@ -186,6 +186,77 @@ def stay_key_urls(data):
     return Keys()
 
 
+def add_restaurants(data, dates, orgs, docs, out, notes, stats):
+    """One unit per primary service and one observation per successful venue-night read."""
+    idx = OrgIndex(orgs)
+    venues = {r['name']: r for r in rows(os.path.join(data, 'restaurants/venues.csv'))}
+    snap_root = os.path.join(data, 'restaurants/snapshots')
+    units = {}
+    for d in sorted(os.listdir(snap_root)) if os.path.isdir(snap_root) else []:
+        if dates and d not in dates or not os.path.exists(os.path.join(snap_root, d, 'summary_venue_night.csv')):
+            continue
+        rel = f'restaurants/snapshots/{d}/summary_venue_night.csv'
+        doc = docs.key(rel, f'Restaurant primary service per night, read {d} (party of 4)')
+        run_ts = {}
+        for plat in ('sevenrooms', 'zenchef'):
+            p = os.path.join(snap_root, d, f'{plat}.csv')
+            if os.path.exists(p):
+                for r in rows(p):
+                    k = (r['platform'], r['venue'])
+                    run_ts[k] = max(run_ts.get(k, ''), r['run_ts'])
+        for r in rows(os.path.join(data, rel)):
+            plat, name = r['platform'], r['venue']
+            # A failed probe carries blank service fields. Keep its source and diagnosis,
+            # but never let it define a unit, overwrite its shift or imply availability.
+            raw = r['status']
+            status = raw.removesuffix(' (beyond booking horizon)')
+            if status == 'error_missing_date' or re.fullmatch(r'error (?:http [0-9]{3}|[A-Z]\w*)', status):
+                stats['venue_read_errors'] += 1
+                notes.append(f"{rel}: {name!r} ({plat}) on {r['date']}: {raw}; no observation")
+                continue
+            uk = f'table_shift:{slug(plat)}:{slug(name)}'
+            if uk not in units:
+                v = venues.get(name) or {}
+                org, how = idx.match(name, area=v.get('area'))
+                if org is None and v.get('hotel'):
+                    org, how = idx.match(v['hotel'], prefix=True, area=v.get('area'))
+                    how = how and f'hotel_{how}'
+                if org is None:
+                    units[uk] = None
+                    notes.append(f'venue {name!r} ({plat}): no organisation; not landed')
+                    continue
+                units[uk] = dict(unit_key=uk, kind='table_shift', org_id=org, person_id=None, name=name,
+                                 area=v.get('area') or None, lat=num(v.get('lat')), lon=num(v.get('lon')), parcel=None,
+                                 capacity=None, capacity_unit=None,
+                                 attrs=dict(platform=plat, shift=r['shift'] or None, venue_class=r['venue_class'],
+                                            venue_kind=v.get('kind') or None, booking_url=v.get('booking_url') or None,
+                                            org_match=how),
+                                 document_id=doc)
+                stats[f'venue_org_{how}'] += 1
+            if units[uk] is None:
+                continue
+            if status not in VENUE_STATE:
+                raise SystemExit(f'{rel}: unknown status {raw!r}')
+            state = 'unknown' if status != raw else VENUE_STATE[status]
+            if state == 'free' and r['venue_class'] == 'request_only':
+                state = 'request_only'
+            if state == 'taken' and r['venue_class'] == 'request_only':
+                state = 'request_only'  # every slot request-only: 'full' is policy, not demand
+            obs = run_ts.get((plat, name)) or mtime(os.path.join(data, rel))
+            nd = date.fromisoformat(r['date'])
+            out['observations'].append(dict(
+                unit_key=uk, observed_at=obs, span_start=r['date'], span_end=date.fromordinal(nd.toordinal() + 1).isoformat(),
+                state=state, remaining=intval(r['covers_remaining']), cap=intval(r['covers_limit']), fill=num(r['covers_fill']),
+                price=None, currency=None, witness_class='public_calendar', channel=slug(plat),
+                detail=dict(window='near' if r['window'] == 'near' else 'baseline', window_raw=r['window'], status_raw=raw,
+                            shift=r['shift'] or None, slots_open=intval(r['slots_open']), slots_total=intval(r['slots_total']),
+                            slots_request_only=intval(r['slots_request_only']), party=4),
+                document_id=doc))
+    out['units'] += [u for u in units.values() if u]
+    stats['venues_seen'] = len(units)
+    stats['venues_landed'] = sum(1 for u in units.values() if u)
+
+
 def parse(data, dates, orgs):
     docs = Docs(data)
     out = collections.OrderedDict((k, []) for k in ('units', 'unit_properties', 'observations', 'booking_events', 'facts'))
@@ -268,67 +339,7 @@ def parse(data, dates, orgs):
                                  low=num(r['low']), high=num(r['high']), unit='persons', is_estimate=True, method=comp,
                                  sources=r['inputs_and_sources'] or None, computed_at=at, document_id=doc))
 
-    # Restaurants: one unit per venue's primary service, one reading per night read.
-    idx = OrgIndex(orgs)
-    venues = {r['name']: r for r in rows(os.path.join(data, 'restaurants/venues.csv'))}
-    snap_root = os.path.join(data, 'restaurants/snapshots')
-    units = {}
-    for d in sorted(os.listdir(snap_root)) if os.path.isdir(snap_root) else []:
-        if dates and d not in dates or not os.path.exists(os.path.join(snap_root, d, 'summary_venue_night.csv')):
-            continue
-        rel = f'restaurants/snapshots/{d}/summary_venue_night.csv'
-        doc = docs.key(rel, f'Restaurant primary service per night, read {d} (party of 4)')
-        run_ts = {}
-        for plat in ('sevenrooms', 'zenchef'):
-            p = os.path.join(snap_root, d, f'{plat}.csv')
-            if os.path.exists(p):
-                for r in rows(p):
-                    k = (r['platform'], r['venue'])
-                    run_ts[k] = max(run_ts.get(k, ''), r['run_ts'])
-        for r in rows(os.path.join(data, rel)):
-            plat, name = r['platform'], r['venue']
-            uk = f'table_shift:{slug(plat)}:{slug(name)}'
-            if uk not in units:
-                v = venues.get(name) or {}
-                org, how = idx.match(name, area=v.get('area'))
-                if org is None and v.get('hotel'):
-                    org, how = idx.match(v['hotel'], prefix=True, area=v.get('area'))
-                    how = how and f'hotel_{how}'
-                if org is None:
-                    units[uk] = None
-                    notes.append(f'venue {name!r} ({plat}): no organisation; not landed')
-                    continue
-                units[uk] = dict(unit_key=uk, kind='table_shift', org_id=org, person_id=None, name=name,
-                                 area=v.get('area') or None, lat=num(v.get('lat')), lon=num(v.get('lon')), parcel=None,
-                                 capacity=None, capacity_unit=None,
-                                 attrs=dict(platform=plat, shift=r['shift'] or None, venue_class=r['venue_class'],
-                                            venue_kind=v.get('kind') or None, booking_url=v.get('booking_url') or None,
-                                            org_match=how),
-                                 document_id=doc)
-                stats[f'venue_org_{how}'] += 1
-            if units[uk] is None:
-                continue
-            raw = r['status']
-            state = 'unknown' if 'beyond booking horizon' in raw else VENUE_STATE.get(raw)
-            if state is None:
-                raise SystemExit(f'{rel}: unknown status {raw!r}')
-            if state == 'free' and r['venue_class'] == 'request_only':
-                state = 'request_only'
-            if state == 'taken' and r['venue_class'] == 'request_only':
-                state = 'request_only'  # every slot request-only: 'full' is policy, not demand
-            obs = run_ts.get((plat, name)) or mtime(os.path.join(data, rel))
-            nd = date.fromisoformat(r['date'])
-            out['observations'].append(dict(
-                unit_key=uk, observed_at=obs, span_start=r['date'], span_end=date.fromordinal(nd.toordinal() + 1).isoformat(),
-                state=state, remaining=intval(r['covers_remaining']), cap=intval(r['covers_limit']), fill=num(r['covers_fill']),
-                price=None, currency=None, witness_class='public_calendar', channel=slug(plat),
-                detail=dict(window='near' if r['window'] == 'near' else 'baseline', window_raw=r['window'], status_raw=raw,
-                            shift=r['shift'] or None, slots_open=intval(r['slots_open']), slots_total=intval(r['slots_total']),
-                            slots_request_only=intval(r['slots_request_only']), party=4),
-                document_id=doc))
-    out['units'] += [u for u in units.values() if u]
-    stats['venues_seen'] = len(units)
-    stats['venues_landed'] = sum(1 for u in units.values() if u)
+    add_restaurants(data, dates, orgs, docs, out, notes, stats)
 
     # Rental cars: renter x car group (Turbe) or model (Top Loc), one reading per 7-night pickup window.
     ops = {}
