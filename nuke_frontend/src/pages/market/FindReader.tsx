@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Sheet } from './FindSheet';
+import { PhotoGlass } from './PhotoGlass';
 import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Copy, FilePenLine, Plus } from 'lucide-react';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
@@ -71,10 +72,11 @@ function Gallery({ item }: { item: Find }) {
   return <div className={'df-cover' + (more ? ' df-gallery' : '')}
     {...swipe}>
     <Photo key={photos[index]} item={{ ...item, photo: photos[index] }} large priority preview={photos[index] === item.photo} />
-    {more && <div className="df-controls">
+    {more && <div className="df-controls df-glass">
       <button type="button" onClick={() => move(-1)} aria-label="Previous photo"><ChevronLeft /></button>
       <span aria-live="polite">{index + 1} / {photos.length}</span>
       <button type="button" onClick={() => move(1)} aria-label="Next photo"><ChevronRight /></button>
+      <PhotoGlass key={photos[index]} />
     </div>}
   </div>;
 }
@@ -115,13 +117,14 @@ export function Terms({ item }: { item: Find }) {
 export function Save({ item, book, label }: { item: Find; book: Notebook; label?: boolean }) {
   const page = book.pages.find(p => p.key === item.key);
   const action = page ? 'Saved' : 'Save';
-  return <button type="button" className={'df-save' + (page ? ' is-saved' : '')} aria-pressed={!!page}
+  return <button type="button" className={'df-save' + (label ? '' : ' df-glass') + (page ? ' is-saved' : '')} aria-pressed={!!page}
     aria-label={(page ? 'Remove from notebook' : 'Save to notebook') + ' — ' + nameOf(item)}
     title={page ? 'Remove from notebook' : 'Save to notebook'}
     onClick={() => {
       if (!page) book.keep(item);
       else if (!page.note || window.confirm('Remove this car and your note from the notebook?')) book.remove(page);
     }}>
+    {!label && <PhotoGlass key={item.key} />}
     <Bookmark size={20} fill={page ? 'currentColor' : 'none'} />{label && <span>{action}</span>}
   </button>;
 }
