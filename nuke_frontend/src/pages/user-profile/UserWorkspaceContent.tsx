@@ -39,6 +39,7 @@ const VehicleMergeInterface = React.lazy(() => import('../../components/vehicle/
 // (success_stories table doesn't exist), UserReputationWidget (all inputs
 // nonexistent columns — rendered empty bars forever).
 const UserWorkLedger = React.lazy(() => import('./UserWorkLedger'));
+const UserWorkEvidence = React.lazy(() => import('./UserWorkEvidence'));
 const UserBatTrackRecord = React.lazy(() => import('./UserBatTrackRecord'));
 const UserMoneyFlow = React.lazy(() => import('./UserMoneyFlow'));
 const UserReconciliationPanel = React.lazy(() => import('./UserReconciliationPanel'));
@@ -86,6 +87,12 @@ const UserWorkspaceContent: React.FC = () => {
           <React.Suspense fallback={null}>
             <UserBriefing />
           </React.Suspense>
+
+          {userId && isOwnProfile && (
+            <React.Suspense fallback={null}>
+              <UserWorkEvidence userId={userId} isOwnProfile={isOwnProfile} />
+            </React.Suspense>
+          )}
 
           {/* Connection State Strip — data-source CTAs (owner-only, primary IA per doctrine §2a) */}
           <React.Suspense fallback={null}>
