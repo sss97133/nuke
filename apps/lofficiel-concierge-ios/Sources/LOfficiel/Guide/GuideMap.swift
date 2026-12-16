@@ -525,7 +525,7 @@ struct GuideMap: View {
 
 /// Keep the actual mark clear of the refracting edge. Some original site icons
 /// contain substantial whitespace, so their optical sizes differ.
-private struct VenueBubble: View {
+struct VenueBubble: View {
     let place: IslandEdition.Place
     private var diameter:CGFloat { 78 }
     private var artwork:CGFloat {

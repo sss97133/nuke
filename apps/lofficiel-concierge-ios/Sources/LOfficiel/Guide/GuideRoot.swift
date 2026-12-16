@@ -196,7 +196,7 @@ struct GuideDayView: View {
             Divider()
             ScrollViewReader { reader in
                 ScrollView {
-                    programme(canShowCover:false).id("top")
+                    programme(canShowCover:false,showFeature:false).id("top")
                 }
                 .refreshable { await store.refresh(force:true) }
                 .onChange(of:store.day) { reader.scrollTo("top",anchor:.top) }
@@ -226,7 +226,9 @@ struct GuideDayView: View {
                             .accessibilityAction(named:"Previous day") { moveDay(-1) }
                             .accessibilityAction(named:"Next day") { moveDay(1) }
                     }
-                    programme(canShowCover:canShowCover)
+                    // The cover collapses at larger text sizes. Keep the
+                    // editorial feature available in its accessible layout.
+                    programme(canShowCover:canShowCover,showFeature:geo.size.height >= 500)
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
             .refreshable { await store.refresh(force:true) }
@@ -398,12 +400,12 @@ struct GuideDayView: View {
         }
     }
 
-    @ViewBuilder private func programme(canShowCover:Bool) -> some View {
+    @ViewBuilder private func programme(canShowCover:Bool,showFeature:Bool) -> some View {
         let events = store.dayEvents
         let board = store.timeline
         VStack(alignment:.leading,spacing:0) {
             let onIsland = store.view == .here && store.day == store.today && !board.sections.isEmpty
-            if canShowCover && !onIsland { featuredArtist }
+            if showFeature && !onIsland { featuredArtist }
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:9) {
                     programmeTitle(canShowCover:canShowCover)
@@ -428,7 +430,7 @@ struct GuideDayView: View {
                     Eyebrow(section.title,color:section.title.hasPrefix("Now") ? .roomRed:.secondary).padding(.vertical,13)
                 }
                 GuideList(events:section.events,pick:pick)
-                if canShowCover && onIsland && section.id == board.sections.first?.id { featuredArtist }
+                if showFeature && onIsland && section.id == board.sections.first?.id { featuredArtist }
             }
             if !board.earlier.isEmpty {
                 DisclosureGroup(isExpanded:$showEarlier) {

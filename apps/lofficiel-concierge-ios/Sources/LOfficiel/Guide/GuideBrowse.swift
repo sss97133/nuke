@@ -183,6 +183,7 @@ struct GuideLibrary: View {
 
 struct GuidePlans: View {
     @Environment(GuideStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var type
     @State private var requests = RequestStore.shared
 
     private var heading: some View {
@@ -230,6 +231,11 @@ struct GuidePlans: View {
                     Text(requests.requests.isEmpty ? "Saving an idea doesn’t reserve a place." : "Check the inbox for replies to your requests.")
                         .font(.footnote).foregroundStyle(Color.roomInkSoft).padding(.horizontal,21).padding(.bottom,14)
                 }
+                if let picks = store.planIdeas {
+                    Divider().padding(.horizontal,21)
+                    PlanIdeas(from:picks.from,ideas:picks.ideas)
+                        .id(picks.from.id).padding(.horizontal,21).padding(.top,16).padding(.bottom,9)
+                }
                 Divider().padding(.horizontal,21)
                 Button { store.sheet = .consult } label: {
                     HStack {
@@ -250,32 +256,52 @@ struct GuidePlans: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("guide.operations")
             }.padding(.bottom,22)
+        }.safeAreaInset(edge:.top,spacing:0) {
+            Color.clear.frame(height:1).background(.regularMaterial,ignoresSafeAreaEdges:.top)
         }.background(Color.roomBackground)
             .refreshable { await store.refresh(force:true) }.task { await requests.refresh() }
     }
 
     private func savedEvent(_ event: GuideEvent,_ saved: SavedDate) -> some View {
         let request = requests.request(for:event.key)
+        let poster = event.portrait
         return VStack(alignment:.leading,spacing:0) {
-            Eyebrow(IslandDay.label(event.day,"EEEE  d  MMMM")).padding(.horizontal,21).padding(.bottom,15)
-            if let portrait = event.portrait {
+            HStack(spacing:10) {
+                Eyebrow(IslandDay.label(event.day,"EEEE  d  MMMM"))
+                if poster != nil {
+                    Countdown(event:event,small:true)
+                    Spacer(minLength:0)
+                    SaveAction(event:event,surface:.plans).padding(.trailing,-9)
+                }
+            }.padding(.horizontal,21).padding(.bottom,poster == nil ? 15:8)
+            if let portrait = poster {
                 Button { store.sheet = .event(event.id,.plans) } label: {
-                    HStack(spacing:16) {
-                        BarryPortrait(image:portrait).frame(width:96).clipShape(.rect(cornerRadius:6))
-                        Text(BarryPortrait.credit).font(.caption).foregroundStyle(Color.roomInkSoft)
-                    }.padding(.horizontal,21)
-                }.buttonStyle(.plain).accessibilityLabel("Open " + event.title)
+                    let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:12)) : AnyLayout(HStackLayout(spacing:16))
+                    layout {
+                        BarryPortrait(image:portrait).frame(width:106).clipShape(.rect(cornerRadius:7))
+                        VStack(alignment:.leading,spacing:5) {
+                            Text(event.title).font(.didot(34,relativeTo:.title)).tracking(-1)
+                            Text(event.place.name + " · " + event.place.area + " ↗").font(.subheadline.weight(.medium))
+                            Text("Doors from midnight").font(.subheadline)
+                            Text("Set time unconfirmed").font(.subheadline)
+                            Text(BarryPortrait.credit).font(.caption2).foregroundStyle(.secondary).padding(.top,3)
+                        }.fixedSize(horizontal:false,vertical:true)
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,21).contentShape(Rectangle())
+                }.buttonStyle(.plain).multilineTextAlignment(.leading)
+                    .accessibilityLabel("Open " + event.title + " at " + event.place.name + ". Doors from midnight. Set time unconfirmed. " + BarryPortrait.credit)
             } else if let photo = event.image {
                 Button { store.sheet = .event(event.id,.plans) } label: {
                     EditionPhoto(url:photo,contain:event.isParty).frame(height:212)
                 }.buttonStyle(.plain).accessibilityLabel("Open " + event.title)
             }
             VStack(alignment:.leading,spacing:7) {
-                HStack {
-                    Text(event.when).font(.body.weight(.medium)).monospacedDigit()
-                    Spacer()
-                    Text("Saved").font(.subheadline)
-                    SaveAction(event:event).padding(.trailing,-9)
+                if poster == nil {
+                    HStack {
+                        Text(event.when).font(.body.weight(.medium)).monospacedDigit()
+                        Spacer()
+                        Text("Saved").font(.subheadline)
+                        SaveAction(event:event,surface:.plans).padding(.trailing,-9)
+                    }
                 }
                 if event.isParty {
                     Text("Festival hours. Set time unconfirmed.").font(.footnote).foregroundStyle(.secondary)
@@ -283,24 +309,110 @@ struct GuidePlans: View {
                 if saved.time != event.when {
                     Text("Time changed from \(saved.time)").foregroundStyle(Color.roomRed).font(.footnote)
                 }
-                Button { store.sheet = .event(event.id,.plans) } label: {
-                    Text(event.title).font(.didot(33)).tracking(-1)
-                }.buttonStyle(.plain)
-                Text(event.place.name + " · " + event.place.area).font(.body).foregroundStyle(.secondary)
-                Divider().padding(.vertical,9)
+                if poster == nil {
+                    Button { store.sheet = .event(event.id,.plans) } label: {
+                        Text(event.title).font(.didot(33)).tracking(-1)
+                    }.buttonStyle(.plain)
+                    Text(event.place.name + " · " + event.place.area).font(.body).foregroundStyle(.secondary)
+                    Divider().padding(.vertical,9)
+                }
                 if let request {
                     Button { store.sheet = .inbox } label: {
                         Label(RequestLadder.label(request.status) + " · View request",systemImage:"tray")
                     }.buttonStyle(.glass)
                     if let reply = request.houseReply { Text(reply).font(.subheadline) }
                 } else if event.finished(store.now) { Text("Past event").font(.subheadline) }
-                else {
+                else if poster == nil {
                     Button { store.sheet = .event(event.id,.plans) } label: {
                         Label("View details",systemImage:"arrow.up.right").font(.subheadline.weight(.medium))
                             .frame(minHeight:33)
                     }.buttonStyle(.glass).tint(.primary).padding(.top,5)
                 }
-            }.padding(.horizontal,21).padding(.top,8).padding(.bottom,31)
+            }.padding(.horizontal,21).padding(.top,8).padding(.bottom,poster == nil ? 31:14)
+        }
+    }
+}
+
+private struct PlanIdeas: View {
+    let from: GuideEvent
+    let ideas: [GuideEvent]
+    @Environment(GuideStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var page: Int? = 0
+    private var index: Int { min(page ?? 0,ideas.count - 1) }
+
+    private var heading: some View {
+        VStack(alignment:.leading,spacing:4) {
+            Eyebrow("For you").accessibilityAddTraits(.isHeader)
+            Text("Because you saved " + from.title)
+                .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        }
+    }
+
+    private func arrow(_ delta:Int) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .snappy) { page = index + delta }
+        } label: {
+            Image(systemName:delta > 0 ? "chevron.right":"chevron.left")
+                .font(.subheadline.weight(.semibold))
+                .frame(width:44,height:44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .disabled(!ideas.indices.contains(index + delta))
+            .accessibilityLabel(delta > 0 ? "Next idea":"Previous idea")
+            .accessibilityIdentifier(delta > 0 ? "ideas.next":"ideas.previous")
+    }
+
+    @ViewBuilder private var paging: some View {
+        if ideas.count > 1 {
+            HStack(spacing:0) {
+                arrow(-1)
+                Text("\(index+1) / \(ideas.count)").font(.footnote.weight(.medium)).monospacedDigit()
+                    .accessibilityLabel("Idea \(index+1) of \(ideas.count)")
+                arrow(1)
+            }.padding(2).fixedSize().glassEffect(.regular.interactive(),in:Capsule())
+        }
+    }
+
+    private func idea(_ event:GuideEvent) -> some View {
+        Button { store.sheet = .event(event.id,.suggestion) } label: {
+            HStack(spacing:14) {
+                VStack(alignment:.leading,spacing:5) {
+                    HStack(spacing:8) {
+                        Text(IslandDay.label(event.day)).font(.subheadline.weight(.semibold))
+                        Countdown(event:event,small:true)
+                    }
+                    Text(event.title).font(.didot(32,relativeTo:.title)).tracking(-0.9)
+                    Text(event.place.name + " · " + event.place.area).font(.subheadline)
+                    if let take = event.programme.take {
+                        Text(take).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }.fixedSize(horizontal:false,vertical:true)
+                Spacer(minLength:0)
+                VenueBubble(place:event.place).accessibilityHidden(true)
+            }.padding(.vertical,8).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityHint("Open event details")
+            .accessibilityIdentifier("plans.idea." + event.id)
+    }
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            ViewThatFits(in:.horizontal) {
+                HStack { heading.fixedSize(); Spacer(minLength:12); paging }
+                VStack(alignment:.leading,spacing:10) { heading; paging }
+            }
+            ScrollView(.horizontal) {
+                HStack(alignment:.top,spacing:0) {
+                    ForEach(ideas.indices,id:\.self) { i in
+                        idea(ideas[i]).containerRelativeFrame(.horizontal).id(i)
+                    }
+                }.scrollTargetLayout()
+            }.scrollIndicators(.hidden)
+                .scrollTargetBehavior(.paging).scrollPosition(id:$page)
+                .onChange(of:ideas.count) { _,_ in page = index }
+                // Observe the visible page in the vertical list, never the
+                // off-screen buttons that SwiftUI prepares for the next swipe.
+                .guideExposure(ideas[index],surface:.suggestion,enabled:store.activity.sharing,tab:.plans)
         }
     }
 }

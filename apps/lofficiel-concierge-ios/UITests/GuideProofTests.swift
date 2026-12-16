@@ -130,6 +130,146 @@ final class GuideProofTests: XCTestCase {
         XCTAssertFalse(last.exists)
     }
 
+    func testFindAnotherDateInPlansAndReturnToTheSameIdea() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "05:10"
+        app.launch()
+        tap("guide.view")
+        tap("guide.preferences")
+        switchOption("choices.personalise",from:"0")
+        XCTAssertEqual(app.switches["choices.share"].firstMatch.value as? String,"0")
+        tap("Close")
+        tap("guide.artist")
+        tap("guide.save.barry-guy-gerber@2026-12-26")
+        tap("Close event")
+        let tabs = app.tabBars.firstMatch
+        tabs.buttons["Plans"].firstMatch.tap()
+        let next = app.buttons["ideas.next"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout:6))
+        capture("Plans with a saved portrait")
+        if !next.isHittable || next.frame.maxY > app.frame.maxY - 240 { app.swipeUp() }
+        let first = app.buttons["plans.idea.super-whomadewho@2026-12-27"].firstMatch
+        let second = app.buttons["plans.idea."+black].firstMatch
+        XCTAssertTrue(first.isHittable)
+        capture("From one save to a new date")
+        next.tap()
+        XCTAssertTrue(second.wait(for:\.isHittable,toEqual:true,timeout:4))
+        capture("Black Coffee in Plans")
+        second.tap()
+        XCTAssertTrue(app.buttons["guide.save."+black].firstMatch.waitForExistence(timeout:5))
+        capture("Open Black Coffee from Plans")
+        tap("Close event")
+        XCTAssertTrue(second.wait(for:\.isHittable,toEqual:true,timeout:4))
+        second.swipeRight()
+        XCTAssertTrue(first.wait(for:\.isHittable,toEqual:true,timeout:4))
+        first.swipeLeft()
+        XCTAssertTrue(second.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertFalse(app.buttons["Close event"].exists)
+        next.tap(); next.tap(); next.tap()
+        let last = app.buttons["plans.idea."+peggy].firstMatch
+        XCTAssertTrue(last.wait(for:\.isHittable,toEqual:true,timeout:4))
+        capture("New Year’s Eve from a save")
+        last.tap()
+        XCTAssertTrue(app.buttons["guide.save."+peggy].firstMatch.waitForExistence(timeout:5))
+        tap("event.less")
+        tap("Close event")
+        XCTAssertTrue(last.waitForNonExistence(timeout:5))
+        if !app.buttons["plans.preferences"].firstMatch.isHittable { app.swipeDown() }
+        tap("plans.preferences")
+        XCTAssertFalse(app.staticTexts["choices.delivery"].exists)
+        tap("choices.clear")
+        tap("Clear history")
+        tap("Close")
+        XCTAssertTrue(next.waitForNonExistence(timeout:5))
+        XCTAssertTrue(app.buttons["guide.save.barry-guy-gerber@2026-12-26"].firstMatch.exists)
+    }
+
+    func testOnlyAnOpenedPlanIdeaCountsAsAnOpen() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "05:10"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "privacy"
+        app.launchEnvironment["LOFFICIEL_COUNT_REHEARSAL"] = "0"
+        app.launch()
+        switchOption("choices.personalise",from:"0")
+        switchOption("choices.share",from:"0")
+        tap("Close")
+        tap("guide.artist")
+        tap("guide.save.barry-guy-gerber@2026-12-26")
+        tap("Close event")
+        app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
+        let next = app.buttons["ideas.next"].firstMatch
+        let first = app.buttons["plans.idea.super-whomadewho@2026-12-27"].firstMatch
+        let second = app.buttons["plans.idea."+black].firstMatch
+        let settings = app.buttons["plans.preferences"].firstMatch
+        let delivery = app.staticTexts["choices.delivery"].firstMatch
+        func checkCount(_ action:String) {
+            if !settings.isHittable { app.swipeDown() }
+            tap("plans.preferences")
+            XCTAssertTrue(delivery.waitForExistence(timeout:5))
+            XCTAssertEqual(delivery.label,"Preview only · " + action + " · suggestion")
+        }
+        func revealIdeas() {
+            XCTAssertTrue(next.waitForExistence(timeout:5))
+            if !next.isHittable || next.frame.maxY > app.frame.maxY - 240 { app.swipeUp() }
+        }
+        revealIdeas()
+        XCTAssertTrue(first.isHittable)
+        first.swipeLeft()
+        XCTAssertTrue(second.wait(for:\.isHittable,toEqual:true,timeout:4))
+        // A visible listing needs a full second in the foreground.
+        XCTAssertTrue(app.buttons["Close event"].waitForNonExistence(timeout:2))
+        Thread.sleep(forTimeInterval:1.2)
+        checkCount("seen")
+        tap("Close")
+        revealIdeas()
+        XCTAssertTrue(second.wait(for:\.isHittable,toEqual:true,timeout:4))
+        second.tap()
+        XCTAssertTrue(app.buttons["guide.save."+black].firstMatch.waitForExistence(timeout:5))
+        tap("Close event")
+        checkCount("open")
+        switchOption("choices.share",from:"1")
+        XCTAssertFalse(delivery.exists)
+    }
+
+    func testPlanIdeasAtLargerText() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TIME"] = "05:10"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "privacy"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue]
+        app.launch()
+        switchOption("choices.personalise",from:"0")
+        tap("Close")
+        capture("Guide with larger text")
+        for _ in 0..<4 {
+            if app.buttons["guide.artist"].firstMatch.isHittable { break }
+            app.swipeUp(velocity:.slow)
+        }
+        tap("guide.artist")
+        tap("guide.save.barry-guy-gerber@2026-12-26")
+        tap("Close event")
+        app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
+        let next = app.buttons["ideas.next"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout:6))
+        capture("Saved artist at large type")
+        for _ in 0..<5 {
+            if next.isHittable && next.frame.maxY < app.frame.maxY - 180 { break }
+            app.swipeUp(velocity:.slow)
+        }
+        XCTAssertTrue(next.isHittable)
+        next.tap()
+        let item = app.buttons["plans.idea."+black].firstMatch
+        XCTAssertTrue(item.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertLessThanOrEqual(item.frame.maxX,app.frame.maxX + 1)
+        capture("Black Coffee at large type")
+        item.tap()
+        XCTAssertTrue(app.buttons["guide.save."+black].firstMatch.waitForExistence(timeout:5))
+        tap("Close event")
+        XCTAssertTrue(item.wait(for:\.isHittable,toEqual:true,timeout:4))
+    }
+
     func testOneDanceSaveDoesNotPromoteAnUnrelatedDinner() {
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-16"
         app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-16"

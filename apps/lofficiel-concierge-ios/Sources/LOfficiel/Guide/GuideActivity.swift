@@ -131,6 +131,11 @@ extension GuideStore {
         guard activity.learning, day >= today else { return nil }
         return activity.taste.suggestion(in:timeline.visible,saved:Set(saved.map(\.id)),brief:currentStay,now:now)
     }
+
+    var planIdeas: (from:GuideEvent,ideas:[GuideEvent])? {
+        guard activity.learning, tab == .plans else { return nil }
+        return activity.taste.planIdeas(in:events,saved:Set(saved.map(\.id)),brief:currentStay,now:now)
+    }
 }
 
 /// A listing in a preloaded stack is not necessarily on screen. Require
@@ -138,25 +143,26 @@ extension GuideStore {
 private struct ListingExposure: ViewModifier {
     let event: GuideEvent
     let surface: GuideSurface
+    let tab: GuideTab
     @Environment(GuideStore.self) private var store
     @Environment(\.scenePhase) private var phase
     @State private var visible = false
     func body(content: Content) -> some View {
-        let active = visible && store.activity.sharing && phase == .active && store.tab == .guide && store.sheet == nil
+        let active = visible && store.activity.sharing && phase == .active && store.tab == tab && store.sheet == nil
         content
             .onScrollVisibilityChange(threshold:0.65) { visible = $0 }
-            .task(id:active ? event.id : "") {
+            .task(id:active ? event.id + "|" + surface.rawValue : "") {
                 guard active else { return }
                 do { try await Task.sleep(for:.seconds(1)) } catch { return }
-                guard !Task.isCancelled, store.sheet == nil, store.tab == .guide, store.activity.sharing else { return }
+                guard !Task.isCancelled, store.sheet == nil, store.tab == tab, store.activity.sharing else { return }
                 store.observe(.seen,event,at:surface)
             }
     }
 }
 
 extension View {
-    @ViewBuilder func guideExposure(_ event:GuideEvent, surface:GuideSurface, enabled:Bool) -> some View {
-        if enabled { modifier(ListingExposure(event:event,surface:surface)) } else { self }
+    @ViewBuilder func guideExposure(_ event:GuideEvent, surface:GuideSurface, enabled:Bool, tab:GuideTab = .guide) -> some View {
+        if enabled { modifier(ListingExposure(event:event,surface:surface,tab:tab)) } else { self }
     }
 }
 

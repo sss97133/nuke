@@ -172,8 +172,17 @@ final class IslandProofTests: XCTestCase {
             news.tap(); sleep(1)
         }
         shot("15-whats-new"); close()
-        // Brand-neutral build: the reading room is gated off, so its mark must be absent.
-        XCTAssertFalse(app.buttons["hub.library"].exists, "reading room mark shows in a brand-neutral build")
+        // The L’Officiel edition exposes the reading room from the island too.
+        let library = app.buttons["hub.library"].firstMatch
+        XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        library.tap()
+        let exit = app.buttons["Close the reading room"].firstMatch
+        XCTAssertTrue(exit.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        shot("15a-reading-room-from-the-island")
+        exit.tap()
+        XCTAssertTrue(exit.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        shot("15b-reading-room-return")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Freed'")).firstMatch.tap(); sleep(1); shot("16-feed-freed")
         shot("17-back-on-island")
     }
