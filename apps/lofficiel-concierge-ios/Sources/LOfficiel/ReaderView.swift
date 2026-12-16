@@ -296,7 +296,8 @@ struct ReaderView: View {
     @StateObject private var model: ReaderModel
     @AppStorage("readerRoom") private var roomRaw = ReaderRoom.system.rawValue
 
-    @State private var dragY: CGFloat = 0
+    @GestureState(resetTransaction:Transaction(animation:.spring(response:0.32,dampingFraction:0.86)))
+    private var dragY:CGFloat = 0
     @State private var showContents = false
     @State private var showGrid = false
     @State private var boutique: BoutiqueRef?
@@ -313,6 +314,7 @@ struct ReaderView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var route: DockRoute { model.route }
     @State private var startedAtTop = false
+    @State private var pendingReturn:ReaderModel.Location?
     @State private var position = ScrollPosition(edge:.top)
 
     private enum Stop { case notes }
@@ -345,7 +347,7 @@ struct ReaderView: View {
                     }
                     .frame(width:wide ? min(376,geo.size.width * 0.39):nil)
                 }
-                .offset(y:wide ? max(0,dragY):0)
+                .offset(y:wide && !reduceMotion ? dragY:0)
 
                 if showContents {
                     ContentsSheet(model: model, onJump: { model.jump(to:$0) },
@@ -367,6 +369,9 @@ struct ReaderView: View {
             .onAppear { applyMode(wide:wide) }
             .onChange(of:wide) { _, now in applyMode(wide:now) }
         }
+        // A linked page has a return path inside this issue. The zoom
+        // presentation must not also consume that pull and close the book.
+        .interactiveDismissDisabled(model.canGoBack || model.zoomed || showContents || showGrid || boutique != nil)
         .preferredColorScheme(room.scheme)
         .task(id:issue.slug) { await model.load() }
         .task { Haptics.prime(); openDebugNavIfRequested() }
@@ -403,19 +408,30 @@ struct ReaderView: View {
         } action: { _,offset in model.readingOffset = offset }
         .contentMargins(.bottom,10,for:.scrollContent)
         .scrollDisabled(model.zoomed && !wide)
-        // Dismiss only for a deliberate pull past the very first page pixel.
-        // Scrolling back from credits never closes the issue.
-        .onScrollPhaseChange { _,phase,context in
+        // A fast pull can go straight from a page transition into a drag.
+        // Return only after this scroll settles. Swapping the print while
+        // bouncing can reset the restored photograph and its reading offset.
+        .onScrollPhaseChange { before,phase,context in
+            guard !wide else { return }
             let g = context.geometry
             let y = g.contentOffset.y + g.contentInsets.top
             switch phase {
-            case .tracking: startedAtTop = y < 1
-            case .interacting: startedAtTop = startedAtTop && y < 1
+            case .tracking:
+                pendingReturn = nil
+                startedAtTop = y <= 1
+            case .interacting where before != .interacting:
+                pendingReturn = nil
+                startedAtTop = (before != .tracking || startedAtTop) && y <= 1 && model.readingOffset <= 1
             case .decelerating, .idle:
-                if !wide && startedAtTop && y < -86 && !model.zoomed {
-                    retreat()
+                if before == .interacting && startedAtTop && y < -86 && !model.zoomed {
+                    pendingReturn = model.location
                 }
                 startedAtTop = false
+                if phase == .idle {
+                    let back = pendingReturn == model.location && !model.zoomed
+                    pendingReturn = nil
+                    if back { retreat() }
+                }
             default: break
             }
         }
@@ -470,9 +486,10 @@ struct ReaderView: View {
     }
 
     private func applyMode(wide: Bool) {
+        pendingReturn = nil
+        startedAtTop = false
         model.wide = wide
         model.normalizeForMode()
-        dragY = 0
     }
 
     // ─── The stage: the current page(s), zoomable, lasso-able ────────────────
@@ -649,20 +666,23 @@ struct ReaderView: View {
 
     // ─── Gestures ────────────────────────────────────────────────────────────
 
+    // The translation belongs only to this gesture. End, cancellation,
+    // a change of orientation or a different spread all release it.
     private var dismissDrag: some Gesture {
-        DragGesture(minimumDistance: 14)
-            .onChanged { v in
-                guard v.translation.height > 0,
-                      abs(v.translation.height) > abs(v.translation.width) * 1.4 else { return }
-                dragY = v.translation.height
+        DragGesture(minimumDistance:14,coordinateSpace:.global)
+            .updating($dragY) { v,offset,_ in
+                offset = verticalPull(v.translation) ? v.translation.height : 0
             }
             .onEnded { v in
-                if dragY > 130 || v.predictedEndTranslation.height > 340 {
+                guard !model.zoomed, verticalPull(v.translation) else { return }
+                if v.translation.height > 130 || v.predictedEndTranslation.height > 340 {
                     retreat()
-                } else {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragY = 0 }
                 }
             }
+    }
+
+    private func verticalPull(_ distance:CGSize) -> Bool {
+        distance.height > abs(distance.width) * 1.4
     }
 
     private func handleLift(page n: Int, subject: SubjectLiftEngine.Subject?) {

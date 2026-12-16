@@ -1070,6 +1070,78 @@ final class GuideProofTests: XCTestCase {
         return control
     }
 
+    func testPortraitPullStepsBackThroughPrintBeforeClosing() {
+        let control = turnToIndex("pieces")
+        let start = control.frame.midY
+        control.tap()
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:6))
+        let item = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "reader.print.pieces.")).firstMatch
+        XCTAssertTrue(item.wait(for:\.isHittable,toEqual:true,timeout:6))
+        let number = item.identifier.split(separator:".").last!.split(separator:"-").first!
+        item.tap()
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. " + number,timeout:6))
+        let down = app.coordinate(withNormalizedOffset:CGVector(dx:0.51,dy:0.25))
+        let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.51,dy:0.84))
+        down.press(forDuration:0.1,thenDragTo:end,withVelocity:.fast,thenHoldForDuration:0.15)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:5))
+        XCTAssertTrue(item.isHittable)
+        capture("Portrait pull back to pieces")
+        down.press(forDuration:0.1,thenDragTo:end,withVelocity:.fast,thenHoldForDuration:0.15)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:5))
+        XCTAssertTrue(control.wait(for:\.isHittable,toEqual:true,timeout:5))
+        XCTAssertEqual(control.frame.midY,start,accuracy:2)
+        capture("Portrait after returning to the photograph")
+    }
+
+    func testWideReaderPullReturnsTheIndexAndKeepsControlsInReach() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        let control = turnToIndex("pieces")
+        control.tap()
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:6))
+        let item = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "reader.print.pieces.")).firstMatch
+        XCTAssertTrue(item.wait(for:\.isHittable,toEqual:true,timeout:6))
+        let number = item.identifier.split(separator:".").last!.split(separator:"-").first!
+        item.tap()
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. " + number,timeout:6))
+        device.orientation = .landscapeLeft
+        let back = app.buttons["reader.back"].firstMatch
+        XCTAssertTrue(back.wait(for:\.isHittable,toEqual:true,timeout:4))
+        XCTAssertGreaterThan(app.frame.width,app.frame.height)
+        let y = back.frame.midY
+        let down = app.coordinate(withNormalizedOffset:CGVector(dx:0.31,dy:0.30))
+        func pull(to offset:CGFloat) {
+            let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.31,dy:offset))
+            down.press(forDuration:0.10,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.17)
+        }
+        func assertSettled(_ button:XCUIElement) {
+            let atRest = NSPredicate { _,_ in button.exists && abs(button.frame.midY-y) <= 2 }
+            let settled = XCTNSPredicateExpectation(predicate:atRest,object:button)
+            XCTAssertEqual(XCTWaiter.wait(for:[settled],timeout:2),.completed)
+            XCTAssertEqual(button.frame.midY,y,accuracy:2)
+        }
+        capture("Landscape from an indexed page")
+        pull(to:0.43)
+        assertSettled(back)
+        XCTAssertEqual(page.label,"p. " + number)
+        pull(to:0.85)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"Index · Pieces",timeout:5))
+        assertSettled(back)
+        capture("Landscape pull back to pieces")
+        XCTAssertTrue(item.isHittable)
+        pull(to:0.85)
+        XCTAssertTrue(page.wait(for:\.label,toEqual:"p. 87",timeout:5))
+        let close = app.buttons["reader.close"].firstMatch
+        let photo = app.buttons["reader.photo"].firstMatch
+        XCTAssertTrue(close.isHittable && photo.isHittable && app.frame.contains(photo.frame))
+        assertSettled(close)
+        capture("Landscape after returning to the photograph")
+        tap("reader.close")
+        XCTAssertTrue(close.waitForNonExistence(timeout:4))
+    }
+
     func testIssueIndexReturnsToTheExactPrintAndPosition() {
         let control = turnToIndex("pieces")
         let startY = control.frame.midY
