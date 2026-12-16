@@ -77,6 +77,36 @@ describe('project assessment contract', () => {
     }
   });
 
+  it('keeps the seller warning ahead of positive parts evidence in the question and the saved note', () => {
+    const raw = ad(1, { by_board: false, seller: 'parts', priority: 3, whole: false,
+      facts: ['running','body','clean_title','frame'] });
+    const data = { ...raw.project, unsafe_frame: true, dead_battery: true };
+    const accepted = readAssessment(data, leadMethod)!;
+    expect(accepted).toEqual(data);
+    const item = readProject({ ...raw, project: accepted }, now, now)!;
+    expect(reason(item.review)).toMatch(/seller.*driving/i);
+    expect(reason(item.review)).toMatch(/bodywork.*running engine.*dead battery/i);
+    expect(question(item.review)).toMatch(/cold start.*working battery/i);
+    const receipt = assessmentReceipt(item.review);
+    expect(receipt).toContain('Ad reports · Frame unsafe to drive on · Dead battery · Engine runs · Usable bodywork');
+    expect(receipt).not.toContain('Frame or underbody trouble');
+    expect(clip(item).receipt?.text).toContain(receipt);
+    expect(citation(item, null)).toContain(receipt);
+    expect(filterProjects([item], new URLSearchParams('seller=parts&need=running')).shown).toEqual([item]);
+    expect(filterProjects([item], new URLSearchParams('seller=only')).shown).toEqual([]);
+  });
+
+  it('does not turn a battery comment, seller label or the old sort into a driving warning', () => {
+    const open = readAssessment({ ...review, by_board: false, call: 'open', facts: [], priority: 0,
+      unsafe_frame: true, dead_battery: true }, leadMethod)!;
+    expect(assessmentReceipt(open)).toContain('Ad reports · Dead battery');
+    expect(assessmentReceipt(open)).not.toMatch(/unsafe|engine|running/i);
+    expect(readAssessment({ ...review, unsafe_frame: true, dead_battery: true })).toEqual(review);
+    const malformed = readAssessment({ ...review, by_board: false,
+      unsafe_frame: 'Seller Name', dead_battery: ['Battery'] }, leadMethod);
+    expect(malformed).toEqual({ ...review, by_board: false });
+  });
+
   it('never promotes free-form testimony, unknown categories or impossible totals', () => {
     expect(readAssessment({ ...review, ad: 'private' })).toEqual(review);
     for (const change of [{ priority: 4 }, { facts: ['engine', 'unrelated'] }, { call: 'junk' },

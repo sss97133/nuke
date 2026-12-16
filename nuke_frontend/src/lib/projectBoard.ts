@@ -25,6 +25,8 @@ export type Assessment = {
   by_price: boolean;
   by_share: boolean;
   by_board?: boolean;
+  unsafe_frame?: true;
+  dead_battery?: true;
   method: typeof methods[number];
   matched_by: 'pointer' | 'item';
   recorded_at: string;
@@ -49,7 +51,8 @@ function instant(value: unknown): value is string {
 
 export function readAssessment(input: unknown, version: Method = projectMethod): Assessment | null {
   if (!input || typeof input !== 'object') return null;
-  const { call, seller, facts, priority, whole, by_price, by_share, by_board, method, matched_by, recorded_at, ingested_at } =
+  const { call, seller, facts, priority, whole, by_price, by_share, by_board, unsafe_frame, dead_battery,
+    method, matched_by, recorded_at, ingested_at } =
     input as Record<string, unknown>;
   if (!oneOf(calls, call) || (seller !== null && !oneOf(terms, seller)) || !oneOf(methods, method) ||
       (matched_by !== 'pointer' && (matched_by !== 'item' || method !== 'fb_direct_input')) ||
@@ -61,6 +64,9 @@ export function readAssessment(input: unknown, version: Method = projectMethod):
     if ((!by_price && !by_share) || by_board !== undefined || facts.includes('missing_drivetrain')) return null;
   } else if (by_board !== !(by_price || by_share)) return null;
   return { call, seller, facts, priority, whole, by_price, by_share, method, matched_by, recorded_at, ingested_at,
+    ...(version === leadMethod && unsafe_frame === true && call === 'donor' && facts.includes('frame') &&
+      { unsafe_frame: true as const }),
+    ...(version === leadMethod && dead_battery === true && { dead_battery: true as const }),
     ...(typeof by_board === 'boolean' && { by_board }) };
 }
 
