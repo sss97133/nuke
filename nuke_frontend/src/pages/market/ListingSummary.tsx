@@ -1,6 +1,6 @@
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
 import { Text } from '../../kit';
-import { listingFacts, tidyName } from './listingLabels';
+import { listingFacts, listingPrice, tidyName } from './listingLabels';
 import type { AskRow } from './useAskBoard';
 
 export function askComparison(row: AskRow, now: number) {
@@ -21,13 +21,14 @@ export function ListingSummary({ row, now }: { row: AskRow; now: number }) {
       ? <VehicleIdentity year={row.year} make={tidyName(row.make)} model={tidyName(row.model)}
           vehicleId={row.vehicle_id} compact scale="text" />
       : [row.year, tidyName(row.model)].filter(Boolean).join(' ') || 'Vehicle identity unrecorded'}</Text>
-    <Text role="measure">{row.asking_price == null ? 'Unpriced' : '$' + Number(row.asking_price).toLocaleString('en-US')}</Text>
+    <Text role="measure">{listingPrice(row, true)}</Text>
     {comparison && <Text role="body">{comparison}</Text>}
   </>;
 }
 
 export function listingTerms(row: AskRow) {
   const said = listingFacts(row);
-  return [said.miles, said.title, row.drivetrain, row.condition && 'Listed as ' + row.condition]
+  const condition = row.condition && (/^for /i.test(row.condition) ? 'Listed ' : 'Listed as ') + row.condition;
+  return [said.miles, said.title, row.drivetrain, condition]
     .filter(Boolean).join(' · ');
 }

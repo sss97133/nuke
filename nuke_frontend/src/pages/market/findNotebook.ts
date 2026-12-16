@@ -1,0 +1,161 @@
+import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { CANONICAL_APP_ORIGIN, getVehicleProfileUrl } from '../../hooks/usePageTitle';
+import { descriptionFor, keyFor, nameOf, profileFromKey, sourcePaths, type Excerpt, type Find } from './homeFinds';
+import { sourceLink, sourceName } from './useCapturedListings';
+import { assessmentReceipt } from './projectRead';
+import { listingCautions } from './listingLabels';
+
+export type Page = {
+  key: string;
+  title: string;
+  note: string;
+  url: string;
+  savedAt: number;
+  source?: string;
+  receipt?: { text: string; observed: number; observation?: string; project?: boolean; noListing?: boolean; archive?: { id: string; earlier?: string } };
+};
+
+export function archivePath(id: string) {
+  return '/?tab=archive&lot=' + encodeURIComponent(id);
+}
+
+export function noteUrl(text: string) {
+  try {
+    const url = new URL(text);
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
+  } catch { /* Incomplete note or invalid link. */ }
+  return null;
+}
+
+// Suggestions stay on this device. A person looking for help and open to
+// selling has not offered a verified vehicle, price or deadline to Nuke.
+export function cues(text: string) {
+  const help = /\b(?:looking for (?:someone|help|a shop)|need(?:s|ing)? (?:some )?help|help (?:wanted|with)|who can (?:help|finish))\b/i.test(text);
+  const excludes = /\b(?:no longer|not|never|won[’']t|don[’']t|wouldn[’']t|isn[’']t|can[’']t|no plans to)\b[^.!?\n]{0,30}\b(?:sell|selling|for sale)\b/i.test(text);
+  const conditional = !excludes && /\b(?:would (?:also )?(?:consider|be willing to)|willing to|open to|might|may|could)\s+(?:also )?sell(?:ing)?\b/i.test(text);
+  const parked = text.match(/\b(?:off (?:the )?road|parked|in storage) since ((?:19|20)\d{2})\b/i)?.[0];
+  return [help && 'Help wanted', conditional && 'Would consider selling', parked].filter(Boolean) as string[];
+}
+
+function receiptText(f: Find) {
+  if (f.kind === 'auction') return f.title;
+  const terms = [f.headline, listingCautions(f.row), f.row.city, f.row.region].filter(Boolean).join(' · ');
+  return f.review ? terms + '\n' + assessmentReceipt(f.review) : terms;
+}
+
+export function clip(f: Find, note = ''): Page {
+  return { key: f.key, title: nameOf(f), note, url: f.url, source: f.source, savedAt: Date.now(),
+    receipt: { text: receiptText(f), observed: f.observed, ...(f.kind === 'ask' && f.review && {
+      project: true, observation: f.row.observation_id ?? undefined, noListing: true,
+    }) } };
+}
+
+// Never derive a citation from a saved page. It can contain private text.
+export function citation(f: Find, excerpt: Excerpt | null) {
+  const profile = getVehicleProfileUrl(f.id);
+  const project = f.kind === 'ask' && f.review ? f : null;
+  const { listing, record } = sourcePaths(f.key, excerpt?.observation ?? project?.row.observation_id ?? undefined);
+  return [
+    f.kind === 'auction' ? f.title : nameOf(f) + ' · ' + receiptText(f),
+    sourceName(f.source) + ' · Observed ' + new Date(f.observed).toISOString(),
+    excerpt?.detail && '“' + excerpt.detail + '”',
+    excerpt && 'Recorded ' + excerpt.recorded + ' · Capture time ' + (excerpt.captured ?? 'unknown'),
+    !excerpt && project?.review && 'Ad recorded ' + project.review.recorded_at + ' · Capture time unknown',
+    (excerpt || project) && 'Original event time and completeness unknown.',
+    f.url, listing && excerpt ? CANONICAL_APP_ORIGIN + listing : profile, record && CANONICAL_APP_ORIGIN + record,
+  ].filter(Boolean).join('\n');
+}
+
+export function readingList(pages: Page[]) {
+  return pages.map(p => {
+    const { profile, record, listing } = sourcePaths(p.key, p.receipt?.observation);
+    const archive = p.receipt?.archive;
+    return [
+      p.title, 'Saved ' + new Date(p.savedAt).toISOString(),
+      p.note && '\n' + p.note + '\n',
+      p.source && sourceName(p.source),
+      p.receipt && p.receipt.text + ' · Observed ' + new Date(p.receipt.observed).toISOString(),
+      archive?.earlier, p.url, profile && CANONICAL_APP_ORIGIN + (p.receipt?.noListing ? profile : listing ?? profile),
+      archive && CANONICAL_APP_ORIGIN + archivePath(archive.id),
+      record && CANONICAL_APP_ORIGIN + record,
+    ].filter(Boolean).join('\n');
+  }).join('\n\n—\n\n');
+}
+
+function valid(page: Page) {
+  if (!page || typeof page.key !== 'string' || typeof page.title !== 'string' || !page.title.trim() ||
+      typeof page.url !== 'string' || typeof page.note !== 'string' ||
+      !Number.isFinite(page.savedAt) || !Number.isFinite(new Date(page.savedAt).getTime())) return false;
+  if (page.receipt && (typeof page.receipt.text !== 'string' || !Number.isFinite(page.receipt.observed) ||
+      !Number.isFinite(new Date(page.receipt.observed).getTime()))) return false;
+  const archive = page.receipt?.archive;
+  if (archive != null && (page.source !== 'bat' || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(archive.id) ||
+      (archive.earlier !== undefined && !sourceLink('bat', archive.earlier)))) return false;
+  if (page.key.startsWith('note.')) return !page.source && (!page.url || !!noteUrl(page.url));
+  const [kind, id, event] = page.key.split('.');
+  return !!profileFromKey(page.key) && !!page.source && (page.source === 'bat') === (kind === 'lot') &&
+    !!sourceLink(page.source, page.url) && page.key === keyFor(id, page.url, kind === 'ask' ? event : undefined);
+}
+
+export function pagesFrom(text: string | null): Page[] {
+  const saved = JSON.parse(text || '[]');
+  if (!Array.isArray(saved)) throw Error('Unreadable notebook');
+  return saved.filter(valid);
+}
+
+// Only an explicit save goes into persistent storage. Never store a bid,
+// availability, the listing body, or an expiring thumbnail as a current fact.
+export function useNotebook(viewer: string) {
+  const client = useQueryClient();
+  const key = 'nuke:discovery-notes:1:' + viewer;
+  const [pages, setPages] = useState<Page[]>(() => {
+    try { return pagesFrom(localStorage.getItem(key)); } catch { return []; }
+  });
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const update = (e: StorageEvent) => {
+      if (e.key === key || !e.key) {
+        try { setPages(pagesFrom(e.newValue)); }
+        catch { setError('This notebook could not be read.'); }
+      }
+    };
+    window.addEventListener('storage', update);
+    return () => window.removeEventListener('storage', update);
+  }, [key]);
+
+  const write = (target: string, page?: Page) => {
+    try {
+      const current = pagesFrom(localStorage.getItem(key)).filter(p => p.key !== target);
+      if (page) {
+        if (!valid(page)) throw Error('Invalid entry');
+        current.unshift(page);
+      }
+      localStorage.setItem(key, JSON.stringify(current));
+      setPages(current);
+      setError('');
+      return true;
+    } catch {
+      setError('Couldn’t save changes in this browser. Check storage and try again.');
+      return false;
+    }
+  };
+  const keep = (item: Find, note = '') => {
+    const previous = pages.find(p => p.key === item.key);
+    const page = previous ? { ...previous, note, savedAt: Date.now() } : clip(item, note);
+    // Editing a thought must not replace the original price or clock.
+    // Keep a pointer only when the exact listing was already read.
+    if (page.receipt && (!page.receipt.observation || page.receipt.noListing) && page.url === item.url) {
+      const specs = client.getQueryData(['market-row-specs', item.id]);
+      const match = descriptionFor(item, specs, page.savedAt);
+      if (match && (!page.receipt.observation || page.receipt.observation === match.observation)) {
+        const text = !previous && match.caution ? page.receipt.text + ' · “' + match.caution + '”' : page.receipt.text;
+        page.receipt = { ...page.receipt, text, observation: match.observation, noListing: undefined };
+      }
+    }
+    return write(item.key, page);
+  };
+  return { pages, error, keep, save: (page: Page) => write(page.key, page), remove: (page: Page) => write(page.key) };
+}
+
+export type Notebook = ReturnType<typeof useNotebook>;

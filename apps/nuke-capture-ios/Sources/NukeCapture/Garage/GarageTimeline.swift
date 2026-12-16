@@ -198,11 +198,7 @@ struct GarageAxis: Equatable {
                 totals.append(d.total)
             }
         }
-        totals.sort()
-        func at(_ q: Double) -> Int {
-            totals.isEmpty ? 1 : totals[min(totals.count - 1, Int((q * Double(totals.count)).rounded(.down)))]
-        }
-        return GarageAxis(start: start, end: today, steps: [at(0.25), at(0.5), at(0.75)])
+        return GarageAxis(start: start, end: today, steps: DayHeat.steps(totals))
     }
 
     /// Days drawn: every day from the first Monday to today.
@@ -216,7 +212,7 @@ struct GarageAxis: Equatable {
     }
 
     /// Heat 3 … 6: one step up above each quartile of the garage's active days.
-    func heat(_ total: Int) -> Int { 3 + steps.filter { total > $0 }.count }
+    func heat(_ total: Int) -> Int { DayHeat.heat(total, steps: steps) }
 }
 
 // MARK: Words on the card

@@ -114,6 +114,10 @@ Standing rules the code carries:
   least 15 seconds; the existing charging task gets 200. Missing originals, changed hashes and transient
   writer failures retain their work. Completing a source read is not a filing receipt: ambiguous sources
   remain unfiled, documents supply context only, and prior album/cloud reads never qualify as identity reads.
+- **A small JPEG goes up beside each original.** Once a photo's row is in, the phone makes a 1080 px JPEG (quality
+  0.7, no place, time or camera tags) from the staged original and stores it in the same folder as
+  `nuke-copy-1080-q70.jpg` (`PhotoCopy.swift`). Originals are HEIC, which a model cannot read; the connector's
+  `view_my_photos` sends this file instead. A copy that fails never holds up or fails its photo.
 - **Uploads are keyed by their bytes.** The storage path is `users/<uid>/capture-relay/<sha256>/<filename>`
   (`Config.storagePath`). The filename alone wraps at IMG_9999: by 2026-10-15, 586 old paths each held rows of
   different photos (1,266 rows, at least 598 showing another photo's bytes). Never key an object by a name the
@@ -250,6 +254,18 @@ Standing rules the code carries:
   stalling relations, warmest first: "only show active orgs. its annoying that evening side projects surface to top
   billing." Membership still
   decides permissions and the contributor gate (`fetchActiveOrgMemberships`).
+- **Agents: what each one used and made.** Owner direction, 2026-12-15: "user profile should be able to connect
+  subscriptions and see their usage and outputs, all the agents." The own profile's section (`Profile/AgentsSection.swift`,
+  `AgentPage.swift`, models and words in `MyAgents.swift`) renders `my_agent_usage` and `my_agent_outputs` in the server's
+  order and adds up nothing itself. Two counts stay apart in words: `usage.reads` is photo reads in the window (one photo
+  can be read twice), `outputs.photos_read` is distinct photos, all time. `usage` null means no usage row in the window and
+  is said, never printed as 0. Days use the garage card's square (`DaySquares.swift`) on one scale for all agents. Photos
+  come as ids and load only through `VehicleImageLoader.own(ids:)`: `vehicle_images` by id where `user_id` is the viewer and
+  the row is neither sensitive nor superseded. Never the gallery's gate, which is the visitors' test and holds back every
+  photo not on a car yet; an id that doesn't come back draws no tile. A photo opened here shows this agent's own reads only. A count the server hasn't made yet is left out, never read as nothing made.
+  Until the server has the reader the section does not show; a first read refused with 42501 is the profile's one sign-in
+  message, and a later refusal leaves what is on screen. Fixtures: `NUKE_FIXTURE_AGENTS=1|new|down|denied|lapsed|stuck`
+  (`Debug/Fixtures/AgentFixtures.swift`, which also holds the contract's samples).
 - **Newest first.** Each sync pass leads with the last three days, newest first, ahead of the watermark window, and an
   original that lives only in iCloud goes to the backfill queue (the background job downloads it on Wi-Fi) instead of
   holding the watermark. On 2026-10-15 the owner's window sat in June; every open re-read the same 200 iCloud-only June

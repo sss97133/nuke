@@ -12,22 +12,12 @@ import { useBranding } from '../../branding/BrandingContext';
 import { useOptionalTheme } from '../../contexts/ThemeContext';
 import GlobalUploadIndicator from '../UploadIndicatorLauncher';
 import ActivityLauncher from './ActivityLauncher';
+import { NAV_LINKS, SIGNED_IN_NAV_LINKS } from './headerNavigation';
 import './AppHeader.css';
 
 interface AppHeaderProps {
   onOpenNotifications: () => void;
 }
-
-const NAV_LINKS = [
-  { label: 'Market', to: '/?tab=market' },
-  { label: 'Feed', to: '/?tab=feed' },
-  { label: 'Search', to: '/search' },
-  { label: 'Garage', to: '/?tab=garage' },
-  { label: 'Journal', to: '/journal' },
-  { label: 'Stacks', to: '/stacks' },
-];
-// Signed-in only: the work console (signature queue and the viewer's jobs).
-const SIGNED_IN_NAV_LINKS = [{ label: 'Work', to: '/work' }, { label: 'Messages', to: '/messages' }];
 
 /**
  * AppHeader — One row, four zones, 42px including its separator.

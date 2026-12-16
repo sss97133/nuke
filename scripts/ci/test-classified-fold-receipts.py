@@ -377,6 +377,264 @@ def cover_checks(run, sql, definitions):
     check("cover function and grants restored", sql(definitions) == before)
 
 
+def national_project_checks(run, sql):
+    """The actual invoker over public listing fixtures. No private Marketplace table."""
+    up = "supabase/migrations/20261215233600_classified_project_read.sql"
+    down = "supabase/rollbacks/20261215233600_classified_project_read_down.sql"
+    defs = """select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig
+        from pg_proc where proname='classified_ask_finds'"""
+    before = sql(defs)
+    basis = "select md5(jsonb_agg(f order by vehicle_id)::text) from classified_asks_live f"
+    prior = sql(basis)
+    run("-f", up, "-f", up)
+    call = "classified_ask_finds(false,false,p_hours=>72,p_sort=>'projects',p_min_taste=>null"
+    for extra in [",p_make=>'Chevrolet'", ",p_regions=>array['MI']", ",p_min_taste=>40"]:
+        sql("select " + call.replace(",p_min_taste=>null", "") + extra + ")", error="national 72-hour")
+    sql("select " + call.replace("false,false", "true,false") + ")", error="national 72-hour")
+    sql("select " + call.replace("=>72", "=>168") + ")", error="national 72-hour")
+
+    # Expected Nuke read, separate seller label and supporting/adverse evidence.
+    cases = [
+        ("For parts only. Frame rot, motor needs work. Must take entire vehicle.", "donor", "parts_only", "frame,engine"),
+        ("Frame rot, motor needs work. Must take entire vehicle.", "donor", "", "frame,engine"),
+        ("For parts only.", "open", "parts_only", ""),
+        ("For parts only. Runs and drives. Needs a rear end.", "project", "parts_only", "running,rear"),
+        ("Could be used for parts or work. Starts up and runs. Needs a rear end.", "project", "options", "running,rear"),
+        ("Parts car. Good usable panels. Clean title. No engine or trans.", "donor", "parts", "body,clean_title,missing_pair"),
+        ("For parts or project. Runs and drives. Significant frame and body rust.", "donor", "options", "running,frame"),
+        ("Project car. Runs great. Rebuilt 5 speed transmission. Frame rot.", "donor", "project", "running,rebuilt_gearbox,frame"),
+        ("Engine turns over by hand. No radiator. Not tried to start it.", "project", "", "by_hand,radiator"),
+        ("Engine runs strong. Needs high-pressure fuel pump. Clean title.", "project", "", "running,clean_title,fuel"),
+        ("Good: engine/transmission Bad: radiator needs to be replaced.", "project", "", "radiator"),
+        ("Does not run. Spare motor for parts in the back.", "open", "", "no_run"),
+        ("Not for parts only. Needs an engine.", "project", "", "engine"),
+        ("Parts truck. Ran when parked. No frame rot.", "open", "parts", ""),
+        ("Parts only. Update: no longer for parts only.", "", "", ""),
+        ("For parts only if nobody buys it.", "", "", ""),
+        ("Included spare parts only. Good transport.", "", "", ""),
+        ("Not a parts truck. Runs and drives.", "", "", ""),
+        ("No engine or transmission issues. Runs great.", "", "", ""),
+        ("Full part out only. Engine runs. Parts truck.", "", "", ""),
+        ("Engine only. Parts truck. Good body.", "", "", ""),
+        ("Wanted: parts car. Needs a rear end.", "", "", ""),
+        ("Project car. $250 per month.", "", "", ""),
+        ("Needs a motor. $1500 down.", "", "", ""),
+        ("Sale pending. For parts only. Frame rot.", "", "", ""),
+        ("For parts only? No. No frame rot.", "", "", ""),
+        ("No frame rot. Runs well. Spare engine for parts.", "", "", ""),
+        ("Frame rot repaired. Good daily driver.", "", "", ""),
+        ("Does not run. Cash. Would be a project car.", "open", "project", "no_run"),
+        ("Project truck. Does not run. The engine is bad.", "project", "project", "engine,no_run"),
+        ("For parts only. Frame rot? None.", "open", "parts_only", ""),
+        ("No engine or transmission leaks. Clean title.", "", "", ""),
+        ("No engine or transmission faults. Good vehicle.", "", "", ""),
+        ("Project car. Engine runs? No. Missing title.", "open", "project", "title_issue"),
+        ("For parts only. Engine runs. No title.", "open", "parts_only", "running,title_issue"),
+        ("For parts only. Update: not selling it for parts.", "", "", ""),
+        ("Include a parts car. Daily driver.", "", "", ""),
+        ("Parts truck. Only moves in reverse. May need transmission work.", "project", "parts", "reverse_only"),
+        ("No motor no transmission parts truck or put together.", "donor", "options", "missing_pair"),
+        ("For parts only. No frame rot. Rear end was fixed.", "open", "parts_only", ""),
+        ("Project car. Runs and drives. Window frame is shot.", "open", "project", "running"),
+        ("Project truck. Frame needs work for the convertible top.", "open", "project", ""),
+        ("Not saying the frame is shot.", "", "", ""),
+        ("Door frame rot. Runs well.", "", "", ""),
+        ("Windshield frame rust. Runs well.", "", "", ""),
+        ("No frame repairs required. Drives great.", "", "", ""),
+        ("Project truck. Needs frame work for the convertible top.", "open", "project", ""),
+        ("Frame needs work? No.", "", "", ""),
+        ("Needs frame work. Update: no longer needs frame work.", "", "", ""),
+        ("Starter motor needs work. Good vehicle.", "", "", ""),
+        ("Bad wiper motor. Window motor needs replacement.", "", "", ""),
+        ("Project car. Frame is shot? No.", "open", "project", ""),
+        ("Parts car. Frame rot repaired.", "open", "parts", ""),
+        ("Body rust and the frame is shot.", "donor", "", "frame"),
+        ("Frame needs welding to pass inspection.", "donor", "", "frame"),
+        ("Needs frame repair. Update: frame repaired.", "", "", ""),
+        ("If it needs frame work, I will pass.", "", "", ""),
+        ("Frame work completed.", "", "", ""),
+        ("Frame needs no repairs.", "", "", ""),
+        ("Project car. No frame rot or other damage.", "open", "project", ""),
+        ("Project car. Runs and drives. Failed inspection for brakes. No rust.", "open", "project", "running"),
+        ("Project truck. Runs well. Failed inspection for rust.", "donor", "project", "running,inspection_rust"),
+        ("Project car. Runs and drives. Failed inspection for rust? No.", "open", "project", "running"),
+        ("Parts car. Runs and drives. Failed inspection for lights. Minor rust.", "open", "parts", "running"),
+        ("Parts truck. Runs and drives. Won't pass inspection because of frame rust.", "donor", "parts", "running,inspection_rust"),
+        ("Engine runs. Failed inspection for brakes, but no frame rust.", "", "", ""),
+        ("Project car. Runs well. Failed inspection for rust. Rust has been repaired.", "open", "project", "running"),
+        ("Runs great. Failed inspection for rust, now passes inspection.", "", "", ""),
+        ("Runs great. Never failed inspection for rust.", "", "", ""),
+        ("Runs great. Failed inspection for brakes, not rust.", "", "", ""),
+        ("Parts car. Runs and drives. Failed inspection for rust protection sticker.", "open", "parts", "running"),
+        ("Parts truck. Runs well. NYS inspection says cannot be road worthy after January 2027 due to inspection/rust - farm truck.", "donor", "parts", "running,inspection_rust"),
+        ("Project car. Runs and drives. No collision damage.", "open", "project", "running"),
+        ("Project car. Engine runs. Flood damage? No.", "open", "project", "running"),
+        ("Project truck. Engine runs. No evidence of flood damage.", "open", "project", "running"),
+        ("Project car. Engine runs. Accident last year. Airbags deployed.", "donor", "project", "running,impact"),
+        ("Project car. Engine runs. Airbags deployed? No.", "open", "project", "running"),
+        ("Project car. Engine runs. No airbags deployed.", "open", "project", "running"),
+        ("Project car. Engine runs. Collision damage repaired.", "open", "project", "running"),
+        ("Project car. Engine runs. Flood damage to interior.", "donor", "project", "running,impact"),
+    ]
+    values = ",".join("(%d,'%s')" % (i, body.replace("'", "''")) for i, (body, *_) in enumerate(cases, 1))
+    # Each region gets room, including asks outside any price or taste cohort.
+    # Synthetic views live solely inside the disposable test transaction.
+    # A second pass invalidates exactly one link for each expected row.
+    setup = """begin;
+        alter view public.vehicle_observations rename to old_project_observations;
+        alter table public.vehicle_events rename to old_project_events;
+        alter table public.vehicles rename to old_project_vehicles;
+        alter table public.classified_asks_live rename to old_project_cards;
+        create table public.project_cases as select i,ad,md5('car'||i)::uuid as car,md5('ask'||i)::uuid as ev,
+            md5('post'||i)::uuid as obs,1000+i as price,
+            case when i=29 then 'craigslist' when i=30 then 'ebay_motors' else 'facebook_marketplace' end as src,
+            case when i=29 then 'https://www.craigslist.org/view/d/repair/abcd'
+                 when i=30 then 'https://www.ebay.com/itm/123456789012'
+                 else 'https://www.facebook.com/marketplace/item/912345678'||i||'/' end as url,
+            (array['NC','FL','VA','AL','DC','AK','NY','GA','TX','MA','NM','CA','UT','TN','OK','MD'])[1+(i-1)/5] as st
+          from (values """ + values + """) t(i,ad);
+        create view public.candidate with (security_invoker=true) as
+          select *,case when current_setting('fixture.broken',true)='yes' then i else 0 end fault
+          from project_cases;
+        create view public.vehicles with (security_invoker=true) as
+          select car id,fault<>9 is_public,case when fault=34 then now() end deleted_at,
+              case when fault=35 then 'non_vehicle_item' end listing_kind,
+              case when fault=38 then md5('merged')::uuid end merged_into_vehicle_id from candidate;
+        create view public.vehicle_events with (security_invoker=true) as
+          select ev id,car vehicle_id,src source_platform,url source_url,
+            case when fault=12 then 100 else price end current_price,'listing' event_type,
+            case when fault=31 then 'pending' else 'active' end event_status,case when fault=10 then now() end ended_at,
+            case when i=30 then jsonb_build_object('price_kind','buy_it_now','observation_id',obs)
+                 when i=29 then jsonb_build_object('observation_id',obs) else '{}'::jsonb end metadata
+          from candidate;
+        create table public.project_reports as select c.*,s.observation_source_id
+          from candidate c join classified_ask_sources s on s.source_platform=src;
+        alter table project_reports enable row level security;
+        create policy test_read on project_reports for select using(fault<>1 and fault<41);
+        create function public.observation_is_public(text,jsonb) returns boolean language sql immutable
+            as 'select not ($2 ? ''hidden'')';
+        create view public.vehicle_observations with (security_invoker=true) as
+          select case when n=1 then obs else md5('other')::uuid end id,car vehicle_id,
+            case when fault=13 then md5('wrong')::uuid else observation_source_id end source_id,
+            case when fault=4 then url||'2' else url end source_url, 'listing' kind, fault=2 is_superseded,
+            case when fault=3 then 'image' else 'vehicle' end subject_type,
+            case when fault=8 or i in (29,30) then now()-interval '1 day' else now() end observed_at,
+            case when fault=7 then now()+interval '1 day' else now() end ingested_at,
+            case when fault=30 then 'ebay_browse_search_v1' when i=29 then 'html_parse'
+              when i=30 then 'ebay_browse_api_v1' else 'fb_direct_input' end extraction_method,
+            case when i=30 then '{}'::jsonb when fault=6 then jsonb_build_object('listing_asking_price',price,'hidden',true)
+                 else jsonb_build_object('listing_asking_price',case when fault=5 then 42 else price end) end structured_data,
+            ad content_text
+          from project_reports,generate_series(1,case when fault=14 then 2 else 1 end) n;
+        create view public.classified_asks_live with (security_invoker=true) as
+          select car vehicle_id,ev event_id,src source_platform,price current_price,1989 as year,
+            case when fault=39 then now()-interval '4 days' else now() end seen_at,now() witnessed_at,case when fault=11 then now() else now()+interval '6 days' end live_until,
+            case when fault=40 then 'ON' else st end region_code,false asked_positioned,null::float8 position_share,
+            case when i in (29,30) and fault<>29 then obs end observation_id,
+            jsonb_build_object('vehicle_id',car,'event_id',ev,'source',src,
+              'url',url,'year',1989,'make','Test','model','Truck','asking_price',price,
+              'price_kind',case when i=30 then 'buy_it_now' end,'image','https://images.example/car',
+              'observation_id',case when i in (29,30) and fault<>29 then obs end,'private_sentinel','never publish') card
+          from candidate;
+        grant select on public.project_cases, public.candidate, public.project_reports, public.vehicle_observations,
+            public.vehicle_events, public.vehicles, public.classified_asks_live, public.classified_ask_sources
+          to anon,authenticated;"""
+    rows = """select r->>'asking_price', r#>>'{project,call}',coalesce(r#>>'{project,seller}',''),
+        array_to_string(array(select jsonb_array_elements_text(r#>'{project,facts}')),',')
+        from jsonb_array_elements(""" + call + """)->'rows') r where r->>'make'='Test' order by 1;"""
+    expected = "\n".join(f"{1000+i}|{kind}|{poster}|{facts}" for i, (_, kind, poster, facts) in enumerate(cases, 1) if kind)
+    for role in ["anon", "authenticated"]:
+        actual = sql(setup + "set local role " + role + ";" + rows + "rollback;")
+        check("separate poster and Nuke assessments, including disagreement " + role + "\n" +
+              "\n".join(sorted(set(actual.splitlines()) ^ set(expected.splitlines()))), actual == expected)
+        linkage = sql(setup + "set local role " + role + ";select r#>>'{project,matched_by}' " +
+                      "from jsonb_array_elements(" + call + ")->'rows') r " +
+                      "where (r->>'asking_price')::int in (1001,1029,1030) order by r->>'asking_price';rollback;")
+        check("unique fallback and revisited keyed captures " + role, linkage == "item\npointer\npointer")
+        ranked = sql(setup + "set local role " + role + ";select r#>>'{rows,0,asking_price}'," +
+                     "r#>>'{rows,1,asking_price}',r::text not like '%private_sentinel%'," +
+                     "r::text not like '%Frame rot%',r#>>'{rows,0,project,priority}' from (select " +
+                     call + ",p_limit=>2) r) q;rollback;")
+        check("rank by surviving evidence with safe output " + role, ranked == '1008|1010|t|t|3')
+        summary = sql(setup + "set local role " + role + ";select r#>>'{coverage,regions}'," +
+                      "r#>>'{coverage,sampled}',r#>>'{coverage,with_account}',r#>>'{coverage,matching}'," +
+                      "r#>>'{coverage,by_source,craigslist}',r#>>'{coverage,by_source,ebay_motors}'," +
+                      "r#>>'{coverage,by_call,project}',jsonb_array_length(r->'rows') " +
+                      "from (select " + call + ",p_limit=>1) r) q;rollback;")
+        check("coverage precedes paging " + role,
+              summary == f"16|80|80|{len(expected.splitlines())}|1|1|{sum(c[1] == 'project' for c in cases)}|1")
+    broken = setup.replace("begin;", "begin;set local fixture.broken='yes';")
+    check("withdrawn, conflicting, stale, private and ambiguous evidence suppressed",
+          sql(broken + "set local role anon;" + rows + "rollback;") == "")
+    run("-f", down, "-f", down)
+    check("project rollback and read-only inventory", sql(defs) == before and sql(basis) == prior)
+
+
+def parts_only_checks(run, sql):
+    up = "supabase/migrations/20261215222300_classified_parts_only.sql"
+    down = "supabase/rollbacks/20261215222300_classified_parts_only_down.sql"
+    defs = """select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig from pg_proc
+        where proname in ('classified_marketplace_ask_terms','classified_ask_finds','classified_low_ask_until')
+        order by oid"""
+    saved = sql(defs)
+    # One otherwise price-qualified fixture. No Marketplace text is public.
+    basis = """select vehicle_id,event_id,folded_at,witnessed_at,live_until,
+        md5((card-'marketplace_parts_only')::text) from classified_asks_live order by vehicle_id"""
+    prior = sql(basis)
+    terms = """select coalesce(public.classified_marketplace_ask_terms(
+        vehicle_id,url,current_price,last_seen_at)->>'marketplace_parts_only','')
+        from public.marketplace_listings"""
+    explicit = "For parts only. Frame rot. Call the seller."
+    start = f"set fixture.text='{explicit}'"
+    run("-c", start, "-f", up, "-f", up)
+    check("standalone parts-only offer recognized", sql(start + ";" + terms) == "true")
+    for line, restricted in [
+        ("PARTS ONLY!", True), ("For parts only", True), ("For parts only. No title.", True),
+        ("Not for parts only.", False), ("For parts only? No.", False),
+        ("For parts only if nobody wants the car.", False), ("Parts only available with car.", False),
+        ("For parts only. Update: no longer for parts only.", False),
+        ("For parts or repair", False), ("Needs a rear end. Could be used for parts.", False),
+        ("Selling it as a parts truck, you get the whole truck.", False),
+        ("For parts only. $450 per month.", False),
+    ]:
+        check("parts wording " + line, sql(f"set fixture.text='{line}';" + terms) == ("true" if restricted else ""))
+    for mismatch in ["vehicle_id", "url", "current_price", "last_seen_at"]:
+        other = {"vehicle_id": "gen_random_uuid()", "url": "url||'1'", "current_price": "current_price+1",
+                 "last_seen_at": "last_seen_at-interval '2 days'"}[mismatch]
+        check("reject unrelated " + mismatch, sql(start + ";" + terms.replace(mismatch, other)) == "")
+    check("unrelated fields and every clock preserved", sql(basis) == prior)
+    check("project claims remain eligible", sql("""begin;
+        update classified_asks_live set card=card-'marketplace_parts_only';
+        set role anon; select r->>'condition',r->>'low_ask_until' is not null,
+            r#>>'{position,asked,n}' is not null from jsonb_array_elements(
+            classified_ask_finds(true,false,p_make=>'Dodge',p_hours=>168)->'rows') r;rollback""")
+          == "parts truck|t|t")
+    # Recompute the mark from the checked item. It can coexist with a
+    # previously declared condition. A subsequent fold replaces the card.
+    mark = start + """;update classified_asks_live f set card=f.card||jsonb_build_object(
+        'marketplace_parts_only',classified_marketplace_ask_terms(
+           f.vehicle_id,f.card->>'url',f.current_price,f.witnessed_at)->'marketplace_parts_only')
+        where f.vehicle_id in (select vehicle_id from vehicle_card_claims);"""
+    check("a changed offer can lose the parts-only mark", sql("begin;" + mark +
+          "set fixture.text='Complete project, needs work.';" + terms + ";rollback") == "")
+    for role in ["anon", "authenticated"]:
+        for call in ["classified_ask_board(p_hours=>168)",
+                     "classified_ask_board_scoped('Dodge',p_hours=>168,p_sort=>'position')",
+                     "classified_ask_finds(false,false,p_make=>'Dodge',p_hours=>168)"]:
+            check("same warning, original price and no comparison " + role + " " + call,
+                  sql("begin;" + mark + f"""set role {role}; select r->>'condition',r->>'asking_price',
+                      r->>'position' is null,r->>'low_ask_until' is null,r::text not like '%Call the seller%'
+                      from jsonb_array_elements({call}->'rows') r
+                      where r->>'source'='facebook_marketplace'; rollback""")
+                  == "parts truck · for parts only|10000|t|t|t")
+        check("parts-only absent from recommendations and count " + role, sql("begin;" + mark + f"""
+            set role {role}; select b->>'matching',jsonb_array_length(b->'rows')
+            from (select classified_ask_finds(true,false,p_make=>'Dodge',p_hours=>168) b) x;
+            rollback""") == "0|0")
+    national_project_checks(run, sql)
+    run("-f", down, "-f", down)
+    check("exact parts rollback and access", sql(defs) == saved and sql(basis) == prior)
+
 
 def project_terms_checks(run, sql, board, numeric, restore):
     private = "supabase/migrations/20261213143307_classified_private_seller_scope.sql"
@@ -536,6 +794,11 @@ def project_terms_checks(run, sql, board, numeric, restore):
           ordinary + ";rollback") == "t\n|good|f|t")
     check("RLS hides the condition and warning", sql(switch +
           "drop policy readable_fixture on vehicle_card_claims;" + ordinary + ";rollback") == "||f|t")
+    # Both patches are in production. Test the actual definition pair, then
+    # restore them in reverse order for the historical rollback checks.
+    run("-f", title_up)
+    parts_only_checks(run, sql)
+    run("-f", title_down)
     run("-f", frame_down, "-f", frame_down)
     check("exact frame rollback", sql(definitions) == before_frame)
     cover_checks(run, sql, definitions)

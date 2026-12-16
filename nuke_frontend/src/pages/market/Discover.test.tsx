@@ -1,0 +1,708 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Link, MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import Discover from './Discover';
+import type { LiveAuction } from './useMarketPulse';
+import { clip, pagesFrom, readingList } from './findNotebook';
+import { readLot } from './homeFinds';
+import { usePhotoSwipe } from './useDiscovery';
+import edition from 'virtual:discovery-archive';
+
+const viewer = vi.hoisted(() => ({ id: '' }));
+const api = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
+vi.mock('../../lib/supabase', () => ({ supabase: api }));
+vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ user: viewer.id ? viewer : null, loading: false }) }));
+
+const now = Date.now();
+const at = new Date(now - 3600_000).toISOString();
+const lot = (n: number): LiveAuction => ({
+  id: '00000000-0000-4000-8000-00000000000' + n, year: 1975, make: 'FORD', model: 'F-100',
+  currentBid: 12000, endsAt: now + 3600000, updatedAt: now, listedAt: now - 3600000,
+  imageUrl: 'https://bringatrailer.com/wp-content/uploads/truck-' + n + '.jpg', noReserve: false,
+  listingUrl: 'https://bringatrailer.com/listing/1975-ford-f-100-' + n, title: '35-Years-Family-Owned 1975 Ford F-100',
+  house: 'bringatrailer', currency: 'USD', band: null,
+});
+const visitor = (id = '') => 'nuke:finds:1:' + (id || 'guest');
+const notebook = (id = '') => 'nuke:discovery-notes:1:' + visitor(id);
+const quote = 'The family acquired it in 1991.';
+let client: QueryClient;
+let root: ReturnType<typeof createRoot>;
+let host: HTMLDivElement;
+const draw = (path = '/') => act(() => root.render(
+  <MemoryRouter initialEntries={[path]}>
+    <QueryClientProvider client={client}>
+      <Link to="/?tab=notebook">Notebook</Link>
+      <Discover />
+    </QueryClientProvider>
+  </MemoryRouter>));
+const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
+
+function prime(id = '', auctions = [lot(1), lot(2)]) {
+  const key = ['discover', visitor(id)];
+  client.setQueryData([...key, 'board'], { syncedAt: now, auctions });
+  client.setQueryData([...key, 'classifieds'], []);
+  client.setQueryData(['market-row-specs', lot(1).id], [{ field: 'description', source_descriptions: [{
+    status: 'preserved', source_completeness: 'unknown', source_event_time_status: 'unknown', reader_truncated: false,
+    source_observation_id: lot(5).id, source_url: lot(1).listingUrl, recorded_observed_at: at, ingested_at: at,
+    source_captured_at: null, extraction_method: 'html_description_capture', confidence: 1,
+    text: quote + ' The truck is finished in blue and has an automatic transmission with an optional radio in the dashboard.',
+  }] }]);
+  client.setQueryData(['market-row-specs', lot(2).id], []);
+}
+
+beforeEach(() => {
+  api.rpc.mockReset();
+  api.from.mockReset();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('scrollTo', vi.fn());
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.setAttribute('open', ''); },
+    close(this: HTMLDialogElement) { this.removeAttribute('open'); },
+  });
+  for (const key of ['localStorage', 'sessionStorage']) {
+    const values = new Map<string, string>();
+    vi.stubGlobal(key, {
+      get length() { return values.size; },
+      getItem: (id: string) => values.get(id) ?? null,
+      setItem: (id: string, value: string) => { values.set(id, value); },
+    });
+  }
+  viewer.id = '';
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  client = new QueryClient();
+  root = createRoot(host);
+  prime();
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await act(() => root.unmount());
+  client.clear();
+  host.remove();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('sets photo request options before a URL can start a download on return', async () => {
+  const assign = HTMLImageElement.prototype.setAttribute;
+  const starts: string[][] = [];
+  vi.spyOn(HTMLImageElement.prototype, 'setAttribute').mockImplementation(function (this: HTMLImageElement, name, value) {
+    if (/^src(set)?$/i.test(name) && this.classList.contains('df-photo')) {
+      starts.push([name.toLowerCase(), this.getAttribute('loading') ?? '', this.getAttribute('referrerpolicy') ?? '',
+        this.getAttribute('fetchpriority') ?? '', this.hasAttribute('sizes') ? 'sized' : '']);
+    }
+    assign.call(this, name, value);
+  });
+  await draw();
+  expect(starts).toContainEqual(['src', 'lazy', 'no-referrer', '', '']);
+  expect(starts).toContainEqual(['srcset', 'eager', 'no-referrer', 'high', 'sized']);
+  expect(starts.every(([, loading, policy]) => loading && policy === 'no-referrer')).toBe(true);
+});
+
+it('keeps offscreen row text available and starts its photos only once the row approaches', async () => {
+  const notify = new Map<Element, (visible: boolean) => void>();
+  vi.stubGlobal('IntersectionObserver', class {
+    observe: (target: Element) => void;
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+      this.observe = target => { notify.set(target, visible => callback([{ isIntersecting: visible }])); };
+    }
+    disconnect() {}
+  });
+  await draw();
+  const row = host.querySelector('.df-shelf .df-rail')!;
+  expect(host.querySelector('.df-feature img.df-photo')).not.toBeNull();
+  expect(row.querySelector('.df-read')?.textContent).toContain('F-100');
+  expect(row.querySelector('img.df-photo')).toBeNull();
+  await act(() => notify.get(row)!(false));
+  expect(row.querySelector('img.df-photo')).toBeNull();
+  await act(() => notify.get(row)!(true));
+  expect(row.querySelector('img.df-photo')?.getAttribute('src')).toContain('truck-2.jpg');
+});
+
+it('offers the local notebook during a slow first read, even before a response', async () => {
+  vi.useFakeTimers();
+  client.clear();
+  api.rpc.mockImplementation(() => ({ abortSignal: () => new Promise(() => {}) }));
+  await draw();
+  expect(host.querySelector('.df-placeholder')).not.toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(3100));
+  expect(host.textContent).toContain('taking longer');
+  expect(host.querySelector('.df-archive-preview')?.textContent).toContain(edition.stories[0].lot.title);
+  await click('.df-empty a');
+  expect(host.querySelector('.df-notebook h1')?.textContent).toBe('Notebook');
+  expect(host.textContent).toContain('Add a lead');
+  expect(api.rpc).toHaveBeenCalledTimes(2);
+});
+
+it('reserves the first row for late classifieds without replacing the parts cars below it', async () => {
+  vi.useFakeTimers();
+  client.removeQueries({ queryKey: ['discover', visitor(), 'classifieds'] });
+  api.rpc.mockReturnValue({ abortSignal: () => new Promise(() => {}) });
+  await draw();
+  const preview = host.querySelector('.df-project-preview');
+  expect(preview).not.toBeNull();
+  expect(preview?.parentElement?.previousElementSibling?.classList.contains('df-loading')).toBe(true);
+  await act(async () => { primeAd(null); await vi.advanceTimersByTimeAsync(35); });
+  expect(host.querySelector('.df-project-preview')).toBe(preview);
+  expect(preview?.parentElement?.previousElementSibling?.getAttribute('aria-label')).toBe('From the classifieds');
+  expect(host.querySelectorAll('.df-shelf .df-card')).toHaveLength(2);
+  expect(host.querySelectorAll('.df-archive-preview')).toHaveLength(1);
+});
+
+it('retains the archive under the reader’s finger if current listings arrive late', async () => {
+  vi.useFakeTimers();
+  client.clear();
+  api.rpc.mockImplementation(() => ({ abortSignal: () => new Promise(() => {}) }));
+  await draw();
+  await act(() => vi.advanceTimersByTimeAsync(2100));
+  const origin = host.querySelector('.df-archive-preview')!;
+  expect(origin).not.toBeNull();
+  await act(async () => { prime(); await vi.advanceTimersByTimeAsync(35); });
+  expect(host.querySelectorAll('.df-archive-preview')).toHaveLength(1);
+  expect(host.querySelector('.df-archive-preview')).toBe(origin);
+  expect(host.querySelector('.df-feature')).not.toBeNull();
+  expect(host.textContent).toContain('Latest listings');
+});
+it('can explore a retained auction without either live read and preserve its sources on a guest page', async () => {
+  vi.useFakeTimers();
+  client.clear();
+  const { earlier, lot: latest } = edition.stories[0];
+  await draw('/?tab=archive');
+  expect(api.rpc).not.toHaveBeenCalled();
+  expect(host.querySelector('.df-study-text h2')?.textContent).toBe(latest.title);
+  expect(host.querySelectorAll('.df-bid-bars rect')).toHaveLength(latest.bids.length);
+  const log = () => host.querySelector('.df-playback a')?.getAttribute('href');
+  expect(log()).toBe('/stacks/order-book/' + latest.vehicleId + '?lot=' + latest.id + '&layer=log');
+  if (earlier) {
+    const copy = host.querySelector('.df-study-text p')!;
+    expect(copy.querySelector('a')?.href).toBe(latest.sourceUrl);
+    for (const auction of [earlier, latest]) {
+      expect(copy.textContent).toContain('$' + auction.bids[0].toLocaleString('en-US'));
+    }
+    expect(copy.textContent).not.toMatch(/fell through|repaired|air conditioning/i);
+    await click('.df-lot-row button');
+    expect(log()).toBe('/stacks/order-book/' + earlier.vehicleId + '?lot=' + earlier.id + '&layer=log');
+    expect(host.querySelectorAll('.df-bid-bars rect')).toHaveLength(earlier.bids.length);
+    expect(host.querySelector('[aria-label="Pause"]')).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(620));
+    await click('[aria-label="Pause"]');
+    expect(Number(host.querySelector<HTMLInputElement>('input[type=range]')!.value)).toBeGreaterThan(0);
+  }
+  await click('.df-study button.df-primary');
+  expect(api.rpc).not.toHaveBeenCalled();
+  const entries = pagesFrom(localStorage.getItem('nuke:discovery-notes:1:' + visitor('')));
+  const output = readingList(entries);
+  expect(entries).toHaveLength(1);
+  expect(output).toContain(latest.sourceUrl);
+  expect(output).toContain('/?tab=archive&lot=' + latest.id);
+  if (earlier) expect(output).toContain(earlier.sourceUrl);
+  entries[0].receipt!.archive!.earlier = 'https://example.net/listing/other';
+  expect(pagesFrom(JSON.stringify(entries))).toEqual([]);
+});
+
+it('does not silently replace an older saved archive link with a different story', async () => {
+  await draw('/?tab=archive&lot=old');
+  expect(host.querySelector('h1')?.textContent).toContain('outside the current selection');
+  expect(host.querySelector('.df-study')).toBeNull();
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
+it('distinguishes an interrupted first read from a successful empty board', async () => {
+  vi.useFakeTimers();
+  client.clear();
+  api.rpc.mockImplementation(() => ({ abortSignal: async () => ({ error: new Error('timeout') }) }));
+  await draw();
+  await act(() => vi.advanceTimersByTimeAsync(25));
+  expect(host.querySelector('.df-empty h1')?.textContent).toContain('couldn’t load');
+  expect(host.querySelector('.df-empty a')?.getAttribute('href')).toBe('/?tab=notebook');
+  expect(api.rpc).toHaveBeenCalledTimes(2);
+  await act(async () => { prime('', []); await vi.advanceTimersByTimeAsync(25); });
+  expect(host.querySelector('.df-empty h1')?.textContent).toContain('couldn’t find');
+  expect(host.querySelector('.df-empty a')?.getAttribute('href')).toBe('/search');
+});
+
+it('changes photos for deliberate horizontal swipes only', async () => {
+  const move = vi.fn();
+  function Surface() {
+    const swipe = usePhotoSwipe(move);
+    return <div {...swipe} />;
+  }
+  await act(() => root.render(<Surface />));
+  const touch = (type: string, x: number, y: number, count = 1) => {
+    const points = Array.from({ length: count }, () => ({ clientX: x, clientY: y }));
+    host.firstElementChild!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), {
+      changedTouches: points, touches: type === 'touchstart' ? points : [],
+    }));
+  };
+  touch('touchstart', 210, 140);
+  touch('touchend', 120, 420);
+  touch('touchstart', 298, 200);
+  touch('touchcancel', 25, 200);
+  touch('touchend', 25, 200);
+  touch('touchstart', 25, 200, 2);
+  touch('touchend', 240, 200);
+  expect(move).not.toHaveBeenCalled();
+  touch('touchstart', 280, 215);
+  touch('touchend', 90, 202);
+  touch('touchstart', 0, 170);
+  touch('touchend', 245, 180);
+  expect(move.mock.calls).toEqual([[1], [-1]]);
+});
+
+it('delivers a sourced story without intent, then permits a deliberate open, save, second find and return', async () => {
+  await draw();
+  expect(host.querySelector('h1')?.textContent).toBe('35 years in one family.');
+  expect(host.textContent).toContain(quote);
+  expect(localStorage.length).toBe(0);
+  expect(sessionStorage.length).toBe(0);
+  await click('.df-feature .df-primary');
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain(quote);
+  expect(host.querySelector('dialog figcaption')?.textContent).toContain('Recorded');
+  expect(host.querySelector('dialog .df-evidence')?.textContent).toContain('Capture time unknown');
+  expect(host.querySelector('dialog a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + lot(1).id + '/observation/' + lot(5).id);
+  expect(host.querySelector('dialog a.df-primary')?.getAttribute('href')).toBe(lot(1).listingUrl);
+  await click('dialog .df-save');
+  expect(JSON.parse(localStorage.getItem(notebook())!)[0].url).toBe(lot(1).listingUrl);
+  await click('dialog .df-related button');
+  expect(host.querySelector('dialog a.df-primary')?.getAttribute('href')).toBe(lot(2).listingUrl);
+  expect(host.textContent?.match(/acquired it/g)).toHaveLength(1);
+  await click('dialog [aria-label="Close"]');
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.querySelector('.df-feature .df-save')?.getAttribute('aria-pressed')).toBe('true');
+  await click('a[href="/?tab=notebook"]');
+  expect(host.querySelectorAll('.df-page')).toHaveLength(1);
+  expect(host.querySelectorAll('.df-recent a')).toHaveLength(2);
+  await click('.df-recent button');
+  expect(host.querySelectorAll('.df-recent a')).toHaveLength(0);
+  expect(api.rpc).not.toHaveBeenCalled();
+  expect(api.from).not.toHaveBeenCalled();
+});
+
+it('keeps the matched observation in the notebook and export after the lot leaves, with no extra read', async () => {
+  await draw();
+  await click('.df-feature .df-save');
+  const path = '/vehicle/' + lot(1).id + '/observation/' + lot(5).id;
+  const raw = localStorage.getItem(notebook());
+  expect(readingList(pagesFrom(raw))).toContain('https://nuke.ag' + path);
+  expect(raw).not.toContain(quote);
+  await act(async () => {
+    prime('', []);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  await click('a[href="/?tab=notebook"]');
+  expect(host.querySelector('.df-page a[href*="/observation/"]')?.getAttribute('href')).toBe(path);
+  expect(host.querySelector('.df-page .df-thumb')).toBeNull();
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
+it('retains the first board receipt when editing a note under a later board', async () => {
+  viewer.id = 'returning-reader';
+  prime(viewer.id);
+  const original = clip(readLot(lot(1), now - 60_000, now)!, 'Earlier thought.');
+  localStorage.setItem(notebook(viewer.id), JSON.stringify([original]));
+  await draw();
+  await click('.df-feature .df-primary');
+  const editor = host.querySelector<HTMLTextAreaElement>('#find-note')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Updated thought.');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.df-note-controls button');
+  const [saved] = pagesFrom(localStorage.getItem(notebook(viewer.id)));
+  expect(saved.note).toBe('Updated thought.');
+  expect(saved.receipt?.observed).toBe(original.receipt?.observed);
+  expect(readingList([saved])).toContain('/observation/' + lot(5).id);
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
+it('copies a dated citation without adding private notes or an undated bid and offers manual copy when unavailable', async () => {
+  const saved = clip(readLot(lot(1), now, now)!, 'Private research.');
+  localStorage.setItem(notebook(), JSON.stringify([saved]));
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Denied'));
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  await draw();
+  await click('.df-feature .df-primary');
+  await click('.df-research button');
+  const text = writeText.mock.calls[0][0];
+  for (const fragment of [quote, at, 'Observed', lot(1).listingUrl, '/vehicle/' + lot(1).id]) expect(text).toContain(fragment);
+  const listing = '/vehicle/' + lot(1).id + '#listing-' + lot(5).id;
+  expect(text).toContain('https://nuke.ag' + listing);
+  expect(host.querySelector('dialog a[href*="#listing-"]')?.getAttribute('href')).toBe(listing);
+  expect(text).not.toMatch(/Private research|12,000|12000/);
+  expect(host.querySelector('.df-research button')?.textContent).toContain('Copied');
+  await click('.df-research button');
+  expect(host.querySelector<HTMLTextAreaElement>('[aria-label="Listing citation"]')?.value).toBe(text);
+});
+
+it('a saved item outside the pool retains its source, never its past bid or deadline as current', async () => {
+  const saved = clip(readLot(lot(1), now, now)!, 'Check the paperwork.');
+  saved.receipt!.observation = lot(5).id;
+  localStorage.setItem(notebook(), JSON.stringify([saved]));
+  prime('', []);
+  await draw('/?tab=notebook&find=' + saved.key);
+  expect(host.textContent).toContain('Check the paperwork.');
+  const dialog = host.querySelector('dialog')!;
+  expect(dialog.textContent).toContain('availability is unknown');
+  expect(dialog.textContent).not.toMatch(/bid|Ends in/i);
+  expect(dialog.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(saved.url);
+  expect(dialog.querySelector('a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + lot(1).id + '/observation/' + lot(5).id);
+  const listing = '/vehicle/' + lot(1).id + '#listing-' + lot(5).id;
+  expect(dialog.querySelector('a[href*="#listing-"]')?.getAttribute('href')).toBe(listing);
+  await click('dialog [aria-label="Close"]');
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.querySelector('.df-page a')?.getAttribute('href')).toBe('/vehicle/' + lot(1).id);
+  expect(host.querySelector('.df-page a[href*="#listing-"]')?.getAttribute('href')).toBe(listing);
+  expect(readingList([saved])).toContain('https://nuke.ag' + listing);
+});
+
+it('preserves older notes and omits invalid observation links from both the page and the file', async () => {
+  const saved = clip(readLot(lot(1), now, now)!, 'Earlier thought.');
+  const other = clip(readLot(lot(2), now, now)!, 'Another note.');
+  other.receipt!.observation = '../other';
+  localStorage.setItem(notebook(), JSON.stringify([saved, other]));
+  prime('', []);
+  await draw('/?tab=notebook');
+  expect(host.querySelectorAll('.df-page')).toHaveLength(2);
+  expect(host.querySelector('.df-page a[href*="/observation/"]')).toBeNull();
+  expect(host.querySelector('.df-page a[href*="#listing-"]')).toBeNull();
+  const text = readingList(pagesFrom(localStorage.getItem(notebook())));
+  expect(text).not.toContain('#listing-');
+  expect(text).toContain('Earlier thought.');
+  expect(text).toContain('Another note.');
+  expect(text).not.toContain('/observation/');
+});
+
+it('keeps an open note editable if the lot leaves the board while writing', async () => {
+  const saved = clip(readLot(lot(1), now, now)!, 'Check the paperwork.');
+  localStorage.setItem(notebook(), JSON.stringify([saved]));
+  await draw();
+  await click('.df-feature .df-primary');
+  const editor = host.querySelector('dialog #find-note');
+  expect(editor).toBeTruthy();
+  await act(async () => {
+    client.setQueryData(['discover', visitor(), 'board'], { syncedAt: now, auctions: [] });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(host.querySelector('dialog #find-note')).toBe(editor);
+  expect(host.querySelector('dialog')?.textContent).toContain('availability is unknown');
+  expect(host.querySelector('dialog')?.textContent).not.toMatch(/bid|Ends in/i);
+});
+
+function primeAd(recency: { dated: number; days_730: number } | null) {
+  const sample = { n: 20, thin: false, p25: 8500, p50: 14000, p75: 19000, at_or_below: 1,
+    as_of: at, year_from: 1975, year_to: 1975, by_source: {} };
+  const until = new Date(now + 3600000).toISOString();
+  const sold = { ...sample, recency, first_on: '2003-01-05', last_on: at.slice(0, 10) };
+  client.setQueryData(['discover', visitor(), 'classifieds'], [{
+    year: 1975, make: 'Ford', model: 'F-100', source: 'facebook_marketplace', vehicle_id: lot(3).id, event_id: lot(4).id,
+    url: 'https://www.facebook.com/marketplace/item/123456/', asking_price: 5200,
+    image: 'https://sample.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + lot(3).id + '/images/car.jpg',
+    first_seen_at: at, witnessed_at: at, live_until: until, low_ask_until: until,
+    position: { family: 'F-Series', family_id: lot(5).id, basis: 'asked', asked: sample, sold },
+  }]);
+}
+
+function preservedOffer(phrase: string) {
+  return [{ field: 'description', source_descriptions: [{
+    status: 'preserved', source_completeness: 'unknown', source_event_time_status: 'unknown', reader_truncated: false,
+    source_observation_id: lot(9).id, source_url: 'https://www.facebook.com/marketplace/item/123456/',
+    recorded_observed_at: at, ingested_at: at, source_captured_at: null, extraction_method: 'fb_direct_input',
+    text: phrase + ' Call 555 555 0100. Ask for Jane. The paint is original. The truck has been parked for six months and needs work.',
+  }] }];
+}
+
+it('keeps a short repair disclosure and its exact source with a saved offer', async () => {
+  primeAd(null);
+  client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('Frame rot.'));
+  await draw();
+  const shelf = host.querySelector('.df-shelf .df-read')!;
+  expect(shelf.textContent).toContain('Frame rot.');
+  expect(shelf.textContent).not.toContain('Jane');
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('dialog blockquote')?.textContent).toBe('“Frame rot.”');
+  expect(host.querySelector('dialog')?.textContent).toContain('$5,200 asking');
+  expect(host.querySelector('dialog')?.textContent).not.toMatch(/Only the search|Jane|555/);
+  expect(host.querySelector('dialog a[href*="#listing-"]')?.getAttribute('href')).toBe('/vehicle/' + lot(3).id + '#listing-' + lot(9).id);
+  await click('dialog .df-save');
+  const pages = pagesFrom(localStorage.getItem(notebook()));
+  expect(pages).toHaveLength(1);
+  const output = readingList(pages);
+  expect(output).toContain('Frame rot.');
+  expect(output).toContain('#listing-' + lot(9).id);
+  expect(output).toContain('/observation/' + lot(9).id);
+  expect(output).not.toMatch(/Jane|555|been parked/);
+});
+
+it('does not present a price comparison while checking a Marketplace ad, and reuses its evidence', async () => {
+  primeAd(null);
+  let deliver!: (data: { data: ReturnType<typeof preservedOffer>; error: null }) => void;
+  api.rpc.mockReturnValue(new Promise(resolve => { deliver = resolve; }));
+  await draw();
+  expect(api.rpc).not.toHaveBeenCalled();
+  await click('.df-shelf .df-read');
+  expect(api.rpc).toHaveBeenCalledWith('get_vehicle_specs', { p_vehicle_id: lot(3).id });
+  expect(host.querySelector('dialog .df-comparison')).toBeNull();
+  await act(async () => {
+    deliver({ data: preservedOffer('This truck needs a rear end, otherwise complete. Could be used for parts.'), error: null });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('This truck needs a rear end');
+  expect(host.querySelector('dialog .df-comparison')?.textContent).toContain('median');
+  await click('dialog .df-save');
+  expect(readingList(pagesFrom(localStorage.getItem(notebook())))).toContain('This truck needs a rear end');
+  expect(api.rpc).toHaveBeenCalledTimes(1);
+});
+
+function primeProjects() {
+  const ad = (n: number) => ({
+    year: 1986, make: 'Test', model: 'Truck ' + n, source: 'facebook_marketplace', vehicle_id: lot(n).id, event_id: lot(n+1).id,
+    url: 'https://www.facebook.com/marketplace/item/12345' + (n + 3) + '/', asking_price: n * 100,
+    image: 'https://sample.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + lot(n).id + '/images/car.jpg',
+    first_seen_at: at, witnessed_at: at, live_until: new Date(now + 3600000).toISOString(),
+    observation_id: lot(9).id, region: 'NY',
+    project: { priority: 1, whole: true, by_price: true, by_share: false, matched_by: 'item', method: 'fb_direct_input',
+      recorded_at: at, ingested_at: at, call: 'donor', seller: 'parts_only', facts: ['frame','engine'] },
+  });
+  const a = ad(3);
+  const b = ad(5);
+  b.project = { ...b.project, priority: 0, whole: false, call: 'open', facts: ['engine'] };
+  const c = ad(6);
+  c.project = { ...c.project, priority: 2, seller: 'options', call: 'project', facts: ['running','rear'] };
+  const projects = { asOf: now, rows: [a, b, c], coverage: {
+    priced: 19, regions: 2, sampled: 16, with_photo: 12, with_account: 9, with_signal: 6, assessed: 5, matching: 3,
+    by_source: { facebook_marketplace: 3 }, by_call: { donor: 1, project: 1, open: 1 },
+  } };
+  client.setQueryData(['discover', visitor(), 'projects'], projects);
+  client.setQueryData(['market-row-specs', a.vehicle_id], preservedOffer('Frame rot, 305 motor needs work.'));
+  client.setQueryData(['market-row-specs', b.vehicle_id], []);
+  return projects;
+}
+
+it('compares sellers with the same label, opens the exact source and returns to the filtered pair', async () => {
+  const { rows } = primeProjects();
+  await draw('/?tab=projects&seller=only');
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(2);
+  expect(host.querySelector('.df-projects .df-evidence')?.textContent).toContain('sampled 16');
+  await click('.df-calls button:nth-child(2)');
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(1);
+  await click('.df-calls button:nth-child(1)');
+  await click('.df-project-grid article:nth-child(1) .df-compare');
+  await click('.df-project-grid article:nth-child(2) .df-compare');
+  const pair = host.querySelector('dialog')!;
+  expect(pair.textContent).toContain('Donor candidate');
+  expect(pair.textContent).toContain('Still unclear');
+  expect(pair.querySelectorAll('.df-side-row a')).toHaveLength(2);
+  await click('dialog .df-read');
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('Frame rot, 305 motor needs work.');
+  expect(host.querySelector('.df-comparison')).toBeNull();
+  const question = host.querySelector('.df-question p')!.textContent;
+  await click('.df-question button');
+  expect(host.querySelector<HTMLTextAreaElement>('#find-note')!.value).toBe(question);
+  await click('.df-note-controls button');
+  const saved = pagesFrom(localStorage.getItem(notebook()))[0];
+  expect(saved.note).toBe(question);
+  expect(saved.url).toBe(rows[0].url);
+  const exported = readingList([saved]);
+  expect(exported).toContain('#listing-' + lot(9).id);
+  expect(exported).toContain('Seller · Parts only · Whole vehicle');
+  expect(exported).not.toContain('Jane');
+  await click('button[aria-label="Close"]');
+  expect(host.querySelector('dialog .df-pair')).toBeTruthy();
+  await click('dialog .df-pair-cars > div:nth-child(2) .df-read');
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Still unclear');
+  expect(host.querySelector('dialog a[href*="#listing-"]')).toBeNull();
+  expect(host.querySelector('dialog a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + lot(5).id + '/observation/' + lot(9).id);
+  await click('button[aria-label="Close"]');
+  await click('button[aria-label="Close"]');
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.querySelectorAll('.df-project-grid article')).toHaveLength(2);
+  expect(api.rpc).not.toHaveBeenCalled();
+});
+
+it('does not attach the sample’s assessment when an ordinary ad has a different price', async () => {
+  primeAd(null);
+  primeProjects();
+  await draw();
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('.df-assessment')).toBeNull();
+  expect(host.querySelector('dialog .df-dek')?.textContent).toBe('$5,200 asking');
+});
+
+it('puts an exact project assessment ahead of market context on an existing price link', async () => {
+  primeAd(null);
+  const sample = primeProjects();
+  sample.rows[0].asking_price = 5200;
+  client.setQueryData(['discover', visitor(), 'projects'], { ...sample, rows: [...sample.rows] });
+  await draw('/?find=ask.' + lot(3).id + '.' + lot(4).id);
+  expect(host.querySelector('dialog .df-assessment')?.textContent).toContain('Donor candidate');
+  const prices = host.querySelector('dialog .df-comparison')!;
+  expect(prices.querySelector('details')?.open).toBe(false);
+  expect(prices.textContent).toContain('median');
+  expect(prices.textContent).not.toContain('This ask is below');
+});
+
+it('does not silently substitute a different vehicle when a comparison link has aged out', async () => {
+  primeProjects();
+  await draw('/?tab=projects&pair=ask.unknown~ask.unknown');
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.querySelector('.df-projects')?.textContent).toContain('Both listings need to be current');
+});
+
+it('retires expired sample data and keeps the notebook reachable', async () => {
+  const projects = primeProjects();
+  client.setQueryData(['discover', visitor(), 'projects'], { ...projects, asOf: now - 20 * 60_000 });
+  await draw('/?tab=projects');
+  expect(host.querySelector('.df-projects')?.textContent).toContain('latest US sample is unavailable');
+  expect(host.querySelector('.df-projects a[href="/?tab=notebook"]')).toBeTruthy();
+  expect(host.querySelector('.df-project-grid')).toBeNull();
+});
+
+it('does not reintroduce a parts-only offer after the classified reader withdraws its comparison', async () => {
+  primeAd(null);
+  const classified = ['discover', visitor(), 'classifieds'];
+  client.setQueryData(classified, (rows: object[] = []) => rows.map(row =>
+    ({ ...row, condition: 'for parts only', position: null, low_ask_until: null })));
+  await draw('/?find=ask.' + lot(3).id + '.' + lot(4).id);
+  expect(host.querySelector('.df-shelf[aria-label="From the classifieds"]')).toBeNull();
+  const dialog = host.querySelector('dialog')!;
+  expect(dialog.textContent).toContain('availability is unknown');
+  expect(dialog.textContent).not.toMatch(/median|5,200/);
+  expect(dialog.querySelector('a')?.getAttribute('href')).toBe('/vehicle/' + lot(3).id);
+  expect(api.rpc).not.toHaveBeenCalledWith('get_vehicle_specs', { p_vehicle_id: lot(3).id });
+});
+
+it('keeps a structured parts-car condition even when the matched account is unavailable', async () => {
+  primeAd(null);
+  const classified = ['discover', visitor(), 'classifieds'];
+  client.setQueryData(classified, (rows: object[] = []) => rows.map(row => ({ ...row, condition: 'parts car' })));
+  client.setQueryData(['market-row-specs', lot(3).id], []);
+  await draw();
+  await click('.df-shelf .df-read');
+  expect(host.querySelector('dialog')?.textContent).toContain('parts car');
+  expect(host.querySelector('dialog')?.textContent).not.toMatch(/Only the search|below/);
+  expect(host.querySelector('dialog a[href*="#listing-"]')).toBeNull();
+  expect(host.querySelector('dialog a[href^="https://www.facebook.com/"]')).not.toBeNull();
+});
+
+it('does not reprice a past save or insert a later quote into its terms', async () => {
+  primeAd(null);
+  client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('This truck needs a rear end.'));
+  await draw();
+  await click('.df-shelf .df-read');
+  await click('dialog .df-save');
+  const [original] = pagesFrom(localStorage.getItem(notebook()));
+  expect(original.receipt?.text).toContain('needs a rear end');
+  await act(async () => {
+    client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('Frame rot.'));
+    client.setQueryData(['discover', visitor(), 'classifieds'], (rows: object[] = []) =>
+      rows.map(row => ({ ...row, asking_price: 2400 })));
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(host.querySelector('dialog blockquote')?.textContent).toContain('Frame rot.');
+  expect(host.querySelector('dialog .df-dek')?.textContent).toContain('$2,400');
+  const editor = host.querySelector<HTMLTextAreaElement>('#find-note')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Check the paperwork.');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.df-note-controls button');
+  const [saved] = pagesFrom(localStorage.getItem(notebook()));
+  expect(saved.receipt).toEqual(original.receipt);
+  expect(saved.note).toBe('Check the paperwork.');
+});
+
+
+it.each([100, 650])('avoids a moving first card when classifieds win the race by %i ms', async (delay) => {
+  vi.useFakeTimers();
+  try {
+    const key = ['discover', visitor(), 'board'];
+    client.removeQueries({ queryKey: key });
+    api.rpc.mockReturnValue({ abortSignal: () => new Promise(() => {}) });
+    primeAd(null);
+    await draw();
+    expect(host.querySelector('h1')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+    const fast = delay < 500;
+    expect(host.querySelector('h1')?.textContent).toBe(fast ? undefined : '$5,200 asking');
+    await act(async () => {
+      client.setQueryData(key, { syncedAt: now, auctions: [lot(1)] });
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(host.querySelector('h1')?.textContent).toBe(fast ? '35 years in one family.' : '$5,200 asking');
+    expect(host.querySelectorAll('.df-shelf .df-card')).toHaveLength(fast ? 1 : 0);
+    if (!fast) {
+      await click('[aria-label="Next story"]');
+      expect(host.querySelector('h1')?.textContent).toBe('35 years in one family.');
+    }
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([
+  { recency: { dated: 17, days_730: 5 }, expected: '17 dated · 3 undated' },
+  { recency: { dated: 20, days_730: 5 }, expected: '20 dated' },
+  { recency: { dated: 21, days_730: 5 }, expected: null },
+  { recency: { dated: 3, days_730: 5 }, expected: null },
+  { recency: null, expected: null },
+])('distinguishes all prices from known sale dates ($recency)', async ({ recency, expected }) => {
+  primeAd(recency);
+  client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('This truck needs a rear end.'));
+  await draw();
+  await click('.df-shelf .df-read');
+  const evidence = host.querySelector('dialog .df-comparison details')?.textContent;
+  expect(evidence).toContain('$14,000 median across 20 sales.');
+  expect(evidence).toContain('Known sale dates · 2003-01-05 – ' + at.slice(0, 10));
+  if (expected) {
+    expect(evidence).toContain(expected);
+    expect(evidence).toContain('5 in the 730 days through ' + at.slice(0, 10));
+  } else expect(evidence).not.toMatch(/dated|730 days/);
+});
+
+it.each([true, false])('applies gallery eligibility before opening an ad, including when a board cover was removed (%s)', async (hasPhoto) => {
+  const sample = { n: 20, thin: false, p25: 8500, p50: 14000, p75: 19000, at_or_below: 1,
+    as_of: at, year_from: 1975, year_to: 1975, by_source: {} };
+  const until = new Date(now + 3600000).toISOString();
+  const row = {
+    year: 1975, make: 'Ford', model: 'F-100', source: 'craigslist', vehicle_id: lot(3).id, event_id: lot(4).id,
+    url: 'https://www.craigslist.org/view/d/ford/example1', asking_price: 5200,
+    image: 'https://images.craigslist.org/excluded.jpg', first_seen_at: at, witnessed_at: at, live_until: until, low_ask_until: until,
+    position: { family: 'F-Series', family_id: lot(5).id, basis: 'asked', asked: sample, sold: sample },
+  };
+  client.setQueryData(['discover', visitor(), 'classifieds'], [row]);
+  const photo = { vehicle_id: row.vehicle_id, source_url: row.url, image_url: 'https://images.craigslist.org/eligible.jpg' };
+  const data = [{ ...photo, vehicle_id: lot(9).id }, { ...photo, source_url: 'https://www.craigslist.org/view/d/ford/example2' }];
+  if (hasPhoto) data.push(photo);
+  const filter = vi.fn().mockReturnThis();
+  api.from.mockReturnValue({ select: filter, eq: filter, not: filter, is: filter, order: filter, limit: filter,
+    abortSignal: () => Promise.resolve({ data, error: null }) });
+  await draw();
+  await click('.df-shelf .df-read');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(api.from).toHaveBeenCalledWith('vehicle_images_public');
+  expect(filter).toHaveBeenCalledWith('vehicle_image_gallery_eligible', true);
+  expect(filter).toHaveBeenCalledWith('source_url', row.url);
+  expect(filter).toHaveBeenCalledWith('vehicle_id', row.vehicle_id);
+  const photos = Array.from(host.querySelectorAll<HTMLImageElement>('dialog .df-cover img')).map(i => i.src);
+  expect(photos).toEqual(hasPhoto ? [photo.image_url] : []);
+  if (!hasPhoto) expect(host.querySelector('dialog .df-cover')?.textContent).toContain('No eligible photos');
+});
+
+it('separates guest and signed-in notebooks and reports denied storage without claiming success', async () => {
+  const saved = clip(readLot(lot(1), now, now)!, 'A private draft.');
+  localStorage.setItem(notebook(), JSON.stringify([saved]));
+  await draw('/?tab=notebook');
+  expect(host.textContent).toContain('A private draft.');
+  viewer.id = 'other';
+  prime('other');
+  await draw();
+  expect(host.textContent).not.toContain('A private draft.');
+  await click('.df-empty a');
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage disabled'); });
+  await click('.df-feature .df-save');
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save');
+  expect(host.querySelector('.df-feature .df-save')?.getAttribute('aria-pressed')).toBe('false');
+});

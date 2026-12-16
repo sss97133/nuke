@@ -284,6 +284,7 @@ async function applyRules(rules) {
           field_type: rule.field_type,
           normalization_logic: rule.normalization_logic,
           confidence_boost: rule.confidence_boost,
+          citation: 'scripts/expand-normalization-rules.mjs: canonical value checked against the NHTSA/EPA canonical names listed in this script',
         });
       if (error) {
         console.error(`  Insert error for ${rule.canonical_value}:`, error.message);

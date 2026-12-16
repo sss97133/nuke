@@ -375,11 +375,14 @@ struct NukeSecondaryButtonStyle: ButtonStyle {
 /// slight press-in so it feels tactile. For actions under content (Follow, Comment) that should not
 /// outshout the photos and the price.
 struct NukeQuietButtonStyle: ButtonStyle {
+    /// Narrower where several share one line.
+    var inset: CGFloat = NukeSpace.lg
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(.subheadline, design: .rounded).weight(.semibold))
             .foregroundStyle(Color.accentColor)
-            .padding(.horizontal, NukeSpace.lg)
+            .padding(.horizontal, inset)
             .frame(minHeight: NukeSize.minTap)
             .background(Color(.tertiarySystemFill), in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.97 : 1)

@@ -808,6 +808,8 @@ jobs:
         run: deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/gatewayParser.test.ts supabase/functions/ingest/gateway.test.ts
       - name: Verify the live-lot forecast route resolves a lot, sends the reader typed arguments, refuses anonymous callers and returns the reader's answer untouched
         run: deno test --no-check --allow-env supabase/functions/api-v1-vehicle-auction/
+      - name: Verify a call made with a key reports its result once, and a fact filed with one names that key's agent and person
+        run: deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/apiUsage.test.ts supabase/functions/_shared/apiUsage.wire.test.ts supabase/functions/mcp-connector/callerRelay_test.ts
       - name: Verify RM Sotheby's writes only vehicles, reads each lot once, finds a vehicle before writing it again, and calls an unheld lot upcoming
         run: deno test --no-check supabase/functions/extract-rmsothebys/
       - name: Verify an eBay listing's place is its own claim, a masked ZIP is never a ZIP, a point eBay contradicts is dropped
@@ -1059,6 +1061,7 @@ jobs:
         run: |
           deno test --allow-read supabase/functions/mcp-connector/oauth_test.ts
           deno test --allow-read supabase/functions/mcp-connector/surface_test.ts
+          deno test --allow-read supabase/functions/mcp-connector/ownPhotos_test.ts
           deno test --allow-read supabase/functions/mcp-connector/query_library_test.ts
           deno test --allow-read supabase/functions/mcp-connector/advisor_evidence_test.ts
           deno test --allow-read supabase/functions/mcp-connector/advisor_surface_test.ts

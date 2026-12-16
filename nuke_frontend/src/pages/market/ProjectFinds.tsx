@@ -1,0 +1,199 @@
+import { useState, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { ArrowRight, ArrowUpRight, Check, ChevronRight, Columns2, SlidersHorizontal } from 'lucide-react';
+import { PrefetchLink } from '../../components/PrefetchLink';
+import type { ProjectCoverage } from '../../lib/projectBoard';
+import { Identity, Photo, Save, Sheet, type Actions } from './FindReader';
+import { clockLabel, nameOf, type Project } from './homeFinds';
+import { assessment, filterProjects, question, reason, reported, seller } from './projectRead';
+import { sourceName } from './useCapturedListings';
+import type { useProjects } from './useDiscovery';
+import './ProjectFinds.css';
+
+const path = '/?tab=projects';
+const place = (p: Project) => [p.row.city, p.row.region].filter(Boolean).join(', ');
+type Query = ReturnType<typeof useProjects>;
+
+function Judgment({ item: { review } }: { item: Project }) {
+  return <span className="df-judgment">
+    <strong>Nuke · {assessment(review)}</strong>
+    <span>{reason(review)}</span>
+    {seller(review) && <span className="df-seller">Seller · {seller(review)}</span>}
+  </span>;
+}
+
+export function ProjectPreview({ items, loading, remember }: {
+  items: Project[]; loading: boolean; remember: () => void;
+}) {
+  const donor = items.find(f => f.review.call === 'donor');
+  const build = items.find(f => f.review.call === 'project');
+  const chosen = [...new Set([donor, build, ...items].filter((f): f is Project => !!f))].slice(0, 2);
+  return <section className="df-project-preview" aria-label="Parts cars and projects">
+    <h2><PrefetchLink to={path} onClick={remember}>Parts cars &amp; projects <ChevronRight /></PrefetchLink></h2>
+    <div className="df-project-picks">
+      {chosen.map(f => <PrefetchLink to={path + '&find=' + f.key} key={f.key} onClick={remember}>
+        <span className="df-thumb"><Photo item={f} /></span>
+        <span>
+          <strong>{f.headline} · {f.row.region}</strong>
+          <span className="df-identity"><Identity item={f} /></span>
+          <Judgment item={f} />
+        </span>
+      </PrefetchLink>)}
+      {!chosen.length && loading && <div role="status" aria-label="Loading parts cars"><span className="df-thumb" /></div>}
+    </div>
+    <div className="df-project-links">
+      <PrefetchLink className="df-link" to={path} onClick={remember}>Browse the US <ArrowRight /></PrefetchLink>
+      <PrefetchLink className="df-link" to={path + '&seller=only'} onClick={remember}>Seller says parts only <ArrowRight /></PrefetchLink>
+    </div>
+  </section>;
+}
+
+function Coverage({ sample: s, asOf, current }: { sample: ProjectCoverage; asOf: number; current: number }) {
+  const regions = s.regions === 51 ? 'all 50 states and DC' : s.regions + ' US regions';
+  const date = new Date(asOf).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+  return <details className="df-evidence">
+    <summary aria-label="How Nuke chose these cars">US sample · First seen in the last 72 hours</summary>
+    <p>As of {date}, Nuke had {s.priced.toLocaleString('en-US')} priced ads first seen in the last 72 hours.
+      We sampled {s.sampled} across {regions}. This covers a slice of the market.</p>
+    <p>In each state and DC we take up to six of the lowest asking prices and up to ten unusually low asks
+      in the bottom tenth for comparable vehicles. We count each vehicle once and skip asks below $100 and common placeholder prices.</p>
+    <p>{s.with_photo} passed the photo and listing checks. We linked {s.with_account} to a public ad,
+      found relevant language in {s.with_signal} and assessed {s.assessed}. {s.matching} still matched the recorded price and status.
+      {current < s.matching && ' Showing ' + current + ' from the first ' + Math.min(200, s.matching) + ' after checking links and dates.'}</p>
+    <p>{Object.entries(s.by_source).map(([id, n]) => sourceName(id) + ' ' + n).join(' · ')}</p>
+    <p>{s.by_call.donor} donor candidates · {s.by_call.project} project candidates · {s.by_call.open} unclear</p>
+    <p>We look for usable components on donor cars and a specific repair on projects.
+      A running engine helps either case. A lower ask breaks ties, then a more recent sighting.
+      A seller’s label alone leaves the call open. This first pass can miss context. Check the original before deciding.</p>
+  </details>;
+}
+
+const views = [['', 'All'], ['donor', 'Donors'], ['project', 'Projects'], ['open', 'Unclear']] as const;
+
+function Comparison({ pair, close, actions }: { pair: Project[]; close: () => void; actions: Actions }) {
+  const row = (label: string, value: (item: Project) => ReactNode) =>
+    <div className="df-side-row"><h3>{label}</h3>{pair.map(p => <div key={p.key}>{value(p)}</div>)}</div>;
+  return <Sheet title="Compare listings" close={close} changed={pair.map(p => p.key).join('~')}>
+    <div className="df-sheet-text df-pair">
+      <h2>Side by side</h2>
+      <div className="df-side-row df-pair-cars">{pair.map(p => <div key={p.key}>
+        <button type="button" className="df-read" onClick={() => actions.open(p)} aria-label={'Read ' + nameOf(p)}>
+          <span className="df-thumb"><Photo item={p} /></span>
+          <span className="df-identity"><Identity item={p} /></span>
+          <span className="df-pair-price">{p.headline}</span><span>{place(p)}</span>
+        </button>
+        <Save item={p} book={actions.book} label />
+      </div>)}</div>
+      {row('Nuke’s take', p => <><strong>{assessment(p.review)}</strong>{reason(p.review)}</>)}
+      {row('Seller’s description', p => seller(p.review) || 'No label found')}
+      {row('Reported in the ad', p => reported(p.review) || 'Condition unclear')}
+      {row('Next question', p => question(p.review))}
+      {row('Sources', p => <>
+        <a className="df-link" href={p.url} rel="noreferrer noopener" target="_blank">{sourceName(p.source)} <ArrowUpRight /></a>
+        <span>{clockLabel(p, actions.now)}</span>
+        <button type="button" className="df-link" onClick={() => actions.open(p)}>Read ad <ArrowRight /></button>
+      </>)}
+      {actions.book.error && <p role="alert">{actions.book.error}</p>}
+    </div>
+  </Sheet>;
+}
+
+export function ProjectFinds({ query, actions, remember }: { query: Query; actions: Actions; remember: () => void }) {
+  const { result, isFetching, refetch } = query;
+  const items = result?.items ?? [];
+  const navigate = useNavigate();
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  const [picked, pick] = useState('');
+  const [more, expand] = useState(false);
+  const added = Number(params.has('need')) + Number(params.has('order'));
+  const selected = items.find(f => f.key === picked);
+  const comparing = params.get('pair');
+  const keys = comparing?.split('~', 3) ?? [];
+  const pair = keys.length === 2 ? keys.flatMap(key => items.find(f => f.key === key) ?? []) : [];
+  const complete = pair.length === 2 && pair[0].id !== pair[1].id;
+  const { matches, shown, choice } = filterProjects(items, params);
+  const filter = (key: string, value: string) => {
+    if (value) params.set(key, value);
+    else params.delete(key);
+    navigate('?' + params, { replace: true, preventScrollReset: true });
+  };
+  const compare = (item: Project) => {
+    if (!selected || selected.key === item.key) {
+      pick(selected ? '' : item.key);
+      return;
+    }
+    remember();
+    params.set('pair', selected.key + '~' + item.key);
+    navigate('?' + params, { state: { compareFromGrid: true, discoveryEntry: location.state?.discoveryEntry ?? location.key },
+      preventScrollReset: true });
+    pick('');
+  };
+  const close = () => {
+    if (location.state?.compareFromGrid) navigate(-1);
+    else filter('pair', '');
+  };
+  return <section className="df-projects">
+    <header>
+      <h1>Parts cars &amp; projects</h1>
+      {result ? <Coverage sample={result.coverage} asOf={result.asOf} current={items.length} /> :
+        <p>US sample · First seen in the last 72 hours</p>}
+    </header>
+    {!result ? <div className="df-empty" role="status">
+      <h2>{isFetching ? 'Checking recent ads…' : 'The latest US sample is unavailable.'}</h2>
+      {!isFetching && <button className="df-link" type="button" onClick={() => void refetch()}>Try again</button>}
+      <PrefetchLink to="/?tab=notebook" className="df-link">Open notebook <ArrowRight /></PrefetchLink>
+    </div> : <>
+      <div className="df-project-tools">
+        <div className="df-calls" role="group" aria-label="Nuke’s take">
+          {views.map(([key, title]) => <button key={key} type="button" aria-pressed={choice === key}
+            onClick={() => filter('view', key)}>{title} <span>{key ? matches.filter(f => f.review.call === key).length : matches.length}</span></button>)}
+        </div>
+        <div className="df-options">
+          <label className="df-seller-filter">Seller says<select value={params.get('seller') ?? ''} onChange={e => filter('seller', e.target.value)}>
+            <option value="">All ads</option><option value="only">Parts only</option>
+            <option value="parts">Mentions parts</option><option value="project">Project or special</option>
+          </select></label>
+          <button type="button" className="df-link df-more" aria-expanded={more} aria-controls="df-extra"
+            onClick={() => expand(!more)}><SlidersHorizontal /> Filters{added > 0 && ' (' + added + ')'}</button>
+          <div id="df-extra" className={more ? 'is-expanded' : ''}>
+          <label>Looking for<select value={params.get('need') ?? ''} onChange={e => filter('need', e.target.value)}>
+            <option value="">Anything</option><option value="running">Running engine</option><option value="body">Usable bodywork</option>
+            <option value="whole">Whole vehicle</option><option value="clean_title">Clean title</option>
+          </select></label>
+          <label>Sort by<select value={params.get('order') ?? ''} onChange={e => filter('order', e.target.value)}>
+            <option value="">Nuke’s picks</option><option value="price">Lowest ask</option>
+          </select></label>
+          </div>
+        </div>
+      </div>
+      {selected && <div className="df-choosing" role="status">
+        <span><strong>{nameOf(selected)}</strong> · Choose another car to compare</span>
+        <button type="button" className="df-link" onClick={() => pick('')}>Cancel</button>
+      </div>}
+      {comparing && !complete && <p role="status">Both listings need to be current to compare.
+        {' '}<button type="button" className="df-link" onClick={close}>Dismiss</button></p>}
+      {!shown.length && <div className="df-empty" role="status">
+        <h2>{items.length ? 'No matches in this sample.' : 'No current leads in this sample.'}</h2>
+        {items.length > 0 && <button className="df-link" type="button" onClick={() => navigate(path, { replace: true })}>Show all leads</button>}
+      </div>}
+      <div className="df-project-grid">
+        {shown.map((f, index) => <article key={f.key} className="df-card">
+          <button type="button" className="df-read" onClick={() => actions.open(f)}>
+            <span className="df-thumb"><Photo item={f} priority={index < 3} /></span>
+            <span className="df-card-headline">{f.headline}</span>
+            <span className="df-identity"><Identity item={f} /></span>
+            <span className="df-info">{place(f)} · {sourceName(f.source)} · {clockLabel(f, actions.now)}</span>
+            <Judgment item={f} />
+          </button>
+          <Save item={f} book={actions.book} />
+          <button className="df-link df-compare" type="button" aria-pressed={selected?.key === f.key}
+            aria-label={'Compare ' + nameOf(f)} onClick={() => compare(f)}>
+            {selected?.key === f.key ? <><Check /> Selected</> : <><Columns2 /> Compare</>}
+          </button>
+        </article>)}
+      </div>
+      {complete && !params.has('find') && <Comparison pair={pair} close={close} actions={actions} />}
+    </>}
+  </section>;
+}

@@ -808,3 +808,21 @@ cuz its publicly auditable".
 
 The measured market is the listed market. Every number states that it is the publicly auditable segment. Where a
 total-market share is shown, it is an estimate with its source, or "unknown".
+
+### Parts cars and projects, December 15, 2026
+
+A seller can insist that the buyer take the whole truck and still call it a parts truck. Keep three questions separate.
+
+- What is included in the asking price? An explicit offer of the whole vehicle is useful. Leave inclusion unconfirmed when the terms are silent. Exclude detected component-only offers, payments and service fees.
+- How did the poster describe it? Offer a way to find the explicit parts-only ads, the wider range of donor suggestions and the undecided cases. A seller label alone can get a car into this research list. It contributes no points to Nuke’s assessment.
+- What would Nuke investigate? Show the specific evidence and the strongest reason for caution together. The first reading uses seller reports. The car has not been inspected by Nuke. Keep the report, source and Nuke’s interpretation separately attributable in saved work.
+
+The opt-in `projects` sort on `classified_ask_finds(false,false,p_hours=>72,p_min_taste=>null,p_sort=>'projects',p_limit=>200)` reads one current folded classified per vehicle. The normal price recommendation board is separate. A missing comparison, low taste score or withheld discount cannot exclude a donor from the cheapest-asks sample.
+
+The `classified_projects_v1` sample uses current priced Marketplace, Craigslist and eBay Motors asks first seen by Nuke within 72 hours in the 50 US states and DC. It starts at 100 and skips common placeholder amounts. In each region take the six cheapest plus up to ten with the smallest share of other asks at or below their price, provided that share is at most 10%. Count overlaps once. The sample favours inexpensive offers and gives smaller regions room. It can miss higher asks, unsampled cars and cars without recognized wording. Never claim a national census, availability, an appraisal or proof of a bargain.
+
+Follow the coverage counts before pagination. From the priced population and regional sample keep offers with a photo, current identity and eligible terms, then matching public ad text, potential signals after exclusions, a recognizable case, and finally matching current events on public vehicles. Show the read time, counts, source mix and unresolved cases. Recheck the event, vehicle, observation and captured price on the next read. An eBay Buy It Now price needs the original event pointer and full item capture. A missing Marketplace pointer needs a unique same-source, same-item capture within five minutes of the witness. The result records how we matched it. Rechecking an unchanged listing can advance the availability clock while the linked observation keeps its original date. Original posting time, first sighting, listing witness, recorded observation and ingestion have different meanings. Check the original before acting.
+
+The order is a recommendation for what to investigate first. A report of structural problems or a missing engine and gearbox favours investigating surviving parts. A reported running engine together with collision damage or an explicit rust-related inspection failure can support the same choice. A named repair without those disqualifying findings can support a project lead. Leave insufficient evidence open. For donors prioritize a reported runner with corroborating component detail, then a named useful body or drivetrain, then explicit whole-vehicle terms. For projects prioritize a reported runner with a clean title claim, then a runner, then a named repair without a detected title concern. Within each tier use the lower ask, newer sighting and stable event key. No estimate of repair cost, resale, component compatibility or roadworthiness follows from this order.
+
+Exercise the invoker, disagreement, withdrawal and rollback cases with `python3 scripts/ci/test-classified-fold-receipts.py`.

@@ -318,6 +318,7 @@ test('a login the CLI refuses before any request ends the batch, like a 401', ()
     'reader error: Invalid auth token   Fix external auth token   Invalid Authorization header value from CLAUDE_CODE_OAUTH_TOKEN: it contains a line break at character 80 (110 characters on 2 lines).',
     'claude exited 1: Invalid API key · Please run /login',
     'reader error: OAuth token has expired',
+    'reader error: Failed to authenticate: OAuth session expired and could not be refreshed',
   ]) {
     const r = receiptForResult({ reader: { error: msg } }, ctx);
     assert.equal(r.error_class, 'reader_unauthorized', msg);

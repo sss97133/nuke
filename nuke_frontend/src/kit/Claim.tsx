@@ -120,8 +120,8 @@ export function SourceView({ claim }: { claim: Claim }) {
   const directVideoUrl = claim.source.video?.url && /^https?:\/\//i.test(claim.source.video.url)
     ? claim.source.video.url
     : null;
-  // A later reported agreement does not imply a sale on camera.
-  const showRecording = !reportedAgreement && (highBid
+  // Neither an asking price nor a later reported agreement establishes a recorded sale.
+  const showRecording = claim.source.method !== 'ask' && !reportedAgreement && (highBid
     ? !!directVideoUrl
     : !!claim.source.video || (!!logoUrl && (claim.source.method === 'sold' || claim.unit === 'USD')));
   const fallbackSearchQuery =
@@ -196,7 +196,7 @@ export function SourceView({ claim }: { claim: Claim }) {
           )}
         </div>
       )}
-      {videoOpen && typeof document !== 'undefined' && createPortal(
+      {showRecording && videoOpen && typeof document !== 'undefined' && createPortal(
         <div
           className="k-video-modal-backdrop"
           role="dialog"

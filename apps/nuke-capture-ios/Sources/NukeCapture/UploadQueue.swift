@@ -263,6 +263,10 @@ final class BackgroundUploader: NSObject, ObservableObject {
     private let fm = FileManager.default
     private let stateURL: URL
     private let directory: URL
+    /// The small JPEGs owed beside landed originals (PhotoCopy.swift), in their own file.
+    private var copies = PhotoCopyQueue()
+    private let copiesURL: URL
+    private var copyTask: Task<Void, Never>?
     private var session: URLSession!
     /// Response bodies per task, for the error text (small: storage answers in a few hundred bytes).
     private var bodies: [Int: Data] = [:]
@@ -283,10 +287,14 @@ final class BackgroundUploader: NSObject, ObservableObject {
             ?? fm.temporaryDirectory
         directory = support.appendingPathComponent("capture-upload-queue", isDirectory: true)
         stateURL = directory.appendingPathComponent("queue.json")
+        copiesURL = directory.appendingPathComponent("copies.json")
         super.init()
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: stateURL), let decoded = try? JSONDecoder().decode(UploadQueueState.self, from: data) {
             state = decoded
+        }
+        if let data = try? Data(contentsOf: copiesURL), let decoded = try? JSONDecoder().decode(PhotoCopyQueue.self, from: data) {
+            copies = decoded
         }
         let config = URLSessionConfiguration.background(withIdentifier: Config.uploadSessionID)
         config.isDiscretionary = false          // the owner wants the frame up now, not when iOS feels like it
@@ -392,6 +400,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
                 return item
             }, retry: { [weak self] item in await self?.retryStoredRows(item) })
         }
+        sendCopies()
         publish()
     }
 
@@ -512,10 +521,102 @@ final class BackgroundUploader: NSObject, ObservableObject {
         guard state.complete(item, currentUserID: SupabaseService.currentUserId, dayKey: Self.dayKey(Date()),
                              identityMethodVersion: LibraryIngest.identityMethodVersion) else { return }
         guard persist() else { state = before; publish(); return }
-        try? fm.removeItem(at: directory.appendingPathComponent(item.fileName))
+        // The staged original is the copy's source, so it stays until the copy is made.
+        if copies.owe(userID: item.userID, sha256: item.sha256, source: item.fileName), persistCopies() {
+            sendCopies()
+        } else {
+            copies.items.removeAll { $0.source == item.fileName }
+            try? fm.removeItem(at: directory.appendingPathComponent(item.fileName))
+        }
         lastError = nil
         SyncEngine.shared.uploadLanded(assetID: item.assetID, seenKey: item.seenKey, sha256: item.sha256,
                                        userID: item.userID, privacyReceipt: item.privacyReceipt)
+    }
+
+    // ─── The small copy beside a landed original (PhotoCopy.swift) ────────────
+
+    /// Make and send every copy this person is owed, one at a time, after the originals.
+    private func sendCopies() {
+        guard copyTask == nil, let userID = SupabaseService.currentUserId,
+              copies.items.contains(where: { $0.userID == userID }) else { return }
+        copyTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            // A photo can land while the last copies are being sent; go round again for it.
+            while await self.drainCopies(userID: userID), self.copies.nextToMake(userID: userID) != nil,
+                  !SyncEngine.shared.isPaused, !SyncEngine.deviceTooHot, SupabaseService.currentUserId == userID {}
+            self.copyTask = nil
+            self.finishRelaunchIfIdle()
+        }
+    }
+
+    /// False when the owed list could not be saved: nothing more is tried until the next wake.
+    private func drainCopies(userID: String) async -> Bool {
+        while !SyncEngine.shared.isPaused, !SyncEngine.deviceTooHot, let item = copies.nextToMake(userID: userID),
+              let source = item.source {
+            let from = directory.appendingPathComponent(source)
+            let name = item.sha256 + "-" + UUID().uuidString + ".jpg"
+            let to = directory.appendingPathComponent(name)
+            let written = await Task.detached(priority: .utility) { () -> Bool in
+                guard let jpeg = PhotoCopy.jpeg(from: from) else { return false }
+                return (try? jpeg.write(to: to, options: .atomic)) != nil
+            }.value
+            let before = copies
+            if written { copies.made(item, file: name) } else { copies.remove(item) }
+            guard persistCopies() else {
+                copies = before
+                try? fm.removeItem(at: to)
+                return false
+            }
+            try? fm.removeItem(at: from)
+        }
+        let observed = Set(copies.items.compactMap(\.transferID))
+        let live = Set(await liveTasks().compactMap(\.taskDescription))
+        copies.requeueOrphans(live: live.union(Set(copies.items.compactMap(\.transferID)).subtracting(observed)))
+        guard !copies.ready(userID: userID).isEmpty, !SyncEngine.shared.isPaused,
+              let token = await SupabaseService.accessToken(), SupabaseService.currentUserId == userID else { return true }
+        var tasks: [URLSessionUploadTask] = []
+        for item in copies.ready(userID: userID) {
+            guard let file = item.file.map({ directory.appendingPathComponent($0) }), fm.fileExists(atPath: file.path) else {
+                copies.remove(item)
+                continue
+            }
+            var request = SupabaseService.storageUploadRequest(path: item.path, mimeType: "image/jpeg", accessToken: token)
+            request.timeoutInterval = 300
+            let task = session.uploadTask(with: request, fromFile: file)
+            let id = PhotoCopyQueue.taskPrefix + UUID().uuidString
+            task.taskDescription = id
+            copies.started(item, transferID: id)
+            tasks.append(task)
+        }
+        guard persistCopies() else {
+            tasks.forEach { $0.cancel() }
+            return false
+        }
+        tasks.forEach { $0.resume() }
+        return true
+    }
+
+    private func handleCopy(_ id: String, status: Int?, body: String, transportError: Error?) {
+        guard let item = copies.transfer(id) else { return }
+        let answer = transportError == nil ? UploadResponseClass.classify(status: status ?? 0, body: body) : .transient
+        switch answer {
+        case .success:
+            copies.remove(item)
+            item.files.forEach { try? fm.removeItem(at: directory.appendingPathComponent($0)) }
+        case .transient:
+            copies.failed(item, counts: false)
+        case .refusedSession, .rejected:
+            if copies.failed(item, counts: true) {
+                item.files.forEach { try? fm.removeItem(at: directory.appendingPathComponent($0)) }
+            }
+        }
+        persistCopies()
+    }
+
+    @discardableResult
+    private func persistCopies() -> Bool {
+        do { try JSONEncoder().encode(copies).write(to: copiesURL, options: .atomic) } catch { return false }
+        return true
     }
 
     private func liveTasks() async -> [URLSessionTask] {
@@ -617,7 +718,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
     }
 
     private func finishRelaunchIfIdle() {
-        guard let done = relaunchCompletion, insertsInFlight.isEmpty else { return }
+        guard let done = relaunchCompletion, insertsInFlight.isEmpty, copyTask == nil else { return }
         relaunchCompletion = nil
         done()
     }
@@ -640,7 +741,9 @@ extension BackgroundUploader: URLSessionDataDelegate {
         let status = (task.response as? HTTPURLResponse)?.statusCode
         Task { @MainActor in
             let body = String(data: self.bodies.removeValue(forKey: id) ?? Data(), encoding: .utf8) ?? ""
-            if let taskID { await self.handle(taskID: taskID, url: url, status: status, body: body, transportError: error) }
+            if let taskID, taskID.hasPrefix(PhotoCopyQueue.taskPrefix) {
+                self.handleCopy(taskID, status: status, body: body, transportError: error)
+            } else if let taskID { await self.handle(taskID: taskID, url: url, status: status, body: body, transportError: error) }
             self.finishRelaunchIfIdle()
         }
     }
