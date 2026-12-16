@@ -960,8 +960,19 @@ struct VehicleDetailView: View {
         )
     }
 
-    @ViewBuilder private var layout: some View {
-        let opener = OpenVehicleFieldAction { route in fieldTrail.set([route]) }
+    /// One push modifier for both layouts, so a fold or unfold moves the open page instead of stranding it:
+    /// going wide, `compactRoot` reads nil and the stack pops while the pane takes the same trail; going
+    /// compact, it reads the trail's root and the stack pushes it again.
+    private var layout: some View {
+        splitOrCard
+            .environment(\.openVehicleField, OpenVehicleFieldAction { route in fieldTrail.set([route]) })
+            .environment(\.vehicleFieldContext, fieldContext)
+            .navigationDestination(item: compactRoot) { r in
+                VehicleFieldDestination(route: r, depth: 0, trail: fieldTrail, context: fieldContext)
+            }
+    }
+
+    @ViewBuilder private var splitOrCard: some View {
         if isSplit {
             GeometryReader { geo in
                 HStack(spacing: 0) {
@@ -972,15 +983,8 @@ struct VehicleDetailView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .environment(\.openVehicleField, opener)
-            .environment(\.vehicleFieldContext, fieldContext)
         } else {
             content
-                .environment(\.openVehicleField, opener)
-                .environment(\.vehicleFieldContext, fieldContext)
-                .navigationDestination(item: compactRoot) { r in
-                    VehicleFieldDestination(route: r, depth: 0, trail: fieldTrail, context: fieldContext)
-                }
         }
     }
 
