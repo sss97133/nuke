@@ -86,10 +86,21 @@ it('displays the dated population only with explicit selection and complete sour
   expect(chart.querySelectorAll('i.on')).toHaveLength(19);
   expect(sampleFor(example)).toBeUndefined();
   for (const patch of [{ price: 2 }, { n: 0 }, { venues: {} }, { venues: { A: -2, B: 23 } },
-    { atOrBelow: 25 }, { atOrBelow: 1.1 }, { asOf: iso(2) }, { median: null }, { buyNow: true }]) {
+    { venues: { Craigslist: 23 } }, { venues: { KSL: 20 } }, { atOrBelow: 25 }, { atOrBelow: 1.1 }, { asOf: iso(2) }, { median: null }, { buyNow: true }]) {
     const bad = { ...page, receipt: { ...page.receipt, sample: { ...sample, ...patch } } };
     expect(sampleFor(bad as Page)).toBeUndefined();
   }
+});
+
+it('keeps the full source population and median separate from the rank among other ads', () => {
+  const full = { ...sample, venues: { Craigslist: 6, 'Facebook Marketplace': 16 } };
+  const page = { ...example, receipt: { ...example.receipt!, sample: full } };
+  const chart = open(page, { ...choice, sample: true }).querySelector('figure')!;
+  expect(chart.textContent).toContain('19 of 21 other ads asked more');
+  expect(chart.textContent).toContain('Median and sources cover all 22 ads.');
+  expect(chart.textContent).toContain('Craigslist 6 · Facebook Marketplace 16');
+  expect(chart.querySelectorAll('i')).toHaveLength(21);
+  expect(chart.querySelectorAll('i.on')).toHaveLength(19);
 });
 
 it('limits a saved comparison to an eligible ad with the same model year and a current sample', () => {
@@ -102,6 +113,9 @@ it('limits a saved comparison to an eligible ad with the same model year and a c
     position: { family: 'F-Series', family_id: id(9), basis: 'asked', asked: population, sold: population } } as AskRow;
   const item = readClassified(row, savedAt)!;
   expect(askSample(item, savedAt)).toEqual(sample);
+  const larger = { ...sample.venues, Craigslist: 7 };
+  const previous = readClassified({ ...row, position: { ...row.position!, asked: { ...population, by_source: larger } } }, savedAt)!;
+  expect(askSample(previous, savedAt)).toEqual({ ...sample, venues: larger });
   expect(askSample(item, savedAt + 36 * 3600000)).toBeUndefined();
   for (const patch of [{ year_to: 1985 }, { as_of: iso(-49) }, { thin: true }, { n: 9 }]) {
     const changed = { ...item, row: { ...row, position: { ...row.position!, asked: { ...population, ...patch } } } };

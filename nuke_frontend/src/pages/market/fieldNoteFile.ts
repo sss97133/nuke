@@ -3,6 +3,7 @@ import { archivePath, noteUrl, type Page, type Reference } from './findNotebook'
 import { sourcePaths } from './homeFinds';
 import { sourceLink, sourceName } from './useCapturedListings';
 import { usableSample, type AskSample } from './askSample';
+import { fullAskCount } from './listingLabels';
 import { portableNote } from './noteDocument';
 
 export type Choice = Reference & { writing?: boolean; link?: boolean; sample?: boolean };
@@ -14,9 +15,15 @@ export type FieldSource = {
 const utc = (n: number) => new Date(n).toISOString();
 export const sampleTitle = (s: AskSample) =>
   (s.n - s.atOrBelow).toLocaleString('en-US') + ' of ' + s.n.toLocaleString('en-US') + ' other ads asked more';
-export const sampleDetail = (s: AskSample) =>
-  [s.year + ' ' + s.family, '$' + s.median.toLocaleString('en-US') + ' median', '365 days through ' + utc(Date.parse(s.asOf)).slice(0, 16).replace('T', ' ') + ' UTC',
-    ...Object.entries(s.venues).map(([name, n]) => name + ' ' + n)].join(' · ');
+export function sampleDetail(s: AskSample) {
+  const full = fullAskCount(s.n, s.venues);
+  const date = utc(Date.parse(s.asOf)).slice(0, 16).replace('T', ' ');
+  const difference = full === s.n + 1
+    ? 'The comparison leaves this ad out. Median and sources cover all ' + full.toLocaleString('en-US') + ' ads. '
+    : '';
+  return difference + [s.year + ' ' + s.family, '$' + s.median.toLocaleString('en-US') + ' median',
+    '365 days through ' + date + ' UTC', ...Object.entries(s.venues).map(([name, n]) => name + ' ' + n)].join(' · ');
+}
 export const sampleLimit = 'Asking prices only. Condition, options and included parts can differ.';
 export const fieldLimit = 'Saved evidence can be incomplete. Listings, links and availability can change.';
 

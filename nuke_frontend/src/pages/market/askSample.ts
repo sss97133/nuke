@@ -1,6 +1,6 @@
 import type { Find } from './homeFinds';
 import { currentLead } from './finds';
-import { listingPrice } from './listingLabels';
+import { fullAskCount, listingPrice } from './listingLabels';
 
 // Capture only the aggregate behind this specific offer, at its first
 // explicit save. Never reconstruct a distribution from notebook prose.
@@ -15,12 +15,9 @@ export function usableSample(s: AskSample, headline: string, savedAt: number) {
       s.atOrBelow < 0 || s.atOrBelow > s.n || !Number.isFinite(s.median) || s.median <= 0 ||
       !Number.isFinite(s.price) || s.price <= 0 || typeof s.buyNow !== 'boolean' ||
       typeof s.asOf !== 'string' || !(Date.parse(s.asOf) <= savedAt) ||
-      !s.venues || typeof s.venues !== 'object' || Array.isArray(s.venues)) return false;
-  const counts = Object.entries(s.venues);
+      fullAskCount(s.n, s.venues) === null) return false;
   const title = listingPrice({ asking_price: s.price, price_kind: s.buyNow ? 'buy_it_now' : 'asking' });
-  return (headline === title || headline.startsWith(title + ' · ')) &&
-    counts.every(([name, n]) => name.trim() && Number.isSafeInteger(n) && n > 0) &&
-    counts.reduce((total, [, n]) => total + n, 0) === s.n;
+  return headline === title || headline.startsWith(title + ' · ');
 }
 
 export function askSample(f: Find, savedAt: number): AskSample | undefined {

@@ -393,7 +393,7 @@ it('keeps an open note editable if the lot leaves the board while writing', asyn
   expect(host.querySelector('dialog')?.textContent).not.toMatch(/bid|Ends in/i);
 });
 
-function primeAd(recency: { dated: number; days_730: number } | null) {
+function primeAd(recency: { dated: number; days_730: number } | null, venues: Record<string, number> = {}) {
   const sample = { n: 20, thin: false, p25: 8500, p50: 14000, p75: 19000, at_or_below: 1,
     as_of: at, year_from: 1975, year_to: 1975, by_source: {} };
   const until = new Date(now + 3600000).toISOString();
@@ -403,7 +403,7 @@ function primeAd(recency: { dated: number; days_730: number } | null) {
     url: 'https://www.facebook.com/marketplace/item/123456/', asking_price: 5200,
     image: 'https://sample.supabase.co/storage/v1/object/public/vehicle-data/vehicles/' + lot(3).id + '/images/car.jpg',
     first_seen_at: at, witnessed_at: at, live_until: until, low_ask_until: until,
-    position: { family: 'F-Series', family_id: lot(5).id, basis: 'asked', asked: sample, sold },
+    position: { family: 'F-Series', family_id: lot(5).id, basis: 'asked', asked: { ...sample, by_source: venues }, sold },
   }]);
 }
 
@@ -705,6 +705,19 @@ it('separates guest and signed-in notebooks and reports denied storage without c
   await click('.df-feature .df-save');
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save');
   expect(host.querySelector('.df-feature .df-save')?.getAttribute('aria-pressed')).toBe('false');
+});
+
+it('uses the full annual count with the median and keeps the selected offer out of the rank', async () => {
+  primeAd(null, { 'Facebook Marketplace': 12, Craigslist: 9 });
+  client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('This truck needs a rear end.'));
+  await draw();
+  await click('.df-shelf .df-read');
+  const text = host.querySelector('dialog .df-comparison')?.textContent;
+  expect(text).toContain('$14,000 median · 21 asks');
+  expect(text).toContain('below 19 of 20 others');
+  expect(text).toContain('source counts cover 21 ads');
+  expect(text).toContain('Facebook Marketplace (12) · Craigslist (9)');
+  expect(text).toContain('median across 20 sales.');
 });
 
 it('saves an ordered field note and makes re-opening the extras an explicit choice', async () => {

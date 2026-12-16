@@ -118,7 +118,7 @@ export default function FieldNote({ page, book, close }: { page?: Page; book: No
               {!p.source && p.url && <label><input type="checkbox" checked={!!c.link}
                 onChange={e => replace(c.key, { ...c, link: e.target.checked })} />Include my link</label>}
               {s && <label><input type="checkbox" checked={!!c.sample}
-                onChange={e => replace(c.key, { ...c, sample: e.target.checked })} />Include price sample ({s.n} ads)</label>}
+                onChange={e => replace(c.key, { ...c, sample: e.target.checked })} />Include price sample ({s.n} other ads)</label>}
             </>)}
           </div>;
         })}

@@ -6,7 +6,7 @@ import { VehicleIdentity } from '../../components/common/MakeIdentity';
 import { Text } from '../../kit';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { buildMarketScopeUrl } from '../../lib/search/marketScopeResolver';
-import { ageOf, listingCautions, tidyName } from './listingLabels';
+import { ageOf, fullAskCount, listingCautions, tidyName } from './listingLabels';
 import { askComparison, listingTerms } from './ListingSummary';
 import { archivePath, citation, cues, noteUrl, readingList, type Notebook, type Page } from './findNotebook';
 import { assessment, question, reason, reported, seller } from './projectRead';
@@ -166,9 +166,9 @@ function ResearchLinks({ item, account }: { item: Find; account: Excerpt | null 
   </>;
 }
 
-function Sources({ sample }: { sample: AskPricePopulation }) {
+function Sources({ sample, total = sample.n }: { sample: AskPricePopulation; total?: number }) {
   const sources = Object.entries(sample.by_source ?? {}).sort((a,b) => b[1] - a[1]);
-  if (!sources.length || sources.reduce((sum, [, count]) => sum + count, 0) !== sample.n) return null;
+  if (!sources.length || sources.reduce((sum, [, count]) => sum + count, 0) !== total) return null;
   return <div className="df-sources">{sources.map(([name, count]) => name + ' (' + count + ')').join(' · ')}</div>;
 }
 
@@ -195,6 +195,8 @@ function AskEvidence({ item, now, evidence, reviewPending }: {
   const unconfirmed = !evidence && item.source !== 'craigslist';
   const terms = listingTerms(row);
   const { family, family_id: familyId, asked, sold } = row.position ?? {};
+  const total = asked && fullAskCount(asked.n, asked.by_source);
+  const excludesOne = asked && total === asked.n + 1;
   const market = familyId && family && buildMarketScopeUrl({ make: item.make, family: familyId, family_name: family });
   const review = item.review;
   return <>
@@ -211,17 +213,18 @@ function AskEvidence({ item, now, evidence, reviewPending }: {
     </div>}
     {comparison && market && asked && <div className="df-comparison">
       {!unconfirmed && !review && <>
-        <Text role="label">Other asking prices for the {row.year} {family}</Text>
+        <Text role="label">{excludesOne ? 'Asking prices' : 'Other asking prices'} for the {row.year} {family}</Text>
         <Text role="entity" as="p">{comparison}</Text>
         <Text role="body">This ask is below {asked.n - asked.at_or_below!} of {asked.n} others. Condition and equipment vary.</Text>
       </>}
       <details className="df-evidence">
         <summary>See price evidence</summary>
-        <strong>Other classified ads</strong>
+        <strong>{excludesOne ? 'Full asking price sample' : 'Other classified ads'}</strong>
+        {excludesOne && <p>The median and source counts cover {total} ads. The price comparison leaves this ad out and uses {asked.n} others.</p>}
         {review && <p>These are model-year asking prices. Condition, included parts and repair needs can differ.</p>}
         {(unconfirmed || review) && <p>{row.year} {family} · {comparison}</p>}
         <p>Middle half from {money(asked.p25!)} to {money(asked.p75!)}. The sample covers the 365 days through {time(Date.parse(asked.as_of))}.</p>
-        <Sources sample={asked} />
+        <Sources sample={asked} total={total ?? asked.n} />
         {sold && sold.n >= 10 && sold.p50 && sold.as_of === asked.as_of && <>
           <strong>Recorded sales</strong>
           <p>{money(sold.p50)} median across {sold.n} sales.</p>
