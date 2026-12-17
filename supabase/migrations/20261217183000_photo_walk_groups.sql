@@ -22,8 +22,8 @@
 --
 -- Private: SECURITY INVOKER (row policies apply), the account must be auth.uid(), EXECUTE for authenticated only.
 -- Bounded: window <= 24 h, <= 1500 frames, 10 s.
-SET lock_timeout = '5s';
-SET statement_timeout = '60s';
+SET LOCAL statement_timeout = '9s';
+SET LOCAL lock_timeout = '2s';
 
 CREATE OR REPLACE FUNCTION public.photo_walk_groups(
   p_account uuid,
