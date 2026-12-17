@@ -55,7 +55,7 @@ struct PhotoDaysView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(days.dayCount.formatted())
-                            .font(.system(size: 56, weight: .semibold))
+                            .font(.largeTitle.weight(.semibold))
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
@@ -110,9 +110,8 @@ struct PhotoDaysView: View {
                     Button(action: onContinue) {
                         Text("Continue")
                             .frame(maxWidth: .infinity)
-                            .fontWeight(.semibold)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(NukePrimaryButtonStyle())
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .accessibilityIdentifier("photodays.continue")
