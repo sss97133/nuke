@@ -132,7 +132,7 @@ async function withStandIns(frameNames, fn, { sips = true, claude = true, config
         const claim = JSON.parse(data); calls.claims.push(claim);
         claimCount[claim.p_stage] = (claimCount[claim.p_stage] ?? 0) + 1;
         if (failClaims.includes(claim.p_stage) || claimCount[claim.p_stage] > (failClaimsAfter[claim.p_stage] ?? Infinity)) return json(404, { code: 'PGRST202', message: 'Could not find the function' });
-        const names = claim.p_stage === 'deep_reading' ? deepFrames : claim.p_stage === 'keyed_values' ? keyedFrames : frameNames;
+        const names = claim.p_stage === 'deep_reading' ? deepFrames : claim.p_stage === 'keyed_values' ? keyedFrames : claim.p_stage === 'photo_work' ? [] : frameNames;
         const from = cursor[claim.p_stage] ?? 0, take = names.slice(from, from + claim.p_limit); cursor[claim.p_stage] = from + take.length;
         take.forEach((n, i) => { held[`${claim.p_stage}:${from + i + 1}`] = n; });
         return json(200, take.map((n, i) => ({ work_id: from + i + 1, image_id: n, image_url: n.includes('no-url') ? '' : `http://127.0.0.1:${port}/img/${n}`, user_id: OWNER, vehicle_id: claim.p_stage === 'classifier' ? null : '00000000-0000-4000-8000-0000000000cc', lane: 'live', reason: 'missing', target_version: 1 })));
@@ -296,11 +296,11 @@ test('every model call starts lean and asks for the exact model id', async () =>
 test('a database without the new stages: both claim nothing, the fire is clean, and the heartbeat reading keeps its shape', async () => {
   await withStandIns(['a-ok.jpg'], ({ calls, summary, result }) => {
     assert.equal(result.code, 0);
-    assert.deepEqual(calls.claims.map((c) => [c.p_stage, c.p_limit]), [['classifier', 20], ['deep_reading', 2], ['keyed_values', 25]],
-      'first reads, then deep readings (default 20, claimed 2 x concurrency a call), then keyed values (default 60, claimed 25 a call)');
+    assert.deepEqual(calls.claims.map((c) => [c.p_stage, c.p_limit]), [['classifier', 20], ['photo_work', 2], ['deep_reading', 2], ['keyed_values', 25]],
+      'first reads, then work readings (default 10), then deep readings (default 20, claimed 2 x concurrency a call), then keyed values (default 60, claimed 25 a call)');
     assert.deepEqual([summary.frames, summary.accepted, summary.receipts, summary.stopped], [1, 1, 1, null], 'the existing top-level fields keep their meaning');
-    assert.deepEqual(Object.keys(summary.stages), ['deep_reading', 'keyed_values']);
-    for (const stage of ['deep_reading', 'keyed_values']) {
+    assert.deepEqual(Object.keys(summary.stages), ['photo_work', 'deep_reading', 'keyed_values']);
+    for (const stage of ['photo_work', 'deep_reading', 'keyed_values']) {
       const s = summary.stages[stage];
       assert.deepEqual([s.claimed, s.started, s.receipts, s.receipt_errors, s.claim_error, s.skipped, s.stopped], [0, 0, 0, 0, null, null, null], `${stage}: a quiet no-op`);
     }
