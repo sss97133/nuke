@@ -479,3 +479,10 @@ test('a CLI that cannot start lean keeps the first reads as they were and waits 
     assert.ok(calls.claims.some((c) => c.p_stage === 'keyed_values'), 'keyed values need no model');
   }, { oldCli: true });
 });
+
+test('the person\'s switch off: a fire starts no first read, however many wait', async () => {
+  await withStandIns(['a-ok.jpg'], ({ calls, summary }) => {
+    assert.equal(summary.start, 0);
+    assert.deepEqual([calls.claims.length, calls.prompts, calls.receipts.length], [0, 0, 0]);
+  }, { extraArgs: ['--probe'], queued: 3, readLastHour: 12, readingOn: false });
+});
