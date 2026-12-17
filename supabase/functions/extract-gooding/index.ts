@@ -843,7 +843,7 @@ export async function saveToDatabase(
     if (resolvedSeries) obsFields.series = resolvedSeries;
     if (resolvedTrim) obsFields.trim = resolvedTrim;
     if (resolvedBodyStyle) obsFields.body_style = resolvedBodyStyle;
-    await writeObservation(supabase, {
+    await writeObservation(supabase, { writer: "extract-gooding",
       vehicleId,
       source: { platform: "gooding", url: extracted.url, trustScore: 0.9 },
       fields: obsFields,

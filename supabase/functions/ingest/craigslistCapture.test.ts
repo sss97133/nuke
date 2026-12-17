@@ -432,7 +432,7 @@ Deno.test("the writer is told which columns to leave alone only for a vehicle ju
 
 Deno.test("the shared writer without testimonyOnly behaves as it always did: every field gets a receipt and evidence", async () => {
   const w = world();
-  await writeObservation(w.client, {
+  await writeObservation(w.client, { writer: "ingest",
     vehicleId: VEHICLE, source: { platform: "craigslist", url: URL1 },
     fields: { mileage: 96213, transmission: "Manual", drivetrain: "4WD" }, observationKind: "listing", extractionMethod: "html_parse",
   });
@@ -442,7 +442,7 @@ Deno.test("the shared writer without testimonyOnly behaves as it always did: eve
 
 Deno.test("the shared writer with testimonyOnly: the observation keeps every field, the vehicle and the evidence skip the named ones", async () => {
   const w = world();
-  await writeObservation(w.client, {
+  await writeObservation(w.client, { writer: "ingest",
     vehicleId: VEHICLE, source: { platform: "craigslist", url: URL1 },
     fields: { mileage: 96213, transmission: "Manual", drivetrain: "4WD" }, observationKind: "listing", extractionMethod: "html_parse",
     testimonyOnly: ["mileage", "transmission"],

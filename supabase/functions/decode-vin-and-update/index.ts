@@ -62,7 +62,7 @@ Deno.serve(async (req) => {
       }
       for (const key of Object.keys(fields)) if (fields[key] == null) delete fields[key]
       const writer = createClient(Deno.env.get('SUPABASE_URL') ?? '', projectSecretKey() ?? '', { auth: { persistSession: false } })
-      const written = await writeObservation(writer, {
+      const written = await writeObservation(writer, { writer: "decode-vin-and-update",
         vehicleId: vehicle_id,
         source: { platform: 'gm_vin_chart', url: local.rule_source, trustScore: 0.9 },
         fields,
@@ -313,7 +313,7 @@ Deno.serve(async (req) => {
     {
       const obsFields: Record<string, any> = { ...decoded };
       if (vin) obsFields.vin = vin;
-      writeObservation(supabase, {
+      writeObservation(supabase, { writer: "decode-vin-and-update",
         vehicleId: vehicle_id,
         source: { platform: "nhtsa", url: `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVin/${vin}`, trustScore: 0.95 },
         fields: obsFields,

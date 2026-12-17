@@ -1149,7 +1149,7 @@ async function saveVehicle(
     for (const [k, v] of Object.entries(cleanData)) {
       if (v != null && !obsSkip.has(k)) obsFields[k] = v;
     }
-    writeObservation(supabase, {
+    writeObservation(supabase, { writer: "extract-barrett-jackson",
       vehicleId,
       source: { platform: "barrett-jackson", url: vehicle.url || "", trustScore: 0.75 },
       fields: obsFields,

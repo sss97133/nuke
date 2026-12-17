@@ -961,7 +961,7 @@ Deno.serve(async (req) => {
         if (extracted.drivetrain) obsFields.drivetrain = extracted.drivetrain;
         if (extracted.engine) obsFields.engine_size = extracted.engine;
         if (extracted.body_style) obsFields.body_style = extracted.body_style;
-        writeObservation(supabase, {
+        writeObservation(supabase, { writer: "extract-ebay-motors",
           vehicleId: vehicle_id,
           source: { platform: "bat", url: extracted.url, trustScore: 0.6 },
           fields: obsFields,
