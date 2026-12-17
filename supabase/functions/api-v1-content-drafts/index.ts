@@ -9,9 +9,11 @@
  * (approve_agent_content_draft), which no key can call.
  *
  * Body: { pattern_key, blanks: { <name>: { value, unit?, source_reader?, source_row_ids?, reader_args?, sample_size? } },
- *         model?, vehicle_id?, image_ids? }
+ *         model?, vehicle_id?, image_ids?, sources? }
  * vehicle_id: the car a post is about (the key's person must own or manage it); image_ids: photos of that car, in order,
- * each confirmed on it by that person (agent_content_photo_admissible). A market post has neither.
+ * each picked for it by that person (owner_confirmed_photo). A market post has neither.
+ * sources: what the post cites in its comments, [{ label, url|null, source, n|null, date_from, date_to }]; the database
+ * requires at least one whenever the post shows a number and checks each entry's shape.
  */
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { authenticateWriter, writeAuthResponse } from "../_shared/writeGuard.ts";
@@ -59,6 +61,7 @@ Deno.serve(async (req) => {
       || !body.image_ids.every((x) => typeof x === "string" && UUID.test(x)))) {
     return json({ error: "image_ids must be at most 20 uuids" }, 400);
   }
+  if (body.sources !== undefined && !Array.isArray(body.sources)) return json({ error: "sources must be an array" }, 400);
 
   const url = Deno.env.get("SUPABASE_URL");
   const key = projectSecretKey();
@@ -71,6 +74,7 @@ Deno.serve(async (req) => {
     p_model: (body.model as string | undefined) ?? null,
     p_vehicle_id: (body.vehicle_id as string | undefined) ?? null,
     p_image_ids: (body.image_ids as string[] | undefined) ?? null,
+    p_sources: (body.sources as unknown[] | undefined) ?? [],
   });
   if (error) {
     const status = STATUS_BY_CODE[error.code ?? ""] ?? 500;
