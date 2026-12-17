@@ -40,10 +40,61 @@ final class StartCarTests: XCTestCase {
     func testTheGuestTripwireSeesALibraryPhoto() {
         let id = "9F983DBA-EC35-42B8-8773-B597CF782EDD/L0/001"
         let body = try? JSONEncoder().encode(["p_asset": id])
-        XCTAssertTrue(FixtureURLProtocol.namesALibraryPhoto(nil, body), "escaped slashes")
+        XCTAssertTrue(LibraryPhotoGuard.namesAPhoto(nil, body), "escaped slashes")
         let query = URL(string: "http://x/rest/v1/vehicle_images?uuid=in.(\(id.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!))")
-        XCTAssertTrue(FixtureURLProtocol.namesALibraryPhoto(query, nil))
-        XCTAssertFalse(FixtureURLProtocol.namesALibraryPhoto(URL(string: "http://x/9F983DBA-EC35-42B8-8773-B597CF782EDD"), nil))
+        XCTAssertTrue(LibraryPhotoGuard.namesAPhoto(query, nil))
+        XCTAssertFalse(LibraryPhotoGuard.namesAPhoto(URL(string: "http://x/9F983DBA-EC35-42B8-8773-B597CF782EDD"), nil))
+    }
+
+    /// Through a real URLSession, the way the Supabase client sends: the named photo is refused, everything else goes out.
+    func testTheGuardRefusesANamedPhotoAndNothingElse() async throws {
+        final class Net: URLProtocol, @unchecked Sendable {
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LibraryPhotoGuard.self, Net.self]
+        let session = URLSession(configuration: config)
+        var named = URLRequest(url: URL(string: "http://nuke.test/rest/v1/rpc/get_owner_image_verdicts")!)
+        named.httpMethod = "POST"
+        named.httpBody = try JSONEncoder().encode(["p_uuids": ["9F983DBA-EC35-42B8-8773-B597CF782EDD/L0/001"]])
+        do { _ = try await session.data(for: named); XCTFail("the named photo went out") } catch { XCTAssertEqual((error as? URLError)?.code, .dataNotAllowed) }
+        var plain = named
+        plain.httpBody = try JSONEncoder().encode(["p_text": "1995 Land Rover Defender 90"])
+        _ = try await session.data(for: plain)
+
+        LibraryPhotoGuard.sharingAccount.withLock { $0 = "owner" }
+        defer { LibraryPhotoGuard.sharingAccount.withLock { $0 = nil } }
+        XCTAssertFalse(LibraryPhotoGuard.refuses(named, account: "owner"))
+        XCTAssertTrue(LibraryPhotoGuard.refuses(named, account: "guest"), "one account's yes is not another's")
+        XCTAssertTrue(LibraryPhotoGuard.refuses(named, account: nil))
+    }
+
+    func testSharingTellsTheGuardWhoseLibraryMaySend() async {
+        var user = "owner", told: [String?] = []
+        let sharing = PhotoSharing(announce: { told.append($0) }, defaults: defaults(), currentUser: { user },
+                                   fetch: { .init(way: "library", sends_unpicked: user == "owner") })
+        _ = await sharing.allowsLibrary()
+        XCTAssertEqual(told.last, "owner")
+        user = "guest"
+        _ = await sharing.allowsLibrary()
+        XCTAssertEqual(told.last, .some(nil))
+    }
+
+    func testSkipsAreNotCarriedToTheNextAccount() {
+        var user = "a"
+        let reporter = CaptureLedgerReporter(currentUser: { user })
+        let reason = CaptureLedgerWords.allowedReasons.sorted()[0]
+        reporter.record(assetId: "one", reason: reason, takenAt: nil)
+        XCTAssertEqual(reporter.pending.count, 1)
+        user = "b"
+        reporter.record(assetId: "two", reason: reason, takenAt: nil)
+        XCTAssertEqual(reporter.pending.map(\.asset_id), ["two"])
     }
 
     func testTheLastAnswerHoldsOffline() async {

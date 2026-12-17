@@ -9,7 +9,7 @@ import Supabase
 
 @MainActor
 final class PhotoSharing: ObservableObject {
-    static let shared = PhotoSharing()
+    static let shared = PhotoSharing(announce: { account in LibraryPhotoGuard.sharingAccount.withLock { $0 = account } })
 
     struct Reply: Decodable, Equatable {
         let way: String
@@ -21,17 +21,21 @@ final class PhotoSharing: ObservableObject {
     /// `unknown` until the server has answered once on this phone. Another account's answer reads as unknown, so a new
     /// person signing in on a shared phone is never routed or sent as the last one.
     var state: State { account != nil && account == currentUser() ? answer : .unknown }
-    @Published private var answer: State = .unknown
+    @Published private var answer: State = .unknown { didSet { announce(answer == .library ? account : nil) } }
+    /// Told which account shares its library, or nil, at every change.
+    private let announce: (String?) -> Void
     private var account: String?
     private let defaults: UserDefaults
     private let currentUser: () -> String?
     private let fetch: () async throws -> Reply
 
-    init(defaults: UserDefaults = .standard,
+    init(announce: @escaping (String?) -> Void = { _ in },
+         defaults: UserDefaults = .standard,
          currentUser: @escaping () -> String? = { SupabaseService.currentUserId },
          fetch: @escaping () async throws -> Reply = {
              try await SupabaseService.client.rpc("my_photo_sharing").execute().value
          }) {
+        self.announce = announce
         self.defaults = defaults
         self.currentUser = currentUser
         self.fetch = fetch

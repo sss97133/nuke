@@ -38,7 +38,7 @@ final class StartCarUITests: XCTestCase {
         keep("4-picker", app)
     }
 
-    /// Full access to Photos is not consent to send. The fixture backend ends the app on any request that names a library photo.
+    /// Full access to Photos is not consent to send. The fixture backend logs any request that names a library photo.
     func testFullAccessNamesNoLibraryPhotoToTheServer() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
@@ -63,8 +63,19 @@ final class StartCarUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Photo info"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.staticTexts["Photo connections"].waitForExistence(timeout: 4), "its groups come from the server")
         keep("5-photo", app)
+        app.buttons["Photo info"].tap()
+        _ = app.wait(for: .notRunning, timeout: 4)
+        keep("7-info", app)
+        app.swipeDown(velocity: .fast)
         app.buttons["Close"].tap()
-        if app.buttons["Days"].waitForExistence(timeout: 4) { app.buttons["Days"].tap() }
+        XCTAssertTrue(app.buttons["Days"].waitForExistence(timeout: 8), app.debugDescription)
+        app.buttons["Days"].tap()
+        let day = app.buttons.matching(NSPredicate(format: "label MATCHES %@", ".*day, .*[0-9]{4}.*")).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 15), app.debugDescription)
+        day.tap()
+        XCTAssertTrue(app.navigationBars["Days"].waitForNonExistence(timeout: 8), "a day is open, not the list")
+        _ = app.wait(for: .notRunning, timeout: 4)
+        keep("8-day", app)
         XCUIDevice.shared.press(.home)
         app.activate()
         // Long enough for the foreground pass and the album pass that waits three seconds.

@@ -135,10 +135,20 @@ final class CaptureLedgerReporter {
     private let defaults = UserDefaults.standard
     var device: String { "\(UIDevice.current.model) \(UIDevice.current.systemVersion)" }
 
-    init() {}
+    private let currentUser: () -> String?
+    private var account: String?
+
+    init(currentUser: @escaping () -> String? = { SupabaseService.currentUserId }) { self.currentUser = currentUser }
+
+    /// What one person's library skipped is never reported under the next person to sign in.
+    private func adoptAccount() {
+        let user = currentUser()
+        if user != account { account = user; pending = []; reported = [:] }
+    }
 
     /// Queues one skip. Nothing leaves the phone until `flush()`; a repeat of the same decision is dropped.
     func record(assetId: String, reason: String, takenAt: Date?) {
+        adoptAccount()
         guard CaptureLedgerWords.allowedReasons.contains(reason), reported[assetId] != reason else { return }
         reported[assetId] = reason
         pending.append(CaptureSkipRow(asset_id: assetId, reason: reason, taken_at: takenAt.map(iso.string(from:)),
@@ -147,6 +157,7 @@ final class CaptureLedgerReporter {
 
     /// Sends what is queued, 500 at a time. A failure keeps the rows for the next pass.
     func flush() async {
+        adoptAccount()
         guard !pending.isEmpty, SupabaseService.currentUserId != nil else { return }
         struct Params: Encodable { let p_skips: [CaptureSkipRow] }
         while !pending.isEmpty {
