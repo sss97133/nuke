@@ -370,6 +370,16 @@ Standing rules the code carries:
   Calendar and roster failures retain prior results and offer retry; no read triggers intake or inference.
 - **Coverage on every counter.** A count without its population and clock is not shown; say "unknown"
   instead of guessing (fleet-relative reporting, `docs/ledger/theory/data-machine.md`).
+- **Photo days are minute 1.** After the last site decision, ignition shows the person's photographed days before
+  anything uploads (`PhotoDays.swift` folds, `PhotoDaysView.swift` draws; Continue is the only way on to the app and
+  the backfill). The fold reads every image's creationDate and location on-device, off the main thread: a day is a
+  local calendar day with a counted photo, a stretch is photos with no gap over 90 minutes (first and last photo,
+  never hours worked), and only photos inside a confirmed site (`SiteStore.sites`, never the `Config.shopLocations`
+  fallback) count; with no site, no located photo or none at a site, every dated photo counts as a photo day.
+  Dates before 2000 or ahead of now are set aside as undated. Years are rows of `DaySquares` (54 Monday-first week
+  columns, one heat scale); a tap opens that day's own library photos. Profile → Photo days re-reads and reuses it.
+  `NUKE_DEBUG_SCREEN=photo-days` (with `NUKE_DEBUG_SITE=lat,lon,radius`, `NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd`) opens it
+  over the simulator's own library.
 - **No fabricated data anywhere,** including DEBUG builds and screenshots (`docs/design/CONSTRAINTS.md` C0).
   DEBUG-only deep links (`NUKE_DEBUG_*`, `NukeCaptureApp.swift`) drive the screenshot loop and are compiled
   out of Release: `NUKE_DEBUG_VEHICLE_ID=<uuid>` roots on a profile as anon, `NUKE_DEBUG_SCREEN=app|

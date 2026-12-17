@@ -413,6 +413,14 @@ struct ProfileView: View {
                 }
                 .navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityIdentifier("profile.research")
+                // Photographed days, read from this phone's library on-device (PhotoDaysView.swift).
+                NavigationLink {
+                    PhotoDaysScreen()
+                } label: {
+                    Label("Photo days", systemImage: "square.grid.3x3")
+                }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityIdentifier("profile.photodays")
             }
 
             // LIVE NOW — the owner's own live auction, joined from listing_exports to the

@@ -36,8 +36,9 @@ struct IgnitionView: View {
                     ScanScreen(engine: engine)
                 case .site:
                     SiteScreen(engine: engine)
-                case .empty:
-                    EmptyScreen(engine: engine)
+                case .days:
+                    // What the scan found, before anything uploads. Continue finishes ignition.
+                    DaysScreen(engine: engine)
                 case .denied:
                     DeniedScreen(engine: engine)
                 case .limited:
@@ -96,47 +97,16 @@ private struct IntroScreen: View {
     }
 }
 
-// ─── Empty: the scan found no located photos — the truth, not a blank app ───
+// ─── Days: the photo days the scan found; Continue starts the app ───────────
 
-private struct EmptyScreen: View {
+private struct DaysScreen: View {
     @ObservedObject var engine: IgnitionEngine
 
     var body: some View {
-        List {
-            Section {
-                Text("No located photos found.")
-                    .font(.title3.weight(.medium))
-            } footer: {
-                Text("Nuke finds your shop from photo location data. Turn it on for your camera — Settings › Privacy › Location Services › Camera › While Using — then shoot a few photos at your work site.")
-            }
-            Section {
-                LabeledContent("Scanned") {
-                    Text("\(engine.totalToRead)").monospacedDigit()
-                }
-                LabeledContent("Located") {
-                    Text("0").monospacedDigit()
-                }
-            }
-            Section {
-                Button {
-                    engine.continueFromEmpty()
-                } label: {
-                    Text("Continue")
-                        .frame(maxWidth: .infinity)
-                        .fontWeight(.semibold)
-                }
-                .buttonStyle(.borderedProminent)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-        }
-        .task {
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-IgnitionDemoWalk") {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                engine.continueFromEmpty()
-            }
-            #endif
+        if let days = engine.photoDays {
+            PhotoDaysView(days: days, onContinue: { engine.continueFromDays() })
+        } else {
+            PhotoDaysReading()
         }
     }
 }
