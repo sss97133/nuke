@@ -589,7 +589,7 @@ Deno.serve(async (req) => {
               obsTrust = Number(match.base_trust_score) || undefined;
             }
           } catch (_) { /* fall through to generic source, writer default trust */ }
-          writeObservation(supabase, {
+          writeObservation(supabase, { writer: "extract-vehicle-data-ai",
             vehicleId,
             source: { platform: obsPlatform, url, ...(obsTrust ? { trustScore: obsTrust } : {}) },
             fields: obsFields,

@@ -1185,7 +1185,7 @@ async function saveVehicle(
     for (const [k, v] of Object.entries(cleanData)) {
       if (v != null && !skipKeys.has(k)) obsFields[k] = v;
     }
-    writeObservation(supabase, {
+    writeObservation(supabase, { writer: "extract-mecum",
       vehicleId,
       source: { platform: "mecum", url: vehicle.url || "", trustScore: 0.8 },
       fields: obsFields,
@@ -1645,7 +1645,7 @@ Deno.serve(async (req) => {
           };
           if (l.result === "sold") fields.sale_price = l.price; else if (l.result === "bid-goes-on") fields.high_bid = l.price;
           const clean = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && v !== undefined));
-          const r = await writeObservation(supabase, {
+          const r = await writeObservation(supabase, { writer: "extract-mecum",
             vehicleId: vehicleIdFor.get(l.lot_id)!,
             source: { platform: "mecum", url: l.url, trustScore: INDEX_TRUST },
             fields: clean,

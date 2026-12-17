@@ -305,7 +305,7 @@ export async function landCraigslistCapture(
     if (Object.keys(fields).length === 0 && !sourceDescription) return landing;
 
     const result = await withTimeout(
-      deps.writeObservation(deps.supabase, {
+      deps.writeObservation(deps.supabase, { writer: "ingest",
         vehicleId,
         source: { platform: "craigslist", url: listingUrl, ...(capture.post_id ? { sourceIdentifier: capture.post_id } : {}) },
         fields,

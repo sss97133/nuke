@@ -2185,7 +2185,7 @@ Deno.serve(async (req) => {
       if (essentials.engine) obsFields.engine_size = essentials.engine;
       if (essentials.drivetrain) obsFields.drivetrain = essentials.drivetrain;
       if (bestBodyStyle) obsFields.body_style = bestBodyStyle;
-      writeObservation(supabase, {
+      writeObservation(supabase, { writer: "extract-bat-core",
         vehicleId,
         source: { platform: "bat", url: listingUrlCanonical, trustScore: 0.85 },
         fields: obsFields,

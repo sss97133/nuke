@@ -212,7 +212,7 @@ export async function saveVehicle(
     if (resolvedTrim) obsFields.trim = resolvedTrim;
     if (resolvedBodyStyle) obsFields.body_style = resolvedBodyStyle;
     if (vehicle.sold_price) obsFields.sale_price = vehicle.sold_price;
-    deps.writeObservation(supabase, {
+    deps.writeObservation(supabase, { writer: "extract-rmsothebys",
       vehicleId: resolvedId,
       source: { platform: RM_PLATFORM, url: vehicle.url, trustScore: 0.85 },
       fields: obsFields,
@@ -288,7 +288,7 @@ export async function saveVehicle(
       if (resolvedBodyStyle) obsFields.body_style = resolvedBodyStyle;
       if (vehicle.sold_price) obsFields.sale_price = vehicle.sold_price;
       if (vehicle.lot_number) obsFields.lot_number = vehicle.lot_number;
-      deps.writeObservation(supabase, {
+      deps.writeObservation(supabase, { writer: "extract-rmsothebys",
         vehicleId,
         source: { platform: RM_PLATFORM, url: vehicle.url, trustScore: 0.85 },
         fields: obsFields,

@@ -223,7 +223,7 @@ async function landLot(sb: Sb, lot: JoopiterLot, o: { runId: string; auctionName
     if (lot.exteriorColor) fields.color = lot.exteriorColor;
     if (lot.interiorColor) fields.interior_color = lot.interiorColor;
     if (lot.transmission) fields.transmission = lot.transmission;
-    await writeObservation(sb, {
+    await writeObservation(sb, { writer: "extract-joopiter",
       vehicleId, source: { platform: PLATFORM, url: lot.url, trustScore: 0.8 }, fields, observationKind: phase === 'sold' ? 'sale_result' : 'listing',
       extractionMethod: 'next_flight_parse', sourceSnapshotId: o.snapshotId ?? undefined,
     }).catch((e: unknown) => console.warn(`[joopiter] observation write failed for ${vehicleId}: ${e instanceof Error ? e.message : e}`));

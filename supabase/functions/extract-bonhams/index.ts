@@ -1205,7 +1205,7 @@ async function landLotPage(
   if (page.chassis) obsFields.chassis_number = page.chassis;
   if (page.engine_number) obsFields.engine_number = page.engine_number;
 
-  await writeObservation(supabase, {
+  await writeObservation(supabase, { writer: "extract-bonhams",
     vehicleId: ev.vehicle_id,
     source: { platform: "bonhams", url: ev.source_url, trustScore: 0.9, sourceIdentifier: ev.source_listing_id },
     fields: obsFields,
@@ -1442,7 +1442,7 @@ async function saveVehicle(
     for (const [k, v] of Object.entries(vehicleData)) {
       if (v != null && !obsSkip.has(k)) obsFields[k] = v;
     }
-    const obsPromise = writeObservation(supabase, {
+    const obsPromise = writeObservation(supabase, { writer: "extract-bonhams",
       vehicleId: targetId,
       source: { platform: "bonhams", url: extracted.url, trustScore: 0.9, sourceIdentifier: extracted.event_key },
       fields: obsFields,

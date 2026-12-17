@@ -234,7 +234,7 @@ Deno.serve(async (req: Request) => {
         for (const [k, v] of Object.entries(vehicleData)) {
           if (v != null && !skipKeys.has(k)) obsFields[k] = v;
         }
-        writeObservation(supabase, {
+        writeObservation(supabase, { writer: "extract-jamesedition",
           vehicleId,
           source: { platform: 'jamesedition', url: extracted.url || url, trustScore: 0.6 },
           fields: obsFields,

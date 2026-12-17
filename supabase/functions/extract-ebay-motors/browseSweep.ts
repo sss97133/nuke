@@ -189,7 +189,7 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
   } else { outcome = "blip"; rep.blips++; }
 
   // 3. the observation (vehicleId null => an unresolved listing, retained and not guessed)
-  const obs = await writeObservation(supabase, {
+  const obs = await writeObservation(supabase, { writer: "extract-ebay-motors",
     vehicleId, unresolved: vehicleId === null,
     source: { platform: PLATFORM, url: landing.url, sourceIdentifier: landing.listingKey },
     fields: landing.obsFields, observationKind: "listing", extractionMethod: opts.method ?? METHOD, observedAt: now,
