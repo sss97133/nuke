@@ -76,15 +76,15 @@ ON CONFLICT (user_id) DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.my_photo_sharing() RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
-DECLARE uid uuid := auth.uid(); v_way text;
+DECLARE uid uuid := auth.uid(); v_way text; v_basis text;
 BEGIN
   IF uid IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
-  SELECT c.way INTO v_way FROM public.photo_sharing_choices c WHERE c.user_id = uid;
+  SELECT c.way, c.basis INTO v_way, v_basis FROM public.photo_sharing_choices c WHERE c.user_id = uid;
   v_way := coalesce(v_way, 'by_hand');
   RETURN (SELECT jsonb_build_object('way', w.way, 'reads_library', w.reads_library, 'sends_unpicked', w.sends_unpicked)
             FROM public.photo_intake_ways w WHERE w.way = v_way)
     || jsonb_build_object('ways', (SELECT jsonb_agg(jsonb_build_object('way', w.way, 'label', w.label,
-         'what_it_does', w.what_it_does, 'risk', w.risk, 'is_open', w.is_open OR w.way = v_way) ORDER BY w.sort)
+         'what_it_does', w.what_it_does, 'risk', w.risk, 'is_open', w.is_open OR w.way = v_way OR (w.way = 'library' AND v_basis IS NOT DISTINCT FROM 'already_sending')) ORDER BY w.sort)
          FROM public.photo_intake_ways w));
 END $$;
 
@@ -96,11 +96,13 @@ BEGIN
     RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.photo_intake_ways w WHERE w.way = p_way
-                  AND (w.is_open OR EXISTS (SELECT 1 FROM public.photo_sharing_choices c WHERE c.user_id = uid AND c.way = p_way))) THEN
+                  AND (w.is_open OR EXISTS (SELECT 1 FROM public.photo_sharing_choices c WHERE c.user_id = uid
+                        AND (c.way = p_way OR (p_way = 'library' AND c.basis = 'already_sending'))))) THEN
     RAISE EXCEPTION 'that way is not open' USING ERRCODE = '22023';
   END IF;
+  -- basis stays as it was: a person whose phone already sent its library can turn it off and on again
   INSERT INTO public.photo_sharing_choices AS c (user_id, way, basis) VALUES (uid, p_way, 'person')
-  ON CONFLICT (user_id) DO UPDATE SET way = excluded.way, basis = 'person', chosen_at = now() WHERE c.way <> excluded.way;
+  ON CONFLICT (user_id) DO UPDATE SET way = excluded.way, chosen_at = now() WHERE c.way <> excluded.way;
   RETURN public.my_photo_sharing();
 END $$;
 

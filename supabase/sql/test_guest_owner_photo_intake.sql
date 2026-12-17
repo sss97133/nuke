@@ -49,6 +49,7 @@ SELECT pg_temp.raises($$SELECT set_photo_sharing('library')$$, 'automatic is clo
 SELECT pg_temp.raises($$SELECT set_photo_sharing('helper')$$, 'the helper is closed until it is measured');
 SELECT pg_temp.be(1);
 SELECT pg_temp.ok(set_photo_sharing('by_hand') @> '{"way":"by_hand"}', 'anyone can turn it down to by hand');
+SELECT pg_temp.ok(set_photo_sharing('library') @> '{"way":"library"}', 'and a phone that was already sending can turn it back on');
 SELECT pg_temp.be(NULL);
 SELECT pg_temp.raises('SELECT my_photo_sharing()', 'signed out reads nothing');
 SELECT pg_temp.raises($$SELECT start_my_vehicle('1995 Land Rover Defender')$$, 'signed out starts nothing');
