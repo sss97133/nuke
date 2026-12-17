@@ -12,10 +12,17 @@ struct PhotoDaysView: View {
     let days: PhotoDays
     /// Ignition's Continue; nil on Profile.
     var onContinue: (() -> Void)? = nil
+    /// What Continue starts (PhotoDaysWords.continueNote), said beside the button.
+    var continueNote: String? = nil
     /// A sentence about what the read could see (limited access), shown under the counts.
     var note: String? = nil
 
     @State private var picked: PickedDay?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// At accessibility sizes the note would fill the screen above the pinned button, so it moves into the list,
+    /// right under the counts; the button stays pinned.
+    private var noteInList: Bool { typeSize.isAccessibilitySize }
 
     struct PickedDay: Identifiable {
         let day: Int
@@ -79,7 +86,27 @@ struct PhotoDaysView: View {
                     }
                 }
             } footer: {
-                Text([PhotoDaysWords.footer(days), note].compactMap { $0 }.joined(separator: " "))
+                Text([PhotoDaysWords.footer(days, firstRun: onContinue != nil), note].compactMap { $0 }
+                    .joined(separator: " "))
+            }
+
+            if onContinue != nil, noteInList, let continueNote {
+                Section {
+                    Text(continueNote)
+                        .font(.footnote)
+                        .accessibilityIdentifier("photodays.continuenote")
+                }
+            }
+
+            if let help = PhotoDaysWords.locationHelp(days) {
+                Section {
+                    Text(help)
+                        .font(.footnote)
+                        .accessibilityIdentifier("photodays.locationhelp")
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                }
             }
 
             ForEach(rows) { row in
@@ -104,18 +131,28 @@ struct PhotoDaysView: View {
                     }
                 }
             }
-
+        }
+        // The first run's way in stays on screen however many years there are.
+        .safeAreaInset(edge: .bottom) {
             if let onContinue {
-                Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !noteInList, let continueNote {
+                        Text(continueNote)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("photodays.continuenote")
+                    }
                     Button(action: onContinue) {
                         Text("Continue")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(NukePrimaryButtonStyle())
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
                     .accessibilityIdentifier("photodays.continue")
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.bar)
             }
         }
         .sheet(item: $picked) { p in
@@ -221,7 +258,7 @@ struct PhotoDaySheet: View {
                             }
                         }
                     }
-                    if stretches.contains(where: { $0.offset != nil }) {
+                    if stretches.contains(where: { $0.zone != nil }) {
                         Text("Times are estimated from where each photo was taken.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -258,8 +295,9 @@ struct PhotoDaysReading: View {
     }
 }
 
-/// Profile → Photo days: the same view, from a fresh on-device read of the library's metadata and the
-/// confirmed sites. Nothing is uploaded or sent.
+/// Profile → Photo days: the same view, from a fresh on-device read of the library's metadata and the sites
+/// stored on this phone. Asks for Photos access only when opened; reads on the phone; starts no request, sync,
+/// backfill or upload. Any send added here must first pass `await PhotoSharing.shared.allowsLibrary()`.
 struct PhotoDaysScreen: View {
     /// The confirmed sites; nil reads SiteStore (never the upload gate's hardcoded fallback).
     var sites: [Site]? = nil
@@ -302,7 +340,8 @@ struct PhotoDaysScreen: View {
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status == .notDetermined { status = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
         guard status == .authorized || status == .limited else { load = .off; return }
-        let days = await PhotoDaysReader.load(sites: sites ?? SiteStore.shared.sites)
+        // Stored sites only: SiteStore.shared would pull server sites and geocode. Nothing here is sent.
+        let days = await PhotoDaysReader.load(sites: sites ?? SiteStore.storedSites())
         load = .loaded(days, limited: status == .limited)
     }
 }

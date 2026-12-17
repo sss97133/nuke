@@ -104,7 +104,8 @@ private struct DaysScreen: View {
 
     var body: some View {
         if let days = engine.photoDays {
-            PhotoDaysView(days: days, onContinue: { engine.continueFromDays() })
+            PhotoDaysView(days: days, onContinue: { engine.continueFromDays() },
+                          continueNote: PhotoDaysWords.continueNote(sitesConfirmed: engine.continueUploadsSites))
         } else {
             PhotoDaysReading()
         }

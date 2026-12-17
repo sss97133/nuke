@@ -203,6 +203,11 @@ struct NukeCaptureApp: App {
                     // Photo days from the simulator's own library, anon, no session, nothing sent.
                     // NUKE_DEBUG_SITE=lat,lon,radiusMeters stands in for one confirmed site.
                     NavigationStack { PhotoDaysScreen(sites: DebugPhotoDaysSite.sites) }
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "ignition-days" {
+                    // The first run's photo-days step over the simulator's library: no session, no site write,
+                    // and Continue does nothing (IgnitionEngine.debugShowDays).
+                    IgnitionView()
+                        .onAppear { IgnitionEngine.shared.debugShowDays(sites: DebugPhotoDaysSite.sites) }
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "library" {
                     // Actual on-device sources and album passes; no injected account.
                     LibraryView()

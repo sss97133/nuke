@@ -377,11 +377,17 @@ Standing rules the code carries:
   never hours worked), and only photos inside a confirmed site (`SiteStore.sites`, never the `Config.shopLocations`
   fallback) count; with no site, no located photo or none at a site, every dated photo counts as a photo day.
   Dates before 2000 or ahead of now are set aside as undated. A located photo's day and printed clock are where it
-  was taken, estimated as its longitude's nearest hour (PhotoKit hides the capture zone; the phone's zone today would
-  move a library shot elsewhere onto other days); an unlocated photo uses the phone's calendar. Years are rows of `DaySquares` (54 Monday-first week
-  columns, one heat scale); a tap opens that day's own library photos. Profile → Photo days re-reads and reuses it.
-  `NUKE_DEBUG_SCREEN=photo-days` (with `NUKE_DEBUG_SITE=lat,lon,radius`, `NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd`) opens it
-  over the simulator's own library.
+  was taken: inside the contiguous US the longitude's hour picks Eastern, Central, Mountain or Pacific with daylight
+  time, elsewhere a fixed offset (PhotoKit hides the capture zone; the phone's zone today would move a library shot
+  elsewhere onto other days). An unlocated photo uses the phone's calendar. Years are rows of `DaySquares` (54
+  Monday-first week columns, one heat scale); a tap opens that day's own library photos. First run: the footer says
+  no photo has gone up yet, and a pinned Continue says what it starts (`PhotoDaysWords.continueNote`). Profile →
+  Photo days asks for Photos access only when opened, reads `SiteStore.storedSites()` (never `SiteStore.shared`,
+  which fetches and geocodes) and sends nothing; time-only wording never mentions sites, and with no located photo
+  both doors say how to turn on Camera location.
+  `NUKE_DEBUG_SCREEN=photo-days` (with `NUKE_DEBUG_SITE=lat,lon,radius`, `NUKE_DEBUG_PHOTO_YEAR`,
+  `NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd`) opens it over the simulator's own library; `ignition-days` shows the first run's
+  step (no session, no site write, Continue inert).
 - **No fabricated data anywhere,** including DEBUG builds and screenshots (`docs/design/CONSTRAINTS.md` C0).
   DEBUG-only deep links (`NUKE_DEBUG_*`, `NukeCaptureApp.swift`) drive the screenshot loop and are compiled
   out of Release: `NUKE_DEBUG_VEHICLE_ID=<uuid>` roots on a profile as anon, `NUKE_DEBUG_SCREEN=app|

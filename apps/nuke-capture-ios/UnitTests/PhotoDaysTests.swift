@@ -48,7 +48,7 @@ final class PhotoDaysTests: XCTestCase {
         XCTAssertEqual(r.dayCount, 1)
         XCTAssertEqual(r.stretches, [PhotoDays.Stretch(firstID: "a", lastID: "a", start: at(2024, 5, 6), end: at(2024, 5, 6),
                                                        photos: 1, firstDay: day(2024, 5, 6), lastDay: day(2024, 5, 6),
-                                                       offset: -7 * 3600)])
+                                                       zone: TimeZone(identifier: "America/Denver"))])
         XCTAssertEqual(r.longestRun, PhotoDays.Run(days: 1, first: day(2024, 5, 6), last: day(2024, 5, 6)))
         XCTAssertEqual(r.busiestYear?.year, 2024)
         XCTAssertEqual(r.years.map(\.year), [2024])
@@ -114,7 +114,7 @@ final class PhotoDaysTests: XCTestCase {
         let located = PhotoFact(id: "v", date: evening, lat: 36.1701, lon: -115.1401)
         let r = PhotoDays.fold([located], sites: [shop], calendar: atlantic, now: now)
         XCTAssertEqual(r.years[0].days.map(\.day), [day(2024, 1, 10)])
-        XCTAssertEqual(r.stretches[0].offset, -8 * 3600)
+        XCTAssertEqual(r.stretches[0].zone?.identifier, "America/Los_Angeles")
         XCTAssertTrue(PhotoDaysWords.stretch(r.stretches[0], calendar: atlantic).contains("9:30"),
                       PhotoDaysWords.stretch(r.stretches[0], calendar: atlantic))
         // The same instant with no location is the phone's day: the 11th in Atlantic time.
@@ -264,7 +264,9 @@ final class PhotoDaysTests: XCTestCase {
         ]
         var lines: [String] = []
         for r in results {
-            lines += [PhotoDaysWords.headline(r), PhotoDaysWords.footer(r), PhotoDaysWords.photos(r)]
+            lines += [PhotoDaysWords.headline(r), PhotoDaysWords.footer(r, firstRun: true),
+                      PhotoDaysWords.footer(r, firstRun: false), PhotoDaysWords.photos(r)]
+            if let help = PhotoDaysWords.locationHelp(r) { lines.append(help) }
             lines += r.years.map(PhotoDaysWords.yearLine)
             lines += r.stretches.map { PhotoDaysWords.stretch($0, calendar: cal) }
             if let run = r.longestRun { lines.append(PhotoDaysWords.run(run)) }
@@ -279,6 +281,108 @@ final class PhotoDaysTests: XCTestCase {
         }
         XCTAssertEqual(PhotoDaysWords.headline(results[0]), "days at your sites")
         XCTAssertEqual(PhotoDaysWords.headline(results[1]), "photo days")
+    }
+
+    // MARK: Place clocks
+
+    private let vegas = (lat: 36.1701, lon: -115.1401)
+    private var pacific: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        return c
+    }
+    private var atlantic: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/St_Barthelemy")!
+        return c
+    }
+
+    private func vegasFold(_ comps: [DateComponents]) -> PhotoDays {
+        let facts = comps.enumerated().map { i, c in
+            PhotoFact(id: "v\(i)", date: pacific.date(from: c)!, lat: vegas.lat, lon: vegas.lon)
+        }
+        return PhotoDays.fold(facts, sites: [], calendar: atlantic, now: now)
+    }
+
+    func testLasVegasInJulyKeepsDaylightTime() {
+        let r = vegasFold([DateComponents(year: 2025, month: 7, day: 4, hour: 21, minute: 30)])
+        XCTAssertEqual(r.years[0].days.map(\.day), [day(2025, 7, 4)])
+        let words = PhotoDaysWords.stretch(r.stretches[0], calendar: atlantic)
+        XCTAssertTrue(words.contains("9:30"), words)
+    }
+
+    func testLasVegasInJanuaryIsPacificStandard() {
+        let r = vegasFold([DateComponents(year: 2025, month: 1, day: 10, hour: 21, minute: 30)])
+        XCTAssertEqual(r.years[0].days.map(\.day), [day(2025, 1, 10)])
+        let words = PhotoDaysWords.stretch(r.stretches[0], calendar: atlantic)
+        XCTAssertTrue(words.contains("9:30"), words)
+    }
+
+    func testLasVegasJustBeforeAndAfterMidnightInJuly() {
+        // A fixed Pacific-standard offset would put 00:20 PDT on the 4th; daylight time keeps it on the 5th.
+        let r = vegasFold([DateComponents(year: 2025, month: 7, day: 4, hour: 23, minute: 50),
+                           DateComponents(year: 2025, month: 7, day: 5, hour: 0, minute: 20)])
+        XCTAssertEqual(r.years[0].days.map(\.day), [day(2025, 7, 4), day(2025, 7, 5)])
+        XCTAssertEqual(r.stretches.count, 1)
+        XCTAssertEqual(r.stretches(on: day(2025, 7, 5)).count, 1)
+    }
+
+    func testStBarthIsAFixedAtlanticClock() {
+        // 21:30 in St Barth (no daylight time), read on a phone set to Denver: still the 4th, printed 9:30 PM.
+        let taken = atlantic.date(from: DateComponents(year: 2025, month: 7, day: 4, hour: 21, minute: 30))!
+        let r = PhotoDays.fold([PhotoFact(id: "sb", date: taken, lat: 17.8962, lon: -62.8498)], sites: [], calendar: cal, now: now)
+        XCTAssertEqual(r.years[0].days.map(\.day), [day(2025, 7, 4)])
+        XCTAssertEqual(r.stretches[0].zone?.secondsFromGMT(for: taken), -4 * 3600)
+        let words = PhotoDaysWords.stretch(r.stretches[0], calendar: cal)
+        XCTAssertTrue(words.contains("9:30"), words)
+    }
+
+    // MARK: First run and Profile words
+
+    func testNoSiteWordsNeverMentionSites() {
+        let r = PhotoDays.fold([fact("a", at(2024, 1, 2), atSite: false)], sites: [], calendar: cal, now: now)
+        XCTAssertEqual(r.basis, .time(.noSites))
+        for line in [PhotoDaysWords.headline(r), PhotoDaysWords.footer(r, firstRun: true), PhotoDaysWords.footer(r, firstRun: false)] {
+            XCTAssertFalse(line.lowercased().contains("site"), line)
+        }
+    }
+
+    func testProfileNeverClaimsNothingWasUploaded() {
+        let r = PhotoDays.fold([fact("a", at(2024, 1, 2))], sites: [site], calendar: cal, now: now)
+        XCTAssertTrue(PhotoDaysWords.footer(r, firstRun: false).contains("This screen sends nothing."))
+        XCTAssertFalse(PhotoDaysWords.footer(r, firstRun: false).lowercased().contains("uploaded"))
+        XCTAssertTrue(PhotoDaysWords.footer(r, firstRun: true).contains("No photos have been uploaded yet."))
+    }
+
+    func testLocationHelpWhenNoPhotoHasAPlaceWithOrWithoutSites() {
+        let unlocated = [fact("a", at(2024, 1, 2), atSite: nil)]
+        for sites in [[site], []] {
+            let r = PhotoDays.fold(unlocated, sites: sites, calendar: cal, now: now)
+            XCTAssertEqual(r.basis, .time(.noLocatedPhotos))
+            XCTAssertNotNil(PhotoDaysWords.locationHelp(r))
+        }
+        XCTAssertNil(PhotoDaysWords.locationHelp(PhotoDays.fold([fact("a", at(2024, 1, 2))], sites: [site], calendar: cal, now: now)))
+        XCTAssertNil(PhotoDaysWords.locationHelp(PhotoDays.fold([], sites: [], calendar: cal, now: now)))
+    }
+
+    func testContinueNoteSaysWhatContinueStarts() {
+        let withSites = PhotoDaysWords.continueNote(sitesConfirmed: true)
+        let none = PhotoDaysWords.continueNote(sitesConfirmed: false)
+        XCTAssertTrue(withSites.contains("uploads your photos from these sites"), withSites)
+        XCTAssertFalse(none.contains("these sites"), none)
+        for note in [withSites, none] {
+            XCTAssertTrue(note.contains("rough place"), note)
+            XCTAssertTrue(note.contains("pause it in Today"), note)
+        }
+    }
+
+    func testStoredSitesReadsWithoutTheStore() {
+        let defaults = UserDefaults(suiteName: "photodays.storedsites.test")!
+        defaults.removePersistentDomain(forName: "photodays.storedsites.test")
+        XCTAssertEqual(SiteStore.storedSites(defaults), [])
+        defaults.set(try! JSONEncoder().encode([site]), forKey: "confirmedSites")
+        XCTAssertEqual(SiteStore.storedSites(defaults), [site])
+        defaults.removePersistentDomain(forName: "photodays.storedsites.test")
     }
 
     func testStretchWordsAreFirstAndLastPhotoTimes() {

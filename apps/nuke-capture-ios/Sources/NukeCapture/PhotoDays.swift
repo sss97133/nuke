@@ -28,14 +28,24 @@ struct PhotoFact: Sendable, Equatable {
         return abs(lat) <= 90 && abs(lon) <= 180 && !(lat == 0 && lon == 0)
     }
 
-    /// The clock where the photo was taken, estimated as the longitude's nearest hour (seconds from GMT). PhotoKit
-    /// does not expose the capture zone, and the phone's zone today is wrong for a library shot elsewhere (a Las Vegas
-    /// evening read on a phone set to Atlantic time lands on the next day). It can be an hour or two off the legal
-    /// clock (daylight saving; places far from their zone's meridian, e.g. western Kansas), so only photos that
-    /// close to midnight can change day. Nil without a location: those photos use the phone's calendar.
-    var placeOffset: Int? {
-        guard located, let lon else { return nil }
-        return Int((lon / 15).rounded()) * 3600
+    /// The clock where the photo was taken, estimated from its place. PhotoKit does not expose the capture zone, and
+    /// the phone's zone today is wrong for a library shot elsewhere (a Las Vegas evening read on a phone set to
+    /// Atlantic time lands on the next day). Inside the contiguous United States the longitude's hour picks the
+    /// daylight-saving zone (Eastern, Central, Mountain, Pacific); elsewhere it is a fixed offset of that hour (the
+    /// Caribbean keeps no daylight time). Arizona, zone edges (western Kansas is Central, not Mountain) and other
+    /// countries' daylight time stay estimates. Nil without a location: those photos use the phone's calendar.
+    var placeZoneKey: String? {
+        guard located, let lat, let lon else { return nil }
+        let hours = Int((lon / 15).rounded())
+        if (24.4...49.5).contains(lat), (-125.0)...(-66.8) ~= lon, let id = Self.contiguousUS[hours] { return id }
+        return "fixed:\(hours * 3600)"
+    }
+
+    private static let contiguousUS = [-4: "America/New_York", -5: "America/New_York", -6: "America/Chicago",
+                                       -7: "America/Denver", -8: "America/Los_Angeles"]
+
+    static func zone(_ key: String) -> TimeZone? {
+        key.hasPrefix("fixed:") ? Int(key.dropFirst(6)).flatMap { TimeZone(secondsFromGMT: $0) } : TimeZone(identifier: key)
     }
 }
 
@@ -61,8 +71,8 @@ struct PhotoDays: Sendable, Equatable {
         /// Local epoch days of the first and last photo (a stretch can cross midnight).
         let firstDay: Int
         let lastDay: Int
-        /// The first photo's place clock (PhotoFact.placeOffset), for printing its times; nil = the phone's zone.
-        var offset: Int? = nil
+        /// The first photo's place clock (PhotoFact.placeZoneKey), for printing its times; nil = the phone's zone.
+        var zone: TimeZone? = nil
     }
 
     struct Day: Sendable, Equatable {
@@ -157,11 +167,11 @@ struct PhotoDays: Sendable, Equatable {
 
         let basis: Basis
         var counted: [(fact: PhotoFact, date: Date)]
-        if sites.isEmpty {
-            basis = .time(.noSites)
-            counted = dated
-        } else if located == 0 {
+        if located == 0 {
             basis = .time(.noLocatedPhotos)
+            counted = dated
+        } else if sites.isEmpty {
+            basis = .time(.noSites)
             counted = dated
         } else {
             let at = dated.filter { atSite($0.fact) }
@@ -181,15 +191,17 @@ struct PhotoDays: Sendable, Equatable {
         var yearOf: [Int: Int] = [:]
         var stretches: [Stretch] = []
         var open: (firstID: String, lastID: String, start: Date, end: Date, photos: Int, firstDay: Int, lastDay: Int,
-                   offset: Int?)?
-        var zones: [Int: TimeZone] = [:]
+                   zone: TimeZone?)?
+        var zones: [String: TimeZone] = [:]
         for (fact, date) in counted {
             // A located photo's day is the day where it was taken; an unlocated one's is the phone's.
-            let offset = fact.placeOffset
+            var zone: TimeZone?
+            if let key = fact.placeZoneKey {
+                zone = zones[key] ?? PhotoFact.zone(key)
+                zones[key] = zone
+            }
             let c: DateComponents
-            if let offset {
-                let zone = zones[offset] ?? TimeZone(secondsFromGMT: offset) ?? calendar.timeZone
-                zones[offset] = zone
+            if let zone {
                 c = calendar.dateComponents(in: zone, from: date)
             } else {
                 c = calendar.dateComponents([.year, .month, .day], from: date)
@@ -200,18 +212,18 @@ struct PhotoDays: Sendable, Equatable {
             dayIDs[key, default: []].append(fact.id)
 
             if let o = open, date.timeIntervalSince(o.end) <= gap {
-                open = (o.firstID, fact.id, o.start, date, o.photos + 1, o.firstDay, key, o.offset)
+                open = (o.firstID, fact.id, o.start, date, o.photos + 1, o.firstDay, key, o.zone)
             } else {
                 if let o = open {
                     stretches.append(Stretch(firstID: o.firstID, lastID: o.lastID, start: o.start, end: o.end,
-                                             photos: o.photos, firstDay: o.firstDay, lastDay: o.lastDay, offset: o.offset))
+                                             photos: o.photos, firstDay: o.firstDay, lastDay: o.lastDay, zone: o.zone))
                 }
-                open = (fact.id, fact.id, date, date, 1, key, key, offset)
+                open = (fact.id, fact.id, date, date, 1, key, key, zone)
             }
         }
         if let o = open {
             stretches.append(Stretch(firstID: o.firstID, lastID: o.lastID, start: o.start, end: o.end,
-                                     photos: o.photos, firstDay: o.firstDay, lastDay: o.lastDay, offset: o.offset))
+                                     photos: o.photos, firstDay: o.firstDay, lastDay: o.lastDay, zone: o.zone))
         }
 
         // Years, newest first; each year's days oldest first.
@@ -304,18 +316,36 @@ enum PhotoDaysWords {
         }
     }
 
-    static func footer(_ days: PhotoDays) -> String {
-        let base = "From each photo's time and place, read on this phone. Nothing was uploaded."
+    /// Under the counts. The first run says no photo has gone up yet (confirmed sites have); Profile says this
+    /// screen sends nothing (site photos may have synced before, so "nothing was uploaded" would be false there).
+    /// No-site wording never mentions sites: a person who was never asked about one just sees photo days.
+    static func footer(_ days: PhotoDays, firstRun: Bool) -> String {
+        let base = "Read on this phone from each photo's date and place. "
+            + (firstRun ? "No photos have been uploaded yet." : "This screen sends nothing.")
         switch days.basis {
-        case .sites:
-            return base + " Only photos at the sites you confirmed are counted."
-        case .time(.noSites):
-            return base + " No site confirmed, so every dated photo counts. These are photo days."
-        case .time(.noLocatedPhotos):
-            return base + " No photo has a location, so these are photo days by time only."
-        case .time(.noneAtSites):
-            return base + " No photo falls inside your sites, so these are photo days by time only."
+        case .sites: return base + " Only photos at the sites you confirmed count."
+        case .time(.noSites): return base
+        case .time(.noLocatedPhotos): return base + " Your photos have no location, so days are by date only."
+        case .time(.noneAtSites): return base + " None of your photos fall inside your sites, so every dated photo counts."
         }
+    }
+
+    /// How to give new photos a place, when none has one (first run and Profile).
+    static func locationHelp(_ days: PhotoDays) -> String? {
+        guard days.scanned > 0, days.basis == .time(.noLocatedPhotos) else { return nil }
+        return "To record where new photos are taken: Settings › Privacy & Security › Location Services › Camera › While Using."
+    }
+
+    /// Beside the first run's Continue, which calls finishIgnition(): it marks the first run done, sets the sync
+    /// watermark at the scan, and hands the confirmed sites' photos to the backfill. From then on SyncEngine.sync()
+    /// lands every new photo: its time, and either the photo (at a site, which with no confirmed site is the
+    /// Config.shopLocations fallback, or when the on-device check sees a vehicle) or its place to about a kilometre.
+    static func continueNote(sitesConfirmed: Bool) -> String {
+        sitesConfirmed
+            ? "Continue uploads your photos from these sites. After that, each new photo sends its date and rough place, "
+                + "and the photo itself when it was taken at one of your sites or shows a vehicle. You can pause it in Today."
+            : "Continue turns on sync: each new photo sends its date and rough place, and the photo itself when it "
+                + "shows a vehicle or was taken at a shop already listed in the app. You can pause it in Today."
     }
 
     static func yearLine(_ year: PhotoDays.Year) -> String { count(year.days.count, "day") }
@@ -355,7 +385,7 @@ enum PhotoDaysWords {
     static func stretch(_ s: PhotoDays.Stretch, calendar: Calendar = .current) -> String {
         let f = DateFormatter()
         f.calendar = calendar
-        f.timeZone = s.offset.flatMap { TimeZone(secondsFromGMT: $0) } ?? calendar.timeZone
+        f.timeZone = s.zone ?? calendar.timeZone
         f.locale = Locale.current
         f.dateStyle = s.firstDay == s.lastDay ? .none : .short
         f.timeStyle = .short

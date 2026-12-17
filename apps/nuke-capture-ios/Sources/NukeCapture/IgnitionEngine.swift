@@ -141,7 +141,40 @@ final class IgnitionEngine: ObservableObject {
 
     /// Leave the photo days for the app. The only path to finishIgnition(), so
     /// nothing uploads while the person reads what the scan found.
-    func continueFromDays() { finishIgnition() }
+    func continueFromDays() {
+        #if DEBUG
+        if debugDaysOnly { return }   // the screenshot path never finishes ignition
+        #endif
+        finishIgnition()
+    }
+
+    /// Whether Continue hands confirmed sites' photos to the backfill (the words beside the button).
+    var continueUploadsSites: Bool {
+        #if DEBUG
+        if debugDaysOnly { return debugSitesConfirmed }
+        #endif
+        return !confirmed.isEmpty
+    }
+
+    #if DEBUG
+    private var debugDaysOnly = false
+    private var debugSitesConfirmed = false
+
+    /// NUKE_DEBUG_SCREEN=ignition-days: the first run's photo-days step over the simulator's own library, with no
+    /// session, no scan screen, no site confirmation (so no user_sites write) and a Continue that does nothing
+    /// (so no watermark, backfill or sync). DEBUG only.
+    func debugShowDays(sites: [Site]) {
+        debugDaysOnly = true
+        debugSitesConfirmed = !sites.isEmpty
+        photoDays = nil
+        phase = .days
+        Task { @MainActor [weak self] in
+            let days = await PhotoDaysReader.load(sites: sites)
+            guard let self, self.phase == .days else { return }
+            self.photoDays = days
+        }
+    }
+    #endif
 
     // ─── 2. The scan ─────────────────────────────────────────────────────────
     //

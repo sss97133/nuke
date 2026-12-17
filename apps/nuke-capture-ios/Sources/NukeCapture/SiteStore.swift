@@ -29,6 +29,13 @@ final class SiteStore: ObservableObject {
     @Published private(set) var sites: [Site]
 
     private static let key = "confirmedSites"
+
+    /// The confirmed sites as stored on this phone, read without creating the store: `shared` pulls server sites
+    /// and geocodes on first use, and a read-only screen (Photo days) must start no request.
+    nonisolated static func storedSites(_ defaults: UserDefaults = .standard) -> [Site] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([Site].self, from: data)) ?? []
+    }
     private let defaults = UserDefaults.standard
 
     private init() {
