@@ -59,3 +59,29 @@ Deno.test("withWriterHeader leaves the caller's client untouched", () => {
   const own: any = client.from("t");
   assert(own.headers.get("x-nuke-writer") === null, "caller's own builders carry no writer");
 });
+
+// The real supabase-js client: from() returns a query builder without setHeader, so a wrapper that
+// only tags from() sends nothing. This test uses the real client with a fake fetch.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+Deno.test("writeObservation names the writer on requests from the real supabase-js client", async () => {
+  const seen: string[] = [];
+  const fakeFetch = (input: any, init: any) => {
+    const url = typeof input === "string" ? input : input.url;
+    const h = new Headers(init?.headers ?? undefined);
+    seen.push((init?.method ?? "GET") + " " + new URL(url).pathname + " writer=" + h.get("x-nuke-writer"));
+    const body = url.includes("observation_sources")
+      ? JSON.stringify({ id: "s1", base_trust_score: 0.5, supported_observations: ["listing"] })
+      : JSON.stringify(null);
+    return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+  };
+  const c = createClient("https://example.supabase.co", "k", { global: { fetch: fakeFetch as any }, auth: { persistSession: false } });
+  await writeObservation(c, { ...base, fields: { mileage: 1000 }, writer: "extract-mecum" } as any);
+  assert(seen.some((x) => x.startsWith("POST /rest/v1/vehicle_observations")), "observation insert happened: " + seen.join("; "));
+  const unnamed = seen.filter((x) => !x.endsWith("writer=extract-mecum"));
+  assert(unnamed.length === 0, "unnamed requests: " + unnamed.join("; "));
+  // the caller's own client still sends no writer
+  seen.length = 0;
+  await c.from("vehicle_observations").select("id");
+  assert(seen.length === 1 && seen[0].endsWith("writer=null"), "caller client untouched: " + seen.join("; "));
+});
