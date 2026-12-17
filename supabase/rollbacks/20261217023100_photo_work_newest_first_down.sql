@@ -1,4 +1,4 @@
--- Reverts 20261217010000: recent photos wait for the backfill cursor again.
+-- Reverts 20261217023100: recent photos wait for the backfill cursor again.
 begin;
 set local statement_timeout = '9s';
 set local lock_timeout = '2s';
@@ -6,7 +6,7 @@ select pg_advisory_xact_lock(hashtextextended('reconcile_image_stages', 0));
 do $patch$
 declare d text := pg_get_functiondef('public.reconcile_image_stages(integer)'::regprocedure);
   a constant text := $a$          order by c.created_at desc, c.id desc limit v_scan) d) y;
-      -- photo_work newest first (20261217010000): recent photos nobody has tried to read for work yet, up to the stage's room.
+      -- photo_work newest first (20261217023100): recent photos nobody has tried to read for work yet, up to the stage's room.
       -- The cursor alone reaches them once a pass (about 29 h) and queues one roomful. A photo already tried is left to it.
       select coalesce(array_agg(distinct y.id), '{}') into v_cand from (
         select unnest(v_cand) as id

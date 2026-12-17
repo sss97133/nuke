@@ -2,7 +2,7 @@
 -- Measured 2026-12-17 02:00 UTC, an hour after the stage was turned on: 0 queued. image_stage_gaps offered the photos, but the
 -- live lane scans two days of uploads and the cursor, 200 photos a tick, stood 16,806 photos before them.
 -- One read added to the live lane of reconcile_image_stages. The daily cap, the stage's room and every hold are unchanged.
--- Contract: supabase/sql/test_photo_work_newest_first.sql. Revert: supabase/rollbacks/20261217010000_photo_work_newest_first_down.sql.
+-- Contract: supabase/sql/test_photo_work_newest_first.sql. Revert: supabase/rollbacks/20261217023100_photo_work_newest_first_down.sql.
 begin;
 set local statement_timeout = '9s';
 set local lock_timeout = '2s';
@@ -12,7 +12,7 @@ declare d text := pg_get_functiondef('public.reconcile_image_stages(integer)'::r
   a constant text := $a$          order by c.created_at desc, c.id desc limit v_scan) d) y;
 $a$;
   b constant text := $b$          order by c.created_at desc, c.id desc limit v_scan) d) y;
-      -- photo_work newest first (20261217010000): recent photos nobody has tried to read for work yet, up to the stage's room.
+      -- photo_work newest first (20261217023100): recent photos nobody has tried to read for work yet, up to the stage's room.
       -- The cursor alone reaches them once a pass (about 29 h) and queues one roomful. A photo already tried is left to it.
       select coalesce(array_agg(distinct y.id), '{}') into v_cand from (
         select unnest(v_cand) as id
