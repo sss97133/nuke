@@ -307,6 +307,7 @@ final class LibraryIngest: ObservableObject {
     /// marker); misses are marked checked so they aren't re-queried. After the library is
     /// fully checked it no-ops. DB work runs off the main actor.
     func runCloudBackfill(perRun: Int = 1500) async {
+        guard await PhotoSharing.shared.allowsLibrary() else { return }  // it sends the library's photo identifiers
         guard !cloudRunning else { return }
         cloudRunning = true
         defer { cloudRunning = false }

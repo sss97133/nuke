@@ -17,7 +17,9 @@ struct StartCarView: View {
     @State private var car: (id: String, title: String)?
     @State private var picks: [PhotosPickerItem] = []
     @State private var sent = 0
-    @State private var onCar = 0
+    /// Photos by id, so picking the same one twice is still one photo.
+    @State private var landed: Set<String> = []
+    private var onCar: Int { landed.count }
     @State private var notSent: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
 
@@ -90,6 +92,7 @@ struct StartCarView: View {
             Section {
                 Text("\(notSent.count) didn't go through.").accessibilityIdentifier("startCar.failed")
                 Button("Try again") { let again = notSent; Task { await send(again) } }
+                    .buttonStyle(NukePrimaryButtonStyle())
             }
         }
     }
@@ -117,9 +120,8 @@ struct StartCarView: View {
         func fileBatch() async {
             guard !batch.isEmpty else { return }
             if let filed = try? await StartCar.file(batch.map(\.id), on: car.id) {
-                onCar += filed.onCar
-                let landed = Set(filed.photos.filter { $0.status == "filed" || $0.status == "already" }.map { $0.image_id.lowercased() })
-                notSent += batch.filter { !landed.contains($0.id) }.map(\.item)
+                landed.formUnion(filed.onCar)
+                notSent += batch.filter { !filed.onCar.contains($0.id) }.map(\.item)
             } else { notSent += batch.map(\.item) }
             batch = []
         }

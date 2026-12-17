@@ -15,9 +15,8 @@ struct StartCarReply: Decodable, Equatable {
     var message: String? {
         switch status {
         case "started", "yours": return nil
-        case "on_record":
-            return vehicle_id == nil ? "That VIN is already on Nuke, and its page is private."
-                                     : "That car is already on Nuke. You can open its page."
+        case "on_record": return "That car is already on Nuke. You can open its page."
+        case "vin_not_found": return "We don't have that VIN. Type the year, make and model instead."
         case "needs_year": return "Add the year, like 1995 Land Rover Defender 90."
         case "needs_make": return "We don't know that make. Check the spelling, or use the VIN."
         case "needs_model": return "Add the model, like Defender 90."
@@ -30,7 +29,7 @@ struct StartCarReply: Decodable, Equatable {
 struct FiledPhotos: Decodable, Equatable {
     struct Photo: Decodable, Equatable { let image_id: String; let status: String }
     let photos: [Photo]
-    var onCar: Int { photos.filter { $0.status == "filed" || $0.status == "already" }.count }
+    var onCar: Set<String> { Set(photos.filter { $0.status == "filed" || $0.status == "already" }.map { $0.image_id.lowercased() }) }
 }
 
 enum StartCar {

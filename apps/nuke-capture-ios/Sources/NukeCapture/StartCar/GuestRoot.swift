@@ -12,6 +12,12 @@ struct GuestRoot: View {
     private var seen: Bool { UserDefaults.standard.bool(forKey: StartCar.seenKey(userId)) }
     @State private var leftStart = false
 
+    private func leave() {
+        UserDefaults.standard.set(true, forKey: StartCar.seenKey(userId))
+        leftStart = true
+        openCar = nil
+    }
+
     var body: some View {
         Group {
             if sharing.state == .unknown, !settled {
@@ -19,14 +25,15 @@ struct GuestRoot: View {
             } else if sharing.state == .byHand, !leftStart, !seen {  // no answer (offline) opens the tabs, never this page
                 NavigationStack {
                     StartCarView(userId: userId) { id in
-                        UserDefaults.standard.set(true, forKey: StartCar.seenKey(userId))
-                        leftStart = true
-                        openCar = id.map(WelcomeVehicle.init)
+                        if let id { openCar = WelcomeVehicle(id: id) } else { leave() }
+                    }
+                    .navigationDestination(item: $openCar) { car in
+                        VehicleDetailView(vehicleId: car.id, embedInNavigationStack: false)
+                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { leave() } } }
                     }
                 }
             } else {
                 MainTabView()
-                    .sheet(item: $openCar) { VehicleDetailView(vehicleId: $0.id) }
             }
         }
         .task(id: userId) {

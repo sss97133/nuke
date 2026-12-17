@@ -18,8 +18,10 @@ final class PhotoSharing: ObservableObject {
 
     enum State: Equatable { case unknown, byHand, library }
 
-    /// The signed-in account's state. `unknown` until the server has answered once on this phone.
-    @Published private(set) var state: State = .unknown
+    /// `unknown` until the server has answered once on this phone. Another account's answer reads as unknown, so a new
+    /// person signing in on a shared phone is never routed or sent as the last one.
+    var state: State { account != nil && account == currentUser() ? answer : .unknown }
+    @Published private var answer: State = .unknown
     private var account: String?
     private let defaults: UserDefaults
     private let currentUser: () -> String?
@@ -43,7 +45,7 @@ final class PhotoSharing: ObservableObject {
         if user != account {
             account = user
             let stored = user.flatMap { defaults.object(forKey: Self.key($0)) as? Bool }
-            state = stored.map { $0 ? .library : .byHand } ?? .unknown
+            answer = stored.map { $0 ? .library : .byHand } ?? .unknown
         }
         return user
     }
@@ -52,7 +54,7 @@ final class PhotoSharing: ObservableObject {
     func refresh() async {
         guard let user = adoptAccount(), let reply = try? await fetch(), currentUser() == user else { return }
         defaults.set(reply.sends_unpicked, forKey: Self.key(user))
-        state = reply.sends_unpicked ? .library : .byHand
+        answer = reply.sends_unpicked ? .library : .byHand
     }
 
     func allowsLibrary() async -> Bool {

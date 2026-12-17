@@ -32,6 +32,7 @@ final class StartCarTests: XCTestCase {
         let owner = await sharing.allowsLibrary()
         XCTAssertTrue(owner)
         user = "guest"
+        XCTAssertEqual(sharing.state, .unknown, "routing sees the switch before anything asks")
         let guest = await sharing.allowsLibrary()
         XCTAssertFalse(guest)
     }
@@ -66,7 +67,7 @@ final class StartCarTests: XCTestCase {
         XCTAssertEqual(StartCarReply(status: "started", vehicle_id: "v").mine, "v")
         XCTAssertNil(StartCarReply(status: "started", vehicle_id: "v").message)
         XCTAssertNil(StartCarReply(status: "on_record", vehicle_id: "v").mine, "a typed VIN is not ownership")
-        for status in ["on_record", "needs_year", "needs_make", "needs_model", "too_many", "unreadable"] {
+        for status in ["on_record", "vin_not_found", "needs_year", "needs_make", "needs_model", "too_many", "unreadable"] {
             XCTAssertNotNil(StartCarReply(status: status, vehicle_id: nil).message, status)
         }
     }

@@ -341,6 +341,13 @@ final class BackgroundUploader: NSObject, ObservableObject {
     /// Start every queued item that has no live task. Safe to call on every pass, wake and foreground.
     func resume(retryStored: Bool = true) async {
         guard let userID = SupabaseService.currentUserId else { return }
+        // Only library photos wait here (a picked one is sent directly). Turned off with photos waiting: they stay here.
+        guard await PhotoSharing.shared.allowsLibrary(), SupabaseService.currentUserId == userID else {
+            // No answer yet is not a no: transfers already running finish, and nothing new starts.
+            if PhotoSharing.shared.state == .byHand { for task in await liveTasks() { task.cancel() } }
+            finishRelaunchIfIdle()
+            return
+        }
         if !recoveredIdentityUsers.contains(userID), identityRecoveryTask == nil {
             // Never put a metadata query ahead of starting an original's transfer.
             identityRecoveryTask = Task { [weak self] in

@@ -7,8 +7,8 @@
 --   photo_sharing_choices   which way a person is on. No row = by_hand: nothing leaves the phone unless it was picked
 --   my_photo_sharing()      the phone asks this before any pass over the library
 --   set_photo_sharing(way)  the person changes it; a way that is not open is refused
---   vehicle_photo_confirmations  the keyed witness that a person put their photo on their car (the content lane reads it)
---   start_my_vehicle(text)  one input: a VIN, or "1995 Land Rover Defender 90". Private, theirs, unverified
+--   owner_confirmed_photo(image, vehicle, person)  did this person put this photo of theirs on this car, and is it still there
+--   start_my_vehicle(text)  one input: "1995 Land Rover Defender 90" starts a private, unverified car; a VIN only looks one up
 --   file_my_photos(...)     the photos they picked, onto a car of theirs, through attribute_testimony
 --
 -- Accounts whose phone already sends the library keep doing so (seeded below from the rows they landed).
@@ -51,20 +51,6 @@ CREATE TABLE IF NOT EXISTS public.photo_sharing_choices (
 COMMENT ON TABLE public.photo_sharing_choices IS
   'Which way a person''s phone may send photos: one row per person who is not on the default, no row = by_hand (grain: person). Written by set_photo_sharing; seeded once for accounts whose phone already sent its library.';
 
-CREATE TABLE IF NOT EXISTS public.vehicle_photo_confirmations (
-  image_id uuid NOT NULL REFERENCES public.vehicle_images(id) ON DELETE CASCADE,
-  vehicle_id uuid NOT NULL REFERENCES public.vehicles(id) ON DELETE CASCADE,
-  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-  confirmed_at timestamptz NOT NULL DEFAULT now(),
-  withdrawn_at timestamptz,
-  PRIMARY KEY (image_id, vehicle_id, user_id)
-);
-CREATE INDEX IF NOT EXISTS vehicle_photo_confirmations_vehicle_idx ON public.vehicle_photo_confirmations (vehicle_id, user_id) WHERE withdrawn_at IS NULL;
-COMMENT ON TABLE public.vehicle_photo_confirmations IS
-  'A person confirmed that their own photo shows their car (grain: photo x car x person). Live while withdrawn_at is null and vehicle_images.vehicle_id still names the car. Written by file_my_photos only; an agent or a filer never writes it.';
-
-ALTER TABLE public.vehicle_photo_confirmations ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.vehicle_photo_confirmations FROM PUBLIC, anon, authenticated;
 ALTER TABLE public.photo_intake_ways ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.photo_sharing_choices ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.photo_intake_ways, public.photo_sharing_choices FROM PUBLIC, anon, authenticated;
@@ -106,14 +92,15 @@ BEGIN
   RETURN public.my_photo_sharing();
 END $$;
 
--- One input. A 17-character VIN, or a year, a make the make table knows, and the rest as the model, in the owner's words.
+-- One input. A year, a make the make table knows, and the rest as the model, in the owner's words, start a car. A VIN only
+-- finds one: typing it proves nothing, and a row minted from it would hold that VIN against the real owner and the listings.
 CREATE OR REPLACE FUNCTION public.start_my_vehicle(p_text text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' SET lock_timeout TO '2s' AS $$
 DECLARE
   c_per_hour constant integer := 5;
   uid uuid := auth.uid();
   v_text text := btrim(regexp_replace(coalesce(p_text, ''), '\s+', ' ', 'g'));
-  v_vin text; v_year integer; v_make text; v_model text; v_rest text; v_id uuid; v_public boolean; v_mine boolean;
+  v_vin text; v_year integer; v_make text; v_model text; v_rest text; v_id uuid; v_mine boolean;
 BEGIN
   IF uid IS NULL OR coalesce(auth.jwt() ->> 'is_anonymous', 'false') = 'true' THEN
     RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501';
@@ -123,14 +110,14 @@ BEGIN
 
   IF upper(replace(v_text, ' ', '')) ~ '^[A-HJ-NPR-Z0-9]{17}$' AND v_text ~ '[0-9]' THEN
     v_vin := upper(replace(v_text, ' ', ''));
-    SELECT v.id, v.is_public IS TRUE, v.user_id IS NOT DISTINCT FROM uid OR v.owner_id IS NOT DISTINCT FROM uid OR v.uploaded_by IS NOT DISTINCT FROM uid
-      INTO v_id, v_public, v_mine
-      FROM vehicles v WHERE upper(btrim(v.vin)) = v_vin AND v.status IS DISTINCT FROM 'merged' ORDER BY v.created_at LIMIT 1;
-    IF FOUND THEN
-      -- A car already on record is never handed over by typing its VIN. A private one is not named.
-      RETURN jsonb_build_object('status', CASE WHEN v_mine THEN 'yours' ELSE 'on_record' END,
-        'vehicle_id', CASE WHEN v_mine OR v_public THEN v_id END);
-    END IF;
+    SELECT v.id, v.user_id IS NOT DISTINCT FROM uid OR v.owner_id IS NOT DISTINCT FROM uid OR v.uploaded_by IS NOT DISTINCT FROM uid
+      INTO v_id, v_mine FROM vehicles v
+     WHERE upper(btrim(v.vin)) = v_vin AND v.status IS DISTINCT FROM 'merged' AND v.deleted_at IS NULL
+       AND (v.is_public IS TRUE OR v.user_id = uid OR v.owner_id = uid OR v.uploaded_by = uid)
+     ORDER BY v.created_at LIMIT 1;
+    -- Someone else's private car answers exactly like a VIN nobody has.
+    RETURN CASE WHEN v_id IS NULL THEN jsonb_build_object('status', 'vin_not_found')
+                ELSE jsonb_build_object('status', CASE WHEN v_mine THEN 'yours' ELSE 'on_record' END, 'vehicle_id', v_id) END;
   ELSE
     v_year := substring(v_text from '(?:^|\s)((?:18|19|20)[0-9]{2})(?:\s|$)')::integer;
     IF v_year IS NULL OR v_year NOT BETWEEN 1885 AND extract(year FROM now())::integer + 1 THEN
@@ -159,13 +146,12 @@ BEGIN
         AND v.created_at > now() - interval '1 hour') >= c_per_hour THEN
     RETURN jsonb_build_object('status', 'too_many');
   END IF;
-  INSERT INTO vehicles (user_id, uploaded_by, created_by_user_id, year, make, model, vin, is_public, status, is_draft,
+  INSERT INTO vehicles (user_id, uploaded_by, created_by_user_id, year, make, model, is_public, status, is_draft,
     entry_type, verification_status, source, profile_origin, import_method, content_source_type,
-    vin_source, year_source, make_source, model_source, origin_metadata)
-  VALUES (uid, uid, uid, v_year, v_make, v_model, v_vin, false, 'active', false,
+    year_source, make_source, model_source, origin_metadata)
+  VALUES (uid, uid, uid, v_year, v_make, v_model, false, 'active', false,
     'contributor_data', 'unverified', 'owner_typed', 'owner_typed', 'manual', 'user',
-    CASE WHEN v_vin IS NOT NULL THEN 'owner_typed' END, CASE WHEN v_year IS NOT NULL THEN 'owner_typed' END,
-    CASE WHEN v_make IS NOT NULL THEN 'owner_typed' END, CASE WHEN v_model IS NOT NULL THEN 'owner_typed' END,
+    'owner_typed', 'owner_typed', 'owner_typed',
     jsonb_build_object('owner_typed', jsonb_build_object('text', lower(v_text), 'at', now())))
   RETURNING id INTO v_id;
   -- Background photo reading runs on the owner's plan and claims every account's new photos. A guest has no payer yet, so
@@ -175,6 +161,17 @@ BEGIN
   END IF;
   RETURN jsonb_build_object('status', 'started', 'vehicle_id', v_id);
 END $$;
+
+-- The one reader of "the owner confirmed this photo on this car": the filing audit names the photo, the car and the person,
+-- and the photo is still on that car, still theirs, and neither private nor replaced. Not for browsers: callers are writers.
+CREATE OR REPLACE FUNCTION public.owner_confirmed_photo(p_image_id uuid, p_vehicle_id uuid, p_user_id uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT EXISTS (SELECT 1 FROM public.vehicle_images i JOIN public.reattribution_audit a
+      ON a.old_observation_id = i.id AND a.new_observation_id = i.id AND a.new_vehicle_id = i.vehicle_id AND a.actor_user_id = i.user_id
+   WHERE i.id = p_image_id AND i.vehicle_id = p_vehicle_id AND i.user_id = p_user_id
+     AND i.is_sensitive IS NOT TRUE AND i.is_superseded IS NOT TRUE
+     AND a.observation_type = 'image' AND a.reason LIKE '%; signal=owner_pick')
+$$;
 
 -- The person's own pick is the witness. Their photo, their car; never moves a photo that is already on another one.
 CREATE OR REPLACE FUNCTION public.file_my_photos(p_vehicle_id uuid, p_image_ids uuid[]) RETURNS jsonb
@@ -200,16 +197,18 @@ BEGIN
       v_status := CASE WHEN (v_res ->> 'success')::boolean THEN 'filed'
                        WHEN v_res ->> 'error' = 'file_hash_exists_on_target' THEN 'already' ELSE 'on_another_car' END;
     END IF;
-    IF v_status IN ('filed', 'already') THEN  -- a copy of a photo already there is not itself on the car: the select leaves it out
-      INSERT INTO vehicle_photo_confirmations AS c (image_id, vehicle_id, user_id)
-      SELECT i.id, i.vehicle_id, uid FROM vehicle_images i WHERE i.id = r.id AND i.vehicle_id = p_vehicle_id
-      ON CONFLICT (image_id, vehicle_id, user_id) DO UPDATE SET confirmed_at = now(), withdrawn_at = NULL WHERE c.withdrawn_at IS NOT NULL;
+    -- A pick of a photo that some filer had already put here is the person's confirmation of it: same audit, same signal.
+    IF v_status = 'already' AND r.vehicle_id = p_vehicle_id AND NOT public.owner_confirmed_photo(r.id, p_vehicle_id, uid) THEN
+      INSERT INTO reattribution_audit (observation_type, old_observation_id, old_vehicle_id, new_observation_id, new_vehicle_id, reason, actor_user_id)
+      VALUES ('image', r.id, p_vehicle_id, r.id, p_vehicle_id, 'confirms existing filing: picked by the photo''s owner; signal=owner_pick', uid);
     END IF;
     v_out := v_out || jsonb_build_object('image_id', r.asked, 'status', v_status);
   END LOOP;
   RETURN jsonb_build_object('vehicle_id', p_vehicle_id, 'photos', v_out);
 END $$;
 
+REVOKE ALL ON FUNCTION public.owner_confirmed_photo(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.owner_confirmed_photo(uuid, uuid, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.my_photo_sharing(), public.set_photo_sharing(text), public.start_my_vehicle(text),
   public.file_my_photos(uuid, uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.my_photo_sharing(), public.set_photo_sharing(text), public.start_my_vehicle(text),

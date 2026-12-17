@@ -4477,7 +4477,10 @@ Captured as thinking, not a spec.
 4. **The helper's limits are constraints; its .md is generated from them.** The instruction text an agent receives is
    rendered from the same rows the writers check. A prompt explains a refusal; it is never what does the refusing. An
    agent's tier is *propose* (§20): its rows are candidates, and only the owner's yes files them.
-5. **Typing a VIN is not ownership.** A car already on record is shown, never handed over.
+5. **Typing a VIN is not ownership.** It finds a public car or the person's own; it never mints one, so nobody can hold a VIN
+   by typing it. A photo of the plate does that (`device_create_vehicle_profile`).
+6. **The owner's pick is the confirmation**, kept in the filing audit (`signal=owner_pick`) and read through
+   `owner_confirmed_photo` only.
 
 ### From album to portfolio to followers
 - Input: photos the owner confirmed on his car, and his own words. Nothing proposed, nothing unconfirmed.
