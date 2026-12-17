@@ -30,8 +30,9 @@ struct PhotoFact: Sendable, Equatable {
 
     /// The clock where the photo was taken, estimated as the longitude's nearest hour (seconds from GMT). PhotoKit
     /// does not expose the capture zone, and the phone's zone today is wrong for a library shot elsewhere (a Las Vegas
-    /// evening read on a phone set to Atlantic time lands on the next day). Off by at most an hour under daylight
-    /// saving or at a zone edge. Nil without a location: those photos use the phone's calendar.
+    /// evening read on a phone set to Atlantic time lands on the next day). It can be an hour or two off the legal
+    /// clock (daylight saving; places far from their zone's meridian, e.g. western Kansas), so only photos that
+    /// close to midnight can change day. Nil without a location: those photos use the phone's calendar.
     var placeOffset: Int? {
         guard located, let lon else { return nil }
         return Int((lon / 15).rounded()) * 3600
