@@ -1,5 +1,7 @@
 import ImageIO
 import UniformTypeIdentifiers
+import os
+import Supabase
 import XCTest
 @testable import NukeCapture
 
@@ -73,6 +75,46 @@ final class StartCarTests: XCTestCase {
         XCTAssertFalse(LibraryPhotoGuard.refuses(named, account: "owner"))
         XCTAssertTrue(LibraryPhotoGuard.refuses(named, account: "guest"), "one account's yes is not another's")
         XCTAssertTrue(LibraryPhotoGuard.refuses(named, account: nil))
+    }
+
+    /// The one thing a by-hand person must always be able to do: bytes, row and filing all pass the guard that refuses the rest.
+    func testAPickedPhotoPassesTheGuardAllTheWayToTheCar() async throws {
+        final class Server: URLProtocol, @unchecked Sendable {
+            static let paths = OSAllocatedUnfairLock<[String]>(initialState: [])
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func stopLoading() {}
+            override func startLoading() {
+                let path = request.url!.path
+                Self.paths.withLock { $0.append(path) }
+                let sent = FixtureURLProtocol.body(of: request).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+                var reply: Any = ["Key": "k", "Id": UUID().uuidString]
+                if path == "/rest/v1/vehicle_images", var row = (sent as? [String: Any]) ?? (sent as? [[String: Any]])?.first {
+                    row["is_superseded"] = false; row["superseded_by"] = NSNull(); row["superseded_at"] = NSNull()
+                    row["vehicle_id"] = NSNull(); row["is_sensitive"] = row["is_sensitive"] ?? false
+                    reply = [row]
+                } else if path.hasSuffix("/file_my_photos"), let ids = (sent as? [String: Any])?["p_image_ids"] as? [String] {
+                    reply = ["photos": ids.map { ["image_id": $0, "status": "filed"] }]
+                }
+                client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: reply))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+        LibraryPhotoGuard.sharingAccount.withLock { $0 = nil }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LibraryPhotoGuard.self, Server.self]
+        let client = SupabaseClient(supabaseURL: FixtureBackend.baseURL, supabaseKey: "fixture",
+            options: .init(auth: FixtureBackend.clientOptions.auth, global: .init(session: URLSession(configuration: config))))
+        let me = FixtureBackend.clientId
+        let id = try await StartCar.send(try PickedPhoto.ready(try photo(.jpeg)), userId: me, using: client, currentUser: { me })
+        let filed = try await StartCar.file([id], on: UUID().uuidString, using: client)
+        XCTAssertEqual(filed.onCar, [id])
+        let paths = Server.paths.withLock { $0 }
+        XCTAssertEqual(paths.count, 3, "\(paths)")
+        XCTAssertTrue(paths[0].hasPrefix("/storage/v1/object/"))
+        XCTAssertEqual(Array(paths.dropFirst()), ["/rest/v1/vehicle_images", "/rest/v1/rpc/file_my_photos"])
     }
 
     func testSharingTellsTheGuardWhoseLibraryMaySend() async {

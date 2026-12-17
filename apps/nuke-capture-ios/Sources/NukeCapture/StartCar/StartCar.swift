@@ -42,22 +42,23 @@ enum StartCar {
     }
 
     /// Send one picked photo and return its row id. The same photo sent again lands on the same row.
-    static func send(_ photo: PickedPhoto.Ready, userId: String) async throws -> String {
+    static func send(_ photo: PickedPhoto.Ready, userId: String, using client: SupabaseClient = SupabaseService.client,
+                     currentUser: () -> String? = { SupabaseService.currentUserId }) async throws -> String {
         let hash = SupabaseService.sha256Hex(photo.data)
         let meta = PhotoMeta(assetIdentifier: "picked:\(hash)", filename: photo.filename, creationDate: nil,
                              exifCaptureDate: photo.takenAt, latitude: nil, longitude: nil,
                              cameraMake: photo.cameraMake, cameraModel: photo.cameraModel, sourceType: "picked")
         let row = try SupabaseService.buildImageRow(meta: meta, userId: userId, byteCount: photo.data.count,
-                                                    sha256: hash, appleMLLabels: [])
+                                                    sha256: hash, appleMLLabels: [], using: client)
         guard let id = row.id else { throw PickedPhoto.Failure.unreadable }
         _ = try await SupabaseService.uploadPhoto(data: photo.data, meta: meta, userId: userId,
-                                                  uploadPixels: true, appleMLLabels: [])
+                                                  uploadPixels: true, appleMLLabels: [], using: client, currentUser: currentUser)
         return id.uuidString.lowercased()
     }
 
-    static func file(_ imageIds: [String], on vehicleId: String) async throws -> FiledPhotos {
+    static func file(_ imageIds: [String], on vehicleId: String, using client: SupabaseClient = SupabaseService.client) async throws -> FiledPhotos {
         struct Params: Encodable { let p_vehicle_id: String; let p_image_ids: [String] }
-        return try await SupabaseService.client
+        return try await client
             .rpc("file_my_photos", params: Params(p_vehicle_id: vehicleId, p_image_ids: imageIds)).execute().value
     }
 }

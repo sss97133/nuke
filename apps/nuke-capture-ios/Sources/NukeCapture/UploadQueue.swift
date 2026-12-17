@@ -443,6 +443,9 @@ final class BackgroundUploader: NSObject, ObservableObject {
         case .success:
             state.markStored(item)
             guard persist(), let stored = state.item(for: assetID) else { return }
+            // A background wake can land here before anything has asked whose library may send, and the guard refuses until
+            // someone has. A no changes nothing here: the guard holds the row, and the item waits.
+            _ = await PhotoSharing.shared.allowsLibrary()
             await finishRow(stored)
             return
         case .refusedSession:
