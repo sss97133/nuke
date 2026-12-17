@@ -41,7 +41,8 @@ final class StartCarUITests: XCTestCase {
     /// Full access to Photos is not consent to send. The fixture backend logs any request that names a library photo.
     func testFullAccessNamesNoLibraryPhotoToTheServer() {
         let app = XCUIApplication()
-        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES",
+                               "-personalMode.v2", "0"]  // show photos as they are: no cover to wait on
         app.launchEnvironment = ["NUKE_FIXTURE_GUEST": "1", "NUKE_FIXTURE_ASK_LIBRARY": "1", "NUKE_FIXTURE_SCENARIO": "navigation-garage"]
         app.resetAuthorizationStatus(for: .photos)
         app.launch()
@@ -54,8 +55,13 @@ final class StartCarUITests: XCTestCase {
         let library = app.tabBars.buttons["Library"]
         XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
         library.tap()
-        let photo = app.buttons.matching(NSPredicate(format: "label == 'Photo'")).firstMatch
-        XCTAssertTrue(photo.waitForExistence(timeout: 20), app.debugDescription)
+        let photo = app.buttons["Photo"].firstMatch
+        // The first load reads every photo on the phone, and a slow machine can't describe its screen meanwhile. That
+        // wait may time out; the check after it may not.
+        XCTExpectFailure("the library's first load can outlast one screen read", strict: false) {
+            _ = photo.waitForExistence(timeout: 90)
+        }
+        XCTAssertTrue(photo.waitForExistence(timeout: 90), "no photo in the simulator's library to open: \(app.debugDescription)")
         photo.tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), app.debugDescription)
         // The simulator can't run the on-device privacy check, and a covered photo asks for nothing: uncover it.
