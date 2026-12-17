@@ -793,7 +793,7 @@ async function fetchAndParse(url: string, opts?: { skipFirecrawl?: boolean }): P
   const supabaseInner = (() => {
     const u = Deno.env.get("SUPABASE_URL") ?? "";
     const k = projectSecretKey() ?? "";
-    return createClient(u, k, { auth: { persistSession: false } });
+    return createClient(u, k, { auth: { persistSession: false }, global: { headers: { "X-Nuke-Writer": "extract-mecum" } } });
   })();
   const { data: bestSnapshot } = await supabaseInner
     .from("listing_page_snapshots")
@@ -1298,6 +1298,7 @@ Deno.serve(async (req) => {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
       projectSecretKey() ?? "",
+      { global: { headers: { "X-Nuke-Writer": "extract-mecum" } } },
     );
 
     const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
