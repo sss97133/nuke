@@ -13,13 +13,13 @@ END $$;
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('test.account', true), '')::uuid $$;
 CREATE FUNCTION k(i int) RETURNS uuid IMMUTABLE LANGUAGE sql AS $$ SELECT md5('walk-'||i)::uuid $$;
-CREATE TABLE vehicle_images (id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid, taken_at timestamptz, latitude numeric, longitude numeric,
+CREATE TABLE vehicle_images (id uuid PRIMARY KEY, user_id uuid, taken_at timestamptz, latitude numeric, longitude numeric,
   is_duplicate boolean, is_superseded boolean, superseded_by uuid, is_sensitive boolean, vision_gate_status text, ai_scan_metadata jsonb);
 CREATE INDEX ON vehicle_images (user_id, taken_at);
 -- frame i of account acct, s seconds after a synthetic start, m metres north of a synthetic point
 CREATE FUNCTION fx(i int, acct int, s int, m numeric, itype text, angle text DEFAULT NULL, colour text DEFAULT NULL, make text DEFAULT NULL,
                    dup boolean DEFAULT false, sens boolean DEFAULT false, sup boolean DEFAULT false) RETURNS void LANGUAGE sql AS $$
-  INSERT INTO vehicle_images VALUES (k(i), k(acct), NULL, timestamptz '2001-01-01 12:00:00+00' + make_interval(secs => s),
+  INSERT INTO vehicle_images VALUES (k(i), k(acct), timestamptz '2001-01-01 12:00:00+00' + make_interval(secs => s),
     10 + m / 111320.0, CASE WHEN m IS NOT NULL THEN 20 END, dup, sup, NULL, sens, 'pending',
     jsonb_build_object('classification', jsonb_strip_nulls(jsonb_build_object('image_type', itype, 'classifier_ok', true,
       'vehicle_hints', jsonb_strip_nulls(jsonb_build_object('color', colour, 'make', make)),
