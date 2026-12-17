@@ -47,7 +47,8 @@ final class PhotoDaysTests: XCTestCase {
         XCTAssertEqual(r.basis, .sites)
         XCTAssertEqual(r.dayCount, 1)
         XCTAssertEqual(r.stretches, [PhotoDays.Stretch(firstID: "a", lastID: "a", start: at(2024, 5, 6), end: at(2024, 5, 6),
-                                                       photos: 1, firstDay: day(2024, 5, 6), lastDay: day(2024, 5, 6))])
+                                                       photos: 1, firstDay: day(2024, 5, 6), lastDay: day(2024, 5, 6),
+                                                       offset: -7 * 3600)])
         XCTAssertEqual(r.longestRun, PhotoDays.Run(days: 1, first: day(2024, 5, 6), last: day(2024, 5, 6)))
         XCTAssertEqual(r.busiestYear?.year, 2024)
         XCTAssertEqual(r.years.map(\.year), [2024])
@@ -96,15 +97,34 @@ final class PhotoDaysTests: XCTestCase {
         XCTAssertEqual(r.day(day(2025, 3, 3))?.ids, ["p1", "p2", "p3", "p4"])
     }
 
-    func testDaysAreLocalCalendarDays() {
-        // 23:30 in Denver is the next day in UTC; it belongs to the local day.
-        let r = PhotoDays.fold([fact("late", at(2025, 7, 4, 23, 30))], sites: [site], calendar: cal, now: now)
+    func testUnlocatedPhotosUseThePhonesCalendarDay() {
+        // 23:30 in Denver is the next day in UTC; with no location it belongs to the phone's local day.
+        let r = PhotoDays.fold([fact("late", at(2025, 7, 4, 23, 30), atSite: nil)], sites: [], calendar: cal, now: now)
         XCTAssertEqual(r.years[0].days.map(\.day), [day(2025, 7, 4)])
     }
 
+    func testLocatedPhotosUseTheClockWhereTheyWereTaken() {
+        // A phone now on Atlantic time reading a Las Vegas library: 21:30 Pacific is 01:30 the next day in AST.
+        var atlantic = Calendar(identifier: .gregorian)
+        atlantic.timeZone = TimeZone(identifier: "America/St_Barthelemy")!
+        var pacific = Calendar(identifier: .gregorian)
+        pacific.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let evening = pacific.date(from: DateComponents(year: 2024, month: 1, day: 10, hour: 21, minute: 30))!
+        let shop = Site(name: "SITE 01", latitude: 36.17, longitude: -115.14, radiusMeters: 100)
+        let located = PhotoFact(id: "v", date: evening, lat: 36.1701, lon: -115.1401)
+        let r = PhotoDays.fold([located], sites: [shop], calendar: atlantic, now: now)
+        XCTAssertEqual(r.years[0].days.map(\.day), [day(2024, 1, 10)])
+        XCTAssertEqual(r.stretches[0].offset, -8 * 3600)
+        XCTAssertTrue(PhotoDaysWords.stretch(r.stretches[0], calendar: atlantic).contains("9:30"),
+                      PhotoDaysWords.stretch(r.stretches[0], calendar: atlantic))
+        // The same instant with no location is the phone's day: the 11th in Atlantic time.
+        let unlocated = PhotoDays.fold([PhotoFact(id: "u", date: evening, lat: nil, lon: nil)], sites: [], calendar: atlantic, now: now)
+        XCTAssertEqual(unlocated.years[0].days.map(\.day), [day(2024, 1, 11)])
+    }
+
     func testStretchAcrossMidnightShowsOnBothDays() {
-        let facts = [fact("a", at(2025, 7, 4, 23, 30)), fact("b", at(2025, 7, 5, 0, 40))]
-        let r = PhotoDays.fold(facts, sites: [site], calendar: cal, now: now)
+        let facts = [fact("a", at(2025, 7, 4, 23, 30), atSite: nil), fact("b", at(2025, 7, 5, 0, 40), atSite: nil)]
+        let r = PhotoDays.fold(facts, sites: [], calendar: cal, now: now)
         XCTAssertEqual(r.stretches.count, 1)
         XCTAssertEqual(r.dayCount, 2)
         XCTAssertEqual(r.stretches(on: day(2025, 7, 4)).count, 1)

@@ -9,6 +9,7 @@
 //   • with confirmed sites, only photos inside a site's radius count (photos elsewhere are not shown as work);
 //   • with no confirmed site, no located photo, or none at a site, every dated photo counts, labelled photo days.
 // Dates before 2000 (1970 / 1981 camera defaults, scans) or more than a day ahead of now are set aside as undated.
+// A located photo's day and clock are where it was taken (longitude's nearest hour); an unlocated one's are the phone's.
 
 import Foundation
 import Photos
@@ -25,6 +26,15 @@ struct PhotoFact: Sendable, Equatable {
     var located: Bool {
         guard let lat, let lon else { return false }
         return abs(lat) <= 90 && abs(lon) <= 180 && !(lat == 0 && lon == 0)
+    }
+
+    /// The clock where the photo was taken, estimated as the longitude's nearest hour (seconds from GMT). PhotoKit
+    /// does not expose the capture zone, and the phone's zone today is wrong for a library shot elsewhere (a Las Vegas
+    /// evening read on a phone set to Atlantic time lands on the next day). Off by at most an hour under daylight
+    /// saving or at a zone edge. Nil without a location: those photos use the phone's calendar.
+    var placeOffset: Int? {
+        guard located, let lon else { return nil }
+        return Int((lon / 15).rounded()) * 3600
     }
 }
 
@@ -50,6 +60,8 @@ struct PhotoDays: Sendable, Equatable {
         /// Local epoch days of the first and last photo (a stretch can cross midnight).
         let firstDay: Int
         let lastDay: Int
+        /// The first photo's place clock (PhotoFact.placeOffset), for printing its times; nil = the phone's zone.
+        var offset: Int? = nil
     }
 
     struct Day: Sendable, Equatable {
@@ -167,27 +179,38 @@ struct PhotoDays: Sendable, Equatable {
         var dayIDs: [Int: [String]] = [:]
         var yearOf: [Int: Int] = [:]
         var stretches: [Stretch] = []
-        var open: (firstID: String, lastID: String, start: Date, end: Date, photos: Int, firstDay: Int, lastDay: Int)?
+        var open: (firstID: String, lastID: String, start: Date, end: Date, photos: Int, firstDay: Int, lastDay: Int,
+                   offset: Int?)?
+        var zones: [Int: TimeZone] = [:]
         for (fact, date) in counted {
-            let c = calendar.dateComponents([.year, .month, .day], from: date)
+            // A located photo's day is the day where it was taken; an unlocated one's is the phone's.
+            let offset = fact.placeOffset
+            let c: DateComponents
+            if let offset {
+                let zone = zones[offset] ?? TimeZone(secondsFromGMT: offset) ?? calendar.timeZone
+                zones[offset] = zone
+                c = calendar.dateComponents(in: zone, from: date)
+            } else {
+                c = calendar.dateComponents([.year, .month, .day], from: date)
+            }
             guard let y = c.year, let m = c.month, let d = c.day else { continue }
             let key = BuildBarcode.epochDay(year: y, month: m, day: d)
             if dayIDs[key] == nil { dayKeys.append(key); yearOf[key] = y }
             dayIDs[key, default: []].append(fact.id)
 
             if let o = open, date.timeIntervalSince(o.end) <= gap {
-                open = (o.firstID, fact.id, o.start, date, o.photos + 1, o.firstDay, key)
+                open = (o.firstID, fact.id, o.start, date, o.photos + 1, o.firstDay, key, o.offset)
             } else {
                 if let o = open {
                     stretches.append(Stretch(firstID: o.firstID, lastID: o.lastID, start: o.start, end: o.end,
-                                             photos: o.photos, firstDay: o.firstDay, lastDay: o.lastDay))
+                                             photos: o.photos, firstDay: o.firstDay, lastDay: o.lastDay, offset: o.offset))
                 }
-                open = (fact.id, fact.id, date, date, 1, key, key)
+                open = (fact.id, fact.id, date, date, 1, key, key, offset)
             }
         }
         if let o = open {
             stretches.append(Stretch(firstID: o.firstID, lastID: o.lastID, start: o.start, end: o.end,
-                                     photos: o.photos, firstDay: o.firstDay, lastDay: o.lastDay))
+                                     photos: o.photos, firstDay: o.firstDay, lastDay: o.lastDay, offset: o.offset))
         }
 
         // Years, newest first; each year's days oldest first.
@@ -331,7 +354,7 @@ enum PhotoDaysWords {
     static func stretch(_ s: PhotoDays.Stretch, calendar: Calendar = .current) -> String {
         let f = DateFormatter()
         f.calendar = calendar
-        f.timeZone = calendar.timeZone
+        f.timeZone = s.offset.flatMap { TimeZone(secondsFromGMT: $0) } ?? calendar.timeZone
         f.locale = Locale.current
         f.dateStyle = s.firstDay == s.lastDay ? .none : .short
         f.timeStyle = .short

@@ -376,7 +376,9 @@ Standing rules the code carries:
   local calendar day with a counted photo, a stretch is photos with no gap over 90 minutes (first and last photo,
   never hours worked), and only photos inside a confirmed site (`SiteStore.sites`, never the `Config.shopLocations`
   fallback) count; with no site, no located photo or none at a site, every dated photo counts as a photo day.
-  Dates before 2000 or ahead of now are set aside as undated. Years are rows of `DaySquares` (54 Monday-first week
+  Dates before 2000 or ahead of now are set aside as undated. A located photo's day and printed clock are where it
+  was taken, estimated as its longitude's nearest hour (PhotoKit hides the capture zone; the phone's zone today would
+  move a library shot elsewhere onto other days); an unlocated photo uses the phone's calendar. Years are rows of `DaySquares` (54 Monday-first week
   columns, one heat scale); a tap opens that day's own library photos. Profile → Photo days re-reads and reuses it.
   `NUKE_DEBUG_SCREEN=photo-days` (with `NUKE_DEBUG_SITE=lat,lon,radius`, `NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd`) opens it
   over the simulator's own library.

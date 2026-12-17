@@ -222,9 +222,16 @@ struct PhotoDaySheet: View {
                             }
                         }
                     }
-                    Text(PhotoDaysWords.count(ids.count, "photo"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    if stretches.contains(where: { $0.offset != nil }) {
+                        Text("Times are estimated from where each photo was taken.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if stretches.count != 1 || stretches[0].photos != ids.count {
+                        Text(PhotoDaysWords.count(ids.count, "photo"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     FloodGrid(assetIDs: ids)
                 }
                 .padding(.horizontal, 16)
