@@ -46,7 +46,7 @@ Deno.serve(reportUsage(async (req) => {
 
     // No key needed to try it: an anonymous caller reads the same public rows under per-IP and shared limits.
     const auth = await authenticateRequest(req, supabase, { endpoint: 'search', anonymous: ANON_LIMITS });
-    if (auth.error || (!auth.userId && !auth.anonymous)) {
+    if (auth.error || (!auth.userId && !auth.anonymous && !auth.keyId)) {
       return jsonResponse({ error: auth.error || "Authentication required" }, auth.status || 401, auth.headers);
     }
     const userId = auth.userId ?? "anonymous";

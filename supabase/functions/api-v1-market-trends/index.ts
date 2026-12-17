@@ -43,7 +43,7 @@ Deno.serve(reportUsage(async (req) => {
     // Authenticate
     // Aggregates over public sales (get_market_trends filters is_public and deleted_at): open without a key.
     const auth = await authenticateRequest(req, supabase, { endpoint: 'market-trends', anonymous: ANON_LIMITS });
-    if (auth.error || (!auth.userId && !auth.anonymous)) {
+    if (auth.error || (!auth.userId && !auth.anonymous && !auth.keyId)) {
       return jsonResponse({ error: auth.error || "Authentication required" }, auth.status || 401, auth.headers);
     }
     const userId = auth.userId ?? "anonymous";

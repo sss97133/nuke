@@ -43,10 +43,14 @@ interface VehicleInput {
 
 const ANON_LIMITS = { perIpPerMinute: 30, perIpPerHour: 300, allPerMinute: 600 };
 
-/** What an anonymous caller may see of a public vehicle: no owner identity, no owner money, no deletion clock. */
+/** What an anonymous caller may see of a public vehicle, by name: no owner identity, owner money or deletion clock. */
+const PUBLIC_FIELDS = new Set([
+  "id", "year", "make", "model", "trim", "series", "vin", "mileage", "color", "interior_color", "transmission",
+  "engine_type", "engine_displacement", "drivetrain", "body_style", "sale_price", "description", "is_public",
+  "created_at", "updated_at", "primary_image_url", "discovery_url", "data_quality_score",
+]);
 function publicRow(row: Record<string, unknown>): Record<string, unknown> {
-  const { owner_id: _o, purchase_price: _p, purchase_date: _d, purchase_location: _l, deleted_at: _x, ...rest } = row;
-  return rest;
+  return Object.fromEntries(Object.entries(row).filter(([k]) => PUBLIC_FIELDS.has(k)));
 }
 
 Deno.serve(reportUsage(async (req) => {
