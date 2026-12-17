@@ -16,6 +16,7 @@
 //      full-library scan), signed in + ignition complete → MainTabView
 //      (MAP · PROFILE · TODAY).
 
+import Photos
 import SwiftUI
 import BackgroundTasks
 
@@ -345,6 +346,13 @@ struct NukeCaptureApp: App {
             if session.isSignedIn {
                     if sharing.state != .library {
                         GuestRoot(sharing: sharing)
+                            #if DEBUG
+                            .task {  // the guest UI test: a person who has given full access elsewhere in the app
+                                if ProcessInfo.processInfo.environment["NUKE_FIXTURE_ASK_LIBRARY"] == "1" {
+                                    _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                                }
+                            }
+                            #endif
                     } else if ignitionComplete {
                         MainTabView()
                     } else if ignition.phase == .denied {

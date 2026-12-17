@@ -1298,7 +1298,20 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
         return data
     }
 
+    /// True when a request names a photo in the phone's library (PHAsset ids read "<uuid>/L0/001").
+    static func namesALibraryPhoto(_ url: URL?, _ body: Data?) -> Bool {
+        let text = (url?.absoluteString.removingPercentEncoding ?? "") + " " + (body.map { String(decoding: $0, as: UTF8.self) } ?? "")
+        return text.replacingOccurrences(of: "\\/", with: "/").range(of: #"[0-9A-Fa-f-]{36}/L0/\d{3}"#, options: .regularExpression) != nil
+    }
+
     override func startLoading() {
+        var request = self.request
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_GUEST"] == "1", let body = Self.body(of: request) {
+            request.httpBody = body  // a stream reads once
+        }
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_GUEST"] == "1", Self.namesALibraryPhoto(request.url, request.httpBody) {
+            fatalError("a guest's library photo was named to the server: \(request.url?.path ?? "")")
+        }
         if FixtureBackend.scenario == "source-inspection",
            ProcessInfo.processInfo.environment["NUKE_FIXTURE_SESSION_PORTRAIT"] == "1",
            request.url == FixtureBackend.baseURL.appendingPathComponent("photo.png") {

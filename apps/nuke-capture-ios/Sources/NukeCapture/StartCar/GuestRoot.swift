@@ -9,7 +9,12 @@ struct GuestRoot: View {
     @State private var openCar: WelcomeVehicle?
 
     private var userId: String { SupabaseService.currentUserId ?? "" }
-    private var seen: Bool { UserDefaults.standard.bool(forKey: StartCar.seenKey(userId)) }
+    private var seen: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_GUEST"] == "1" { return false }  // every test run is a first visit
+        #endif
+        return UserDefaults.standard.bool(forKey: StartCar.seenKey(userId))
+    }
     @State private var leftStart = false
 
     private func leave() {

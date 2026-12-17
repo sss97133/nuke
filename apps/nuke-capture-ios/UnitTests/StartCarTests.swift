@@ -37,6 +37,15 @@ final class StartCarTests: XCTestCase {
         XCTAssertFalse(guest)
     }
 
+    func testTheGuestTripwireSeesALibraryPhoto() {
+        let id = "9F983DBA-EC35-42B8-8773-B597CF782EDD/L0/001"
+        let body = try? JSONEncoder().encode(["p_asset": id])
+        XCTAssertTrue(FixtureURLProtocol.namesALibraryPhoto(nil, body), "escaped slashes")
+        let query = URL(string: "http://x/rest/v1/vehicle_images?uuid=in.(\(id.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!))")
+        XCTAssertTrue(FixtureURLProtocol.namesALibraryPhoto(query, nil))
+        XCTAssertFalse(FixtureURLProtocol.namesALibraryPhoto(URL(string: "http://x/9F983DBA-EC35-42B8-8773-B597CF782EDD"), nil))
+    }
+
     func testTheLastAnswerHoldsOffline() async {
         struct Down: Error {}
         let store = defaults()

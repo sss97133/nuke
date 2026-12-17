@@ -92,6 +92,11 @@ INSERT INTO vehicle_images(id, user_id, vehicle_id, file_hash) SELECT pg_temp.u(
 SELECT pg_temp.ok(NOT pg_temp.conf(36), 'a photo a filer put there is not confirmed');
 SELECT file_my_photos((SELECT (r ->> 'vehicle_id')::uuid FROM made), ARRAY[pg_temp.u(36), pg_temp.u(31)]);
 SELECT pg_temp.ok(pg_temp.conf(36) AND (SELECT count(*) = 2 FROM reattribution_audit), 'until its owner picks it, and a second pick adds nothing');
+-- ALLOW_RAW_TESTIMONY_WRITE: stub rows in the same throwaway local database
+UPDATE reattribution_audit SET reason = 'signed_in_move: mine; signal=owner_pick' WHERE new_observation_id = pg_temp.u(36);
+SELECT pg_temp.ok(NOT pg_temp.conf(36), 'a note a person typed on a move is not a pick');
+UPDATE reattribution_audit SET reason = 'confirms existing filing: picked by the photo''s owner; signal=owner_pick' WHERE new_observation_id = pg_temp.u(36);
+SELECT pg_temp.ok(pg_temp.conf(36), 'and the real one counts');
 UPDATE vehicle_images SET vehicle_id = pg_temp.u(21) WHERE id = pg_temp.u(36);
 SELECT pg_temp.ok(NOT pg_temp.conf(36), 'a photo moved off the car is no longer confirmed on it');
 SELECT pg_temp.ok(NOT has_function_privilege('authenticated', 'owner_confirmed_photo(uuid,uuid,uuid)', 'execute'), 'the check is for writers, not browsers');

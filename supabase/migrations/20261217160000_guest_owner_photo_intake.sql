@@ -107,6 +107,12 @@ BEGIN
   END IF;
   IF length(v_text) NOT BETWEEN 3 AND 120 THEN RETURN jsonb_build_object('status', 'unreadable'); END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('start_my_vehicle:' || uid::text, 0));
+  -- Background photo reading runs on the owner's plan and claims every account's new photos. A guest has no payer yet, so
+  -- it starts off for them, whichever car they go on to add photos to; nobody's existing choice changes.
+  IF NOT EXISTS (SELECT 1 FROM photo_sharing_choices c WHERE c.user_id = uid AND c.way = 'library')
+     AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = uid) THEN
+    INSERT INTO photo_reading_switches (user_id, is_on) VALUES (uid, false) ON CONFLICT (user_id) DO NOTHING;
+  END IF;
 
   IF upper(replace(v_text, ' ', '')) ~ '^[A-HJ-NPR-Z0-9]{17}$' AND v_text ~ '[0-9]' THEN
     v_vin := upper(replace(v_text, ' ', ''));
@@ -154,11 +160,6 @@ BEGIN
     'owner_typed', 'owner_typed', 'owner_typed',
     jsonb_build_object('owner_typed', jsonb_build_object('text', lower(v_text), 'at', now())))
   RETURNING id INTO v_id;
-  -- Background photo reading runs on the owner's plan and claims every account's new photos. A guest has no payer yet, so
-  -- it starts off for them; nobody's existing choice changes.
-  IF NOT EXISTS (SELECT 1 FROM photo_sharing_choices c WHERE c.user_id = uid AND c.way = 'library') THEN
-    INSERT INTO photo_reading_switches (user_id, is_on) VALUES (uid, false) ON CONFLICT (user_id) DO NOTHING;
-  END IF;
   RETURN jsonb_build_object('status', 'started', 'vehicle_id', v_id);
 END $$;
 
@@ -170,7 +171,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
       ON a.old_observation_id = i.id AND a.new_observation_id = i.id AND a.new_vehicle_id = i.vehicle_id AND a.actor_user_id = i.user_id
    WHERE i.id = p_image_id AND i.vehicle_id = p_vehicle_id AND i.user_id = p_user_id
      AND i.is_sensitive IS NOT TRUE AND i.is_superseded IS NOT TRUE
-     AND a.observation_type = 'image' AND a.reason LIKE '%; signal=owner_pick')
+     AND a.observation_type = 'image' AND -- The whole text, not its tail: relink_testimony lets a signed-in person write the end of a reason.
+     a.reason IN ('first_attribution: picked by the photo''s owner; confidence=1; signal=owner_pick',
+                  'confirms existing filing: picked by the photo''s owner; signal=owner_pick'))
 $$;
 
 -- The person's own pick is the witness. Their photo, their car; never moves a photo that is already on another one.
@@ -186,6 +189,8 @@ BEGIN
                   AND v.status IS DISTINCT FROM 'merged' AND (v.user_id = uid OR v.owner_id = uid)) THEN
     RAISE EXCEPTION 'that is not a car of yours' USING ERRCODE = '42501';
   END IF;
+  -- Hold each photo before reading where it is, so a filer working on the same one cannot be overwritten.
+  PERFORM 1 FROM vehicle_images i WHERE i.id = ANY (p_image_ids) AND i.user_id = uid ORDER BY i.id FOR UPDATE;
   FOR r IN SELECT i.id, x.id AS asked, i.user_id, i.vehicle_id, i.is_superseded
              FROM (SELECT DISTINCT unnest(p_image_ids) AS id) x LEFT JOIN vehicle_images i ON i.id = x.id ORDER BY x.id LOOP
     v_status := CASE

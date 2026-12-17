@@ -37,4 +37,39 @@ final class StartCarUITests: XCTestCase {
         XCTAssertFalse(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists, "the picker needs no permission")
         keep("4-picker", app)
     }
+
+    /// Full access to Photos is not consent to send. The fixture backend ends the app on any request that names a library photo.
+    func testFullAccessNamesNoLibraryPhotoToTheServer() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
+        app.launchEnvironment = ["NUKE_FIXTURE_GUEST": "1", "NUKE_FIXTURE_ASK_LIBRARY": "1", "NUKE_FIXTURE_SCENARIO": "navigation-garage"]
+        app.resetAuthorizationStatus(for: .photos)
+        app.launch()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
+        allow.tap()
+        XCTAssertTrue(app.buttons["Look around"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["Look around"].tap()
+
+        let library = app.tabBars.buttons["Library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
+        library.tap()
+        let photo = app.buttons.matching(NSPredicate(format: "label == 'Photo'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 20), app.debugDescription)
+        photo.tap()
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), app.debugDescription)
+        // The simulator can't run the on-device privacy check, and a covered photo asks for nothing: uncover it.
+        if app.buttons["Show this photo"].waitForExistence(timeout: 8) { app.buttons["Show this photo"].tap() }
+        XCTAssertTrue(app.buttons["Photo info"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Photo connections"].waitForExistence(timeout: 4), "its groups come from the server")
+        keep("5-photo", app)
+        app.buttons["Close"].tap()
+        if app.buttons["Days"].waitForExistence(timeout: 4) { app.buttons["Days"].tap() }
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        // Long enough for the foreground pass and the album pass that waits three seconds.
+        XCTAssertFalse(app.wait(for: .notRunning, timeout: 12))
+        XCTAssertEqual(app.state, .runningForeground)
+        keep("6-after", app)
+    }
 }

@@ -344,8 +344,8 @@ final class BackgroundUploader: NSObject, ObservableObject {
         // Only library photos wait here (a picked one is sent directly). Turned off with photos waiting: they stay here.
         guard await PhotoSharing.shared.allowsLibrary(), SupabaseService.currentUserId == userID else {
             // No answer yet is not a no: transfers already running finish, and nothing new starts.
+            // iOS is told the wake is over when the session's own events end, never from here.
             if PhotoSharing.shared.state == .byHand { for task in await liveTasks() { task.cancel() } }
-            finishRelaunchIfIdle()
             return
         }
         if !recoveredIdentityUsers.contains(userID), identityRecoveryTask == nil {
@@ -666,6 +666,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
         guard !identityRunning, !Task.isCancelled, !SyncEngine.shared.isPaused, let userID = SupabaseService.currentUserId,
               (background ? !SyncEngine.deviceTooHot : ProcessInfo.processInfo.thermalState == .nominal), !SyncEngine.lowPowerHolds,
               background || UIApplication.shared.applicationState == .active else { return false }
+        guard await PhotoSharing.shared.allowsLibrary(), SupabaseService.currentUserId == userID, !identityRunning else { return false }
         let now = Date()
         if !background, let last = lastIdentityAttempt, now.timeIntervalSince(last) >= 0,
            now.timeIntervalSince(last) < 15 { return false }
