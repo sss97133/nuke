@@ -4481,6 +4481,14 @@ Captured as thinking, not a spec.
    by typing it. A photo of the plate does that (`device_create_vehicle_profile`).
 6. **The owner's pick is the confirmation**, kept in the filing audit (`signal=owner_pick`) and read through
    `owner_confirmed_photo` only.
+7. **Background reading starts off for a guest** (`photo_reading_switches`): the minute job claims every account's new
+   photos on one plan, and a guest has no payer yet.
+8. **No request names a photo he did not pick.** Full Photos access is not consent to send. The guest UI test ends the app
+   on any request carrying a library photo's id and expects an empty writer log.
+
+Grouping a library by car, held-out runs on the owner's own library (2026-12-17, 28 known car changes): time and place found
+9 with 3 false cuts; every signal together found 18 with 13 false cuts, all beside a close-up or an unread frame. So the
+helper shows a run with suggested breaks and asks; it never files.
 
 ### From album to portfolio to followers
 - Input: photos the owner confirmed on his car, and his own words. Nothing proposed, nothing unconfirmed.

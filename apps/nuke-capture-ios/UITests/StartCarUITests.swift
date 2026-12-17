@@ -70,6 +70,8 @@ final class StartCarUITests: XCTestCase {
         // Long enough for the foreground pass and the album pass that waits three seconds.
         XCTAssertFalse(app.wait(for: .notRunning, timeout: 12))
         XCTAssertEqual(app.state, .runningForeground)
+        // Album names and photo tags carry no photo id, so the tripwire cannot see them; the writer log can.
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
         keep("6-after", app)
     }
 }

@@ -340,11 +340,20 @@ struct NukeCaptureApp: App {
         Task { await SyncEngine.shared.start() }
     }
 
+    /// `-DebugBypassAuth` walks the first run with no account, so no server answer can ever arrive for it.
+    private static var bypassesAuth: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-DebugBypassAuth")
+        #else
+        return false
+        #endif
+    }
+
     /// The normal root routing (extracted so the DEBUG deep-link can bypass it).
     @ViewBuilder private var rootView: some View {
         Group {
             if session.isSignedIn {
-                    if sharing.state != .library {
+                    if sharing.state != .library, !Self.bypassesAuth {
                         GuestRoot(sharing: sharing)
                             #if DEBUG
                             .task {  // the guest UI test: a person who has given full access elsewhere in the app

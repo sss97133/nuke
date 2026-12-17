@@ -203,6 +203,10 @@ BEGIN
       v_status := CASE WHEN (v_res ->> 'success')::boolean THEN 'filed'
                        WHEN v_res ->> 'error' = 'file_hash_exists_on_target' THEN 'already' ELSE 'on_another_car' END;
     END IF;
+    -- The photo gate puts a rejected photo back without an error: say what the row says, not what the call said.
+    IF v_status = 'filed' AND NOT EXISTS (SELECT 1 FROM vehicle_images i WHERE i.id = r.id AND i.vehicle_id = p_vehicle_id) THEN
+      v_status := 'refused';
+    END IF;
     -- A pick of a photo that some filer had already put here is the person's confirmation of it: same audit, same signal.
     IF v_status = 'already' AND r.vehicle_id = p_vehicle_id AND NOT public.owner_confirmed_photo(r.id, p_vehicle_id, uid) THEN
       INSERT INTO reattribution_audit (observation_type, old_observation_id, old_vehicle_id, new_observation_id, new_vehicle_id, reason, actor_user_id)

@@ -102,6 +102,10 @@ UPDATE reattribution_audit SET reason = 'confirms existing filing: picked by the
 SELECT pg_temp.ok(pg_temp.conf(36), 'and the real one counts');
 UPDATE vehicle_images SET vehicle_id = pg_temp.u(21) WHERE id = pg_temp.u(36);
 SELECT pg_temp.ok(NOT pg_temp.conf(36), 'a photo moved off the car is no longer confirmed on it');
+CREATE FUNCTION pg_temp.put_back() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.vehicle_id := OLD.vehicle_id; RETURN NEW; END $$;
+INSERT INTO vehicle_images(id, user_id, file_hash) VALUES (pg_temp.u(37), pg_temp.u(2), 'gate');
+CREATE TRIGGER put_back BEFORE UPDATE ON vehicle_images FOR EACH ROW WHEN (NEW.file_hash = 'gate') EXECUTE FUNCTION pg_temp.put_back();
+SELECT pg_temp.ok(file_my_photos((SELECT (r ->> 'vehicle_id')::uuid FROM made), ARRAY[pg_temp.u(37)]) #>> '{photos,0,status}' = 'refused', 'a photo the gate puts back is not reported as filed');
 SELECT pg_temp.ok(NOT has_function_privilege('authenticated', 'owner_confirmed_photo(uuid,uuid,uuid)', 'execute'), 'the check is for writers, not browsers');
 SELECT pg_temp.ok((SELECT vehicle_id IS NULL FROM vehicle_images WHERE id = pg_temp.u(32)), 'the stranger''s photo did not move');
 SELECT pg_temp.raises(format('SELECT file_my_photos(%L, ARRAY[%L]::uuid[])', pg_temp.u(21), pg_temp.u(31)), 'not onto someone else''s car');
