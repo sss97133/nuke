@@ -27,6 +27,8 @@ const headers = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
+const RPC_TIMEOUT_MS = 9000;
+
 function jsonResponse(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -175,7 +177,10 @@ Deno.serve(reportUsage(async (req) => {
           apikey: supabaseKey,
         },
         body: JSON.stringify(rpcBody),
-        signal: AbortSignal.timeout(5000),
+        // The reader's own statement_timeout is 10 s; give it that budget less the edge overhead.
+        // A 5 s abort here returned HTTP 500 for every cold cohort (2026-12-17, function logs:
+        // "TimeoutError: Signal timed out").
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
       },
     );
 
@@ -251,6 +256,13 @@ Deno.serve(reportUsage(async (req) => {
       },
     });
   } catch (err) {
+    if (err instanceof DOMException && err.name === "TimeoutError") {
+      console.error("Comps API timeout after", RPC_TIMEOUT_MS, "ms");
+      return jsonResponse(
+        { error: "Comparable sales lookup timed out; retry, or narrow by model and year", retryable: true },
+        504,
+      );
+    }
     console.error("Comps API error:", err);
     return jsonResponse({ error: "Internal server error" }, 500);
   }
