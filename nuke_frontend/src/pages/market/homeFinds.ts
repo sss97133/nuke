@@ -1,8 +1,10 @@
 import type { Assessment } from '../../lib/projectBoard';
+import type { Step } from './discoveryGuide';
+import { filterProjects } from './projectRead';
 import { titleFacts } from '../../lib/discoveryBoard';
-import { listingDescriptionsFromSpecs, listingDescriptionText } from '../../components/vehicle/listingDescriptions';
+import { listingDescriptionsFromSpecs, listingDescriptionText, listingOwnershipEvidence } from '../../components/vehicle/listingDescriptions';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
-import { currentLead, rankFinds, type Look } from './finds';
+import { currentLead, historyWindowMs, profileFromKey, rankFinds, uuid, type Look } from './finds';
 import { listingAgeLabel, listingPrice, tidyName } from './listingLabels';
 import type { AskRow } from './useAskBoard';
 import { sourceLink } from './useCapturedListings';
@@ -28,12 +30,13 @@ type Entry = {
   observed: number;
 };
 export type Auction = Entry & { kind: 'auction'; end: number; bid: number | null; noReserve: boolean; years: number };
-export type Ask = Entry & { kind: 'ask'; row: AskRow; review?: Assessment };
+export type DiscoveryOffer = AskRow & { project?: Assessment; reviewedAt?: number };
+export type Ask = Entry & { kind: 'ask'; row: DiscoveryOffer; review?: Assessment };
 export type Project = Ask & { review: Assessment };
 export type Find = Auction | Ask;
 
 export const hour = 3600_000;
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+export { profileFromKey };
 const parts = /\b(?:body cart|parts only|for parts|part(?:ing|ed) out|wheel set|wheels and tires|engines? only|rolling chassis|kits? only|hardtop only|washer nozzles?|wanted|service manual|repair service|literature|brochures?|tool kits?|posters?|memorabilia|scale model|pedal car|replica sign|neon sign)\b/i;
 const component = /\b(?:fiberglass top|intercooler|floor mats?|body panels?|parts|carburetors?|tailgates?|bumpers?|fenders?|interior|seat covers?|grilles?|wheels?|headlights?|doors?|dash pads?|axles?|windshields?|exhaust system|wiper motor|frames?)\s*$/i;
 export const nameOf = (f: Pick<Entry, 'year' | 'make' | 'model'>) => [f.year, f.make, f.model].join(' ');
@@ -41,12 +44,6 @@ export const money = (dollars: number) => '$' + dollars.toLocaleString('en-US', 
 
 export function keyFor(id: string, url: string, event?: string) {
   return event ? 'ask.' + id + '.' + event : 'lot.' + id + '.' + new URL(url).pathname.split('/')[2];
-}
-
-export function profileFromKey(key: string) {
-  const [kind, id, lot, extra] = key.split('.');
-  return extra == null && uuid.test(id) && ((kind === 'lot' && /^[\w-]{1,250}$/.test(lot || '')) ||
-    (kind === 'ask' && uuid.test(lot))) ? '/vehicle/' + id : null;
 }
 
 // The observation page shows a restricted field projection. The preserved
@@ -99,10 +96,10 @@ export function readLot(lot: LiveAuction, syncedAt: number | null, now: number):
   if (miles) topics.push('miles');
   if (end < now + 24 * hour) topics.push('closing');
   if (!topics.length) return null;
-  const headline = years ? years + (family ? ' years in one family.' : ' years with one owner.')
+  const headline = years ? years + (years === 1 ? ' year' : ' years') + (family ? ' in one family.' : ' with one owner?')
     : family ? 'One family since new.'
     : original ? 'One owner since new.'
-    : project ? 'A project at auction.'
+    : project ? 'Listed as a project.'
     : miles ? miles + (miles === '1' ? ' mile' : ' miles') + ' on the clock.'
     : lot.noReserve ? 'Offered without reserve.' : 'Closing within a day.';
   return {
@@ -112,7 +109,7 @@ export function readLot(lot: LiveAuction, syncedAt: number | null, now: number):
   };
 }
 
-export function readClassified(row: AskRow, now: number): Ask | null {
+export function readClassified(row: DiscoveryOffer, now: number): Ask | null {
   const { vehicle_id: id, year, event_id, source } = row;
   if (!currentLead(row, now) || !year || !uuid.test(id) || !uuid.test(event_id) || row.seller_type === 'dealer' ||
       !['craigslist', 'facebook_marketplace', 'ebay_motors'].includes(source) ||
@@ -121,6 +118,9 @@ export function readClassified(row: AskRow, now: number): Ask | null {
   // A tiny search-page price without any listing evidence is frequently
   // a component, a deposit or a payment. Keep documented project cars.
   if (row.asking_price! < 1000 && !row.observation_id && !row.title_status && !row.condition && !row.listing_mileage) return null;
+  // Don't turn an expired assessment back into an unqualified discount.
+  // Both the observation and the comparison must still support the offer.
+  if (row.project) return readProject({ ...row, project: row.project }, row.reviewedAt ?? NaN, now);
   return offer(row, year);
 }
 
@@ -168,7 +168,7 @@ export function readAuctions(auctions: LiveAuction[], syncedAt: number | null, n
   return [...pool.values()];
 }
 
-export function readClassifieds(rows: AskRow[], looks: Look[], now: number) {
+export function readClassifieds(rows: DiscoveryOffer[], looks: Look[], now: number) {
   const qualified = rows.flatMap(row => {
     const find = readClassified(row, now);
     return find ? [find] : [];
@@ -186,7 +186,16 @@ export function readClassifieds(rows: AskRow[], looks: Look[], now: number) {
   return [...new Set([...first, ...older, ...ranked.map(c => byEvent.get(c.row.event_id)!), ...qualified])];
 }
 
-export function arrange(auctions: Auction[], asks: Ask[], now: number, interests: Look[] = [], openingAds: string[] = []) {
+// Follow a deliberately chosen scope with one more car on the next visit.
+// This is an example from the existing home board, never a US ranking.
+// Neither a seller label nor a low price is a substitute for an assessment.
+export function followProjects(step?: Step) {
+  return step?.kind === 'browse' || step?.kind === 'compare' ||
+    (step?.kind === 'source' && step.filters !== undefined);
+}
+
+export function arrange(auctions: Auction[], asks: Ask[], now: number, interests: Look[] = [],
+  openingAds: string[] = [], step?: Step, shelf?: { first?: string }) {
   const used = new Set<string>();
   const urls = new Set<string>();
   const take = (rows: Find[], count: number) => {
@@ -205,8 +214,18 @@ export function arrange(auctions: Auction[], asks: Ask[], now: number, interests
   const opening = take(openingAds.flatMap(key => asks.find(f => f.key === key) ?? []), 3);
   // Feature different stories. Prefer near-term deadlines within each
   // subject, with long holds ahead of unquantified claims in that window.
-  const recent = interests.filter(l => l.at <= now && now - l.at < 7 * 24 * hour);
+  const recent = interests.filter(l => l.at <= now && now - l.at < historyWindowMs);
   const seen = new Set(recent.map(l => l.id));
+  let matches: Project[] = [];
+  if (!opening.length && !shelf?.first && followProjects(step) && step && 'filters' in step) {
+    const skip = new Set(seen);
+    const previous = step.kind === 'compare' ? step.cars : step.kind === 'source' ? [step.car] : [];
+    for (const car of previous) skip.add(car.key.split('.')[1]);
+    const pool = asks.filter((a): a is Project => !!a.review && !skip.has(a.id));
+    const { shown } = filterProjects(pool, new URLSearchParams(step.filters));
+    if (shelf) matches = shown;
+    else opening.push(...take(shown, 1));
+  }
   const score = (f: Auction) => {
     const familiar = recent.slice(0, 4).some(l => f.make.toLowerCase() === l.make && l.year && Math.abs(f.year - l.year) <= 15);
     return (seen.has(f.id) ? 10000 : 0) + Math.floor((f.end - now) / (24 * hour)) * 100 - f.years - (familiar ? 120 : 0);
@@ -215,12 +234,24 @@ export function arrange(auctions: Auction[], asks: Ask[], now: number, interests
   const lead = (['family', 'project', 'held', 'original', 'miles'] as const)
     .flatMap(t => take(sorted.filter(f => f.themes[0] === t), 1))
     .sort((a,b) => Number(seen.has(a.id)) - Number(seen.has(b.id)));
+  if (step?.kind === 'source') {
+    const prior = auctions.find(a => a.key === step.car.key);
+    const topic = prior?.themes.find(t => t !== 'closing');
+    const index = topic ? lead.findIndex(f => f.themes.includes(topic) && !seen.has(f.id)) : -1;
+    if (index > 0) lead.unshift(...lead.splice(index, 1));
+  }
   lead.unshift(...opening);
   if (!lead.length) lead.push(...take([...auctions, ...asks], 3));
+  // When the auction was visible first, reserve it and its pager. Take
+  // one matching ad at the start of the existing row. The same vehicle
+  // and URL exclusions apply, including on a return to this visit.
+  const first = shelf?.first ? asks.find(f => f.key === shelf.first)
+    : matches.find(f => !used.has(f.id) && !urls.has(f.url));
+  const classified = first ? [first, ...asks] : asks;
   const sections = (['classified', 'project', 'family', 'held', 'original', 'miles', 'closing'] as const)
-    .map(t => ({ theme: t, title: themes[t], items: take(t === 'classified' ? asks :
+    .map(t => ({ theme: t, title: themes[t], items: take(t === 'classified' ? classified :
       auctions.filter(f => f.themes.includes(t)), 12) })).filter(s => s.items.length);
-  return { lead, sections };
+  return { lead, sections, firstAd: first?.key };
 }
 
 export function related(f: Find, all: Find[]) {
@@ -241,6 +272,8 @@ export function related(f: Find, all: Find[]) {
 export type Excerpt = {
   text: string;
   detail?: string;
+  ownershipQuestion?: string;
+  purchasePrefix?: string;
   // Only short, verbatim condition phrases can travel with a saved ask.
   caution?: string;
   observation: string;
@@ -285,11 +318,22 @@ function classifiedExcerpt(body: string) {
   // Give a complete line about paperwork or operating condition a place
   // even when a seller leads with several lines of background.
   const condition = /\b(?:no title|no drivetrain|no radiator|not run|does not start|won[’']t (?:start|shift)|stuck in (?:(?:first|second|third|fourth|fifth|sixth|[1-6](?:st|nd|rd|th)) )?gear)\b/i;
-  const caution = lines.find(s => condition.test(s));
-  const picked = lines.filter(s => condition.test(s) || /\b(?:since (?:19|20)\d\d|barn|stor(?:ed|age)|re-?home|project|restore[ds]?|engine turns|start it|sitting|tow|needs work|rust|wrecked)\b/i.test(s)).slice(0, 3);
-  if (!picked.length) return null;
-  if (caution && !picked.includes(caution)) picked[2] = caution;
-  return { detail: caution || picked[0], text: picked.join(' … ') };
+  const warning = lines.find(s => condition.test(s));
+  // Only a complete, literal instruction travels with a new saved receipt.
+  // Possibilities, equipment and contact instructions cannot qualify.
+  const instruction = /^(?:(?:the )?buyer must tow(?: it)?|(?:(?:(?:the )?(?:car|truck|vehicle)|it) )?must be towed(?: away)?|tow only)[.!]?$/i;
+  const tow = lines.find(s => instruction.test(s));
+  const selected = new Set<string>();
+  if (warning) selected.add(warning);
+  if (tow) selected.add(tow);
+  const topic = /\b(?:since (?:19|20)\d\d|barn|stor(?:ed|age)|re-?home|project|restore[ds]?|engine turns|start it|sitting|tow|needs work|rust|wrecked)\b/i;
+  for (const line of lines) {
+    if (selected.size === 3) break;
+    if (condition.test(line) || topic.test(line)) selected.add(line);
+  }
+  if (!selected.size) return null;
+  const picked = [...selected].sort((a, b) => lines.indexOf(a) - lines.indexOf(b));
+  return { detail: warning || tow || picked[0], text: picked.join(' … '), caution: tow };
 }
 
 // A longer, complete line about the family should win over a shorter line
@@ -297,7 +341,7 @@ function classifiedExcerpt(body: string) {
 function storyDetail(lot: Auction, lines: string[]) {
   const subject = lot.themes.includes('family') ? /\b(inherit\w*|mother|father|grand(?:parents?|father|mother)|family|son|daughter|parents?|aunt|uncle|brother|sister)\b/i
     : lot.years || lot.themes.includes('original') ? /\b(since|purchased|acquired|bought|new by|original owner)\b/i
-    : lot.themes.includes('project') ? /\b(project|non-running|stored|storage|dismantled|disassembled|inoperable|does not run|has not run)\b/i
+    : lot.themes.includes('project') ? /\b(project|non-running|stored|storage|dismantled|disassembled|inoperable|does not run|has not run|got the (?:engine|car|truck) running|freed the brakes|last ran)\b/i
     : lot.themes.includes('miles') ? /\b(miles?|odometer|mileage)\b/i : null;
   const matches = subject && lines.filter(line => subject.test(line));
   if (matches?.length) return matches.find(line => line.length <= 215);
@@ -344,10 +388,16 @@ export function descriptionFor(f: Find, specs: unknown, now: number): Excerpt | 
   }
   // Never push links, contact information or incomplete fragments into the feature.
   const sentences = body.slice(0, 1000).match(/.*?[.!?](?<!\bSt\.)(?=\s+[A-Z“"]|$)/g) || [];
-  const first = sentences.slice(0, 2).map(s => s.trim());
-  const copy = first.join(' ');
-  if (!copy || copy.length > 550 || /<|@|https?:|(?:\d[\s().-]*){7}/i.test(copy)) return null;
-  return { text: copy, detail: storyDetail(f, first), ...receipt };
+  const pair = sentences.slice(0, 2).map(s => s.trim());
+  const copy = pair.join(' ');
+  if (!copy || /<|@|https?:|(?:\d[\s().-]*){7}/i.test(copy)) return null;
+  // A long second sentence shouldn't hide the first or its source link.
+  // Keep the contact check above on both, even if only one fits.
+  const first = copy.length > 550 ? pair.slice(0, 1) : pair;
+  if (first[0].length > 550) return null;
+  const detail = storyDetail(f, first);
+  const ownership = listingOwnershipEvidence(specs, row, f, detail, now);
+  return { text: first.join(' '), detail, ...ownership, ...receipt };
 }
 
 export function clockLabel(item: Find, now: number) {

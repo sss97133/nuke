@@ -872,7 +872,7 @@ async function saveToDatabase(
     if (extracted.transmission) obsFields.transmission = extracted.transmission;
     if (extracted.exterior_color) obsFields.color = extracted.exterior_color;
     if (extracted.interior_color) obsFields.interior_color = extracted.interior_color;
-    writeObservation(supabase, {
+    writeObservation(supabase, { writer: "extract-broad-arrow",
       vehicleId,
       source: { platform: "broad-arrow", url: extracted.url, trustScore: 0.8 },
       fields: obsFields,

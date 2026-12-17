@@ -9,32 +9,65 @@
 set -uo pipefail
 n=${1:?usage: merge-when-green.sh <pr-number>}
 sha=$(gh pr view "$n" --json headRefOid --jq .headRefOid) || exit 2
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 2
+
+# Bash 3 writes here-strings to disk. When that disk filled, both "red?"
+# and "pending?" failed and the empty results passed the old gate. Only a
+# complete, explicitly green snapshot may start or finish the settle window.
+check_snapshot() {
+  gh api "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" --paginate |
+    jq -ser --arg sha "$sha" '
+      [.[].check_runs[]] as $runs
+      | if length == 0 or any(.[]; .total_count != ($runs | length))
+           or ($runs | unique_by(.id) | length) != ($runs | length)
+           or any($runs[]; .head_sha != $sha or (.app.slug | length) == 0 or (.name | length) == 0 or (.id | type) != "number")
+        then error("incomplete check runs") else $runs end
+      | map(select(.app.slug == "github-actions"))
+      | if length == 0 or any(.[]; .status != "completed") then "pending"
+        else group_by(.name) | map(max_by([.started_at // "", .id]))
+          | map(select(.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")) as $bad
+          | if ($bad | length) > 0 then "red " + ($bad | map("\(.name) \(.conclusion)") | join(", "))
+            else "green \(length) \(map(.id) | join(","))" end
+        end'
+}
+
 deadline=$(( $(date +%s) + 3 * 3600 )); stable_since=0; last=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
   sleep 30
-  head=$(gh pr view "$n" --json headRefOid --jq .headRefOid 2>/dev/null) || continue   # a network blip is not a push
-  [ -z "$head" ] && continue
+  head=$(gh pr view "$n" --json headRefOid --jq .headRefOid 2>/dev/null) || { last=""; continue; }
+  [ -n "$head" ] || { last=""; continue; }
   [ "$head" = "$sha" ] || { echo "#$n: head moved to ${head:0:9}; not merging"; exit 2; }
-  runs=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" --paginate \
-    --jq '[.check_runs[] | select(.app.slug=="github-actions")] | group_by(.name)[] | max_by(.started_at // "")
-      | "\(.name)\t\(.status)\t\(.conclusion)"' 2>/dev/null) || continue
-  [ -n "$runs" ] || continue
-  bad=$(awk -F'\t' '$2=="completed" && $3!="success" && $3!="skipped" && $3!="neutral"' <<<"$runs")
-  [ -n "$bad" ] && { echo "#$n red:"; echo "$bad" | cut -f1,3; exit 1; }
-  if awk -F'\t' '$2!="completed"' <<<"$runs" | grep -q .; then stable_since=0; last=""; continue; fi
-  sig=$(sort <<<"$runs" | md5)
+  sig=$(check_snapshot) || { last=""; continue; }
+  case "$sig" in
+    "red "*) echo "#$n $sig"; exit 1 ;;
+    pending) last=""; continue ;;
+    *) [[ "$sig" =~ ^green\ [1-9][0-9]*\ [0-9,]+$ ]] || exit 2 ;;
+  esac
   if [ "$sig" != "$last" ]; then last=$sig; stable_since=$(date +%s); continue; fi
   [ $(( $(date +%s) - stable_since )) -ge 120 ] || continue
-  echo "#$n: $(wc -l <<<"$runs" | tr -d ' ') Actions checks green on ${sha:0:9}"
+  count=${sig#green }
+  echo "#$n: ${count%% *} Actions checks green on ${sha:0:9}"
   # A version unique when CI ran can be taken by a PR merged since (#4501/#4504, 2026-12-04): check against main now.
-  git fetch -q origin main 2>/dev/null
-  taken=$(gh api "repos/{owner}/{repo}/pulls/$n/files" --paginate --jq '.[] | select(.status=="added" or .status=="renamed")
-      | .filename | select(test("^supabase/migrations/.*[.]sql$"))' | while read -r f; do
-    git ls-tree --name-only origin/main supabase/migrations/ | grep "^supabase/migrations/${f##*/}" >/dev/null && continue
-    v=${f##*/}; v=${v%%_*}
-    git ls-tree --name-only origin/main supabase/migrations/ | grep -q "^supabase/migrations/${v}_" && echo "$f"
-  done)
-  [ -n "$taken" ] && { echo "#$n: main already has a migration with the version of: $taken; rename it and push"; exit 1; }
+  git fetch -q origin main || exit 2
+  files=$(gh api "repos/{owner}/{repo}/pulls/$n/files" --paginate | jq -ser '
+    [ .[][] ]
+    | if length == 0 or any(.[]; (.filename | length) == 0 or (.status | length) == 0)
+      then error("missing PR files") else . end
+    | map(select(.status=="added" or .status=="renamed") | .filename | select(test("^supabase/migrations/.*[.]sql$")))
+    | join("\n")') || exit 2
+  if [ -n "$files" ]; then
+    tree=$(git ls-tree --name-only origin/main supabase/migrations/) || exit 2
+    [ -n "$tree" ] || exit 2
+    tree=$'\n'"$tree"$'\n'
+    printf '%s\n' "$files" | while IFS= read -r f; do
+      [[ "$tree" == *$'\n'"$f"$'\n'* ]] && continue
+      v=${f##*/}; v=${v%%_*}
+      if [[ "$tree" == *$'\n'"supabase/migrations/${v}_"* ]]; then
+        echo "#$n: main already has a migration with the version of: $f; rename it and push"
+        exit 1
+      fi
+    done || exit 1
+  fi
   [ "${DRY:-}" = 1 ] && exit 0
   gh pr merge "$n" --squash --match-head-commit "$sha" && exit 0 || exit 2
 done

@@ -7,8 +7,7 @@ import { useSession } from './hooks/useSession';
 import { useNotificationBadge } from './hooks/useNotificationBadge';
 import { useAdminAccess } from '../../hooks/useAdminAccess';
 import HeaderSearch from '../HeaderSearchLauncher';
-import { UserArea } from './UserArea';
-import { UserDropdown } from './UserDropdown';
+import { UserArea, UserMenu } from './UserArea';
 import { useBranding } from '../../branding/BrandingContext';
 import { useOptionalTheme } from '../../contexts/ThemeContext';
 import GlobalUploadIndicator from '../UploadIndicatorLauncher';
@@ -96,7 +95,7 @@ export default function DiscoverHeader({ onOpenNotifications }: { onOpenNotifica
         </nav>}
       </div>
       {panel === 'search' && <div className="discover-width discover-search"><HeaderSearch /></div>}
-      {session && <UserDropdown isOpen={showUserDropdown} onClose={() => setShowUserDropdown(false)}
+      {session && <UserMenu isOpen={showUserDropdown} onClose={() => setShowUserDropdown(false)}
         session={session} isAdmin={isAdmin} unreadCount={unreadCount} onOpenNotifications={onOpenNotifications} />}
     </div>
   );

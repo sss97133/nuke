@@ -2,6 +2,10 @@
 /**
  * extract-bat-core
  *
+ * Version: 4.7.0 — stored BaT pages are gzip (.html.gz, storage_encoding gzip), read through the shared
+ *   snapshot storage reader (2026-12-16)
+ * Version: 4.6.0 — every direct BaT fetch keeps its full page as a listing-snapshots storage object; the snapshot row
+ *   carries html_storage_path, html_sha256 and content_length, html stays NULL (2026-12-16)
  * Version: 4.5.13 — a unique clash on a fill-if-empty field skips only the field its constraint names (listing_url was retried forever as discovery_url) (2026-12-01)
  * Version: 4.5.9 — read every publisher category; a Parts + Race Cars bundle remains a vehicle.
  *   Re-extraction corrects the same canonical lot and records the category decision in its fetch receipt.
@@ -32,7 +36,7 @@
  *
  * Free-mode BaT core extractor:
  * - Fetch HTML directly (no Firecrawl)
- * - Save a fetch receipt to listing_page_snapshots (html column stays NULL)
+ * - Keep the fetched page in the listing-snapshots bucket; listing_page_snapshots gets the pointer (html stays NULL)
  * - Extract clean title/year/make/model (avoid SEO chrome like "for sale on BaT Auctions")
  * - Extract BaT Essentials (seller/location/lot + key specs)
  * - Extract description + images
@@ -67,11 +71,12 @@ import { handoffBatLiveCollection } from "./liveStream.ts";
 import { admitBatHtmlRecovery, findBatHtmlRecoveryMonitor } from "./batHtmlRecovery.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { retainFetchedCapture, type CaptureAcknowledgement } from "../_shared/archiveFetch.ts";
+import { saveBatPageSnapshot } from "./batPageRetention.ts";
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 // Extractor versioning - update on each significant change
-const EXTRACTOR_VERSION = 'extract-bat-core:4.5.13';
+const EXTRACTOR_VERSION = 'extract-bat-core:4.7.0';
 
 // Shared column list for the four vehicle-existence lookups below
 // (discovery_url / bat_auction_url / listing_url / update-existing-vehicle
@@ -184,35 +189,8 @@ async function trySaveHtmlSnapshot(args: {
   fetchedAt?: string | null;
   metadata?: Record<string, unknown>;
 }): Promise<void> {
-  const { supabase, listingUrl, httpStatus, success, errorMessage, html, metadata } = args;
-  try {
-    const htmlText = html ?? null;
-    const htmlSha = htmlText ? await sha256Hex(htmlText) : null;
-    const contentLength = htmlText ? htmlText.length : 0;
-
-    const payload: any = {
-      platform: "bat",
-      listing_url: listingUrl,
-      fetch_method: "direct",
-      http_status: httpStatus,
-      success,
-      fetched_at: args.fetchedAt ?? new Date().toISOString(),
-      error_message: errorMessage,
-      // v4: a receipt, not a copy. The hash + length prove what was read; the page lives at BaT.
-      html: null,
-      html_sha256: htmlSha,
-      content_length: contentLength,
-      metadata: { ...(metadata || {}), rows_only: true, extractor_version: EXTRACTOR_VERSION },
-    };
-
-    const { error } = await supabase.from("listing_page_snapshots").insert(payload);
-    if (error) {
-      if (String((error as any).code || "") === "23505") return; // duplicate snapshot
-      console.warn("listing_page_snapshots insert failed (non-fatal):", error?.message || error);
-    }
-  } catch (e: any) {
-    console.warn("listing_page_snapshots save failed (non-fatal):", e?.message || String(e));
-  }
+  // GB-31: keep the fetched page as a listing-snapshots storage object; the row carries only the pointer.
+  await saveBatPageSnapshot({ ...args, extractorVersion: EXTRACTOR_VERSION, sha256Hex });
 }
 
 async function fetchHtmlDirect(url: string): Promise<{ html: string; status: number; userAgent: string }> {
@@ -2207,7 +2185,7 @@ Deno.serve(async (req) => {
       if (essentials.engine) obsFields.engine_size = essentials.engine;
       if (essentials.drivetrain) obsFields.drivetrain = essentials.drivetrain;
       if (bestBodyStyle) obsFields.body_style = bestBodyStyle;
-      writeObservation(supabase, {
+      writeObservation(supabase, { writer: "extract-bat-core",
         vehicleId,
         source: { platform: "bat", url: listingUrlCanonical, trustScore: 0.85 },
         fields: obsFields,
@@ -3121,7 +3099,7 @@ Deno.serve(async (req) => {
         issues: terminalCapture.status === "failed" || terminalCapture.status === "unavailable" ? ["terminal_evidence_" + terminalCapture.reason] : [],
         extraction_method: "direct_html_parsing_free_mode",
         timings: { ...timings, total_ms: Date.now() - phaseStart },
-        snapshot: body.retain_terminal_evidence ? terminalCapture.status : "receipt_only",
+        snapshot: body.retain_terminal_evidence ? terminalCapture.status : "storage_body",
         terminal_capture: terminalCapture,
         auction: {
           record_parsed: auction.parsed,

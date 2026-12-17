@@ -1042,7 +1042,7 @@ Deno.serve(async (req: Request) => {
           obsFields[k] = v;
         }
       }
-      writeObservation(supabase, {
+      writeObservation(supabase, { writer: "import-pcarmarket-listing",
         vehicleId,
         source: { platform: "pcarmarket", url: listing.url, trustScore: 0.8 },
         fields: obsFields,

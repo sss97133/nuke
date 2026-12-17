@@ -1,5 +1,11 @@
 // MainTabView.swift — LIBRARY · GARAGE · EXPLORE · PROFILE · WORK.
 //
+// Every section is a SwiftUI Tab in a `.sidebarAdaptable` TabView, so the system places it for the window:
+// the bottom tab bar on an iPhone-shaped window, a sidebar where the window is wide (iPhone Duo unfolded,
+// a regular-width window). Nuke draws no navigation chrome of its own. The selection lives in
+// NukeNavigationModel and the scene's @SceneStorage, so a fold, rotation or display move keeps the place
+// (Duo phase 1, #4154, restored on main).
+//
 // LIBRARY is the FOUNDATION for a signed-in owner with full access — their whole
 // photo library at Photos speed (the source); everything else rides on top as
 // glasses. Garage is the direct route to the account's vehicle profiles, with
@@ -34,58 +40,68 @@ struct MainTabView: View {
     @AppStorage("exploreMode") private var exploreMode = false
     @State private var photoGrant = Self.currentPhotoGrant()
     @State private var fullAccess = (Self.currentPhotoStatus() == .authorized)
-    @State private var tab: Tab = .explore
+    @State private var nav = NukeNavigationModel()
+    /// "<account scope>|<destination>": restores the place when the system rebuilds the scene (a fold, an
+    /// unfold, a move between displays), never across accounts.
+    @SceneStorage("nuke.destination") private var storedDestination = ""
     @ObservedObject private var inboxBadge = InboxBadgeStore.shared
     /// Live per-photo progress for this shooting session (feeds the Live Activity).
     @StateObject private var ingest = CaptureIngestStore()
     @ObservedObject private var workRoute = WorkProgressRoute.shared
-
-    enum Tab: Hashable { case library, garage, profile, explore, today }
 
     private var accountScope: String {
         session.isSignedIn ? (SupabaseService.currentUserId ?? "signed-in") : "visitor"
     }
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: $nav.destination) {
             // LIBRARY — the FOUNDATION (home for owners): the whole on-device
             // photo library at Photos speed (LibraryView). Maximum visibility to
             // the source; the DB rides on top as async glasses.
             if session.isSignedIn && fullAccess {
-                LibraryView()
-                    .tag(Tab.library)
-                    .tabItem { Label("Library", systemImage: "photo.on.rectangle.angled") }
+                Tab(NukeDestination.library.title, systemImage: NukeDestination.library.systemImage,
+                    value: NukeDestination.library) {
+                    LibraryView()
+                }
             }
 
             // Vehicle records are a primary destination, independent of Photos
             // access, ownership status and whether any photos have been filed.
             if session.isSignedIn, let userId = SupabaseService.currentUserId {
-                NavigationStack { GarageView(userId: userId) }
-                    .tag(Tab.garage)
-                    .tabItem { Label("Garage", systemImage: "car.2") }
+                Tab(NukeDestination.garage.title, systemImage: NukeDestination.garage.systemImage,
+                    value: NukeDestination.garage) {
+                    NavigationStack { GarageView(userId: userId).hostsVehicleFieldPages() }
+                }
             }
 
             // EXPLORE — the FRONT DOOR for anon visitors: the populated world +
             // the cohort market terminal. The anon spine reads explore-first.
-            ExploreView()
-                .tag(Tab.explore)
-                .tabItem { Label("Explore", systemImage: "magnifyingglass") }
+            Tab(NukeDestination.explore.title, systemImage: NukeDestination.explore.systemImage,
+                value: NukeDestination.explore) {
+                ExploreView()
+            }
 
-            profileTab
-                .tag(Tab.profile)
-                .tabItem { Label("Profile", systemImage: "person") }
+            Tab(NukeDestination.profile.title, systemImage: NukeDestination.profile.systemImage,
+                value: NukeDestination.profile) {
+                profileTab
+            }
 
             // WORK (was "Engine", before that "Today") — what needs you now: signatures,
             // jobs in motion, open requirements. Every signed-in account has it, so a
             // client without a photo grant still has a console. The Engine's capture
             // sections live inside as "Capture", still gated on the photo grant.
             if session.isSignedIn {
-                WorkConsoleView(showCapture: photoGrant)
-                    .tag(Tab.today)
-                    .tabItem { Label("Work", systemImage: "wrench.and.screwdriver") }
-                    .badge(inboxBadge.badge)
+                Tab(NukeDestination.work.title, systemImage: NukeDestination.work.systemImage,
+                    value: NukeDestination.work) {
+                    WorkConsoleView(showCapture: photoGrant)
+                }
+                .badge(inboxBadge.badge)
             }
         }
+        // The system draws the sections: a tab bar where the window is iPhone-shaped, a sidebar where it
+        // is wide. A fold or unfold only changes which; the selection above survives it.
+        .tabViewStyle(.sidebarAdaptable)
+        .environment(nav)
         // Photo work in motion shows as a Live Activity (Dynamic Island + Lock Screen), driven by
         // WorkLiveActivityController, not as a bar over the app. Only when the user has switched
         // Live Activities off does the in-app bar return, and then only while work is actually
@@ -111,9 +127,18 @@ struct MainTabView: View {
         // Discard another account's navigation and private screen state. Merely
         // returning from a sheet or another tab must preserve the user's place.
         .id(accountScope)
-        .onChange(of: accountScope, initial: true) { _, _ in tab = Self.defaultTab }
+        // A new account starts from its own place: the scene's stored section when it was this account's,
+        // else the default. Another account's open vehicle pages are dropped with the old model.
+        .onChange(of: accountScope, initial: true) { old, new in
+            if old != new { nav = NukeNavigationModel() }
+            nav.destination = Self.launchDestination(stored: storedDestination, accountScope: new,
+                                                     signedIn: session.isSignedIn, fullAccess: fullAccess)
+        }
+        .onChange(of: nav.destination) { _, d in
+            storedDestination = NukeNavigationModel.stored(d, accountScope: accountScope)
+        }
         .onChange(of: fullAccess) { _, _ in
-            tab = Self.availableTab(tab, signedIn: session.isSignedIn, fullAccess: fullAccess)
+            nav.destination = Self.availableTab(nav.destination, signedIn: session.isSignedIn, fullAccess: fullAccess)
         }
         .task(id: accountScope) {
             await inboxBadge.refresh()
@@ -143,7 +168,7 @@ struct MainTabView: View {
     /// The Garage tab exists only for a signed-in account; elsewhere the profile pushes the Garage screen.
     private var openGarageTab: (() -> Void)? {
         guard session.isSignedIn else { return nil }
-        return { tab = .garage }
+        return { nav.destination = .garage }
     }
 
     private var profileTab: some View {
@@ -161,11 +186,23 @@ struct MainTabView: View {
     /// signed-in owner it is the answer to "what is this app". Library, Garage, Profile and Work
     /// are one tap away. The first-run photo scan (IgnitionView) runs BEFORE this view exists,
     /// so a new account still gets its intro and scan first and lands here when it finishes.
-    static let defaultTab: Tab = .explore
+    static let defaultTab: NukeDestination = .explore
 
-    static func availableTab(_ selected: Tab, signedIn: Bool, fullAccess: Bool) -> Tab {
+    /// Where a scene opens: a DEBUG launch override, else the scene's stored place for this same account
+    /// (when the account can still go there), else the default.
+    static func launchDestination(stored: String, accountScope: String, signedIn: Bool, fullAccess: Bool) -> NukeDestination {
+        #if DEBUG
+        if let d = NukeNavigationModel.debugDestination {
+            return availableTab(d, signedIn: signedIn, fullAccess: fullAccess)
+        }
+        #endif
+        return NukeNavigationModel.restored(stored, accountScope: accountScope, signedIn: signedIn,
+                                            fullAccess: fullAccess) ?? defaultTab
+    }
+
+    static func availableTab(_ selected: NukeDestination, signedIn: Bool, fullAccess: Bool) -> NukeDestination {
         if selected == .library && !(signedIn && fullAccess) { return signedIn ? .profile : .explore }
-        if selected == .today && !signedIn { return .explore }
+        if selected == .work && !signedIn { return .explore }
         if selected == .garage && !signedIn { return .explore }
         return selected
     }

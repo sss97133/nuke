@@ -83,13 +83,16 @@ INSERT INTO public.canonical_models (id, make, canonical_model, aliases) VALUES
   ('00000000-0000-4000-c000-0000000000aa', 'CHEVROLET', 'Corvette', '{stingray}'),
   ('00000000-0000-4000-c000-00000000000b', 'Buick', 'Electra', '{electra,"electra 225"}');
 
+-- The fixture dates and the assertions both read one date, captured once, so a run that crosses midnight
+-- (current_date changes between the insert and the check) still compares the same day.
+CREATE TEMP TABLE fixture_clock AS SELECT current_date AS d;
 -- A 1967: 12 sales at 10,000 .. 120,000 (8 BaT, 4 Mecum; g 1..6 dated last year, g 7..9 dated 2015 by bat_sale_date,
 -- g 10..12 undated) and 3 unsold. Half the names are "corvette stingray". Odometers (20261015160000): g 1..10 read
 -- g x 1,000 miles; g 11 reads 2,500,000 and g 12 reads 0, both unknown.
 INSERT INTO public.vehicles (id, make, model, year, sale_date, bat_sale_date, mileage)
 SELECT ('00000000-0000-4000-a067-' || lpad(g::text, 12, '0'))::uuid, 'Chevrolet',
        CASE WHEN g % 2 = 0 THEN 'Corvette Stingray' ELSE 'Corvette' END, 1967,
-       CASE WHEN g <= 6 THEN current_date - 300 END, CASE WHEN g BETWEEN 7 AND 9 THEN date '2015-06-01' END,
+       CASE WHEN g <= 6 THEN (SELECT d FROM fixture_clock) - 300 END, CASE WHEN g BETWEEN 7 AND 9 THEN date '2015-06-01' END,
        CASE WHEN g <= 10 THEN g * 1000 WHEN g = 11 THEN 2500000 WHEN g = 12 THEN 0 END
 FROM generate_series(1, 15) g;
 INSERT INTO public.mv_treemap_outcomes (id, year, source_name, outcome, sold_amount)
@@ -158,14 +161,14 @@ INSERT INTO public.marketplace_listings (id, vehicle_id, price, status, first_se
 SELECT gen_random_uuid(), ('00000000-0000-4000-e067-' || lpad(g::text, 12, '0'))::uuid,
        CASE WHEN g <= 10 THEN g * 5000 ELSE 99000 END,
        CASE g WHEN 11 THEN 'duplicate' WHEN 12 THEN 'blocked' ELSE 'active' END,
-       CASE g WHEN 13 THEN current_date + interval '1 minute' WHEN 14 THEN current_date - 400
-            ELSE current_date - 1 + interval '6 hours' END,
+       CASE g WHEN 13 THEN (SELECT d FROM fixture_clock) + interval '1 minute' WHEN 14 THEN (SELECT d FROM fixture_clock) - 400
+            ELSE (SELECT d FROM fixture_clock) - 1 + interval '6 hours' END,
        CASE WHEN g <= 5 THEN g * 2000 END
 FROM generate_series(1, 16) g;
 INSERT INTO public.vehicle_events (id, vehicle_id, source_platform, current_price, created_at) VALUES
-  (gen_random_uuid(), '00000000-0000-4000-e067-000000000001', 'craigslist', 6000, current_date - 1 + interval '12 hours'),
-  (gen_random_uuid(), '00000000-0000-4000-e067-000000000001', 'ksl', 7000, current_date - 3 + interval '12 hours'),
-  (gen_random_uuid(), '00000000-0000-4000-e067-000000000002', 'bat', 80000, current_date - 2 + interval '12 hours');
+  (gen_random_uuid(), '00000000-0000-4000-e067-000000000001', 'craigslist', 6000, (SELECT d FROM fixture_clock) - 1 + interval '12 hours'),
+  (gen_random_uuid(), '00000000-0000-4000-e067-000000000001', 'ksl', 7000, (SELECT d FROM fixture_clock) - 3 + interval '12 hours'),
+  (gen_random_uuid(), '00000000-0000-4000-e067-000000000002', 'bat', 80000, (SELECT d FROM fixture_clock) - 2 + interval '12 hours');
 
 \ir ../migrations/20261015130000_family_year_prices.sql
 -- A second application changes nothing and passes its own guard and checks.
@@ -210,7 +213,7 @@ SELECT pg_temp.ok('A 1967 sold: prices sorted; width_bucket counts sales at or b
    FROM pg_temp.r('a', 1967, 'sold')));
 SELECT pg_temp.ok('A 1967 sold: 8 BaT + 4 Mecum; 9 dated, first 2015-06-01, 6 in the last 24 months',
   (SELECT by_source = '{"Bring a Trailer": 8, "Mecum": 4}'::jsonb AND dated = 9 AND first_on = date '2015-06-01'
-      AND last_on = current_date - 300 AND n_24m = 6 FROM pg_temp.r('a', 1967, 'sold')));
+      AND last_on = (SELECT d FROM fixture_clock) - 300 AND n_24m = 6 FROM pg_temp.r('a', 1967, 'sold')));
 SELECT pg_temp.ok('A 1966 (4 sales) widens to 1965..1967: 16 sales, p50 over both years',
   (SELECT year_from = 1965 AND year_to = 1967 AND n = 16 AND NOT thin AND prices[1] = 1000 AND cardinality(prices) = 16
    FROM pg_temp.r('a', 1966, 'sold')));

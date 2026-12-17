@@ -18,6 +18,7 @@
  */
 
 import { createClient } from "@supabase/supabase-js";
+import { snapshotBlobText } from './lib/snapshot-storage-body.mjs';
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -165,7 +166,7 @@ async function downloadHtml(storagePath) {
       .from("listing-snapshots")
       .download(storagePath);
     if (error || !data) return null;
-    return await data.text();
+    return await snapshotBlobText(data, storagePath);
   } catch {
     return null;
   }

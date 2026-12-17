@@ -307,7 +307,7 @@ Deno.serve(async (req) => {
       if (ymm.year) obsFields.year = ymm.year;
       if (ymm.make) obsFields.make = ymm.make;
       if (ymm.model) obsFields.model = ymm.model;
-      writeObservation(supabase, {
+      writeObservation(supabase, { writer: "import-classic-auction",
         vehicleId,
         source: { platform: "classic-com", url, trustScore: 0.65 },
         fields: obsFields,

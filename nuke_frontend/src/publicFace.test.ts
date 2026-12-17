@@ -79,6 +79,96 @@ describe('public face', () => {
     expect(out!.body).not.toMatch(/\d{3},\d{3}/);
   });
 
+  const navigate = (path = '/') => new Request('https://nuke.ag' + path, { headers: { 'Sec-Fetch-Mode': 'navigate' } });
+
+  it('keeps an unfamiliar shell intact and renders other public pages in full', async () => {
+    const render = (await import('../middleware')).default;
+    const custom = '<!doctype html><body><main>Site update</main></body>';
+    let shell = custom;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      new Response(String(input).includes('market_sources_read') ? JSON.stringify(BOARD) : shell)));
+    const response = await render(navigate());
+    expect(await response?.text()).toBe(custom);
+    shell = SHELL;
+    const market = await render(navigate('/market'));
+    expect(market?.headers.get('x-nuke-board')).toBe('ok');
+    expect(await market?.text()).toContain('213,935 lots held');
+    const journal = await render(navigate('/journal'));
+    expect(journal?.headers.get('x-nuke-board')).toBe('not-needed');
+    expect(await journal?.text()).not.toContain('lots held');
+  });
+
+  it('starts discovery before a cold board finishes and delivers the same dated, public-only page', async () => {
+    const render = (await import('../middleware')).default;
+    const shell = SHELL.replace('</head>', '<script id="discovery-opening"></script></head>');
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    let attempts = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).includes('market_sources_read')) return new Response(shell);
+      attempts++;
+      return pending;
+    }));
+    const first = await render(navigate('/?tab=projects'));
+    expect(first?.headers.get('x-nuke-board')).toBe('streaming');
+    expect(first?.headers.get('Cache-Control')).toBe('no-store');
+    const reader = first!.body!.getReader();
+    const decoder = new TextDecoder();
+    const head = decoder.decode((await reader.read()).value);
+    expect(head).toContain('discovery-opening');
+    expect(head).toContain('Nuke — a data machine for physical assets');
+    expect(head).not.toContain('id="root"');
+
+    // Closing a second navigation must not cancel the shared read.
+    const other = (await render(navigate()))!.body!.getReader();
+    await other.read();
+    await other.cancel();
+    finish(new Response(JSON.stringify({
+      ...BOARD,
+      rows: [...BOARD.rows, ['owner-input', 'Owner Input', 'owner', 696, '2026-10-16']],
+    })));
+    const rest = decoder.decode((await reader.read()).value);
+    expect((await reader.read()).done).toBe(true);
+    expect(rest).toContain('213,935 lots held (counted 2026-10-16)');
+    expect(rest).not.toContain('Owner Input');
+    const warm = await render(navigate());
+    expect(warm?.headers.get('x-nuke-board')).toBe('ok');
+    expect(warm?.headers.get('Cache-Control')).toContain('s-maxage=10800');
+    expect(head + rest).toEqual(await warm?.text());
+    expect(attempts).toBe(1);
+  });
+
+  it('finishes the navigation with the honest fallback on timeout and shares the cooldown', async () => {
+    const render = (await import('../middleware')).default;
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('market_sources_read')) return new Response(SHELL);
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('timeout', 'AbortError')));
+      });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    vi.useFakeTimers();
+    try {
+      const response = await render(navigate());
+      const reader = response!.body!.getReader();
+      const decoder = new TextDecoder();
+      const head = decoder.decode((await reader.read()).value);
+      expect(head).toContain('</head>');
+      const body = reader.read();
+      await vi.advanceTimersByTimeAsync(800);
+      const rest = decoder.decode((await body).value);
+      expect(rest).toContain('could not be read');
+      expect(rest).toContain('https://nuke.ag/market');
+      expect(rest).toMatch(/<\/body><\/html>$/);
+      expect(rest).not.toMatch(/\d{3},\d{3}/);
+      const next = await render(navigate());
+      expect(next?.headers.get('x-nuke-board')).toBe('timeout');
+      expect(next?.headers.get('Cache-Control')).toBe('no-store');
+      expect(head + rest).toEqual(await next?.text());
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('does not hold up the homepage for coverage counts, including a stalled response body', async () => {
     const render = (await import('../middleware')).default;
     let attempts = 0;
@@ -206,7 +296,7 @@ describe('public face', () => {
   it('sends a publishable key in apikey only, never as a Bearer token', async () => {
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'sb_publishable_abc');
     vi.resetModules();
-    const f = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => String(input).includes('market_sources_read')
+    const f = vi.fn<typeof fetch>(async input => String(input).includes('market_sources_read')
       ? new Response(JSON.stringify(BOARD)) : new Response(SHELL));
     vi.stubGlobal('fetch', f);
     const mod = await import('../middleware');

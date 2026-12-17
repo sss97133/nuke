@@ -20,8 +20,8 @@ import { promisify } from 'node:util';
 import { mkdtempSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inputFingerprint, receiptForResult, recordStageReceipt } from './stage-queue.mjs';
-import { DEFAULT_MODEL, claudePrint, deepChildEnv, leanClaudeArgs } from './deep-stage.mjs';
+import { inputFingerprint, photoReadingOn, receiptForResult, recordStageReceipt } from './stage-queue.mjs';
+import { DEFAULT_MODEL, claudePrint, cliStats, deepChildEnv, leanClaudeArgs } from './deep-stage.mjs';
 const run = promisify(execFile);
 
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
@@ -133,7 +133,7 @@ async function readFile(id, raw, ext, dir, signal) {
   let outer; try { outer = JSON.parse(stdout); } catch { throw Object.assign(new Error('no JSON in the reader output'), { invalidOutput: true }); }
   if (outer.is_error) throw Object.assign(new Error(`reader error: ${String(outer.result ?? '').slice(0, 200)}`), { apiStatus: outer.api_error_status ?? null });
   const extraction = parseResult(outer.result);
-  return { extraction, duration_ms: outer.duration_ms, usage_cost: outer.total_cost_usd };
+  return { extraction, duration_ms: outer.duration_ms, usage_cost: outer.total_cost_usd, stats: cliStats(outer, Math.round((outer.duration_ms ?? 0) / 100) / 10) };
 }
 
 async function land(f, extraction) {
@@ -176,7 +176,10 @@ async function withDeadline(work, ms) {
   try { return await Promise.race([work(ctl.signal), expired]); } finally { clearTimeout(timer); }
 }
 
-const frames = await worklist();
+// The person's switch. This reader picks its own photos, so it asks. Off, or no answer: nothing is read on their plan this
+// fire; pages read earlier still land below, which uses no model.
+const readingOn = await photoReadingOn(rpc, OWNER).catch((e) => { console.error(`photo reading switch unavailable, reading nothing: ${String(e.message || e).slice(0, 120)}`); return false; });
+const frames = readingOn ? await worklist() : [];
 console.error(`${frames.length} document frames to read for ${OWNER} (model ${model}, concurrency ${conc})${dry ? ' [dry run]' : ''}`);
 // error_classes: why frames failed, in the frame reader's fixed vocabulary (never reader text), so the heartbeat row
 // says what is wrong without anyone opening the log on the Mac.
@@ -223,7 +226,7 @@ if (!dry) {
       // A directory of its own for this page: the Read rule covers that directory only, and two pages are read side by side.
       const own = realpathSync(mkdtempSync(join(dir, 'page_')));
       try {
-        const { extraction, duration_ms } = await readFrame(f, own);
+        const { extraction, duration_ms, stats } = await readFrame(f, own);
         summary.read++; summary.read_seconds += Math.round((duration_ms || (Date.now() - t0)) / 1000);
         const res = await land(f, extraction);
         out.push({ image_id: f.id, vehicle_id: f.vehicle_id, document_type: extraction.document_type, ...res });
@@ -233,7 +236,7 @@ if (!dry) {
         else if (/vehicle document/.test(res.reason || '')) summary.vehicle_document++;
         if (res.error || res.http >= 400) summary.errors++;
         const t = extraction.document_type || '-'; summary.by_type[t] = (summary.by_type[t] || 0) + 1;
-        await settle(f, { orchestrator: { http: res.http, success: !res.error && res.http < 400, error_class: res.error ? 'document_route_error' : undefined }, image_type: t });
+        await settle(f, { orchestrator: { http: res.http, success: !res.error && res.http < 400, error_class: res.error ? 'document_route_error' : undefined }, image_type: t, reads: [stats] });
         console.error(`${f.id} ${t} ${res.http} ${res.landed ? 'landed ' + res.receipt_id : (res.reason || res.error || '')}`);
       } catch (e) {
         summary.errors++; out.push({ image_id: f.id, error: String(e.message || e).slice(0, 300) });
@@ -245,7 +248,7 @@ if (!dry) {
   await Promise.all(Array.from({ length: Math.max(1, conc) }, worker));
   // Held receipts: read the receipt's own paper and store the reading beside the old one (receipt_record_reread). The
   // itemise fold (cron :17) then decides again from it; nothing here writes a line.
-  const listed = stop ? [] : await rereadList();
+  const listed = stop || !readingOn ? [] : await rereadList();
   const held = localRereads ? listed : listed.filter((w) => w.source_kind === 'storage');
   Object.assign(summary, { rereads: held.length, reread_stored: 0, reread_refused: 0, reread_errors: 0, reread_skipped_local: listed.length - held.length });
   for (const w of held) {

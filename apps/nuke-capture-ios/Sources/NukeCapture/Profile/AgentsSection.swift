@@ -7,6 +7,8 @@ import SwiftUI
 
 struct AgentsSection: View {
     let read: MyAgents
+    /// The photo-reading switch; nil until the server answers, or when no reader serves this account.
+    var reading: PhotoReading? = nil
     /// The profile's own garage read: it names and pictures the cars an agent worked on.
     var garage: [GarageVehicle] = []
     let reload: () async -> Void
@@ -14,8 +16,11 @@ struct AgentsSection: View {
     var body: some View {
         let rows = read.rows
         let others = read.connectable
-        if !rows.isEmpty || !others.isEmpty {
+        if !rows.isEmpty || !others.isEmpty || reading != nil {
             Section {
+                if let reading {
+                    PhotoReadingRow(reading: reading, agent: reading.source?.agent.flatMap { read.agent($0)?.name }, reload: reload)
+                }
                 ForEach(rows) { agent in
                     NavigationLink {
                         AgentPage(agent: agent, read: read, garage: garage, onChange: reload)
@@ -61,6 +66,42 @@ struct AgentsSection: View {
         }
         let limit = drawn.contains { ($0.usage?.plan_limit_days ?? 0) > 0 } ? " Orange means its plan ran out." : ""
         return AgentWords.plain(words) + "." + limit
+    }
+}
+
+/// Reading photos, on or off, and what it draws on. The control follows the server: a change that fails goes back.
+private struct PhotoReadingRow: View {
+    let reading: PhotoReading
+    let agent: String?
+    let reload: () async -> Void
+    /// What the person just asked for, until the server answers; then the server's own answer, until the profile reloads.
+    @State private var asked: Bool?
+    @State private var answer: PhotoReading?
+    @State private var failed = false
+
+    private var shown: PhotoReading { answer ?? reading }
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { asked ?? shown.on }, set: { on in Task { await set(on) } })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Read my photos").font(.subheadline.weight(.medium))
+                Text(failed ? "Not changed: the request failed." : AgentWords.reading(shown, agent: agent))
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .disabled(asked != nil)
+        .accessibilityIdentifier("profile.photoReading")
+        .onChange(of: reading) { answer = nil }
+    }
+
+    private func set(_ on: Bool) async {
+        guard asked == nil, on != shown.on else { return }
+        asked = on
+        failed = false
+        if case .loaded(let now) = await MyAgentReaders.setPhotoReading(on) { answer = now } else { failed = true }
+        asked = nil
+        if !failed { await reload() }
     }
 }
 

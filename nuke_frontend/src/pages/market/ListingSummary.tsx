@@ -1,6 +1,6 @@
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
 import { Text } from '../../kit';
-import { listingFacts, listingPrice, tidyName } from './listingLabels';
+import { fullAskCount, listedCondition, listingFacts, listingPrice, tidyName } from './listingLabels';
 import type { AskRow } from './useAskBoard';
 
 export function askComparison(row: AskRow, now: number) {
@@ -9,7 +9,8 @@ export function askComparison(row: AskRow, now: number) {
   if (!(age >= 0 && age <= 48 * 3600000) || !row.asking_price || row.asking_price <= 0 || !asks || asks.thin || asks.n < 10 ||
       !asks.p50 || asks.p50 <= 0 || !Number.isFinite(asks.p50) || !row.position?.family ||
       !row.year || asks.year_from !== row.year || asks.year_to !== row.year) return null;
-  return '$' + Math.round(asks.p50).toLocaleString('en-US') + ' median · ' + asks.n.toLocaleString('en-US') + ' asks';
+  const count = fullAskCount(asks.n, asks.by_source) ?? asks.n;
+  return '$' + Math.round(asks.p50).toLocaleString('en-US') + ' median · ' + count.toLocaleString('en-US') + ' asks';
 }
 
 // Both arrivals and finds use the same recorded identity and comparison.
@@ -28,7 +29,6 @@ export function ListingSummary({ row, now }: { row: AskRow; now: number }) {
 
 export function listingTerms(row: AskRow) {
   const said = listingFacts(row);
-  const condition = row.condition && (/^for /i.test(row.condition) ? 'Listed ' : 'Listed as ') + row.condition;
-  return [said.miles, said.title, row.drivetrain, condition]
+  return [said.miles, said.title, row.drivetrain, listedCondition(row.condition)]
     .filter(Boolean).join(' · ');
 }

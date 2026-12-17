@@ -361,6 +361,8 @@ struct ExploreView: View {
                 // PUSH the metro's make breakdown (the C10 drill on a metro number).
                 MetroDetailView(metro: m)
             }
+            // A trading card's zone panel pushes its field's source trace here (no sheet over the card).
+            .hostsVehicleFieldPages()
             .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
             .task { ExploreDebugOrientation.apply() }
             .task(priority: .utility) { await ListingMapResults.prepareFirstMapVisit() }

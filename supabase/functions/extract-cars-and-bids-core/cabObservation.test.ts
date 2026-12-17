@@ -127,7 +127,7 @@ function hashWriter() {
   } };
   return { rows, client };
 }
-const hashInput = (): ObservationInput => ({ vehicleId: null, unresolved: true,
+const hashInput = (): ObservationInput => ({ writer: "extract-cars-and-bids-core", vehicleId: null, unresolved: true,
   source: { platform: "test-cab-load-hash", url: "https://example.test/auction/abc", sourceIdentifier: "abc", trustScore: 0.8 },
   fields: { vin: "TESTVIN" }, observationKind: "listing", extractionMethod: "dom_parse", contentText: "Retained listing",
   observedAt: "2026-01-01T00:00:00Z", rawData: { note: "first" },

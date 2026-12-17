@@ -57,7 +57,10 @@ export function listingStateColumns(r: {
   } else if (r.state === 'auction_ended_unsold') {
     cols.sale_status = 'ended'
     cols.auction_outcome = 'ended'
-  } else if (r.state === 'auction_live') {
+  } else if (r.state === 'auction_live' || (r.state === 'unknown' && cols.high_bid)) {
+    // 1.9: a current bid is kept only on an auction (priceKinds), so an unverified state with a current bid is a live
+    // auction whose state quote the model did not prove (2026-12-16: ACC 9202c333, e47feb4c, 03e25a9d, 58488aed stayed
+    // 'available' with a current bid).
     cols.sale_status = 'auction_live'
   }
   return cols
@@ -79,6 +82,10 @@ export function listingStateRefresh(
   row: Record<string, unknown>,
   cols: ListingStateColumns,
   version: string,
+  opts: {
+    /** The stored asking_price is this auction page's schema.org offer, which the page does not present as an ask. */
+    storedAskIsAuctionOffer?: boolean
+  } = {},
 ): Record<string, unknown> {
   const ours = typeof row.extractor_version === 'string' && row.extractor_version.startsWith('extract-vehicle-data-ai:')
   if (!ours) return {}
@@ -87,6 +94,9 @@ export function listingStateRefresh(
   const want: Record<string, unknown> = {}
   if (legacy) want.asking_price = cols.asking_price
   else if (cols.asking_price) want.asking_price = cols.asking_price
+  // 1.6: a 1.5 row can hold an auction page's schema.org offer as its ask (ACC 1932 Ford coupe: ask 94,000, current bid
+  // 35,000). When the page proves that, the re-run clears it, but only while the stored ask is still that offer.
+  else if (opts.storedAskIsAuctionOffer && cols.asking_price === null && row.asking_price != null) want.asking_price = null
   if (cols.high_bid) want.high_bid = cols.high_bid
   const alreadySold = row.sale_status === 'sold' || row.auction_outcome === 'sold'
   if (!alreadySold) {

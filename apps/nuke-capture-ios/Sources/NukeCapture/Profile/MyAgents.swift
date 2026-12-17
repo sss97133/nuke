@@ -2,6 +2,8 @@
 //   my_agent_usage(p_days, p_tz)                   one entry per agent, in the server's order
 //   my_agent_outputs(p_agent, p_before, p_limit)   the reads it finished, newest first, and its cars
 //   disconnect_assistant(p_connection_id)          ends one sign-in; called only after the confirmation
+//   my_photo_reading(p_tz)                         the photo-reading switch, whose plan it uses, and today's use
+//   set_photo_reading(p_on, p_tz)                  turns it on or off; answers with the same shape
 //
 // Two counts that look alike: `usage.reads` is reads in the chosen window (one photo can be read twice);
 // `outputs.photos_read` is distinct photos, all time. `usage` null means no usage row in the window: the words say
@@ -41,6 +43,20 @@ struct MyAgents: Decodable {
     var steps: [Int] { DayHeat.steps(agents.flatMap { $0.usage?.by_day ?? [] }.map { $0.reads ?? 0 }) }
 
     func agent(_ key: String) -> MyAgent? { agents.first { $0.agent == key } }
+}
+
+/// Reading the person's photos, as a utility: on or off, whose plan it draws on, and what it used today.
+struct PhotoReading: Decodable, Equatable {
+    struct Source: Decodable, Equatable { let agent: String?; let paid_by: String? }
+    struct Today: Decodable, Equatable { let reads: Int?; let metered: Int?; let tokens: Int?; let plan_limit: Bool? }
+    /// False when no reader serves this account: no switch is offered.
+    let available: Bool
+    let on: Bool
+    let changed_at: String?
+    /// Who read last and who paid. Nil until something has been read.
+    let source: Source?
+    let today: Today?
+    let waiting: Int?
 }
 
 struct MyAgent: Decodable, Identifiable {
@@ -276,6 +292,30 @@ enum AgentWords {
         return (some(a.usage?.calls).map { count($0, "call") } ?? "No photo reads recorded") + " in \(days) days"
     }
 
+    /// Under the photo-reading switch: whose plan and today's use, or since when it is off and what waits. `agent` is the
+    /// source's name. Reads, not photos: one photo can be read twice. A read that came without a token count makes the total "at least".
+    static func reading(_ r: PhotoReading, agent: String?) -> String {
+        guard r.on else {
+            let since = r.changed_at.flatMap(ISO8601DateFormatter.flexible).map { "Off since " + $0.formatted(.dateTime.month(.abbreviated).day().locale(english)) }
+            return NukeDisplay.joined([since ?? "Off", some(r.waiting).map { count($0, "photo") + " waiting" }]) ?? "Off"
+        }
+        if r.today?.plan_limit == true, r.source?.paid_by == "own_plan" {
+            return NukeDisplay.joined(["Your \(agent ?? "AI") plan hit its limit today", used(r.today)]) ?? ""
+        }
+        let from: String? = r.source.flatMap { s in
+            s.paid_by == "own_plan" ? "Uses your \(agent ?? "AI") plan" : NukeDisplay.text(s.paid_by).map(payer)
+        }
+        return NukeDisplay.joined([from, used(r.today) ?? (r.source == nil ? "No photos read yet" : "nothing read today")]) ?? ""
+    }
+
+    /// "43 reads, 1.2M tokens today"
+    private static func used(_ t: PhotoReading.Today?) -> String? {
+        guard let reads = some(t?.reads) else { return nil }
+        guard let tokens = some(t?.tokens) else { return count(reads, "read") + " today" }
+        let total = tokens.formatted(.number.notation(.compactName).precision(.significantDigits(1...3)).locale(english))
+        return count(reads, "read") + ", " + ((t?.metered ?? 0) < reads ? "at least " : "") + total + " tokens today"
+    }
+
     static func hitLimit(_ a: MyAgent, on day: String?) -> Bool {
         day != nil && (a.usage?.by_day ?? []).contains { $0.day == day && $0.plan_limit == true }
     }
@@ -410,6 +450,19 @@ enum MyAgentReaders {
         struct P: Encodable { let p_agent: String; let p_before: Int? }
         return await call("my_agent_outputs") {
             try await SupabaseService.client.rpc("my_agent_outputs", params: P(p_agent: agent, p_before: before)).execute().data
+        }
+    }
+
+    static func photoReading() async -> JobLoad<PhotoReading> {
+        await call("my_photo_reading") {
+            try await SupabaseService.client.rpc("my_photo_reading", params: ["p_tz": TimeZone.current.identifier]).execute().data
+        }
+    }
+
+    static func setPhotoReading(_ on: Bool) async -> JobLoad<PhotoReading> {
+        struct P: Encodable { let p_on: Bool; let p_tz: String }
+        return await call("set_photo_reading") {
+            try await SupabaseService.client.rpc("set_photo_reading", params: P(p_on: on, p_tz: TimeZone.current.identifier)).execute().data
         }
     }
 

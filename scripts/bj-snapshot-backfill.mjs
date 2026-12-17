@@ -16,6 +16,7 @@
  */
 
 import { createClient } from "@supabase/supabase-js";
+import { snapshotBlobText } from './lib/snapshot-storage-body.mjs';
 
 const sb = createClient(
   process.env.VITE_SUPABASE_URL,
@@ -466,7 +467,7 @@ async function main() {
             return;
           }
 
-          const html = await blob.text();
+          const html = await snapshotBlobText(blob, snap.html_storage_path);
           if (html.length < 500) { errors++; return; }
 
           // Parse

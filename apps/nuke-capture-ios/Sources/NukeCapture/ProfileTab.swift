@@ -364,6 +364,7 @@ struct ProfileView: View {
     /// What the account's AI agents used and made (my_agent_usage), own profile only. Nil until it answers, and where
     /// the server has no such reader: either way nothing shows, never an empty or zero section.
     @State private var agents: JobLoad<MyAgents>?
+    @State private var photoReading: PhotoReading?
     // The hero's model, rebuilt whenever the calendar lands (PhotoHistory over `days`).
     @State private var photoHistory: PhotoHistory?
     // Owner only: the newest frames on the record (get_user_profile_photos).
@@ -447,7 +448,7 @@ struct ProfileView: View {
             // AGENTS — connect one, see what each used and made.
             if isOwn {
                 switch agents {
-                case .loaded(let read): AgentsSection(read: read, garage: garage, reload: loadAgents)
+                case .loaded(let read): AgentsSection(read: read, reading: photoReading, garage: garage, reload: loadAgents)
                 case .refused(let refusal):
                     Section("Agents") { AgentReadFailed(refusal: refusal, retry: loadAgents) }
                 case .loading, nil: EmptyView()
@@ -594,9 +595,13 @@ struct ProfileView: View {
     /// screen outlives a refresh that fails: after an hour away the first request can go out before the session is renewed,
     /// and that must not turn a loaded profile into its sign-in state.
     private func loadAgents() async {
-        guard isOwn, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { agents = nil; return }
+        guard isOwn, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { agents = nil; photoReading = nil; return }
+        async let switchRead = MyAgentReaders.photoReading()
         let answer = await MyAgentReaders.usage(days: 30)
+        let reading = await switchRead
         guard !Task.isCancelled, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { return }
+        // A failed refresh keeps the switch already on screen.
+        if case .loaded(let now) = reading { photoReading = now.available ? now : nil }
         guard case .refused(let refusal) = answer else { agents = answer; return }
         if case .loaded = agents { return }
         switch refusal.kind {

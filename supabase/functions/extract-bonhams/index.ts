@@ -45,6 +45,7 @@ import { normalizeVehicleFields } from "../_shared/normalizeVehicle.ts";
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 import { type Odometer, odometerColumns, toMiles, unitFromText } from "../_shared/odometer.ts";
 import { extractOdometerFromText } from "../_shared/odometerText.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 export { extractOdometerFromText };
 
 const EXTRACTOR_VERSION = "bonhams-v3";
@@ -1204,7 +1205,7 @@ async function landLotPage(
   if (page.chassis) obsFields.chassis_number = page.chassis;
   if (page.engine_number) obsFields.engine_number = page.engine_number;
 
-  await writeObservation(supabase, {
+  await writeObservation(supabase, { writer: "extract-bonhams",
     vehicleId: ev.vehicle_id,
     source: { platform: "bonhams", url: ev.source_url, trustScore: 0.9, sourceIdentifier: ev.source_listing_id },
     fields: obsFields,
@@ -1441,7 +1442,7 @@ async function saveVehicle(
     for (const [k, v] of Object.entries(vehicleData)) {
       if (v != null && !obsSkip.has(k)) obsFields[k] = v;
     }
-    const obsPromise = writeObservation(supabase, {
+    const obsPromise = writeObservation(supabase, { writer: "extract-bonhams",
       vehicleId: targetId,
       source: { platform: "bonhams", url: extracted.url, trustScore: 0.9, sourceIdentifier: extracted.event_key },
       fields: obsFields,
@@ -1648,7 +1649,7 @@ if (import.meta.main) Deno.serve(async (req) => {
           let html: string | null = snap?.html ?? null;
           if (!html && snap?.html_storage_path) {
             const { data: blob } = await supabase.storage.from("listing-snapshots").download(snap.html_storage_path);
-            html = blob ? await blob.text() : null;
+            html = blob ? await decodeSnapshotStorageText(blob, snap.html_storage_path) : null;
           }
           const page = html ? parseLotPage(html) : null;
           // Land only on this lot's own episode. A vehicle can carry several Bonhams lots; taking any one of them landed one
@@ -1748,7 +1749,7 @@ if (import.meta.main) Deno.serve(async (req) => {
             let h: string | null = sv.html ?? null;
             if (!h && sv.html_storage_path) {
               const { data: blob } = await supabase.storage.from("listing-snapshots").download(sv.html_storage_path);
-              h = blob ? await blob.text() : null;
+              h = blob ? await decodeSnapshotStorageText(blob, sv.html_storage_path) : null;
             }
             if (h && parseLotPage(h)) { savedHtml = h; break; }
           }

@@ -51,13 +51,25 @@ const ShareTruck3D = React.lazy(() => import('./pages/ShareTruck3D'));
 
 const LazyFallback = <div className="p-6"><LoadingSkeleton variant="card-list" count={6} ariaLabel="Loading page" /></div>;
 
+const DiscoveryOpening = (
+  <div className="discovery-opening" role="status">
+    <div aria-hidden="true">NUKE</div>
+    <span className="sr-only">Opening Nuke…</span>
+  </div>
+);
+
+function PageOpening() {
+  const { pathname, search } = useLocation();
+  return pathname === '/' && isDiscoveryHome(new URLSearchParams(search)) ? DiscoveryOpening : LazyFallback;
+}
+
 /** The front door opens on discovery. The market keeps its explicit addresses. */
 function HomeGate() {
   const { user, loading } = useAuth();
   const params = new URLSearchParams(useLocation().search);
   if (isDiscoveryHome(params)) {
     return (
-      <Suspense fallback={<div className="sr-only" role="status">Opening Nuke…</div>}>
+      <Suspense fallback={DiscoveryOpening}>
         <AppLayout discovery><Discover /></AppLayout>
       </Suspense>
     );
@@ -155,7 +167,7 @@ export default function App() {
         <OldToastProvider>
           <UploadStatusProvider>
             <Router>
-              <ResearchVisitScope><ViewerWorkspace fallback={LazyFallback}>
+              <ResearchVisitScope><ViewerWorkspace fallback={<PageOpening />}>
                 <RoutedApp />
               </ViewerWorkspace></ResearchVisitScope>
             </Router>

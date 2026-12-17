@@ -27,6 +27,7 @@ export async function loadCabObservation(supabase: any, capture: CabObservation,
   const observedAt = capture.capturedAt;
   const fields = Object.fromEntries(Object.entries(capture.vehicleData).filter(([key]) => !TEXT_FIELDS.has(key)));
   const input: ObservationInput = {
+    writer: "extract-cars-and-bids-core",
     vehicleId: capture.vehicleId,
     source: { platform: "cars-and-bids", url: capture.listingUrl, sourceIdentifier: capture.listingId, trustScore: 0.8 },
     fields,

@@ -10,9 +10,9 @@ import { ExtractionLogger, validateVin } from '../_shared/extractionHealth.ts'
 import { getLLMConfig, callLLM, type LLMProvider } from '../_shared/llmProvider.ts'
 import { writeObservation } from "../_shared/observationWriter.ts"
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
-import { writeVehicle } from './vehicleWrite.ts'
+import { writeVehicle, LISTING_FIELDS } from './vehicleWrite.ts'
 import { dedicatedExtractorDeferral, normalizeExtractedData } from './normalize.ts'
-import { extractPageFacts, factsPreamble, htmlToText, imagesFromMarkdown, MAX_GALLERY_IMAGES, type PageFacts } from './pageFacts.ts'
+import { pageTableVin, declaredAskFor, extractPageFacts, factsPreamble, htmlToText, imagesFromMarkdown, MAX_GALLERY_IMAGES, type PageFacts } from './pageFacts.ts'
 import { resolveListing } from './priceKinds.ts'
 import { askForJson } from './llmJson.ts'
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
@@ -253,7 +253,10 @@ Deno.serve(async (req) => {
     // The page's own declarations (title, declared ask, gallery) are read without the model and put first,
     // so the 30k cut never drops them.
     const pageFacts: PageFacts | null = rawHtml ? extractPageFacts(rawHtml) : null
-    const contentToAnalyze = (pageFacts ? factsPreamble(pageFacts) : '') + (rawText || htmlToText(rawHtml))
+    const pageText = rawText || htmlToText(rawHtml)
+    // On an auction page a schema.org offer price is not an ask (see declaredAskFor).
+    const declaredAsk = pageFacts ? declaredAskFor(pageFacts, pageText) : null
+    const contentToAnalyze = (pageFacts ? factsPreamble(pageFacts, declaredAsk) : '') + pageText
     const contentPreview = contentToAnalyze.substring(0, 30000) // Limit to 30k chars
     const pageImages = pageFacts?.images.length ? pageFacts.images : imagesFromMarkdown(rawText)
 
@@ -359,7 +362,12 @@ Deno.serve(async (req) => {
     // === PRICE KINDS ===
     // The model sorts each amount by kind; the page text has to back it (priceKinds.ts). Only a verified ask
     // reaches price/asking_price; a bid is current_bid; a sold price needs a verified sold state.
-    const listing = resolveListing(extractedJson, contentPreview, pageFacts?.declaredAsking ?? null)
+    const listing = resolveListing(
+      extractedJson,
+      contentPreview,
+      declaredAsk,
+      pageFacts?.declaredAskingFrom === 'schema_offer' && declaredAsk === null ? pageFacts.declaredAsking : null,
+    )
     if (listing.dropped.length) console.log(`[extract-vehicle-data-ai] price kinds dropped: ${listing.dropped.join(' | ')}`)
     normalized.price = listing.asking_price
     normalized.asking_price = listing.asking_price
@@ -534,7 +542,11 @@ Deno.serve(async (req) => {
       try {
         // Find the vehicle, then gap-fill it or create it (vehicleWrite.ts). A write that creates nothing is
         // returned to the caller as an error response, never answered as success with no vehicle.
-        const written = await writeVehicle(supabase, { normalized, url, source, sourceSlug })
+        const written = await writeVehicle(supabase, {
+          normalized, url, source, sourceSlug,
+          auctionOfferNotAsk: pageFacts?.declaredAskingFrom === 'schema_offer' && declaredAsk === null ? pageFacts.declaredAsking : null,
+          pageVin: pageTableVin(pageText),
+        })
         if (!written.ok) {
           return new Response(JSON.stringify(written.body), {
             status: written.status,
@@ -542,6 +554,10 @@ Deno.serve(async (req) => {
           })
         }
         vehicleId = written.vehicleId
+        // The vehicle is another listing of this car (VIN holder): this page's listing fields stay testimony on the
+        // observation and never gap-fill onto it (vehicleWrite.LISTING_FIELDS).
+        const listingTestimonyOnly = written.otherListing ? [...LISTING_FIELDS]
+          : written.recordedSale ? ['asking_price', 'high_bid', 'current_bid', 'price'] : undefined
 
         // Fire-and-forget observation write
         if (vehicleId) {
@@ -573,12 +589,13 @@ Deno.serve(async (req) => {
               obsTrust = Number(match.base_trust_score) || undefined;
             }
           } catch (_) { /* fall through to generic source, writer default trust */ }
-          writeObservation(supabase, {
+          writeObservation(supabase, { writer: "extract-vehicle-data-ai",
             vehicleId,
             source: { platform: obsPlatform, url, ...(obsTrust ? { trustScore: obsTrust } : {}) },
             fields: obsFields,
             observationKind: "listing",
             extractionMethod: "ai_extraction",
+            ...(listingTestimonyOnly ? { testimonyOnly: listingTestimonyOnly } : {}),
           }).catch((e: any) => console.warn(`[AI-EXTRACT] observationWriter error for ${vehicleId}: ${e?.message}`));
         }
 

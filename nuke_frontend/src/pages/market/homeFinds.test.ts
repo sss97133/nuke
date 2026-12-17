@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { reading } from './discoveryGuide';
 import { citation, clip, cues, noteUrl, pagesFrom, readingList } from './findNotebook';
 import { arrange, descriptionFor, hour, profileFromKey, readAuctions, readClassified, readClassifieds, readLot, related } from './homeFinds';
 import type { AskRow } from './useAskBoard';
@@ -27,6 +28,17 @@ function classified(n: number): AskRow {
 }
 
 describe('a discovery always belongs to its source listing', () => {
+  it('returns to an auction topic with a different story after a deliberate source check', () => {
+    const family = readLot(lot(1), now, now)!;
+    const first = readLot(lot(2, '1964 Ford Galaxie Project'), now, now)!;
+    const another = readLot(lot(3, '1964 Ford Galaxie Project'), now, now)!;
+    const seen = [{ id: first.id, year: first.year, make: 'ford', model: 'galaxie', family: '', at: now }];
+    const opening = (inspect: boolean) => arrange([family, first, another], [], now, seen, [], reading(first, inspect));
+    expect(opening(false).lead[0]).toBe(family);
+    expect(opening(true).lead[0]).toBe(another);
+    expect(arrange([family, another], [], now, seen, [], reading(first, true)).lead[0]).toBe(family);
+  });
+
   it('distinguishes a family, an owner, a project and a mileage claim', () => {
     const a = readLot(lot(1), now, now)!;
     expect(a.headline).toBe('42 years in one family.');
@@ -92,6 +104,57 @@ describe('a discovery always belongs to its source listing', () => {
     expect(descriptionFor(family, history(father + ' Call 555 555 0100.'), now)).toBeNull();
   });
 
+  it('keeps a short repair sentence when a long project history would leave the feature empty', () => {
+    const item = readLot(lot(1, '1964 Ford Galaxie Project'), now, now)!;
+    const long = 'This project was stored in a garage after a long trip across the country, where the previous owner bought it from a neighbor who had been saving up for a restoration but decided to go back to school instead of having the work done. ';
+    const repair = 'The current seller got the engine running and freed the brakes.';
+    expect(long.length).toBeGreaterThan(215);
+    expect(descriptionFor(item, history(long + repair), now)).toMatchObject({ text: long + repair, detail: repair });
+    expect(descriptionFor(item, history(long + 'Call 555 555 0100.'), now)).toBeNull();
+  });
+
+  it('keeps a safe first sentence and citation if a second sentence exceeds the excerpt budget', () => {
+    const item = readLot(lot(1), now, now)!;
+    const first = 'The family acquired it in 1984 and has kept it ever since.';
+    const second = 'Included are ' + 'several boxes of spare parts, '.repeat(17) + 'and a manual.';
+    expect(first.length + second.length).toBeGreaterThan(550);
+    const account = descriptionFor(item, history(first + ' ' + second), now);
+    expect(account).toMatchObject({ text: first, detail: first, observation: id(4) });
+    expect(citation(item, account)).toContain('#listing-' + id(4));
+    expect(descriptionFor(item, history(first + ' ' + second.replace('manual', 'manual from 555 555 0100')), now)).toBeNull();
+    expect(descriptionFor(item, history('This ' + 'long '.repeat(120) + 'line goes on.'), now)).toBeNull();
+  });
+
+  it('questions an ownership span only against a specific purchase in the matched account', () => {
+    const item = readLot(lot(1, '26-Years-Owned 1964 Ford Galaxie'), now, now)!;
+    const line = 'This 1964 Ford Galaxie was purchased by the seller in 1986 and was modified in 1998.';
+    const check = { basis: 'auction_title_purchase_v1', vehicle_id: item.id, source_observation_id: id(4),
+      title: item.title, title_years: 26, ends_at: iso(1), vehicle_updated_at: iso(-1),
+      purchase_prefix: line.split(' and ')[0], purchase_year: 1986, auction_year: 2026 };
+    const reported = (changes = {}, text = line) => [{ ...history(text)[0], ownership_check: { ...check, ...changes } }];
+    // A matching sentence alone cannot create a question.
+    expect(descriptionFor(item, history(line), now)?.ownershipQuestion).toBeUndefined();
+    const account = descriptionFor(item, reported(), now);
+    expect(item.headline).toBe('26 years with one owner?');
+    expect(account?.purchasePrefix).toBe(check.purchase_prefix);
+    expect(account?.ownershipQuestion).toBe('Was ownership continuous from 1986 to the 2026 auction?');
+    const cited = citation(item, account);
+    for (const fragment of [item.title, line, 'Nuke asks · ' + account!.ownershipQuestion, '#listing-' + id(4)]) expect(cited).toContain(fragment);
+    expect(cited).not.toContain('40 years');
+    for (const change of [{ basis: 'other' }, { vehicle_id: id(8) }, { title: item.title + ' changed' },
+      { title_years: 40 }, { ends_at: iso(2) }, { vehicle_updated_at: iso(1) }, { vehicle_updated_at: '?' },
+      { source_observation_id: id(6) }, { purchase_year: '1986' }, { purchase_year: 1985 }, { auction_year: 2030 },
+      { purchase_prefix: '' }, { purchase_prefix: 'A different account.' }]) {
+      const invalid = descriptionFor(item, reported(change), now);
+      expect(invalid?.ownershipQuestion).toBeUndefined();
+      expect(invalid?.purchasePrefix).toBeUndefined();
+    }
+    expect(descriptionFor(item, reported({}, line.replace('1986', '2000')), now)?.ownershipQuestion).toBeUndefined();
+    expect(descriptionFor(item, reported(), now + hour)?.ownershipQuestion).toBeUndefined();
+    expect(descriptionFor(readLot(lot(1), now, now)!, reported(), now)?.ownershipQuestion).toBeUndefined();
+    expect(descriptionFor(item, history(line, { source_url: lot(2).listingUrl }), now)).toBeNull();
+  });
+
   it('keeps a seller’s complete operating caveat ahead of a promotional line and in source order', () => {
     const ad = readClassified(classified(1), now)!;
     const source = { source_observation_id: ad.row.observation_id, source_url: ad.url, extraction_method: 'html_parse' };
@@ -105,6 +168,29 @@ describe('a discovery always belongs to its source listing', () => {
     expect(descriptionFor(ad, history('Call about the transmission stuck in second gear at 555 555 0100.', source), now)).toBeNull();
     expect(descriptionFor(ad, history('TransmissionAB12 stuck in gear.', source), now)).toBeNull();
     expect(descriptionFor(ad, history('No title. No drivetrain.', source), now)?.text).toBe('No title. … No drivetrain.');
+  });
+
+  it('only carries a standalone tow requirement from the same screened Craigslist excerpt', () => {
+    const ad = readClassified(classified(1), now)!;
+    const source = { source_observation_id: ad.row.observation_id, source_url: ad.url, extraction_method: 'html_parse' };
+    const check = (line: string) => descriptionFor(ad, history('Body is solid, NO RUST. ' + line, source), now);
+    for (const line of ['Buyer must tow it.', 'Must be towed!', 'The car must be towed away.', 'TOW ONLY.']) {
+      const excerpt = check(line);
+      expect(excerpt?.text).toBe('Body is solid, NO RUST. … ' + line);
+      expect(excerpt?.caution).toBe(line);
+      expect(citation(ad, excerpt)).toContain(line);
+    }
+    for (const line of ['I might need a tow.', 'Truck will most likely need to be towed away.',
+      'No need to tow.', 'Buyer must tow it?', 'Tow package included.', 'Buyer must tow it if the battery dies.',
+      'Ask for Jane. Call 555 555 0100 to tow.', 'Buyer must tow it to 23 Main St.']) {
+      expect(check(line)?.caution, line).toBeUndefined();
+    }
+    expect(check('Barn find. Project. Needs work. Buyer must tow it.')?.caution).toBe('Buyer must tow it.');
+    const combined = check('Barn find. Project. Buyer must tow it. No title.');
+    expect(combined?.text).toBe('Body is solid, NO RUST. … Buyer must tow it. … No title.');
+    expect(combined?.detail).toBe('No title.');
+    expect(citation(ad, combined)).toContain('“Buyer must tow it.”');
+    expect(descriptionFor(ad, history('Buyer must tow it.', { ...source, source_observation_id: id(8) }), now)).toBeNull();
   });
 
   const marketplace = () => readClassified({ ...classified(1), source: 'facebook_marketplace', observation_id: null,

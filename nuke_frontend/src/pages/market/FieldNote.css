@@ -1,0 +1,53 @@
+.df .df-field { overflow-wrap: anywhere; }
+.df .df-field-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
+.df .df-field-heading .df-link { font-size: 15px; }
+.df .df-cited button.df-link { display: flex; width: fit-content; font-size: 15px; }
+.df .df-private-reading { padding: 12px 16px; background: var(--bg); border-radius: var(--radius); }
+.df .df-private-reading p.df-copy { margin: 6px 0 0; }
+.df .df-field h2 { margin: 6px 0 12px; }
+.df .df-field h3 { margin: 1.4em 0 .45em; font-size: 19px; line-height: 1.25; letter-spacing: -.025em; }
+.df .df-field p { font-size: 15px; color: var(--text-secondary); margin-bottom: 14px; }
+.df .df-field p.df-copy { white-space: pre-wrap; font-size: 17px; color: var(--text); line-height: 1.5; }
+.df .df-field small { display: block; font-size: 13px; color: var(--text-secondary); }
+.df .df-field .df-field-text { display: block; font-size: 15px; margin: 18px 0; }
+.df .df-choice, .df .df-cited { border-top: 1px solid var(--border); padding-block: 10px; }
+.df .df-choice label { display: flex; align-items: center; gap: 12px; min-height: 44px; margin: 0; font-size: 15px; cursor: pointer; }
+.df .df-choice input[type=checkbox] {
+  flex: none;
+  appearance: auto;
+  margin: 0;
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  accent-color: var(--accent);
+}
+.df .df-choice strong { font-size: 17px; line-height: 1.22; font-weight: 610; }
+.df .df-choice strong span { color: var(--accent); }
+.df .df-choice :is(small,label ~ label) { margin-left: 32px; }
+.df .df-choice small { margin-bottom: 7px; }
+.df .df-field-controls {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 12px 0 max(12px,env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.df .df-field-controls button { flex: auto; padding-inline: 12px; }
+.df .df-field input, .df .df-field textarea { scroll-margin-block: 12px 86px; }
+@media (max-width: 380px) {
+  .df .df-field-controls button { padding-inline: 7px; font-size: 14px; }
+}
+@media (max-height: 480px) {
+  .df .df-field-controls { position: static; }
+}
+.df .df-field a.df-link { margin-right: 17px; font-size: 14px; }
+.df .df-cited h3 { margin: 5px 0; }
+.df .df-cited p.df-copy { font-size: 15px; }
+.df .df-sample { background: var(--bg); padding: 16px; margin-top: 10px; border-radius: var(--radius); }
+.df .df-sample p { margin: 6px 0; }
+.df .df-field p[role=alert] { color: var(--error); }

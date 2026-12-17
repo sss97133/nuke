@@ -6,7 +6,8 @@ measured accuracy passes a gate. These scripts reproduce the v2 measurement for 
 They run on a CPU box. Nothing here writes a vehicle value: a prediction reaches `vehicle_synthetic_specs`
 only for a model whose accuracy row is `justified`, and v2 has written 0 predictions.
 
-Design doc for the next lever: [pre1981_vin_engine_design.md](pre1981_vin_engine_design.md) (pre-1981 VIN engine codes).
+Pre-1981 VIN engine codes (v3): [pre1981_vin_engine_design.md](pre1981_vin_engine_design.md), built in migration
+`20261216053000_vin_engine_codes_pre1981.sql` and measured below.
 
 ## Where results land (accuracy ledger, migration `20261209165500_synthetic_specs_v1.sql`)
 
@@ -43,6 +44,29 @@ SELECT id, justified FROM public.record_synthetic_accuracy(
 and `thr` must equal `p_conf_threshold`. Missing or mismatched numbers record the row as not justified; they never raise. The newest row
 per (model, spec) decides whether `vehicle_synthetic_specs` accepts a write, so a later failing measurement revokes an earlier pass and a
 later passing one reinstates it. Contract: `supabase/sql/test_synthetic_accuracy_gate.sql`.
+
+## v3: pre-1981 VIN engine codes (2026-12-16)
+
+`vin_engine_decode_v1(vin, year, make, model_line)` decodes the factory engine of a 1966-80 GM, Ford or Chrysler VIN from 379 cited
+`vin_engine_char` rows in `vehicle_decode_rules` (plus the older Firebird rows and the GM `truck_vin_char` rows). Every row quotes the page it
+cites (`qualifiers.quote`); a rating carries `hp_basis` (gross through 1971, net from 1972), enforced by a CHECK.
+
+`vin_pre1981.py` fuses that decode into the same make/model/year prior as `vin_fusion.py` (same population, classes and holdout), reading
+`pre81/decodes.json` = the function's output for every labelled 1960-80 VIN. Results (top-1 engine class; at a threshold, accuracy against the
+prior on the same vehicles):
+
+| Set | n | prior | VIN 1981+ only | + pre-1981 decode | at conf >= 0.70 |
+|---|---|---|---|---|---|
+| standard holdout, all | 206 | 54.4% | 65.5% | 64.6% | 89.1% on 101 vs 72.3% (v2 alone: 94.1% on 85) |
+| standard holdout, pre-1981 | 95 | 47.4% | 47.4% | 45.3% | 65.0% on 20 vs 75.0% |
+| 4-fold, pre-1981 (every vehicle held out once) | 358 | 41.3% | 41.3% | 44.1% | 73.3% on 60 vs 63.3% |
+| 4-fold, pre-1981 with a decode | 62 | 48.4% | 48.4% | 64.5% | 75.0% on 44 vs 61.4% |
+
+No threshold reaches 90% on pre-1981 cars, so the gate does not pass. The ceiling is the label, not the table: the VIN gives the engine
+the car was built with, and on training vehicles the decode agrees with the engine the listing states only 78-83% of the time (63 of 81 labelled VINs; 38 of 46 in fold-0 training) (swaps,
+strokers, "custom" builds). A VIN decode is evidence of the factory engine; it is not evidence of the engine in the car today. Folding it
+into the current-engine model at train precision adds confident wrong answers and lowers the all-years threshold accuracy (94.1% -> 89.1%),
+so v2 stays the passing model and v3 is recorded as not justified.
 
 ## Environment
 
@@ -89,5 +113,6 @@ cubic-inch to litre dictionary and the tiers; `common.py` normalises an engine s
 | `embed_sel.py` | open_clip embeddings and zero-shot zone scores (keeps engine-bay and detail frames) |
 | `ocr_run.py`, `ocr_eval.py` | CPU OCR of an image set; token precision by tier |
 | `score_v2.py`, `vin_fusion.py` | holdout scoring; VIN-decode fusion |
+| `vin_pre1981.py` | pre-1981 VIN engine-code fusion: standard holdout and 4-fold over the same population |
 
 Gate: nothing feeds a card zone until the ledger shows an accuracy that passes the gate on a holdout, with the prior as the baseline.

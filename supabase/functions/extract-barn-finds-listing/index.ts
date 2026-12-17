@@ -175,7 +175,7 @@ async function writePost(supabase: Supabase, o: PostWrite): Promise<Outcome> {
   // On a listing's vehicle the headline identity stays on this row: the listing's own record names the car.
   const obsFields: Record<string, any> = { year, make, model };
   if (vin) obsFields.vin = vin;
-  const obs = await writeObservation(supabase, {
+  const obs = await writeObservation(supabase, { writer: "extract-barn-finds-listing",
     vehicleId: finalVehicleId,
     source: { platform: "barnfinds", url, trustScore: 0.55 },
     fields: obsFields,
@@ -250,7 +250,7 @@ async function writePost(supabase: Supabase, o: PostWrite): Promise<Outcome> {
   let citedBlip: string | null = null;
   if (o.binding.state === "target_not_held" && o.subject) {
     const s = o.subject;
-    const blip = await writeObservation(supabase, {
+    const blip = await writeObservation(supabase, { writer: "extract-barn-finds-listing",
       vehicleId: finalVehicleId,
       source: { platform: s.platform, url: s.url, sourceIdentifier: s.listing_key ?? s.url },
       fields: {},

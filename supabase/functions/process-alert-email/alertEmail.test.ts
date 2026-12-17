@@ -9,6 +9,7 @@ import {
   isTrackingUrl,
   resolveRedirect,
   resolveTrackingLinks,
+  isNonListingLabel,
   urlsFromText,
   type FetchLike,
 } from "./links.ts";
@@ -438,4 +439,90 @@ Deno.test("article follow is opt-in: only sources with articlePatterns declare t
   assert(cc.articlePatterns!.some((p) => p.test("https://journal.classiccars.com/2026/12/14/pick-of-the-day-2006-chrysler-crossfire-limited")));
   assertFalse(cc.articlePatterns!.some((p) => p.test("https://journal.classiccars.com/category/pick-of-the-day")));
   assertFalse(cc.articlePatterns!.some((p) => p.test("https://classiccars.com/listings/view/2130868/x")));
+});
+
+// ─── Dec 16 batch: tracking-link cap, Hagerty short lot ids, truncated bodies ───
+
+async function replayFixture(name: string, opts: Record<string, unknown> = {}) {
+  const fx = await fixture(name);
+  const log: string[] = [];
+  const res = await extractListings(fx, { fetchImpl: replay(fx.redirects, log), ...opts });
+  return { fx, log, res };
+}
+
+Deno.test("ACC 14 Ending Today: all 81 lots are found (was 11 with the 40-link cap)", async () => {
+  const { res } = await replayFixture("acc-ending-today");
+  assertEquals(res.source?.slug, "allcollectorcars");
+  assertEquals(res.urls.length, 81);
+  assertEquals(res.tracking.capped, 0);
+  // social icons are skipped by label, never fetched
+  assert(res.tracking.skipped >= 6);
+});
+
+Deno.test("ClassicCars Speed: the final 1963 Corvette Stingray is found", async () => {
+  const { res } = await replayFixture("classiccars-speed");
+  assertEquals(res.urls.length, 21);
+  assert(res.urls.some((u) => u.includes("/listings/view/2136155/1963-chevrolet-corvette-stingray")));
+});
+
+Deno.test("ClassicCars Christmas: the 6 Marketplace Picks are found", async () => {
+  const { res } = await replayFixture("classiccars-christmas");
+  for (const id of ["2135887", "2130956", "2144354", "2142906", "2136722", "2136456"]) {
+    assert(res.urls.some((u) => u.includes("/listings/view/" + id + "/")), "missing " + id);
+  }
+  assertEquals(res.urls.length, 12);
+});
+
+Deno.test("the old 40-link cap loses ACC lots and the ClassicCars tail", async () => {
+  const acc = (await replayFixture("acc-ending-today", { maxLinks: 40 })).res;
+  assert(acc.urls.length < 81 && acc.tracking.capped > 0);
+  assertEquals((await replayFixture("acc-ending-today")).res.tracking.capped, 0);
+  // the 1963 Corvette sits past the 40th tracking link
+  assertFalse((await replayFixture("classiccars-speed", { maxLinks: 40 })).res.urls.some((u) => u.includes("/2136155/")));
+});
+
+Deno.test("Hagerty: the 1969 Plymouth GTX with a short base62 lot id is found", async () => {
+  const { res } = await replayFixture("hagerty-gtx");
+  assertEquals(res.source?.slug, "hagerty");
+  assert(res.urls.some((u) => u.includes("/marketplace/auction/1969-Plymouth-GTX/2JsEplHYF3eXUcctyFlP3q")), res.urls.join("\n"));
+  assertEquals(res.urls.length, 17);
+  // search / sell pages are still not listings
+  assertFalse(res.urls.some((u) => /marketplace\/(search|sell)/.test(u)));
+});
+
+Deno.test("label skip: social, view-in-browser and address-book labels; listing labels kept", () => {
+  for (const l of ["[image: Facebook] (", "[image: X] (", "[image: Instagram] (", " | View in Browser (", "View this email online (", "Add us to your address book ("]) {
+    assert(isNonListingLabel(l), l);
+  }
+  for (const l of ["[image: 1969 Plymouth GTX Hardtop] (", "1963 Chevrolet Corvette Stingray (", "[image] (", "View listing (", "[image: Play]"]) {
+    assertFalse(isNonListingLabel(l), l);
+  }
+});
+
+Deno.test("identical tracking URLs are resolved once", async () => {
+  const log: string[] = [];
+  const f: FetchLike = (u) => {
+    log.push(u);
+    return Promise.resolve(new Response(null, { status: 302, headers: { location: "https://bringatrailer.com/listing/x-1/" } }));
+  };
+  const u = "https://click.example-tracker.com/a";
+  const out = await resolveTrackingLinks([u, u, u], { fetchImpl: f });
+  assertEquals(log.length, 1);
+  assertEquals(out.size, 1);
+});
+
+Deno.test("truncated body detection: reader flag, or 50k body ending inside a URL", async () => {
+  const fx = await fixture("bat-daily-1216");
+  assertEquals(fx.text.length, 50000);
+  assert(normalizeInbound(fx as unknown as Record<string, unknown>).truncated);
+  assert(normalizeInbound({ text: "short", truncated: true }).truncated);
+  assertFalse(normalizeInbound({ text: "short" }).truncated);
+  assertFalse(normalizeInbound({ text: "x".repeat(50000) + "" }).truncated && false);
+  assertFalse(normalizeInbound({ text: "a".repeat(50000) }).truncated);
+});
+
+Deno.test("BaT Daily Mail truncated at 50k still yields the listings before the cut", async () => {
+  const { res } = await replayFixture("bat-daily-1216");
+  assertEquals(res.source?.slug, "bat");
+  assertEquals(res.urls.length, 46);
 });

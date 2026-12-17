@@ -5,10 +5,12 @@ import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, P
 import edition from 'virtual:discovery-archive';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { MakeIdentity } from '../../components/common/MakeIdentity';
+import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import type { ArchiveLot, ArchiveStory } from './auctionArchiveStudy';
 import { archivePath, useNotebook, type Page } from './findNotebook';
 import { keyFor, money } from './homeFinds';
+import { useFindsHistory, useRecordStep } from './useFinds';
 import './AuctionArchive.css';
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
@@ -46,10 +48,46 @@ function Bars({ lot, position, max }: { lot: ArchiveLot; position: number; max: 
   </svg>;
 }
 
-export function ArchivePreview({ onOpen }: { onOpen: () => void }) {
+function ArchiveLead({ story, cover, onOpen }: { story: ArchiveStory; cover: ArchiveLot; onOpen: () => void }) {
+  const { lot, earlier } = story;
+  const [failed, setFailed] = useState(false);
+  const small = optimizeImageUrl(cover.photo?.url, 'medium');
+  const large = optimizeImageUrl(cover.photo?.url, 'large');
+  return <PrefetchLink className="df-archive-preview df-archive-lead" to={archivePath(lot.id)} onClick={onOpen}>
+    <figure>
+      <div className="df-lot-photo">
+        <div aria-hidden="true"><MakeIdentity make={cover.make} />
+          <strong>{money(hammer(cover))}</strong>Winning bid · {day(cover.end)}
+        </div>
+        {!failed && small && large && <img className="df-photo" data-image-id={cover.photo?.id} width={600} height={400}
+          alt={cover.title + ' in the ' + day(cover.end) + ' listing'} loading="eager" decoding="async"
+          referrerPolicy="no-referrer" {...{ fetchpriority: 'high' }}
+          sizes="(max-width: 850px) 92vw, (max-width: 1360px) 54vw, 735px"
+          srcSet={small + ' 600w, ' + large + ' 1200w'} src={small} onError={() => setFailed(true)} />}
+      </div>
+      <figcaption>Bring a Trailer · {day(cover.end)} listing</figcaption>
+    </figure>
+    <div>
+      <span className="df-archive-label">Auction archive{earlier && ' · Same car, two auctions'}</span>
+      <h2>{headline(story)}</h2>
+      <p>{lot.title}</p>
+      <div className="df-winning-bids">
+        <span>Winning bids</span>
+        {(earlier ? [earlier, lot] : [lot]).map(l => <div key={l.id}>
+          <time dateTime={l.end}>{day(l.end)}</time><span>{l.bids.length} bids</span><strong>{money(hammer(l))}</strong>
+        </div>)}
+      </div>
+      <span className="df-primary">Replay the bids <ArrowRight size={18} /></span>
+    </div>
+  </PrefetchLink>;
+}
+
+export function ArchivePreview({ onOpen, opening = false }: { onOpen: () => void; opening?: boolean }) {
   const story = edition.stories[0];
   if (!story) return null;
   const { lot, earlier } = story;
+  const cover = earlier?.photo ? earlier : lot.photo ? lot : null;
+  if (opening && cover) return <ArchiveLead story={story} cover={cover} onOpen={onOpen} />;
   const scale = earlier ? Math.max(hammer(earlier), hammer(lot)) : hammer(lot);
   return <PrefetchLink className="df-archive-preview" to={archivePath(lot.id)} onClick={onOpen}>
     <div>
@@ -75,8 +113,8 @@ function gap(seconds: number) {
   return (seconds / 3600).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' hr';
 }
 
-function Playback({ lot, started, resume, remember }: {
-  lot: ArchiveLot; started: boolean; resume?: number; remember: (position: number) => void;
+function Playback({ lot, started, resume, remember, mark }: {
+  lot: ArchiveLot; started: boolean; resume?: number; remember: (position: number) => void; mark: (position: number) => void;
 }) {
   const end = lot.bids.length - 1;
   const [position, setPosition] = useState(started ? 0 : resume ?? end);
@@ -87,7 +125,7 @@ function Playback({ lot, started, resume, remember }: {
       panel.current.scrollIntoView({ block: 'center', behavior: 'instant' });
     }
   }, [started]);
-  const select = (i: number) => { setPlaying(false); setPosition(i); };
+  const select = (i: number, done = true) => { setPlaying(false); setPosition(i); if (done) mark(i); };
   // The bars and the keyboard-accessible slider operate on the very same
   // bid. Wait for a tap or deliberate horizontal motion so scrolling past
   // the chart doesn't change the selected bid.
@@ -101,7 +139,7 @@ function Playback({ lot, started, resume, remember }: {
     if (e.type === 'pointerup') drag.current = null;
     else if (dx < 5) return;
     const { left, width } = e.currentTarget.getBoundingClientRect();
-    if (width > 0) select(Math.min(end, Math.max(0, Math.floor((e.clientX - left) * lot.bids.length / width))));
+    if (width > 0) select(Math.min(end, Math.max(0, Math.floor((e.clientX - left) * lot.bids.length / width))), e.type === 'pointerup');
   };
   useEffect(() => {
     if (!playing) return;
@@ -125,6 +163,7 @@ function Playback({ lot, started, resume, remember }: {
       <div className="df-controls">
         <button type="button" aria-label="Previous bid" disabled={position === 0} onClick={() => select(position - 1)}><ChevronLeft /></button>
         <button type="button" aria-label={playing ? 'Pause' : 'Play bids'} onClick={() => {
+          mark(position === end ? 0 : position);
           if (position === end) setPosition(0);
           setPlaying(!playing);
         }}>{playing ? <Pause /> : <Play />}</button>
@@ -143,7 +182,7 @@ function Playback({ lot, started, resume, remember }: {
       aria-label="Bid position" aria-valuetext={label + ', ' + money(lot.bids[position])} />
     <div className="df-playback-source">
       <small>One step per bid · USD</small>
-      <PrefetchLink className="df-link" onClick={() => { setPlaying(false); remember(position); }}
+      <PrefetchLink className="df-link" onClick={() => { setPlaying(false); mark(position); remember(position); }}
         to={'/stacks/order-book/' + lot.vehicleId + '?lot=' + lot.id + '&layer=log'}>
         Bid log <ArrowRight size={15} />
       </PrefetchLink>
@@ -166,6 +205,8 @@ function Study({ story, viewer, cursor, remember }: {
   story: ArchiveStory; viewer: string; cursor?: Cursor; remember: (cursor: Cursor) => void;
 }) {
   const { lot, earlier } = story;
+  const follow = useRecordStep();
+  const mark = (id: string, bid: number) => follow({ kind: 'replay', story: lot.id, lot: id, bid });
   const [play, pick] = useState({ lot: earlier && earlier.id === cursor?.id ? earlier : lot, run: 0 });
   const book = useNotebook(viewer);
   const saved = book.pages.some(p => p.key === keyFor(lot.vehicleId, lot.sourceUrl));
@@ -175,7 +216,7 @@ function Study({ story, viewer, cursor, remember }: {
       <h2>{lot.title}</h2>
       <p>{context(story)}</p>
       {(earlier ? [earlier, lot] : [lot]).map(l => <div className="df-lot-row" key={l.id}>
-        {earlier ? <button type="button" onClick={() => pick({ lot: l, run: play.run + 1 })} aria-pressed={l === play.lot} aria-label={'Replay ' + record(l)}>
+        {earlier ? <button type="button" onClick={() => { mark(l.id, 0); pick({ lot: l, run: play.run + 1 }); }} aria-pressed={l === play.lot} aria-label={'Replay ' + record(l)}>
           <Play size={16} /><span>{day(l.end)}</span><strong>{money(hammer(l))}</strong><span>{l.bids.length} bids</span>
         </button> : <span>{record(l)}</span>}
         <a href={l.sourceUrl} target="_blank" rel="noreferrer" aria-label={'Original auction on ' + day(l.end)}>BaT <ArrowUpRight size={15} /></a>
@@ -191,6 +232,7 @@ function Study({ story, viewer, cursor, remember }: {
       {book.error && <p role="alert">{book.error}</p>}
     </div>
     <Playback key={play.run} lot={play.lot} started={play.run > 0} resume={cursor?.position}
+      mark={position => mark(play.lot.id, position)}
       remember={position => remember({ position, id: play.lot.id, top: window.scrollY })} />
   </div>;
 }
@@ -198,14 +240,30 @@ function Study({ story, viewer, cursor, remember }: {
 export function AuctionArchive({ selected, viewer }: { selected: string | null; viewer: string }) {
   const index = selected === null ? 0 : edition.stories.findIndex(s => s.lot.id === selected);
   const story = edition.stories[index];
-  // Only restore this history entry on Back from the log. A fresh visit
-  // starts at the winning bid, with no second persistent reading history.
+  // Back from the log owns its scroll and cursor. Only an explicit
+  // reminder link can resume another visit. Never auto-play on return.
   const client = useQueryClient();
-  const visit = ['discover', viewer, 'archive', useLocation().key, selected];
-  const cursor = client.getQueryData<Cursor>(visit);
+  const { state, key } = useLocation();
+  const { progress } = useFindsHistory();
+  const visit = ['discover', viewer, 'archive', key, selected];
+  const [resume] = useState<Cursor | undefined>(() => {
+    const step = progress?.step;
+    if (state?.follow !== 'replay' || state.at !== progress?.at || step?.kind !== 'replay' ||
+      step.story !== story?.lot.id) return;
+    const episode = [story.lot, story.earlier].find(l => l?.id === step.lot);
+    if (episode && step.bid < episode.bids.length) return { id: episode.id, position: step.bid, top: 0 };
+  });
+  const cursor = client.getQueryData<Cursor>(visit) ?? (state?.follow === 'replay' ? resume : undefined);
   usePageTitle(story ? story.lot.title + ' · Auction archive' : 'Auction archive');
-  useLayoutEffect(() => { window.scrollTo(0, cursor?.top ?? 0); }, [index, cursor]);
-  return <div className="discover-width df df-archive">
+  const archive = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (cursor && cursor === resume) {
+      archive.current?.querySelector('.df-playback')?.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+    } else {
+      window.scrollTo(0, cursor?.top ?? 0);
+    }
+  }, [index, cursor, resume]);
+  return <div className="discover-width df df-archive" ref={archive}>
     <nav aria-label="Auction archive">
       <PrefetchLink to="/" className="df-link"><ChevronLeft />Discover</PrefetchLink>
       <span>Auction archive</span>

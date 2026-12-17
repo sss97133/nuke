@@ -373,6 +373,7 @@ enum AgentFixtures {
             let again = lock.withLock { defer { answered = true }; return answered }
             return mode == "lapsed" && again ? refusal : (200, usage(days: args["p_days"] as? Int ?? 30))
         case "my_agent_outputs": return (200, outputs(args))
+        case "my_photo_reading": return (200, photoReading())
         // The photo's merged read: an agent's page shows that agent's own, so these words never appear there.
         case "get_image_deep_analysis": return (200, Data(#"[{"narrative":"Another reader's verdict."}]"#.utf8))
         // The rest of the profile's first screen, so the section sits where it would on a phone.
@@ -380,6 +381,18 @@ enum AgentFixtures {
         case "get_user_profile_photos": return (200, recentPhotos())
         default: return nil
         }
+    }
+
+    private static var readsPhotos = true
+    private static func photoReading() -> Data {
+        let on = lock.withLock { readsPhotos }
+        return Data(#"{"available":\#(mode != "new"),"on":\#(on),"changed_at":\#(on ? "null" : "\"2026-12-16T20:00:00Z\""),"source":{"agent":"claude","paid_by":"own_plan","last_read_at":"2026-12-16T19:00:00Z"},"today":{"reads":43,"metered":43,"tokens":1240000,"plan_limit":false},"waiting":28}"#.utf8)
+    }
+
+    static func setPhotoReading(_ args: [String: Any]) -> (Int, Data) {
+        if mode == "stuck" { return (500, Data(#"{"message":"fixture: the writer is down"}"#.utf8)) }
+        lock.withLock { readsPhotos = args["p_on"] as? Bool ?? readsPhotos }
+        return (200, photoReading())
     }
 
     static func disconnect(_ args: [String: Any]) -> (Int, Data) {

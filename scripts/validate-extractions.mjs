@@ -357,8 +357,10 @@ async function main() {
   console.log('Connected to database');
 
   // Load all validation rules
-  const { rows: rules } = await db.query('SELECT * FROM code_validation_rules ORDER BY manufacturer, rule_type');
-  console.log(`Loaded ${rules.length} validation rules`);
+  const { rows: allRules } = await db.query('SELECT * FROM code_validation_rules ORDER BY manufacturer, rule_type');
+  // A rule disabled with a reason (disabled_reason) is kept for audit but never evaluated.
+  const rules = allRules.filter(r => !r.disabled_reason);
+  console.log(`Loaded ${rules.length} validation rules (${allRules.length - rules.length} disabled)`);
 
   // Load all v3 extractions with vehicle data
   let query = `

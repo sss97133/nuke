@@ -31,8 +31,10 @@ const discoveryArchive = (): Plugin => ({
   load(id) {
     if (id !== '\0virtual:discovery-archive') return null;
     const study = path.resolve(__dirname, 'public/stacks/bid-study-v1.json');
+    const photos = path.resolve(__dirname, 'src/pages/stacks/bid-study-photos.generated.json');
     this.addWatchFile(study);
-    const edition = auctionEdition(JSON.parse(readFileSync(study, 'utf8')));
+    this.addWatchFile(photos);
+    const edition = auctionEdition(JSON.parse(readFileSync(study, 'utf8')), JSON.parse(readFileSync(photos, 'utf8')));
     return 'export default ' + JSON.stringify(edition);
   },
 });

@@ -34,6 +34,7 @@ import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.t
 import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
 import { goodingEventDates, type GoodingEventDates } from './eventDates.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 const EXTRACTOR_VERSION = '2.3.0';
 
@@ -842,7 +843,7 @@ export async function saveToDatabase(
     if (resolvedSeries) obsFields.series = resolvedSeries;
     if (resolvedTrim) obsFields.trim = resolvedTrim;
     if (resolvedBodyStyle) obsFields.body_style = resolvedBodyStyle;
-    await writeObservation(supabase, {
+    await writeObservation(supabase, { writer: "extract-gooding",
       vehicleId,
       source: { platform: "gooding", url: extracted.url, trustScore: 0.9 },
       fields: obsFields,
@@ -1313,7 +1314,7 @@ if (import.meta.main) Deno.serve(async (req) => {
           let body: string | null = snap.html ?? null;
           if (!body && snap.html_storage_path) {
             const { data: blob } = await supabase.storage.from('listing-snapshots').download(snap.html_storage_path);
-            body = blob ? await blob.text() : null;
+            body = blob ? await decodeSnapshotStorageText(blob, snap.html_storage_path) : null;
           }
           if (!body) { out.skipped_unparsed++; continue; }
           try { pageData = JSON.parse(body); } catch { out.skipped_unparsed++; continue; }
@@ -1358,7 +1359,7 @@ if (import.meta.main) Deno.serve(async (req) => {
           let text: string | null = snap?.html ?? null;
           if (!text && snap?.html_storage_path) {
             const { data: blob } = await supabase.storage.from('listing-snapshots').download(snap.html_storage_path);
-            text = blob ? await blob.text() : null;
+            text = blob ? await decodeSnapshotStorageText(blob, snap.html_storage_path) : null;
           }
           let pageData: GoodingPageData | null = null;
           try { pageData = text ? JSON.parse(text) : null; } catch { pageData = null; }

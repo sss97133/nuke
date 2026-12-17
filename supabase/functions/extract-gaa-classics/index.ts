@@ -726,7 +726,7 @@ Deno.serve(async (req) => {
         if (extracted.model) obsFields.model = extracted.model;
         if (extracted.vin) obsFields.vin = extracted.vin;
         if (extracted.sold_price) obsFields.sale_price = extracted.sold_price;
-        writeObservation(supabase, {
+        writeObservation(supabase, { writer: "extract-gaa-classics",
           vehicleId: result.vehicleId,
           source: { platform: "bat", url: extracted.url || url, trustScore: 0.65 },
           fields: obsFields,

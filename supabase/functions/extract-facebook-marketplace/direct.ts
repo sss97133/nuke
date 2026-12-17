@@ -268,7 +268,7 @@ export async function writeListingObservation(body: DirectInput, deps: Pick<Dire
     if (value != null) fields[key] = value;
   }
   try {
-    const result = await deps.writeObservation(deps.supabase, {
+    const result = await deps.writeObservation(deps.supabase, { writer: "extract-facebook-marketplace",
       vehicleId,
       source: { platform: "facebook_marketplace", url: normalizeUrl(body.facebook_id!), trustScore: 0.4,
         sourceIdentifier: facebookObservationSourceIdentifier(body) },

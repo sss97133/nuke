@@ -43,6 +43,7 @@ import { readSale, salesInWindow } from "./saleRoster.ts";
 import { patchForLiveRow, vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-mecum");
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 const EXTRACTOR_VERSION = "2.0.0";
 const TARGETS_TAG = "mecum-targets:1";
@@ -792,7 +793,7 @@ async function fetchAndParse(url: string, opts?: { skipFirecrawl?: boolean }): P
   const supabaseInner = (() => {
     const u = Deno.env.get("SUPABASE_URL") ?? "";
     const k = projectSecretKey() ?? "";
-    return createClient(u, k, { auth: { persistSession: false } });
+    return createClient(u, k, { auth: { persistSession: false }, global: { headers: { "X-Nuke-Writer": "extract-mecum" } } });
   })();
   const { data: bestSnapshot } = await supabaseInner
     .from("listing_page_snapshots")
@@ -811,7 +812,7 @@ async function fetchAndParse(url: string, opts?: { skipFirecrawl?: boolean }): P
         const { data: blob } = await supabaseInner.storage
           .from("listing-snapshots")
           .download(bestSnapshot.html_storage_path);
-        if (blob) archiveHtml = await blob.text();
+        if (blob) archiveHtml = await decodeSnapshotStorageText(blob, bestSnapshot.html_storage_path);
       } catch (_) {}
     }
     if (archiveHtml) {
@@ -1184,7 +1185,7 @@ async function saveVehicle(
     for (const [k, v] of Object.entries(cleanData)) {
       if (v != null && !skipKeys.has(k)) obsFields[k] = v;
     }
-    writeObservation(supabase, {
+    writeObservation(supabase, { writer: "extract-mecum",
       vehicleId,
       source: { platform: "mecum", url: vehicle.url || "", trustScore: 0.8 },
       fields: obsFields,
@@ -1297,6 +1298,7 @@ Deno.serve(async (req) => {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
       projectSecretKey() ?? "",
+      { global: { headers: { "X-Nuke-Writer": "extract-mecum" } } },
     );
 
     const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
@@ -1644,7 +1646,7 @@ Deno.serve(async (req) => {
           };
           if (l.result === "sold") fields.sale_price = l.price; else if (l.result === "bid-goes-on") fields.high_bid = l.price;
           const clean = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && v !== undefined));
-          const r = await writeObservation(supabase, {
+          const r = await writeObservation(supabase, { writer: "extract-mecum",
             vehicleId: vehicleIdFor.get(l.lot_id)!,
             source: { platform: "mecum", url: l.url, trustScore: INDEX_TRUST },
             fields: clean,
@@ -1678,7 +1680,7 @@ Deno.serve(async (req) => {
             const { data: snap } = await supabase.from("listing_page_snapshots").select("html, html_storage_path").eq("id", it.snapshot_id).maybeSingle();
             if (snap?.html_storage_path) {
               const { data: blob } = await supabase.storage.from("listing-snapshots").download(snap.html_storage_path);
-              if (blob) html = await blob.text();
+              if (blob) html = await decodeSnapshotStorageText(blob, snap.html_storage_path);
             }
             html = html ?? snap?.html ?? null;
           }
@@ -1745,7 +1747,7 @@ Deno.serve(async (req) => {
           let html: string | null = null;
           if (snap.html_storage_path) {
             const { data: blob } = await supabase.storage.from("listing-snapshots").download(snap.html_storage_path);
-            if (blob) html = await blob.text();
+            if (blob) html = await decodeSnapshotStorageText(blob, snap.html_storage_path);
           }
           if (!html) {
             const { data: inline } = await supabase.from("listing_page_snapshots").select("html").eq("id", snap.id).maybeSingle();

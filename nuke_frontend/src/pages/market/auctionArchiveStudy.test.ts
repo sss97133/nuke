@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import browserEdition from 'virtual:discovery-archive';
 import { decodeStudy, encodeStudy } from '../stacks/bidMeasurements';
+import { PHOTO_METHOD } from '../stacks/bidStudyPhotos';
+import projection from '../stacks/bid-study-photos.generated.json';
 import { auctionEdition, bidSequence } from './auctionArchiveStudy';
 
 const original = JSON.parse(readFileSync(fileURLToPath(
@@ -12,7 +14,7 @@ const eligible = study.lots.filter(l => bidSequence(l));
 
 describe('auction archive', () => {
   it('ships only a small selection of the existing study and no bidder details', () => {
-    const edition = auctionEdition(original);
+    const edition = auctionEdition(original, projection);
     expect(edition).toEqual(browserEdition);
     expect(edition.readAt).toBe(study.readAt);
     expect(edition.sample).toBe(study.lots.length);
@@ -33,6 +35,42 @@ describe('auction archive', () => {
         expect(held.actors.every(a => lot.bids.includes(a.topBid))).toBe(true);
       }
     }
+  });
+
+  it('keeps the qualified image with its own sale, source, vehicle and clock', () => {
+    const { earlier, lot } = browserEdition.stories[0];
+    const held = [earlier!, lot].filter(l => !!l.photo);
+    expect(held).toHaveLength(projection.photos.length);
+    for (const l of held) {
+      expect(projection.photos).toContainEqual({
+        id: l.id, vehicleId: l.vehicleId, sourceUrl: l.sourceUrl, end: l.end,
+        imageId: l.photo!.id, imageUrl: l.photo!.url,
+      });
+      expect(l.photo!.checkedAt).toBe(projection.checkedAt);
+    }
+    expect(auctionEdition(original).stories[0].earlier?.photo).toBeUndefined();
+    expect(browserEdition.stories.slice(1).every(s => !s.lot.photo)).toBe(true);
+  });
+
+  it('drops withdrawn or disputed photos without losing the underlying auction', () => {
+    const { earlier, lot } = auctionEdition(original).stories[0];
+    const { id, vehicleId, sourceUrl, end } = earlier!;
+    const row = { id, vehicleId, sourceUrl, end, imageId: eligible[0].id,
+      imageUrl: 'https://bringatrailer.com/wp-content/uploads/2022/03/test.jpg' };
+    const input = { method: PHOTO_METHOD, checkedAt: study.readAt, studyReadAt: study.readAt, photos: [row] };
+    const first = (media: unknown) => auctionEdition(original, media).stories[0].earlier!;
+    expect(first(input).photo?.url).toBe(row.imageUrl);
+    const changed = { ...row, imageId: eligible[1].id, imageUrl: row.imageUrl.replace('test', 'revised') };
+    expect(first({ ...input, photos: [changed] }).photo?.id).toBe(changed.imageId);
+    for (const patch of [
+      { photos: [] }, { photos: [row, changed] }, { photos: [row, { ...row, id: lot.id }] },
+      { method: 'different' }, { studyReadAt: lot.end }, { checkedAt: 'bad' }, { checkedAt: end },
+    ]) expect(first({ ...input, ...patch })).toEqual(earlier);
+    for (const patch of [
+      { id: lot.id }, { vehicleId: lot.id }, { sourceUrl: lot.sourceUrl }, { end: lot.end },
+      { imageId: '' }, { imageUrl: row.imageUrl + '?extra' }, { imageUrl: row.imageUrl.replace('.com', '.com.example.org') },
+      { imageUrl: row.imageUrl.replace('test.jpg', '../test.jpg') }, { imageUrl: 'data:image/png,invalid' },
+    ]) expect(first({ ...input, photos: [{ ...row, ...patch }] })).toEqual(earlier);
   });
 
   it('rejects gaps, imprecise amounts, mismatched totals, disputed winners and unsafe links', () => {

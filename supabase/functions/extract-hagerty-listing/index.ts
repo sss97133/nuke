@@ -19,6 +19,7 @@ import { corsHeaders } from '../_shared/cors.ts';
 import { archiveFetch } from '../_shared/archiveFetch.ts';
 import { normalizeListingUrlKey } from '../_shared/listingUrl.ts';
 import { findHagertyVehicleId, hagertyListingKey } from '../_shared/listingKey.ts';
+import { vinDuplicateRefusal } from './vinDuplicate.ts';
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
 import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
 import { writeObservation } from '../_shared/observationWriter.ts';
@@ -920,7 +921,18 @@ Deno.serve(async (req) => {
       // one listing is one vehicle (2026-11-02: six listings had been imported twice).
       // (The key lookup needs idx_vehicles_source_listing_key_unique, valid since 2026-11-02 16:3x PST; first deployed after the CLI 3 config fix.)
       const listingKey = hagertyListingKey(extracted.url);
-      let matchedBy: 'vehicle_id' | 'listing_key' | 'legacy_url' | null = vehicle_id ? 'vehicle_id' : null;
+      let matchedBy: 'vehicle_id' | 'listing_key' | 'legacy_url' | 'vin' | null = vehicle_id ? 'vehicle_id' : null;
+      // The same car listed again (another Hagerty listing, or another source: the 1967 Chevelle Malibu is held by a Mecum
+      // lot). Its VIN is already on a live vehicle, so the insert dies on the VIN unique index or the VIN guard trigger.
+      // Resolve to that vehicle and write nothing to it: no merge, no second vehicle, no change to its sale data.
+      let vinDuplicate = false;
+      const findVinHolder = async (): Promise<string | null> => {
+        const vin = typeof extracted.vin === 'string' ? extracted.vin.trim() : '';
+        if (vin.length < 5) return null;
+        const { data } = await supabase.from('vehicles').select('id').eq('vin', vin).is('deleted_at', null)
+          .is('merged_into_vehicle_id', null).limit(1).maybeSingle();
+        return data?.id ?? null;
+      };
       let existingId: string | undefined = vehicle_id;
       let keyToWrite: string | null = listingKey;
       if (!existingId && listingKey) {
@@ -995,7 +1007,17 @@ Deno.serve(async (req) => {
           .select()
           .maybeSingle();
 
-        if (error && (error as { code?: string }).code === '23505' && listingKey) {
+        const insertMsg = error?.message ?? '';
+        const vinRefusal = vinDuplicateRefusal(error as { code?: string; message?: string } | null);
+        if (vinRefusal.vinDuplicate) {
+          const holder = vinRefusal.namedVehicleId ?? await findVinHolder();
+          if (!holder) throw new Error(`Failed to insert vehicle: ${insertMsg}`);
+          console.log(`[hagerty] VIN already on vehicle ${holder}; resolved to it without writing to it`);
+          vinDuplicate = true;
+          matchedBy = 'vin';
+          extracted.vehicle_id = holder;
+          targetVehicleId = holder;
+        } else if (error && (error as { code?: string }).code === '23505' && listingKey) {
           // Lost a race with a concurrent import of the same listing: the unique index on source_listing_key says the
           // vehicle exists now. Update it instead of failing.
           const raced = await findHagertyVehicleId(supabase, listingKey, { keyOnly: true });
@@ -1016,7 +1038,7 @@ Deno.serve(async (req) => {
       (extracted as { matched_by?: string | null }).matched_by = matchedBy;
 
       // Fire-and-forget observation write
-      if (targetVehicleId) {
+      if (targetVehicleId && !vinDuplicate) {
         const obsFields: Record<string, any> = {};
         const fieldMap: Record<string, any> = {
           year: extracted.year, make: extracted.make, model: extracted.model,
@@ -1029,7 +1051,7 @@ Deno.serve(async (req) => {
         for (const [k, v] of Object.entries(fieldMap)) {
           if (v != null) obsFields[k] = v;
         }
-        writeObservation(supabase, {
+        writeObservation(supabase, { writer: "extract-hagerty-listing",
           vehicleId: targetVehicleId,
           source: { platform: "hagerty", url: extracted.url, trustScore: 0.75 },
           fields: obsFields,
@@ -1040,7 +1062,7 @@ Deno.serve(async (req) => {
 
       // Save images - must satisfy vehicle_images_attribution_check
       // Constraint now allows platform-specific sources
-      if (extracted.image_urls.length > 0 && targetVehicleId) {
+      if (extracted.image_urls.length > 0 && targetVehicleId && !vinDuplicate) {
         const imageRecords = extracted.image_urls.slice(0, 100).map((img_url, i) => ({
           vehicle_id: targetVehicleId,
           image_url: img_url,
@@ -1084,7 +1106,7 @@ Deno.serve(async (req) => {
       }
 
       // Create/update vehicle_events record
-      if (targetVehicleId) {
+      if (targetVehicleId && !vinDuplicate) {
         const listingUrlKey = normalizeListingUrlKey(extracted.url);
         console.log(`[hagerty] Creating vehicle_event with source_listing_id: ${listingUrlKey}`);
 
@@ -1190,7 +1212,7 @@ Deno.serve(async (req) => {
       }
 
       // Add timeline events
-      if (targetVehicleId && extracted.auction_end) {
+      if (targetVehicleId && extracted.auction_end && !vinDuplicate) {
         const events = [];
 
         // Listing event

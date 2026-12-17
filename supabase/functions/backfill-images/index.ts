@@ -193,7 +193,8 @@ Deno.serve(async (req: Request) => {
   try {
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      projectSecretKey() ?? ''
+      projectSecretKey() ?? '',
+      { global: { headers: { 'X-Nuke-Writer': 'backfill-images' } } }
     );
 
     const body: BackfillRequest = await req.json();

@@ -7,16 +7,45 @@ import { useMarketRowSpecs } from './useMarketRowDetails';
 import { readPulseAuctions } from './useMarketPulse';
 import { useFindsHistory } from './useFinds';
 import type { Look } from './finds';
-import { projectCoverage, projectMethod, type Assessment } from '../../lib/projectBoard';
-import { arrange, descriptionFor, photoFor, readProject, readAuctions, readClassifieds, readsAccount, type Find } from './homeFinds';
+import { leadMethod, offerMethod, projectCoverage, type Assessment } from '../../lib/projectBoard';
+import { arrange, descriptionFor, followProjects, photoFor, readProject, readAuctions, readClassifieds, readsAccount,
+  type DiscoveryOffer, type Find } from './homeFinds';
 
 const interval = 3 * 60_000;
 const options = { refetchInterval: interval, staleTime: 60_000, retry: false } as const;
 
+declare global {
+  interface Window {
+    __nukeOpeningBoards?: Map<Pool, {
+      read: Promise<{ response: Response } | { error: unknown }>;
+      controller: AbortController;
+    }>;
+  }
+}
+
+// The HTML starts only the anonymous boards the initial route always
+// requests. Take an in-flight response once, without retrying a failed RPC.
+async function publicResponse(pool: Pool, signal: AbortSignal) {
+  const opening = window.__nukeOpeningBoards;
+  const started = opening instanceof Map && opening.get(pool);
+  if (!opening || !started) {
+    // Keep filters and ad keys off subsequent board requests and manual retries too.
+    return fetch('/api/discovery?pool=' + pool, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+  }
+  opening.delete(pool);
+  const { read, controller } = started;
+  if (signal.aborted) controller.abort();
+  else signal.addEventListener('abort', () => controller.abort(), { once: true });
+  const result = await read;
+  signal.throwIfAborted();
+  if ('error' in result) throw result.error;
+  return result.response;
+}
+
 async function loadPool(pool: Pool, outer: AbortSignal) {
   const signal = AbortSignal.any([outer, AbortSignal.timeout(14_000)]);
   if (!import.meta.env.DEV) {
-    const response = await fetch('/api/discovery?pool=' + pool, { signal, credentials: 'omit' });
+    const response = await publicResponse(pool, signal);
     if (response.ok && response.headers.get('content-type')?.includes('application/json')) return response.json();
     // A prior static deployment or a local preview can have no function.
     // A failed upstream read should never generate a second database read.
@@ -32,11 +61,11 @@ export function useProjects(viewer: string, now: number, enabled: boolean) {
   const query = useQuery({ queryKey: ['discover', viewer, 'projects'], enabled, staleTime: 5 * 60_000,
     refetchInterval: enabled ? 10 * 60_000 : false, retry: false,
     queryFn: async ({ signal }) => {
-      const raw = await loadPool('projects', signal);
-      if (raw?.method !== projectMethod || !Array.isArray(raw.rows) ||
+      const raw = await loadPool('leads', signal);
+      if (raw?.method !== leadMethod || !Array.isArray(raw.rows) ||
           !Number.isFinite(Date.parse(raw.as_of))) throw Error('Missing project data');
       return { rows: raw.rows as (AskRow & { project: Assessment })[],
-        asOf: Date.parse(raw.as_of), coverage: projectCoverage(raw.coverage) };
+        asOf: Date.parse(raw.as_of), coverage: projectCoverage(raw.coverage, leadMethod) };
     } });
   const result = useMemo(() => {
     const data = query.data;
@@ -48,20 +77,25 @@ export function useProjects(viewer: string, now: number, enabled: boolean) {
   return { ...query, result };
 }
 
-export function useDiscovery(viewer: string, returning?: { interests: Look[]; openingAds: string[] }, enabled = true) {
-  const { looks } = useFindsHistory();
+export function useDiscovery(viewer: string, returning?: { interests: Look[]; openingAds: string[]; firstAd?: string }, enabled = true) {
+  const { looks, progress } = useFindsHistory();
   // Hold the opening order while the reader is here, including when a
   // detail closes. Deliberate opens influence the next visit.
-  const [interests, setInterests] = useState(returning?.interests ?? looks);
+  const [interests, setInterests] = useState(() => returning
+    ? returning.interests.filter(l => looks.some(other => other.id === l.id)) : looks);
+  const [inquiry, setInquiry] = useState(returning ? undefined : progress?.step);
   const [openingAds, setOpeningAds] = useState<string[]>(returning?.openingAds ?? []);
+  const [shelf, setShelf] = useState<{ first?: string } | undefined>(returning?.firstAd ? { first: returning.firstAd } : undefined);
   const [now, setNow] = useState(Date.now);
   const board = useQuery({ ...options, enabled, queryKey: ['discover', viewer, 'board'],
     queryFn: async ({ signal }) => readPulseAuctions(await loadPool('auctions', signal)) });
   const classifieds = useQuery({ ...options, enabled, queryKey: ['discover', viewer, 'classifieds'],
     queryFn: async ({ signal }) => {
-      const { rows } = await loadPool('classifieds', signal);
-      if (!Array.isArray(rows)) throw Error('Missing classified board');
-      return rows as AskRow[];
+      const raw = await loadPool('offers', signal);
+      if (raw?.method !== offerMethod || !Array.isArray(raw.rows) ||
+          !Number.isFinite(Date.parse(raw.as_of))) throw Error('Missing classified board');
+      const reviewedAt = Date.parse(raw.as_of);
+      return (raw.rows as DiscoveryOffer[]).map(row => ({ ...row, reviewedAt }));
     } });
 
   useEffect(() => {
@@ -75,12 +109,15 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
     };
   }, [board.dataUpdatedAt, classifieds.dataUpdatedAt]);
 
+  // A dismissed or superseded question can't move an incoming ad.
+  // After showing one, keep its position through a read and Back.
+  const scope = followProjects(inquiry) && inquiry !== progress?.step ? undefined : inquiry;
   const selection = useMemo(() => {
     const auctions = readAuctions(board.data?.auctions || [], board.data?.syncedAt ?? null, now);
-    const asks = readClassifieds(classifieds.data || [], interests, now);
+    const asks = readClassifieds(classifieds.data || [], interests, Math.max(now, classifieds.dataUpdatedAt));
     const all: Find[] = [...auctions, ...asks];
-    return { ...arrange(auctions, asks, now, interests, openingAds), all };
-  }, [board.data, classifieds.data, interests, now, openingAds]);
+    return { ...arrange(auctions, asks, now, interests, openingAds, scope, shelf), all };
+  }, [board.data, classifieds.data, classifieds.dataUpdatedAt, interests, now, openingAds, scope, shelf]);
 
   // If both responses are close, don't flash three ads as features,
   // then prepend them to a scroll-snapped shelf. On a slow auction read
@@ -93,7 +130,22 @@ export function useDiscovery(viewer: string, returning?: { interests: Look[]; op
     return () => clearTimeout(timer);
   }, [startsWithAds, selection.lead, waiting]);
 
-  return { ...selection, lead: waiting ? [] : selection.lead, openingAds, interests, reset: () => setInterests([]), now, board, classifieds,
+  // A concrete donor or project search gets the same short grace period.
+  // Never replace a visible auction when the offer board arrives late.
+  const auctionFirst = !shelf && selection.lead[0]?.kind === 'auction' && followProjects(scope);
+  const waitingForOffers = auctionFirst && classifieds.isLoading;
+  useEffect(() => {
+    if (!auctionFirst) return;
+    const timer = window.setTimeout(() => setShelf({}), waitingForOffers ? 500 : 0);
+    return () => clearTimeout(timer);
+  }, [auctionFirst, waitingForOffers]);
+  useEffect(() => {
+    if (selection.firstAd && !shelf?.first) setShelf({ first: selection.firstAd });
+  }, [selection.firstAd, shelf]);
+
+  return { ...selection, lead: waiting || waitingForOffers ? [] : selection.lead, openingAds, interests, now, board, classifieds,
+    restart: () => { setInterests(looks); setOpeningAds([]); setInquiry(progress?.step); setShelf(undefined); },
+    reset: () => { setInterests([]); setOpeningAds([]); setInquiry(undefined); setShelf(undefined); },
     retry: () => { void board.refetch(); void classifieds.refetch(); } };
 }
 

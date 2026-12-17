@@ -54,6 +54,11 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(vehicle, timeout: 10))
         vehicle.press(forDuration: 1.2)
         let remove = app.buttons["Remove from saved vehicles"]
+        // A long press can be lost while a slow CI simulator is busy (PR #5102, run 49830650457: the app took
+        // about 10 s to go idle after the press and no menu opened). Press once more, then the same assertion.
+        if !waitForHittable(remove, timeout: 10), !remove.exists, waitForHittable(vehicle, timeout: 5) {
+            vehicle.press(forDuration: 1.2)
+        }
         XCTAssertTrue(waitForHittable(remove, timeout: 10))
         remove.tap()
         XCTAssertTrue(app.staticTexts["No saved vehicles"].waitForExistence(timeout: 10))

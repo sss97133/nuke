@@ -37,6 +37,11 @@ export interface ObservationSource {
 }
 
 export interface ObservationInput {
+  /**
+   * Required. The edge function or script making this write, sent as the x-nuke-writer header on every
+   * database call this writer makes, so write receipts can attribute the row. Never empty.
+   */
+  writer: string;
   /** Null only with `unresolved: true`. */
   vehicleId: string | null;
   /**
@@ -161,6 +166,9 @@ export async function writeObservation(
   supabase: any,
   params: ObservationInput,
 ): Promise<WriteResult> {
+  const writer = requireWriter(params);
+  // Name the writer on this call's own requests, whatever client the caller handed us.
+  supabase = withWriterHeader(supabase, writer);
   const errors: string[] = [];
   const result: WriteResult = {
     gapFilled: [],
@@ -280,6 +288,62 @@ export async function writeObservation(
   }
 
   return result;
+}
+
+const WRITER_HEADER = "x-nuke-writer";
+
+function requireWriter(params: ObservationInput): string {
+  const w = typeof params?.writer === "string" ? params.writer.trim() : "";
+  if (!w) {
+    throw new Error("writeObservation requires params.writer (the calling function's name) so the write can be attributed");
+  }
+  return w;
+}
+
+/**
+ * Wrap a Supabase client so every PostgREST request it sends carries the x-nuke-writer header.
+ * supabase-js returns a plain query builder from from(), and setHeader only exists on the filter
+ * builder that select/insert/upsert/update/delete return, so the wrapper follows the chain and
+ * tags each builder once it can carry a header. The caller's client object is not modified.
+ */
+export function withWriterHeader(client: any, writer: string): any {
+  const tag = (b: any) => (b && typeof b.setHeader === "function" ? b.setHeader(WRITER_HEADER, writer) : b);
+  const chain = (b: any): any => {
+    if (!b || typeof b !== "object") return b;
+    if (typeof b.then === "function") return tag(b);
+    return new Proxy(b, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        return (...args: any[]) => {
+          const out = value.apply(target, args);
+          return out && typeof out === "object" ? chain(out) : out;
+        };
+      },
+    });
+  };
+  const wrapSchema = (schemaClient: any): any =>
+    new Proxy(schemaClient, {
+      get(t2, p2) {
+        const v2 = Reflect.get(t2, p2, t2);
+        if ((p2 === "from" || p2 === "rpc") && typeof v2 === "function") {
+          return (...a2: any[]) => chain(v2.apply(t2, a2));
+        }
+        return typeof v2 === "function" ? v2.bind(t2) : v2;
+      },
+    });
+  return new Proxy(client, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target);
+      if ((prop === "from" || prop === "rpc") && typeof value === "function") {
+        return (...args: any[]) => chain(value.apply(target, args));
+      }
+      if (prop === "schema" && typeof value === "function") {
+        return (...args: any[]) => wrapSchema(value.apply(target, args));
+      }
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 // ─── Core: Batch Write ──────────────────────────────────────────
