@@ -101,6 +101,16 @@ export async function firstReadAllowance({ rest, count, now = new Date() }) {
   return { queued, read_last_hour: readLastHour, per_hour: perHour, start: Math.max(0, Math.min(queued, perHour - readLastHour)) };
 }
 
+/**
+ * The person's own switch (photo_reading_switches, set from the app). The claims check it themselves; a path that picks
+ * photos without a claim asks here. A database without the function has no switch: on. Any other failure is thrown, so
+ * the caller spends nothing while it cannot tell.
+ */
+export async function photoReadingOn(rpc, userId) {
+  try { return (await rpc('photo_reading_on', { p_user: userId })) !== false; }
+  catch (e) { if (/PGRST202/.test(String(e?.message || e))) return true; throw e; }
+}
+
 /** Claim up to `limit` photos for a stage (at most 25 a call). Returns [] when nothing is due. */
 export async function claimStageWork(rpc, { stage = STAGE, limit = 20, leaseSeconds = 900, userId = null } = {}) {
   const rows = await rpc('claim_image_stage_work', { p_stage: stage, p_limit: Math.min(Math.max(limit, 1), 25), p_lease_seconds: leaseSeconds, p_user_id: userId });
@@ -157,7 +167,8 @@ export function inputFingerprint(imageUrl, md5) {
  * `stop: true` means the fault is the batch's, not the photo's: the caller ends the batch.
  */
 export function receiptForResult(result, { reader, promptVersion } = {}) {
-  const detail = { reader: reader ?? null, prompt_version: promptVersion ?? null };
+  // what the call used, when it answered: the person's meter adds these up (file_stage_receipt_usage)
+  const detail = { reader: reader ?? null, prompt_version: promptVersion ?? null, ...(Array.isArray(result.reads) ? { reads: result.reads } : {}) };
   if (result.download) {
     const s = Number(result.download.status) || 0;
     if (s >= 400 && s < 500 && s !== 408 && s !== 425 && s !== 429) {

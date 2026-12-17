@@ -492,6 +492,17 @@ Deno.serve(async (req) => {
     if (imageRow.image_url !== image_url || imageRow.vehicle_id !== vehicle_id) {
       throw new Error("photo_pipeline_source_changed");
     }
+    // The person's own switch (photo_reading_switches). Only a call that would start a model is held: a reader's finished
+    // answer (classification_raw) is already paid for. The photo stays pending and is read when they switch it back on.
+    if (!input.classification_raw && imageRow.user_id) {
+      const { data: readingOn } = await supabase.rpc("photo_reading_on", { p_user: imageRow.user_id });
+      if (readingOn === false) {
+        return new Response(
+          JSON.stringify({ success: true, image_id, skipped: "photo_reading_off", duration_ms: Date.now() - startedAt }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+    }
     processingSource = { image_url: imageRow.image_url, vehicle_id: imageRow.vehicle_id };
     processingImageId = image_id;
     await persistImageState(image_id, receipt(image_id, "processing"),

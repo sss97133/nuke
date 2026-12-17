@@ -43,10 +43,10 @@ final class ProfileAgentsUITests: XCTestCase {
         keep("Profile, first screen", app)
         let claude = app.buttons["profile.agent.claude"].firstMatch
         reach(claude, in: app)
-        app.swipeUp(velocity: .slow)
         XCTAssertTrue(claude.label.contains("48 photos read · 3 facts on 1 car"), claude.label)
         XCTAssertTrue(claude.label.contains("Plan limit hit today"), claude.label)
         let code = app.buttons["profile.agent.api"].firstMatch
+        reach(code, in: app)
         XCTAssertTrue(code.label.contains("18 of 20 photo reads finished in 30 days"), code.label)
         XCTAssertTrue(app.staticTexts["2 of 5 agents connected"].exists, app.debugDescription)
         keep("Profile with Agents", app)
@@ -201,4 +201,38 @@ final class ProfileAgentsUITests: XCTestCase {
         reach(app.staticTexts["Builder history"].firstMatch, in: app)
         XCTAssertFalse(app.staticTexts["Agents"].firstMatch.waitForExistence(timeout: 2))
     }
+
+    /// Off and on again from the profile, with whose plan it uses beside it; a change the server refuses goes back.
+    func testPhotoReadingIsSwitchedFromTheProfile() {
+        var app = launch("1")
+        var row = app.switches["profile.photoReading"].firstMatch
+        reachClear(row, in: app)
+        XCTAssertEqual(row.value as? String, "1")
+        XCTAssertTrue(text("Uses your Claude plan · 43 reads, 1.24M tokens today", in: app).exists, app.debugDescription)
+        keep("Photo reading, on", app)
+        flip(row)
+        XCTAssertTrue(text("Off since Dec 16 · 28 photos waiting", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(row.value as? String, "0")
+        keep("Photo reading, off", app)
+        flip(row)
+        XCTAssertTrue(text("Uses your Claude plan", in: app).waitForExistence(timeout: 10))
+        app.terminate()
+
+        app = launch("stuck")
+        row = app.switches["profile.photoReading"].firstMatch
+        reachClear(row, in: app)
+        flip(row)
+        XCTAssertTrue(text("Not changed: the request failed.", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(row.value as? String, "1", "it still says what the server has")
+    }
+
+    /// Hittable is not enough for a tap at the edge: the search field floats over the bottom of the list.
+    private func reachClear(_ row: XCUIElement, in app: XCUIApplication) {
+        reach(row, in: app)
+        if row.frame.maxY > app.windows.firstMatch.frame.maxY - 160 { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(waitForHittable(row), app.debugDescription)
+    }
+
+    /// The row is the whole element; its control is at the trailing edge.
+    private func flip(_ row: XCUIElement) { row.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
 }
