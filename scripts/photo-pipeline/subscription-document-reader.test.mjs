@@ -36,7 +36,7 @@ process.stdin.on('end', () => {
 });
 `;
 
-async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extraArgs = [], rereads = null } = {}) {
+async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extraArgs = [], rereads = null, readingOn = true } = {}) {
   const calls = { receipts: [], lands: [], queries: [], rereads: [] };
   let port;
   const url = (n) => `http://127.0.0.1:${port}/img/${n}`;
@@ -62,6 +62,7 @@ async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extra
         if (!path.includes('document_type')) return json(200, []);
         return json(200, [...frameNames, 'z-already-read.jpg'].map((n) => ({ id: n, vehicle_id: null, image_url: url(n), file_name: null, taken_at: null, document_type: 'receipt' })));
       }
+      if (path === '/rest/v1/rpc/photo_reading_on') return readingOn === 'error' ? json(503, { code: 'PGRST002' }) : readingOn === null ? json(404, { code: 'PGRST202' }) : json(200, readingOn);
       if (path === '/rest/v1/rpc/record_image_stage_receipt') { calls.receipts.push(JSON.parse(data)); return json(200, calls.receipts.length); }
       if (path === '/functions/v1/receipt-photo-ocr') { calls.lands.push(JSON.parse(data)); return json(200, { page: true, landed: true, receipt_id: 'r1' }); }
       json(404, { error: 'not found' });
@@ -198,4 +199,16 @@ test('without the work list (view not deployed) the reader runs as before', asyn
     assert.equal(calls.rereads.length, 0);
     assert.equal(summary.read, 1);
   });
+});
+
+test('the person\'s switch: off or unanswered reads nothing on their plan, and stored pages still land; no switch deployed is on', async () => {
+  for (const readingOn of [false, 'error']) await withStandIns(['a-ok.jpg'], ({ calls, summary }) => {
+    assert.deepEqual([summary.frames, summary.read, calls.lands.length], [0, 0, 0]);
+    assert.ok(!calls.queries.some((q) => q.startsWith('/rest/v1/receipt_reread_worklist')), 'held receipts are not re-read either');
+    assert.equal(summary.to_land, 0, 'the landing step ran');
+  }, { readingOn });
+  await withStandIns(['a-ok.jpg'], ({ calls, summary }) => {
+    assert.equal(summary.read, 1);
+    assert.ok(calls.receipts[0].p_detail.reads[0].input_tokens >= 0, 'what the read used is on its receipt');
+  }, { readingOn: null });
 });

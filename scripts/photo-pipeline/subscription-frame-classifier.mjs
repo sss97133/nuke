@@ -32,8 +32,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEEP_STAGE, KEYED_STAGE, WORK_STAGE, claimStageWork, claimStageWorkUpTo, firstReadAllowance, inputFingerprint, ownerFromStageConfig, receiptForResult, recordStageReceipt, stageQueueEnabled } from './stage-queue.mjs';
-import { DEEP_BUDGET_MS, DEEP_READ_TIMEOUT_MS, DEFAULT_MODEL, REFUSAL_STREAK_STOP, UnclaimedDeepReadingError, admitsFrom, claimAndWork, claudePrint, cliSupportsLean, countReceipt, deepChildEnv, deepReadFrame, keyedValuesForFrame, leanClaudeArgs, legacyClaudeArgs, newRunId, newStageSummary, pool, workReadingForFrame, projectionAnswer, subscriptionEnv, refusalStreak } from './deep-stage.mjs';
+import { DEEP_STAGE, KEYED_STAGE, WORK_STAGE, claimStageWork, claimStageWorkUpTo, firstReadAllowance, inputFingerprint, ownerFromStageConfig, photoReadingOn, receiptForResult, recordStageReceipt, stageQueueEnabled } from './stage-queue.mjs';
+import { DEEP_BUDGET_MS, DEEP_READ_TIMEOUT_MS, DEFAULT_MODEL, REFUSAL_STREAK_STOP, UnclaimedDeepReadingError, admitsFrom, claimAndWork, claudePrint, cliStats, cliSupportsLean, countReceipt, deepChildEnv, deepReadFrame, keyedValuesForFrame, leanClaudeArgs, legacyClaudeArgs, newRunId, newStageSummary, pool, workReadingForFrame, projectionAnswer, subscriptionEnv, refusalStreak } from './deep-stage.mjs';
 const run = promisify(execFile);
 
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
@@ -124,7 +124,9 @@ if (args.probe === true) {
     if (!r.ok || !Number.isFinite(total)) throw new Error(`${q.slice(0, 60)}: ${r.status}, no count in the answer`);
     return total;
   };
-  console.log(JSON.stringify({ probe: true, ...(await firstReadAllowance({ rest, count })) }));
+  const allowance = await firstReadAllowance({ rest, count });
+  if (allowance.start > 0 && !(await photoReadingOn(rpc, OWNER))) allowance.start = 0;   // the person switched reading off
+  console.log(JSON.stringify({ probe: true, ...allowance }));
   process.exit(0);
 }
 
@@ -187,7 +189,7 @@ if (fromQueue) {
   const statusFilter = statuses.length === 1 ? `ai_processing_status=eq.${statuses[0]}` : `ai_processing_status=in.(${statuses.join(',')})`;
   // the same holds the ledger applies: nothing sensitive, personal, duplicate, superseded or external goes to a reader
   const holds = 'is_sensitive=not.is.true&is_duplicate=not.is.true&is_superseded=not.is.true&is_external=not.is.true&or=(vision_gate_status.is.null,vision_gate_status.neq.rejected_personal)';
-  frames = await rest(`vehicle_images?select=id,vehicle_id,user_id,image_url,file_name,taken_at,ai_processing_status&user_id=eq.${OWNER}&${statusFilter}&image_url=like.http*&${holds}&order=taken_at.desc.nullslast&limit=${limit}`);
+  frames = !(await photoReadingOn(rpc, OWNER)) ? [] : await rest(`vehicle_images?select=id,vehicle_id,user_id,image_url,file_name,taken_at,ai_processing_status&user_id=eq.${OWNER}&${statusFilter}&image_url=like.http*&${holds}&order=taken_at.desc.nullslast&limit=${limit}`);
 }
 console.error(`${frames.length} frames (${fromQueue ? 'stage queue' : statuses.join('/')}) to classify for ${OWNER} with the orchestrator's ${checklist.prompt_version} checklist (model ${model}, concurrency ${conc})${dry ? ' [dry run]' : ''}`);
 
@@ -221,7 +223,7 @@ if (!dry) {
     while (i < frames.length && !stop) {
       const f = frames[i++];
       const t0 = Date.now();
-      let stage = 'download';
+      let stage = 'download', reads;
       // A directory of its own for this photo: the lean call's Read rule covers that directory only, and two photos are
       // read side by side. The pixels are not trusted (a photographed page can carry instructions), so the one tool the
       // model has must not reach another photo, the checkout or a key file.
@@ -250,6 +252,7 @@ if (!dry) {
         // an answer that does not parse is the reader's invalid output, whatever the parser's message happens to contain
         const invalid = (why) => Object.assign(new Error(why), { invalidOutput: true });
         let outer; try { outer = JSON.parse(stdout); } catch { throw invalid('no JSON in the reader output'); }
+        reads = [cliStats(outer, Math.round((Date.now() - t0) / 100) / 10)];
         if (outer.is_error) throw Object.assign(new Error(`reader error: ${String(outer.result ?? '').slice(0, 200)}`), { apiStatus: outer.api_error_status ?? null });
         const m = String(outer.result ?? '').match(/\{[\s\S]*\}/);
         if (!m) throw invalid('no JSON in the reader output');
@@ -259,7 +262,7 @@ if (!dry) {
         const r = await orchestrator({ image_id: f.id, image_url: f.image_url, vehicle_id: f.vehicle_id, user_id: f.user_id, classification_raw, reader: READER });
         const t = classification_raw.image_type || '-'; summary.by_type[t] = (summary.by_type[t] || 0) + 1;
         stage = 'settled';
-        await settle(f, { orchestrator: r, image_type: t });
+        await settle(f, { orchestrator: r, image_type: t, reads });
         if (r.http === 200 && r.success !== false) summary.accepted++;
         else if (r.classifier_ok === false) summary.classifier_rejected++;
         else summary.errors++;
@@ -271,7 +274,7 @@ if (!dry) {
         // fault are settled here. Without one, the item would return to the queue on lease expiry with no attempt counted.
         if (stage === 'download') await settle(f, { download: { status: 0 } });
         else if (stage === 'convert') await settle(f, { convert: { missingTool: e?.code === 'ENOENT' } });
-        else if (stage === 'reader') await settle(f, { reader: { error: String(e.message || e), apiStatus: e.apiStatus ?? null, invalidOutput: e.invalidOutput === true, missingTool: e?.code === 'ENOENT' } });
+        else if (stage === 'reader') await settle(f, { reader: { error: String(e.message || e), apiStatus: e.apiStatus ?? null, invalidOutput: e.invalidOutput === true, missingTool: e?.code === 'ENOENT' }, reads });
         else if (stage === 'orchestrator') await settle(f, { orchestrator: { http: 0, error_class: 'orchestrator_request_error' } });
         summary.errors++; out.push({ image_id: f.id, error: String(e.message || e).slice(0, 300) });
         console.error(`${f.id} ERROR ${String(e.message || e).slice(0, 160)}`);

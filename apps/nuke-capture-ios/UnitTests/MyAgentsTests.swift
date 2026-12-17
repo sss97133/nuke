@@ -279,4 +279,27 @@ final class MyAgentsTests: XCTestCase {
         XCTAssertEqual(read.steps, [2, 80, 100])
         XCTAssertEqual([1, 2, 80, 100].map { DayHeat.heat($0, steps: read.steps) }, [3, 3, 4, 5], "a quiet agent stays pale beside a busy one")
     }
+
+    // MARK: The photo-reading switch
+
+    private func reading(_ on: Bool, source: String = #"{"agent":"claude","paid_by":"own_plan"}"#, reads: Int = 0, metered: Int = 0, tokens: Int = 0,
+                         limit: Bool = false, changed: String = "null", waiting: Int = 0) throws -> PhotoReading {
+        try JobReaders.decode(PhotoReading.self, from: Data("""
+            {"available":true,"on":\(on),"changed_at":\(changed),"source":\(source),"waiting":\(waiting),
+             "today":{"reads":\(reads),"metered":\(metered),"tokens":\(tokens),"plan_limit":\(limit)}}
+            """.utf8))
+    }
+
+    func testTheSwitchSaysWhosePlanAndWhatItUsed() throws {
+        func words(_ r: PhotoReading) -> String { AgentWords.reading(r, agent: "Claude") }
+        XCTAssertEqual(words(try reading(true, reads: 43, metered: 43, tokens: 1_240_000)), "Uses your Claude plan · 43 reads, 1.24M tokens today")
+        XCTAssertEqual(words(try reading(true, reads: 2, metered: 1, tokens: 1050)), "Uses your Claude plan · 2 reads, at least 1.05K tokens today")
+        XCTAssertEqual(words(try reading(true, reads: 2)), "Uses your Claude plan · 2 reads today", "no token count is not zero tokens")
+        XCTAssertEqual(words(try reading(true)), "Uses your Claude plan · nothing read today")
+        XCTAssertEqual(words(try reading(true, source: "null")), "No photos read yet", "nobody's plan is named before it is used")
+        XCTAssertEqual(words(try reading(true, source: #"{"agent":"claude","paid_by":"nuke"}"#, reads: 1)), "Paid by Nuke · 1 read today")
+        XCTAssertEqual(words(try reading(true, reads: 1, limit: true)), "Your Claude plan hit its limit today · 1 read today")
+        XCTAssertEqual(words(try reading(false, changed: #""2026-12-16T20:00:00.123456+00:00""#, waiting: 28)), "Off since Dec 16 · 28 photos waiting")
+        XCTAssertEqual(words(try reading(false)), "Off")
+    }
 }

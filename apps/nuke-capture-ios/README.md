@@ -263,6 +263,9 @@ Standing rules the code carries:
   come as ids and load only through `VehicleImageLoader.own(ids:)`: `vehicle_images` by id where `user_id` is the viewer and
   the row is neither sensitive nor superseded. Never the gallery's gate, which is the visitors' test and holds back every
   photo not on a car yet; an id that doesn't come back draws no tile. A photo opened here shows this agent's own reads only. A count the server hasn't made yet is left out, never read as nothing made.
+  Its first row is the photo-reading switch ("Read my photos"): `my_photo_reading` says on or off, whose plan it uses and
+  today's reads and tokens; `set_photo_reading` stops or resumes every automatic read of the person's photos and keeps the
+  queue. A photo the person asks about themselves (`analyze-image`) is not automatic and is not covered.
   Until the server has the reader the section does not show; a first read refused with 42501 is the profile's one sign-in
   message, and a later refusal leaves what is on screen. Fixtures: `NUKE_FIXTURE_AGENTS=1|new|down|denied|lapsed|stuck`
   (`Debug/Fixtures/AgentFixtures.swift`, which also holds the contract's samples).

@@ -1069,6 +1069,7 @@ enum FixtureBackend {
     private static func writer(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         switch name {
         case "disconnect_assistant": return AgentFixtures.disconnect(args)
+        case "set_photo_reading": return AgentFixtures.setPhotoReading(args)
         case "record_my_research_signals" where ResearchActivityFixtures.capturesPanels:
             return ResearchActivityFixtures.receive(args)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
