@@ -340,12 +340,15 @@ enum PhotoDaysWords {
     /// watermark at the scan, and hands the confirmed sites' photos to the backfill. From then on SyncEngine.sync()
     /// lands every new photo: its time, and either the photo (at a site, which with no confirmed site is the
     /// Config.shopLocations fallback, or when the on-device check sees a vehicle) or its place to about a kilometre.
+    /// The off switch is CaptureSections' "Uploads" toggle (SyncEngine.setPaused stops sync and backfill), reached
+    /// from the Work tab's Capture row (WorkConsoleView).
     static func continueNote(sitesConfirmed: Bool) -> String {
-        sitesConfirmed
-            ? "Continue uploads your photos from these sites. After that, each new photo sends its date and rough place, "
-                + "and the photo itself when it was taken at one of your sites or shows a vehicle. You can pause it in Today."
-            : "Continue turns on sync: each new photo sends its date and rough place, and the photo itself when it "
-                + "shows a vehicle or was taken at a shop already listed in the app. You can pause it in Today."
+        (sitesConfirmed
+            ? "Continue uploads the photos from these sites. New photos then send their date and rough place, "
+                + "and the photo itself when taken at a site or showing a vehicle. "
+            : "Continue turns on sync: new photos send their date and rough place, and the photo itself when it "
+                + "shows a vehicle or was taken at a shop listed in the app. ")
+            + "Turn it off in Work › Capture › Uploads."
     }
 
     static func yearLine(_ year: PhotoDays.Year) -> String { count(year.days.count, "day") }

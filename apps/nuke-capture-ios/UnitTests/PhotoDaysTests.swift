@@ -368,11 +368,12 @@ final class PhotoDaysTests: XCTestCase {
     func testContinueNoteSaysWhatContinueStarts() {
         let withSites = PhotoDaysWords.continueNote(sitesConfirmed: true)
         let none = PhotoDaysWords.continueNote(sitesConfirmed: false)
-        XCTAssertTrue(withSites.contains("uploads your photos from these sites"), withSites)
+        XCTAssertTrue(withSites.contains("uploads the photos from these sites"), withSites)
         XCTAssertFalse(none.contains("these sites"), none)
         for note in [withSites, none] {
             XCTAssertTrue(note.contains("rough place"), note)
-            XCTAssertTrue(note.contains("pause it in Today"), note)
+            XCTAssertTrue(note.hasSuffix("Turn it off in Work › Capture › Uploads."), note)
+            XCTAssertFalse(note.contains("Today"), note)
         }
     }
 
