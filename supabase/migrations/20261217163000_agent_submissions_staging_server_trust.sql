@@ -58,9 +58,7 @@ CREATE TABLE public.agent_submissions_staging (
   reviewed_at              timestamptz,
   reviewed_by              text,
   review_reason            text,
-  promoted_observation_id  uuid,
-  CONSTRAINT agent_submissions_staging_has_submitter
-    CHECK (submitted_by_user_id IS NOT NULL OR api_key_id IS NOT NULL OR agent_id IS NOT NULL),
+  promoted_observation_id  uuid REFERENCES public.vehicle_observations (id) ON DELETE SET NULL,
   CONSTRAINT agent_submissions_staging_object CHECK (jsonb_typeof(structured_data) = 'object' AND structured_data <> '{}'::jsonb)
 );
 
@@ -87,6 +85,10 @@ DECLARE
   v_cap    integer;
   v_today  integer;
 BEGIN
+  -- Every submission names who sent it. Checked here, at insert, so that deleting a key later only clears its link.
+  IF NEW.submitted_by_user_id IS NULL AND NEW.api_key_id IS NULL AND NEW.agent_id IS NULL THEN
+    RAISE EXCEPTION 'agent_submissions_staging: a submission names its person, key or agent' USING ERRCODE = '23514';
+  END IF;
   SELECT * INTO v_source FROM public.observation_sources WHERE slug = 'user-input';
   IF NOT FOUND OR v_source.base_trust_score IS NULL THEN
     RAISE EXCEPTION 'agent_submissions_staging: observation_sources user-input has no base_trust_score';
@@ -127,11 +129,12 @@ AS $$
 BEGIN
   IF (NEW.source_id, NEW.claimed_source_id, NEW.confidence_score, NEW.claimed_confidence, NEW.trust_basis,
       NEW.kind, NEW.structured_data, NEW.content_text, NEW.content_hash, NEW.observed_at, NEW.submitted_by_user_id,
-      NEW.api_key_id, NEW.agent_id, NEW.created_at, NEW.vehicle_hints, NEW.source_url)
+      coalesce(NEW.api_key_id, OLD.api_key_id), NEW.agent_id, NEW.created_at, NEW.vehicle_hints, NEW.source_url)
      IS DISTINCT FROM
      (OLD.source_id, OLD.claimed_source_id, OLD.confidence_score, OLD.claimed_confidence, OLD.trust_basis,
       OLD.kind, OLD.structured_data, OLD.content_text, OLD.content_hash, OLD.observed_at, OLD.submitted_by_user_id,
       OLD.api_key_id, OLD.agent_id, OLD.created_at, OLD.vehicle_hints, OLD.source_url) THEN
+    -- (api_key_id may only clear, when its key is deleted.)
     RAISE EXCEPTION 'agent_submissions_staging: a submission and its server trust are immutable; only review columns and vehicle_id change';
   END IF;
   RETURN NEW;

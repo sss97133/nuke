@@ -42,6 +42,7 @@ CREATE FUNCTION pg_temp.u(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELEC
 
 -- Only the columns the migration reads, with production's types (information_schema, 2026-12-17).
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz);
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY);
 CREATE TABLE public.observation_sources (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), slug text NOT NULL UNIQUE, display_name text NOT NULL,
   category text NOT NULL, base_trust_score numeric);
 CREATE TABLE public.api_keys (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid REFERENCES auth.users (id), name text NOT NULL,
@@ -120,3 +121,7 @@ RESET ROLE; SET ROLE anon;
 SELECT set_config('test.auth_uid', '', false);
 SELECT pg_temp.ok('signed out reads nothing', pg_temp.fails('SELECT count(*) FROM public.agent_submissions_staging', '42501'));
 RESET ROLE;
+RESET ROLE;
+DELETE FROM public.api_keys WHERE id = pg_temp.u(300);
+SELECT pg_temp.ok('deleting a key keeps its submissions, with the key link cleared',
+  (SELECT count(*) > 0 FROM public.agent_submissions_staging WHERE api_key_id IS NULL AND submitted_by_user_id IS NULL));
