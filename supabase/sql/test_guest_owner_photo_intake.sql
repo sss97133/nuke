@@ -20,6 +20,7 @@ CREATE TABLE public.vehicles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user
   source text, profile_origin text, import_method text, content_source_type text, vin_source text, year_source text, make_source text,
   model_source text, origin_metadata jsonb, deleted_at timestamptz, created_at timestamptz DEFAULT now());
 CREATE TABLE public.vehicle_images(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, vehicle_id uuid, source text, is_superseded boolean, file_hash text);
+CREATE TABLE public.photo_reading_switches(user_id uuid PRIMARY KEY, is_on boolean NOT NULL, changed_at timestamptz DEFAULT now());
 -- the live writer, cut to what this contract reads
 CREATE FUNCTION public.attribute_testimony(text, uuid, uuid, text, uuid, numeric, text) RETURNS jsonb LANGUAGE plpgsql AS $$
 BEGIN
@@ -60,6 +61,7 @@ CREATE TEMP TABLE made AS SELECT start_my_vehicle('1995  Land Rover Defender 90'
 SELECT pg_temp.ok((SELECT r ->> 'status' = 'started' FROM made), 'started');
 SELECT pg_temp.ok((SELECT (year, make, model) = (1995, 'Land Rover', 'Defender 90') AND NOT is_public AND user_id = pg_temp.u(2) AND verification_status = 'unverified'
   FROM vehicles WHERE id = (SELECT (r ->> 'vehicle_id')::uuid FROM made)), 'Land Rover, not Rover; private, theirs, unverified');
+SELECT pg_temp.ok((SELECT array_agg(user_id) = ARRAY[pg_temp.u(2)] AND NOT bool_or(is_on) FROM photo_reading_switches), 'a guest''s photos are not read on someone else''s plan');
 SELECT pg_temp.ok(start_my_vehicle('1995 land rover defender 90') = jsonb_build_object('status', 'yours', 'vehicle_id', (SELECT r ->> 'vehicle_id' FROM made)), 'a second tap is the same car');
 CREATE TEMP TABLE rr AS SELECT start_my_vehicle('1993 Range Rover Classic') r;
 SELECT pg_temp.ok((SELECT (make, model) = ('Land Rover', 'Range Rover Classic') FROM vehicles WHERE id = (SELECT (r ->> 'vehicle_id')::uuid FROM rr)), 'a Range Rover keeps its model');
@@ -78,6 +80,7 @@ INSERT INTO vehicle_images(id, user_id, vehicle_id, file_hash) VALUES (pg_temp.u
 CREATE TEMP TABLE f AS SELECT p ->> 'image_id' i, p ->> 'status' s FROM jsonb_array_elements(file_my_photos((SELECT (r ->> 'vehicle_id')::uuid FROM made),
   ARRAY(SELECT pg_temp.u(n) FROM generate_series(31, 35) n)) -> 'photos') p;
 SELECT pg_temp.ok((SELECT array_agg(s ORDER BY i) FROM f) = '{filed,not_found,on_another_car,already,not_found}', 'filed; a stranger''s photo, a photo on another car, a copy and an unknown are not');
+SELECT pg_temp.ok((SELECT array_agg(image_id) = ARRAY[pg_temp.u(31)] FROM vehicle_photo_confirmations WHERE withdrawn_at IS NULL), 'only the photo that is on the car is confirmed');
 SELECT pg_temp.ok((SELECT vehicle_id IS NULL FROM vehicle_images WHERE id = pg_temp.u(32)), 'the stranger''s photo did not move');
 SELECT pg_temp.raises(format('SELECT file_my_photos(%L, ARRAY[%L]::uuid[])', pg_temp.u(21), pg_temp.u(31)), 'not onto someone else''s car');
 SELECT pg_temp.ok(start_my_vehicle('1970 Chevy C10') ->> 'status' = 'started' AND start_my_vehicle('1971 Chevy C10') ->> 'status' = 'too_many', 'five an hour');

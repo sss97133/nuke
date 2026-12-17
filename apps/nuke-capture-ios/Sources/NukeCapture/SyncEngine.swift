@@ -274,6 +274,8 @@ final class SyncEngine: ObservableObject {
     /// assets), register the change observer, run the first sync. Safe to
     /// call repeatedly (foreground transitions) — sync and queued history resume.
     func start() async {
+        // A person on "by hand" is never asked for the library, and nothing is read from it.
+        guard await PhotoSharing.shared.allowsLibrary() else { return }
         if started {
             await sync()
             // One open spends one foreground budget: when the live pass used it, the queue waits.
@@ -426,6 +428,8 @@ final class SyncEngine: ObservableObject {
     @discardableResult
     func sync() async -> Bool {
         guard !isSyncing else { return false }
+        guard await PhotoSharing.shared.allowsLibrary() else { return true }
+        guard !isSyncing else { return false }  // another pass may have started while the server answered
         guard !authorizationDenied, !isPaused else {
             report("ios_sync_skipped", [:], extra: ["reason": isPaused ? "paused" : "photos_denied"])
             return false
@@ -777,6 +781,7 @@ final class SyncEngine: ObservableObject {
 
     func backfill(assetIdentifiers: [String]) async {
         guard !assetIdentifiers.isEmpty else { return }
+        guard await PhotoSharing.shared.allowsLibrary() else { return }
         var queue = defaults.stringArray(forKey: Key.backfillQueue) ?? []
         var known = Set(queue)
         queue.append(contentsOf: assetIdentifiers.filter { known.insert($0).inserted })
@@ -792,6 +797,7 @@ final class SyncEngine: ObservableObject {
     /// Foreground resume: budgeted, so an open of the app pushes a bounded slice and
     /// the power + Wi-Fi background job carries the rest.
     func resumeBackfillIfNeeded() async {
+        guard await PhotoSharing.shared.allowsLibrary() else { return }
         await LibraryInventory.shared.runIfDue(background: false)
         await refillBackfillFromInventory()
         let queue = defaults.stringArray(forKey: Key.backfillQueue) ?? []
@@ -970,6 +976,7 @@ final class SyncEngine: ObservableObject {
     // queue keeps the remainder for the next scheduled run.
     @discardableResult
     func drainUntilEmpty(requireWiFi: Bool) async -> Bool {
+        guard await PhotoSharing.shared.allowsLibrary() else { return true }
         // (b) Wi-Fi gate — refuse to drain on a metered link; caller reschedules.
         if requireWiFi && !NetworkMonitor.shared.isUnmetered { return false }
         guard !isPaused else { return false }

@@ -7,6 +7,7 @@
 --   photo_sharing_choices   which way a person is on. No row = by_hand: nothing leaves the phone unless it was picked
 --   my_photo_sharing()      the phone asks this before any pass over the library
 --   set_photo_sharing(way)  the person changes it; a way that is not open is refused
+--   vehicle_photo_confirmations  the keyed witness that a person put their photo on their car (the content lane reads it)
 --   start_my_vehicle(text)  one input: a VIN, or "1995 Land Rover Defender 90". Private, theirs, unverified
 --   file_my_photos(...)     the photos they picked, onto a car of theirs, through attribute_testimony
 --
@@ -50,6 +51,20 @@ CREATE TABLE IF NOT EXISTS public.photo_sharing_choices (
 COMMENT ON TABLE public.photo_sharing_choices IS
   'Which way a person''s phone may send photos: one row per person who is not on the default, no row = by_hand (grain: person). Written by set_photo_sharing; seeded once for accounts whose phone already sent its library.';
 
+CREATE TABLE IF NOT EXISTS public.vehicle_photo_confirmations (
+  image_id uuid NOT NULL REFERENCES public.vehicle_images(id) ON DELETE CASCADE,
+  vehicle_id uuid NOT NULL REFERENCES public.vehicles(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  confirmed_at timestamptz NOT NULL DEFAULT now(),
+  withdrawn_at timestamptz,
+  PRIMARY KEY (image_id, vehicle_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS vehicle_photo_confirmations_vehicle_idx ON public.vehicle_photo_confirmations (vehicle_id, user_id) WHERE withdrawn_at IS NULL;
+COMMENT ON TABLE public.vehicle_photo_confirmations IS
+  'A person confirmed that their own photo shows their car (grain: photo x car x person). Live while withdrawn_at is null and vehicle_images.vehicle_id still names the car. Written by file_my_photos only; an agent or a filer never writes it.';
+
+ALTER TABLE public.vehicle_photo_confirmations ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.vehicle_photo_confirmations FROM PUBLIC, anon, authenticated;
 ALTER TABLE public.photo_intake_ways ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.photo_sharing_choices ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.photo_intake_ways, public.photo_sharing_choices FROM PUBLIC, anon, authenticated;
@@ -151,6 +166,11 @@ BEGIN
     CASE WHEN v_make IS NOT NULL THEN 'owner_typed' END, CASE WHEN v_model IS NOT NULL THEN 'owner_typed' END,
     jsonb_build_object('owner_typed', jsonb_build_object('text', lower(v_text), 'at', now())))
   RETURNING id INTO v_id;
+  -- Background photo reading runs on the owner's plan and claims every account's new photos. A guest has no payer yet, so
+  -- it starts off for them; nobody's existing choice changes.
+  IF NOT EXISTS (SELECT 1 FROM photo_sharing_choices c WHERE c.user_id = uid AND c.way = 'library') THEN
+    INSERT INTO photo_reading_switches (user_id, is_on) VALUES (uid, false) ON CONFLICT (user_id) DO NOTHING;
+  END IF;
   RETURN jsonb_build_object('status', 'started', 'vehicle_id', v_id);
 END $$;
 
@@ -177,6 +197,11 @@ BEGIN
       v_res := public.attribute_testimony('image', r.id, p_vehicle_id, 'picked by the photo''s owner', uid, 1, 'owner_pick');
       v_status := CASE WHEN (v_res ->> 'success')::boolean THEN 'filed'
                        WHEN v_res ->> 'error' = 'file_hash_exists_on_target' THEN 'already' ELSE 'on_another_car' END;
+    END IF;
+    IF v_status IN ('filed', 'already') THEN  -- a copy of a photo already there is not itself on the car: the select leaves it out
+      INSERT INTO vehicle_photo_confirmations AS c (image_id, vehicle_id, user_id)
+      SELECT i.id, i.vehicle_id, uid FROM vehicle_images i WHERE i.id = r.id AND i.vehicle_id = p_vehicle_id
+      ON CONFLICT (image_id, vehicle_id, user_id) DO UPDATE SET confirmed_at = now(), withdrawn_at = NULL WHERE c.withdrawn_at IS NOT NULL;
     END IF;
     v_out := v_out || jsonb_build_object('image_id', r.asked, 'status', v_status);
   END LOOP;

@@ -4,5 +4,6 @@ DROP FUNCTION IF EXISTS public.file_my_photos(uuid, uuid[]);
 DROP FUNCTION IF EXISTS public.start_my_vehicle(text);
 DROP FUNCTION IF EXISTS public.set_photo_sharing(text);
 DROP FUNCTION IF EXISTS public.my_photo_sharing();
+DROP TABLE IF EXISTS public.vehicle_photo_confirmations;
 DROP TABLE IF EXISTS public.photo_sharing_choices;
 DROP TABLE IF EXISTS public.photo_intake_ways;

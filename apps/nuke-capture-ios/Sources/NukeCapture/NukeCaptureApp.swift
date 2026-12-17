@@ -41,6 +41,7 @@ struct NukeCaptureApp: App {
     @ObservedObject private var ignition = IgnitionEngine.shared
     /// Flipped by IgnitionEngine when the first-run sequence completes.
     @AppStorage(IgnitionEngine.completeKey) private var ignitionComplete = false
+    @ObservedObject private var sharing = PhotoSharing.shared
     /// The constellation's Explore path — the app without auth (read-only
     /// Map + profile search). Cleared by the Profile tab's Sign In door.
     @AppStorage("exploreMode") private var exploreMode = false
@@ -252,7 +253,8 @@ struct NukeCaptureApp: App {
             case .active:
                 // Back from Settings with the grant now on? Re-arm ignition
                 // (retryAfterSettings no-ops unless phase == .denied).
-                if session.isSignedIn, !ignitionComplete {
+                if session.isSignedIn { Task { await sharing.refresh() } }
+                if session.isSignedIn, !ignitionComplete, sharing.state == .library {
                     Task { await IgnitionEngine.shared.retryAfterSettings() }
                 }
                 // Retry geocoding any sites still holding SITE-serial names.
@@ -341,7 +343,9 @@ struct NukeCaptureApp: App {
     @ViewBuilder private var rootView: some View {
         Group {
             if session.isSignedIn {
-                    if ignitionComplete {
+                    if sharing.state != .library {
+                        GuestRoot(sharing: sharing)
+                    } else if ignitionComplete {
                         MainTabView()
                     } else if ignition.phase == .denied {
                         // Photos denied is NOT a dead end: capture is one

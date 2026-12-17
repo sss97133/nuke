@@ -1,0 +1,64 @@
+// StartCar.swift: the writes behind "add your car". start_my_vehicle(p_text) starts one private car from one line;
+// file_my_photos(p_vehicle_id, p_image_ids) puts the photos the person picked on it. The server decides both.
+
+import Foundation
+import Supabase
+
+struct StartCarReply: Decodable, Equatable {
+    let status: String
+    let vehicle_id: String?
+
+    /// The car to carry on with, when there is one that is theirs.
+    var mine: String? { ["started", "yours"].contains(status) ? vehicle_id : nil }
+
+    /// What to say when there is not.
+    var message: String? {
+        switch status {
+        case "started", "yours": return nil
+        case "on_record":
+            return vehicle_id == nil ? "That VIN is already on Nuke, and its page is private."
+                                     : "That car is already on Nuke. You can open its page."
+        case "needs_year": return "Add the year, like 1995 Land Rover Defender 90."
+        case "needs_make": return "We don't know that make. Check the spelling, or use the VIN."
+        case "needs_model": return "Add the model, like Defender 90."
+        case "too_many": return "That's five cars this hour. Try again later."
+        default: return "We couldn't read that. Try the year, make and model, or the VIN."
+        }
+    }
+}
+
+struct FiledPhotos: Decodable, Equatable {
+    struct Photo: Decodable, Equatable { let image_id: String; let status: String }
+    let photos: [Photo]
+    var onCar: Int { photos.filter { $0.status == "filed" || $0.status == "already" }.count }
+}
+
+enum StartCar {
+    /// What the person typed before signing in, kept for the page after it.
+    static let pendingTextKey = "startCar.pendingText"
+    static func seenKey(_ userId: String) -> String { "startCar.seen.\(userId)" }
+
+    static func start(_ text: String) async throws -> StartCarReply {
+        try await SupabaseService.client.rpc("start_my_vehicle", params: ["p_text": text]).execute().value
+    }
+
+    /// Send one picked photo and return its row id. The same photo sent again lands on the same row.
+    static func send(_ photo: PickedPhoto.Ready, userId: String) async throws -> String {
+        let hash = SupabaseService.sha256Hex(photo.data)
+        let meta = PhotoMeta(assetIdentifier: "picked:\(hash)", filename: photo.filename, creationDate: nil,
+                             exifCaptureDate: photo.takenAt, latitude: nil, longitude: nil,
+                             cameraMake: photo.cameraMake, cameraModel: photo.cameraModel, sourceType: "picked")
+        let row = try SupabaseService.buildImageRow(meta: meta, userId: userId, byteCount: photo.data.count,
+                                                    sha256: hash, appleMLLabels: [])
+        guard let id = row.id else { throw PickedPhoto.Failure.unreadable }
+        _ = try await SupabaseService.uploadPhoto(data: photo.data, meta: meta, userId: userId,
+                                                  uploadPixels: true, appleMLLabels: [])
+        return id.uuidString.lowercased()
+    }
+
+    static func file(_ imageIds: [String], on vehicleId: String) async throws -> FiledPhotos {
+        struct Params: Encodable { let p_vehicle_id: String; let p_image_ids: [String] }
+        return try await SupabaseService.client
+            .rpc("file_my_photos", params: Params(p_vehicle_id: vehicleId, p_image_ids: imageIds)).execute().value
+    }
+}

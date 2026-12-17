@@ -226,6 +226,7 @@ final class LibraryIngest: ObservableObject {
     }
 
     func syncNativeAlbums(budget: Int = 8) async {
+        guard await PhotoSharing.shared.allowsLibrary() else { return }
         if let summary = await NativeAlbumPush.run(budget: budget) { albumSyncSummary = summary }
     }
 
