@@ -116,7 +116,8 @@ BEGIN
 
   IF upper(replace(v_text, ' ', '')) ~ '^[A-HJ-NPR-Z0-9]{17}$' AND v_text ~ '[0-9]' THEN
     v_vin := upper(replace(v_text, ' ', ''));
-    SELECT v.id, v.user_id IS NOT DISTINCT FROM uid OR v.owner_id IS NOT DISTINCT FROM uid OR v.uploaded_by IS NOT DISTINCT FROM uid
+    -- 'yours' offers the photo picker, so it means exactly what file_my_photos accepts; having uploaded the record is less.
+    SELECT v.id, v.user_id IS NOT DISTINCT FROM uid OR v.owner_id IS NOT DISTINCT FROM uid
       INTO v_id, v_mine FROM vehicles v
      WHERE upper(btrim(v.vin)) = v_vin AND v.status IS DISTINCT FROM 'merged' AND v.deleted_at IS NULL
        AND (v.is_public IS TRUE OR v.user_id = uid OR v.owner_id = uid OR v.uploaded_by = uid)

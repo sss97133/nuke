@@ -78,6 +78,9 @@ INSERT INTO vehicles(id, vin, is_public, status, user_id) VALUES (pg_temp.u(21),
 SELECT pg_temp.ok(start_my_vehicle('saldv2282sa000001') = jsonb_build_object('status', 'on_record', 'vehicle_id', pg_temp.u(21)), 'a VIN on record is shown, not handed over');
 SELECT pg_temp.ok(start_my_vehicle('SALDV2282SA000002') = '{"status":"vin_not_found"}' AND start_my_vehicle('SALDV2282SA000003') = '{"status":"vin_not_found"}', 'a private car and an unknown VIN answer the same');
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM vehicles WHERE vin = 'SALDV2282SA000003'), 'typing a VIN never takes it');
+INSERT INTO vehicles(id, vin, is_public, status, user_id, uploaded_by) VALUES (pg_temp.u(23), 'SALDV2282SA000004', false, 'active', pg_temp.u(3), pg_temp.u(2)),
+  (pg_temp.u(24), 'SALDV2282SA000005', false, 'active', pg_temp.u(2), pg_temp.u(2));
+SELECT pg_temp.ok(start_my_vehicle('SALDV2282SA000004') ->> 'status' = 'on_record' AND start_my_vehicle('SALDV2282SA000005') ->> 'status' = 'yours', 'yours means a car they can file photos on');
 
 -- their photos, their car
 INSERT INTO vehicle_images(id, user_id, vehicle_id, file_hash) VALUES (pg_temp.u(31), pg_temp.u(2), NULL, 'a'), (pg_temp.u(32), pg_temp.u(3), NULL, 'b'),
