@@ -307,7 +307,18 @@ enum PhotoDaysWords {
     }
 
     static func run(_ run: PhotoDays.Run) -> String {
-        run.days == 1 ? "1 day · \(date(run.first))" : "\(count(run.days, "day")) · \(date(run.first)) to \(date(run.last))"
+        run.days == 1 ? "1 day · \(date(run.first))" : "\(count(run.days, "day")) · \(range(run.first, run.last))"
+    }
+
+    /// "Mar 3 – 11, 2021": one date range in the locale's own form.
+    static func range(_ first: Int, _ last: Int) -> String {
+        let f = DateIntervalFormatter()
+        f.calendar = utc
+        f.timeZone = utc.timeZone
+        f.locale = Locale.current
+        f.dateStyle = .medium
+        f.timeStyle = .none
+        return f.string(from: dayDate(first), to: dayDate(last))
     }
 
     static func busiest(_ b: (year: Int, days: Int)) -> String { "\(b.year) · \(count(b.days, "day"))" }

@@ -46,6 +46,7 @@ struct PhotoDaysView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         List {
             Section {
                 if days.scanned == 0 {
@@ -87,6 +88,7 @@ struct PhotoDaysView: View {
                     Section {
                         PhotoDaysYearRow(year: year, steps: days.steps) { picked = PickedDay(day: $0) }
                             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                            .id(row.id)
                     } header: {
                         HStack {
                             Text(String(year.year))
@@ -123,7 +125,12 @@ struct PhotoDaysView: View {
         }
         #if DEBUG
         .task {
-            // Screenshot loop: NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd opens that day's sheet (simctl has no tap CLI).
+            // Screenshot loop (simctl has no tap or scroll CLI): NUKE_DEBUG_PHOTO_YEAR=yyyy scrolls to that year,
+            // NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd opens that day's sheet.
+            if let y = ProcessInfo.processInfo.environment["NUKE_DEBUG_PHOTO_YEAR"] {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                proxy.scrollTo("y\(y)", anchor: .top)
+            }
             if let s = ProcessInfo.processInfo.environment["NUKE_DEBUG_PHOTO_DAY"], let d = BuildBarcode.epochDay(s),
                days.day(d) != nil {
                 try? await Task.sleep(nanoseconds: 600_000_000)
@@ -131,6 +138,7 @@ struct PhotoDaysView: View {
             }
         }
         #endif
+        }
     }
 }
 
