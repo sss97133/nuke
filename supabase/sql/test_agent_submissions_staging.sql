@@ -1,6 +1,6 @@
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
 -- Run: scripts/ci/run-db-contracts.sh test_agent_submissions_staging.sql
--- Contract for 20261217160000_agent_submissions_staging_server_trust.sql: an outside submission stages with the server's
+-- Contract for 20261217163000_agent_submissions_staging_server_trust.sql: an outside submission stages with the server's
 -- source and confidence whatever the writer sent, keeps the caller's values only as its claim, is capped per submitter
 -- per day from the rule row, never changes after it lands, and is readable by its own submitter only.
 \set ON_ERROR_STOP on
@@ -56,7 +56,7 @@ INSERT INTO public.observation_sources (id, slug, display_name, category, base_t
 INSERT INTO public.api_keys (id, user_id, name, key_hash, key_prefix, scopes) VALUES
   (pg_temp.u(300), NULL, 'a self-registered agent', 'h300', 'abcd1234', '{read,stage_write}');
 
-\ir ../migrations/20261217160000_agent_submissions_staging_server_trust.sql
+\ir ../migrations/20261217163000_agent_submissions_staging_server_trust.sql
 SELECT pg_temp.ok('the cap rule row is there', (SELECT calls_per_user_per_day = 200 FROM public.edge_function_caller_caps WHERE function_name = 'api-v1-observations'));
 
 -- 1. The API's service role stages a person's submission that claims BaT trust at 0.99: the server's source and trust win.
