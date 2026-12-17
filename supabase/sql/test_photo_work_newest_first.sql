@@ -21,7 +21,8 @@ END $$;
 DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM image_stage_reconciler_state WHERE lane = 'backfill') THEN RAISE EXCEPTION 'no cursor row'; END IF; END $$;
 SELECT pg_temp.ok(pg_temp.behind_cursor() = 0, 'before: a recent photo behind the cursor is not queued');
 \ir ../migrations/20261217010000_photo_work_newest_first.sql
-SELECT pg_temp.ok(pg_temp.behind_cursor() = 20 AND (SELECT count(*) FROM image_stage_work WHERE stage = 'photo_work' AND status = 'queued') = 20, 'after: queued on the next tick, and only to the stage''s room');
+SELECT pg_temp.ok(pg_temp.behind_cursor() = 20, 'after: recent photos are queued on the next tick');
+SELECT pg_temp.ok((SELECT count(*) FROM image_stage_work WHERE stage = 'photo_work' AND status = 'queued') = 20, 'and only to the stage''s room');
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM image_stage_work WHERE image_id = pg_temp.img(7050)), 'a sensitive photo is still never queued');
 UPDATE platform_config SET config_value = config_value || '{"enabled": false}' WHERE config_key = 'image_stage_photo_work';
 SELECT pg_temp.clear_work();
