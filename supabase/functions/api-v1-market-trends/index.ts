@@ -15,10 +15,12 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "GET, OPTIONS",
 };
 
-function jsonResponse(data: any, status = 200) {
+const ANON_LIMITS = { perIpPerMinute: 20, perIpPerHour: 300, allPerMinute: 300 };
+
+function jsonResponse(data: any, status = 200, extra: Record<string, string> = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, ...extra, "Content-Type": "application/json" },
   });
 }
 
@@ -39,11 +41,12 @@ Deno.serve(reportUsage(async (req) => {
     const supabase = createClient(supabaseUrl, supabaseKey);
 
     // Authenticate
-    const auth = await authenticateRequest(req, supabase, { endpoint: 'market-trends' });
-    if (auth.error || !auth.userId) {
-      return jsonResponse({ error: auth.error || "Authentication required" }, auth.status || 401);
+    // Aggregates over public sales (get_market_trends filters is_public and deleted_at): open without a key.
+    const auth = await authenticateRequest(req, supabase, { endpoint: 'market-trends', anonymous: ANON_LIMITS });
+    if (auth.error || (!auth.userId && !auth.anonymous)) {
+      return jsonResponse({ error: auth.error || "Authentication required" }, auth.status || 401, auth.headers);
     }
-    const userId = auth.userId;
+    const userId = auth.userId ?? "anonymous";
 
     const url = new URL(req.url);
     const make = url.searchParams.get("make");

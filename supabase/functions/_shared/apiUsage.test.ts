@@ -162,3 +162,66 @@ Deno.test("in the edge runtime the answer does not wait for the row", async () =
     delete (globalThis as Record<string, unknown>).EdgeRuntime;
   }
 });
+
+// ---- Anonymous reads (public-data endpoints opt in with `anonymous`) ----
+const LIMITS = { perIpPerMinute: 10, perIpPerHour: 100, allPerMinute: 50 };
+/** A client whose rate_limit_increment answers `count` (or an error), recording the keys it was asked to count. */
+function counter(count: number | "error") {
+  const keys: string[] = [], calls: string[] = [];
+  return {
+    keys, calls,
+    auth: { getUser: () => Promise.resolve({ data: { user: null }, error: {} }) },
+    rpc(fn: string, args: Record<string, unknown>) {
+      calls.push(fn);
+      if (fn === "rate_limit_increment") {
+        keys.push(String(args.p_key));
+        return Promise.resolve(count === "error" ? { data: null, error: { message: "down" } } : { data: count, error: null });
+      }
+      return Promise.resolve({ data: { allowed: false, error: "invalid_key" }, error: null });
+    },
+  };
+}
+const fromIp = (headers: Record<string, string> = {}) =>
+  new Request("https://example.invalid/", { headers: { "cf-connecting-ip": "203.0.113.7", ...headers } });
+
+Deno.test("anonymous: no credential on an opted-in endpoint is let in under three counters, and checks no key", async () => {
+  const db = counter(1);
+  const auth = await authenticateRequest(fromIp(), db, { endpoint: "search", anonymous: LIMITS });
+  assertEquals([auth.anonymous, auth.userId, auth.error], [true, null, undefined]);
+  assertEquals(db.calls.includes("check_api_key_rate_limit"), false);
+  assertEquals(db.keys.map((k) => k.split(":").slice(0, 2).join(":")).sort(),
+    ["api-v1-anon-hour:203.0.113.7", "api-v1-search-anon-all:all", "api-v1-search-anon:203.0.113.7"]);
+});
+
+Deno.test("anonymous: the publishable key or a legacy anon JWT is no credential", async () => {
+  const anonJwt = `x.${btoa(JSON.stringify({ role: "anon" })).replace(/=+$/, "")}.y`;
+  for (const bearer of ["sb_publishable_example", anonJwt]) {
+    const auth = await authenticateRequest(fromIp({ Authorization: `Bearer ${bearer}` }), counter(1), { endpoint: "search", anonymous: LIMITS });
+    assertEquals(auth.anonymous, true, bearer);
+  }
+});
+
+Deno.test("anonymous: an endpoint that does not opt in still answers 401", async () => {
+  const auth = await authenticateRequest(fromIp(), counter(1), { endpoint: "vin-lookup" });
+  assertEquals([auth.anonymous, auth.status], [undefined, 401]);
+});
+
+Deno.test("anonymous: a wrong key or a bad bearer is refused, never treated as anonymous", async () => {
+  const wrongKey = await authenticateRequest(fromIp({ "X-API-Key": "nk_live_revoked" }), counter(1), { endpoint: "search", anonymous: LIMITS });
+  assertEquals([wrongKey.anonymous, wrongKey.status], [undefined, 401]);
+  const badJwt = await authenticateRequest(fromIp({ Authorization: "Bearer not.a-user.token" }), counter(1), { endpoint: "search", anonymous: LIMITS });
+  assertEquals([badJwt.anonymous, badJwt.status], [undefined, 401]);
+});
+
+Deno.test("anonymous: over a counter is 429 with Retry-After; a counter that cannot be read is 503 (fails closed)", async () => {
+  const over = await authenticateRequest(fromIp(), counter(51), { endpoint: "search", anonymous: LIMITS });
+  assertEquals([over.anonymous, over.status, typeof over.headers?.["Retry-After"]], [undefined, 429, "string"]);
+  const down = await authenticateRequest(fromIp(), counter("error"), { endpoint: "search", anonymous: LIMITS });
+  assertEquals([down.anonymous, down.status], [undefined, 503]);
+});
+
+Deno.test("a key's id is kept beside the caller", async () => {
+  const db = database({ ...ALLOWED, key_id: "30000000-0000-4000-8000-000000000003" });
+  const auth = await authenticateRequest(keyed(), db, { endpoint: "observations" });
+  assertEquals(auth.keyId, "30000000-0000-4000-8000-000000000003");
+});

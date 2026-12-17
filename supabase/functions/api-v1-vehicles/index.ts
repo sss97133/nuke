@@ -41,6 +41,14 @@ interface VehicleInput {
   is_public?: boolean;
 }
 
+const ANON_LIMITS = { perIpPerMinute: 30, perIpPerHour: 300, allPerMinute: 600 };
+
+/** What an anonymous caller may see of a public vehicle: no owner identity, no owner money, no deletion clock. */
+function publicRow(row: Record<string, unknown>): Record<string, unknown> {
+  const { owner_id: _o, purchase_price: _p, purchase_date: _d, purchase_location: _l, deleted_at: _x, ...rest } = row;
+  return rest;
+}
+
 Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -64,14 +72,18 @@ Deno.serve(reportUsage(async (req) => {
         { status: checked.status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
     // User JWTs and API keys retain the existing atomic rate-limiting path.
-    const auth = sourceService ?? await authenticateRequest(req, supabase, { endpoint: 'vehicles' });
-    if (auth.error || !auth.userId) {
+    // A GET with no credential reads public, undeleted vehicles without owner fields, under anonymous limits.
+    const readsOnly = req.method === "GET" && !url.searchParams.has("source_url");
+    const auth = sourceService ?? await authenticateRequest(req, supabase,
+      { endpoint: 'vehicles', ...(readsOnly ? { anonymous: ANON_LIMITS } : {}) });
+    if (auth.error || (!auth.userId && !auth.anonymous)) {
       return new Response(
         JSON.stringify({ error: auth.error || "Authentication required" }),
         { status: auth.status || 401, headers: { ...corsHeaders, ...auth.headers, "Content-Type": "application/json" } }
       );
     }
-    const userId = auth.userId;
+    const anonymous = auth.anonymous === true;
+    const userId = auth.userId ?? "anonymous";
     const isServiceRole = auth.isServiceRole;
 
     if (url.searchParams.has("source_url")) {
@@ -125,6 +137,12 @@ Deno.serve(reportUsage(async (req) => {
       }
 
       const isExactVin = vinClean.length === 17;
+      if (anonymous && !isExactVin) {
+        return new Response(
+          JSON.stringify({ error: "Partial VIN search needs an API key; anonymous callers can look up a full 17-character VIN" }),
+          { status: 401, headers: { ...corsHeaders, ...auth.headers, "Content-Type": "application/json" } }
+        );
+      }
 
       let data: any[] | null;
       let error: any;
@@ -140,6 +158,7 @@ Deno.serve(reportUsage(async (req) => {
             created_at, updated_at, primary_image_url, discovery_url
           `)
           .eq("is_public", true)
+          .is("deleted_at", null)
           .ilike("vin", vinClean)
           .limit(10);
         data = result.data;
@@ -188,7 +207,7 @@ Deno.serve(reportUsage(async (req) => {
             id, year, make, model, trim, series, vin, mileage,
             color, interior_color, transmission, engine_type, engine_displacement,
             drivetrain, body_style, sale_price, purchase_price, description,
-            is_public, created_at, updated_at, owner_id, primary_image_url
+            is_public, deleted_at, created_at, updated_at, owner_id, primary_image_url
           `)
           .eq("id", vehicleId)
           .maybeSingle();
@@ -200,7 +219,13 @@ Deno.serve(reportUsage(async (req) => {
           );
         }
 
-        // Check access (owner, public, or service role)
+        // Check access (owner, public, or service role). Anonymous: public and undeleted only, as not found otherwise.
+        if (anonymous && (!data.is_public || data.deleted_at)) {
+          return new Response(
+            JSON.stringify({ error: "Vehicle not found" }),
+            { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
         if (!isServiceRole && data.owner_id !== userId && !data.is_public) {
           return new Response(
             JSON.stringify({ error: "Access denied" }),
@@ -211,7 +236,7 @@ Deno.serve(reportUsage(async (req) => {
         // Owner money is owner-only, as in vehicle_owner_books (#1164): a public vehicle is visible to any
         // caller, but its purchase_price is not. The owner and the service role keep it; everyone else gets null.
         return new Response(
-          JSON.stringify({ data: maskOwnerMoney(data, userId, isServiceRole) }),
+          JSON.stringify({ data: anonymous ? publicRow(data) : maskOwnerMoney(data, userId, isServiceRole) }),
           { headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       } else {
@@ -252,7 +277,15 @@ Deno.serve(reportUsage(async (req) => {
           .not("make", "is", null)
           .not("model", "is", null);
 
-        if (mine && !isServiceRole) {
+        if (anonymous) {
+          if (mine) {
+            return new Response(
+              JSON.stringify({ error: "mine=true needs a signed-in caller or an API key" }),
+              { status: 401, headers: { ...corsHeaders, ...auth.headers, "Content-Type": "application/json" } }
+            );
+          }
+          query = query.eq("is_public", true).is("deleted_at", null);
+        } else if (mine && !isServiceRole) {
           query = query.eq("owner_id", userId);
         } else if (isServiceRole) {
           // Service role: show all public vehicles (no owner filter)
@@ -309,7 +342,8 @@ Deno.serve(reportUsage(async (req) => {
 
         // Owner money is owner-only (#1164): keep purchase_price on the caller's own rows, null it on the
         // public rows this list also returns.
-        const masked = (data || []).map((row: Record<string, unknown>) => maskOwnerMoney(row, userId, isServiceRole));
+        const masked = (data || []).map((row: Record<string, unknown>) =>
+          anonymous ? publicRow(row) : maskOwnerMoney(row, userId, isServiceRole));
 
         return new Response(
           JSON.stringify({
