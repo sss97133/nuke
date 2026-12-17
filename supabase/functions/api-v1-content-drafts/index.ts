@@ -8,10 +8,13 @@
  * are never read from the body. The draft is private to its owner until they approve it from their own session
  * (approve_agent_content_draft), which no key can call.
  *
- * Body: { pattern_key, blanks: { <name>: { value, unit?, source_reader?, source_row_ids?, reader_args?, sample_size? } }, model? }
+ * Body: { pattern_key, blanks: { <name>: { value, unit?, source_reader?, source_row_ids?, reader_args?, sample_size? } },
+ *         model?, vehicle_id?, image_ids? }
+ * vehicle_id: the car a post is about (the key's person must own or manage it); image_ids: photos of that car, in order,
+ * each confirmed on it by that person (agent_content_photo_admissible). A market post has neither.
  */
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { authenticateWriter, requireWriteAuth, writeAuthResponse } from "../_shared/writeGuard.ts";
+import { authenticateWriter, writeAuthResponse } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
 const CORS = {
@@ -19,6 +22,7 @@ const CORS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-api-key",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KEY_OPTS = { apiKeys: { endpoint: "content-drafts", requiredScopes: ["draft:content"] } };
 
 function json(body: unknown, status = 200): Response {
@@ -30,10 +34,8 @@ const STATUS_BY_CODE: Record<string, number> = { "42501": 403, P0001: 429, "2202
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-  const refused = await requireWriteAuth(req, { ...KEY_OPTS, headers: CORS });
-  if (refused) return refused;
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
-
+  // One authentication call: check_api_key_rate_limit spends one of the key's hourly calls each time it runs.
   const verdict = await authenticateWriter(req, KEY_OPTS);
   if (!verdict.ok) return writeAuthResponse(verdict, CORS);
   if (verdict.caller.kind !== "api_key" || !verdict.caller.keyId) {
@@ -50,6 +52,13 @@ Deno.serve(async (req) => {
     return json({ error: "pattern_key (string) and blanks (object) are required" }, 400);
   }
   if (body.model !== undefined && typeof body.model !== "string") return json({ error: "model must be a string" }, 400);
+  if (body.vehicle_id !== undefined && (typeof body.vehicle_id !== "string" || !UUID.test(body.vehicle_id))) {
+    return json({ error: "vehicle_id must be a uuid" }, 400);
+  }
+  if (body.image_ids !== undefined && (!Array.isArray(body.image_ids) || body.image_ids.length > 20
+      || !body.image_ids.every((x) => typeof x === "string" && UUID.test(x)))) {
+    return json({ error: "image_ids must be at most 20 uuids" }, 400);
+  }
 
   const url = Deno.env.get("SUPABASE_URL");
   const key = projectSecretKey();
@@ -60,6 +69,8 @@ Deno.serve(async (req) => {
     p_pattern_key: body.pattern_key,
     p_blanks: body.blanks,
     p_model: (body.model as string | undefined) ?? null,
+    p_vehicle_id: (body.vehicle_id as string | undefined) ?? null,
+    p_image_ids: (body.image_ids as string[] | undefined) ?? null,
   });
   if (error) {
     const status = STATUS_BY_CODE[error.code ?? ""] ?? 500;

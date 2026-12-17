@@ -8,15 +8,22 @@
 --                            table its ids are checked against for public visibility.
 --   agent_content_drafts     one row per drafted post: owner_user_id and api_key_id come from the key row, never from
 --                            the request; agent (assistant_platforms key via api_key_agent) and model are recorded;
---                            status draft -> approved | withdrawn.
+--                            status draft -> approved | withdrawn. vehicle_id names the car a post is about (null for
+--                            a market post); the key's person must pass user_can_edit_vehicle on it.
+--   agent_content_photos     the photos a draft uses, in order (PK draft_id, position). Each must be on the draft's car
+--                            and confirmed there by the key's person in vehicle_photo_confirmations (the owner
+--                            onboarding's file_my_photos writes it; this migration only reads it).
 --   agent_content_blanks     one row per filled blank (PK draft_id, blank_key). A number carries its reader, its source
 --                            row ids or reader arguments, and its sample size; a CHECK refuses a number without them.
 -- Writers: submit_agent_content_draft (service role only: the edge function passes the authenticated key's id; the
--- function itself checks the key is active, unexpired, owned by a person and holds draft:content, applies the per-key
--- daily cap from edge_function_caller_caps, checks every cited row is public, and derives the owner). The person moves
+-- function itself checks the key is active, unexpired, owned by a person and holds draft:content, applies the daily
+-- cap from edge_function_caller_caps to the key's person across all their keys, checks every cited row is public and
+-- the car and photos are the person's, and derives the owner). Approval makes the draft public and nothing more: it
+-- grants no right to repost and adds no credit line; that would be its own permission. The person moves
 -- their own draft with approve_agent_content_draft / withdraw_agent_content_draft from their own session (auth.uid());
 -- neither is granted to the service role, so no key, agent or job can approve.
--- Readers (RLS): the owner reads all of theirs; everyone, signed out included, reads approved rows only.
+-- Readers (RLS): the owner reads all of theirs; anyone else, signed out included, reads a draft only when it is approved
+-- and everything it names is public (agent_content_draft_shown). A post about a private car stays the owner's.
 SET statement_timeout = '30s';
 SET lock_timeout = '10s';
 
@@ -24,6 +31,13 @@ DO $guard$
 BEGIN
   IF to_regclass('public.agent_content_drafts') IS NOT NULL OR to_regclass('public.content_patterns') IS NOT NULL THEN
     RAISE EXCEPTION 'agent content tables already exist: rebuild this migration on their live definition';
+  END IF;
+  -- The photo confirmation is the owner onboarding's (feat/guest-album-three-ways): this lands after it.
+  IF to_regclass('public.vehicle_photo_confirmations') IS NULL THEN
+    RAISE EXCEPTION 'vehicle_photo_confirmations is not live yet: land the owner photo intake migration first';
+  END IF;
+  IF to_regprocedure('public.user_can_edit_vehicle(uuid,uuid)') IS NULL THEN
+    RAISE EXCEPTION 'user_can_edit_vehicle(uuid, uuid) is missing';
   END IF;
 END
 $guard$;
@@ -73,6 +87,7 @@ CREATE TABLE public.agent_content_drafts (
   agent          text NOT NULL,
   model          text,
   pattern_key    text NOT NULL REFERENCES public.content_patterns (pattern_key),
+  vehicle_id     uuid REFERENCES public.vehicles (id),
   status         text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved', 'withdrawn')),
   created_at     timestamptz NOT NULL DEFAULT now(),
   approved_at    timestamptz,
@@ -85,7 +100,8 @@ COMMENT ON TABLE public.agent_content_drafts IS
   'in submit_agent_content_draft, never from the request. Public only when status = approved, set by the owner''s own '
   'session (approve_agent_content_draft).';
 CREATE INDEX agent_content_drafts_owner_idx ON public.agent_content_drafts (owner_user_id, created_at DESC);
-CREATE INDEX agent_content_drafts_key_day_idx ON public.agent_content_drafts (api_key_id, created_at);
+CREATE INDEX agent_content_drafts_vehicle_idx ON public.agent_content_drafts (vehicle_id) WHERE vehicle_id IS NOT NULL;
+CREATE INDEX agent_content_drafts_key_idx ON public.agent_content_drafts (api_key_id);
 CREATE INDEX agent_content_drafts_approved_idx ON public.agent_content_drafts (owner_user_id, approved_at DESC) WHERE status = 'approved';
 
 CREATE TABLE public.agent_content_blanks (
@@ -103,7 +119,7 @@ CREATE TABLE public.agent_content_blanks (
   -- A number without a source is refused here, whatever wrote it.
   CONSTRAINT agent_content_blanks_number_cited CHECK (value_number IS NULL OR (
     source_reader IS NOT NULL AND coalesce(sample_size, 0) > 0
-    AND (coalesce(cardinality(source_row_ids), 0) > 0 OR (reader_args IS NOT NULL AND jsonb_typeof(reader_args) = 'object')))),
+    AND (coalesce(cardinality(source_row_ids), 0) > 0 OR coalesce(jsonb_typeof(reader_args) = 'object' AND reader_args <> '{}'::jsonb, false)))),
   CONSTRAINT agent_content_blanks_ids_bounded CHECK (coalesce(cardinality(source_row_ids), 0) <= 5000),
   -- A label is words: an amount or a share hidden in one would be an uncited number.
   CONSTRAINT agent_content_blanks_label_words CHECK (value_label IS NULL OR (
@@ -112,6 +128,19 @@ CREATE TABLE public.agent_content_blanks (
 COMMENT ON TABLE public.agent_content_blanks IS
   'One filled blank of an agent content draft (grain: draft_id, blank_key). A number cites a content_source_readers '
   'reader with its row ids or arguments and a sample size (CHECK agent_content_blanks_number_cited).';
+
+CREATE TABLE public.agent_content_photos (
+  draft_id          uuid NOT NULL REFERENCES public.agent_content_drafts (id) ON DELETE CASCADE,
+  position          smallint NOT NULL CHECK (position BETWEEN 1 AND 20),
+  vehicle_image_id  uuid NOT NULL REFERENCES public.vehicle_images (id) ON DELETE CASCADE,
+  PRIMARY KEY (draft_id, position),
+  UNIQUE (draft_id, vehicle_image_id)
+);
+COMMENT ON TABLE public.agent_content_photos IS
+  'The photos an agent content draft uses, in order (grain: draft_id, position). Written only by '
+  'submit_agent_content_draft, which admits a photo only when it is on the draft''s car and the key''s person confirmed '
+  'it there (vehicle_photo_confirmations, live). Deleting the photo removes it from the draft.';
+CREATE INDEX agent_content_photos_image_idx ON public.agent_content_photos (vehicle_image_id);
 
 -- Every draft fills exactly its pattern's blanks, each with the type the pattern gives it. Checked at commit, so the
 -- draft and its blanks land together.
@@ -145,15 +174,15 @@ CREATE CONSTRAINT TRIGGER agent_content_blanks_complete AFTER INSERT OR UPDATE O
 CREATE FUNCTION public.agent_content_draft_guard()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_catalog AS $$
 BEGIN
-  IF TG_TABLE_NAME = 'agent_content_blanks' THEN
-    RAISE EXCEPTION 'agent content blanks are immutable; withdraw the draft and submit a new one' USING ERRCODE = '42501';
+  IF TG_TABLE_NAME IN ('agent_content_blanks', 'agent_content_photos') THEN
+    RAISE EXCEPTION 'a draft''s blanks and photos are immutable; withdraw the draft and submit a new one' USING ERRCODE = '42501';
   END IF;
-  IF (NEW.owner_user_id, NEW.api_key_id, NEW.agent, NEW.model, NEW.pattern_key, NEW.created_at)
-     IS DISTINCT FROM (OLD.owner_user_id, OLD.api_key_id, OLD.agent, OLD.model, OLD.pattern_key, OLD.created_at)
+  IF (NEW.owner_user_id, NEW.api_key_id, NEW.agent, NEW.model, NEW.pattern_key, NEW.vehicle_id, NEW.created_at)
+     IS DISTINCT FROM (OLD.owner_user_id, OLD.api_key_id, OLD.agent, OLD.model, OLD.pattern_key, OLD.vehicle_id, OLD.created_at)
      AND NOT (NEW.api_key_id IS NULL AND OLD.api_key_id IS NOT NULL
-              AND (NEW.owner_user_id, NEW.agent, NEW.model, NEW.pattern_key, NEW.created_at)
-                  IS NOT DISTINCT FROM (OLD.owner_user_id, OLD.agent, OLD.model, OLD.pattern_key, OLD.created_at)) THEN
-    RAISE EXCEPTION 'an agent content draft''s owner, key, agent and pattern are immutable' USING ERRCODE = '42501';
+              AND (NEW.owner_user_id, NEW.agent, NEW.model, NEW.pattern_key, NEW.vehicle_id, NEW.created_at)
+                  IS NOT DISTINCT FROM (OLD.owner_user_id, OLD.agent, OLD.model, OLD.pattern_key, OLD.vehicle_id, OLD.created_at)) THEN
+    RAISE EXCEPTION 'an agent content draft''s owner, key, agent, pattern and car are immutable' USING ERRCODE = '42501';
   END IF;
   -- Only the owner's own session approves: no key, agent, job or service role can make a draft public.
   IF NEW.status = 'approved' AND OLD.status <> 'approved' AND auth.uid() IS DISTINCT FROM NEW.owner_user_id THEN
@@ -169,17 +198,59 @@ CREATE TRIGGER agent_content_draft_guard BEFORE UPDATE ON public.agent_content_d
   FOR EACH ROW EXECUTE FUNCTION public.agent_content_draft_guard();
 CREATE TRIGGER agent_content_blanks_guard BEFORE UPDATE OR DELETE ON public.agent_content_blanks
   FOR EACH ROW WHEN (pg_trigger_depth() = 0) EXECUTE FUNCTION public.agent_content_draft_guard();
+CREATE TRIGGER agent_content_photos_guard BEFORE UPDATE OR DELETE ON public.agent_content_photos
+  FOR EACH ROW WHEN (pg_trigger_depth() = 0) EXECUTE FUNCTION public.agent_content_draft_guard();
 
 -- The per-key daily cap's rule row. Basis: the tables are new, so there is no traffic to cut.
 INSERT INTO public.edge_function_caller_caps (function_name, calls_per_user_per_day, basis, measured_from, measured_to, set_at)
 VALUES ('agent-content-drafts', 50,
-        'New surface on 2026-12-17: no agent content drafts existed before this migration, so no observed caller is cut. 50 drafts a key a day bounds what one person reviews.',
+        'New surface on 2026-12-17: no agent content drafts existed before this migration, so no observed caller is cut. 50 drafts a person a day, across all their agents'' keys, bounds what one person reviews.',
         '2026-12-16 00:00:00+00', '2026-12-17 00:00:00+00', now())
 ON CONFLICT (function_name) DO NOTHING;
 
+-- A photo may be in a draft only while both hold: the person confirmed this image on this car and has not withdrawn it
+-- (vehicle_photo_confirmations, written only by the owner onboarding's file_my_photos), and the image is still on that
+-- car and is neither sensitive nor superseded. Checked at submit, at approval, and every time the draft is shown.
+-- There is no exception for any account: a photo without a confirmation row waits for its owner to confirm it.
+CREATE FUNCTION public.agent_content_photo_admissible(p_image_id uuid, p_vehicle_id uuid, p_user_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.vehicle_photo_confirmations c
+      JOIN public.vehicle_images i ON i.id = c.image_id
+     WHERE c.image_id = p_image_id AND c.vehicle_id = p_vehicle_id AND c.user_id = p_user_id AND c.withdrawn_at IS NULL
+       AND i.vehicle_id = p_vehicle_id AND i.is_sensitive IS NOT TRUE AND i.is_superseded IS NOT TRUE)
+$$;
+
+-- A cited row is readable signed out: a public, undeleted vehicle, or an event of one.
+CREATE FUNCTION public.agent_content_row_public(p_table text, p_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_catalog AS $$
+  SELECT CASE p_table
+    WHEN 'vehicles' THEN EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = p_id AND v.is_public AND v.deleted_at IS NULL)
+    WHEN 'vehicle_events' THEN EXISTS (SELECT 1 FROM public.vehicle_events e JOIN public.vehicles v ON v.id = e.vehicle_id
+                                        WHERE e.id = p_id AND v.is_public AND v.deleted_at IS NULL)
+    ELSE false END
+$$;
+
+-- An approved draft is shown to people other than its owner only while everything it names is public: its car, every
+-- row a number cites, and every photo (still admissible). A post about a private car, or citing one, stays the
+-- owner's alone even after approval; nothing here changes a car's is_public.
+CREATE FUNCTION public.agent_content_draft_shown(p_draft_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.agent_content_drafts d
+     WHERE d.id = p_draft_id AND d.status = 'approved'
+       AND (d.vehicle_id IS NULL OR public.agent_content_row_public('vehicles', d.vehicle_id))
+       AND NOT EXISTS (SELECT 1 FROM public.agent_content_blanks b JOIN public.content_source_readers r ON r.reader_key = b.source_reader
+                         CROSS JOIN LATERAL unnest(b.source_row_ids) x(id)
+                        WHERE b.draft_id = d.id AND r.reader_kind = 'rows' AND NOT public.agent_content_row_public(r.source_table, x.id))
+       AND NOT EXISTS (SELECT 1 FROM public.agent_content_photos ph
+                        WHERE ph.draft_id = d.id AND NOT public.agent_content_photo_admissible(ph.vehicle_image_id, d.vehicle_id, d.owner_user_id)))
+$$;
+
 -- The one writer. p_api_key_id is the key the edge function authenticated; everything else about the caller is read
 -- from that key row here. Error codes: 42501 refused key, P0001 cap, 22023 bad input.
-CREATE FUNCTION public.submit_agent_content_draft(p_api_key_id uuid, p_pattern_key text, p_blanks jsonb, p_model text DEFAULT NULL)
+CREATE FUNCTION public.submit_agent_content_draft(p_api_key_id uuid, p_pattern_key text, p_blanks jsonb, p_model text DEFAULT NULL,
+                                                   p_vehicle_id uuid DEFAULT NULL, p_image_ids uuid[] DEFAULT NULL)
 RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -197,9 +268,9 @@ DECLARE
   v_ids     uuid[];
   v_public  integer;
   v_agent   text;
+  v_bad_img integer;
 BEGIN
-  -- FOR UPDATE serialises one key's submissions, so two at once cannot both pass the cap.
-  SELECT * INTO v_key FROM public.api_keys WHERE id = p_api_key_id FOR UPDATE;
+  SELECT * INTO v_key FROM public.api_keys WHERE id = p_api_key_id;
   IF NOT FOUND OR v_key.is_active IS NOT TRUE OR (v_key.expires_at IS NOT NULL AND v_key.expires_at <= now()) THEN
     RAISE EXCEPTION 'api key is not active' USING ERRCODE = '42501';
   END IF;
@@ -210,14 +281,18 @@ BEGIN
     RAISE EXCEPTION 'api key lacks the draft:content scope' USING ERRCODE = '42501';
   END IF;
 
+  -- The cap counts every draft of the key's person today, across all their keys: an OAuth connection mints a new
+  -- key every hour, so a count per key alone would reset with each token. The lock serialises one person's
+  -- submissions, so two at once cannot both pass it.
+  PERFORM pg_advisory_xact_lock(hashtextextended('agent_content_drafts:' || v_key.user_id::text, 0));
   SELECT calls_per_user_per_day INTO v_cap FROM public.edge_function_caller_caps WHERE function_name = 'agent-content-drafts';
   IF v_cap IS NULL OR v_cap <= 0 THEN
     RAISE EXCEPTION 'no daily cap rule row for agent-content-drafts' USING ERRCODE = 'P0001';
   END IF;
   SELECT count(*) INTO v_today FROM public.agent_content_drafts
-   WHERE api_key_id = v_key.id AND created_at >= date_trunc('day', now());
+   WHERE owner_user_id = v_key.user_id AND created_at >= date_trunc('day', now());
   IF v_today >= v_cap THEN
-    RAISE EXCEPTION 'daily draft cap of % reached for this key', v_cap USING ERRCODE = 'P0001';
+    RAISE EXCEPTION 'daily draft cap of % reached for this person''s agents', v_cap USING ERRCODE = 'P0001';
   END IF;
 
   SELECT * INTO v_pattern FROM public.content_patterns WHERE pattern_key = p_pattern_key AND retired_at IS NULL;
@@ -226,11 +301,30 @@ BEGIN
     RAISE EXCEPTION 'blanks must be an object keyed by blank name' USING ERRCODE = '22023';
   END IF;
   IF p_model IS NOT NULL AND length(p_model) > 120 THEN RAISE EXCEPTION 'model name too long' USING ERRCODE = '22023'; END IF;
+  -- A post about one car: the key's person must be able to edit that car (the check the connector uses before anything
+  -- lands on a vehicle, mcp-connector/callerRelay.ts).
+  IF p_vehicle_id IS NOT NULL AND (public.user_can_edit_vehicle(p_vehicle_id, v_key.user_id) IS NOT TRUE
+     OR NOT EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = p_vehicle_id AND v.deleted_at IS NULL)) THEN
+    RAISE EXCEPTION 'the key''s person does not own or manage that vehicle' USING ERRCODE = '42501';
+  END IF;
+  IF coalesce(cardinality(p_image_ids), 0) > 0 THEN
+    IF p_vehicle_id IS NULL THEN RAISE EXCEPTION 'photos need the draft''s vehicle_id' USING ERRCODE = '22023'; END IF;
+    IF cardinality(p_image_ids) > 20 OR cardinality(p_image_ids) <> (SELECT count(DISTINCT x) FROM unnest(p_image_ids) x) THEN
+      RAISE EXCEPTION 'photos must be at most 20 distinct ids' USING ERRCODE = '22023';
+    END IF;
+    SELECT count(*) INTO v_bad_img FROM unnest(p_image_ids) x(id)
+     WHERE NOT public.agent_content_photo_admissible(x.id, p_vehicle_id, v_key.user_id);
+    IF v_bad_img > 0 THEN
+      RAISE EXCEPTION '% photo(s) are not confirmed by you on this vehicle', v_bad_img USING ERRCODE = '42501';
+    END IF;
+  END IF;
 
   v_agent := coalesce(public.api_key_agent(v_key.id), 'api');
-  INSERT INTO public.agent_content_drafts (owner_user_id, api_key_id, agent, model, pattern_key)
-  VALUES (v_key.user_id, v_key.id, v_agent, p_model, v_pattern.pattern_key)
+  INSERT INTO public.agent_content_drafts (owner_user_id, api_key_id, agent, model, pattern_key, vehicle_id)
+  VALUES (v_key.user_id, v_key.id, v_agent, p_model, v_pattern.pattern_key, p_vehicle_id)
   RETURNING id INTO v_id;
+  INSERT INTO public.agent_content_photos (draft_id, position, vehicle_image_id)
+  SELECT v_id, x.ord, x.id FROM unnest(p_image_ids) WITH ORDINALITY x(id, ord);
 
   FOR v_blank IN SELECT key, value FROM jsonb_each(p_blanks) LOOP
     v_type := v_pattern.blanks ->> v_blank.key;
@@ -251,15 +345,17 @@ BEGIN
         IF coalesce(cardinality(v_ids), 0) = 0 THEN
           RAISE EXCEPTION 'blank % cites reader % without row ids', v_blank.key, v_reader.reader_key USING ERRCODE = '23514';
         END IF;
-        -- Public data only: every cited row must be readable signed out.
+        -- Every cited row is public, or is on an undeleted car the key's person owns or manages (their own private car
+        -- may be cited; the draft is then shown to no one else, agent_content_draft_shown).
         IF v_reader.source_table = 'vehicles' THEN
-          SELECT count(*) INTO v_public FROM public.vehicles v WHERE v.id = ANY (v_ids) AND v.is_public AND v.deleted_at IS NULL;
+          SELECT count(*) INTO v_public FROM public.vehicles v WHERE v.id = ANY (v_ids) AND v.deleted_at IS NULL
+             AND (v.is_public OR public.user_can_edit_vehicle(v.id, v_key.user_id));
         ELSE
           SELECT count(*) INTO v_public FROM public.vehicle_events e JOIN public.vehicles v ON v.id = e.vehicle_id
-           WHERE e.id = ANY (v_ids) AND v.is_public AND v.deleted_at IS NULL;
+           WHERE e.id = ANY (v_ids) AND v.deleted_at IS NULL AND (v.is_public OR public.user_can_edit_vehicle(v.id, v_key.user_id));
         END IF;
         IF v_public <> cardinality(v_ids) THEN
-          RAISE EXCEPTION 'blank % cites % row(s) that are not public', v_blank.key, cardinality(v_ids) - v_public USING ERRCODE = '42501';
+          RAISE EXCEPTION 'blank % cites % row(s) that are neither public nor yours', v_blank.key, cardinality(v_ids) - v_public USING ERRCODE = '42501';
         END IF;
       END IF;
     END IF;
@@ -283,6 +379,11 @@ CREATE FUNCTION public.approve_agent_content_draft(p_draft_id uuid)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_catalog AS $$
 BEGIN
   IF auth.uid() IS NULL THEN RAISE EXCEPTION 'sign in to approve your own drafts' USING ERRCODE = '42501'; END IF;
+  IF EXISTS (SELECT 1 FROM public.agent_content_photos ph JOIN public.agent_content_drafts d ON d.id = ph.draft_id
+              WHERE d.id = p_draft_id AND d.owner_user_id = auth.uid()
+                AND NOT public.agent_content_photo_admissible(ph.vehicle_image_id, d.vehicle_id, d.owner_user_id)) THEN
+    RAISE EXCEPTION 'a photo in this draft is no longer confirmed on its car' USING ERRCODE = '42501';
+  END IF;
   UPDATE public.agent_content_drafts SET status = 'approved', approved_at = now()
    WHERE id = p_draft_id AND owner_user_id = auth.uid() AND status = 'draft';
   IF NOT FOUND THEN RAISE EXCEPTION 'no draft of yours with that id is waiting' USING ERRCODE = '42501'; END IF;
@@ -305,25 +406,34 @@ ALTER TABLE public.content_patterns ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.content_source_readers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agent_content_drafts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agent_content_blanks ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.content_patterns, public.content_source_readers, public.agent_content_drafts, public.agent_content_blanks
-  FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.content_patterns, public.content_source_readers, public.agent_content_drafts, public.agent_content_blanks
-  TO anon, authenticated;
-REVOKE ALL ON public.agent_content_drafts, public.agent_content_blanks FROM service_role;
-GRANT SELECT ON public.agent_content_drafts, public.agent_content_blanks TO service_role;
+ALTER TABLE public.agent_content_photos ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.content_patterns, public.content_source_readers, public.agent_content_drafts, public.agent_content_blanks,
+  public.agent_content_photos FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.content_patterns, public.content_source_readers, public.agent_content_drafts, public.agent_content_blanks,
+  public.agent_content_photos TO anon, authenticated;
+REVOKE ALL ON public.agent_content_drafts, public.agent_content_blanks, public.agent_content_photos FROM service_role;
+GRANT SELECT ON public.agent_content_drafts, public.agent_content_blanks, public.agent_content_photos TO service_role;
 GRANT ALL ON public.content_patterns, public.content_source_readers TO service_role;
 
 CREATE POLICY content_patterns_read ON public.content_patterns FOR SELECT TO anon, authenticated USING (retired_at IS NULL);
 CREATE POLICY content_source_readers_read ON public.content_source_readers FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY agent_content_drafts_read ON public.agent_content_drafts FOR SELECT TO anon, authenticated
-  USING (status = 'approved' OR owner_user_id = (SELECT auth.uid()));
+  USING (owner_user_id = (SELECT auth.uid()) OR (status = 'approved' AND public.agent_content_draft_shown(id)));
 CREATE POLICY agent_content_blanks_read ON public.agent_content_blanks FOR SELECT TO anon, authenticated
   USING (EXISTS (SELECT 1 FROM public.agent_content_drafts d WHERE d.id = draft_id
-                  AND (d.status = 'approved' OR d.owner_user_id = (SELECT auth.uid()))));
+                  AND (d.owner_user_id = (SELECT auth.uid()) OR (d.status = 'approved' AND public.agent_content_draft_shown(d.id)))));
+CREATE POLICY agent_content_photos_read ON public.agent_content_photos FOR SELECT TO anon, authenticated
+  USING (EXISTS (SELECT 1 FROM public.agent_content_drafts d WHERE d.id = draft_id
+                  AND (d.owner_user_id = (SELECT auth.uid()) OR (d.status = 'approved' AND public.agent_content_draft_shown(d.id)))));
 
-REVOKE ALL ON FUNCTION public.submit_agent_content_draft(uuid, text, jsonb, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.submit_agent_content_draft(uuid, text, jsonb, text) TO service_role;
+REVOKE ALL ON FUNCTION public.submit_agent_content_draft(uuid, text, jsonb, text, uuid, uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.submit_agent_content_draft(uuid, text, jsonb, text, uuid, uuid[]) TO service_role;
 REVOKE ALL ON FUNCTION public.approve_agent_content_draft(uuid) FROM PUBLIC, anon, service_role;
 REVOKE ALL ON FUNCTION public.withdraw_agent_content_draft(uuid) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.approve_agent_content_draft(uuid), public.withdraw_agent_content_draft(uuid) TO authenticated;
 REVOKE ALL ON FUNCTION public.agent_content_draft_complete(), public.agent_content_draft_guard() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.agent_content_photo_admissible(uuid, uuid, uuid), public.agent_content_row_public(text, uuid)
+  FROM PUBLIC, anon, authenticated;
+-- The read policies call it for every reader; it answers one boolean per draft id.
+REVOKE ALL ON FUNCTION public.agent_content_draft_shown(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.agent_content_draft_shown(uuid) TO anon, authenticated, service_role;
