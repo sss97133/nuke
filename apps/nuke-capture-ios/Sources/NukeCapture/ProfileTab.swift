@@ -127,12 +127,14 @@ struct DayReceipt: Decodable {
     }
     struct WorkSession: Decodable, Identifiable {
         let id: UUID
+        let vehicle_id: UUID?
         let title: String?
         let duration_minutes: Int?
         let total_job_cost: Double?
     }
     struct Receipt: Decodable, Identifiable {
         let id: UUID
+        let vehicle_id: UUID?
         let vendor: String?
         let total: Double?
     }
@@ -295,7 +297,7 @@ struct ProfileView: View {
     @State private var profile: ProfileRow?
     @State private var profileSettled = false     // true once load() has succeeded OR failed
     @State private var days: [DayRecord] = []
-    @State private var receiptDay: DayRecord?
+    @State private var receiptDay: UserUnderstanding.Day?
     @State private var loadError: String?
     // The garage — the user's real vehicles (get_user_garage). The app had no
     // way in to a vehicle before this; each card opens VehicleDetailView.
@@ -493,7 +495,7 @@ struct ProfileView: View {
             if !latest.isEmpty {
                 Section("Latest work") {
                     ForEach(latest.prefix(6)) { day in
-                        Button { receiptDay = DayRecord(day: day.date) } label: {
+                        Button { receiptDay = day } label: {
                             latestRow(day)
                         }
                     }
@@ -511,7 +513,7 @@ struct ProfileView: View {
             }
         }
         .sheet(item: $receiptDay) { day in
-            DayReceiptView(userId: userId, date: day.day)
+            DayReceiptView(userId: userId, date: day.date, selectedVehicleID: day.vehicle_id)
                 .presentationDetents([.medium, .large])
         }
         .navigationDestination(isPresented: $showPhotoRecord) {
@@ -1187,66 +1189,46 @@ struct DayReceiptView: View {
     let userId: String
     let date: String
 
+    // Latest work picks a vehicle, but the day still spans every project.
+    var selectedVehicleID: UUID? = nil
+
+    @EnvironmentObject private var session: SessionStore
+    @State private var accountAtOpen = SupabaseService.currentUserId
+    @State private var accountChanged = false
     @State private var receipt: DayReceipt?
     @State private var loadError: String?
     @State private var loaded = false       // prevents infinite ProgressView on empty result
 
+    private var accountMatches: Bool {
+        !accountChanged && accountAtOpen == session.viewerId
+            && accountAtOpen == SupabaseService.currentUserId
+            && (accountAtOpen == nil || session.isSignedIn)
+    }
+
     var body: some View {
+        Group {
+            if accountMatches {
+                dayStack
+                    .task { await load() }
+            } else {
+                ContentUnavailableView("Account changed", systemImage: "person.crop.circle.badge.exclamationmark",
+                                       description: Text("Reopen the day from the profile."))
+            }
+        }
+        .onChange(of: accountMatches, initial: true) { _, matches in
+            if !matches {
+                accountChanged = true
+                receipt = nil
+                loadError = nil
+            }
+        }
+    }
+
+    private var dayStack: some View {
         NavigationStack {
             List {
                 if let receipt {
-                    if !receipt.photos.isEmpty {
-                        Section("\(receipt.photos.count) photos") {
-                            RemoteThumbGrid(photos: receipt.photos)
-                                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-                        }
-                    }
-                    // Money is the owner's. get_user_day_receipt has nulled total_job_cost and skipped
-                    // receipts for anyone but the record's own user since its first migration
-                    // (20260610140000), and its CI contract asserts it; is_owner_view is the server's
-                    // verdict. The phone follows that verdict so a masked cost is never a bare $0.
-                    let moneyVisible = receipt.is_owner_view == true
-                    if !receipt.work_sessions.isEmpty {
-                        Section {
-                            ForEach(receipt.work_sessions) { ws in
-                                LabeledContent(ws.title ?? "work session") {
-                                    HStack(spacing: 8) {
-                                        if let minutes = ws.duration_minutes {
-                                            Text(formatMinutes(minutes)).monospacedDigit()
-                                        }
-                                        if moneyVisible, let cost = ws.total_job_cost, cost > 0 {
-                                            Text(cost, format: .currency(code: "USD"))
-                                                .monospacedDigit()
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            }
-                        } header: {
-                            Text("Work")
-                        } footer: {
-                            if !moneyVisible { Text("Costs are shown to the record's owner.") }
-                        }
-                    }
-                    if !receipt.receipts.isEmpty {
-                        Section {
-                            ForEach(receipt.receipts) { r in
-                                LabeledContent(r.vendor ?? "—") {
-                                    if moneyVisible, let total = r.total {
-                                        Text(total, format: .currency(code: "USD"))
-                                            .monospacedDigit()
-                                    } else if !moneyVisible {
-                                        Text("amount owner-only")
-                                            .font(.caption2).foregroundStyle(.tertiary)
-                                    }
-                                }
-                            }
-                        } header: {
-                            Text("Receipts")
-                        } footer: {
-                            if !moneyVisible { Text("Amounts are shown to the record's owner.") }
-                        }
-                    }
+                    daySections(receipt)
                 } else if let loadError, loadError.hasPrefix("Sign in") {
                     // Not a network failure: the reader is for signed-in accounts.
                     ContentUnavailableView {
@@ -1281,10 +1263,93 @@ struct DayReceiptView: View {
             .navigationTitle(date)
             .navigationBarTitleDisplayMode(.inline)
         }
-        .task { await load() }
+    }
+
+    @ViewBuilder private func daySections(_ receipt: DayReceipt) -> some View {
+        // Keep both checks: the reader masks money and private records for non-owners,
+        // and a different signed-in account must never inherit an open day.
+        let moneyVisible = receipt.is_owner_view == true && accountMatches && accountAtOpen == userId.lowercased()
+        if !receipt.photos.isEmpty {
+            Section {
+                RemoteThumbGrid(photos: receipt.photos, selectedVehicleID: selectedVehicleID)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+            } header: {
+                Text("\(NukeDisplay.count(receipt.photos.count, "photo")) · Capture times in UTC")
+            } footer: {
+                if let selectedVehicleID, receipt.photos.contains(where: { $0.vehicle_id == selectedVehicleID }) {
+                    Text("Outlined photos are linked to the selected vehicle.")
+                }
+                if receipt.photos.count >= 60 {
+                    Text("This view returns the first 60 photos. Later photos may be missing.")
+                }
+            }
+        }
+        if !receipt.work_sessions.isEmpty {
+            Section {
+                ForEach(receipt.work_sessions) { work in
+                    let row = workRow(work, moneyVisible: moneyVisible)
+                    if let vehicleID = work.vehicle_id {
+                        NavigationLink {
+                            VehicleDetailView(vehicleId: vehicleID.uuidString.lowercased(), embedInNavigationStack: false)
+                        } label: { row }
+                    } else {
+                        row
+                    }
+                }
+            } header: {
+                Text("Work")
+            } footer: {
+                Text("Recorded durations can include estimates and may differ from booked hours.")
+                if !moneyVisible { Text("Costs are shown to the record's owner.") }
+            }
+        }
+        if moneyVisible {
+            DayWorkingNotesLink(userId: userId, date: receipt.date)
+        }
+        if moneyVisible, !receipt.receipts.isEmpty {
+            Section("Receipts") {
+                ForEach(receipt.receipts) { item in
+                    let row = LabeledContent(item.vendor ?? "Receipt") {
+                        if let total = item.total {
+                            Text(total, format: .currency(code: "USD")).monospacedDigit()
+                        }
+                    }
+                    // ReceiptEvidenceView rechecks the exact live link before displaying evidence.
+                    if let vehicleID = item.vehicle_id {
+                        NavigationLink {
+                            ReceiptEvidenceView(receiptId: item.id, vehicleId: vehicleID)
+                        } label: { row }
+                    } else {
+                        row
+                    }
+                }
+            }
+        }
+    }
+
+    private func workRow(_ work: DayReceipt.WorkSession, moneyVisible: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(work.title ?? "Work session")
+            if let selectedVehicleID, selectedVehicleID == work.vehicle_id {
+                Label("Selected vehicle", systemImage: "car")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                if let minutes = work.duration_minutes, minutes > 0 {
+                    Text("\(formatMinutes(minutes)) recorded")
+                } else {
+                    Text("Duration unavailable")
+                }
+                if moneyVisible, let cost = work.total_job_cost, cost > 0 {
+                    Text(cost, format: .currency(code: "USD"))
+                }
+            }
+            .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+        }
     }
 
     private func load() async {
+        guard accountMatches, !Task.isCancelled else { return }
         do {
             // get_user_day_receipt RETURNS jsonb (scalar). PostgREST returns it as a
             // BARE OBJECT ({...}), not array-wrapped (proven over the wire for the
@@ -1296,13 +1361,22 @@ struct DayReceiptView: View {
                      params: ["p_user_id": userId, "p_date": date])
                 .execute()
                 .data
+            guard accountMatches, !Task.isCancelled else { return }
             let dec = JSONDecoder()
+            let day: DayReceipt?
             if let one = try? dec.decode(DayReceipt.self, from: raw) {
-                receipt = one
+                day = one
             } else {
-                receipt = try dec.decode([DayReceipt].self, from: raw).first
+                day = try dec.decode([DayReceipt].self, from: raw).first
             }
+            if day?.is_owner_view == true, accountAtOpen != userId.lowercased() {
+                accountChanged = true
+                receipt = nil
+                return
+            }
+            receipt = day
         } catch {
+            guard accountMatches, !Task.isCancelled else { return }
             // The reader is EXECUTE authenticated only (42501 for anon): say that, never
             // "check your connection" for a permission the viewer does not have.
             if let pg = error as? PostgrestError, pg.code == "42501" {
@@ -1320,38 +1394,59 @@ struct DayReceiptView: View {
 /// full-screen viewer with a caption bar showing taken_at.
 private struct RemoteThumbGrid: View {
     let photos: [DayReceipt.Photo]
+    let selectedVehicleID: UUID?
     var columns: Int = 4
 
     @State private var selected: DayReceipt.Photo?
+    @State private var visibleCount = 20
+
+    private static let clock: DateFormatter = {
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.timeZone = TimeZone(secondsFromGMT: 0)
+        clock.dateFormat = "HH:mm:ss"
+        return clock
+    }()
 
     var body: some View {
         LazyVGrid(
             columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: columns),
             spacing: 2
         ) {
-            ForEach(photos.prefix(20)) { photo in
+            ForEach(photos.prefix(visibleCount)) { photo in
+                let time = ProfileClock.date(photo.taken_at).map { Self.clock.string(from: $0) } ?? "No time"
+                let matches = selectedVehicleID != nil && selectedVehicleID == photo.vehicle_id
                 Button { selected = photo } label: {
-                    Color(.secondarySystemFill)
-                        .aspectRatio(1, contentMode: .fit)
-                        .overlay {
-                            // Never a raw full-res original into a small grid cell —
-                            // route the thumb (or the url fallback) through the render
-                            // endpoint at a cell-sized width.
-                            CachedAsyncImage(url: NukeImage.thumb(photo.thumb ?? photo.url, width: 200)) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: {
-                                Color(.secondarySystemFill)
+                    VStack(spacing: 3) {
+                        Color(.secondarySystemFill)
+                            .aspectRatio(1, contentMode: .fit)
+                            .overlay {
+                                CachedAsyncImage(url: NukeImage.thumb(photo.thumb ?? photo.url, width: 200)) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Color(.secondarySystemFill)
+                                }
                             }
-                        }
-                        .clipped()
-                        .contentShape(Rectangle())
+                            .clipped()
+                            .overlay {
+                                if matches { Rectangle().strokeBorder(Color.accentColor, lineWidth: 2) }
+                            }
+                        Text(time).font(.caption2).monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open photo")
+                .accessibilityValue(matches ? "\(time), selected vehicle" : time)
             }
         }
         .fullScreenCover(item: $selected) { photo in
             PhotoFullScreenView(photo: photo)
+        }
+        if visibleCount < photos.count {
+            let more = min(20, photos.count - visibleCount)
+            Button("Show \(more) more") { visibleCount += more }
         }
     }
 }
