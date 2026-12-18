@@ -47,8 +47,8 @@ $$;
 REVOKE ALL ON FUNCTION vehicle_resale_spans(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION vehicle_resale_spans(uuid) TO service_role;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO service_role;
-\ir ../migrations/20261218024500_resale_exclude_relisted_lots.sql
-\ir ../migrations/20261218024500_resale_exclude_relisted_lots.sql
+\ir ../migrations/20261218023423_resale_exclude_relisted_lots.sql
+\ir ../migrations/20261218023423_resale_exclude_relisted_lots.sql
 SET ROLE service_role;
 DO $$ DECLARE v uuid := fixture_id(9); BEGIN
  IF (SELECT count(*) FROM vehicle_resale_spans(v)) <> 3 OR
