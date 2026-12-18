@@ -33,8 +33,8 @@ describe('tool registry', () => {
     expect(toolById('command').action).toBe('focus-command');
   });
 
-  it('does not treat the door as the market', () => {
-    expect(toolActive(toolById('market'), '/', '')).toBe(false);
+  it('treats the front as the market visualizers', () => {
+    expect(toolActive(toolById('market'), '/', '')).toBe(true);
     expect(toolActive(toolById('market'), '/', '?tab=market')).toBe(true);
     expect(toolActive(toolById('home'), '/', '')).toBe(true);
     expect(toolActive(toolById('home'), '/', '?tab=feed')).toBe(false);
@@ -42,6 +42,6 @@ describe('tool registry', () => {
     expect(toolActive(toolById('photos'), '/capture/ledger', '')).toBe(true);
     expect(toolActive(toolById('journal'), '/journal/2026-01-01', '')).toBe(true);
     expect(destinationActive('/?tab=feed', '/', '?tab=feed')).toBe(true);
-    expect(destinationActive('/?tab=market', '/', '')).toBe(false);
+    expect(destinationActive('/?tab=market', '/', '')).toBe(true);
   });
 });

@@ -78,6 +78,10 @@ export function toolActive(tool: Tool, path: string, search: string): boolean {
   if (tool.id === 'home') {
     return path === '/' && !params.get('tab') && !params.get('find') && params.get('force_treemap') !== '1';
   }
+  if (tool.id === 'market') {
+    const tab = params.get('tab');
+    return path === '/' && (!tab || tab === 'market');
+  }
   if (tool.tab) return path === '/' && params.get('tab') === tool.tab;
   if (!tool.to) return false;
   if (tool.exact) return path === tool.to;
