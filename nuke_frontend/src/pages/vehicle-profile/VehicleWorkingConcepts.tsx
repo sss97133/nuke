@@ -94,14 +94,21 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
     const profile = target.closest('.vehicle-profile-page');
     if (!profile || typeof ResizeObserver === 'undefined') return;
     const controller = new AbortController();
-    const observer = new ResizeObserver(() => {
+    const correct = () => {
+      if (controller.signal.aborted) return;
       const top = target.getBoundingClientRect().top;
       if (top < parseFloat(getComputedStyle(target).scrollMarginTop) - 1 || top > window.innerHeight * .8) show();
-    });
+    };
+    const observer = new ResizeObserver(correct);
     observer.observe(profile);
     const header = profile.querySelector('.vp-header-sticky');
     if (header) observer.observe(header);
-    const stop = () => { observer.disconnect(); controller.abort(); };
+    // Desktop has its own scrolling column. A late seller description can
+    // displace the heading without resizing the column or the page.
+    const visibility = typeof IntersectionObserver === 'undefined' ? null :
+      new IntersectionObserver(correct, { threshold: 1, rootMargin: '0px 0px -64px 0px' });
+    visibility?.observe(target.querySelector('h2, h3') ?? target);
+    const stop = () => { observer.disconnect(); visibility?.disconnect(); controller.abort(); };
     for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
       window.addEventListener(event, stop, { passive: true, capture: true, signal: controller.signal });
     }
