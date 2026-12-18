@@ -4,7 +4,7 @@ import { Sheet } from './FindSheet';
 import { type Notebook, type Page, type Reference, reference } from './findNotebook';
 import { downloadNote } from './noteDocument';
 import {
-  bidCaption, fieldLimit, fieldNoteFile, fieldSource, sampleDetail, sampleFor, sampleLimit, sampleTitle,
+  bidCaption, workingBrief, fieldLimit, fieldNoteFile, fieldSource, sampleDetail, sampleFor, sampleLimit, sampleTitle,
   type Choice, type FieldSource,
 } from './fieldNoteFile';
 import './FieldNote.css';
@@ -85,11 +85,15 @@ export default function FieldNote({ page, initial, question, book, close }: {
       savedAt: Date.now(), url: '', references };
     if (book.save(entry, previous)) setBase(entry);
   };
-  const download = () => {
+  const brief = view === 'review' && ready ? workingBrief(title.trim(), text.trim(), selected) : null;
+  const download = (markdown = false) => {
     if (!ready) return;
     try {
       const now = Date.now();
-      downloadNote(fieldNoteFile(title.trim(), text.trim(), selected, now),
+      if (markdown) {
+        if (!brief) return;
+        downloadNote(brief, 'Nuke-build-plan-' + new Date(now).toISOString().slice(0, 10) + '.md', 'markdown');
+      } else downloadNote(fieldNoteFile(title.trim(), text.trim(), selected, now),
         'Nuke-field-note-' + new Date(now).toISOString().slice(0, 10) + '.html');
       setResult('Download requested. Check your downloads.');
     } catch { setResult('Download unavailable. Your writing is still here.'); }
@@ -113,7 +117,16 @@ export default function FieldNote({ page, initial, question, book, close }: {
         {text.trim() && <p className="df-copy">{text.trim()}</p>}
         {selected.map((item, i) => <Source item={item} order={i + 1} key={choices[i].key} />)}
         <p>{fieldLimit}</p>
-        <button type="button" className="df-primary" onClick={download}><Download size={18} />Download field note</button>
+        <button type="button" className="df-primary" onClick={() => download()}><Download size={18} />Download field note</button>
+        <details className="df-brief">
+          <summary>Use this research in a build plan</summary>
+          {brief ? <>
+            <p>Download your text and citations as Markdown. Charts stay in the illustrated field note.</p>
+            <button type="button" className="df-secondary" onClick={() => download(true)}>Download working brief</button>
+            <p>Choose your vehicle and open Working concepts. If you have publishing access, import the file and review it before publishing.</p>
+            <a className="df-link" target="_blank" rel="noopener noreferrer" href="/?tab=garage&publish=concept">Choose a vehicle in a new tab ↗</a>
+          </> : <p>A working brief needs public sources only. Remove personal leads and uncheck “Include my note”. Keep the file under 64 KiB.</p>}
+        </details>
         {result && <p role="status">{result}</p>}
       </> : <>
         <div className="df-field-heading">

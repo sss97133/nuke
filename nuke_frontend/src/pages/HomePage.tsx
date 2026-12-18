@@ -3671,7 +3671,7 @@ export default function HomePage() {
       <Suspense fallback={<TabSkeleton />}>
         {activeTab === 'market' && (searchParams.get('view')==='sales' || searchParams.get('collection')==='listings'
           ? [marketPanels[2],marketPanels[0],marketPanels[1]] : marketPanels)}
-        {activeTab === 'garage' && <GarageTab dashboard={garage} />}
+        {activeTab === 'garage' && <GarageTab dashboard={garage} publishing={searchParams.get('publish') === 'concept'} />}
         {activeTab === 'feed' && <FeedPage />}
       </Suspense>
     </div>

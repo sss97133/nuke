@@ -56,8 +56,8 @@ function StartHere({ guest, remember, item, open, topic, choose }: {
       </>}
       {topic === 'Publish' && <>
         <h2>Share a build plan.</h2>
-        <p>Owners and restorers with publishing access can share a plan under Working concepts on a public vehicle profile.</p>
-        <PrefetchLink className="df-primary" onClick={remember} to="/?tab=garage">Open garage <ArrowRight size={17} /></PrefetchLink>
+        <p>Choose your car, then write or import a build plan. Owners and restorers with access can publish it under Working concepts.</p>
+        <PrefetchLink className="df-primary" onClick={remember} to="/?tab=garage&publish=concept">Choose a vehicle <ArrowRight size={17} /></PrefetchLink>
         {item && <div><button type="button" className="df-link" onClick={() => open(item, 'note')}>Draft a private note on this {item.make}</button></div>}
       </>}
       {topic === 'Agents' && <>

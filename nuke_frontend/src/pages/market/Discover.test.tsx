@@ -1941,6 +1941,7 @@ it('offers a guest a profile, a vehicle-specific research question and a private
   expect(panel.textContent).toContain('TestFlight');
   await click('.df-topics button:nth-child(2)');
   expect(panel.textContent).toContain('Working concepts');
+  expect(panel.querySelector('a')?.getAttribute('href')).toBe('/?tab=garage&publish=concept');
   expect(localStorage.length).toBe(0);
   expect(sessionStorage.length).toBe(0);
   await click('.df-start button.df-link');

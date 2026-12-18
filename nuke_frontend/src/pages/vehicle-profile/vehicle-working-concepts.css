@@ -1,5 +1,5 @@
 .vehicle-working-concepts { padding: var(--space-4, 16px); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-wrap: anywhere; }
-.vehicle-working-concepts, .vehicle-working-concepts article { scroll-margin-top: 7rem; }
+.vehicle-working-concepts, .vehicle-working-concepts article { scroll-margin-top: calc(var(--vp-sticky-top, 7rem) + 12px); }
 .vehicle-working-concepts header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 .vehicle-working-concepts h2, .vehicle-working-concepts h3 { margin: 0; }
 .vehicle-working-concepts form, .vehicle-working-concepts label { display: grid; gap: .5rem; }

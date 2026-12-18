@@ -26,6 +26,7 @@ function bidPlots(p: Page): BidPlot[] | undefined {
 }
 
 export type FieldSource = {
+  publicSource?: boolean;
   plots?: BidPlot[];
   title: string; label: string; saved: string; observed?: string; evidence?: string; writing?: string;
   links: { label: string; href: string }[]; sample?: AskSample; assessment?: boolean;
@@ -72,6 +73,7 @@ export function fieldSource(p: Page, choice: Choice): FieldSource | null {
   const { profile, listing, record } = sourcePaths(p.key, p.receipt?.observation);
   const original = sourceLink(p.source, p.url);
   if (!profile || !original?.startsWith('https:')) return null;
+  entry.publicSource = true;
   const archive = p.receipt?.archive;
   const earlier = archive?.earlier && sourceLink('bat', archive.earlier);
   if (earlier && !earlier.startsWith('https:')) return null;
@@ -170,4 +172,33 @@ export function fieldNoteFile(title: string, text: string, items: FieldSource[],
   }
   el(body, 'footer', fieldLimit);
   return html();
+}
+
+// A working brief can be imported on a different vehicle. These are references,
+// never a claim that the author owns a cited vehicle. Use plain text for
+// notebook content and generate Markdown links only for the public sources.
+export function workingBrief(title: string, text: string, items: FieldSource[]): string | null {
+  if (!title.trim() || /[\r\n\0]/.test(title) || !items.length) return null;
+  // Leave ordinary prices, dates and prose readable in the text editor.
+  const plain = (value: string) => value.replace(/[\\`*_\[\]<>~&]/g, '\\$&')
+    .replace(/^( {0,3})([#=+\-]|\d{1,9}[.)])/gm, (_, spaces, marker) => spaces + marker.slice(0, -1) + '\\' + marker.slice(-1));
+  const sections = ['# ' + plain(title), plain(text), '## Sources'];
+  for (const item of items) {
+    if (!item.publicSource || item.writing || !item.links.length) return null;
+    sections.push('### ' + plain(item.title), plain(item.label));
+    if (item.evidence) sections.push(plain(item.evidence));
+    if (item.assessment) sections.push('Nuke interpreted the ad. No independent inspection.');
+    if (item.plots) sections.push(...item.plots.map(plot => plain(plot.label)), 'Winning bids do not establish completed purchases.');
+    if (item.sample) sections.push(plain(sampleTitle(item.sample)), plain(sampleDetail(item.sample)), sampleLimit);
+    const links = [];
+    for (const { href, label } of item.links) {
+      let url;
+      try { url = new URL(href); } catch { return null; }
+      if (url.protocol !== 'https:' || url.username || url.password) return null;
+      links.push('[' + plain(label) + '](<' + url.href.replaceAll('&', '&amp;') + '>)');
+    }
+    sections.push(links.join(' · '), [item.observed && 'Observed ' + item.observed, 'Saved ' + item.saved].filter(Boolean).join(' · '));
+  }
+  const body = [...sections, fieldLimit].filter(Boolean).join('\n\n');
+  return !body.includes('\0') && new TextEncoder().encode(body).length <= 65536 ? body : null;
 }

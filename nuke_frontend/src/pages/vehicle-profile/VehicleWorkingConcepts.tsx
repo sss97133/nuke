@@ -161,6 +161,9 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
     {targeted && !data && !loadError && <p>Loading working concepts…</p>}
     {currentAnchorMissing && <p>This revision is no longer public.</p>}
     {targeted && data && !data.proposals.length && <p>No working concept is published for this vehicle.</p>}
+    {hash === '#working-concepts' && accountId && data && !data.can_publish && <p>
+      You don’t have publishing access here. A public vehicle profile and verified ownership or an active owner, co-owner or restorer role are required. <Link to="/?tab=garage&publish=concept">Choose another vehicle</Link>
+    </p>}
     {editing && <form onSubmit={e => { e.preventDefault(); void publish(false); }}>
       <div><label htmlFor={id + '-file'}>Import a working brief</label><input id={id + '-file'} type="file" accept=".md,.txt,text/plain,text/markdown" disabled={busy} onChange={e => { void importBrief(e.target.files?.[0]); e.target.value = ''; }} /></div>
       <div><label htmlFor={id + '-title'}>Concept title</label><input id={id + '-title'} value={title} maxLength={160} required disabled={busy} onChange={e => setTitle(e.target.value)} /></div>

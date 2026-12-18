@@ -49,8 +49,8 @@ export function portableNote(title: string) {
   return { doc, el, html: () => '<!doctype html>\n' + doc.documentElement.outerHTML };
 }
 
-export function downloadNote(content: string, filename: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/html;charset=utf-8' }));
+export function downloadNote(content: string, filename: string, format: 'html' | 'markdown' = 'html') {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/' + format + ';charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
