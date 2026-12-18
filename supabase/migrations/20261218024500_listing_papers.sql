@@ -17,28 +17,30 @@
 --   * One page shows the customer's name, phone and email unredacted. These tables have no column that can hold a
 --     person: a paper is a shop, a number, a date, a car and its jobs.
 --
---   listing_papers            new (grain: one document: sale event x vendor x document number). Kind, vendor, dates,
---                             total, the VIN and mileage printed on it, whether the VIN is the car's, whether it
---                             counts toward spend (a payment receipt that settles an invoice does not: settles_paper_id),
---                             disposition admitted | held with reasons. Append-only; supersession only.
+--   listing_papers            new (grain: one document: sale event x vendor x document number x kind). Kind, vendor,
+--                             dates, total, the VIN and mileage printed on it, whether that VIN is the car's (NULL when
+--                             either side is unknown), counts_as_spend, disposition admitted | held with reasons.
+--                             Append-only; supersession only.
 --   listing_paper_pages       new (grain: paper x gallery image, FK vehicle_images): which photos are its pages.
---                             An image is a page of one paper only.
 --   listing_paper_jobs        new (grain: paper x job group as the shop printed it): label, system_key FK
---                             receipt_line_systems, parts, labor, hours, total.
+--                             receipt_line_systems, parts, labor, hours, total. A declined job is not a job.
 --   record_listing_paper(sell_event, paper, pages, jobs, reader) -> jsonb   the one writer (service role). Refuses
 --                             with reasons; holds a paper whose jobs do not reconcile to its total (over 1% and over
---                             $1) or whose printed VIN is not the car's; a replay returns the landed row.
---   listing_paper_candidates  new (grain: one gallery image a detector scored as paper; PK image_id). The queue the
---                             cohort-wide read drains: state queued | read | not_paper. Written by
---                             queue_listing_paper_candidates(rows), service role.
+--                             $1) or whose printed VIN is not the car's; a replay returns the landed row. Invoices and
+--                             repair orders count by default; estimates, parts orders and other paper do not.
 --   vehicle_paper_spend(vehicle)  new reader (service role): per sale event, counted admitted papers dated inside
 --                             the resale span: papers, total, by system, first and last paper date, beside the
---                             seller's stated spend.
+--                             seller's stated spend. A payment receipt is not counted when a live invoice or repair
+--                             order of the same sale and vendor carries the same total, whichever landed first.
+--
+-- No queue table: which gallery images are paper is the image pipeline's existing question (image_pipeline_stages
+-- 'classifier' gives the document kind; 'receipt_ocr' applies_when document_like, written by
+-- record_image_stage_receipt). A reader of listing paper is a producer of that stage.
 --
 -- New tables only. Takes brief FK locks on vehicle_events, vehicles and vehicle_images.
--- REVERT: DROP FUNCTION public.vehicle_paper_spend(uuid), public.queue_listing_paper_candidates(jsonb),
+-- REVERT: DROP FUNCTION public.vehicle_paper_spend(uuid),
 --   public.record_listing_paper(uuid, jsonb, jsonb, jsonb, jsonb), public.guard_listing_paper();
---   DROP TABLE public.listing_paper_candidates, public.listing_paper_jobs, public.listing_paper_pages, public.listing_papers;
+--   DROP TABLE public.listing_paper_jobs, public.listing_paper_pages, public.listing_papers;
 
 BEGIN;
 SET LOCAL lock_timeout = '4s';
@@ -60,7 +62,6 @@ CREATE TABLE IF NOT EXISTS public.listing_papers (
   mileage_in       integer,
   mileage_out      integer,
   counts_as_spend  boolean NOT NULL,
-  settles_paper_id uuid REFERENCES public.listing_papers(id),
   disposition      text NOT NULL CHECK (disposition IN ('admitted','held')),
   held_reasons     text[] NOT NULL DEFAULT '{}',
   reader           jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -95,28 +96,15 @@ CREATE TABLE IF NOT EXISTS public.listing_paper_jobs (
   PRIMARY KEY (paper_id, job_no)
 );
 
-CREATE TABLE IF NOT EXISTS public.listing_paper_candidates (
-  image_id      uuid PRIMARY KEY REFERENCES public.vehicle_images(id),
-  sell_event_id uuid REFERENCES public.vehicle_events(id),
-  vehicle_id    uuid NOT NULL REFERENCES public.vehicles(id),
-  detector      text NOT NULL,
-  score         numeric(5,4) NOT NULL CHECK (score BETWEEN 0 AND 1),
-  state         text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','read','not_paper')),
-  queued_at     timestamptz NOT NULL DEFAULT now(),
-  decided_at    timestamptz
-);
-CREATE INDEX IF NOT EXISTS listing_paper_candidates_queue ON public.listing_paper_candidates (state, score DESC) WHERE state = 'queued';
-
 COMMENT ON TABLE public.listing_papers IS
   'One document a seller photographed into a sale listing (grain: sale event x vendor x document number x kind). Evidence about that car''s span, not the owner''s books. No person columns. Written only by record_listing_paper; append-only, supersession only.';
 COMMENT ON TABLE public.listing_paper_pages IS 'Which gallery images (vehicle_images) are the pages of a listing paper (grain: paper x page).';
 COMMENT ON TABLE public.listing_paper_jobs IS 'Job groups as the shop printed them on a listing paper (grain: paper x job), keyed to receipt_line_systems.';
-COMMENT ON TABLE public.listing_paper_candidates IS 'Gallery images a detector scored as paper (grain: image). The queue a paper reader drains; state queued | read | not_paper.';
 
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['listing_papers','listing_paper_pages','listing_paper_jobs','listing_paper_candidates'] LOOP
+  FOREACH t IN ARRAY ARRAY['listing_papers','listing_paper_pages','listing_paper_jobs'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon, authenticated, service_role', t);
     EXECUTE format('GRANT SELECT ON public.%I TO service_role', t);
@@ -172,7 +160,6 @@ DECLARE
   v_jobsum numeric;
   v_pvin   text := upper(NULLIF(btrim(d ->> 'vin_on_paper'), ''));
   v_match  boolean;
-  v_settle uuid := NULLIF(d ->> 'settles_paper_id', '')::uuid;
   v_counts boolean;
 BEGIN
   SELECT * INTO ev FROM public.vehicle_events e WHERE e.id = p_sell_event_id;
@@ -196,9 +183,6 @@ BEGIN
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(jobs) j WHERE NULLIF(j ->> 'total_usd', '') IS NULL OR char_length(coalesce(j ->> 'label', '')) < 2) THEN
     reasons := array_append(reasons, 'job_incomplete');
   END IF;
-  IF v_settle IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.listing_papers p WHERE p.id = v_settle AND p.sell_event_id = p_sell_event_id) THEN
-    reasons := array_append(reasons, 'settles_paper_unknown');
-  END IF;
   IF cardinality(reasons) > 0 THEN
     RETURN jsonb_build_object('disposition', 'refused', 'reasons', to_jsonb(reasons), 'writes', 0);
   END IF;
@@ -213,14 +197,13 @@ BEGIN
   END IF;
 
   SELECT upper(v.vin) INTO v_vin FROM public.vehicles v WHERE v.id = ev.vehicle_id;
-  v_match := CASE WHEN v_pvin IS NULL THEN NULL ELSE (v_vin IS NOT NULL AND v_pvin = v_vin) END;
+  v_match := CASE WHEN v_pvin IS NULL OR NULLIF(btrim(v_vin), '') IS NULL THEN NULL ELSE (v_pvin = btrim(v_vin)) END;
   IF v_match IS FALSE THEN held := array_append(held, 'vin_on_paper_is_not_this_car'); END IF;
   SELECT sum((j ->> 'total_usd')::numeric) INTO v_jobsum FROM jsonb_array_elements(jobs) j;
   IF v_jobsum IS NOT NULL AND abs(v_jobsum - v_total) > greatest(1, v_total * 0.01) AND NOT coalesce((d ->> 'total_is_partial')::boolean, false) THEN
     held := array_append(held, 'jobs_do_not_reconcile');
   END IF;
-  v_counts := (d ->> 'paper_kind') IN ('invoice','repair_order','parts_order','payment_receipt','estimate')
-              AND v_settle IS NULL AND coalesce((d ->> 'counts_as_spend')::boolean, true);
+  v_counts := coalesce((d ->> 'counts_as_spend')::boolean, (d ->> 'paper_kind') IN ('invoice','repair_order','payment_receipt'));
 
   IF existing IS NOT NULL THEN
     UPDATE public.listing_papers SET superseded_by = new_id, superseded_at = now() WHERE id = existing;
@@ -228,10 +211,10 @@ BEGIN
   PERFORM set_config('nuke.listing_paper_writer', new_id::text, true);
   INSERT INTO public.listing_papers (id, sell_event_id, vehicle_id, paper_kind, vendor_name, vendor_region, document_number,
     paper_date, total_usd, total_is_partial, vin_on_paper, vin_matches, mileage_in, mileage_out, counts_as_spend,
-    settles_paper_id, disposition, held_reasons, reader, read_at)
+    disposition, held_reasons, reader, read_at)
   VALUES (new_id, p_sell_event_id, ev.vehicle_id, d ->> 'paper_kind', btrim(d ->> 'vendor_name'), NULLIF(btrim(d ->> 'vendor_region'), ''),
     btrim(d ->> 'document_number'), (d ->> 'paper_date')::date, v_total, coalesce((d ->> 'total_is_partial')::boolean, false),
-    v_pvin, v_match, NULLIF(d ->> 'mileage_in', '')::integer, NULLIF(d ->> 'mileage_out', '')::integer, v_counts, v_settle,
+    v_pvin, v_match, NULLIF(d ->> 'mileage_in', '')::integer, NULLIF(d ->> 'mileage_out', '')::integer, v_counts,
     CASE WHEN cardinality(held) > 0 THEN 'held' ELSE 'admitted' END, held, coalesce(p_reader, '{}'::jsonb), (d ->> 'read_at')::timestamptz);
   INSERT INTO public.listing_paper_pages (paper_id, image_id, page_no)
     SELECT new_id, x.id::uuid, x.ord::smallint FROM jsonb_array_elements_text(pages) WITH ORDINALITY x(id, ord);
@@ -241,30 +224,14 @@ BEGIN
       FROM jsonb_array_elements(jobs) WITH ORDINALITY j(e, ord);
   PERFORM set_config('nuke.listing_paper_writer', '', true);
 
-  UPDATE public.listing_paper_candidates c SET state = 'read', decided_at = now()
-   WHERE c.image_id IN (SELECT x::uuid FROM jsonb_array_elements_text(pages) x) AND c.state = 'queued';
-
   RETURN jsonb_build_object('disposition', CASE WHEN cardinality(held) > 0 THEN 'held' ELSE 'admitted' END, 'paper_id', new_id,
     'held_reasons', to_jsonb(held), 'counts_as_spend', v_counts, 'duplicate', false,
     'writes', 1 + jsonb_array_length(pages) + jsonb_array_length(jobs));
 END $fn$;
 COMMENT ON FUNCTION public.record_listing_paper(uuid, jsonb, jsonb, jsonb, jsonb) IS
-  'The one writer of listing_papers, its pages and jobs. paper: paper_kind, vendor_name, vendor_region, document_number, paper_date, total_usd, total_is_partial, vin_on_paper, mileage_in, mileage_out, settles_paper_id, counts_as_spend, read_at, supersedes. pages: vehicle_images ids in page order. jobs: label, system_key, parts_usd, labor_usd, hours, total_usd. Refuses with reasons; holds on a VIN that is not the car''s or jobs that do not reconcile.';
+  'The one writer of listing_papers, its pages and jobs. paper: paper_kind, vendor_name, vendor_region, document_number, paper_date, total_usd, total_is_partial, vin_on_paper, mileage_in, mileage_out, counts_as_spend, read_at, supersedes. pages: vehicle_images ids in page order. jobs: label, system_key, parts_usd, labor_usd, hours, total_usd. Refuses with reasons; holds on a VIN that is not the car''s or jobs that do not reconcile.';
 REVOKE ALL ON FUNCTION public.record_listing_paper(uuid, jsonb, jsonb, jsonb, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.record_listing_paper(uuid, jsonb, jsonb, jsonb, jsonb) TO service_role;
-
-CREATE OR REPLACE FUNCTION public.queue_listing_paper_candidates(p_rows jsonb)
-RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $fn$
-  WITH ins AS (
-    INSERT INTO public.listing_paper_candidates (image_id, sell_event_id, vehicle_id, detector, score)
-    SELECT i.id, NULLIF(r ->> 'sell_event_id', '')::uuid, i.vehicle_id, r ->> 'detector', (r ->> 'score')::numeric
-      FROM jsonb_array_elements(p_rows) r JOIN public.vehicle_images i ON i.id = (r ->> 'image_id')::uuid
-     WHERE i.vehicle_id IS NOT NULL
-    ON CONFLICT (image_id) DO NOTHING RETURNING 1)
-  SELECT count(*)::integer FROM ins;
-$fn$;
-REVOKE ALL ON FUNCTION public.queue_listing_paper_candidates(jsonb) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.queue_listing_paper_candidates(jsonb) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.vehicle_paper_spend(p_vehicle_id uuid)
 RETURNS TABLE (sell_event_id uuid, bought_on date, sold_on date, papers integer, papers_held integer, paper_usd numeric,
@@ -275,7 +242,12 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, public AS $fn
     SELECT lp.*, sp.bought_on, sp.sold_on FROM public.listing_papers lp JOIN sp ON sp.sell_event_id = lp.sell_event_id
      WHERE lp.vehicle_id = p_vehicle_id AND lp.superseded_by IS NULL
        AND lp.paper_date > sp.bought_on AND lp.paper_date <= sp.sold_on
-  ), c AS (SELECT * FROM p WHERE disposition = 'admitted' AND counts_as_spend),
+  ), c AS (
+    SELECT * FROM p WHERE p.disposition = 'admitted' AND p.counts_as_spend
+       AND NOT (p.paper_kind = 'payment_receipt' AND EXISTS (
+             SELECT 1 FROM p o WHERE o.sell_event_id = p.sell_event_id AND lower(o.vendor_name) = lower(p.vendor_name)
+                AND o.paper_kind IN ('invoice','repair_order') AND o.disposition = 'admitted' AND o.total_usd = p.total_usd))
+  ),
   sys AS (
     SELECT c.sell_event_id, coalesce(j.system_key, 'unkeyed') AS k, sum(j.total_usd) AS usd
       FROM c JOIN public.listing_paper_jobs j ON j.paper_id = c.id GROUP BY 1, 2
