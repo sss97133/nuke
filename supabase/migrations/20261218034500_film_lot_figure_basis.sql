@@ -1,7 +1,10 @@
 -- A lot figure is not a fee-excluded USD number just because the column is registered.
 -- winning_bid is the stored result. It may be cited only when that row's price_basis
 -- is hammer. hammer_price may be cited when the row carries a hammer, including one
--- derived from a gross result. Either way the conflict flag is off, and the currency
+-- derived from a gross result. The lot has to be a sale: auction_events.outcome sold,
+-- or vehicle_events.event_status sold. price_kind is null on the hammer rows already
+-- marked sold (244452 auction rows, read 2026-12-18), so a null kind still passes;
+-- a set kind other than sale does not. The conflict flag is off, and the currency
 -- is USD or an fx_to_usd rate is stored. A missing lot fails closed.
 --
 -- REVERT: restore fees = 'excluded' on the three lot columns, restore the fees check,
@@ -17,17 +20,17 @@ ALTER TABLE public.film_figure_columns
 
 UPDATE public.film_figure_columns
    SET fees = 'row',
-       purpose = 'The stored result on one lot. Cited only when that row''s price_basis is hammer, the conflict flag is off, and the currency is USD or an fx_to_usd rate is stored.'
+       purpose = 'The stored result on one lot. Cited only when the lot is a sale, price_basis is hammer, the conflict flag is off, and the currency is USD or an fx_to_usd rate is stored. A null price_kind still passes; any other kind does not.'
  WHERE column_key = 'auction_events.winning_bid';
 
 UPDATE public.film_figure_columns
    SET fees = 'row',
-       purpose = 'The hammer on one auction lot, including a hammer derived from a gross result. Cited only when the hammer is present, the basis is hammer or gross_incl_premium, the conflict flag is off, and the currency is USD or an fx_to_usd rate is stored.'
+       purpose = 'The hammer on one auction lot, including a hammer derived from a gross result. Cited only when the lot is a sale, the hammer is present, the basis is hammer or gross_incl_premium, the conflict flag is off, and the currency is USD or an fx_to_usd rate is stored. A null price_kind still passes; any other kind does not.'
  WHERE column_key = 'auction_events.hammer_price';
 
 UPDATE public.film_figure_columns
    SET fees = 'row',
-       purpose = 'The hammer on one vehicle event. Cited only when the hammer is present, the basis is hammer or gross_incl_premium, the conflict flag is off, and the currency is USD or an fx_to_usd rate is stored.'
+       purpose = 'The hammer on one vehicle event. Cited only when the event is a sale, the hammer is present, the basis is hammer or gross_incl_premium, the conflict flag is off, and the currency is USD or an fx_to_usd rate is stored. A null price_kind still passes; any other kind does not.'
  WHERE column_key = 'vehicle_events.hammer_price';
 
 CREATE OR REPLACE FUNCTION public.film_lot_figure_rule(
@@ -37,13 +40,17 @@ CREATE OR REPLACE FUNCTION public.film_lot_figure_rule(
   p_currency text,
   p_fx numeric,
   p_has_winning boolean,
-  p_has_hammer boolean
+  p_has_hammer boolean,
+  p_sold boolean,
+  p_kind text
 ) RETURNS text
 LANGUAGE sql
 IMMUTABLE
 SET search_path = public, pg_temp
 AS $$
   SELECT CASE
+    WHEN p_sold IS NOT TRUE THEN 'figure_not_sale'
+    WHEN p_kind IS NOT NULL AND p_kind IS DISTINCT FROM 'sale' THEN 'figure_not_sale'
     WHEN p_conflict IS TRUE THEN 'figure_basis_conflict'
     WHEN p_column = 'winning_bid' AND p_basis IS DISTINCT FROM 'hammer' THEN 'figure_not_hammer'
     WHEN p_column = 'winning_bid' AND p_has_winning IS NOT TRUE THEN 'figure_value_missing'
@@ -74,6 +81,8 @@ DECLARE
   v_fx numeric;
   v_has_winning boolean;
   v_has_hammer boolean;
+  v_sold boolean;
+  v_kind text;
   v_rule text;
 BEGIN
   IF p_relation NOT IN ('auction_events', 'vehicle_events') THEN
@@ -92,14 +101,18 @@ BEGIN
   END;
   IF p_relation = 'auction_events' THEN
     SELECT e.price_basis, e.price_basis_conflict IS TRUE, e.currency_code, e.fx_to_usd,
-           e.winning_bid IS NOT NULL, e.hammer_price IS NOT NULL
-      INTO v_basis, v_conflict, v_currency, v_fx, v_has_winning, v_has_hammer
+           e.winning_bid IS NOT NULL, e.hammer_price IS NOT NULL,
+           e.outcome = 'sold', e.price_kind
+      INTO v_basis, v_conflict, v_currency, v_fx, v_has_winning, v_has_hammer,
+           v_sold, v_kind
       FROM auction_events e
      WHERE e.id = v_id;
   ELSE
     SELECT e.price_basis, e.price_basis_conflict IS TRUE, e.currency_code, e.fx_to_usd,
-           false, e.hammer_price IS NOT NULL
-      INTO v_basis, v_conflict, v_currency, v_fx, v_has_winning, v_has_hammer
+           false, e.hammer_price IS NOT NULL,
+           e.event_status = 'sold', e.price_kind
+      INTO v_basis, v_conflict, v_currency, v_fx, v_has_winning, v_has_hammer,
+           v_sold, v_kind
       FROM vehicle_events e
      WHERE e.id = v_id;
   END IF;
@@ -110,7 +123,8 @@ BEGIN
     RETURN;
   END IF;
   v_rule := public.film_lot_figure_rule(
-    p_column, v_basis, v_conflict, v_currency, v_fx, v_has_winning, v_has_hammer);
+    p_column, v_basis, v_conflict, v_currency, v_fx, v_has_winning, v_has_hammer,
+    v_sold, v_kind);
   IF v_rule IS NOT NULL THEN
     rule := v_rule;
     detail := coalesce(v_basis::text, 'unset');
@@ -247,16 +261,16 @@ AS $$
   ORDER BY 1, 3;
 $$;
 
-COMMENT ON FUNCTION public.film_lot_figure_rule(text, public.price_basis_t, boolean, text, numeric, boolean, boolean) IS
-  'Whether one lot figure is a fee-excluded number in USD. winning_bid requires basis hammer. hammer_price requires a hammer on a hammer or gross row. Conflict fails. Currency must be USD, or a non-USD row must carry fx_to_usd.';
+COMMENT ON FUNCTION public.film_lot_figure_rule(text, public.price_basis_t, boolean, text, numeric, boolean, boolean, boolean, text) IS
+  'Whether one lot figure is a sold, fee-excluded number in USD. The lot must be a sale. A null price_kind still passes; any other kind fails. winning_bid requires basis hammer. hammer_price requires a hammer on a hammer or gross row. Conflict fails. Currency must be USD, or a non-USD row must carry fx_to_usd.';
 COMMENT ON FUNCTION public.film_lot_row_rule(text, text, text) IS
   'Resolves a lot figure_row to auction_events or vehicle_events and returns film_lot_figure_rule. A missing or non-uuid row is figure_row_unresolved. Does not return the amount.';
 COMMENT ON FUNCTION public.film_form_violations(jsonb) IS
-  'A fireship plan fails closed. Checks beat order, one clause, a spoken number only on a beat that names its column, and that a lot figure is a hammer in USD on a real row. Also returns film_plan_violations. An empty result is the only pass.';
+  'A fireship plan fails closed. Checks beat order, one clause, a spoken number only on a beat that names its column, and that a lot figure is a sale and a hammer in USD on a real row. Also returns film_plan_violations. An empty result is the only pass.';
 
-REVOKE ALL ON FUNCTION public.film_lot_figure_rule(text, public.price_basis_t, boolean, text, numeric, boolean, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.film_lot_figure_rule(text, public.price_basis_t, boolean, text, numeric, boolean, boolean, boolean, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.film_lot_row_rule(text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.film_lot_figure_rule(text, public.price_basis_t, boolean, text, numeric, boolean, boolean) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.film_lot_figure_rule(text, public.price_basis_t, boolean, text, numeric, boolean, boolean, boolean, text) TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.film_lot_row_rule(text, text, text) TO anon, authenticated, service_role;
 
 DO $chk$
@@ -295,32 +309,43 @@ DECLARE
   }$g$;
   v_n int;
 BEGIN
-  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'USD', NULL, true, false) IS NOT NULL THEN
-    RAISE EXCEPTION 'a hammer USD winning bid must pass';
+  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'USD', NULL, true, false, true, NULL) IS NOT NULL THEN
+    RAISE EXCEPTION 'a sold hammer USD winning bid must pass';
   END IF;
-  IF public.film_lot_figure_rule('winning_bid', 'gross_incl_premium', false, 'USD', NULL, true, true)
+  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'USD', NULL, true, false, true, 'sale') IS NOT NULL THEN
+    RAISE EXCEPTION 'a sale-kind hammer must pass';
+  END IF;
+  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'USD', NULL, true, false, false, NULL)
+       IS DISTINCT FROM 'figure_not_sale' THEN
+    RAISE EXCEPTION 'an unsold lot must fail';
+  END IF;
+  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'USD', NULL, true, false, true, 'high_bid_unsold')
+       IS DISTINCT FROM 'figure_not_sale' THEN
+    RAISE EXCEPTION 'a high bid must fail';
+  END IF;
+  IF public.film_lot_figure_rule('winning_bid', 'gross_incl_premium', false, 'USD', NULL, true, true, true, 'sale')
        IS DISTINCT FROM 'figure_not_hammer' THEN
     RAISE EXCEPTION 'a gross winning bid must fail';
   END IF;
-  IF public.film_lot_figure_rule('winning_bid', 'hammer', true, 'USD', NULL, true, true)
+  IF public.film_lot_figure_rule('winning_bid', 'hammer', true, 'USD', NULL, true, true, true, NULL)
        IS DISTINCT FROM 'figure_basis_conflict' THEN
     RAISE EXCEPTION 'a conflicted row must fail';
   END IF;
-  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'EUR', NULL, true, true)
+  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'EUR', NULL, true, true, true, NULL)
        IS DISTINCT FROM 'figure_not_usd' THEN
     RAISE EXCEPTION 'a non-USD row without a rate must fail';
   END IF;
-  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'EUR', 1, true, true) IS NOT NULL THEN
+  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'EUR', 1, true, true, true, NULL) IS NOT NULL THEN
     RAISE EXCEPTION 'a non-USD row with a rate must pass';
   END IF;
-  IF public.film_lot_figure_rule('hammer_price', 'gross_incl_premium', false, 'USD', NULL, false, true) IS NOT NULL THEN
+  IF public.film_lot_figure_rule('hammer_price', 'gross_incl_premium', false, 'USD', NULL, false, true, true, NULL) IS NOT NULL THEN
     RAISE EXCEPTION 'a derived hammer must pass';
   END IF;
-  IF public.film_lot_figure_rule('hammer_price', 'unknown', false, 'USD', NULL, false, true)
+  IF public.film_lot_figure_rule('hammer_price', 'unknown', false, 'USD', NULL, false, true, true, NULL)
        IS DISTINCT FROM 'figure_no_hammer' THEN
     RAISE EXCEPTION 'an unknown basis must not supply a hammer';
   END IF;
-  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'USD', NULL, false, true)
+  IF public.film_lot_figure_rule('winning_bid', 'hammer', false, 'USD', NULL, false, true, true, NULL)
        IS DISTINCT FROM 'figure_value_missing' THEN
     RAISE EXCEPTION 'a hammer row with no stored result must fail';
   END IF;
