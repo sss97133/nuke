@@ -514,18 +514,25 @@ BEGIN
     ) THEN
       RAISE EXCEPTION 'film day % already has another piece', NEW.due_on;
     END IF;
-  ELSIF NOT EXISTS (
-    SELECT 1
-      FROM film_publish_due d
-      JOIN film_publish_slots s ON s.slot_key = d.slot_key
-     WHERE d.due_on = NEW.due_on
-       AND s.form_key = v_form
-       AND s.active
-       AND d.status IN ('assigned', 'posted', 'missed')
-       AND d.piece_key IS NOT NULL
-  ) THEN
-    DELETE FROM film_form_days
-     WHERE form_key = v_form AND due_on = NEW.due_on;
+  ELSE
+    -- The day row is the lock. The second release waits, then sees the first.
+    PERFORM 1
+      FROM film_form_days
+     WHERE form_key = v_form AND due_on = NEW.due_on
+     FOR UPDATE;
+    IF NOT EXISTS (
+      SELECT 1
+        FROM film_publish_due d
+        JOIN film_publish_slots s ON s.slot_key = d.slot_key
+       WHERE d.due_on = NEW.due_on
+         AND s.form_key = v_form
+         AND s.active
+         AND d.status IN ('assigned', 'posted', 'missed')
+         AND d.piece_key IS NOT NULL
+    ) THEN
+      DELETE FROM film_form_days
+       WHERE form_key = v_form AND due_on = NEW.due_on;
+    END IF;
   END IF;
   RETURN NULL;
 END
@@ -1208,5 +1215,25 @@ BEGIN
   IF (SELECT count(*) FROM film_pieces) <> 0 THEN
     RAISE EXCEPTION 'the post probe must roll back';
   END IF;
+
+  BEGIN
+    INSERT INTO film_pieces (piece_key, form_key, status, plan, run_id)
+    VALUES ('probe_a', 'fireship', 'approved', v_good, 'film-form-clock-probe');
+    PERFORM public.film_assign_slot('probe_a', 'shorts-daily', DATE '2099-01-02');
+    PERFORM public.film_assign_slot('probe_a', 'reels-daily', DATE '2099-01-02');
+    UPDATE film_pieces SET status = 'pulled' WHERE piece_key = 'probe_a';
+    IF EXISTS (
+      SELECT 1 FROM film_form_days
+       WHERE form_key = 'fireship' AND due_on = DATE '2099-01-02'
+    ) THEN
+      RAISE EXCEPTION 'pulling the piece must release the day';
+    END IF;
+    RAISE EXCEPTION 'rollback pull probe';
+  EXCEPTION
+    WHEN raise_exception THEN
+      IF SQLERRM IS DISTINCT FROM 'rollback pull probe' THEN
+        RAISE;
+      END IF;
+  END;
 END
 $chk$;
