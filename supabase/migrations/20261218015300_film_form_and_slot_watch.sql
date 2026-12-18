@@ -12,13 +12,18 @@
 -- low_usd, high_usd, and the quote), not a figure of this form, so the evidence beat
 -- keeps it as a quote.
 --
--- The channel is YouTube. place channel is the full-length video. place reel is the YouTube
--- short. place crosspost is the same short on Instagram and TikTok. The thirteen films already
--- rendered are reels, so they queue on the reel and its crossposts, not on the channel slot.
--- The full-length form has no beats yet: a plan against it fails form_unset, and the slot
--- stays inactive so the watch does not open an empty day.
+-- Four platforms, one contract. youtube and youtube_shorts both call videos.insert.
+-- instagram_reels is a container then media_publish. tiktok is creator info, then video init.
+-- film_publish(cut, slot) is the only gate, and it refuses every platform the same way.
+-- It does not call the platform. No publish token is stored. The Instagram token on
+-- instagram-connect is instagram_business_basic, which cannot publish.
 --
--- The reel clock is 17:05 America/Los_Angeles, every day. That minute is not an audience
+-- The thirteen rendered films are shorts, so they queue on youtube_shorts, instagram_reels
+-- and tiktok together. The full-length form has no beats yet: a plan against it fails
+-- form_unset, and that slot stays inactive so the watch does not open an empty day.
+-- Inactive is the missing form, not a lower rank.
+--
+-- The short clock is 17:05 America/Los_Angeles, every day. That minute is not an audience
 -- optimum. Read 2026-12-18: social_posts held 6 rows, all platform x, and no impression count
 -- to rank an hour. The alarm fires when an approved cut misses its minute. A developed cut
 -- waits. The minute moves only from views.
@@ -73,10 +78,22 @@ CREATE TABLE IF NOT EXISTS public.film_pieces (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS public.film_platform_apis (
+  platform text PRIMARY KEY CHECK (platform IN ('youtube', 'youtube_shorts', 'instagram_reels', 'tiktok')),
+  http_method text NOT NULL CHECK (http_method = 'POST'),
+  init_endpoint text NOT NULL CHECK (init_endpoint ~ '^https://'),
+  publish_endpoint text CHECK (publish_endpoint IS NULL OR publish_endpoint ~ '^https://'),
+  scope text NOT NULL,
+  doc_url text NOT NULL CHECK (doc_url ~ '^https://'),
+  rule text NOT NULL CHECK (char_length(rule) >= 20),
+  run_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK ((publish_endpoint IS NULL) = (platform IN ('youtube', 'youtube_shorts')))
+);
+
 CREATE TABLE IF NOT EXISTS public.film_publish_slots (
   slot_key text PRIMARY KEY CHECK (slot_key ~ '^[a-z0-9_-]+$'),
-  platform text NOT NULL CHECK (platform IN ('youtube', 'youtube_shorts', 'instagram_reels', 'tiktok')),
-  place text NOT NULL CHECK (place IN ('channel', 'reel', 'crosspost')),
+  platform text NOT NULL REFERENCES public.film_platform_apis (platform),
   form_key text NOT NULL REFERENCES public.film_forms (form_key),
   iso_dow smallint CHECK (iso_dow BETWEEN 1 AND 7),
   local_time time NOT NULL,
@@ -85,17 +102,8 @@ CREATE TABLE IF NOT EXISTS public.film_publish_slots (
   alarm_when_empty boolean NOT NULL DEFAULT false,
   active boolean NOT NULL DEFAULT true,
   run_id text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  CHECK (
-    (place = 'channel' AND platform = 'youtube')
-    OR (place = 'reel' AND platform = 'youtube_shorts')
-    OR (place = 'crosspost' AND platform IN ('instagram_reels', 'tiktok'))
-  )
+  created_at timestamptz NOT NULL DEFAULT now()
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS film_publish_slots_one_channel_or_reel
-  ON public.film_publish_slots (place)
-  WHERE place IN ('channel', 'reel');
 
 CREATE TABLE IF NOT EXISTS public.film_publish_due (
   slot_key text NOT NULL REFERENCES public.film_publish_slots (slot_key),
@@ -124,8 +132,10 @@ COMMENT ON TABLE public.film_form_beats IS
   'One row per beat of a form. max_figures 0 forbids a number on the card and in the spoken line.';
 COMMENT ON TABLE public.film_pieces IS
   'A cut. status leaves draft only when film_form_violations returns no row. scheduled requires a slot assignment.';
+COMMENT ON TABLE public.film_platform_apis IS
+  'The publish call for each platform. Same columns. youtube and youtube_shorts are both videos.insert. instagram_reels is two calls. tiktok queries creator info, then inits the video. No token is stored here.';
 COMMENT ON TABLE public.film_publish_slots IS
-  'The posting clock. place channel is the YouTube full-length video. place reel is the YouTube short. place crosspost carries that same short. 17:05 America/Los_Angeles is the reel minute, not a measured best hour.';
+  'The posting clock. One row per platform, no rank. 17:05 America/Los_Angeles is the short minute, not a measured best hour. The full-length slot stays inactive until its form has beats.';
 COMMENT ON TABLE public.film_publish_due IS
   'One row per slot per local day once the minute has passed. missed is an assignment that was not posted within 40 minutes.';
 
@@ -166,20 +176,51 @@ VALUES
   ('fireship', 8, 'end',      0,  8, 'none',    'film-form-clock-20261218')
 ON CONFLICT (form_key, ord) DO NOTHING;
 
-INSERT INTO public.film_publish_slots
-  (slot_key, platform, place, form_key, local_time, tz, basis, alarm_when_empty, active, run_id)
+INSERT INTO public.film_platform_apis
+  (platform, http_method, init_endpoint, publish_endpoint, scope, doc_url, rule, run_id)
 VALUES
-  ('youtube-channel', 'youtube', 'channel', 'youtube_long', '17:05', 'America/Los_Angeles',
-   'YouTube channel, full length. Cadence unset: no full-length film is rendered and the form has no beats. Inactive so the watch does not open an empty day. The 17:05 minute belongs to the reel.',
+  ('youtube', 'POST',
+   'https://youtube.googleapis.com/upload/youtube/v3/videos', NULL,
+   'https://www.googleapis.com/auth/youtube.upload',
+   'https://developers.google.com/youtube/data/reference/rest/v3/videos/insert',
+   'videos.insert with a media body and part=snippet,status. A metadata-only call is rejected. Same method as the short.',
+   'film-form-clock-20261218'),
+  ('youtube_shorts', 'POST',
+   'https://youtube.googleapis.com/upload/youtube/v3/videos', NULL,
+   'https://www.googleapis.com/auth/youtube.upload',
+   'https://developers.google.com/youtube/data/reference/rest/v3/videos/insert',
+   'videos.insert with a media body and part=snippet,status. Same method as the full-length video. The form decides which.',
+   'film-form-clock-20261218'),
+  ('instagram_reels', 'POST',
+   'https://graph.instagram.com/{ig-user-id}/media',
+   'https://graph.instagram.com/{ig-user-id}/media_publish',
+   'instagram_business_content_publish',
+   'https://developers.facebook.com/documentation/instagram-platform/content-publishing',
+   'Create the container with media_type=REELS, then media_publish with creation_id. instagram_business_basic cannot publish.',
+   'film-form-clock-20261218'),
+  ('tiktok', 'POST',
+   'https://open.tiktokapis.com/v2/post/publish/creator_info/query/',
+   'https://open.tiktokapis.com/v2/post/publish/video/init/',
+   'video.publish',
+   'https://developers.tiktok.com/docs/en/content-posting-api-reference-direct-post',
+   'Query creator info first. privacy_level must be one of privacy_level_options. Then init the video. The file goes to the upload_url init returns.',
+   'film-form-clock-20261218')
+ON CONFLICT (platform) DO NOTHING;
+
+INSERT INTO public.film_publish_slots
+  (slot_key, platform, form_key, local_time, tz, basis, alarm_when_empty, active, run_id)
+VALUES
+  ('youtube-channel', 'youtube', 'youtube_long', '17:05', 'America/Los_Angeles',
+   'Full-length YouTube. Same videos.insert as the short. Inactive because youtube_long has no beats and no film is rendered, so the watch does not open an empty day.',
    false, false, 'film-form-clock-20261218'),
-  ('shorts-daily', 'youtube_shorts', 'reel', 'fireship', '17:05', 'America/Los_Angeles',
-   'unmeasured. The YouTube reel, one cut at 17:05 America/Los_Angeles every day. social_posts held 6 rows, all x, with no impression count (2026-12-18).',
+  ('shorts-daily', 'youtube_shorts', 'fireship', '17:05', 'America/Los_Angeles',
+   'unmeasured. One short at 17:05 America/Los_Angeles every day. social_posts held 6 rows, all x, with no impression count (2026-12-18).',
    false, true, 'film-form-clock-20261218'),
-  ('reels-daily', 'instagram_reels', 'crosspost', 'fireship', '17:05', 'America/Los_Angeles',
-   'The same reel as shorts-daily, not a second film.',
+  ('reels-daily', 'instagram_reels', 'fireship', '17:05', 'America/Los_Angeles',
+   'Same minute, same cut, same gate as the YouTube short.',
    false, true, 'film-form-clock-20261218'),
-  ('tiktok-daily', 'tiktok', 'crosspost', 'fireship', '17:05', 'America/Los_Angeles',
-   'The same reel as shorts-daily, not a second film.',
+  ('tiktok-daily', 'tiktok', 'fireship', '17:05', 'America/Los_Angeles',
+   'Same minute, same cut, same gate as the YouTube short.',
    false, true, 'film-form-clock-20261218')
 ON CONFLICT (slot_key) DO NOTHING;
 
@@ -213,7 +254,7 @@ CREATE TABLE IF NOT EXISTS public.film_cut_slots (
 COMMENT ON TABLE public.film_cuts IS
   'A film already rendered. developed waits. approved means it may post at its minute. No amounts are stored here.';
 COMMENT ON TABLE public.film_cut_slots IS
-  'The day a developed film is due. The rendered films queue on the YouTube reel and its crossposts. The channel slot is full length and has none.';
+  'The day a developed film is due. The rendered shorts queue on youtube_shorts, instagram_reels and tiktok. The full-length slot has none.';
 
 INSERT INTO public.film_cuts (cut_key, series_key, ord, title, source_note, run_id) VALUES
   ('open',   'was-it-worth-it', 1,  'Where the money went',     'Same chassis at two auctions. Winning bids, fees excluded.', 'film-form-clock-20261218'),
@@ -573,18 +614,84 @@ COMMENT ON FUNCTION public.film_slot_watch() IS
 COMMENT ON FUNCTION public.film_slot_alarm() IS
   'Raises when a slot was missed in the last two local days, or when alarm_when_empty is on and today''s slot is still empty past the grace. Cron film-slot-alarm, hourly at :55. Service role only.';
 
+CREATE OR REPLACE FUNCTION public.film_publish(p_cut text, p_slot text)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_cut_status text;
+  v_active boolean;
+  v_platform text;
+  v_endpoint text;
+  v_queued boolean;
+  reasons text[] := '{}';
+BEGIN
+  IF coalesce(auth.role(), 'postgres') NOT IN ('service_role', 'postgres') THEN
+    RAISE EXCEPTION 'film_publish: service admission required' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT s.active, s.platform, a.init_endpoint
+    INTO v_active, v_platform, v_endpoint
+    FROM film_publish_slots s
+    JOIN film_platform_apis a ON a.platform = s.platform
+   WHERE s.slot_key = p_slot;
+  IF v_platform IS NULL THEN
+    reasons := array_append(reasons, 'slot_unknown');
+  ELSE
+    IF NOT v_active THEN
+      reasons := array_append(reasons, 'slot_inactive');
+    END IF;
+  END IF;
+
+  SELECT status INTO v_cut_status FROM film_cuts WHERE cut_key = p_cut;
+  IF v_cut_status IS NULL THEN
+    reasons := array_append(reasons, 'cut_unknown');
+  ELSIF v_cut_status IS DISTINCT FROM 'approved' THEN
+    reasons := array_append(reasons, 'cut_not_approved');
+  END IF;
+
+  IF v_platform IS NOT NULL THEN
+    SELECT EXISTS (
+      SELECT 1 FROM film_cut_slots cs
+       WHERE cs.cut_key = p_cut AND cs.slot_key = p_slot AND cs.status = 'queued'
+    ) INTO v_queued;
+    IF NOT v_queued THEN
+      reasons := array_append(reasons, 'not_queued');
+    END IF;
+  END IF;
+
+  -- The same refusal on every platform. instagram-connect's token is a read scope.
+  reasons := array_append(reasons, 'no_publish_credential');
+
+  RETURN jsonb_build_object(
+    'disposition', 'refused',
+    'platform', v_platform,
+    'endpoint', v_endpoint,
+    'reasons', to_jsonb(reasons));
+END
+$$;
+
+COMMENT ON FUNCTION public.film_publish(text, text) IS
+  'The one publish gate. Same arguments and the same refusal for youtube, youtube_shorts, instagram_reels and tiktok. Does not call the platform and does not write social_posts. no_publish_credential stays until a publish token exists; a read token is not one.';
+
 REVOKE ALL ON FUNCTION public.film_assign_slot(text, text, date) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.film_mark_posted(text, date, uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.film_slot_watch() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.film_slot_alarm() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.film_publish(text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.film_assign_slot(text, text, date) TO service_role;
 GRANT EXECUTE ON FUNCTION public.film_mark_posted(text, date, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.film_slot_watch() TO service_role;
 GRANT EXECUTE ON FUNCTION public.film_slot_alarm() TO service_role;
+GRANT EXECUTE ON FUNCTION public.film_publish(text, text) TO service_role;
 
 ALTER TABLE public.film_figure_columns ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_forms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_form_beats ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.film_platform_apis ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_publish_slots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_pieces ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_publish_due ENABLE ROW LEVEL SECURITY;
@@ -594,7 +701,7 @@ ALTER TABLE public.film_cut_slots ENABLE ROW LEVEL SECURITY;
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['film_figure_columns', 'film_forms', 'film_form_beats', 'film_publish_slots', 'film_cuts', 'film_cut_slots'] LOOP
+  FOREACH t IN ARRAY ARRAY['film_figure_columns', 'film_forms', 'film_form_beats', 'film_platform_apis', 'film_publish_slots', 'film_cuts', 'film_cut_slots'] LOOP
     EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_read', t);
     EXECUTE format('CREATE POLICY %I ON public.%I FOR SELECT TO anon, authenticated USING (true)', t || '_read', t);
     EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', t);
@@ -701,6 +808,7 @@ BEGIN
   IF has_function_privilege('anon', 'public.film_slot_watch()', 'EXECUTE')
      OR has_function_privilege('anon', 'public.film_slot_alarm()', 'EXECUTE')
      OR has_function_privilege('anon', 'public.film_assign_slot(text,text,date)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.film_publish(text,text)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.film_slot_watch()', 'EXECUTE') THEN
     RAISE EXCEPTION 'slot writers must be service_role only';
   END IF;
@@ -722,16 +830,35 @@ BEGIN
   IF (SELECT status FROM film_cuts WHERE cut_key = 'open') <> 'developed' THEN
     RAISE EXCEPTION 'a rendered cut stays developed until it is approved';
   END IF;
-  IF (SELECT place FROM film_publish_slots WHERE slot_key = 'youtube-channel') IS DISTINCT FROM 'channel'
-     OR (SELECT platform FROM film_publish_slots WHERE slot_key = 'youtube-channel') IS DISTINCT FROM 'youtube'
-     OR (SELECT active FROM film_publish_slots WHERE slot_key = 'youtube-channel') THEN
-    RAISE EXCEPTION 'the channel slot is full-length YouTube and stays off the daily reel clock';
+  IF (SELECT count(*) FROM film_platform_apis) <> 4 THEN
+    RAISE EXCEPTION 'expected one api row for each platform';
+  END IF;
+  IF (SELECT count(DISTINCT init_endpoint) FROM film_platform_apis
+       WHERE platform IN ('youtube', 'youtube_shorts')) <> 1 THEN
+    RAISE EXCEPTION 'full-length and shorts must share videos.insert';
+  END IF;
+  IF (SELECT publish_endpoint FROM film_platform_apis WHERE platform = 'instagram_reels')
+       IS DISTINCT FROM 'https://graph.instagram.com/{ig-user-id}/media_publish'
+     OR (SELECT publish_endpoint FROM film_platform_apis WHERE platform = 'tiktok')
+       IS DISTINCT FROM 'https://open.tiktokapis.com/v2/post/publish/video/init/' THEN
+    RAISE EXCEPTION 'instagram and tiktok publish calls drifted';
+  END IF;
+  IF (SELECT active FROM film_publish_slots WHERE slot_key = 'youtube-channel') THEN
+    RAISE EXCEPTION 'the full-length slot stays inactive until its form has beats';
   END IF;
   IF EXISTS (SELECT 1 FROM film_cut_slots WHERE slot_key = 'youtube-channel') THEN
     RAISE EXCEPTION 'a short must not queue on the full-length slot';
   END IF;
-  IF (SELECT place FROM film_publish_slots WHERE slot_key = 'shorts-daily') IS DISTINCT FROM 'reel' THEN
-    RAISE EXCEPTION 'the rendered films are the YouTube reel';
+  IF (SELECT film_publish('open', 'shorts-daily')->'reasons')
+       IS DISTINCT FROM (SELECT film_publish('open', 'reels-daily')->'reasons')
+     OR (SELECT film_publish('open', 'shorts-daily')->'reasons')
+       IS DISTINCT FROM (SELECT film_publish('open', 'tiktok-daily')->'reasons') THEN
+    RAISE EXCEPTION 'the three short platforms must refuse a developed cut for the same reasons';
+  END IF;
+  IF NOT ((SELECT film_publish('open', 'shorts-daily')->'reasons') ? 'cut_not_approved'
+      AND (SELECT film_publish('open', 'shorts-daily')->'reasons') ? 'no_publish_credential')
+     OR (SELECT film_publish('open', 'shorts-daily')->>'disposition') IS DISTINCT FROM 'refused' THEN
+    RAISE EXCEPTION 'a developed cut is refused, and nothing is posted';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-watch')
      OR NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-alarm') THEN
