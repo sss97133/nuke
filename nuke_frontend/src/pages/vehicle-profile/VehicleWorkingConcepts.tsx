@@ -105,10 +105,21 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
     if (header) observer.observe(header);
     // Desktop has its own scrolling column. A late seller description can
     // displace the heading without resizing the column or the page.
-    const visibility = typeof IntersectionObserver === 'undefined' ? null :
-      new IntersectionObserver(correct, { threshold: 1, rootMargin: '0px 0px -64px 0px' });
-    visibility?.observe(target.querySelector('h2, h3') ?? target);
-    const stop = () => { observer.disconnect(); visibility?.disconnect(); controller.abort(); };
+    const column = target.closest('.vp-col-left');
+    const watchPreceding = () => {
+      if (!column || controller.signal.aborted) return;
+      for (const child of Array.from(column.children)) {
+        observer.observe(child);
+        if (child.contains(target)) break;
+      }
+      correct();
+    };
+    const children = new MutationObserver(watchPreceding);
+    if (column) {
+      watchPreceding();
+      children.observe(column, { childList: true });
+    }
+    const stop = () => { controller.abort(); observer.disconnect(); children.disconnect(); };
     for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
       window.addEventListener(event, stop, { passive: true, capture: true, signal: controller.signal });
     }
