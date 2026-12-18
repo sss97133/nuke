@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS public.film_pieces (
 
 CREATE TABLE IF NOT EXISTS public.film_platform_apis (
   platform text PRIMARY KEY CHECK (platform IN ('youtube', 'youtube_shorts', 'instagram_reels', 'tiktok')),
+  evidence_platform text NOT NULL CHECK (evidence_platform IN ('youtube', 'instagram', 'tiktok')),
   http_method text NOT NULL CHECK (http_method = 'POST'),
   init_endpoint text NOT NULL CHECK (init_endpoint ~ '^https://'),
   publish_endpoint text CHECK (publish_endpoint IS NULL OR publish_endpoint ~ '^https://'),
@@ -88,7 +89,12 @@ CREATE TABLE IF NOT EXISTS public.film_platform_apis (
   rule text NOT NULL CHECK (char_length(rule) >= 20),
   run_id text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  CHECK ((publish_endpoint IS NULL) = (platform IN ('youtube', 'youtube_shorts')))
+  CHECK ((publish_endpoint IS NULL) = (platform IN ('youtube', 'youtube_shorts'))),
+  CHECK (
+    (platform IN ('youtube', 'youtube_shorts') AND evidence_platform = 'youtube')
+    OR (platform = 'instagram_reels' AND evidence_platform = 'instagram')
+    OR (platform = 'tiktok' AND evidence_platform = 'tiktok')
+  )
 );
 
 CREATE TABLE IF NOT EXISTS public.film_publish_slots (
@@ -124,6 +130,10 @@ CREATE TABLE IF NOT EXISTS public.film_publish_due (
   )
 );
 
+CREATE UNIQUE INDEX film_publish_due_one_post
+  ON public.film_publish_due (social_post_id)
+  WHERE social_post_id IS NOT NULL;
+
 COMMENT ON TABLE public.film_figure_columns IS
   'Columns a film may print as a figure. one_lot is one auction lot; series is family_price_index. Fees excluded means the column is a winning bid or a hammer, not a gross. Seller-stated spend is testimony on reported_spend_statements, not a figure of this form.';
 COMMENT ON TABLE public.film_forms IS
@@ -133,7 +143,7 @@ COMMENT ON TABLE public.film_form_beats IS
 COMMENT ON TABLE public.film_pieces IS
   'A cut. status leaves draft only when film_form_violations returns no row. scheduled requires a slot assignment.';
 COMMENT ON TABLE public.film_platform_apis IS
-  'The publish call for each platform. Same columns. youtube and youtube_shorts are both videos.insert. instagram_reels is two calls. tiktok queries creator info, then inits the video. No token is stored here.';
+  'The publish call for each platform. Same columns. youtube and youtube_shorts are both videos.insert and both require a social_posts row whose platform is youtube. instagram_reels requires instagram. tiktok requires tiktok. No token is stored here.';
 COMMENT ON TABLE public.film_publish_slots IS
   'The posting clock. One row per platform, no rank. 17:05 America/Los_Angeles is the short minute, not a measured best hour. The full-length slot stays inactive until its form has beats.';
 COMMENT ON TABLE public.film_publish_due IS
@@ -187,28 +197,28 @@ VALUES
 ON CONFLICT (form_key, ord) DO NOTHING;
 
 INSERT INTO public.film_platform_apis
-  (platform, http_method, init_endpoint, publish_endpoint, scope, doc_url, rule, run_id)
+  (platform, evidence_platform, http_method, init_endpoint, publish_endpoint, scope, doc_url, rule, run_id)
 VALUES
-  ('youtube', 'POST',
+  ('youtube', 'youtube', 'POST',
    'https://youtube.googleapis.com/upload/youtube/v3/videos', NULL,
    'https://www.googleapis.com/auth/youtube.upload',
    'https://developers.google.com/youtube/data/reference/rest/v3/videos/insert',
    'videos.insert with a media body and part=snippet,status. A metadata-only call is rejected. Same method as the short.',
    'film-form-clock-20261218'),
-  ('youtube_shorts', 'POST',
+  ('youtube_shorts', 'youtube', 'POST',
    'https://youtube.googleapis.com/upload/youtube/v3/videos', NULL,
    'https://www.googleapis.com/auth/youtube.upload',
    'https://developers.google.com/youtube/data/reference/rest/v3/videos/insert',
    'videos.insert with a media body and part=snippet,status. Same method as the full-length video. The form decides which.',
    'film-form-clock-20261218'),
-  ('instagram_reels', 'POST',
+  ('instagram_reels', 'instagram', 'POST',
    'https://graph.instagram.com/{ig-user-id}/media',
    'https://graph.instagram.com/{ig-user-id}/media_publish',
    'instagram_business_content_publish',
    'https://developers.facebook.com/documentation/instagram-platform/content-publishing',
    'Create the container with media_type=REELS, then media_publish with creation_id. instagram_business_basic cannot publish.',
    'film-form-clock-20261218'),
-  ('tiktok', 'POST',
+  ('tiktok', 'tiktok', 'POST',
    'https://open.tiktokapis.com/v2/post/publish/creator_info/query/',
    'https://open.tiktokapis.com/v2/post/publish/video/init/',
    'video.publish',
@@ -526,6 +536,32 @@ CREATE TRIGGER film_publish_due_one_piece
   AFTER INSERT OR UPDATE OF status, piece_key ON public.film_publish_due
   FOR EACH ROW EXECUTE FUNCTION public.film_publish_due_one_piece();
 
+CREATE OR REPLACE FUNCTION public.film_publish_due_post_platform()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF NEW.status = 'posted' AND NOT EXISTS (
+    SELECT 1
+      FROM social_posts p
+      JOIN film_publish_slots s ON s.slot_key = NEW.slot_key
+      JOIN film_platform_apis a ON a.platform = s.platform
+     WHERE p.id = NEW.social_post_id
+       AND p.platform = a.evidence_platform
+  ) THEN
+    RAISE EXCEPTION 'film_mark_posted: post platform does not match the slot';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS film_publish_due_post_platform ON public.film_publish_due;
+CREATE TRIGGER film_publish_due_post_platform
+  BEFORE INSERT OR UPDATE OF status, social_post_id ON public.film_publish_due
+  FOR EACH ROW EXECUTE FUNCTION public.film_publish_due_post_platform();
+
 CREATE OR REPLACE FUNCTION public.film_assign_slot(p_piece text, p_slot text, p_due date)
 RETURNS void
 LANGUAGE plpgsql
@@ -625,6 +661,9 @@ BEGIN
    FOR UPDATE;
   IF v_piece IS NULL THEN
     RAISE EXCEPTION 'film_mark_posted: % on % is not an assignment', p_slot, p_due;
+  END IF;
+  IF EXISTS (SELECT 1 FROM film_publish_due WHERE social_post_id = p_social_post) THEN
+    RAISE EXCEPTION 'film_mark_posted: post % already closed a slot', p_social_post;
   END IF;
   UPDATE film_publish_due
      SET status = 'posted', posted_at = now(), social_post_id = p_social_post
@@ -915,6 +954,7 @@ DECLARE
   v_n int;
   v_why text;
   v_due date;
+  v_post uuid;
 BEGIN
   IF to_regprocedure('public.film_form_violations(jsonb)') IS NULL THEN
     RAISE EXCEPTION 'film_form_violations missing';
@@ -1130,6 +1170,43 @@ BEGIN
   END IF;
   IF has_table_privilege('anon', 'public.film_form_days', 'SELECT') THEN
     RAISE EXCEPTION 'form days are not public';
+  END IF;
+
+  BEGIN
+    INSERT INTO film_pieces (piece_key, form_key, status, plan, run_id)
+    VALUES ('probe_a', 'fireship', 'approved', v_good, 'film-form-clock-probe');
+    PERFORM public.film_assign_slot('probe_a', 'shorts-daily', DATE '2099-01-01');
+    PERFORM public.film_assign_slot('probe_a', 'reels-daily', DATE '2099-01-01');
+    INSERT INTO social_posts (platform) VALUES ('x') RETURNING id INTO v_post;
+    BEGIN
+      PERFORM public.film_mark_posted('shorts-daily', DATE '2099-01-01', v_post);
+      RAISE EXCEPTION 'an x post must not close a youtube slot';
+    EXCEPTION
+      WHEN raise_exception THEN
+        IF SQLERRM NOT LIKE '%post platform%' THEN
+          RAISE;
+        END IF;
+    END;
+    INSERT INTO social_posts (platform) VALUES ('youtube') RETURNING id INTO v_post;
+    PERFORM public.film_mark_posted('shorts-daily', DATE '2099-01-01', v_post);
+    BEGIN
+      PERFORM public.film_mark_posted('reels-daily', DATE '2099-01-01', v_post);
+      RAISE EXCEPTION 'one post must not close a second slot';
+    EXCEPTION
+      WHEN raise_exception THEN
+        IF SQLERRM NOT LIKE '%already closed a slot%' THEN
+          RAISE;
+        END IF;
+    END;
+    RAISE EXCEPTION 'rollback post probe';
+  EXCEPTION
+    WHEN raise_exception THEN
+      IF SQLERRM IS DISTINCT FROM 'rollback post probe' THEN
+        RAISE;
+      END IF;
+  END;
+  IF (SELECT count(*) FROM film_pieces) <> 0 THEN
+    RAISE EXCEPTION 'the post probe must roll back';
   END IF;
 END
 $chk$;
