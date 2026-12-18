@@ -17,6 +17,8 @@ struct PhotoDaysView: View {
     var continueNote: String? = nil
     /// A sentence about what the read could see (limited access), shown under the counts.
     var note: String? = nil
+    /// Limited access: an empty read means nothing was picked, not an empty phone.
+    var limited = false
 
     @State private var picked: PickedDay?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -58,7 +60,7 @@ struct PhotoDaysView: View {
         List {
             Section {
                 if days.scanned == 0 {
-                    Text("No photos on this phone yet.")
+                    Text(limited ? "No photos picked for Nuke yet." : "No photos on this phone yet.")
                         .font(.title3.weight(.medium))
                 } else {
                     VStack(alignment: .leading, spacing: 2) {
@@ -311,6 +313,7 @@ struct PhotoDaysScreen: View {
     @State private var load: Load = .reading
     #if DEBUG
     @State private var locatedRead = 0
+    @State private var accessRead = "reading"
     #endif
 
     var body: some View {
@@ -332,7 +335,7 @@ struct PhotoDaysScreen: View {
                     }
                 }
             case .loaded(let days, let limited):
-                PhotoDaysView(days: days, note: limited ? "Only the photos you picked for Nuke are counted." : nil)
+                PhotoDaysView(days: days, note: limited ? "Only the photos you picked for Nuke are counted." : nil, limited: limited)
             }
         }
         .navigationTitle("Photo days")
@@ -343,10 +346,14 @@ struct PhotoDaysScreen: View {
         .onDisappear { PhotoDaysWire.screenDisappeared() }
         .background(PhotoDaysWire.LeavingMarker())  // window 1 ends when Back is tapped, before the screen below reloads
         .overlay(alignment: .topLeading) {
-            if FixtureBackend.isActive {  // how many photos with a time and a place the no-send check compares against
-                Text(" ").font(.caption2).frame(width: 1, height: 1)
-                    .accessibilityLabel("\(locatedRead)").accessibilityIdentifier("photodays.located")
-                    .allowsHitTesting(false)
+            if FixtureBackend.isActive {  // what the Photos grant was, and how many photos the no-send check compares against
+                VStack {
+                    Text(" ").font(.caption2).frame(width: 1, height: 1)
+                        .accessibilityLabel(accessRead).accessibilityIdentifier("photodays.access")
+                    Text(" ").font(.caption2).frame(width: 1, height: 1)
+                        .accessibilityLabel("\(locatedRead)").accessibilityIdentifier("photodays.located")
+                }
+                .allowsHitTesting(false)
             }
         }
         #endif
@@ -355,11 +362,22 @@ struct PhotoDaysScreen: View {
     private func read() async {
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status == .notDetermined { status = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
+        #if DEBUG
+        accessRead = switch status {
+        case .authorized: "authorized"
+        case .limited: "limited"
+        case .denied: "denied"
+        case .restricted: "restricted"
+        case .notDetermined: "notDetermined"
+        @unknown default: "unknown"
+        }
+        #endif
         guard status == .authorized || status == .limited else { load = .off; return }
         // Stored sites only: SiteStore.shared would pull server sites and geocode. Nothing here is sent.
         var read = await PhotoDaysReader.read(sites: sites ?? SiteStore.storedSites())
         #if DEBUG
-        if await DebugPhotoDaysSeed.seedIfNeeded(located: read.facts.filter(\.located).count) {
+        // Full access only: under limited access every seeded photo joins the selection, so it would never be enough.
+        if status == .authorized, await DebugPhotoDaysSeed.seedIfNeeded(located: read.facts.filter(\.located).count) {
             read = await PhotoDaysReader.read(sites: sites ?? SiteStore.storedSites())
         }
         locatedRead = PhotoDaysWire.screenRead(read.facts)

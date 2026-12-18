@@ -363,6 +363,11 @@ final class PhotoDaysTests: XCTestCase {
         }
         XCTAssertNil(PhotoDaysWords.locationHelp(PhotoDays.fold([fact("a", at(2024, 1, 2))], sites: [site], calendar: cal, now: now)))
         XCTAssertNil(PhotoDaysWords.locationHelp(PhotoDays.fold([], sites: [], calendar: cal, now: now)))
+        // Nothing read (an empty phone, or limited access with nothing picked): no claim about the photos' locations.
+        let none = PhotoDays.fold([], sites: [], calendar: cal, now: now)
+        XCTAssertFalse(PhotoDaysWords.footer(none, firstRun: false).contains("location"), PhotoDaysWords.footer(none, firstRun: false))
+        XCTAssertTrue(PhotoDaysWords.footer(PhotoDays.fold(unlocated, sites: [], calendar: cal, now: now), firstRun: false)
+            .contains("Your photos have no location"))
     }
 
     func testContinueNoteSaysWhatContinueStarts() {

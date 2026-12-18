@@ -325,7 +325,9 @@ enum PhotoDaysWords {
         switch days.basis {
         case .sites: return base + " Only photos at the sites you confirmed count."
         case .time(.noSites): return base
-        case .time(.noLocatedPhotos): return base + " Your photos have no location, so days are by date only."
+        case .time(.noLocatedPhotos):
+            // With nothing read there are no photos to lack a location (an empty phone, or limited access with none picked).
+            return days.scanned == 0 ? base : base + " Your photos have no location, so days are by date only."
         case .time(.noneAtSites): return base + " None of your photos fall inside your sites, so every dated photo counts."
         }
     }
