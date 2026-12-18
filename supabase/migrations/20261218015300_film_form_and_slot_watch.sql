@@ -8,8 +8,9 @@
 -- column: the card is the citation, the voice may say it. The two measure beats each cite one
 -- lot-grain money column (a winning bid or a hammer), and the same column may appear twice
 -- only on two different rows. The relative beat cites family_price_index, a series, not a
--- second copy of the lot. Seller-stated spend is not a figure: there is no spend column, so
--- it stays a quote.
+-- second copy of the lot. Seller-stated spend is testimony (reported_spend_statements:
+-- low_usd, high_usd, and the quote), not a figure of this form, so the evidence beat
+-- keeps it as a quote.
 --
 -- The clock is 17:05 America/Los_Angeles, every day, one cut on three surfaces. That minute
 -- is not an audience optimum. Read 2026-12-18: social_posts held 6 rows, all platform x, and
@@ -101,7 +102,7 @@ CREATE TABLE IF NOT EXISTS public.film_publish_due (
 );
 
 COMMENT ON TABLE public.film_figure_columns IS
-  'Columns a film may print as a figure. one_lot is one auction lot; series is family_price_index. Fees excluded means the column is a winning bid or a hammer, not a gross. Seller-stated spend is absent on purpose: it is a quote, not a figure.';
+  'Columns a film may print as a figure. one_lot is one auction lot; series is family_price_index. Fees excluded means the column is a winning bid or a hammer, not a gross. Seller-stated spend is testimony on reported_spend_statements, not a figure of this form.';
 COMMENT ON TABLE public.film_forms IS
   'The ordered cut. fireship is the first form: hook, subject, evidence, two measures, relative, turn, end.';
 COMMENT ON TABLE public.film_form_beats IS
@@ -328,7 +329,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION public.film_form_violations(jsonb) IS
-  'A fireship plan fails closed. Checks beat order, one clause, no number in the voice, and that each figure names a live film_figure_columns row of the beat''s grain. Also returns film_plan_violations. An empty result is the only pass.';
+  'A fireship plan fails closed. Checks beat order, one clause, a spoken number only on a beat that names its column, and that each figure names a live film_figure_columns row of the beat''s grain. Also returns film_plan_violations. An empty result is the only pass.';
 
 REVOKE ALL ON FUNCTION public.film_form_violations(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.film_form_violations(jsonb) TO anon, authenticated, service_role;
