@@ -35,10 +35,10 @@ INSERT INTO public.canonical_body_styles (canonical_name, display_name, vehicle_
 
 -- guardrail-allow(center-key-fk): vehicle_identity_evidence.vehicle_id and vehicle_vin_mismatch.vehicle_id: synthetic stub of the live table in a disposable test database
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, model text, vin text);
-CREATE TABLE public.vehicle_identity_evidence (id bigint PRIMARY KEY, vehicle_id uuid, category text, body_subtype text,
+CREATE TABLE public.vehicle_identity_evidence (id bigint PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), category text, body_subtype text,
   confidence integer NOT NULL DEFAULT 90, run_id text NOT NULL DEFAULT 'fixture', created_at timestamptz NOT NULL DEFAULT now(),
   retired_at timestamptz);
-CREATE TABLE public.vehicle_vin_mismatch (id bigint PRIMARY KEY, vehicle_id uuid, vin text, rule text, decoded_category text,
+CREATE TABLE public.vehicle_vin_mismatch (id bigint PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), vin text, rule text, decoded_category text,
   title_category text, confidence numeric, retired_at timestamptz);
 CREATE TABLE public.vehicle_type_category_compat (category text, canonical_vehicle_type text, is_default boolean NOT NULL DEFAULT false,
   retired_at timestamptz);
