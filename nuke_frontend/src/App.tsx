@@ -24,6 +24,7 @@ import { useAuth } from './hooks/useAuth';
 import { readBrandFamilyMap } from './pages/market/brandFamilyRead';
 import { isDiscoveryHome } from './lib/search/homeRoute';
 const Discover = React.lazy(() => import('./pages/market/Discover'));
+const Door = React.lazy(() => import('./pages/door/Door'));
 const HomePage = React.lazy(() => {
   // Start the map request while the rest of the homepage loads. Never prefetch
   // the market on a direct Feed, Garage or other tab visit.
@@ -63,10 +64,17 @@ function PageOpening() {
   return pathname === '/' && isDiscoveryHome(new URLSearchParams(search)) ? DiscoveryOpening : LazyFallback;
 }
 
-/** The front door opens on discovery. The market keeps its explicit addresses. */
+/** `/` is the door. A find, a notebook, the archive, and projects keep the reader. */
 function HomeGate() {
   const { user, loading } = useAuth();
   const params = new URLSearchParams(useLocation().search);
+  if (isDiscoveryHome(params) && !params.get('tab') && !params.get('find')) {
+    return (
+      <Suspense fallback={DiscoveryOpening}>
+        <AppLayout><Door /></AppLayout>
+      </Suspense>
+    );
+  }
   if (isDiscoveryHome(params)) {
     return (
       <Suspense fallback={DiscoveryOpening}>
