@@ -139,6 +139,16 @@ COMMENT ON TABLE public.film_publish_slots IS
 COMMENT ON TABLE public.film_publish_due IS
   'One row per slot per local day once the minute has passed. missed is an assignment that was not posted within 40 minutes.';
 
+CREATE TABLE IF NOT EXISTS public.film_form_days (
+  form_key text NOT NULL REFERENCES public.film_forms (form_key),
+  due_on date NOT NULL,
+  piece_key text NOT NULL REFERENCES public.film_pieces (piece_key),
+  PRIMARY KEY (form_key, due_on)
+);
+
+COMMENT ON TABLE public.film_form_days IS
+  'One piece for a form on a local day. The primary key is the lock the slot rows share, so two films cannot take the same day.';
+
 INSERT INTO public.film_figure_columns
   (column_key, relation_name, column_name, grain, unit, fees, purpose, run_id)
 VALUES
@@ -466,6 +476,56 @@ CREATE TRIGGER film_piece_status_holds
   BEFORE INSERT OR UPDATE ON public.film_pieces
   FOR EACH ROW EXECUTE FUNCTION public.film_piece_status_holds();
 
+CREATE OR REPLACE FUNCTION public.film_publish_due_one_piece()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_form text;
+  v_active boolean;
+BEGIN
+  SELECT form_key, active INTO v_form, v_active
+    FROM film_publish_slots
+   WHERE slot_key = NEW.slot_key;
+  IF v_form IS NULL OR NOT v_active THEN
+    RETURN NULL;
+  END IF;
+  IF NEW.status IN ('assigned', 'posted', 'missed') AND NEW.piece_key IS NOT NULL THEN
+    INSERT INTO film_form_days (form_key, due_on, piece_key)
+    VALUES (v_form, NEW.due_on, NEW.piece_key)
+    ON CONFLICT (form_key, due_on) DO NOTHING;
+    IF EXISTS (
+      SELECT 1 FROM film_form_days
+       WHERE form_key = v_form
+         AND due_on = NEW.due_on
+         AND piece_key IS DISTINCT FROM NEW.piece_key
+    ) THEN
+      RAISE EXCEPTION 'film day % already has another piece', NEW.due_on;
+    END IF;
+  ELSIF NOT EXISTS (
+    SELECT 1
+      FROM film_publish_due d
+      JOIN film_publish_slots s ON s.slot_key = d.slot_key
+     WHERE d.due_on = NEW.due_on
+       AND s.form_key = v_form
+       AND s.active
+       AND d.status IN ('assigned', 'posted', 'missed')
+       AND d.piece_key IS NOT NULL
+  ) THEN
+    DELETE FROM film_form_days
+     WHERE form_key = v_form AND due_on = NEW.due_on;
+  END IF;
+  RETURN NULL;
+END
+$$;
+
+DROP TRIGGER IF EXISTS film_publish_due_one_piece ON public.film_publish_due;
+CREATE TRIGGER film_publish_due_one_piece
+  AFTER INSERT OR UPDATE OF status, piece_key ON public.film_publish_due
+  FOR EACH ROW EXECUTE FUNCTION public.film_publish_due_one_piece();
+
 CREATE OR REPLACE FUNCTION public.film_assign_slot(p_piece text, p_slot text, p_due date)
 RETURNS void
 LANGUAGE plpgsql
@@ -766,6 +826,7 @@ ALTER TABLE public.film_platform_apis ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_publish_slots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_pieces ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_publish_due ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.film_form_days ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_cuts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_cut_slots ENABLE ROW LEVEL SECURITY;
 
@@ -780,6 +841,7 @@ BEGIN
   END LOOP;
   REVOKE ALL ON public.film_pieces FROM PUBLIC, anon, authenticated;
   REVOKE ALL ON public.film_publish_due FROM PUBLIC, anon, authenticated;
+  REVOKE ALL ON public.film_form_days FROM PUBLIC, anon, authenticated;
   GRANT SELECT, INSERT, UPDATE ON public.film_pieces TO service_role;
   GRANT SELECT, INSERT, UPDATE ON public.film_publish_due TO service_role;
   GRANT SELECT, INSERT, UPDATE ON public.film_cuts TO service_role;
@@ -1033,5 +1095,41 @@ BEGIN
         RAISE;
       END IF;
   END;
+
+  BEGIN
+    INSERT INTO film_pieces (piece_key, form_key, status, plan, run_id) VALUES
+      ('probe_a', 'fireship', 'approved', v_good, 'film-form-clock-probe'),
+      ('probe_b', 'fireship', 'approved', v_good, 'film-form-clock-probe');
+    INSERT INTO film_publish_due (slot_key, due_on, status, piece_key, assigned_at)
+    VALUES ('shorts-daily', DATE '2099-01-01', 'assigned', 'probe_a', now());
+    BEGIN
+      INSERT INTO film_publish_due (slot_key, due_on, status, piece_key, assigned_at)
+      VALUES ('reels-daily', DATE '2099-01-01', 'assigned', 'probe_b', now());
+      RAISE EXCEPTION 'a second piece on the same form and day must fail';
+    EXCEPTION
+      WHEN raise_exception THEN
+        IF SQLERRM NOT LIKE '%already has another piece%' THEN
+          RAISE;
+        END IF;
+    END;
+    INSERT INTO film_publish_due (slot_key, due_on, status, piece_key, assigned_at)
+    VALUES ('tiktok-daily', DATE '2099-01-01', 'assigned', 'probe_a', now());
+    IF (SELECT piece_key FROM film_form_days
+         WHERE form_key = 'fireship' AND due_on = DATE '2099-01-01') IS DISTINCT FROM 'probe_a' THEN
+      RAISE EXCEPTION 'one form day keeps the first piece';
+    END IF;
+    RAISE EXCEPTION 'rollback day probe';
+  EXCEPTION
+    WHEN raise_exception THEN
+      IF SQLERRM IS DISTINCT FROM 'rollback day probe' THEN
+        RAISE;
+      END IF;
+  END;
+  IF (SELECT count(*) FROM film_pieces) <> 0 OR EXISTS (SELECT 1 FROM film_form_days) THEN
+    RAISE EXCEPTION 'the day probe must roll back';
+  END IF;
+  IF has_table_privilege('anon', 'public.film_form_days', 'SELECT') THEN
+    RAISE EXCEPTION 'form days are not public';
+  END IF;
 END
 $chk$;
