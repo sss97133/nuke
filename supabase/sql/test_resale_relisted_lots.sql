@@ -10,12 +10,14 @@ CREATE FUNCTION fixture_id(i int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELE
 CREATE VIEW vehicle_events AS SELECT fixture_id(i) id, fixture_id(9) vehicle_id,
  'https://example.org/lot/'||i||'/?view=brief' source_url, d::timestamptz sold_at,
  null::uuid duplicate_of_event_id, null::text[] source_suspect
- FROM (VALUES (1,'2021-10-10'),(2,'2022-03-31'),(3,'2022-06-30'),(4,'2022-12-01')) v(i,d);
+ FROM (VALUES (1,'2021-10-10'),(2,'2022-03-31'),(5,'2022-03-31'),(3,'2022-06-30'),(4,'2022-12-01')) v(i,d);
 CREATE VIEW mv_source_episodes AS SELECT id event_id,vehicle_id,
- (CASE id WHEN fixture_id(2) THEN 26750 WHEN fixture_id(3) THEN 26000 ELSE 20000 END)::numeric sold_price,
+ (CASE id WHEN fixture_id(2) THEN 26750 WHEN fixture_id(5) THEN 26750 WHEN fixture_id(3) THEN 26000 ELSE 20000 END)::numeric sold_price,
  CASE WHEN id<>fixture_id(3) THEN sold_at END happened_at,'sold'::text status FROM vehicle_events;
-CREATE VIEW auction_events_canonical AS SELECT fixture_id(12) id,fixture_id(9) vehicle_id,
- 'https://example.org/lot/2'::text canonical_listing_url;
+CREATE VIEW auction_events AS SELECT fixture_id(13) duplicate_of, fixture_id(12) id,fixture_id(9) vehicle_id,
+ -- Same price and day as 2. The larger UUID loses DISTINCT ON.
+ 'https://example.org/lot/5'::text canonical_listing_url;
+CREATE VIEW auction_events_canonical AS SELECT * FROM auction_events WHERE duplicate_of IS NULL;
 CREATE VIEW ownership_fold_flags AS SELECT fixture_id(v) vehicle_id, fixture_id(12) auction_event_id, reason,
  CASE WHEN current_setting('fixture.resolved',true)='yes' AND reason='relist_same_seller' AND v=9 THEN now() END resolved_at
  FROM (VALUES (9,'relist_same_seller'),(9,'relist_same_seller'),(9,'same_clock'),(8,'relist_same_seller')) f(v,reason);

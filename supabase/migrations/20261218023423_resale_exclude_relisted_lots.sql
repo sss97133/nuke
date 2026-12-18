@@ -20,14 +20,17 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, public AS $fn
     -- failed lot, not the subsequent listing cited as evidence.
     SELECT a.canonical_listing_url AS url
       FROM public.ownership_fold_flags f
-      JOIN public.auction_events_canonical a ON a.id = f.auction_event_id AND a.vehicle_id = f.vehicle_id
+      -- The exact flagged row can later be marked duplicate_of and hidden by the canonical view.
+      JOIN public.auction_events a ON a.id = f.auction_event_id AND a.vehicle_id = f.vehicle_id
      WHERE f.vehicle_id = p_vehicle_id AND f.resolved_at IS NULL
        AND f.reason = 'relist_same_seller' AND a.canonical_listing_url IS NOT NULL
   ), ev AS (
     SELECT DISTINCT ON (coalesce(e.happened_at, ve.sold_at)::date, e.sold_price)
            e.event_id, e.vehicle_id, e.sold_price, coalesce(e.happened_at, ve.sold_at)::date AS d, ve.source_url,
            (ve.duplicate_of_event_id IS NOT NULL) AS dup, (coalesce(cardinality(ve.source_suspect), 0) > 0) AS suspect,
-           EXISTS (SELECT 1 FROM relisted r WHERE r.url = public.canonical_listing_url(ve.source_url)) AS relisted
+           -- Keep the flag even if DISTINCT ON picks another report of the same sale.
+           bool_or(EXISTS (SELECT 1 FROM relisted r WHERE r.url = public.canonical_listing_url(ve.source_url)))
+             OVER (PARTITION BY coalesce(e.happened_at, ve.sold_at)::date, e.sold_price) AS relisted
       FROM public.mv_source_episodes e JOIN public.vehicle_events ve ON ve.id = e.event_id
      WHERE e.vehicle_id = p_vehicle_id AND e.status = 'sold' AND e.sold_price > 0
        AND coalesce(e.happened_at, ve.sold_at) IS NOT NULL
