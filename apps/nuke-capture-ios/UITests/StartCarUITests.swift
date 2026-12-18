@@ -73,7 +73,7 @@ final class StartCarUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_FIXTURE_GUEST": "1", "NUKE_FIXTURE_ASK_LIBRARY": "1", "NUKE_FIXTURE_SCENARIO": "navigation-garage"]
         app.resetAuthorizationStatus(for: .photos)
         app.launch()
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"]
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"].firstMatch
         XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
         allow.tap()
         XCTAssertTrue(app.buttons["Look around"].waitForExistence(timeout: 10), app.debugDescription)
