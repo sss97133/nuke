@@ -369,7 +369,9 @@ it('offers the local notebook during a slow first read, even before a response',
   api.rpc.mockImplementation(() => ({ abortSignal: () => new Promise(() => {}) }));
   await draw();
   expect(host.querySelector('.df-placeholder')).not.toBeNull();
+  await click('.df-topics button:nth-child(3)');
   await act(() => vi.advanceTimersByTimeAsync(3100));
+  expect(host.querySelector('.df-start a')?.getAttribute('href')).toBe('/mcp-advisor');
   expect(host.textContent).toContain('taking longer');
   expect(host.querySelector('.df-archive-preview')?.textContent).toContain(edition.stories[0].lot.title);
   await click('.df-empty a');
@@ -622,7 +624,7 @@ it('keeps a disputed ownership date with its title, observation and saved questi
 
 it('delivers a sourced story without intent, then permits a deliberate open, save, second find and return', async () => {
   await draw();
-  expect(host.querySelector('h1')?.textContent).toBe('35 years in one family.');
+  expect(host.querySelector('h1')?.textContent).toBe('35 years in one family?');
   expect(host.textContent).toContain(quote);
   expect(localStorage.length).toBe(0);
   expect(sessionStorage.length).toBe(0);
@@ -1603,11 +1605,11 @@ it.each([100, 650])('avoids a moving first card when classifieds win the race by
       client.setQueryData(key, { syncedAt: now, auctions: [lot(1)] });
       await vi.advanceTimersByTimeAsync(10);
     });
-    expect(host.querySelector('h1')?.textContent).toBe(fast ? '35 years in one family.' : '$5,200 asking');
+    expect(host.querySelector('h1')?.textContent).toBe(fast ? '35 years in one family?' : '$5,200 asking');
     expect(host.querySelectorAll('.df-shelf .df-card')).toHaveLength(fast ? 1 : 0);
     if (!fast) {
       await click('[aria-label="Next story"]');
-      expect(host.querySelector('h1')?.textContent).toBe('35 years in one family.');
+      expect(host.querySelector('h1')?.textContent).toBe('35 years in one family?');
     }
   } finally { vi.useRealTimers(); }
 });
@@ -1925,4 +1927,34 @@ it('retains the shown pair when the same offer arrives late and gives way to cha
   await act(async () => { primeAd(null); await vi.advanceTimersByTimeAsync(35); });
   expect(shortcut()).not.toContain(lot(3).id);
   expect(host.querySelector('.df-shelf[aria-label="From the classifieds"]')?.textContent).toContain('$5,200');
+});
+
+it('offers a guest a profile, a vehicle-specific research question and a private draft without automatic writes', async () => {
+  await draw();
+  const panel = host.querySelector('.df-start')!;
+  expect(panel.querySelector('a')?.getAttribute('href')).toBe('/signup?returnUrl=%2Fvehicle%2Fadd');
+  await click('.df-topics button:nth-child(3)');
+  expect(panel.querySelector('a')?.getAttribute('href')).toBe('/mcp-advisor');
+  await click('.df-start button.df-link');
+  expect(panel.querySelector('textarea')?.value).toContain(lot(1).id);
+  await click('.df-topics button:nth-child(4)');
+  expect(panel.textContent).toContain('TestFlight');
+  await click('.df-topics button:nth-child(2)');
+  expect(panel.textContent).toContain('Working concepts');
+  expect(localStorage.length).toBe(0);
+  expect(sessionStorage.length).toBe(0);
+  await click('.df-start button.df-link');
+  expect(host.querySelector('dialog #find-note')).toBeTruthy();
+  expect(host.querySelector('dialog .df-note')?.textContent).toContain('Only in this browser');
+  expect(host.querySelector('dialog a.df-primary')?.getAttribute('href')).toBe(lot(1).listingUrl);
+  expect(localStorage.length).toBe(0);
+});
+
+it('sends an existing member directly to vehicle entry and leaves the notebook alone', async () => {
+  viewer.id = 'returning';
+  prime(viewer.id);
+  await draw();
+  expect(host.querySelector('.df-start a')?.getAttribute('href')).toBe('/vehicle/add');
+  await click('a[href="/?tab=notebook"]');
+  expect(host.querySelector('.df-start')).toBeNull();
 });

@@ -21,7 +21,7 @@ import { sourceName } from './useCapturedListings';
 import { useAdPhotos, useListingExcerpt, usePhotoSwipe } from './useDiscovery';
 import type { AskPosition, AskPricePopulation } from './useAskBoard';
 
-export type Actions = { open: (f: Find, follow?: 'source') => void; book: Notebook; now: number };
+export type Actions = { open: (f: Find, follow?: 'source' | 'note') => void; book: Notebook; now: number };
 const time = (ms: number) => new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 const FieldNote = lazy(() => import('./FieldNote'));
 

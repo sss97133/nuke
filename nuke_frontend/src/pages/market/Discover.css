@@ -541,3 +541,43 @@ html:has(.df-sheet[open]) { overflow: hidden; }
 }
 .df .df-thumb + .df-identity { margin-top: 14px; font-size: 19px; font-weight: 670; }
 .df .df-snippet { width: 100%; margin-top: 5px; font-size: 15px; line-height: 1.38; color: var(--text); }
+
+.df .df-opening {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(318px, 28vw, 388px);
+  column-gap: clamp(24px, 3vw, 48px);
+  align-items: start;
+}
+.df-opening > * { min-width: 0; }
+.df .df-start { align-self: center; padding: 18px 0 30px; }
+.df .df-start textarea { width: 100%; font: inherit; }
+.df .df-opening .df-feature, .df-opening .df-placeholder {
+  grid-template-columns: minmax(0, 1.45fr) minmax(220px, 1fr); gap: 22px;
+}
+.df .df-opening .df-feature h1 { font-size: clamp(28px, 2.8vw, 41px); margin: 4px 0 10px; }
+.df-opening .df-feature-copy { gap: 16px; }
+.df-opening .df-feature .df-identity { font-size: 17px; }
+.df-opening .df-feature .df-intro { margin-top: 10px; font-size: 15px; }
+.df .df-opening .df-feature-photo { aspect-ratio: 1.5; }
+.df-topics { display: flex; border-bottom: 1px solid var(--border); gap: clamp(14px,1.6vw,24px); }
+.df .df-topics button { min-height: 44px; font-size: 15px; font-weight: 580; color: var(--text-secondary); border-bottom: 2px solid transparent; }
+.df .df-topics button[aria-pressed=true] { color: var(--text); border-color: var(--accent); }
+.df .df-start h2 { margin: 20px 0 8px; }
+.df .df-start p { color: var(--text-secondary); font-size: 16px; margin-bottom: 16px; }
+.df .df-start .df-link { margin-right: 16px; font-size: 14px; }
+.df .df-start .df-primary + .df-link { margin-left: 14px; }
+.df .df-start .df-link + .df-primary { margin-bottom: 4px; }
+@media (max-width: 1090px) {
+  .df .df-opening { display: block; }
+  .df .df-start { padding: 0 0 24px; }
+  .df .df-opening .df-feature { margin-bottom: 18px; }
+  .df .df-opening .df-feature-photo { aspect-ratio: 1.52; }
+}
+@media (max-width: 850px) {
+  .df .df-opening .df-feature, .df-opening .df-placeholder { grid-template-columns: 100%; gap: 4px; }
+  .df-opening .df-feature .df-intro { display: none; }
+  .df-opening .df-feature-copy { gap: 10px; }
+  .df .df-start h2 { margin-top: 14px; }
+  .df .df-topics { justify-content: space-between; gap: 6px; }
+  .df .df-topics button { font-size: 14px; }
+}

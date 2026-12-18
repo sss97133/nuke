@@ -41,7 +41,7 @@ describe('a discovery always belongs to its source listing', () => {
 
   it('distinguishes a family, an owner, a project and a mileage claim', () => {
     const a = readLot(lot(1), now, now)!;
-    expect(a.headline).toBe('42 years in one family.');
+    expect(a.headline).toBe('42 years in one family?');
     expect(readLot(lot(2, '31-Years-Owned 1964 Ford Galaxie Project'), now, now)?.themes).toContain('project');
     expect(readLot(lot(2, '31-Years-Owned 1964 Ford Galaxie Project'), now, now)?.headline).toContain('one owner');
     expect(readLot(lot(3, '4,100-Mile 1964 Ford Galaxie'), now, now)?.headline).toContain('4,100 miles');
