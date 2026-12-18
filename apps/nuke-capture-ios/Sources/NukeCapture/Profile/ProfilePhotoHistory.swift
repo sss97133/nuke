@@ -13,6 +13,7 @@
 // handful of misdated files (a 1981 timestamp) do not stretch the span. Those earlier photos are
 // counted, shown in the year list, and named under the chart — never dropped.
 
+import Photos
 import SwiftUI
 
 // ─── The pure model (unit-tested in UnitTests/ProfilePhotoHistoryTests.swift) ──────────────────
@@ -222,6 +223,36 @@ struct RecentPhotoMosaic: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: NukeRadius.small, style: .continuous))
         .accessibilityHidden(true)
+    }
+}
+
+// ─── The library count ───────────────────────────────────────────────────────────────────────────
+
+/// The header's "in this phone's library" count. The catalog it comes from is the phone's own log of library reads
+/// (LocalStore's photo_album_catalog), kept across launches, accounts and grants. It is shown only while iOS lets the app
+/// read the library now, and only from a read taken under that same access: nothing while access is undecided, refused
+/// or restricted, and a full-access read is not shown under a limited grant.
+enum ProfileLibraryCount {
+    enum Access: Equatable { case full, limited, none }
+
+    /// What iOS allows this moment. Reading the status never asks.
+    static var now: Access { access(PHPhotoLibrary.authorizationStatus(for: .readWrite)) }
+
+    static func access(_ status: PHAuthorizationStatus) -> Access {
+        switch status {
+        case .authorized: .full
+        case .limited: .limited
+        default: .none
+        }
+    }
+
+    static func visible(_ catalog: LocalAlbumCatalog?, access: Access) -> Int? {
+        guard let catalog, let count = catalog.photos?.count else { return nil }
+        switch access {
+        case .full: return catalog.accessScope == "full" ? count : nil
+        case .limited: return catalog.accessScope == "limited" ? count : nil
+        case .none: return nil
+        }
     }
 }
 

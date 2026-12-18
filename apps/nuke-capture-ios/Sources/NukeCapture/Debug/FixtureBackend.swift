@@ -607,6 +607,22 @@ enum FixtureBackend {
         if path.hasPrefix("/rest/v1/rpc/") {
             let name = String(path.dropFirst("/rest/v1/rpc/".count))
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            // NUKE_FIXTURE_GUEST=1: a new person whose library stays on their phone. Everyone else sends theirs.
+            switch name {
+            case "my_photo_sharing":
+                let guest = ProcessInfo.processInfo.environment["NUKE_FIXTURE_GUEST"] == "1"
+                return ok(#"{"way":"\#(guest ? "by_hand" : "library")","reads_library":\#(!guest),"sends_unpicked":\#(!guest)}"#)
+            case "start_my_vehicle":
+                let typed = args["p_text"] as? String ?? ""
+                return ok(typed.contains("19") ? #"{"status":"started","vehicle_id":"00000000-0000-4000-8000-00000000c0de"}"#
+                                               : #"{"status":"needs_year"}"#)
+            case "file_my_photos":  // a picked photo files onto the car it was picked for (as StartCarTests' fake does)
+                log.record(rpc: name, args: args)
+                let ids = args["p_image_ids"] as? [String] ?? []
+                let photos = ids.map { ["image_id": $0, "status": "filed"] }
+                return (200, (try? JSONSerialization.data(withJSONObject: ["photos": photos])) ?? Data())
+            default: break
+            }
             if let response = CardProductionFixtures.reply(name, args) { return response }
             if let response = AgentFixtures.reply(name, args) { return response }
             if scenario == "map-timing-record", name == "map_sale_timing" {
@@ -696,9 +712,19 @@ enum FixtureBackend {
                 let body = FixtureURLProtocol.body(of: request).flatMap { try? JSONSerialization.jsonObject(with: $0) }
                 let row = (body as? [String: Any]) ?? (body as? [[String: Any]])?.first ?? [:]
                 log.record(rpc: "\(method == "PATCH" ? "update" : "insert") \(name)", args: row)
+                if name.hasPrefix("vehicle_images"), method == "POST", !row.isEmpty {  // a picked photo's row, read back
+                    let defaults: [String: Any] = ["is_superseded": false, "superseded_at": NSNull(), "superseded_by": NSNull(),
+                                                   "is_sensitive": false, "vehicle_id": NSNull()]
+                    let stored = row.merging(defaults) { sent, _ in sent }  // as the table's column defaults fill it
+                    return (201, (try? JSONSerialization.data(withJSONObject: [stored])) ?? Data("[]".utf8))
+                }
                 return (201, Data("[]".utf8))
             }
             return table(name)
+        }
+        if path.hasPrefix("/storage/v1/object/"), (request.httpMethod ?? "GET").uppercased() == "POST" {  // a picked photo's pixels
+            log.record(rpc: "upload", args: ["path": path])
+            return ok(#"{"Key":"\#(path.dropFirst("/storage/v1/object/".count))","Id":"00000000-0000-4000-8000-00000000f11e"}"#)
         }
         return (404, Data(#"{"message":"not served by the fixture backend"}"#.utf8))
     }
@@ -1288,6 +1314,15 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
+        var request = self.request
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_GUEST"] == "1", let body = Self.body(of: request) {
+            request.httpBody = body  // a stream reads once
+        }
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_GUEST"] == "1", LibraryPhotoGuard.namesAPhoto(request.url, request.httpBody) {
+            // This session has no LibraryPhotoGuard on purpose: the test must see a path that forgot to ask.
+            FixtureBackend.log.record(rpc: "LIBRARY PHOTO NAMED", args: ["path": request.url?.path ?? ""])
+        }
+        PhotoDaysWire.observe(request, body: request.httpBody)  // Photo days sends nothing (a guest's body is read above)
         if FixtureBackend.scenario == "source-inspection",
            ProcessInfo.processInfo.environment["NUKE_FIXTURE_SESSION_PORTRAIT"] == "1",
            request.url == FixtureBackend.baseURL.appendingPathComponent("photo.png") {

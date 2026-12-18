@@ -91,6 +91,10 @@ Standing rules the code carries:
 - **A part is a product page, not a purchase.** The checklist lists a job's parts as product rows; each opens `PartProductView` (`PartProduct.swift`) over `work_order_part_read`: the line's recorded status (not a sign-off), its recorded prices as recorded (a total is never multiplied out), the part's product page (`work_order_part_products`: the seller page, the seller's photo and the match basis), the seller link and recorded retailer offers opened in Safari only when http(s) (no in-app ordering or payment), and a catalog listing matched by exact part number. A product page or catalog listing is labelled with its source and clock as a statement about the product, never as the installed part; row thumbnails are the seller's photo from `work_order_operations_read`'s `product` card. Parts have no key to an operation, so the page names only labor lines sharing the part's job code and attributes no photo to a part.
 - **A job opens Live, with Details one tap away.** `JobLiveView.swift` is the order-in-motion screen: map hero, status headline (the latest kind of event in `work_order_activity_read`, not a stage verdict), the server's tracker steps, who is doing it, and the activity feed (`JobActivity.swift`), where each row says how it is known (Signed, Recorded, Card processor, Message · not verified) and never shows a user id, an amount or message text. While open it polls at the server's `poll_after_seconds` with `p_since`, slides new events in and refreshes the detail readers. Actions stay on Details (`JobPathContent`); the fixture backend opens Details so the UI tests drive it.
 - **Notifications mirror the web's NotificationCenter.** The Work tab reads the account's latest 50 `user_notifications` rows under their own-row policy (exact count beside them), the unread count from `get_unread_notification_count`, and marks read only from a tap through `mark_notification_read` / `mark_all_notifications_read` (`Notifications/`). A row opens a job or conversation when its metadata names one (`work_order_id`, `contact_request_id`), else the web's order: `action_url`, `vehicle_id`, `organization_id`; a nuke.ag path with no screen opens on the web, and other sites are not opened. Anything that needs a Sign stays in `my_signature_queue`. The Work badge is the unread count plus the queue's stated total. There is no push (no APNs entitlement or registration).
+- **A guest's library stays on the phone.** Owner, 2026-12-17 (case ledger §23). `PhotoSharing.allowsLibrary()` asks the
+  server's `my_photo_sharing` and fails closed; the capture sync, its backfill, album names, on-device tags and filing all
+  check it first. A new account is "by hand": no ignition, no library permission, one page (`StartCar/`) that starts a car
+  from one line and sends only what was picked, with the place removed. A new path that sends library data checks it too.
 - **Land as taken.** Owner direction, 2026-10-29: "they should be landing as soon as the photos are taken." The
   original bytes no longer go up inside the sync pass (which died with the app's suspension: 80 of 311 frames
   landed over two opens on 2026-10-29). `SyncEngine.processAsset` stages a gated original for `BackgroundUploader`
@@ -366,6 +370,24 @@ Standing rules the code carries:
   Calendar and roster failures retain prior results and offer retry; no read triggers intake or inference.
 - **Coverage on every counter.** A count without its population and clock is not shown; say "unknown"
   instead of guessing (fleet-relative reporting, `docs/ledger/theory/data-machine.md`).
+- **Photo days are minute 1.** After the last site decision, ignition shows the person's photographed days before
+  anything uploads (`PhotoDays.swift` folds, `PhotoDaysView.swift` draws; Continue is the only way on to the app and
+  the backfill). The fold reads every image's creationDate and location on-device, off the main thread: a day is a
+  local calendar day with a counted photo, a stretch is photos with no gap over 90 minutes (first and last photo,
+  never hours worked), and only photos inside a confirmed site (`SiteStore.sites`, never the `Config.shopLocations`
+  fallback) count; with no site, no located photo or none at a site, every dated photo counts as a photo day.
+  Dates before 2000 or ahead of now are set aside as undated. A located photo's day and printed clock are where it
+  was taken: inside the contiguous US the longitude's hour picks Eastern, Central, Mountain or Pacific with daylight
+  time, elsewhere a fixed offset (PhotoKit hides the capture zone; the phone's zone today would move a library shot
+  elsewhere onto other days). An unlocated photo uses the phone's calendar. Years are rows of `DaySquares` (54
+  Monday-first week columns, one heat scale); a tap opens that day's own library photos. First run: the footer says
+  no photo has gone up yet, and a pinned Continue says what it starts (`PhotoDaysWords.continueNote`). Profile →
+  Photo days asks for Photos access only when opened, reads `SiteStore.storedSites()` (never `SiteStore.shared`,
+  which fetches and geocodes) and sends nothing; time-only wording never mentions sites, and with no located photo
+  both doors say how to turn on Camera location.
+  `NUKE_DEBUG_SCREEN=photo-days` (with `NUKE_DEBUG_SITE=lat,lon,radius`, `NUKE_DEBUG_PHOTO_YEAR`,
+  `NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd`) opens it over the simulator's own library; `ignition-days` shows the first run's
+  step (no session, no site write, Continue inert).
 - **No fabricated data anywhere,** including DEBUG builds and screenshots (`docs/design/CONSTRAINTS.md` C0).
   DEBUG-only deep links (`NUKE_DEBUG_*`, `NukeCaptureApp.swift`) drive the screenshot loop and are compiled
   out of Release: `NUKE_DEBUG_VEHICLE_ID=<uuid>` roots on a profile as anon, `NUKE_DEBUG_SCREEN=app|

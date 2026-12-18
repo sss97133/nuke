@@ -96,11 +96,11 @@ export function readLot(lot: LiveAuction, syncedAt: number | null, now: number):
   if (miles) topics.push('miles');
   if (end < now + 24 * hour) topics.push('closing');
   if (!topics.length) return null;
-  const headline = years ? years + (years === 1 ? ' year' : ' years') + (family ? ' in one family.' : ' with one owner?')
-    : family ? 'One family since new.'
-    : original ? 'One owner since new.'
+  const headline = years ? years + (years === 1 ? ' year' : ' years') + (family ? ' in one family?' : ' with one owner?')
+    : family ? 'One family since new?'
+    : original ? 'One owner since new?'
     : project ? 'Listed as a project.'
-    : miles ? miles + (miles === '1' ? ' mile' : ' miles') + ' on the clock.'
+    : miles ? miles + (miles === '1' ? ' mile' : ' miles') + ' on the clock?'
     : lot.noReserve ? 'Offered without reserve.' : 'Closing within a day.';
   return {
     key: keyFor(id, url), id, year, make, model, title, photo, url, source: 'bat', observed: syncedAt,

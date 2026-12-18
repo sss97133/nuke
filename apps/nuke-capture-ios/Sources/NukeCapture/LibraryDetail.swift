@@ -23,6 +23,7 @@ struct LibraryDetailView: View {
     @EnvironmentObject private var session: SessionStore
     @ObservedObject private var overlay = LibraryOverlayStore.shared
     @ObservedObject private var serverPrivacy = LibraryServerPrivacy.shared
+    @ObservedObject private var sharing = PhotoSharing.shared
     @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
 
     private func cover(_ id: String) -> LibraryPixelVerdict? {
@@ -72,7 +73,7 @@ struct LibraryDetailView: View {
         // cohort, place, session), each opening that group. Needs the network and a session, so the
         // album drill's local-only mode leaves it out.
         .overlay(alignment: .bottom) {
-            if !localOnly, let viewer = session.viewerId, viewer == SupabaseService.currentUserId,
+            if !localOnly, sharing.state != .byHand, let viewer = session.viewerId, viewer == SupabaseService.currentUserId,
                let id = visibleID, let asset = LibraryStore.shared.asset(at: index), asset.localIdentifier == id {
                 PhotoCohortStrip(localIdentifier: id, deviceLocation: asset.location?.coordinate) { result in
                     link = result?.vehicle.map { LibraryPhotoLink(asset: id, account: viewer, vehicle: $0.id) }

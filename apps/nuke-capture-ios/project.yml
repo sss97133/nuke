@@ -142,10 +142,15 @@ targets:
         # This exact string also goes in the App Privacy questionnaire answers
         # (see apps/APP_STORE_LAUNCH.md) — keep them in sync. Register: report,
         # don't teach (CONSTRAINTS.md C8).
+        # True for both kinds of account (PhotoSharing): by hand sends only picked
+        # photos; a shared library sends every path behind allowsLibrary() (dates,
+        # rough places, album names, on-device reads; pictures only of vehicles and
+        # work sites), spelled out in Capture's footer (CaptureTools.footer).
+        # iOS shows this same string for limited access; the app never adds to the
+        # library outside the DEBUG simulator seeder, so there is no add-only string.
         NSPhotoLibraryUsageDescription: >-
-          Photos of your work and vehicles join your record. For other photos
-          only the time and rough place are sent; the pictures stay on this
-          phone.
+          Nuke reads your photos' dates and places on this phone. Only photos you
+          pick are sent, unless you share your library.
         # ── Camera ── Paperwork scan mode only (VisionKit document camera for receipts,
         # work orders and titles). Nothing else in the app opens the camera.
         NSCameraUsageDescription: >-

@@ -19,9 +19,12 @@
 //      No naming gate (names default to SITE NN; renaming is optional,
 //      later, in the Account sheet). Confirmed sites persist in SiteStore
 //      (the upload gate) and sync to prod user_sites (owner-ALL RLS).
-//   5. Done: backfill of the at-site photos starts AUTOMATICALLY — the
-//      consent surface is the live gauge + the pause toggle in Today,
-//      not an extra button gate.
+//   5. Photo days: the person's photographed days at the confirmed sites (or,
+//      with no site or no located photo, by time only), folded on-device from
+//      the same scan (PhotoDays.swift). Nothing has uploaded yet.
+//   6. Done (Continue on the photo days): backfill of the at-site photos
+//      starts AUTOMATICALLY — the consent surface is the live gauge + the
+//      pause toggle in Today, not an extra button gate.
 
 import Foundation
 import Photos
@@ -56,7 +59,7 @@ final class IgnitionEngine: ObservableObject {
         case intro          // pre-scan: the one orientation a stranger needs
         case scanning
         case site           // presenting candidates[candidateIndex]
-        case empty          // scan found no located photos — the truth, not a blank app
+        case days           // the photo days, folded on-device; Continue finishes ignition
         case denied
         case limited        // partial grant — a slice is not the library; escalate to Full
     }
@@ -70,6 +73,8 @@ final class IgnitionEngine: ObservableObject {
     @Published private(set) var floodAssetIDs: [String] = []
     /// .limited grant — the scope is reported as a fact, never nagged about.
     @Published private(set) var limitedScope = false
+    /// The scan's photo days, set when the last site decision is made (nil while folding).
+    @Published private(set) var photoDays: PhotoDays?
 
     // ─── Site confirmation state ─────────────────────────────────────────────
     @Published private(set) var candidateIndex = 0
@@ -95,6 +100,7 @@ final class IgnitionEngine: ObservableObject {
         started = true
 
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        await MainActor.run { LibraryStore.shared.readIfAllowed() }
         switch status {
         case .authorized:
             limitedScope = false
@@ -118,8 +124,9 @@ final class IgnitionEngine: ObservableObject {
         await scan()
         buildCandidates()
         if candidates.isEmpty {
-            // Don't dump a stranger on a blank app — tell the truth first.
-            phase = .empty
+            // No located photos (or no recurring place): the photo days by time
+            // only — the truth, never a blank app.
+            showDays()
         } else {
             phase = .site
             demoWalkSiteIfNeeded()
@@ -132,10 +139,42 @@ final class IgnitionEngine: ObservableObject {
         await start()
     }
 
-    /// Leave the no-located-photos truth screen for the (still-empty) app. Same
-    /// bookkeeping as any finish — watermark set, ignition marked done, nothing
-    /// to backfill.
-    func continueFromEmpty() { finishIgnition() }
+    /// Leave the photo days for the app. The only path to finishIgnition(), so
+    /// nothing uploads while the person reads what the scan found.
+    func continueFromDays() {
+        #if DEBUG
+        if debugDaysOnly { return }   // the screenshot path never finishes ignition
+        #endif
+        finishIgnition()
+    }
+
+    /// Whether Continue hands confirmed sites' photos to the backfill (the words beside the button).
+    var continueUploadsSites: Bool {
+        #if DEBUG
+        if debugDaysOnly { return debugSitesConfirmed }
+        #endif
+        return !confirmed.isEmpty
+    }
+
+    #if DEBUG
+    private var debugDaysOnly = false
+    private var debugSitesConfirmed = false
+
+    /// NUKE_DEBUG_SCREEN=ignition-days: the first run's photo-days step over the simulator's own library, with no
+    /// session, no scan screen, no site confirmation (so no user_sites write) and a Continue that does nothing
+    /// (so no watermark, backfill or sync). DEBUG only.
+    func debugShowDays(sites: [Site]) {
+        debugDaysOnly = true
+        debugSitesConfirmed = !sites.isEmpty
+        photoDays = nil
+        phase = .days
+        Task { @MainActor [weak self] in
+            let days = await PhotoDaysReader.load(sites: sites)
+            guard let self, self.phase == .days else { return }
+            self.photoDays = days
+        }
+    }
+    #endif
 
     // ─── 2. The scan ─────────────────────────────────────────────────────────
     //
@@ -153,21 +192,21 @@ final class IgnitionEngine: ObservableObject {
         // Newest → oldest: the most recent work lands in the grid first.
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
 
-        let fetch = PHAsset.fetchAssets(with: options)
-        let total = fetch.count
+        totalToRead = PHAsset.fetchAssets(with: options).count
+        // Every image's facts, read off the main thread (a 50k library would
+        // otherwise freeze the screen). Photos without GPS are kept: they still
+        // have a day, which the photo days need when no site is confirmed.
+        let facts = await Task.detached(priority: .userInitiated) { PhotoDaysReader.readLibrary() }.value
+        scannedAll = facts
+        let total = facts.count
         totalToRead = total
         guard total > 0 else { return }
 
         // Collect: (index in scan order, asset facts) for GPS-bearing assets.
         var gpsList: [(index: Int, asset: ScannedAsset)] = []
-        fetch.enumerateObjects { asset, idx, _ in
-            if let loc = asset.location {
-                gpsList.append((idx, ScannedAsset(
-                    id: asset.localIdentifier,
-                    date: asset.creationDate,
-                    lat: loc.coordinate.latitude,
-                    lon: loc.coordinate.longitude
-                )))
+        for (idx, f) in facts.enumerated() {
+            if let lat = f.lat, let lon = f.lon {
+                gpsList.append((idx, ScannedAsset(id: f.id, date: f.date, lat: lat, lon: lon)))
             }
         }
         scannedGPS = gpsList.map(\.asset)
@@ -203,6 +242,7 @@ final class IgnitionEngine: ObservableObject {
     }
 
     private var scannedGPS: [ScannedAsset] = []
+    private var scannedAll: [PhotoFact] = []
 
     // ─── 3. Clustering: ~75 m grid buckets, merge adjacent, rank by count ───
 
@@ -306,14 +346,35 @@ final class IgnitionEngine: ObservableObject {
     private func advanceCandidate() {
         candidateIndex += 1
         if currentCandidate == nil {
-            finishIgnition()
+            showDays()
         } else {
             objectWillChange.send()
             demoWalkSiteIfNeeded()
         }
     }
 
-    // ─── 5. Done: backfill starts automatically ──────────────────────────────
+    // ─── 5. Photo days: what the scan found, before anything uploads ─────────
+    //
+    // Counted only at the sites just confirmed (SiteStore.sites, never the
+    // Config.shopLocations fallback the upload gate uses), or by time only when
+    // there is none. The fold runs off the main thread.
+
+    private func showDays() {
+        photoDays = nil
+        phase = .days
+        let facts = scannedAll
+        let sites = SiteStore.shared.sites
+        Task { @MainActor [weak self] in
+            let days = await Task.detached(priority: .userInitiated) {
+                PhotoDays.fold(facts, sites: sites)
+            }.value
+            guard let self, self.phase == .days else { return }
+            self.photoDays = days
+            self.demoWalkDaysIfNeeded()
+        }
+    }
+
+    // ─── 6. Done: backfill starts automatically ──────────────────────────────
     //
     // The "UPLOAD N" button gate is GONE (founder ruling): after the last
     // site decision the at-site photos (oldest first) hand straight to the
@@ -355,6 +416,18 @@ final class IgnitionEngine: ObservableObject {
     }
 
     // ─── DEBUG demo walk ─────────────────────────────────────────────────────
+
+    private func demoWalkDaysIfNeeded() {
+        #if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains("-IgnitionDemoWalk") else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let self, self.phase == .days else { return }
+            self.continueFromDays()
+        }
+        #endif
+    }
+
     // Launch arg -IgnitionDemoWalk drives the site screens on timers so the
     // full ignition (scan → one-tap confirms → auto-backfill → TabView) can
     // be screenshot-walked headless in the simulator. DEBUG builds only.

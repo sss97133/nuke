@@ -616,7 +616,7 @@ final class NavigationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["welcome.skip"].exists, "no carousel")
         input.tap()
         input.typeText("https://bringatrailer.com/listing/not-on-nuke/\n")
-        XCTAssertTrue(app.staticTexts["That car isn't on Nuke yet."].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["That car isn't on Nuke yet. Sign in to add it."].waitForExistence(timeout: 10), app.debugDescription)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "welcome-one-page"; shot.lifetime = .keepAlways; add(shot)
     }
 }

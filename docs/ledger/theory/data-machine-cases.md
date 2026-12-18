@@ -4443,3 +4443,72 @@ Kept out: S-10 and S-15, El Camino and Caballero, Trailblazer, medium duty (C40 
 - Platform sold count = distinct sold cars with a platform edge; the generation counts sum to no more than it.
 - 30 edges sampled per axis, 0 wrong, before a platform is published; the sample and the reading are in the PR.
 - Family tiles, `mv_family_market` and `canonical_models` are unchanged by a new platform.
+
+## 23. The invited owner: one car, its photos, then his followers (owner, 2026-12-17)
+
+Owner, 2026-12-17: "the missing link of nuke is being able to invite a random guy like a rich guy whos willing to put some
+love money he downloads the app, subscribes maybe gets a subscription and then actually benefits from using. lets say he
+wants to add his car he has a nice land rover he wants to talk about it write about it etc. [...] a safety thing, lets say he
+wants to get all the pix of the truck together, he can either ask that an agent does it or he makes his own album but we need
+to help so perhaps thats by giving options, fully auto, with risks, with a sub agent thats parametized our prompt .md is
+bolted on so it cant break rules or he uploads manually. this is a major use case."
+
+Same day: "where thats leads into is this idea to publish your work [...] we want agents alongside users helping to develop
+their portfolio that then gets published to their followers etc we dont have to take credit necessarily. if its a success we
+will be able to track it back end and repost to our profile".
+
+Captured as thinking, not a spec.
+
+### The case, measured 2026-12-17
+- 29 accounts; 3 hold a car. All 9 accounts created since 2026-11-01 hold 0 cars and 0 photos (`auth.users` against
+  `vehicles.user_id/owner_id` and `vehicle_images.user_id`).
+- The phone had no writer that starts a car from what its owner types. The welcome input answered "That car isn't on Nuke
+  yet." and stopped. `device_create_vehicle_profile` needs photo evidence that has already been uploaded.
+- The phone had no photo picker: photos reached a car only by a pass over the whole library.
+- A new account inherited "land as taken" (§17), which was written for one account. Once the first run ended, every vehicle
+  photo left the phone, and every other photo left as a time and a place rounded to about 1 km.
+
+### The rule
+1. **Nothing leaves a guest's phone unless he picked it.** `photo_sharing_choices`: no row = `by_hand`.
+2. **The ways are rows** in `photo_intake_ways`, each with what it does, its risk and whether it is open. `by_hand` is the
+   default and is never presented as a question. `helper`: the phone proposes, he says yes. `library`: automatic.
+3. **A way opens on a measurement.** Automatic filing placed 1,740 of 16,345 filed photos on the one account it has run on
+   (2026-11-12); nobody has measured it on a stranger's library. Until then `is_open` is false and the setter refuses.
+4. **The helper's limits are constraints; its .md is generated from them.** The instruction text an agent receives is
+   rendered from the same rows the writers check. A prompt explains a refusal; it is never what does the refusing. An
+   agent's tier is *propose* (§20): its rows are candidates, and only the owner's yes files them.
+5. **Typing a VIN is not ownership.** It finds a public car or the person's own; it never mints one, so nobody can hold a VIN
+   by typing it. A photo of the plate does that (`device_create_vehicle_profile`).
+6. **The owner's pick is the confirmation**, kept in the filing audit (`signal=owner_pick`) and read through
+   `owner_confirmed_photo` only.
+7. **Background reading starts off for a guest** (`photo_reading_switches`): the minute job claims every account's new
+   photos on one plan, and a guest has no payer yet.
+8. **No request names a photo he did not pick.** Full Photos access is not consent to send. Each path asks first, and
+   `LibraryPhotoGuard`, the session every Supabase request uses, refuses one that forgot. The guest UI test runs without that
+   guard, so a path that forgot shows up in its log.
+
+Grouping a library by car, held-out runs on the owner's own library (2026-12-17, 28 known car changes): time and place found
+9 with 3 false cuts; every signal together found 18 with 13 false cuts, all beside a close-up or an unread frame. So the
+helper shows a run with suggested breaks and asks; it never files.
+
+### From album to portfolio to followers
+- Input: photos the owner confirmed on his car, and his own words. Nothing proposed, nothing unconfirmed.
+- The post is his, on his account, with no Nuke credit by default. We keep the channel's post id and its results.
+- Reposting to Nuke's own profile is a separate permission from the person (`user_consents`, one scope per use, revocable).
+  Publishing his own post does not grant it.
+- Drafts, posts, channels and results belong to the content lane. This case ends at confirmed photos.
+
+### Slices
+1. One input starts the car; picked photos file onto it; a guest's library stays on the phone
+   (`20261217160000_guest_owner_photo_intake.sql` and the phone).
+2. Helper on the phone: `LibraryCandidateDiscovery` seeded by the photos he picked (same days, same places). No upload and
+   no model call before his yes. Opens once measured on a library that is not Skylar's.
+3. Agent: a proposals table, the generated instructions, and a connector tool limited to photos already sent.
+4. A car already on record (for example bought at auction): claim by proof, then slice 1.
+5. The invite link that carries him from a text message to slice 1.
+
+### Acceptance
+One person who is not Skylar, on their own phone with no help, goes from the invite to their car with at least ten photos
+on it, and `vehicle_images` holds no row of theirs that they did not pick.
+
+Open for the owner (his column): what a subscription costs and includes.

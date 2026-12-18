@@ -61,7 +61,7 @@ struct MainTabView: View {
             if session.isSignedIn && fullAccess {
                 Tab(NukeDestination.library.title, systemImage: NukeDestination.library.systemImage,
                     value: NukeDestination.library) {
-                    LibraryView()
+                    LibraryView().onAppear { LibraryStore.shared.readIfAllowed() }
                 }
             }
 
@@ -145,16 +145,27 @@ struct MainTabView: View {
             // The Home Screen reactor follows the account's activity (ReactorIcon.swift).
             await ReactorIcon.refresh(signedIn: session.isSignedIn)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .photoAccessAnswered)) { _ in
+            // Photo days closed: the grant re-read it held back (or that never ran, the app never having left).
+            rereadPhotoGrant()
+        }
         .onChange(of: scenePhase) { _, phase in
             // Settings round-trips can change the grant — re-read it.
             if phase == .active {
-                photoGrant = Self.currentPhotoGrant()
-                fullAccess = (Self.currentPhotoStatus() == .authorized)
+                // Not under Photo days: a new grant inserts the Library tab, and on iOS 26 that rebuild loads the Work
+                // tab's readers behind the open screen. Photo days asks for the re-read as it closes.
+                if !PhotoDaysPresence.isUp { rereadPhotoGrant() }
                 Task { await inboxBadge.refresh() }
                 Task { await ingest.refresh() }
                 Task { await ReactorIcon.refresh(signedIn: session.isSignedIn) }
             }
         }
+    }
+
+    private func rereadPhotoGrant() {
+        photoGrant = Self.currentPhotoGrant()
+        fullAccess = (Self.currentPhotoStatus() == .authorized)
+        if fullAccess { LibraryStore.shared.readIfAllowed() }  // access given while we were away or on Photo days
     }
 
     /// The in-app bar is only the fallback for a phone with Live Activities switched off, and only

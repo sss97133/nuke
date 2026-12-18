@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -19,6 +19,62 @@ import { ArchivePreview, AuctionArchive } from './AuctionArchive';
 import { PhotoGlass } from './PhotoGlass';
 import './Discover.css';
 import { ProjectFinds, ProjectIntro, ProjectPreview } from './ProjectFinds';
+
+function AgentQuestion({ item }: { item: Find }) {
+  const [status, setStatus] = useState<'ready' | 'copied' | 'manual'>('ready');
+  const prompt = 'Use Nuke Asset Advisor to look up vehicle ' + item.id + ' (' + nameOf(item) +
+    '). Which comparable cars actually sold? Cite each date, price and source. Explain any gaps.';
+  return <>
+    <p>What have cars like this {nameOf(item)} sold for? Ask your agent for the dates, prices and sources.</p>
+    <button className="df-link" type="button" aria-live="polite" onClick={async () => {
+      try { await navigator.clipboard.writeText(prompt); setStatus('copied'); }
+      catch { setStatus('manual'); }
+    }}>{status === 'copied' ? 'Question copied' : 'Copy question'}</button>
+    {status === 'manual' && <textarea readOnly aria-label="Agent question" value={prompt} rows={4} onFocus={e => e.currentTarget.select()} />}
+  </>;
+}
+
+type StartTopic = 'Garage' | 'Publish' | 'Agents' | 'iPhone';
+
+function StartHere({ guest, remember, item, open, topic, choose }: {
+  topic: StartTopic; choose: (value: StartTopic) => void;
+  guest: boolean; remember: () => void; item?: Find; open: Actions['open'];
+}) {
+  return <aside className="df-start" aria-label="Using Nuke">
+    <div className="df-topics">
+      {(['Garage', 'Publish', 'Agents', 'iPhone'] as const).map(label =>
+        <button type="button" key={label} aria-pressed={topic === label} onClick={() => choose(label)}>{label}</button>)}
+    </div>
+    <div aria-live="polite">
+      {topic === 'Garage' && <>
+        <h2>Build your car’s history.</h2>
+        <p>Start with one car. Add photos, receipts and repairs as you go.</p>
+        <PrefetchLink className="df-primary" onClick={remember} to={guest ? '/signup?returnUrl=%2Fvehicle%2Fadd' : '/vehicle/add'}>
+          {guest ? 'Create a profile' : 'Add a vehicle'} <ArrowRight size={17} />
+        </PrefetchLink>
+        {guest && <PrefetchLink className="df-link" onClick={remember} to="/login?returnUrl=%2Fvehicle%2Fadd">Sign in</PrefetchLink>}
+      </>}
+      {topic === 'Publish' && <>
+        <h2>Share a build plan.</h2>
+        <p>Choose your car, then write or import a build plan. Owners and restorers with access can publish it under Working concepts.</p>
+        <PrefetchLink className="df-primary" onClick={remember} to="/?tab=garage&publish=concept">Choose a vehicle <ArrowRight size={17} /></PrefetchLink>
+        {item && <div><button type="button" className="df-link" onClick={() => open(item, 'note')}>Draft a private note on this {item.make}</button></div>}
+      </>}
+      {topic === 'Agents' && <>
+        <h2>Research with your agent.</h2>
+        {item ? <AgentQuestion key={item.key} item={item} /> : <p>Look up public sales with Nuke’s read-only advisor.</p>}
+        <PrefetchLink className="df-primary" onClick={remember} to="/mcp-advisor">Connect your agent <ArrowRight size={17} /></PrefetchLink>
+        <div><PrefetchLink className="df-link" onClick={remember} to="/settings/connected-agents">Let an agent log work</PrefetchLink>
+        <PrefetchLink className="df-link" onClick={remember} to="/settings/ai">Nuke chat · prepaid</PrefetchLink></div>
+      </>}
+      {topic === 'iPhone' && <>
+        <h2>Nuke for iPhone</h2>
+        <p>The TestFlight beta is invite-only. You can start on the web with a car and its photos.</p>
+        <PrefetchLink className="df-primary" onClick={remember} to="/vehicle/add">Add a car on the web <ArrowRight size={17} /></PrefetchLink>
+      </>}
+    </div>
+  </aside>;
+}
 
 function Feature({ items, actions, picked, select, children }: {
   items: Find[]; actions: Actions; picked: string; select: (key: string) => void; children: (item: Find) => ReactNode;
@@ -286,6 +342,8 @@ function FrontPage({ viewer }: { viewer: string }) {
   // when the car photos arrive, even on a slow or interrupted visit.
   const [openingQuestion] = useState(() => !notebook && !projects && !key && !visit && !lead.length &&
     progress && !('car' in progress.step) ? progress : undefined);
+  // Keep the visitor's choice when the archive replaces a slow opening.
+  const [topic, choose] = useState<StartTopic>('Garage');
   const [archiveFirst, setArchiveFirst] = useState(!!visit?.archiveFirst);
   const leadWithQuestion = archiveFirst || (!!openingQuestion && progress === openingQuestion);
   const loading = board.isLoading || classifieds.isLoading;
@@ -352,7 +410,7 @@ function FrontPage({ viewer }: { viewer: string }) {
     if (inquiry) return { ...reading(item, true), filters: inquiry.filters, fromDiscover: true as const };
     return reading(item, source, project ? params : undefined);
   };
-  const open = (item: Find, follow?: 'source') => {
+  const open = (item: Find, follow?: 'source' | 'note') => {
     if (!key) remember();
     noteLook({ ...item, family: item.kind === 'ask' ? item.row.position?.family_id : null }, step(item, follow === 'source'));
     params.set('find', item.key);
@@ -404,6 +462,8 @@ function FrontPage({ viewer }: { viewer: string }) {
   const first = classifieds.isLoading ? undefined : sections[0];
   const rest = first ? sections.slice(1) : sections;
 
+  const start = <StartHere topic={topic} choose={choose} guest={viewer.endsWith(':guest')} remember={remember}
+    item={lead.find(f => f.key === story) ?? lead[0]} open={open} />;
   return <div className="discover-width df">
     {book.error && !key && <p role="alert">{book.error}</p>}
     <div className="df-stream">
@@ -412,24 +472,27 @@ function FrontPage({ viewer }: { viewer: string }) {
       {projects ? <ProjectFinds query={research} recent={recent} actions={actions} remember={remember} /> : notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
         lead.length ? <>
           {archiveFirst && <h2 aria-live="polite">Latest listings</h2>}
-          <Feature items={lead} actions={actions} picked={story} select={setStory}>{reminder}</Feature>
+          <div className="df-opening">
+            <Feature items={lead} actions={actions} picked={story} select={setStory}>{reminder}</Feature>
+            {start}
+          </div>
+          {!archiveFirst && <ArchivePreview onOpen={remember} />}
           {classifieds.isLoading ? <ShelfSpace /> : first &&
             <Shelf key={first.theme} title={first.title} items={first.items} actions={actions} positions={offsets} />}
           <ProjectShelf viewer={viewer} now={now} held={held} retain={retain}
             placed={[...lead, ...sections.flatMap(row => row.items)]} remember={remember} />
-          {!archiveFirst && !rest.length && <ArchivePreview onOpen={remember} />}
-          {rest.map((s, i) => <Fragment key={s.theme}>
-            <Shelf title={s.title} items={s.items} actions={actions} positions={offsets} />
-            {!archiveFirst && i === 0 && <ArchivePreview onOpen={remember} />}
-          </Fragment>)}
+          {rest.map(s => <Shelf key={s.theme} title={s.title} items={s.items} actions={actions} positions={offsets} />)}
           {(board.isError || classifieds.isError) && <div className="df-retry">
             {board.isError && classifieds.isError ? 'Listings couldn’t refresh.' :
               (board.isError ? 'Auction stories' : 'Classifieds') + ' couldn’t load.'}
             <button type="button" onClick={retry}>Try again</button>
           </div>}
-        </> : archiveFirst ? <NoStories loading={loading}
-          unavailable={board.isError || classifieds.isError || board.isPaused || classifieds.isPaused} retry={retry} /> : <>
-          <div className="df-placeholder" role="status" aria-label="Loading stories"><div /><div /></div>
+        </> : archiveFirst ? <>{start}<NoStories loading={loading}
+          unavailable={board.isError || classifieds.isError || board.isPaused || classifieds.isPaused} retry={retry} /></> : <>
+          <div className="df-opening">
+            <div className="df-placeholder" role="status" aria-label="Loading stories"><div /><div /></div>
+            {start}
+          </div>
           <ShelfSpace />
         </>}
     </div>

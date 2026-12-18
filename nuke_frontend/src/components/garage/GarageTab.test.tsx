@@ -145,3 +145,17 @@ it('sums the loaded garage above the cards, and a total orders the cars by what 
   await act(async()=>(host.querySelector('button[aria-label="Reverse the order"]') as HTMLButtonElement).click()); expect(state.setSortReversed).toHaveBeenCalledWith(true);
   expect(host.querySelectorAll('.garage-sort option').length).toBe(14);
 });
+
+it('preserves build plan intent across sign-in and opens the selected vehicle without assuming permission', async () => {
+  const view = (signedIn: boolean) => act(async () => root.render(<GarageTab publishing dashboard={{...state, signedIn, vehicles:signedIn ? [vehicle] : []}}/>));
+  await view(false);
+  for (const route of ['/login','/signup']) {
+    const link = host.querySelector<HTMLAnchorElement>(`.garage-plan a[href^="${route}"]`)!;
+    expect(new URL(link.href).searchParams.get('returnUrl')).toBe('/?tab=garage&publish=concept');
+  }
+  expect(host.querySelector('.garage-plan-link')).toBeNull();
+  await view(true);
+  expect(host.querySelector('.garage-plan-link')?.getAttribute('href')).toBe('/vehicle/synthetic-car#working-concepts');
+  await mount();
+  expect(host.querySelector('.garage-plan, .garage-plan-link')).toBeNull();
+});
