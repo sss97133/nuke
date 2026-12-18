@@ -147,9 +147,11 @@ In Xcode:
    (Settings → General → VPN & Device Management).
 3. On-device smoke test (do all of these — this is the review rehearsal):
    - [ ] First launch shows the Photos permission prompt with the exact
-         string from project.yml ("Photos of your work and vehicles join
-         your record. For other photos only the time and rough place are
-         sent; the pictures stay on this phone."). Allow Full
+         string from project.yml ("Nuke reads your photos' dates and places
+         on this phone. Nothing leaves it unless you pick photos, or your
+         account shares its library: then Nuke sends your photos' dates,
+         rough places, album names and what it reads in them, and the
+         pictures themselves only of your vehicles and work sites."). Allow Full
          Access → the ignition scan runs (counter, Uploaded 0 gauge, site
          confirmation, Upload N).
    - [ ] Sign in with a real Nuke account. Kill + relaunch → still signed in

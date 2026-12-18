@@ -28,6 +28,10 @@ final class PhotoDaysWireTests: XCTestCase {
         XCTAssertFalse(PhotoDaysWire.isForegroundPass(path: "/rest/v1/rpc/file_my_photos", away: true, sinceBack: 0),
                        "any other request still trips")
         XCTAssertFalse(PhotoDaysWire.isForegroundPass(path: "/rest/v1/vehicle_images", away: false, sinceBack: 1))
+        for path in ["/rest/v1/rpc/my_signature_queue_all", "/rest/v1/rpc/get_unread_notification", "/rest/v1/capture_upload_status/x",
+                     "/storage/v1/rest/v1/rpc/get_my_reaction_state", "rest/v1/rpc/my_signature_queue"] {
+            XCTAssertFalse(PhotoDaysWire.isForegroundPass(path: path, away: true, sinceBack: 0), "not the whole path: \(path)")
+        }
     }
 }
 #endif

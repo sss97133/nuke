@@ -40,9 +40,14 @@ enum PhotoDaysWire {
         var away = false
         /// When it last came back (systemUptime).
         var backAt: TimeInterval? = nil
+        /// Requests window 1 let through as the foreground pass.
+        var passed = 0
     }
 
-    /// MainTabView's `.onChange(of: scenePhase)` .active reads, by request path.
+    /// How many requests window 1 let through as the foreground pass (the tests print it as `passed=`).
+    static var passed: Int { state.withLock { $0.passed } }
+
+    /// MainTabView's `.onChange(of: scenePhase)` .active reads, by whole request path (no prefix or substring match).
     static let foregroundPass: Set<String> = [
         "/rest/v1/rpc/get_unread_notification_count", "/rest/v1/rpc/my_signature_queue",
         "/rest/v1/rpc/get_my_reaction_state", "/rest/v1/\(CaptureColumns.table)",
@@ -118,6 +123,7 @@ enum PhotoDaysWire {
         let (screenUp, photos, away, backAt) = state.withLock { ($0.screenUp, $0.photos, $0.away, $0.backAt) }
         if screenUp {
             if isForegroundPass(path: path, away: away, sinceBack: backAt.map { now - $0 }) {
+                state.withLock { $0.passed += 1 }
                 NSLog("NukeCapture PhotoDaysWire: foreground pass while the screen is up (%@)", path)
             } else {
                 trip("PHOTO DAYS WINDOW 1: a request while the screen is up", path: path)

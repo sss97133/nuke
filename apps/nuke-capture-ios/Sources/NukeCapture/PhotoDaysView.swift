@@ -355,6 +355,10 @@ struct PhotoDaysScreen: View {
                         .accessibilityLabel("\(locatedRead)").accessibilityIdentifier("photodays.located")
                     Text(" ").font(.caption2).frame(width: 1, height: 1)
                         .accessibilityLabel("\(seededRead)").accessibilityIdentifier("photodays.seeded")
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(" ").font(.caption2).frame(width: 1, height: 1)
+                            .accessibilityLabel("\(PhotoDaysWire.passed)").accessibilityIdentifier("photodays.passed")
+                    }
                 }
                 .allowsHitTesting(false)
             }

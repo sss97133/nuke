@@ -385,7 +385,7 @@ struct ProfileView: View {
                     ProfilePhotoRecordHero(
                         history: photoHistory, settled: profileSettled,
                         fallbackTotal: producer?.images_total,
-                        libraryCount: isOwn ? photoEvidence?.catalog.photos?.count : nil,
+                        libraryCount: isOwn ? ProfileLibraryCount.visible(photoEvidence?.catalog, access: ProfileLibraryCount.now) : nil,
                         name: displayName, handle: profile?.username.flatMap { $0.isEmpty ? nil : $0 },
                         recent: recentPhotos,
                         avatarURL: NukeImage.thumb(profile?.avatar_url, width: 120),

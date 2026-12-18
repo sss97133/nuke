@@ -23,6 +23,21 @@ final class PhotoDaysGuestUITests: XCTestCase {
     /// The button this test presses on the Photos prompt: "Allow Full Access", "Select Photos" (then one photo) or
     /// "Don’t Allow" (Apple's typographic apostrophe).
     private var answer = "Allow Full Access"
+    private var limited: Bool { answer == "Select Photos" }
+
+    /// The limited-access button is "Select Photos" on iOS 27 and "Limit Access…" on iOS 26 (the CI runner's Xcode 26.6).
+    private func answerButton(in alert: XCUIElement, timeout: TimeInterval) -> XCUIElement? {
+        let labels = limited ? ["Select Photos", "Limit Access\u{2026}"] : [answer]
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            for label in labels {
+                let button = alert.descendants(matching: .any)[label].firstMatch
+                if button.exists { return button }
+            }
+            usleep(250_000)
+        } while Date() < deadline
+        return nil
+    }
 
     private func guest(answer: String = "Allow Full Access") -> XCUIApplication {
         self.answer = answer
@@ -39,39 +54,57 @@ final class PhotoDaysGuestUITests: XCTestCase {
         // interruption too, in case anything earlier ever asks again.
         addUIInterruptionMonitor(withDescription: "Photos access") { [weak self] alert in
             guard let self else { return false }
-            let button = alert.descendants(matching: .any)[self.answer].firstMatch
-            guard button.waitForExistence(timeout: 5) else { return false }
+            guard let button = self.answerButton(in: alert, timeout: 5) else { return false }
             button.tap(); self.answered = true
-            if self.answer == "Select Photos" { self.pickOne(app) }
+            if self.limited { self.pickOne(app) }
             return true
         }
         app.launch()
         return app
     }
 
-    /// The Photos prompt is a staged springboard alert whose buttons arrive after it does. Waits for it and presses
+    /// The Photos prompt is a springboard alert whose buttons can arrive after it does. Waits for it and presses
     /// `answer`; no prompt (answered earlier) is fine.
     private var answered = false
     private func answerPhotos(_ app: XCUIApplication, within seconds: TimeInterval) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let alert = springboard.alerts["kTCCServicePhotos-staged-alert"]
+        // iOS 27 names it "kTCCServicePhotos-staged-alert"; iOS 26.5 gives it no identifier. The only alert here is this one.
+        let alert = springboard.alerts.firstMatch
         guard alert.waitForExistence(timeout: seconds) else { return }
-        let button = alert.descendants(matching: .any)[answer].firstMatch
-        guard button.waitForExistence(timeout: 10) else { return }
+        guard let button = answerButton(in: alert, timeout: 10) else { keep("photos-prompt-unanswered"); return }
         keep("photos-prompt")
         button.tap(); answered = true
-        if answer == "Select Photos" { pickOne(app) }
+        if limited { pickOne(app) }
         _ = alert.waitForNonExistence(timeout: 10)
     }
 
     /// Apple's picker runs in its own process and shows the test no elements: pick by place, a photo in the left column,
     /// then the check mark at the top right. A tap before the grid settles selects nothing.
     private func pickOne(_ app: XCUIApplication) {
-        sleep(5)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.46)).press(forDuration: 0.08)
+        // A slow runner still shows "Loading..." on a blank sheet after 7 s: wait until a photo is drawn where the tap goes.
+        let place = CGPoint(x: 0.17, y: 0.46)
+        let deadline = Date().addingTimeInterval(45)
+        sleep(3)
+        while !Self.photoDrawn(at: place), Date() < deadline { sleep(1) }
+        sleep(2)
+        keep("picker")
+        app.coordinate(withNormalizedOffset: CGVector(dx: place.x, dy: place.y)).press(forDuration: 0.08)
         sleep(2)
         keep("picked")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.153)).press(forDuration: 0.08)
+    }
+
+    /// True when the screen at `point` (normalized) is not the picker's blank white sheet.
+    private static func photoDrawn(at point: CGPoint) -> Bool {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return false }
+        let x = Int(CGFloat(image.width) * point.x), y = Int(CGFloat(image.height) * point.y)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let cropped = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return false }
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel[0..<3].contains { $0 < 235 }
     }
 
     /// Profile → Photo days, from the StartCar page.
@@ -86,6 +119,9 @@ final class PhotoDaysGuestUITests: XCTestCase {
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         XCTAssertFalse(prompt.waitForExistence(timeout: 8), "asked for the library when Profile opened: \(prompt.label)")
         XCTAssertEqual(app.descendants(matching: .any)["fixture.photos"].label, "undecided")
+        // No library count while the grant is undecided, whatever an earlier run or account left in the phone's catalog.
+        let libraryCount = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "in this phone's library"))
+        XCTAssertEqual(libraryCount.count, 0, "a library count shown before access was given")
         keep("profile-not-asked")
         let row = app.buttons["profile.photodays"]
         var n = 0
@@ -99,6 +135,13 @@ final class PhotoDaysGuestUITests: XCTestCase {
 
     /// Back, Home, back to the app; it is still running, and nothing was added to the writes since `writesBefore`.
     private func leave(_ app: XCUIApplication, _ name: String, writesBefore: String, back: () -> Void) {
+        // Read on Photo days just before Back, when window 1 closes; printed before any check so CI shows it either way.
+        sleep(1)  // the passed element refreshes once a second
+        report(app, name)
+        // Full access and refused come back from one Photos prompt at most; limited also from the picker.
+        let returns = name == "limited" ? 2 : 1
+        let count = passed(app)
+        XCTAssertTrue((0...(returns * 4)).contains(count), "\(count) requests took the foreground pass")
         back()
         XCUIDevice.shared.press(.home)
         app.activate()
@@ -117,15 +160,18 @@ final class PhotoDaysGuestUITests: XCTestCase {
     /// photos with a time and a place the check compared against, and how many of them the seeder added on this run.
     private func report(_ app: XCUIApplication, _ name: String) {
         let element = { (id: String) in app.descendants(matching: .any)[id].label }
-        print("PhotoDaysCI: \(name) access=\(element("photodays.access")) located=\(element("photodays.located")) seeded=\(element("photodays.seeded"))")
+        print("PhotoDaysCI: \(name) access=\(element("photodays.access")) located=\(element("photodays.located")) seeded=\(element("photodays.seeded")) passed=\(element("photodays.passed"))")
     }
+
+    /// Requests window 1 let through as the app's foreground pass. Each time the app comes back while Photo days is up
+    /// (the Photos prompt, the limited picker) that pass sends at most the four paths in `PhotoDaysWire.foregroundPass`.
+    private func passed(_ app: XCUIApplication) -> Int { Int(app.descendants(matching: .any)["photodays.passed"].label) ?? -1 }
 
     /// On Photo days: allow full access, wait for the counts, open a day and close it, leave, then background and
     /// foreground the app and check every window.
     private func walkPhotoDays(_ app: XCUIApplication, _ name: String, writesBefore: String = "no writes", back: () -> Void) {
         let counted = app.staticTexts["Photos counted"]
         XCTAssertTrue(counted.waitForExistence(timeout: 120), "answered the Photos prompt: \(answered); \(app.debugDescription)")
-        report(app, name)
         XCTAssertEqual(access(app), "authorized", "the walk ran on a full grant")
         let located = Int(app.descendants(matching: .any)["photodays.located"].label) ?? 0
         XCTAssertGreaterThanOrEqual(located, 100, "the no-send check needs photos with a time and a place to look for")
@@ -172,7 +218,6 @@ final class PhotoDaysGuestUITests: XCTestCase {
         openFromProfile(app)
         XCTAssertTrue(app.buttons["Open Settings"].waitForExistence(timeout: 20), "answered: \(answered); \(app.debugDescription)")
         XCTAssertTrue(app.staticTexts["Photo days are read from your library on this phone. Nothing is sent."].exists)
-        report(app, "refused")
         XCTAssertEqual(access(app), "denied")
         XCTAssertTrue(app.staticTexts["Photos, Off"].exists, app.debugDescription)
         keep("refused-1-off")
@@ -189,7 +234,6 @@ final class PhotoDaysGuestUITests: XCTestCase {
         let shown = NSPredicate { _, _ in counted.exists || nonePicked.exists }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: shown, object: nil)], timeout: 60), .completed,
                        "answered: \(answered); \(app.debugDescription)")
-        report(app, "limited")
         XCTAssertEqual(access(app), "limited")
         XCTAssertFalse(app.staticTexts["No photos on this phone yet."].exists)
         let outcome = XCTAttachment(string: counted.exists ? "one photo picked and counted" : "nothing picked")
