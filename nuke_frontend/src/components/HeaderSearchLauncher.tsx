@@ -33,6 +33,20 @@ export default function HeaderSearchLauncher({ className }: { className?: string
     void loadSearch().then(C => setSearch(() => C));
   }, []);
 
+  // ⌘K and the door's Command row. The header dispatches this; the box is the listener.
+  useEffect(() => {
+    const onFocusCommand = () => {
+      const live = box.current?.querySelector<HTMLInputElement>('input[type="text"]');
+      if (Search && live) {
+        live.focus();
+        return;
+      }
+      activate(true);
+    };
+    document.addEventListener('nuke:focus-command', onFocusCommand);
+    return () => document.removeEventListener('nuke:focus-command', onFocusCommand);
+  }, [Search, activate]);
+
   // Fetch the real box once the page has settled — after `load`, a short pause and an idle moment — so it never
   // competes with the route's own code on a slow connection, yet is usually ready before anyone reaches for it.
   useEffect(() => {

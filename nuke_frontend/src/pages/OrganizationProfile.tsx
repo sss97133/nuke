@@ -9,7 +9,6 @@ import OrganizationTimelineHeatmap from '../components/organization/Organization
 import SoldInventoryBrowser from '../components/organization/SoldInventoryBrowser';
 import OrganizationSourceTargets from '../components/organization/OrganizationSourceTargets';
 import { ServiceVehicleCardRich, type ServiceVehicleStatsRow } from '../components/organization/ServiceVehicleCardRich';
-import { extractImageMetadata } from '../utils/imageMetadata';
 import { DynamicTabBar } from '../components/organization/DynamicTabBar';
 import { OrganizationIntelligenceService, type OrganizationIntelligence, type TabConfig } from '../services/organizationIntelligenceService';
 import VehicleThumbnail from '../components/VehicleThumbnail';
@@ -672,6 +671,9 @@ export default function OrganizationProfile() {
 
     setUploadingImages(true);
     try {
+      // The EXIF parser (25 KB gzip) is fetched on upload, not with the page. If it fails to load, the upload
+      // stops here with an error instead of saving photos without their date and location.
+      const { extractImageMetadata } = await import('../utils/imageMetadata');
       const uploadedImages: string[] = [];
       let earliestDate: Date | null = null;
 

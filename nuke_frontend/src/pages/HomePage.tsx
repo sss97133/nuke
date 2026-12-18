@@ -2387,6 +2387,15 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const browseOptions = (isLoading ? [] : activeData ?? []).filter(node => node.count > 0);
 
   const atRoot = drillStack.length === 1;
+  // The front is the counted moves, then the map. The pace chart stays, under the map, until a make is open.
+  const atMarketDoor = embedded && !currentLevel.make;
+  const paceChart = (!truckMode || searchParams.has('paceDay')) ? (
+    <MarketLine brand={paceScope[1]?.make ?? null} familyKey={paceScope[2]?.family ?? null}
+      scopeLabel={paceScope[1] ? paceScope.slice(1, paceScope[2]?.family ? 3 : 2).map(d => d.label).join(' ') : 'All makes'}
+      broaderScope={!!(paceScope.at(-1)?.year || paceScope.at(-1)?.model || selectedEra)}
+      range={range} onRange={setRange}
+      inspection={inspection} onInspect={inspect} />
+  ) : null;
   const displaySwitch = isNarrow && (
     <div role="group" aria-label="Browse display" className="home-phone-display">
       {(['list', 'map'] as const).map(view => <button type="button" key={view} aria-pressed={phoneBrowseView === view} onClick={() => { setPhoneBrowseView(view); if (view === 'list') setFamilyView('names'); }}>
@@ -3043,20 +3052,14 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       </details>
 
       {/* ─── MARKET LINE: the scope's sales pace, the range buttons zoom it (market_pace_series) ─── */}
-      {(!truckMode || searchParams.has('paceDay')) && (
-        <MarketLine brand={paceScope[1]?.make ?? null} familyKey={paceScope[2]?.family ?? null}
-          scopeLabel={paceScope[1] ? paceScope.slice(1, paceScope[2]?.family ? 3 : 2).map(d => d.label).join(' ') : 'All makes'}
-          broaderScope={!!(paceScope.at(-1)?.year || paceScope.at(-1)?.model || selectedEra)}
-          range={range} onRange={setRange}
-          inspection={inspection} onInspect={inspect} />
-      )}
+      {!atMarketDoor && paceChart}
 
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
       {!phoneList && !plainTiles && levelType === 'brands' && isLoading && !activeData && (
         <div className="market-overview-pending" aria-hidden="true" />
       )}
       {!phoneList && !plainTiles && (canvasMakeNodes || marketLevel) && activeData && (
-        <MapCallouts items={shownCallouts} windowLabel={horizonWindowLabel} clock={countsClock}
+        <MapCallouts items={shownCallouts} invite={atMarketDoor} windowLabel={horizonWindowLabel} clock={countsClock}
           floor={`among ${levelType === 'families' && !canvasMakeNodes ? 'families' : 'makes'} with ${calloutFloor(gateMin)}+ sales in both windows`} onPick={(name) => {
           const make = canvasMakeNodes?.find((n) => n.name === name);
           if (make) { setDrillStack([{ label: 'ALL MAKES' }, { label: make.name, make: make.name }]); return; }
@@ -3246,6 +3249,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           </div>
         )}
       </div>
+
+      {atMarketDoor && paceChart}
 
       <h2 ref={mapExit} id="market-map-exit" tabIndex={-1} className="market-map-exit">Market comparisons and legend</h2>
 
