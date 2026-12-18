@@ -463,6 +463,7 @@ AS $$
 DECLARE
   v_opened int;
   v_missed int;
+  v_cut_missed int;
 BEGIN
   IF coalesce(auth.role(), 'postgres') NOT IN ('service_role', 'postgres') THEN
     RAISE EXCEPTION 'film_slot_watch: service admission required' USING ERRCODE = '42501';
@@ -496,8 +497,8 @@ BEGIN
      AND d.status = 'queued'
      AND d.due_on = (timezone(s.tz, now()))::date
      AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time;
-  GET DIAGNOSTICS v_opened = ROW_COUNT;
-  v_missed := v_missed + v_opened;
+  GET DIAGNOSTICS v_cut_missed = ROW_COUNT;
+  v_missed := v_missed + v_cut_missed;
 
   RETURN jsonb_build_object('opened', v_opened, 'newly_missed', v_missed, 'watched_at', now());
 END
@@ -594,6 +595,25 @@ BEGIN
     $cmd$SET statement_timeout = '20s'; SELECT public.film_slot_alarm();$cmd$);
 END $$;
 
+-- Register after schedule: an active cron job with no job_registry row is an unregistered breach.
+SELECT public.job_registry_register(
+  'film-slot-watch', 'skylar',
+  'Opens the day film_publish_due rows after 17:05 America/Los_Angeles and marks an approved cut missed 40 minutes later.',
+  20000, 2, 0.34, interval '6 hours', 0.01,
+  'No finished runs (the job is new, 2026-12-18). One run an hour at minute 50; the command caps statement_timeout at 20s. Budget is that cap, 2 runs an hour, a 6 hour window, failure rate 0.34, and 1 percent of cron time until job_run_hourly has a week.',
+  'film-form-clock migration 20261218015300',
+  false, 3, 'supabase/migrations/20261218015300_film_form_and_slot_watch.sql')
+ WHERE NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'film-slot-watch');
+
+SELECT public.job_registry_register(
+  'film-slot-alarm', 'skylar',
+  'Raises when an approved cut missed its 17:05 America/Los_Angeles slot in the last two local days. The raise is the alarm.',
+  20000, 2, 0.34, interval '6 hours', 0.01,
+  'No finished runs (the job is new, 2026-12-18). One run an hour at minute 55; the command caps statement_timeout at 20s. failure_is_signal is on because a raise is the page, not a broken job. Budget matches the watch.',
+  'film-form-clock migration 20261218015300',
+  true, 3, 'supabase/migrations/20261218015300_film_form_and_slot_watch.sql')
+ WHERE NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'film-slot-alarm');
+
 DO $chk$
 DECLARE
   v_good jsonb := $g${
@@ -673,6 +693,13 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-watch')
      OR NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-alarm') THEN
     RAISE EXCEPTION 'slot jobs not scheduled';
+  END IF;
+  IF (SELECT count(*) FROM job_registry
+       WHERE jobname IN ('film-slot-watch', 'film-slot-alarm') AND status = 'active') <> 2 THEN
+    RAISE EXCEPTION 'slot jobs must be registered active';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM job_registry WHERE jobname = 'film-slot-alarm' AND failure_is_signal) THEN
+    RAISE EXCEPTION 'the slot alarm raises on purpose';
   END IF;
 END
 $chk$;
