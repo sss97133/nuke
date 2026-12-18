@@ -5,6 +5,8 @@
 -- Scope: every migration from 20261019005027 on whose name matches scripts/ci/job-loop-replay-check.sh; append new ones
 -- below in filename order (the check fails the contract when one is missing, absent or out of order).
 -- Out of scope (other lanes in the same range; their own contracts cover them):
+--   migrations/20261218041000_listing_paper_job_edges.sql (receipt classification on listing papers, no work-order
+--   objects; replayed with its paper and rule fixtures in test_listing_paper_job_edges.sql)
 --   migrations/20261205040437_dealer_listing_quoted_ask.sql (public classified dealer quotation; test_dealer_listing_quoted_ask.sql)
 --   migrations/20261211002000_concierge_request_quote_booking_edges.sql (concierge lane: island request, quote and
 --   booking foreign keys and the request subject resolver, no job-loop function)
