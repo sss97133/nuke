@@ -230,6 +230,7 @@ CREATE TABLE IF NOT EXISTS public.film_cuts (
   ord smallint NOT NULL CHECK (ord BETWEEN 1 AND 40),
   title text NOT NULL,
   status text NOT NULL DEFAULT 'developed' CHECK (status IN ('developed', 'approved', 'scheduled', 'posted', 'held')),
+  approved_at timestamptz,
   source_note text NOT NULL,
   run_id text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -252,9 +253,27 @@ CREATE TABLE IF NOT EXISTS public.film_cut_slots (
 );
 
 COMMENT ON TABLE public.film_cuts IS
-  'A film already rendered. developed waits. approved means it may post at its minute. No amounts are stored here.';
+  'A film already rendered. developed waits. approved_at is set when it first leaves developed. The watch marks it missed only if that stamp is at or before the grace. No amounts are stored here.';
 COMMENT ON TABLE public.film_cut_slots IS
   'The day a developed film is due. The rendered shorts queue on youtube_shorts, instagram_reels and tiktok. The full-length slot has none.';
+
+CREATE OR REPLACE FUNCTION public.film_cut_status_stamps()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF NEW.status IN ('approved', 'scheduled') AND NEW.approved_at IS NULL THEN
+    NEW.approved_at := now();
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS film_cut_status_stamps ON public.film_cuts;
+CREATE TRIGGER film_cut_status_stamps
+  BEFORE INSERT OR UPDATE OF status ON public.film_cuts
+  FOR EACH ROW EXECUTE FUNCTION public.film_cut_status_stamps();
 
 INSERT INTO public.film_cuts (cut_key, series_key, ord, title, source_note, run_id) VALUES
   ('open',   'was-it-worth-it', 1,  'Where the money went',     'Same chassis at two auctions. Winning bids, fees excluded.', 'film-form-clock-20261218'),
@@ -488,7 +507,7 @@ BEGIN
      WHERE d.due_on = p_due
        AND s.form_key = v_form
        AND s.active
-       AND d.status IN ('assigned', 'posted')
+       AND d.status IN ('assigned', 'posted', 'missed')
        AND d.piece_key IS DISTINCT FROM p_piece
   ) THEN
     RAISE EXCEPTION 'film_assign_slot: % already has another piece', p_due;
@@ -532,14 +551,20 @@ BEGIN
   END IF;
   SELECT piece_key INTO v_piece
     FROM film_publish_due
-   WHERE slot_key = p_slot AND due_on = p_due AND status IN ('assigned', 'missed')
-   FOR UPDATE;
+   WHERE slot_key = p_slot AND due_on = p_due AND status IN ('assigned', 'missed');
   IF v_piece IS NULL THEN
     RAISE EXCEPTION 'film_mark_posted: % on % is not an assignment', p_slot, p_due;
   END IF;
   SELECT status INTO v_status FROM film_pieces WHERE piece_key = v_piece FOR UPDATE;
   IF v_status = 'pulled' THEN
     RAISE EXCEPTION 'film_mark_posted: % is pulled', v_piece;
+  END IF;
+  SELECT piece_key INTO v_piece
+    FROM film_publish_due
+   WHERE slot_key = p_slot AND due_on = p_due AND status IN ('assigned', 'missed')
+   FOR UPDATE;
+  IF v_piece IS NULL THEN
+    RAISE EXCEPTION 'film_mark_posted: % on % is not an assignment', p_slot, p_due;
   END IF;
   UPDATE film_publish_due
      SET status = 'posted', posted_at = now(), social_post_id = p_social_post
@@ -594,6 +619,8 @@ BEGIN
    WHERE d.cut_key = c.cut_key
      AND d.slot_key = s.slot_key
      AND c.status IN ('approved', 'scheduled')
+     AND c.approved_at IS NOT NULL
+     AND c.approved_at <= (d.due_on + s.local_time + interval '40 minutes')
      AND d.status = 'queued'
      AND d.due_on >= (timezone(s.tz, now()))::date - 1
      AND (d.due_on + s.local_time + interval '40 minutes') < timezone(s.tz, now());
@@ -642,6 +669,8 @@ BEGIN
          AND (
            cs.status = 'missed'
            OR (cs.status = 'queued'
+               AND c.approved_at IS NOT NULL
+               AND c.approved_at <= (cs.due_on + ss.local_time + interval '40 minutes')
                AND (cs.due_on + ss.local_time + interval '40 minutes') < timezone(ss.tz, now()))
          )
     ) q;
@@ -691,7 +720,7 @@ BEGIN
   SELECT status INTO v_cut_status FROM film_cuts WHERE cut_key = p_cut;
   IF v_cut_status IS NULL THEN
     reasons := array_append(reasons, 'cut_unknown');
-  ELSIF v_cut_status IS DISTINCT FROM 'approved' THEN
+  ELSIF v_cut_status NOT IN ('approved', 'scheduled') THEN
     reasons := array_append(reasons, 'cut_not_approved');
   END IF;
 
@@ -877,7 +906,8 @@ BEGIN
   IF (SELECT due_on FROM film_cut_slots WHERE cut_key = 'open' AND slot_key = 'shorts-daily') <> DATE '2026-12-18' THEN
     RAISE EXCEPTION 'the first cut is due 2026-12-18';
   END IF;
-  IF (SELECT status FROM film_cuts WHERE cut_key = 'open') <> 'developed' THEN
+  IF (SELECT status FROM film_cuts WHERE cut_key = 'open') <> 'developed'
+     OR (SELECT approved_at FROM film_cuts WHERE cut_key = 'open') IS NOT NULL THEN
     RAISE EXCEPTION 'a rendered cut stays developed until it is approved';
   END IF;
   IF (SELECT count(*) FROM film_platform_apis) <> 4 THEN
