@@ -1,0 +1,587 @@
+-- Film form and the daily slot watch.
+--
+-- The zone doctrine (20261217233000) says where a frame may put a mark, a photo, a figure.
+-- It does not say which column a figure is, or that the beats arrive in one order, or when an
+-- approved cut is due. This does.
+--
+-- A fireship cut is eight beats. The hook, the subject, the evidence and the turn carry no
+-- number: a digit or a dollar sign in the spoken line is a violation, because the card is the
+-- number and the voice is the clause. The two measure beats each cite one lot-grain money
+-- column (a winning bid or a hammer), and the same column may appear twice only on two
+-- different rows. The relative beat cites family_price_index, a series, not a second copy of
+-- the lot. Seller-stated spend is not a figure: there is no spend column, so it stays a quote.
+--
+-- The clock is 17:05 America/Los_Angeles, every day, one cut on three surfaces. That minute
+-- is not an audience optimum. Read 2026-12-18: social_posts held 6 rows, all platform x, and
+-- no impression count to rank an hour. alarm_when_empty stays false until a piece is actually
+-- approved; a missed assignment still fails the alarm job. The minute moves only from views.
+--
+-- REVERT: unschedule film-slot-watch and film-slot-alarm; drop the functions and the six tables
+-- below, film_publish_due first.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '30s';
+
+CREATE TABLE IF NOT EXISTS public.film_figure_columns (
+  column_key text PRIMARY KEY CHECK (column_key ~ '^[a-z0-9_.]+$'),
+  relation_name text NOT NULL,
+  column_name text NOT NULL,
+  grain text NOT NULL CHECK (grain IN ('one_lot', 'series')),
+  unit text NOT NULL CHECK (unit IN ('usd', 'count')),
+  fees text NOT NULL CHECK (fees IN ('excluded', 'not_money')),
+  purpose text NOT NULL,
+  run_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  retired_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS public.film_forms (
+  form_key text PRIMARY KEY CHECK (form_key ~ '^[a-z0-9_]+$'),
+  purpose text NOT NULL,
+  run_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  retired_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS public.film_form_beats (
+  form_key text NOT NULL REFERENCES public.film_forms (form_key),
+  ord smallint NOT NULL CHECK (ord BETWEEN 1 AND 12),
+  beat_key text NOT NULL REFERENCES public.film_beat_types (beat_key),
+  max_figures smallint NOT NULL CHECK (max_figures BETWEEN 0 AND 1),
+  max_spoken_words smallint NOT NULL CHECK (max_spoken_words BETWEEN 1 AND 16),
+  figure_grain text NOT NULL CHECK (figure_grain IN ('none', 'one_lot', 'series')),
+  run_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (form_key, ord),
+  CHECK ((max_figures = 0) = (figure_grain = 'none'))
+);
+
+CREATE TABLE IF NOT EXISTS public.film_pieces (
+  piece_key text PRIMARY KEY CHECK (piece_key ~ '^[a-z0-9_]+$'),
+  form_key text NOT NULL REFERENCES public.film_forms (form_key),
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved', 'scheduled', 'posted', 'pulled')),
+  plan jsonb NOT NULL,
+  run_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.film_publish_slots (
+  slot_key text PRIMARY KEY CHECK (slot_key ~ '^[a-z0-9_]+$'),
+  platform text NOT NULL CHECK (platform IN ('youtube_shorts', 'instagram_reels', 'tiktok')),
+  form_key text NOT NULL REFERENCES public.film_forms (form_key),
+  iso_dow smallint CHECK (iso_dow BETWEEN 1 AND 7),
+  local_time time NOT NULL,
+  tz text NOT NULL DEFAULT 'America/Los_Angeles',
+  basis text NOT NULL,
+  alarm_when_empty boolean NOT NULL DEFAULT false,
+  active boolean NOT NULL DEFAULT true,
+  run_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.film_publish_due (
+  slot_key text NOT NULL REFERENCES public.film_publish_slots (slot_key),
+  due_on date NOT NULL,
+  status text NOT NULL CHECK (status IN ('open', 'assigned', 'posted', 'missed')),
+  piece_key text REFERENCES public.film_pieces (piece_key),
+  social_post_id uuid REFERENCES public.social_posts (id),
+  opened_at timestamptz NOT NULL DEFAULT now(),
+  assigned_at timestamptz,
+  posted_at timestamptz,
+  missed_at timestamptz,
+  PRIMARY KEY (slot_key, due_on),
+  CHECK (
+    (status = 'open' AND piece_key IS NULL AND posted_at IS NULL AND missed_at IS NULL)
+    OR (status = 'assigned' AND piece_key IS NOT NULL AND posted_at IS NULL AND missed_at IS NULL)
+    OR (status = 'posted' AND piece_key IS NOT NULL AND posted_at IS NOT NULL)
+    OR (status = 'missed' AND missed_at IS NOT NULL)
+  )
+);
+
+COMMENT ON TABLE public.film_figure_columns IS
+  'Columns a film may print as a figure. one_lot is one auction lot; series is family_price_index. Fees excluded means the column is a winning bid or a hammer, not a gross. Seller-stated spend is absent on purpose: it is a quote, not a figure.';
+COMMENT ON TABLE public.film_forms IS
+  'The ordered cut. fireship is the first form: hook, subject, evidence, two measures, relative, turn, end.';
+COMMENT ON TABLE public.film_form_beats IS
+  'One row per beat of a form. max_figures 0 forbids a number on the card and in the spoken line.';
+COMMENT ON TABLE public.film_pieces IS
+  'A cut. status leaves draft only when film_form_violations returns no row. scheduled requires a slot assignment.';
+COMMENT ON TABLE public.film_publish_slots IS
+  'The posting clock. 17:05 America/Los_Angeles is a fixed minute, not a measured best hour.';
+COMMENT ON TABLE public.film_publish_due IS
+  'One row per slot per local day once the minute has passed. missed is an assignment that was not posted within 40 minutes.';
+
+INSERT INTO public.film_figure_columns
+  (column_key, relation_name, column_name, grain, unit, fees, purpose, run_id)
+VALUES
+  ('auction_events.winning_bid', 'auction_events', 'winning_bid', 'one_lot', 'usd', 'excluded',
+   'The winning bid of one lot. Fees are a different column and may not be printed as this figure.', 'film-form-clock-20261218'),
+  ('auction_events.hammer_price', 'auction_events', 'hammer_price', 'one_lot', 'usd', 'excluded',
+   'The hammer of one lot, when that is the stored price.', 'film-form-clock-20261218'),
+  ('vehicle_events.hammer_price', 'vehicle_events', 'hammer_price', 'one_lot', 'usd', 'excluded',
+   'The hammer copied onto the vehicle event.', 'film-form-clock-20261218'),
+  ('family_price_index.index_usd', 'family_price_index', 'index_usd', 'series', 'usd', 'excluded',
+   'The fitted family index for a period. A relative beat cites this, not the lot.', 'film-form-clock-20261218'),
+  ('family_price_index.n', 'family_price_index', 'n', 'series', 'count', 'not_money',
+   'How many sales the index period rests on.', 'film-form-clock-20261218')
+ON CONFLICT (column_key) DO NOTHING;
+
+INSERT INTO public.film_forms (form_key, purpose, run_id) VALUES
+  ('fireship',
+   'Eight beats. No number until a measure card. Two lot-grain figures, then one series figure, then a turn that adds none, then the end beat.',
+   'film-form-clock-20261218')
+ON CONFLICT (form_key) DO NOTHING;
+
+INSERT INTO public.film_form_beats
+  (form_key, ord, beat_key, max_figures, max_spoken_words, figure_grain, run_id)
+VALUES
+  ('fireship', 1, 'hook',     0, 12, 'none',    'film-form-clock-20261218'),
+  ('fireship', 2, 'subject',  0, 12, 'none',    'film-form-clock-20261218'),
+  ('fireship', 3, 'evidence', 0, 12, 'none',    'film-form-clock-20261218'),
+  ('fireship', 4, 'measure',  1, 12, 'one_lot', 'film-form-clock-20261218'),
+  ('fireship', 5, 'measure',  1, 12, 'one_lot', 'film-form-clock-20261218'),
+  ('fireship', 6, 'relative', 1, 14, 'series',  'film-form-clock-20261218'),
+  ('fireship', 7, 'turn',     0, 12, 'none',    'film-form-clock-20261218'),
+  ('fireship', 8, 'end',      0,  8, 'none',    'film-form-clock-20261218')
+ON CONFLICT (form_key, ord) DO NOTHING;
+
+INSERT INTO public.film_publish_slots
+  (slot_key, platform, form_key, local_time, tz, basis, alarm_when_empty, run_id)
+VALUES
+  ('shorts-daily', 'youtube_shorts', 'fireship', '17:05', 'America/Los_Angeles',
+   'unmeasured. One cut at 17:05 America/Los_Angeles every day. social_posts held 6 rows, all x, with no impression count (2026-12-18).',
+   false, 'film-form-clock-20261218'),
+  ('reels-daily', 'instagram_reels', 'fireship', '17:05', 'America/Los_Angeles',
+   'Same minute as shorts-daily. One cut, not a second film.',
+   false, 'film-form-clock-20261218'),
+  ('tiktok-daily', 'tiktok', 'fireship', '17:05', 'America/Los_Angeles',
+   'Same minute as shorts-daily. One cut, not a second film.',
+   false, 'film-form-clock-20261218')
+ON CONFLICT (slot_key) DO NOTHING;
+
+CREATE OR REPLACE FUNCTION public.film_form_violations(p_plan jsonb)
+RETURNS TABLE (beat_no integer, beat text, rule text, detail text)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+  WITH form AS (
+    SELECT f.form_key
+    FROM film_forms f
+    WHERE f.form_key = p_plan->>'form' AND f.retired_at IS NULL
+  ),
+  spec AS (
+    SELECT b.ord, b.beat_key, b.max_figures, b.max_spoken_words, b.figure_grain
+    FROM film_form_beats b
+    JOIN form ON form.form_key = b.form_key
+  ),
+  got AS (
+    SELECT o.ord::int AS n,
+           o.e->>'beat' AS beat,
+           NULLIF(o.e->>'spoken', '') AS spoken,
+           NULLIF(o.e->>'figure_column', '') AS figure_column,
+           NULLIF(o.e->>'figure_row', '') AS figure_row,
+           COALESCE(o.e->'zones', '{}'::jsonb) AS zones
+    FROM jsonb_array_elements(COALESCE(p_plan->'beats', '[]'::jsonb)) WITH ORDINALITY AS o(e, ord)
+  ),
+  figs AS (
+    SELECT g.n,
+           count(*) FILTER (WHERE c.value = 'figure') AS n_figures
+    FROM got g
+    LEFT JOIN LATERAL jsonb_array_elements_text(
+      CASE WHEN jsonb_typeof(g.zones->'figure') = 'array' THEN g.zones->'figure' ELSE '[]'::jsonb END
+    ) AS c(value) ON true
+    GROUP BY g.n
+  )
+  SELECT 0, NULL::text, 'unknown_form', COALESCE(p_plan->>'form', 'missing')
+   WHERE NOT EXISTS (SELECT 1 FROM form)
+  UNION ALL
+  SELECT s.ord, s.beat_key, 'beat_missing', 'form ord ' || s.ord::text
+    FROM spec s
+   WHERE NOT EXISTS (SELECT 1 FROM got g WHERE g.n = s.ord)
+  UNION ALL
+  SELECT g.n, g.beat, 'extra_beat', 'past the form'
+    FROM got g
+   WHERE EXISTS (SELECT 1 FROM form)
+     AND NOT EXISTS (SELECT 1 FROM spec s WHERE s.ord = g.n)
+  UNION ALL
+  SELECT g.n, g.beat, 'wrong_beat', s.beat_key || ' required'
+    FROM got g
+    JOIN spec s ON s.ord = g.n
+   WHERE g.beat IS DISTINCT FROM s.beat_key
+  UNION ALL
+  SELECT g.n, g.beat, 'spoken_missing', 'a beat has one clause'
+    FROM got g JOIN spec s ON s.ord = g.n
+   WHERE g.spoken IS NULL
+  UNION ALL
+  SELECT g.n, g.beat, 'spoken_too_long',
+         cardinality(regexp_split_to_array(trim(g.spoken), '\s+'))::text || ' words over ' || s.max_spoken_words::text
+    FROM got g JOIN spec s ON s.ord = g.n
+   WHERE g.spoken IS NOT NULL
+     AND cardinality(regexp_split_to_array(trim(g.spoken), '\s+')) > s.max_spoken_words
+  UNION ALL
+  SELECT g.n, g.beat, 'number_in_the_voice', 'the card holds the number'
+    FROM got g JOIN spec s ON s.ord = g.n
+   WHERE g.spoken ~ '[0-9$%]'
+  UNION ALL
+  SELECT g.n, g.beat, 'figure_not_allowed', g.figure_column
+    FROM got g JOIN spec s ON s.ord = g.n
+   WHERE s.figure_grain = 'none' AND g.figure_column IS NOT NULL
+  UNION ALL
+  SELECT g.n, g.beat, 'figure_uncited', 'name the column and the row'
+    FROM got g JOIN spec s ON s.ord = g.n
+   WHERE s.max_figures = 1 AND (g.figure_column IS NULL OR g.figure_row IS NULL)
+  UNION ALL
+  SELECT g.n, g.beat, 'figure_column_unknown', g.figure_column
+    FROM got g JOIN spec s ON s.ord = g.n
+   WHERE g.figure_column IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM film_figure_columns c
+        WHERE c.column_key = g.figure_column AND c.retired_at IS NULL)
+  UNION ALL
+  SELECT g.n, g.beat, 'figure_grain', c.grain || ' column on a ' || s.figure_grain || ' beat'
+    FROM got g
+    JOIN spec s ON s.ord = g.n
+    JOIN film_figure_columns c ON c.column_key = g.figure_column AND c.retired_at IS NULL
+   WHERE s.figure_grain <> 'none' AND c.grain IS DISTINCT FROM s.figure_grain
+  UNION ALL
+  SELECT g.n, g.beat, 'figure_not_on_card', 'the figure zone is empty'
+    FROM got g
+    JOIN spec s ON s.ord = g.n
+    JOIN figs f ON f.n = g.n
+   WHERE s.max_figures = 1 AND f.n_figures < 1
+  UNION ALL
+  SELECT g.n, g.beat, 'too_many_figures', f.n_figures::text
+    FROM got g
+    JOIN spec s ON s.ord = g.n
+    JOIN figs f ON f.n = g.n
+   WHERE f.n_figures > s.max_figures
+  UNION ALL
+  SELECT g2.n, g2.beat, 'figure_repeated', g1.figure_column || ' row ' || g1.figure_row
+    FROM got g1
+    JOIN got g2 ON g2.n > g1.n
+     AND g2.figure_column = g1.figure_column
+     AND g2.figure_row = g1.figure_row
+   WHERE g1.figure_column IS NOT NULL
+  UNION ALL
+  SELECT v.beat_no, v.beat, v.rule, v.detail
+    FROM film_plan_violations(p_plan) v
+  ORDER BY 1, 3;
+$$;
+
+COMMENT ON FUNCTION public.film_form_violations(jsonb) IS
+  'A fireship plan fails closed. Checks beat order, one clause, no number in the voice, and that each figure names a live film_figure_columns row of the beat''s grain. Also returns film_plan_violations. An empty result is the only pass.';
+
+REVOKE ALL ON FUNCTION public.film_form_violations(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.film_form_violations(jsonb) TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.film_piece_status_holds()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_why text;
+BEGIN
+  IF NEW.status IN ('approved', 'scheduled', 'posted') THEN
+    IF NEW.plan->>'form' IS DISTINCT FROM NEW.form_key THEN
+      RAISE EXCEPTION 'film piece %: plan form does not match form_key', NEW.piece_key;
+    END IF;
+    SELECT string_agg(format('beat %s %s: %s', beat_no, rule, COALESCE(detail, '')), '; ' ORDER BY beat_no, rule)
+      INTO v_why
+      FROM film_form_violations(NEW.plan);
+    IF v_why IS NOT NULL THEN
+      RAISE EXCEPTION 'film piece % fails the form: %', NEW.piece_key, v_why;
+    END IF;
+  END IF;
+  IF NEW.status IN ('scheduled', 'posted') AND NOT EXISTS (
+    SELECT 1 FROM film_publish_due d
+     WHERE d.piece_key = NEW.piece_key AND d.status IN ('assigned', 'posted')
+  ) THEN
+    RAISE EXCEPTION 'film piece % has no slot', NEW.piece_key;
+  END IF;
+  NEW.updated_at := now();
+  RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS film_piece_status_holds ON public.film_pieces;
+CREATE TRIGGER film_piece_status_holds
+  BEFORE INSERT OR UPDATE ON public.film_pieces
+  FOR EACH ROW EXECUTE FUNCTION public.film_piece_status_holds();
+
+CREATE OR REPLACE FUNCTION public.film_assign_slot(p_piece text, p_slot text, p_due date)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_status text;
+  v_form text;
+  v_slot_form text;
+  v_tz text;
+  v_n int;
+BEGIN
+  IF coalesce(auth.role(), 'postgres') NOT IN ('service_role', 'postgres') THEN
+    RAISE EXCEPTION 'film_assign_slot: service admission required' USING ERRCODE = '42501';
+  END IF;
+  SELECT status, form_key INTO v_status, v_form FROM film_pieces WHERE piece_key = p_piece;
+  IF v_status IS NULL THEN
+    RAISE EXCEPTION 'film_assign_slot: no piece %', p_piece;
+  END IF;
+  IF v_status NOT IN ('approved', 'scheduled') THEN
+    RAISE EXCEPTION 'film_assign_slot: % is %', p_piece, v_status;
+  END IF;
+  SELECT form_key, tz INTO v_slot_form, v_tz
+    FROM film_publish_slots WHERE slot_key = p_slot AND active;
+  IF v_slot_form IS NULL THEN
+    RAISE EXCEPTION 'film_assign_slot: no active slot %', p_slot;
+  END IF;
+  IF v_slot_form IS DISTINCT FROM v_form THEN
+    RAISE EXCEPTION 'film_assign_slot: piece form % does not match slot form %', v_form, v_slot_form;
+  END IF;
+  IF p_due < (timezone(v_tz, now()))::date THEN
+    RAISE EXCEPTION 'film_assign_slot: % is past', p_due;
+  END IF;
+
+  INSERT INTO film_publish_due (slot_key, due_on, status, piece_key, assigned_at)
+  VALUES (p_slot, p_due, 'assigned', p_piece, now())
+  ON CONFLICT (slot_key, due_on) DO UPDATE
+    SET status = 'assigned',
+        piece_key = EXCLUDED.piece_key,
+        assigned_at = now(),
+        missed_at = NULL,
+        posted_at = NULL
+  WHERE film_publish_due.status IN ('open', 'missed');
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  IF v_n = 0 THEN
+    RAISE EXCEPTION 'film_assign_slot: % on % is not open', p_slot, p_due;
+  END IF;
+
+  UPDATE film_pieces
+     SET status = 'scheduled'
+   WHERE piece_key = p_piece AND status = 'approved';
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.film_mark_posted(p_slot text, p_due date, p_social_post uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_piece text;
+BEGIN
+  IF coalesce(auth.role(), 'postgres') NOT IN ('service_role', 'postgres') THEN
+    RAISE EXCEPTION 'film_mark_posted: service admission required' USING ERRCODE = '42501';
+  END IF;
+  UPDATE film_publish_due
+     SET status = 'posted', posted_at = now(), social_post_id = p_social_post
+   WHERE slot_key = p_slot AND due_on = p_due AND status = 'assigned'
+  RETURNING piece_key INTO v_piece;
+  IF v_piece IS NULL THEN
+    RAISE EXCEPTION 'film_mark_posted: % on % is not an assignment', p_slot, p_due;
+  END IF;
+  UPDATE film_pieces p
+     SET status = 'posted'
+   WHERE p.piece_key = v_piece
+     AND NOT EXISTS (
+       SELECT 1 FROM film_publish_due d
+        WHERE d.piece_key = v_piece AND d.status IS DISTINCT FROM 'posted'
+     );
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.film_slot_watch()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_opened int;
+  v_missed int;
+BEGIN
+  IF coalesce(auth.role(), 'postgres') NOT IN ('service_role', 'postgres') THEN
+    RAISE EXCEPTION 'film_slot_watch: service admission required' USING ERRCODE = '42501';
+  END IF;
+
+  INSERT INTO film_publish_due (slot_key, due_on, status)
+  SELECT s.slot_key, (timezone(s.tz, now()))::date, 'open'
+    FROM film_publish_slots s
+   WHERE s.active
+     AND (s.iso_dow IS NULL OR s.iso_dow = EXTRACT(ISODOW FROM timezone(s.tz, now()))::smallint)
+     AND (timezone(s.tz, now()))::time >= s.local_time
+  ON CONFLICT (slot_key, due_on) DO NOTHING;
+  GET DIAGNOSTICS v_opened = ROW_COUNT;
+
+  UPDATE film_publish_due d
+     SET status = 'missed', missed_at = now()
+    FROM film_publish_slots s
+   WHERE d.slot_key = s.slot_key
+     AND d.status = 'assigned'
+     AND d.posted_at IS NULL
+     AND d.due_on = (timezone(s.tz, now()))::date
+     AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time;
+  GET DIAGNOSTICS v_missed = ROW_COUNT;
+
+  RETURN jsonb_build_object('opened', v_opened, 'newly_missed', v_missed, 'watched_at', now());
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.film_slot_alarm()
+RETURNS void
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_why text;
+BEGIN
+  IF coalesce(auth.role(), 'postgres') NOT IN ('service_role', 'postgres') THEN
+    RAISE EXCEPTION 'film_slot_alarm: service admission required' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT string_agg(format('%s %s %s', d.slot_key, d.due_on, d.status), '; ' ORDER BY d.due_on, d.slot_key)
+    INTO v_why
+    FROM film_publish_due d
+    JOIN film_publish_slots s ON s.slot_key = d.slot_key
+   WHERE (
+       d.status = 'missed'
+       AND d.due_on >= (timezone(s.tz, now()))::date - 1
+     ) OR (
+       s.alarm_when_empty
+       AND d.status = 'open'
+       AND d.due_on = (timezone(s.tz, now()))::date
+       AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time
+     );
+  IF v_why IS NOT NULL THEN
+    RAISE EXCEPTION 'film slot: %', v_why;
+  END IF;
+END
+$$;
+
+COMMENT ON FUNCTION public.film_slot_watch() IS
+  'Opens today''s due rows once the local minute has passed, and marks an assignment missed 40 minutes later. Does not raise. Cron film-slot-watch, hourly at :50.';
+COMMENT ON FUNCTION public.film_slot_alarm() IS
+  'Raises when a slot was missed in the last two local days, or when alarm_when_empty is on and today''s slot is still empty past the grace. Cron film-slot-alarm, hourly at :55. Service role only.';
+
+REVOKE ALL ON FUNCTION public.film_assign_slot(text, text, date) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.film_mark_posted(text, date, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.film_slot_watch() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.film_slot_alarm() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.film_assign_slot(text, text, date) TO service_role;
+GRANT EXECUTE ON FUNCTION public.film_mark_posted(text, date, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.film_slot_watch() TO service_role;
+GRANT EXECUTE ON FUNCTION public.film_slot_alarm() TO service_role;
+
+ALTER TABLE public.film_figure_columns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.film_forms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.film_form_beats ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.film_publish_slots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.film_pieces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.film_publish_due ENABLE ROW LEVEL SECURITY;
+
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['film_figure_columns', 'film_forms', 'film_form_beats', 'film_publish_slots'] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_read', t);
+    EXECUTE format('CREATE POLICY %I ON public.%I FOR SELECT TO anon, authenticated USING (true)', t || '_read', t);
+    EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', t);
+    EXECUTE format('GRANT SELECT ON public.%I TO anon, authenticated', t);
+  END LOOP;
+  REVOKE ALL ON public.film_pieces FROM PUBLIC, anon, authenticated;
+  REVOKE ALL ON public.film_publish_due FROM PUBLIC, anon, authenticated;
+  GRANT SELECT, INSERT, UPDATE ON public.film_pieces TO service_role;
+  GRANT SELECT, INSERT, UPDATE ON public.film_publish_due TO service_role;
+END $$;
+
+DO $$
+DECLARE j text;
+BEGIN
+  FOR j IN SELECT jobname FROM cron.job WHERE jobname IN ('film-slot-watch', 'film-slot-alarm') LOOP
+    PERFORM cron.unschedule(j);
+  END LOOP;
+  PERFORM cron.schedule('film-slot-watch', '50 * * * *',
+    $cmd$SET statement_timeout = '20s'; SELECT public.film_slot_watch();$cmd$);
+  PERFORM cron.schedule('film-slot-alarm', '55 * * * *',
+    $cmd$SET statement_timeout = '20s'; SELECT public.film_slot_alarm();$cmd$);
+END $$;
+
+DO $chk$
+DECLARE
+  v_good jsonb := $g${
+    "form": "fireship",
+    "beats": [
+      {"beat": "hook", "seconds": 4, "spoken": "Same car, sold twice.",
+       "zones": {"mark": ["nuke_mark"], "caption": ["caption"], "source": ["source_line"],
+                 "stage": ["subject_photo"], "credit": ["credit"]}},
+      {"beat": "subject", "seconds": 3, "spoken": "The car itself.",
+       "zones": {"mark": ["nuke_mark"], "caption": ["caption"], "source": ["source_line"],
+                 "stage": ["subject_photo"], "credit": ["credit"]}},
+      {"beat": "evidence", "seconds": 4, "spoken": "What the seller wrote.",
+       "zones": {"mark": ["nuke_mark"], "caption": ["caption"], "source": ["source_line"],
+                 "stage": ["subject_quote"], "credit": ["credit"]}},
+      {"beat": "measure", "seconds": 3, "spoken": "The first sale.",
+       "figure_column": "auction_events.winning_bid", "figure_row": "lot-a",
+       "zones": {"mark": ["nuke_mark"], "caption": ["caption"], "source": ["source_line"],
+                 "figure": ["figure"]}},
+      {"beat": "measure", "seconds": 3, "spoken": "The later sale.",
+       "figure_column": "auction_events.winning_bid", "figure_row": "lot-b",
+       "zones": {"mark": ["nuke_mark"], "caption": ["caption"], "source": ["source_line"],
+                 "figure": ["figure"]}},
+      {"beat": "relative", "seconds": 5, "spoken": "What the family did.",
+       "figure_column": "family_price_index.index_usd", "figure_row": "family-a",
+       "zones": {"mark": ["nuke_mark"], "caption": ["caption"], "source": ["source_line"],
+                 "stage": ["chart"], "figure": ["figure"]}},
+      {"beat": "turn", "seconds": 4, "spoken": "What that does not settle.",
+       "zones": {"mark": ["nuke_mark"], "caption": ["caption"], "source": ["source_line"]}},
+      {"beat": "end", "seconds": 2, "spoken": "The mark.",
+       "zones": {"mark": ["nuke_mark"]}}
+    ]
+  }$g$;
+  v_bad jsonb;
+  v_n int;
+  v_why text;
+BEGIN
+  IF to_regprocedure('public.film_form_violations(jsonb)') IS NULL THEN
+    RAISE EXCEPTION 'film_form_violations missing';
+  END IF;
+  SELECT count(*), string_agg(format('%s %s', rule, COALESCE(detail, '')), '; ')
+    INTO v_n, v_why
+    FROM film_form_violations(v_good);
+  IF v_n <> 0 THEN
+    RAISE EXCEPTION 'fireship plan should pass: %', v_why;
+  END IF;
+
+  v_bad := jsonb_set(v_good, '{beats,6,spoken}', '"About 49 cents."');
+  SELECT count(*) INTO v_n FROM film_form_violations(v_bad);
+  IF v_n = 0 THEN
+    RAISE EXCEPTION 'a number in the turn should fail';
+  END IF;
+
+  IF has_function_privilege('anon', 'public.film_slot_watch()', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.film_slot_alarm()', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.film_assign_slot(text,text,date)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.film_slot_watch()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'slot writers must be service_role only';
+  END IF;
+  IF NOT has_function_privilege('anon', 'public.film_form_violations(jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon must be able to check a plan';
+  END IF;
+  IF (SELECT count(*) FROM film_publish_slots WHERE active) <> 3 THEN
+    RAISE EXCEPTION 'expected 3 daily slots';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-watch')
+     OR NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-alarm') THEN
+    RAISE EXCEPTION 'slot jobs not scheduled';
+  END IF;
+END
+$chk$;
