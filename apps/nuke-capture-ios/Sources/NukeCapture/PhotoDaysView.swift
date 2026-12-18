@@ -327,10 +327,10 @@ struct PhotoDaysScreen: View {
                     Section {
                         LabeledContent("Photos") { Text("Off") }
                     } footer: {
-                        Text("Photo days are read from your library on this phone.")
+                        Text("Photo days are read from your library on this phone. Nothing is sent.")
                     }
                     Section {
-                        Button("Settings") {
+                        Button("Open Settings") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
                     }

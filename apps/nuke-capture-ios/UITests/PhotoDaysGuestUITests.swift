@@ -165,7 +165,8 @@ final class PhotoDaysGuestUITests: XCTestCase {
     func testPhotoDaysRefusedSendsNothing() {
         let app = guest(answer: "Don\u{2019}t Allow")
         openFromProfile(app)
-        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 20), "answered: \(answered); \(app.debugDescription)")
+        XCTAssertTrue(app.buttons["Open Settings"].waitForExistence(timeout: 20), "answered: \(answered); \(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts["Photo days are read from your library on this phone. Nothing is sent."].exists)
         report(app, "refused")
         XCTAssertEqual(access(app), "denied")
         XCTAssertTrue(app.staticTexts["Photos, Off"].exists, app.debugDescription)
