@@ -1,13 +1,32 @@
 import { CANONICAL_APP_ORIGIN } from '../../hooks/usePageTitle';
-import { archivePath, noteUrl, type Page, type Reference } from './findNotebook';
-import { sourcePaths } from './homeFinds';
+import { archivePath, matchesArchive, noteUrl, type Page, type Reference } from './findNotebook';
+import edition from 'virtual:discovery-archive';
+import { money, sourcePaths } from './homeFinds';
 import { sourceLink, sourceName } from './useCapturedListings';
 import { usableSample, type AskSample } from './askSample';
 import { fullAskCount } from './listingLabels';
 import { portableNote } from './noteDocument';
 
 export type Choice = Reference & { writing?: boolean; link?: boolean; sample?: boolean };
+type BidPlot = { label: string; heights: number[] };
+export const bidCaption = 'One bar per bid, in order, on a shared USD scale. Winning bids do not establish completed purchases.';
+
+// Never decorate an old citation with a new study or trust series from browser storage.
+function bidPlots(p: Page): BidPlot[] | undefined {
+  const story = edition.stories.find(s => s.lot.id === p.receipt?.archive?.id);
+  if (!story || !matchesArchive(p, story, edition.readAt)) return;
+  const { lot, earlier } = story;
+  const lots = earlier ? [earlier, lot] : [lot];
+  const max = Math.max(...lots.map(l => l.bids[l.bids.length - 1]));
+  return lots.map(l => ({
+    label: new Date(l.end).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' }) +
+      ' · ' + l.bids.length + ' bids · ' + money(l.bids[0]) + ' to ' + money(l.bids[l.bids.length - 1]),
+    heights: l.bids.map(bid => 100 * bid / max),
+  }));
+}
+
 export type FieldSource = {
+  plots?: BidPlot[];
   title: string; label: string; saved: string; observed?: string; evidence?: string; writing?: string;
   links: { label: string; href: string }[]; sample?: AskSample; assessment?: boolean;
 };
@@ -64,6 +83,7 @@ export function fieldSource(p: Page, choice: Choice): FieldSource | null {
     entry.assessment = !!p.receipt.project;
     if (choice.sample) entry.sample = sampleFor(p);
   }
+  if (archive) entry.plots = bidPlots(p);
   if (archive) entry.links.push({ label: 'Replay bids', href: CANONICAL_APP_ORIGIN + archivePath(archive.id) });
   entry.links.push(listing && !p.receipt?.noListing
     ? { label: 'Preserved listing', href: CANONICAL_APP_ORIGIN + listing }
@@ -89,6 +109,8 @@ export function fieldNoteFile(title: string, text: string, items: FieldSource[],
     aside{border-inline-start:2px solid;padding-inline-start:.85rem;margin:.9rem 0;white-space:pre-wrap}
     nav{display:flex;flex-wrap:wrap;gap:.45rem 1.15rem;font-size:.925rem;margin:.6rem 0}
     a{color:LinkText}
+    figure div.bids{height:5rem;max-width:none;flex-wrap:nowrap;gap:2px;align-items:end}
+    .bids span{flex:1;background:LinkText;print-color-adjust:exact}
     figure{margin:1.2rem 0}figure strong{font-size:1.25rem}
     figure div{display:flex;gap:.27rem;flex-wrap:wrap;margin:.65rem 0;max-width:28.4rem}
     figure i{width:.68rem;height:.68rem;border-radius:100%;box-sizing:border-box;border:1px solid}
@@ -112,6 +134,17 @@ export function fieldNoteFile(title: string, text: string, items: FieldSource[],
     if (p.evidence) el(block, 'p', p.evidence);
     if (p.assessment) el(block, 'small', 'Nuke interpreted the ad. No independent inspection.');
     if (p.writing) el(block, 'aside', 'My note\n' + p.writing);
+    if (p.plots) {
+      const fig = el(block, 'figure');
+      for (const plot of p.plots) {
+        el(fig, 'strong', plot.label);
+        const bars = el(fig, 'div');
+        bars.className = 'bids';
+        bars.setAttribute('aria-hidden', 'true');
+        for (const height of plot.heights) el(bars, 'span').style.height = height + '%';
+      }
+      el(fig, 'figcaption', bidCaption);
+    }
     const s = p.sample;
     if (s) {
       const fig = el(block, 'figure');

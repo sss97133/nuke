@@ -1958,3 +1958,37 @@ it('sends an existing member directly to vehicle entry and leaves the notebook a
   await click('a[href="/?tab=notebook"]');
   expect(host.querySelector('.df-start')).toBeNull();
 });
+
+it('takes a guest from the opening comparison to a blank field note with the exact two auctions', async () => {
+  await draw();
+  const link = host.querySelector('.df-opening')?.nextElementSibling;
+  expect(link?.classList.contains('df-replay-card')).toBe(true);
+  await click('.df-replay-card');
+  expect(host.querySelector('.df-compose')).toBeNull();
+  expect(localStorage.getItem(notebook())).toBeNull();
+  await click('.df-study button.df-primary');
+  const stored = localStorage.getItem(notebook());
+  await act(async () => { host.querySelector<HTMLElement>('.df-compose')!.click(); await import('./FieldNote'); });
+  expect(host.querySelector<HTMLInputElement>('.df-field-text input')?.value).toBe('');
+  expect(host.querySelector<HTMLTextAreaElement>('.df-field-text textarea')?.value).toBe('');
+  expect(host.querySelectorAll('.df-choice input:checked')).toHaveLength(1);
+  await click('.df-field-heading button');
+  const { earlier, lot } = edition.stories[0];
+  const links = Array.from(host.querySelectorAll<HTMLAnchorElement>('.df-cited a'), a => a.href);
+  expect(links.slice(0, 2)).toEqual([earlier!.sourceUrl, lot.sourceUrl]);
+  expect(host.querySelectorAll('.df-note-bids span')).toHaveLength(earlier!.bids.length + lot.bids.length);
+  expect(localStorage.getItem(notebook())).toBe(stored);
+});
+
+it('does not silently replace a saved auction from another edition when offering to write', async () => {
+  const { lot, earlier } = edition.stories[0];
+  const old = { key: 'lot.' + lot.vehicleId + '.' + new URL(lot.sourceUrl).pathname.split('/')[2],
+    source: 'bat', url: lot.sourceUrl, title: lot.title, note: 'My earlier thought', savedAt: now,
+    receipt: { text: 'Older record', observed: Date.parse(edition.readAt) - 1,
+      archive: { id: lot.id, earlier: earlier!.sourceUrl } } };
+  localStorage.setItem(notebook(), JSON.stringify([old]));
+  await draw('/?tab=archive');
+  expect(host.querySelector('.df-compose')).toBeNull();
+  expect(host.querySelector('.df-study-text')?.textContent).toContain('different record');
+  expect(pagesFrom(localStorage.getItem(notebook()))).toEqual([old]);
+});

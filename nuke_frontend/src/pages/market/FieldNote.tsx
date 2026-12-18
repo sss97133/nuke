@@ -4,7 +4,7 @@ import { Sheet } from './FindSheet';
 import { type Notebook, type Page, type Reference, reference } from './findNotebook';
 import { downloadNote } from './noteDocument';
 import {
-  fieldLimit, fieldNoteFile, fieldSource, sampleDetail, sampleFor, sampleLimit, sampleTitle,
+  bidCaption, fieldLimit, fieldNoteFile, fieldSource, sampleDetail, sampleFor, sampleLimit, sampleTitle,
   type Choice, type FieldSource,
 } from './fieldNoteFile';
 import './FieldNote.css';
@@ -21,6 +21,13 @@ function Source({ item: s, order, privateNote }: { item: FieldSource; order: num
     <small>{order} / {s.label}</small>
     <h3>{s.title}</h3>
     {s.evidence && <p className="df-copy">{s.evidence}</p>}
+    {s.plots && <figure className="df-note-bids">
+      {s.plots.map(plot => <div key={plot.label}>
+        <strong>{plot.label}</strong>
+        <div aria-hidden="true">{plot.heights.map((height, i) => <span key={i} style={{ height: height + '%' }} />)}</div>
+      </div>)}
+      <figcaption>{bidCaption}</figcaption>
+    </figure>}
     {s.assessment && <small>Nuke interpreted the ad. No independent inspection.</small>}
     {s.writing && <p className="df-copy">My note<br />{s.writing}</p>}
     {privateNote && !s.writing && <>
