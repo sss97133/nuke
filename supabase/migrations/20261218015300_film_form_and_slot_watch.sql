@@ -253,7 +253,7 @@ CREATE TABLE IF NOT EXISTS public.film_cut_slots (
 );
 
 COMMENT ON TABLE public.film_cuts IS
-  'A film already rendered. developed waits. approved_at is set when it first leaves developed. The watch marks it missed only if that stamp is at or before the grace. No amounts are stored here.';
+  'A film already rendered. developed waits. approved_at is set when it first leaves developed. The watch marks it missed only if that stamp, read in the slot zone, is at or before the local grace. No amounts are stored here.';
 COMMENT ON TABLE public.film_cut_slots IS
   'The day a developed film is due. The rendered shorts queue on youtube_shorts, instagram_reels and tiktok. The full-length slot has none.';
 
@@ -620,7 +620,7 @@ BEGIN
      AND d.slot_key = s.slot_key
      AND c.status IN ('approved', 'scheduled')
      AND c.approved_at IS NOT NULL
-     AND c.approved_at <= (d.due_on + s.local_time + interval '40 minutes')
+     AND timezone(s.tz, c.approved_at) <= (d.due_on + s.local_time + interval '40 minutes')
      AND d.status = 'queued'
      AND d.due_on >= (timezone(s.tz, now()))::date - 1
      AND (d.due_on + s.local_time + interval '40 minutes') < timezone(s.tz, now());
@@ -670,7 +670,7 @@ BEGIN
            cs.status = 'missed'
            OR (cs.status = 'queued'
                AND c.approved_at IS NOT NULL
-               AND c.approved_at <= (cs.due_on + ss.local_time + interval '40 minutes')
+               AND timezone(ss.tz, c.approved_at) <= (cs.due_on + ss.local_time + interval '40 minutes')
                AND (cs.due_on + ss.local_time + interval '40 minutes') < timezone(ss.tz, now()))
          )
     ) q;
@@ -852,6 +852,7 @@ DECLARE
   v_bad jsonb;
   v_n int;
   v_why text;
+  v_due date;
 BEGIN
   IF to_regprocedure('public.film_form_violations(jsonb)') IS NULL THEN
     RAISE EXCEPTION 'film_form_violations missing';
@@ -951,5 +952,86 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM job_registry WHERE jobname = 'film-slot-alarm' AND failure_is_signal) THEN
     RAISE EXCEPTION 'the slot alarm raises on purpose';
   END IF;
+
+  -- Noon local is after 17:45 read as UTC and before the 17:45 local grace.
+  -- Yesterday stays inside the one-day lookback. The probe rolls back.
+  v_due := (timezone('America/Los_Angeles', now()))::date - 1;
+  BEGIN
+    UPDATE film_cut_slots
+       SET due_on = DATE '1999-01-01'
+                    + CASE slot_key
+                        WHEN 'shorts-daily' THEN 0
+                        WHEN 'reels-daily' THEN 1
+                        ELSE 2
+                      END
+     WHERE due_on = v_due
+       AND slot_key IN ('shorts-daily', 'reels-daily', 'tiktok-daily')
+       AND cut_key <> 'open';
+    UPDATE film_cuts SET status = 'approved' WHERE cut_key = 'open';
+    UPDATE film_cuts
+       SET approved_at = (v_due + time '12:00') AT TIME ZONE 'America/Los_Angeles'
+     WHERE cut_key = 'open';
+    UPDATE film_cut_slots
+       SET due_on = v_due
+     WHERE cut_key = 'open'
+       AND slot_key IN ('shorts-daily', 'reels-daily', 'tiktok-daily');
+    PERFORM public.film_slot_watch();
+    IF EXISTS (
+      SELECT 1 FROM film_cut_slots
+       WHERE cut_key = 'open' AND due_on = v_due AND status IS DISTINCT FROM 'missed'
+    ) THEN
+      RAISE EXCEPTION 'noon approval before the local grace must be missed';
+    END IF;
+    BEGIN
+      PERFORM public.film_slot_alarm();
+      RAISE EXCEPTION 'the alarm must see a noon approval that missed';
+    EXCEPTION
+      WHEN raise_exception THEN
+        IF SQLERRM NOT LIKE 'film slot:%' THEN
+          RAISE;
+        END IF;
+    END;
+    RAISE EXCEPTION 'rollback noon probe';
+  EXCEPTION
+    WHEN raise_exception THEN
+      IF SQLERRM IS DISTINCT FROM 'rollback noon probe' THEN
+        RAISE;
+      END IF;
+  END;
+
+  BEGIN
+    UPDATE film_cut_slots
+       SET due_on = DATE '1999-01-01'
+                    + CASE slot_key
+                        WHEN 'shorts-daily' THEN 0
+                        WHEN 'reels-daily' THEN 1
+                        ELSE 2
+                      END
+     WHERE due_on = v_due
+       AND slot_key IN ('shorts-daily', 'reels-daily', 'tiktok-daily')
+       AND cut_key <> 'open';
+    UPDATE film_cuts SET status = 'approved' WHERE cut_key = 'open';
+    UPDATE film_cuts
+       SET approved_at = (v_due + time '18:00') AT TIME ZONE 'America/Los_Angeles'
+     WHERE cut_key = 'open';
+    UPDATE film_cut_slots
+       SET due_on = v_due
+     WHERE cut_key = 'open'
+       AND slot_key IN ('shorts-daily', 'reels-daily', 'tiktok-daily');
+    PERFORM public.film_slot_watch();
+    IF EXISTS (
+      SELECT 1 FROM film_cut_slots
+       WHERE cut_key = 'open' AND due_on = v_due AND status IS DISTINCT FROM 'queued'
+    ) THEN
+      RAISE EXCEPTION 'an approval after the local grace must stay queued';
+    END IF;
+    PERFORM public.film_slot_alarm();
+    RAISE EXCEPTION 'rollback late probe';
+  EXCEPTION
+    WHEN raise_exception THEN
+      IF SQLERRM IS DISTINCT FROM 'rollback late probe' THEN
+        RAISE;
+      END IF;
+  END;
 END
 $chk$;
