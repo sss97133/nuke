@@ -341,6 +341,13 @@ final class BackgroundUploader: NSObject, ObservableObject {
     /// Start every queued item that has no live task. Safe to call on every pass, wake and foreground.
     func resume(retryStored: Bool = true) async {
         guard let userID = SupabaseService.currentUserId else { return }
+        // Only library photos wait here (a picked one is sent directly). Turned off with photos waiting: they stay here.
+        guard await PhotoSharing.shared.allowsLibrary(), SupabaseService.currentUserId == userID else {
+            // No answer yet is not a no: transfers already running finish, and nothing new starts.
+            // iOS is told the wake is over when the session's own events end, never from here.
+            if PhotoSharing.shared.state == .byHand { for task in await liveTasks() { task.cancel() } }
+            return
+        }
         if !recoveredIdentityUsers.contains(userID), identityRecoveryTask == nil {
             // Never put a metadata query ahead of starting an original's transfer.
             identityRecoveryTask = Task { [weak self] in
@@ -436,6 +443,9 @@ final class BackgroundUploader: NSObject, ObservableObject {
         case .success:
             state.markStored(item)
             guard persist(), let stored = state.item(for: assetID) else { return }
+            // A background wake can land here before anything has asked whose library may send, and the guard refuses until
+            // someone has. A no changes nothing here: the guard holds the row, and the item waits.
+            _ = await PhotoSharing.shared.allowsLibrary()
             await finishRow(stored)
             return
         case .refusedSession:
@@ -659,6 +669,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
         guard !identityRunning, !Task.isCancelled, !SyncEngine.shared.isPaused, let userID = SupabaseService.currentUserId,
               (background ? !SyncEngine.deviceTooHot : ProcessInfo.processInfo.thermalState == .nominal), !SyncEngine.lowPowerHolds,
               background || UIApplication.shared.applicationState == .active else { return false }
+        guard await PhotoSharing.shared.allowsLibrary(), SupabaseService.currentUserId == userID, !identityRunning else { return false }
         let now = Date()
         if !background, let last = lastIdentityAttempt, now.timeIntervalSince(last) >= 0,
            now.timeIntervalSince(last) < 15 { return false }

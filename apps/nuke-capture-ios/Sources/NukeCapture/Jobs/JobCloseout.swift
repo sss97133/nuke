@@ -581,7 +581,9 @@ enum CloseoutReaders {
 
     /// Your own uploaded rows for on-device photos, matched by the asset id stored at upload.
     static func uploadedImageIds(localIdentifiers: [String]) async -> [String: String] {
-        guard let uid = SupabaseService.currentUserId, !localIdentifiers.isEmpty else { return [:] }
+        // By hand, nothing from the library was uploaded, so there is nothing to match and no identifier to send.
+        guard let uid = SupabaseService.currentUserId, !localIdentifiers.isEmpty,
+              await PhotoSharing.shared.allowsLibrary() else { return [:] }
         struct Row: Decodable { let id: String; let exif_data: Exif?; struct Exif: Decodable { let uuid: String? } }
         var out: [String: String] = [:]
         for chunk in stride(from: 0, to: localIdentifiers.count, by: 100).map({ Array(localIdentifiers[$0..<min($0 + 100, localIdentifiers.count)]) }) {

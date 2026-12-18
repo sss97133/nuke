@@ -16,6 +16,7 @@
 //      full-library scan), signed in + ignition complete → MainTabView
 //      (MAP · PROFILE · TODAY).
 
+import Photos
 import SwiftUI
 import BackgroundTasks
 
@@ -41,6 +42,7 @@ struct NukeCaptureApp: App {
     @ObservedObject private var ignition = IgnitionEngine.shared
     /// Flipped by IgnitionEngine when the first-run sequence completes.
     @AppStorage(IgnitionEngine.completeKey) private var ignitionComplete = false
+    @ObservedObject private var sharing = PhotoSharing.shared
     /// The constellation's Explore path — the app without auth (read-only
     /// Map + profile search). Cleared by the Profile tab's Sign In door.
     @AppStorage("exploreMode") private var exploreMode = false
@@ -252,7 +254,8 @@ struct NukeCaptureApp: App {
             case .active:
                 // Back from Settings with the grant now on? Re-arm ignition
                 // (retryAfterSettings no-ops unless phase == .denied).
-                if session.isSignedIn, !ignitionComplete {
+                if session.isSignedIn { Task { await sharing.refresh() } }
+                if session.isSignedIn, !ignitionComplete, sharing.state == .library {
                     Task { await IgnitionEngine.shared.retryAfterSettings() }
                 }
                 // Retry geocoding any sites still holding SITE-serial names.
@@ -337,11 +340,29 @@ struct NukeCaptureApp: App {
         Task { await SyncEngine.shared.start() }
     }
 
+    /// `-DebugBypassAuth` walks the first run with no account, so no server answer can ever arrive for it.
+    private static var bypassesAuth: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-DebugBypassAuth")
+        #else
+        return false
+        #endif
+    }
+
     /// The normal root routing (extracted so the DEBUG deep-link can bypass it).
     @ViewBuilder private var rootView: some View {
         Group {
             if session.isSignedIn {
-                    if ignitionComplete {
+                    if sharing.state != .library, !Self.bypassesAuth {
+                        GuestRoot(sharing: sharing)
+                            #if DEBUG
+                            .task {  // the guest UI test: a person who has given full access elsewhere in the app
+                                if ProcessInfo.processInfo.environment["NUKE_FIXTURE_ASK_LIBRARY"] == "1" {
+                                    _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                                }
+                            }
+                            #endif
+                    } else if ignitionComplete {
                         MainTabView()
                     } else if ignition.phase == .denied {
                         // Photos denied is NOT a dead end: capture is one

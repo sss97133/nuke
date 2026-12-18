@@ -108,7 +108,8 @@ enum SupabaseService {
             // runtime reportIssue warning. SessionStore already tolerates an expired
             // session, so no isExpired gating is needed here.
             options: SupabaseClientOptions(
-                auth: SupabaseClientOptions.AuthOptions(emitLocalSessionAsInitialSession: true)
+                auth: SupabaseClientOptions.AuthOptions(emitLocalSessionAsInitialSession: true),
+                global: .init(session: LibraryPhotoGuard.session)
             )
         )
     }()
@@ -416,7 +417,7 @@ enum SupabaseService {
     /// marks a photo "checked" only on a non-nil result, so offline never burns a check.
     static func fetchCloudVerdicts(forLocalIdentifiers ids: [String]) async -> [CloudVerdict]? {
         guard !ids.isEmpty else { return [] }
-        guard currentUserId != nil else { return nil }
+        guard currentUserId != nil, await PhotoSharing.shared.allowsLibrary() else { return nil }
         do {
             return try await client
                 .rpc("get_owner_image_verdicts", params: ["p_uuids": ids])

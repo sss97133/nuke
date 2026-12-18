@@ -26,7 +26,7 @@ enum WelcomeLookup: Equatable {
     var message: String? {
         switch self {
         case .vehicle: return nil
-        case .notFound: return "That car isn't on Nuke yet."
+        case .notFound: return "That car isn't on Nuke yet. Sign in to add it."
         case .failed: return "Couldn't search right now. Try again."
         }
     }
@@ -187,6 +187,7 @@ struct WelcomeView: View {
         looking = false
         let outcome = WelcomeLookup.outcome(response, query: text)
         lookupMessage = outcome.message
+        if outcome == .notFound { UserDefaults.standard.set(text, forKey: StartCar.pendingTextKey) }
         if case .vehicle(let id) = outcome {
             inputFocused = false
             openVehicle = WelcomeVehicle(id: id)
