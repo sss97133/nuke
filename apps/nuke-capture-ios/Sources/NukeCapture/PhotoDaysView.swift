@@ -5,6 +5,7 @@
 // Monday-first week columns, on one heat scale across all years. A tap opens that day's own photos from the
 // phone's library (FloodGrid, local thumbnails, no network). Stock iOS list, few words, no work claims.
 
+import CoreLocation
 import Photos
 import SwiftUI
 
@@ -308,6 +309,9 @@ struct PhotoDaysScreen: View {
         case loaded(PhotoDays, limited: Bool)
     }
     @State private var load: Load = .reading
+    #if DEBUG
+    @State private var locatedRead = 0
+    #endif
 
     var body: some View {
         Group {
@@ -334,6 +338,18 @@ struct PhotoDaysScreen: View {
         .navigationTitle("Photo days")
         .navigationBarTitleDisplayMode(.inline)
         .task { await read() }
+        #if DEBUG
+        .onAppear { PhotoDaysWire.screenAppeared() }
+        .onDisappear { PhotoDaysWire.screenDisappeared() }
+        .background(PhotoDaysWire.LeavingMarker())  // window 1 ends when Back is tapped, before the screen below reloads
+        .overlay(alignment: .topLeading) {
+            if FixtureBackend.isActive {  // how many photos with a time and a place the no-send check compares against
+                Text(" ").font(.caption2).frame(width: 1, height: 1)
+                    .accessibilityLabel("\(locatedRead)").accessibilityIdentifier("photodays.located")
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
     }
 
     private func read() async {
@@ -341,7 +357,45 @@ struct PhotoDaysScreen: View {
         if status == .notDetermined { status = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
         guard status == .authorized || status == .limited else { load = .off; return }
         // Stored sites only: SiteStore.shared would pull server sites and geocode. Nothing here is sent.
-        let days = await PhotoDaysReader.load(sites: sites ?? SiteStore.storedSites())
-        load = .loaded(days, limited: status == .limited)
+        var read = await PhotoDaysReader.read(sites: sites ?? SiteStore.storedSites())
+        #if DEBUG
+        if await DebugPhotoDaysSeed.seedIfNeeded(located: read.facts.filter(\.located).count) {
+            read = await PhotoDaysReader.read(sites: sites ?? SiteStore.storedSites())
+        }
+        locatedRead = PhotoDaysWire.screenRead(read.facts)
+        #endif
+        load = .loaded(read.days, limited: status == .limited)
     }
 }
+
+#if DEBUG
+/// NUKE_DEBUG_SEED_LOCATED=<n>: a UI test's library with fewer than n photos that have a time and a place gets synthetic
+/// ones (a plain colour square, a made-up date and a place in Nevada), so the no-send check always has values to look
+/// for, also on a CI runner with an empty library. Only once access is granted; DEBUG only.
+enum DebugPhotoDaysSeed {
+    static func seedIfNeeded(located: Int) async -> Bool {
+        guard let wanted = ProcessInfo.processInfo.environment["NUKE_DEBUG_SEED_LOCATED"].flatMap(Int.init),
+              located < wanted else { return false }
+        let missing = wanted - located
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let start = Date(timeIntervalSince1970: 1_578_301_200)  // 2020-01-06 09:00 UTC
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                for i in 0..<missing {
+                    let request = PHAssetChangeRequest.creationRequestForAsset(from: image)
+                    request.creationDate = start.addingTimeInterval(Double(i) * 3 * 86_400 + Double(i % 9) * 420)
+                    request.location = CLLocation(latitude: 36.1 + Double(i % 7) * 0.013, longitude: -115.2 - Double(i % 5) * 0.017)
+                }
+            }
+            NSLog("NukeCapture DEBUG photo days: seeded %d located photos", missing)
+            return true
+        } catch {
+            NSLog("NukeCapture DEBUG photo days: seeding failed: %@", error.localizedDescription)
+            return false
+        }
+    }
+}
+#endif

@@ -1,0 +1,21 @@
+import XCTest
+@testable import NukeCapture
+
+#if DEBUG
+/// The no-send check's number match: a coordinate counts only as a whole number, the way JSONEncoder writes it.
+final class PhotoDaysWireTests: XCTestCase {
+    func testAWholeDegreeIsFoundAsJSONWritesIt() {
+        XCTAssertTrue(PhotoDaysWire.hasNumber("40", in: #"{"p_lat":40,"p_lon":-100}"#))
+        XCTAssertTrue(PhotoDaysWire.hasNumber("-100", in: #"{"p_lat":40,"p_lon":-100}"#))
+        XCTAssertTrue(PhotoDaysWire.hasNumber("36.11", in: "lat=36.11&lon=-115.22"))
+    }
+
+    func testAPartOfALongerNumberIsNotFound() {
+        XCTAssertFalse(PhotoDaysWire.hasNumber("40", in: #"{"limit":140}"#))
+        XCTAssertFalse(PhotoDaysWire.hasNumber("40", in: #"{"lat":-40}"#))
+        XCTAssertFalse(PhotoDaysWire.hasNumber("40", in: #"{"lat":40.5}"#))
+        XCTAssertFalse(PhotoDaysWire.hasNumber("36.1", in: #"{"lat":36.15}"#))
+        XCTAssertFalse(PhotoDaysWire.hasNumber("40", in: "2026-12-17T09:40:00Z"), "a minute is not a place")
+    }
+}
+#endif

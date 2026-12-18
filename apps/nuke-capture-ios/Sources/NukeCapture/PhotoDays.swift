@@ -446,8 +446,15 @@ enum PhotoDaysReader {
 
     /// Read and fold off the main thread.
     static func load(sites: [Site], calendar: Calendar = .current, now: Date = Date()) async -> PhotoDays {
+        await read(sites: sites, calendar: calendar, now: now).days
+    }
+
+    /// The facts read and their fold, off the main thread.
+    static func read(sites: [Site], calendar: Calendar = .current, now: Date = Date()) async
+        -> (facts: [PhotoFact], days: PhotoDays) {
         await Task.detached(priority: .userInitiated) {
-            PhotoDays.fold(readLibrary(), sites: sites, calendar: calendar, now: now)
+            let facts = readLibrary()
+            return (facts, PhotoDays.fold(facts, sites: sites, calendar: calendar, now: now))
         }.value
     }
 }
