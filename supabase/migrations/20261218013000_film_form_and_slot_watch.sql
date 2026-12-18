@@ -4,20 +4,21 @@
 -- It does not say which column a figure is, or that the beats arrive in one order, or when an
 -- approved cut is due. This does.
 --
--- A fireship cut is eight beats. The hook, the subject, the evidence and the turn carry no
--- number: a digit or a dollar sign in the spoken line is a violation, because the card is the
--- number and the voice is the clause. The two measure beats each cite one lot-grain money
--- column (a winning bid or a hammer), and the same column may appear twice only on two
--- different rows. The relative beat cites family_price_index, a series, not a second copy of
--- the lot. Seller-stated spend is not a figure: there is no spend column, so it stays a quote.
+-- A fireship cut is eight beats. A spoken number is allowed only on a beat that names its
+-- column: the card is the citation, the voice may say it. The two measure beats each cite one
+-- lot-grain money column (a winning bid or a hammer), and the same column may appear twice
+-- only on two different rows. The relative beat cites family_price_index, a series, not a
+-- second copy of the lot. Seller-stated spend is not a figure: there is no spend column, so
+-- it stays a quote.
 --
 -- The clock is 17:05 America/Los_Angeles, every day, one cut on three surfaces. That minute
 -- is not an audience optimum. Read 2026-12-18: social_posts held 6 rows, all platform x, and
--- no impression count to rank an hour. alarm_when_empty stays false until a piece is actually
--- approved; a missed assignment still fails the alarm job. The minute moves only from views.
+-- no impression count to rank an hour. The thirteen films already rendered are queued on that
+-- clock from 2026-12-18, one a day, status developed. The alarm fires when an approved cut
+-- misses its minute. A developed cut waits. The minute moves only from views.
 --
--- REVERT: unschedule film-slot-watch and film-slot-alarm; drop the functions and the six tables
--- below, film_publish_due first.
+-- REVERT: unschedule film-slot-watch and film-slot-alarm; drop the functions, then
+-- film_cut_slots, film_cuts, film_publish_due, and the doctrine tables this file creates.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
@@ -160,6 +161,61 @@ VALUES
    false, 'film-form-clock-20261218')
 ON CONFLICT (slot_key) DO NOTHING;
 
+CREATE TABLE IF NOT EXISTS public.film_cuts (
+  cut_key text PRIMARY KEY CHECK (cut_key ~ '^[a-z0-9_]+$'),
+  series_key text NOT NULL,
+  ord smallint NOT NULL CHECK (ord BETWEEN 1 AND 40),
+  title text NOT NULL,
+  status text NOT NULL DEFAULT 'developed' CHECK (status IN ('developed', 'approved', 'scheduled', 'posted', 'held')),
+  source_note text NOT NULL,
+  run_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (series_key, ord)
+);
+
+CREATE TABLE IF NOT EXISTS public.film_cut_slots (
+  cut_key text NOT NULL REFERENCES public.film_cuts (cut_key),
+  slot_key text NOT NULL REFERENCES public.film_publish_slots (slot_key),
+  due_on date NOT NULL,
+  status text NOT NULL CHECK (status IN ('queued', 'posted', 'missed')),
+  posted_at timestamptz,
+  missed_at timestamptz,
+  PRIMARY KEY (slot_key, due_on),
+  CHECK (
+    (status = 'queued' AND posted_at IS NULL AND missed_at IS NULL)
+    OR (status = 'posted' AND posted_at IS NOT NULL)
+    OR (status = 'missed' AND missed_at IS NOT NULL)
+  )
+);
+
+COMMENT ON TABLE public.film_cuts IS
+  'A film already rendered. developed waits. approved means it may post at its minute. No amounts are stored here.';
+COMMENT ON TABLE public.film_cut_slots IS
+  'The day and surface a developed film is due. One cut a day, the same cut on every daily surface.';
+
+INSERT INTO public.film_cuts (cut_key, series_key, ord, title, source_note, run_id) VALUES
+  ('open',   'was-it-worth-it', 1,  'Where the money went',     'Same chassis at two auctions. Winning bids, fees excluded.', 'film-form-clock-20261218'),
+  ('part2',  'was-it-worth-it', 2,  'Against the line',         'One chassis against family_price_index over the same months. Winning bids, fees excluded.', 'film-form-clock-20261218'),
+  ('part3',  'was-it-worth-it', 3,  'Who keeps the rest',       'Listings that mention receipts against listings that do not, same job.', 'film-form-clock-20261218'),
+  ('worth',  'was-it-worth-it', 4,  'Twenty two cars',          'Chassis matched across two sales. Winning bids, fees excluded.', 'film-form-clock-20261218'),
+  ('market', 'was-it-worth-it', 5,  'The car against its market','The subject against the family index over the holding period.', 'film-form-clock-20261218'),
+  ('paper',  'was-it-worth-it', 6,  'The folder',               'Listings that mention receipts against listings that do not.', 'film-form-clock-20261218'),
+  ('cents',  'was-it-worth-it', 7,  'Cents on the dollar',      'Stated job cost against the later winning bid, with and without a receipt mention.', 'film-form-clock-20261218'),
+  ('cartoon','was-it-worth-it', 8,  'Same job, two cars',       'One job, two listings, one of them citing receipts.', 'film-form-clock-20261218'),
+  ('jan',    'auction-count',   9,  'January',                  'Cars sold and dollars by house, January against the same months.', 'film-form-clock-20261218'),
+  ('easy',   'auction-count',   10, 'How hard to sell',         'Share of lots that sold, by year.', 'film-form-clock-20261218'),
+  ('six',    'auction-count',   11, 'The top of the market',    'Share of sales at six figures, and one make''s share of cars against its share of dollars.', 'film-form-clock-20261218'),
+  ('conv',   'auction-count',   12, 'The convertible season',   'Convertible premium against the coupe of the same car, by season.', 'film-form-clock-20261218'),
+  ('sun',    'auction-count',   13, 'The Sunliner',             'Typical winning bid of one model across the years it sold.', 'film-form-clock-20261218')
+ON CONFLICT (cut_key) DO NOTHING;
+
+INSERT INTO public.film_cut_slots (cut_key, slot_key, due_on, status)
+SELECT c.cut_key, s.slot_key, DATE '2026-12-18' + (c.ord - 1), 'queued'
+  FROM public.film_cuts c
+  CROSS JOIN public.film_publish_slots s
+ WHERE s.active AND s.form_key = 'fireship'
+ON CONFLICT (slot_key, due_on) DO NOTHING;
+
 CREATE OR REPLACE FUNCTION public.film_form_violations(p_plan jsonb)
 RETURNS TABLE (beat_no integer, beat text, rule text, detail text)
 LANGUAGE sql
@@ -222,9 +278,9 @@ AS $$
    WHERE g.spoken IS NOT NULL
      AND cardinality(regexp_split_to_array(trim(g.spoken), '\s+')) > s.max_spoken_words
   UNION ALL
-  SELECT g.n, g.beat, 'number_in_the_voice', 'the card holds the number'
+  SELECT g.n, g.beat, 'number_without_column', 'a spoken number has to name its column'
     FROM got g JOIN spec s ON s.ord = g.n
-   WHERE g.spoken ~ '[0-9$%]'
+   WHERE g.spoken ~ '[0-9$%]' AND g.figure_column IS NULL
   UNION ALL
   SELECT g.n, g.beat, 'figure_not_allowed', g.figure_column
     FROM got g JOIN spec s ON s.ord = g.n
@@ -430,6 +486,18 @@ BEGIN
      AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time;
   GET DIAGNOSTICS v_missed = ROW_COUNT;
 
+  UPDATE film_cut_slots d
+     SET status = 'missed', missed_at = now()
+    FROM film_cuts c, film_publish_slots s
+   WHERE d.cut_key = c.cut_key
+     AND d.slot_key = s.slot_key
+     AND c.status = 'approved'
+     AND d.status = 'queued'
+     AND d.due_on = (timezone(s.tz, now()))::date
+     AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time;
+  GET DIAGNOSTICS v_opened = ROW_COUNT;
+  v_missed := v_missed + v_opened;
+
   RETURN jsonb_build_object('opened', v_opened, 'newly_missed', v_missed, 'watched_at', now());
 END
 $$;
@@ -448,19 +516,25 @@ BEGIN
     RAISE EXCEPTION 'film_slot_alarm: service admission required' USING ERRCODE = '42501';
   END IF;
 
-  SELECT string_agg(format('%s %s %s', d.slot_key, d.due_on, d.status), '; ' ORDER BY d.due_on, d.slot_key)
+  SELECT string_agg(line, '; ' ORDER BY line)
     INTO v_why
-    FROM film_publish_due d
-    JOIN film_publish_slots s ON s.slot_key = d.slot_key
-   WHERE (
-       d.status = 'missed'
-       AND d.due_on >= (timezone(s.tz, now()))::date - 1
-     ) OR (
-       s.alarm_when_empty
-       AND d.status = 'open'
-       AND d.due_on = (timezone(s.tz, now()))::date
-       AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time
-     );
+    FROM (
+      SELECT format('%s %s %s', d.slot_key, d.due_on, d.status) AS line
+        FROM film_publish_due d
+        JOIN film_publish_slots s ON s.slot_key = d.slot_key
+       WHERE (d.status = 'missed' AND d.due_on >= (timezone(s.tz, now()))::date - 1)
+          OR (s.alarm_when_empty AND d.status = 'open'
+              AND d.due_on = (timezone(s.tz, now()))::date
+              AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time)
+      UNION ALL
+      SELECT format('cut %s %s %s', cs.cut_key, cs.due_on, cs.status)
+        FROM film_cut_slots cs
+        JOIN film_cuts c ON c.cut_key = cs.cut_key
+        JOIN film_publish_slots ss ON ss.slot_key = cs.slot_key
+       WHERE c.status = 'approved'
+         AND cs.status = 'missed'
+         AND cs.due_on >= (timezone(ss.tz, now()))::date - 1
+    ) q;
   IF v_why IS NOT NULL THEN
     RAISE EXCEPTION 'film slot: %', v_why;
   END IF;
@@ -487,11 +561,13 @@ ALTER TABLE public.film_form_beats ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_publish_slots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_pieces ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.film_publish_due ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.film_cuts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.film_cut_slots ENABLE ROW LEVEL SECURITY;
 
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['film_figure_columns', 'film_forms', 'film_form_beats', 'film_publish_slots'] LOOP
+  FOREACH t IN ARRAY ARRAY['film_figure_columns', 'film_forms', 'film_form_beats', 'film_publish_slots', 'film_cuts', 'film_cut_slots'] LOOP
     EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_read', t);
     EXECUTE format('CREATE POLICY %I ON public.%I FOR SELECT TO anon, authenticated USING (true)', t || '_read', t);
     EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', t);
@@ -501,6 +577,8 @@ BEGIN
   REVOKE ALL ON public.film_publish_due FROM PUBLIC, anon, authenticated;
   GRANT SELECT, INSERT, UPDATE ON public.film_pieces TO service_role;
   GRANT SELECT, INSERT, UPDATE ON public.film_publish_due TO service_role;
+  GRANT SELECT, INSERT, UPDATE ON public.film_cuts TO service_role;
+  GRANT SELECT, INSERT, UPDATE ON public.film_cut_slots TO service_role;
 END $$;
 
 DO $$
@@ -578,6 +656,18 @@ BEGIN
   END IF;
   IF (SELECT count(*) FROM film_publish_slots WHERE active) <> 3 THEN
     RAISE EXCEPTION 'expected 3 daily slots';
+  END IF;
+  IF (SELECT count(*) FROM film_cuts) <> 13 THEN
+    RAISE EXCEPTION 'expected 13 developed cuts';
+  END IF;
+  IF (SELECT count(*) FROM film_cut_slots) <> 39 THEN
+    RAISE EXCEPTION 'expected 39 queued slot rows';
+  END IF;
+  IF (SELECT due_on FROM film_cut_slots WHERE cut_key = 'open' AND slot_key = 'shorts-daily') <> DATE '2026-12-18' THEN
+    RAISE EXCEPTION 'the first cut is due 2026-12-18';
+  END IF;
+  IF (SELECT status FROM film_cuts WHERE cut_key = 'open') <> 'developed' THEN
+    RAISE EXCEPTION 'a rendered cut stays developed until it is approved';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-watch')
      OR NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-alarm') THEN
