@@ -143,6 +143,10 @@ final class PhotoDaysGuestUITests: XCTestCase {
         let count = passed(app)
         XCTAssertTrue((0...(returns * 4)).contains(count), "\(count) requests took the foreground pass")
         back()
+        if name == "profile" {
+            // Answered on Photo days without leaving the app: the tabs follow the new grant once it closes, no relaunch.
+            XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 5), "no Library tab after full access")
+        }
         XCUIDevice.shared.press(.home)
         app.activate()
         // Long enough for the foreground pass and the album pass that waits three seconds.

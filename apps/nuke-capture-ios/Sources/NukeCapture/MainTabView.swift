@@ -145,6 +145,12 @@ struct MainTabView: View {
             // The Home Screen reactor follows the account's activity (ReactorIcon.swift).
             await ReactorIcon.refresh(signedIn: session.isSignedIn)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .photoAccessAnswered)) { _ in
+            // Answered on Photo days without leaving the app: the same re-read as coming back from Settings.
+            photoGrant = Self.currentPhotoGrant()
+            fullAccess = (Self.currentPhotoStatus() == .authorized)
+            if fullAccess { LibraryStore.shared.readIfAllowed() }
+        }
         .onChange(of: scenePhase) { _, phase in
             // Settings round-trips can change the grant — re-read it.
             if phase == .active {
