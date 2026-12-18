@@ -40,12 +40,42 @@ enum PhotoDaysWire {
         var away = false
         /// When it last came back (systemUptime).
         var backAt: TimeInterval? = nil
-        /// Requests window 1 let through as the foreground pass.
-        var passed = 0
+        /// Requests window 1 let through as the foreground pass, by path.
+        var passedByPath: [String: Int] = [:]
+        /// Times the app came back (didBecomeActive) while the screen was up.
+        var returns = 0
     }
 
     /// How many requests window 1 let through as the foreground pass (the tests print it as `passed=`).
-    static var passed: Int { state.withLock { $0.passed } }
+    static var passed: Int { state.withLock { $0.passedByPath.values.reduce(0, +) } }
+
+    /// `returns=<n>` and each foreground path's count, for the PhotoDaysCI line.
+    static var passes: String {
+        let (byPath, returns) = state.withLock { ($0.passedByPath, $0.returns) }
+        return (["returns=\(returns)"] + foregroundPass.sorted().map { "\(shortName($0))=\(byPath[$0] ?? 0)" })
+            .joined(separator: " ")
+    }
+
+    /// "ok", or which path went over: each path at most `perReturn` times for every return to the app.
+    static var bound: String {
+        let (byPath, returns) = state.withLock { ($0.passedByPath, $0.returns) }
+        return overBound(byPath: byPath, returns: returns).map { "over: \(shortName($0.path)) \($0.count) > \($0.limit)" } ?? "ok"
+    }
+
+    /// How often MainTabView's .active pass sends each path when the app comes back once.
+    static let perReturn: [String: Int] = Dictionary(uniqueKeysWithValues: foregroundPass.map { ($0, 1) })
+
+    static func overBound(byPath: [String: Int], returns: Int) -> (path: String, count: Int, limit: Int)? {
+        for (path, count) in byPath.sorted(by: { $0.key < $1.key }) {
+            let limit = returns * (perReturn[path] ?? 0)
+            if count > limit { return (path, count, limit) }
+        }
+        return nil
+    }
+
+    private static func shortName(_ path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? path
+    }
 
     /// MainTabView's `.onChange(of: scenePhase)` .active reads, by whole request path (no prefix or substring match).
     static let foregroundPass: Set<String> = [
@@ -69,7 +99,10 @@ enum PhotoDaysWire {
                 state.withLock { $0.away = true }
             },
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
-                state.withLock { $0.away = false; $0.backAt = ProcessInfo.processInfo.systemUptime }
+                state.withLock {
+                    if $0.screenUp { $0.returns += 1 }
+                    $0.away = false; $0.backAt = ProcessInfo.processInfo.systemUptime
+                }
             },
         ]
     }()
@@ -123,7 +156,7 @@ enum PhotoDaysWire {
         let (screenUp, photos, away, backAt) = state.withLock { ($0.screenUp, $0.photos, $0.away, $0.backAt) }
         if screenUp {
             if isForegroundPass(path: path, away: away, sinceBack: backAt.map { now - $0 }) {
-                state.withLock { $0.passed += 1 }
+                state.withLock { $0.passedByPath[path, default: 0] += 1 }
                 NSLog("NukeCapture PhotoDaysWire: foreground pass while the screen is up (%@)", path)
             } else {
                 trip("PHOTO DAYS WINDOW 1: a request while the screen is up", path: path)

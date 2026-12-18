@@ -146,22 +146,26 @@ struct MainTabView: View {
             await ReactorIcon.refresh(signedIn: session.isSignedIn)
         }
         .onReceive(NotificationCenter.default.publisher(for: .photoAccessAnswered)) { _ in
-            // Answered on Photo days without leaving the app: the same re-read as coming back from Settings.
-            photoGrant = Self.currentPhotoGrant()
-            fullAccess = (Self.currentPhotoStatus() == .authorized)
-            if fullAccess { LibraryStore.shared.readIfAllowed() }
+            // Photo days closed: the grant re-read it held back (or that never ran, the app never having left).
+            rereadPhotoGrant()
         }
         .onChange(of: scenePhase) { _, phase in
             // Settings round-trips can change the grant — re-read it.
             if phase == .active {
-                photoGrant = Self.currentPhotoGrant()
-                fullAccess = (Self.currentPhotoStatus() == .authorized)
-                if fullAccess { LibraryStore.shared.readIfAllowed() }  // access given in Settings while we were away
+                // Not under Photo days: a new grant inserts the Library tab, and on iOS 26 that rebuild loads the Work
+                // tab's readers behind the open screen. Photo days asks for the re-read as it closes.
+                if !PhotoDaysPresence.isUp { rereadPhotoGrant() }
                 Task { await inboxBadge.refresh() }
                 Task { await ingest.refresh() }
                 Task { await ReactorIcon.refresh(signedIn: session.isSignedIn) }
             }
         }
+    }
+
+    private func rereadPhotoGrant() {
+        photoGrant = Self.currentPhotoGrant()
+        fullAccess = (Self.currentPhotoStatus() == .authorized)
+        if fullAccess { LibraryStore.shared.readIfAllowed() }  // access given while we were away or on Photo days
     }
 
     /// The in-app bar is only the fallback for a phone with Live Activities switched off, and only

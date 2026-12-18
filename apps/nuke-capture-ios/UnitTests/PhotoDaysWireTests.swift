@@ -33,5 +33,17 @@ final class PhotoDaysWireTests: XCTestCase {
             XCTAssertFalse(PhotoDaysWire.isForegroundPass(path: path, away: true, sinceBack: 0), "not the whole path: \(path)")
         }
     }
+
+    /// Each foreground path at most once per return to the app: MainTabView's .active pass sends each once.
+    func testTheForegroundPassIsBoundedByReturns() {
+        let unread = "/rest/v1/rpc/get_unread_notification_count", queue = "/rest/v1/rpc/my_signature_queue"
+        XCTAssertNil(PhotoDaysWire.overBound(byPath: [:], returns: 0))
+        XCTAssertNil(PhotoDaysWire.overBound(byPath: [unread: 1, queue: 1], returns: 1))
+        XCTAssertNil(PhotoDaysWire.overBound(byPath: [unread: 2, queue: 2], returns: 2))
+        XCTAssertEqual(PhotoDaysWire.overBound(byPath: [unread: 1], returns: 0)?.path, unread, "a pass with no return")
+        // 2026-12-18, iOS 26.5: a grant re-read under Photo days rebuilt the tabs and the Work tab's load sent these twice.
+        let over = PhotoDaysWire.overBound(byPath: [unread: 2, queue: 2], returns: 1)
+        XCTAssertEqual(over?.count, 2); XCTAssertEqual(over?.limit, 1)
+    }
 }
 #endif

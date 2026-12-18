@@ -311,8 +311,6 @@ struct PhotoDaysScreen: View {
         case loaded(PhotoDays, limited: Bool)
     }
     @State private var load: Load = .reading
-    /// The Photos prompt was answered on this screen: the tabs re-read the grant once it closes.
-    @State private var answeredHere = false
     #if DEBUG
     @State private var locatedRead = 0
     @State private var accessRead = "reading"
@@ -344,9 +342,14 @@ struct PhotoDaysScreen: View {
         .navigationTitle("Photo days")
         .navigationBarTitleDisplayMode(.inline)
         .task { await read() }
-        // Told on leaving, not on answering: re-reading the grant rebuilds the tab bar (a Library tab appears with full
-        // access), and on iOS 26.5 that loads the Work tab's readers. Those belong after this screen, not while it is up.
-        .onDisappear { if answeredHere { NotificationCenter.default.post(name: .photoAccessAnswered, object: nil) } }
+        // The tabs re-read the Photos grant when this screen closes, not while it is up: a new grant inserts the Library
+        // tab, and on iOS 26 that rebuild loads the Work tab's readers (measured: my_signature_queue,
+        // get_unread_notification_count, my_identity_read and five more) behind the open screen.
+        .onAppear { PhotoDaysPresence.isUp = true }
+        .onDisappear {
+            PhotoDaysPresence.isUp = false
+            NotificationCenter.default.post(name: .photoAccessAnswered, object: nil)
+        }
         #if DEBUG
         .onAppear { PhotoDaysWire.screenAppeared() }
         .onDisappear { PhotoDaysWire.screenDisappeared() }
@@ -364,6 +367,14 @@ struct PhotoDaysScreen: View {
                         Text(" ").font(.caption2).frame(width: 1, height: 1)
                             .accessibilityLabel("\(PhotoDaysWire.passed)").accessibilityIdentifier("photodays.passed")
                     }
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(" ").font(.caption2).frame(width: 1, height: 1)
+                            .accessibilityLabel(PhotoDaysWire.passes).accessibilityIdentifier("photodays.passes")
+                    }
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(" ").font(.caption2).frame(width: 1, height: 1)
+                            .accessibilityLabel(PhotoDaysWire.bound).accessibilityIdentifier("photodays.passbound")
+                    }
                 }
                 .allowsHitTesting(false)
             }
@@ -375,8 +386,6 @@ struct PhotoDaysScreen: View {
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status == .notDetermined {
             status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-            // Answered in place: the app may never leave, so the tabs' scenePhase re-read of the grant may not run.
-            answeredHere = true
         }
         #if DEBUG
         accessRead = switch status {
@@ -441,8 +450,13 @@ enum DebugPhotoDaysSeed {
 #endif
 
 extension Notification.Name {
-    /// The Photos prompt was answered inside the app (Photo days asks; posted as Photo days closes). On iOS 27 a
-    /// full-access answer does not change scenePhase, so MainTabView listens for this to re-read the grant: the Library
-    /// tab and its album list follow it without a relaunch.
+    /// Photo days closed. It may have asked for Photos (on iOS 27 a full-access answer never changes scenePhase) or held
+    /// back MainTabView's re-read on coming back (`PhotoDaysPresence`); MainTabView re-reads the grant now, so the
+    /// Library tab and its album list follow it without a relaunch.
     static let photoAccessAnswered = Notification.Name("NukePhotoAccessAnswered")
+}
+
+/// Whether Photo days is on screen: MainTabView holds its grant re-read until it closes.
+@MainActor enum PhotoDaysPresence {
+    static var isUp = false
 }

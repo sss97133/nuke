@@ -138,10 +138,9 @@ final class PhotoDaysGuestUITests: XCTestCase {
         // Read on Photo days just before Back, when window 1 closes; printed before any check so CI shows it either way.
         sleep(1)  // the passed element refreshes once a second
         report(app, name)
-        // Full access and refused come back from one Photos prompt at most; limited also from the picker.
-        let returns = name == "limited" ? 2 : 1
-        let count = passed(app)
-        XCTAssertTrue((0...(returns * 4)).contains(count), "\(count) requests took the foreground pass")
+        // Each foreground path at most as often as the app came back while Photo days was up (PhotoDaysWire.perReturn).
+        XCTAssertEqual(app.descendants(matching: .any)["photodays.passbound"].label, "ok",
+                       "foreground pass: \(app.descendants(matching: .any)["photodays.passes"].label)")
         back()
         if name == "profile" {
             // Answered on Photo days without leaving the app: the tabs follow the new grant once it closes, no relaunch.
@@ -164,12 +163,9 @@ final class PhotoDaysGuestUITests: XCTestCase {
     /// photos with a time and a place the check compared against, and how many of them the seeder added on this run.
     private func report(_ app: XCUIApplication, _ name: String) {
         let element = { (id: String) in app.descendants(matching: .any)[id].label }
-        print("PhotoDaysCI: \(name) access=\(element("photodays.access")) located=\(element("photodays.located")) seeded=\(element("photodays.seeded")) passed=\(element("photodays.passed"))")
+        print("PhotoDaysCI: \(name) access=\(element("photodays.access")) located=\(element("photodays.located")) seeded=\(element("photodays.seeded")) passed=\(element("photodays.passed")) \(element("photodays.passes"))")
     }
 
-    /// Requests window 1 let through as the app's foreground pass. Each time the app comes back while Photo days is up
-    /// (the Photos prompt, the limited picker) that pass sends at most the four paths in `PhotoDaysWire.foregroundPass`.
-    private func passed(_ app: XCUIApplication) -> Int { Int(app.descendants(matching: .any)["photodays.passed"].label) ?? -1 }
 
     /// On Photo days: allow full access, wait for the counts, open a day and close it, leave, then background and
     /// foreground the app and check every window.
