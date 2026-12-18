@@ -199,6 +199,15 @@ struct NukeCaptureApp: App {
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "days" {
                     // Days + the day receipt are entirely LocalStore — anon, no session.
                     LibraryDaysView()
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "photo-days" {
+                    // Photo days from the simulator's own library, anon, no session, nothing sent.
+                    // NUKE_DEBUG_SITE=lat,lon,radiusMeters stands in for one confirmed site.
+                    NavigationStack { PhotoDaysScreen(sites: DebugPhotoDaysSite.sites) }
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "ignition-days" {
+                    // The first run's photo-days step over the simulator's library: no session, no site write,
+                    // and Continue does nothing (IgnitionEngine.debugShowDays).
+                    IgnitionView()
+                        .onAppear { IgnitionEngine.shared.debugShowDays(sites: DebugPhotoDaysSite.sites) }
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "library" {
                     // Actual on-device sources and album passes; no injected account.
                     LibraryView()
@@ -858,5 +867,18 @@ private struct DebugCohortDeepLink: View {
 #if DEBUG
 private extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+#endif
+
+#if DEBUG
+/// NUKE_DEBUG_SITE=lat,lon,radiusMeters: one site for the photo-days screenshot loop, standing in for a site the
+/// person confirmed at ignition. Absent → no site, so the screen shows photo days by time only. DEBUG only.
+enum DebugPhotoDaysSite {
+    static var sites: [Site] {
+        guard let raw = ProcessInfo.processInfo.environment["NUKE_DEBUG_SITE"] else { return [] }
+        let p = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard p.count == 3 else { return [] }
+        return [Site(name: "SITE 01", latitude: p[0], longitude: p[1], radiusMeters: p[2])]
+    }
 }
 #endif

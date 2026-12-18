@@ -385,7 +385,7 @@ struct ProfileView: View {
                     ProfilePhotoRecordHero(
                         history: photoHistory, settled: profileSettled,
                         fallbackTotal: producer?.images_total,
-                        libraryCount: isOwn ? photoEvidence?.catalog.photos?.count : nil,
+                        libraryCount: isOwn ? ProfileLibraryCount.visible(photoEvidence?.catalog, access: ProfileLibraryCount.now) : nil,
                         name: displayName, handle: profile?.username.flatMap { $0.isEmpty ? nil : $0 },
                         recent: recentPhotos,
                         avatarURL: NukeImage.thumb(profile?.avatar_url, width: 120),
@@ -413,6 +413,14 @@ struct ProfileView: View {
                 }
                 .navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityIdentifier("profile.research")
+                // Photographed days, read from this phone's library on-device (PhotoDaysView.swift).
+                NavigationLink {
+                    PhotoDaysScreen()
+                } label: {
+                    Label("Photo days", systemImage: "square.grid.3x3")
+                }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityIdentifier("profile.photodays")
             }
 
             // LIVE NOW — the owner's own live auction, joined from listing_exports to the

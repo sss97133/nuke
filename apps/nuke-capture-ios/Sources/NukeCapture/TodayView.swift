@@ -52,10 +52,12 @@ struct CaptureSections: View {
     @ObservedObject private var engine = SyncEngine.shared
     @ObservedObject private var attribution = AttributionEngine.shared
     @ObservedObject private var uploader = BackgroundUploader.shared
+    @ObservedObject private var sharing = PhotoSharing.shared
+    private var tools: Set<CaptureTools.Control> { CaptureTools.controls(sharing.state) }
 
     var body: some View {
         // ── Errors / permission banner ──
-        if engine.authorizationDenied {
+        if engine.authorizationDenied, tools.contains(.accessBanner) {
             Section {
                 Label(
                     "Photos access is off. Enable it in Settings → Privacy & Security → Photos → Nuke.",
@@ -81,8 +83,10 @@ struct CaptureSections: View {
         Section {
             NavigationLink("Recent photo deliveries") { RecentCaptureHistory() }
                 .accessibilityIdentifier("capture.recentDeliveries")
-            NavigationLink("Photo filter decisions") { VisionDecisionCountsView() }
-                .font(.footnote)
+            if tools.contains(.filterDecisions) {
+                NavigationLink("Photo filter decisions") { VisionDecisionCountsView() }
+                    .font(.footnote)
+            }
         }
         // ── On the record · the same ledger the website shows at /capture/ledger, in the same words ──
         Section {
@@ -131,7 +135,7 @@ struct CaptureSections: View {
 
         // ── Live metrics strip ──
         Section {
-            LiveMetricsStrip(engine: engine)
+            LiveMetricsStrip(engine: engine, showsSync: tools.contains(.syncState))
                 .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
                 .listRowBackground(Color.clear)
         }
@@ -180,42 +184,48 @@ struct CaptureSections: View {
         // ── Tools · the workbench ── the operator levers. This is the honest
         // reason the Engine tab earns its place: a home to develop + run tools.
         Section {
-            Button {
-                Task { await Self.syncNow() }
-            } label: {
-                Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+            if tools.contains(.syncNow) {
+                Button {
+                    Task { await Self.syncNow() }
+                } label: {
+                    Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(engine.isSyncing || engine.isPaused)
             }
-            .disabled(engine.isSyncing || engine.isPaused)
 
             // Analyze Today — user-triggered on-device attribution run
             // (the tuning surface: the owner decides when to route the
             // day's photos home). On-device, free, no Mac, no GPU.
-            Button {
-                Task { await attribution.run() }
-            } label: {
-                if attribution.isRunning, attribution.progress.total > 0 {
-                    Label("Analyzing \(attribution.progress.done)/\(attribution.progress.total)…",
-                          systemImage: "wand.and.stars")
-                } else {
-                    Label("Analyze Today", systemImage: "wand.and.stars")
+            if tools.contains(.analyzeToday) {
+                Button {
+                    Task { await attribution.run() }
+                } label: {
+                    if attribution.isRunning, attribution.progress.total > 0 {
+                        Label("Analyzing \(attribution.progress.done)/\(attribution.progress.total)…",
+                              systemImage: "wand.and.stars")
+                    } else {
+                        Label("Analyze Today", systemImage: "wand.and.stars")
+                    }
                 }
+                .disabled(attribution.isRunning)
             }
-            .disabled(attribution.isRunning)
 
             // Update only the date on an exact file. Location stays as submitted.
-            Button {
-                Task { await engine.reconcileLibrary() }
-            } label: {
-                if engine.isReconciling {
-                    Label(engine.reconcileStatus.isEmpty ? "Repairing…" : engine.reconcileStatus,
-                          systemImage: "calendar.badge.clock")
-                } else {
-                    Label("Repair photo dates", systemImage: "calendar.badge.clock")
+            if tools.contains(.repairDates) {
+                Button {
+                    Task { await engine.reconcileLibrary() }
+                } label: {
+                    if engine.isReconciling {
+                        Label(engine.reconcileStatus.isEmpty ? "Repairing…" : engine.reconcileStatus,
+                              systemImage: "calendar.badge.clock")
+                    } else {
+                        Label("Repair photo dates", systemImage: "calendar.badge.clock")
+                    }
                 }
-            }
-            .disabled(engine.isReconciling)
-            if !engine.isReconciling, !engine.reconcileStatus.isEmpty {
-                Text(engine.reconcileStatus).font(.caption).foregroundStyle(.secondary)
+                .disabled(engine.isReconciling)
+                if !engine.isReconciling, !engine.reconcileStatus.isEmpty {
+                    Text(engine.reconcileStatus).font(.caption).foregroundStyle(.secondary)
+                }
             }
 
             // Confirm sessions — the backlog sweep: one tap routes a day's
@@ -234,17 +244,20 @@ struct CaptureSections: View {
                 Label("Confirm your days", systemImage: "checkmark.seal")
             }
 
-            // Pause toggle — secondary; the big numbers are the hero
-            Toggle("Uploads", isOn: Binding(
-                get: { !engine.isPaused },
-                set: { engine.setPaused(!$0) }
-            ))
+            // Pause toggle — secondary; the big numbers are the hero. Shown only where it switches something.
+            if tools.contains(.uploads) {
+                Toggle("Uploads", isOn: Binding(
+                    get: { !engine.isPaused },
+                    set: { engine.setPaused(!$0) }
+                ))
+            }
         } header: {
             Label("Tools", systemImage: "wrench.and.screwdriver")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                // Privacy story: one line instead of a paragraph
-                Text("On-site photos only · \(engine.totalSkippedOffShop) held back")
+                // What leaves the phone, for this account (CaptureTools.footer)
+                Text(CaptureTools.footer(sharing.state, notSent: engine.totalSkippedOffShop))
+                    .accessibilityIdentifier("capture.tools.footer")
                 if let s = attribution.lastSummary {
                     Text(s)   // what the last Analyze Today run routed
                 }
@@ -437,6 +450,8 @@ private struct UnderstandingPanel: View {
 /// pushes to analyzed" bug). Removed — the tap now goes to the live local record.
 private struct LiveMetricsStrip: View {
     @ObservedObject var engine: SyncEngine
+    /// The queued-uploads and last-sync lines: sync's own state, nothing to say where sync never runs.
+    var showsSync = true
     @State private var showDays = false
 
     /// The funnel numbers — pure display; the tap target is owned by the caller below.
@@ -510,7 +525,7 @@ private struct LiveMetricsStrip: View {
 
             // The local drain — this device's upload queue with an HONEST ETA
             // from the measured rate (C4: "estimating…" until a real rate exists).
-            if engine.backfillRemaining > 0 {
+            if showsSync, engine.backfillRemaining > 0 {
                 Text(engine.isPaused ? "Uploads paused · \(engine.backfillRemaining) photos queued"
                      : engine.thermalHold
                         ? "Uploads waiting · the phone is hot or in Low Power Mode · \(engine.backfillRemaining) photos queued, resumes when it cools"
@@ -526,30 +541,32 @@ private struct LiveMetricsStrip: View {
             }
 
             // Last sync line
-            HStack {
-                if engine.isSyncing {
-                    ProgressView()
-                        .scaleEffect(0.7)
-                    Text("Syncing…")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else if let last = engine.lastSyncDate {
-                    Text("Last sync: ")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    + Text(last, style: .relative)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    + Text(" ago")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("Never synced")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+            if showsSync {
+                HStack {
+                    if engine.isSyncing {
+                        ProgressView()
+                            .scaleEffect(0.7)
+                        Text("Syncing…")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else if let last = engine.lastSyncDate {
+                        Text("Last sync: ")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        + Text(last, style: .relative)
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        + Text(" ago")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Never synced")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
                 }
-                Spacer()
             }
         }
         // The on-device day-by-day record (LibraryDaysView reads LocalStore — no
@@ -784,5 +801,33 @@ struct CaptureLedgerSummaryRow: View {
                 line = read
                 failed = read == nil
             }
+    }
+}
+
+/// What the Capture screen's Tools offer and say, by whether this account's library may be sent (PhotoSharing).
+enum CaptureTools {
+    enum Control: Hashable { case syncNow, analyzeToday, repairDates, uploads, filterDecisions, syncState, accessBanner }
+
+    /// Sync Now, Analyze Today and the Uploads switch run only behind `allowsLibrary()`, and Repair photo dates only
+    /// works on photos the server already holds: for an account whose library stays on the phone (or that the server
+    /// has not answered for yet, which reads the same) none of them does anything. "Photo filter decisions" is sync's
+    /// own log on this phone and the last-sync / queued line is sync's state: both stay empty ("Never synced") when
+    /// sync never runs. What is kept for such an account has something to say about the photos it picks: On the record
+    /// (get_capture_ledger over its vehicle_images), the UPLOADED and DAYS counts (get_user_capture_stats), photo
+    /// deliveries and Live analysis (its own user_image_deep_reads). The "Photos access is off" banner is for sync too:
+    /// such an account picks through the system picker and needs no access, so the banner would report a fault that
+    /// isn't one.
+    static func controls(_ sharing: PhotoSharing.State) -> Set<Control> {
+        sharing == .library ? [.syncNow, .analyzeToday, .repairDates, .uploads, .filterDecisions, .syncState, .accessBanner] : []
+    }
+
+    /// The line under the Tools. `notSent` is SyncEngine.totalSkippedOffShop: screenshots, photos from shared albums
+    /// and other cameras, whose pixels never go but whose id, time and reason are reported to the capture ledger.
+    static func footer(_ sharing: PhotoSharing.State, notSent: Int) -> String {
+        guard sharing == .library else { return "Only photos you pick are sent." }
+        let sends = "New photos send their date and rough place; vehicle and site photos send the photo."
+        // No count until sync has set some aside: "0 not sent" before a sync would claim a check that hasn't run.
+        guard notSent > 0 else { return sends }
+        return sends + " \(notSent.formatted()) \(notSent == 1 ? "picture" : "pictures") not sent: screenshots, shared photos, other cameras."
     }
 }

@@ -88,6 +88,14 @@ struct StartCarView: View {
         } footer: {
             Text("Only the photos you choose leave your phone. We remove where they were taken.")
         }
+        if onCar > 0 {
+            Section {
+                NavigationLink { PhotoDaysScreen() } label: { Text("See your photo days") }
+                    .accessibilityIdentifier("startCar.photoDays")
+            } footer: {
+                Text("Read from your photos' dates and places on this phone. Nothing is sent.")
+            }
+        }
         if !notSent.isEmpty, !working {
             Section {
                 Text("\(notSent.count) didn't go through.").accessibilityIdentifier("startCar.failed")
