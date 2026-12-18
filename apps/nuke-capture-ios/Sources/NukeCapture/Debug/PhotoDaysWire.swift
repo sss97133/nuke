@@ -2,7 +2,11 @@
 //
 // Photo days reads the library on the phone and sends nothing. Two windows check that against every request the fixture
 // session sees (FixtureURLProtocol.startLoading calls `observe`):
-//   1. While the screen is up: no request at all.
+//   1. While the screen is up: no request at all, except the app's own return-to-foreground reads (MainTabView's
+//      scenePhase .active pass: the inbox badge, the reactor icon, the capture status), and those only while the app is
+//      away or within `foregroundGrace` of coming back. A Photos prompt or the limited picker sends the app away and back
+//      while the screen is up; measured 12-18, that pass sent exactly the three rpcs listed in `foregroundPass`. They
+//      still go through window 2.
 //   2. From launch to the end of the process, so it covers the Photos grant wherever it happens: no request may carry a
 //      library photo's capture time together with its place, or a coordinate pair, in the forms the app writes them
 //      (ISO and epoch times; SyncEngine.coarse() as Swift and JSONEncoder print it, and 4-5 decimal coordinates).
@@ -32,12 +36,46 @@ enum PhotoDaysWire {
         /// Requests that came while `waiting` was full: unchecked, so the read reports them as a trip.
         var unchecked = 0
         var tripped: Set<String> = []
+        /// The app resigned active and has not come back.
+        var away = false
+        /// When it last came back (systemUptime).
+        var backAt: TimeInterval? = nil
     }
+
+    /// MainTabView's `.onChange(of: scenePhase)` .active reads, by request path.
+    static let foregroundPass: Set<String> = [
+        "/rest/v1/rpc/get_unread_notification_count", "/rest/v1/rpc/my_signature_queue",
+        "/rest/v1/rpc/get_my_reaction_state", "/rest/v1/\(CaptureColumns.table)",
+    ]
+    static let foregroundGrace: TimeInterval = 3
+
+    /// Window 1's one exception: a foreground-pass read while the app is away or just back.
+    static func isForegroundPass(path: String, away: Bool, sinceBack: TimeInterval?) -> Bool {
+        guard foregroundPass.contains(path) else { return false }
+        if away { return true }
+        guard let sinceBack else { return false }
+        return sinceBack >= 0 && sinceBack <= foregroundGrace
+    }
+
+    private static let lifecycle: [NSObjectProtocol] = {
+        let center = NotificationCenter.default
+        return [
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: nil) { _ in
+                state.withLock { $0.away = true }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
+                state.withLock { $0.away = false; $0.backAt = ProcessInfo.processInfo.systemUptime }
+            },
+        ]
+    }()
 
     private static let state = OSAllocatedUnfairLock(initialState: State())
     static var isWatching: Bool { FixtureBackend.isActive }
 
-    static func screenAppeared() { state.withLock { $0.screenUp = true } }
+    static func screenAppeared() {
+        _ = lifecycle
+        state.withLock { $0.screenUp = true }
+    }
     static func screenDisappeared() { state.withLock { $0.screenUp = false } }
 
     /// SwiftUI's onDisappear fires after the pop animation, by which time the screen underneath has already started its
@@ -76,8 +114,15 @@ enum PhotoDaysWire {
     static func observe(_ request: URLRequest, body: Data?) {
         guard isWatching else { return }
         let path = request.url?.path ?? "?"
-        let (screenUp, photos) = state.withLock { ($0.screenUp, $0.photos) }
-        if screenUp { trip("PHOTO DAYS WINDOW 1: a request while the screen is up", path: path) }
+        let now = ProcessInfo.processInfo.systemUptime
+        let (screenUp, photos, away, backAt) = state.withLock { ($0.screenUp, $0.photos, $0.away, $0.backAt) }
+        if screenUp {
+            if isForegroundPass(path: path, away: away, sinceBack: backAt.map { now - $0 }) {
+                NSLog("NukeCapture PhotoDaysWire: foreground pass while the screen is up (%@)", path)
+            } else {
+                trip("PHOTO DAYS WINDOW 1: a request while the screen is up", path: path)
+            }
+        }
         let text = (request.url?.absoluteString.removingPercentEncoding ?? "") + " "
             + (body.map { String(decoding: $0, as: UTF8.self) } ?? "")
         if let photos { check(path: path, text: text, photos: photos) }

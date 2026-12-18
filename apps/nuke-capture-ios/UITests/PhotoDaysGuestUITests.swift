@@ -35,9 +35,8 @@ final class PhotoDaysGuestUITests: XCTestCase {
         // its default interruption handler taps Don't Allow at the next tap, and a check after that tap would pass on a
         // refused library. So every test reads the grant back from `photodays.access`.
         app.resetAuthorizationStatus(for: .photos)
-        // Today the prompt comes when Profile first shows (ProfileTab.runPhotoPipeline → LibraryStore.shared's init
-        // fetch), not on the StartCar page nor on reaching the tabs; once LibraryStore stops asking, Photo days asks.
-        // Either way it is answered here, as an interruption or by answerPhotos(within:).
+        // Since #5153 nothing asks a guest for the library until Photo days opens and asks. The prompt is answered as an
+        // interruption too, in case anything earlier ever asks again.
         addUIInterruptionMonitor(withDescription: "Photos access") { [weak self] alert in
             guard let self else { return false }
             let button = alert.descendants(matching: .any)[self.answer].firstMatch
@@ -83,13 +82,19 @@ final class PhotoDaysGuestUITests: XCTestCase {
         let profile = app.tabBars.buttons["Profile"]
         XCTAssertTrue(profile.waitForExistence(timeout: 10), app.debugDescription)
         profile.tap()
-        answerPhotos(app, within: 8)  // asked as Profile first shows, until LibraryStore stops asking
+        // Showing Profile and its Photo days row asks nothing; opening Photo days is the person asking (#5153).
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        XCTAssertFalse(prompt.waitForExistence(timeout: 8), "asked for the library when Profile opened: \(prompt.label)")
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.photos"].label, "undecided")
+        keep("profile-not-asked")
         let row = app.buttons["profile.photodays"]
         var n = 0
         while !(row.exists && row.isHittable), n < 12 { app.swipeUp(); n += 1 }
         XCTAssertTrue(row.isHittable, app.debugDescription)
+        // The row on screen still asked nothing; a prompt answered by the monitor while scrolling would show here.
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.photos"].label, "undecided")
         row.tap()
-        answerPhotos(app, within: 15)  // asked here once nothing earlier asks
+        answerPhotos(app, within: 15)  // Photo days asks; nothing before it does (#5153)
     }
 
     /// Back, Home, back to the app; it is still running, and nothing was added to the writes since `writesBefore`.
