@@ -181,7 +181,9 @@ export function workingBrief(title: string, text: string, items: FieldSource[]):
   if (!title.trim() || /[\r\n\0]/.test(title) || !items.length) return null;
   // Leave ordinary prices, dates and prose readable in the text editor.
   const plain = (value: string) => value.replace(/[\\`*_\[\]<>~&]/g, '\\$&')
-    .replace(/^( {0,3})([#=+\-]|\d{1,9}[.)])/gm, (_, spaces, marker) => spaces + marker.slice(0, -1) + '\\' + marker.slice(-1));
+    .replace(/^([#=+\-]|\d{1,9}[.)])/gm, marker => marker.slice(0, -1) + '\\' + marker.slice(-1))
+    // Preserve indentation as text. Literal tabs or four spaces start Markdown code.
+    .replace(/^[ \t]+/gm, spaces => spaces.replace(/\t/g, '    ').replace(/ /g, '&#160;'));
   const sections = ['# ' + plain(title), plain(text), '## Sources'];
   for (const item of items) {
     if (!item.publicSource || item.writing || !item.links.length) return null;

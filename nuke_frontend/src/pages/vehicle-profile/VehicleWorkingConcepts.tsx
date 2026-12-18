@@ -23,9 +23,15 @@ interface ConceptRead {
 
 const maxBriefBytes = 65536;
 
+// Markdown backslash escapes apply to ASCII punctuation. The title field
+// is plain text, so decode before limiting its length or comparing headings.
+function headingText(value: string) {
+  return value.trim().replace(/\\([!-/:-@\[-`{-~])/g, '$1');
+}
+
 function briefForDisplay(row: Proposal) {
   const heading = row.brief.match(/^#([^\S\n]+)([^\n]+)\r?\n/);
-  return heading && heading[2].trim() === row.title.trim() ? row.brief.slice(heading[0].length) : row.brief;
+  return heading && (heading[2].trim() === row.title.trim() || headingText(heading[2]) === row.title.trim()) ? row.brief.slice(heading[0].length) : row.brief;
 }
 
 export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehicleId: string; accountId?: string }) {
@@ -109,7 +115,8 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
       }
       if (generation !== upload.current) return;
       setBrief(body);
-      setTitle(current => current || (body.match(/^#\s+(.+)$/m)?.[1] ?? file.name.replace(/\.[^.]+$/, '')).trim().slice(0, 160));
+      const heading = body.match(/^#[ \t]+(.+)$/m)?.[1];
+      setTitle(current => current || (heading ? headingText(heading) : file.name.replace(/\.[^.]+$/, '').trim()).slice(0, 160));
     } catch (e) {
       if (generation === upload.current) setError(e instanceof TypeError ? 'Choose a UTF-8 text or Markdown file.' : (e as Error).message);
     }

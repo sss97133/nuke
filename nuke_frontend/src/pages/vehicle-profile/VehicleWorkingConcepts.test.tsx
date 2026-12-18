@@ -125,8 +125,8 @@ it('imports a field note as an editable draft and keeps the original citation ta
     { label: 'Original listing', href: 'https://bringatrailer.com/listing/2011-land-rover-range-rover-27' },
     { label: 'Replay bids', href: 'https://nuke.ag/?tab=archive&lot=' + car },
   ];
-  const title = 'Keep the original wheels';
-  const body = workingBrief(title, 'Compare [a photo](https://other.invalid) before ordering.', [{
+  const title = 'Paint & trim [red] *body* _cab_ \\ ' + '&'.repeat(110);
+  const body = workingBrief(title, 'Compare [a photo](https://other.invalid) before ordering.\n\n    Check the trim.\n\n\tKeep the finish.', [{
     publicSource: true, title: 'Reference car', label: 'Bring a Trailer', saved: '2022-03-31', links,
   }])!;
   rpc.mockResolvedValueOnce({ data: initial });
@@ -140,5 +140,8 @@ it('imports a field note as an editable draft and keeps the original citation ta
   rpc.mockResolvedValueOnce({ data: { can_publish: false, own_head: null, proposals: [proposal] } });
   await render();
   expect([...host.querySelectorAll<HTMLAnchorElement>('.vehicle-working-concept-text a')].map(a => a.href)).toEqual(links.map(a => a.href));
+  expect(host.querySelector('.vehicle-working-concept-text h1, .vehicle-working-concept-text pre')).toBeNull();
+  expect(host.querySelector('.vehicle-working-concept-text')?.textContent).toContain('Check the trim.');
+  expect(host.querySelector('article h3 a')?.textContent).toBe(title);
   expect(host.querySelector('form')).toBeNull();
 });
