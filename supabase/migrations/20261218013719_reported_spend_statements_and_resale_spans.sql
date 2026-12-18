@@ -174,7 +174,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, public AS $fn
   WITH ev AS (
     SELECT DISTINCT ON (e.happened_at::date, e.sold_price)
            e.event_id, e.vehicle_id, e.sold_price, e.happened_at::date AS d, ve.source_url,
-           (ve.duplicate_of_event_id IS NOT NULL) AS dup, coalesce(ve.source_suspect, false) AS suspect
+           (ve.duplicate_of_event_id IS NOT NULL) AS dup, (coalesce(cardinality(ve.source_suspect), 0) > 0) AS suspect
       FROM public.mv_source_episodes e JOIN public.vehicle_events ve ON ve.id = e.event_id
      WHERE e.vehicle_id = p_vehicle_id AND e.status = 'sold' AND e.sold_price > 0 AND e.happened_at IS NOT NULL
      ORDER BY e.happened_at::date, e.sold_price, e.event_id
