@@ -29,18 +29,8 @@ const CULTURAL_SCOPE_ALIASES: Array<{
   modelHint?: string;
   era?: string;
 }> = [
-  {
-    pattern: /\b(square\s*body|squarebody|73\s*[-–/to]+\s*87\s*(gm|chevy|chevrolet|gmc)?(\s*trucks?|\s*pickups?|\s*c\/?k)?)\b/i,
-    make: 'Chevrolet',
-    familyHint: 'C10',
-    era: '1973-1987',
-  },
-  {
-    pattern: /\b(action\s*line|67\s*[-–/to]+\s*72\s*(gm|chevy|chevrolet|gmc)?(\s*trucks?|\s*pickups?|\s*c\/?k)?)\b/i,
-    make: 'Chevrolet',
-    familyHint: 'C10',
-    era: '1967-1972',
-  },
+  // GM truck shorthands ("squarebody", "73-87 gm trucks", "action line") are not here: they are model groups, stored
+  // as rows (vehicle_decode_rules rule_key 'model_group_alias') and answered by model_group_by_alias / search_autocomplete.
   {
     pattern: /\b(fox\s*body|foxbody)\b/i,
     make: 'Ford',
@@ -673,7 +663,7 @@ export function buildMarketScopeUrl(scope: ResolvedMarketScope, currentSearch = 
 
 /**
  * Resolves a human search query on the Market page ("mustang", "ford mustang", "1967 mustang",
- * "corvette", "squarebody", "73-87 gm trucks", "porsche 911 gt3") to a Market URL scope.
+ * "corvette", "fox body", "porsche 911 gt3") to a Market URL scope.
  * Returns null if the query is a complex filter query or does not match any known brand/family.
  */
 export function resolveSynchronousMarketAlias(rawQuery: string): ResolvedMarketScope | null {
@@ -703,7 +693,7 @@ export async function resolveMarketScopeQuery(rawQuery: string): Promise<Resolve
   if (!q || q.length > 80) return null;
   if (NL_FILTER_WORDS.test(q)) return null;
 
-  // 1. Check cultural / generational shorthand first ("squarebody", "73-87 gm trucks", "fox body", "shelby gt350", etc.)
+  // 1. Check cultural / generational shorthand first ("fox body", "shelby gt350", etc.)
   for (const alias of CULTURAL_SCOPE_ALIASES) {
     if (alias.pattern.test(q)) {
       const resolved = await lookupFamilyInMarket(alias.make, alias.familyHint, alias.modelHint ?? null, null);

@@ -98,6 +98,9 @@ export function useSearchRouter(search: SearchState): SearchRouterActions {
 
   const handleAutocompleteSelect = useCallback((category: string, value: string, label: string) => {
     switch (category) {
+      case 'group':
+        navigate(`/group/${encodeURIComponent(value)}`);
+        break;
       case 'make':
         navigate(`/browse?make=${encodeURIComponent(value)}`);
         break;

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../supabase', () => ({ supabase: { rpc: vi.fn() } }));
 
-import { makeStatsFromSuggestRows, mergeSuggestResults, suggestRowsToResults } from './searchSuggest';
+import { makeStatsFromSuggestRows, mergeSuggestResults, resolveGroupPhrase, suggestRowsToResults } from './searchSuggest';
+import { supabase } from '../supabase';
 
 const rows = [
   { category: 'make', label: 'Chevrolet', value: 'Chevrolet', count: 215016 },
@@ -72,5 +73,30 @@ describe('makeStatsFromSuggestRows', () => {
 
   it('is null when the text is not a canonical make', () => {
     expect(makeStatsFromSuggestRows('Chevelle', porsche)).toBeNull();
+  });
+});
+
+describe('model group rows', () => {
+  it('turns a group row into a row that opens the group page with its record count', () => {
+    const out = suggestRowsToResults([
+      { category: 'group', label: 'GM full-size trucks (Chevrolet and GMC)', value: 'gm_ck', count: 58123 },
+      { category: 'make', label: 'GMC', value: 'GMC', count: 19027 },
+    ]);
+    expect(out[0].title).toBe('GM full-size trucks (Chevrolet and GMC)');
+    expect(out[0].subtitle).toBe('GROUP · 58,123 RECORDS · CLICK TO VIEW');
+    expect(out[0].metadata?.marketUrl).toBe('/group/gm_ck');
+    expect(out[1].title).toBe('GMC');
+  });
+
+  it('resolves an exact group phrase to its page and anything else to null', async () => {
+    const rpc = supabase.rpc as unknown as ReturnType<typeof vi.fn>;
+    rpc.mockResolvedValueOnce({ data: [{ group_key: 'gm_ck_gen3', label: 'x', records: 1 }], error: null });
+    expect(await resolveGroupPhrase(' squarebody ')).toBe('/group/gm_ck_gen3');
+    expect(rpc).toHaveBeenLastCalledWith('model_group_by_alias', { p_text: 'squarebody' });
+    rpc.mockResolvedValueOnce({ data: [], error: null });
+    expect(await resolveGroupPhrase('mustang')).toBeNull();
+    rpc.mockRejectedValueOnce(new Error('down'));
+    expect(await resolveGroupPhrase('c10')).toBeNull();
+    expect(await resolveGroupPhrase('')).toBeNull();
   });
 });

@@ -19,6 +19,7 @@ const Extension = React.lazy(() => import('../pages/Extension'));
 
 // Search: lazy-loaded (chunk retry logic in main.tsx handles failures)
 const Search = React.lazy(() => import('../pages/Search'));
+const ModelGroup = React.lazy(() => import('../pages/ModelGroup'));
 const BrowseVehicles = React.lazy(() => import('../pages/BrowseVehicles'));
 const LiveFloor = React.lazy(() => import('../live/LiveFloor'));
 // Cohort terminal — Bloomberg-for-a-cohort (year-make-model landing)
@@ -218,6 +219,7 @@ export const DomainRoutes = () => {
 
         {/* Search + Browse + Map: public */}
         <Route path="/search" element={<Search />} />
+        <Route path="/group/:key" element={<ModelGroup />} />
         <Route path="/cohort" element={<CohortHub />} />
         <Route path="/cohort/:make" element={<CohortHub />} />
         <Route path="/cohort/:make/:model" element={<CohortHub />} />
