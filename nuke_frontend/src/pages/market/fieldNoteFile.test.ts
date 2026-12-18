@@ -177,3 +177,28 @@ it('offers a model-year sample only on first save of a matching, current reviewe
     expect(open({ ...page, receipt: { ...page.receipt, ...patch } }, use).querySelector('figure')).toBeNull();
   }
 });
+
+it('plots only the saved edition, original pair, title and vehicle on a shared dollar scale', async () => {
+  const { default: edition } = await import('virtual:discovery-archive');
+  const { lot, earlier } = edition.stories[0];
+  const key = 'lot.' + lot.vehicleId + '.' + new URL(lot.sourceUrl).pathname.split('/')[2];
+  const archive = { id: lot.id, earlier: earlier!.sourceUrl };
+  const receipt = { text: 'Archived winning bids', archive, observed: Date.parse(edition.readAt) };
+  const page = { key, source: 'bat', url: lot.sourceUrl, title: lot.title, note: 'private', savedAt, receipt };
+  const doc = open(page, { key, savedAt });
+  const series = doc.querySelectorAll('.bids');
+  expect(series).toHaveLength(2);
+  const max = earlier!.bids[earlier!.bids.length - 1];
+  for (const [i, l] of [earlier!, lot].entries()) {
+    expect(series[i].childElementCount).toBe(l.bids.length);
+    l.bids.forEach((amount, j) => expect(parseFloat((series[i].children[j] as HTMLElement).style.height))
+      .toBeCloseTo(amount / max * 100, 3));
+  }
+  expect(doc.body.textContent).not.toContain('private');
+  for (const patch of [{ key: key.replace(lot.vehicleId, id(2)) }, { title: 'other' },
+    { url: earlier!.sourceUrl }, { receipt: { ...receipt, observed: receipt.observed - 1 } },
+    { receipt: { ...receipt, archive: { ...archive, earlier: lot.sourceUrl } } }]) {
+    const changed = { ...page, ...patch };
+    expect(fieldSource(changed, { key: changed.key, savedAt })?.plots).toBeUndefined();
+  }
+});

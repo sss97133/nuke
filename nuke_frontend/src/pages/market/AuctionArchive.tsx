@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
@@ -8,11 +8,12 @@ import { MakeIdentity } from '../../components/common/MakeIdentity';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import type { ArchiveLot, ArchiveStory } from './auctionArchiveStudy';
-import { archivePath, useNotebook, type Page } from './findNotebook';
+import { archivePath, matchesArchive, reference, useNotebook, type Page, type Reference } from './findNotebook';
 import { keyFor, money } from './homeFinds';
 import { useFindsHistory, useRecordStep } from './useFinds';
 import './AuctionArchive.css';
 
+const FieldNote = lazy(() => import('./FieldNote'));
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 const hammer = (lot: ArchiveLot) => lot.bids[lot.bids.length - 1];
 const record = (lot: ArchiveLot) => [day(lot.end), lot.bids.length + ' bids', money(hammer(lot)) + ' winning bid'].join(' · ');
@@ -89,9 +90,9 @@ export function ArchivePreview({ onOpen, opening = false }: { onOpen: () => void
   const cover = earlier?.photo ? earlier : lot.photo ? lot : null;
   if (opening && cover) return <ArchiveLead story={story} cover={cover} onOpen={onOpen} />;
   const scale = earlier ? Math.max(hammer(earlier), hammer(lot)) : hammer(lot);
-  return <PrefetchLink className="df-archive-preview" to={archivePath(lot.id)} onClick={onOpen}>
+  return <PrefetchLink className="df-archive-preview df-replay-card" to={archivePath(lot.id)} onClick={onOpen}>
     <div>
-      <span className="df-archive-label">From the auction archive</span>
+      <span className="df-archive-label">Bring a Trailer · {earlier ? 'Same car, two auctions' : 'Auction archive'}</span>
       <h2>{headline(story)}</h2>
       <p>{lot.title}</p>
       <span className="df-link">Replay the bids <ArrowRight /></span>
@@ -102,7 +103,7 @@ export function ArchivePreview({ onOpen, opening = false }: { onOpen: () => void
         <Bars lot={l} max={scale} position={l.bids.length - 1} />
         <div><span>{l.bids.length} bids</span><span>Winning bid</span></div>
       </div>)}
-      <small>Bring a Trailer · One bar per bid</small>
+      <small>One bar per bid · USD</small>
     </div>
   </PrefetchLink>;
 }
@@ -209,7 +210,9 @@ function Study({ story, viewer, cursor, remember }: {
   const mark = (id: string, bid: number) => follow({ kind: 'replay', story: lot.id, lot: id, bid });
   const [play, pick] = useState({ lot: earlier && earlier.id === cursor?.id ? earlier : lot, run: 0 });
   const book = useNotebook(viewer);
-  const saved = book.pages.some(p => p.key === keyFor(lot.vehicleId, lot.sourceUrl));
+  const saved = book.pages.find(p => p.key === keyFor(lot.vehicleId, lot.sourceUrl));
+  const [writing, setWriting] = useState<Reference[] | null>(null);
+  const matches = saved && matchesArchive(saved, story, edition.readAt);
   return <div className="df-study">
     <div className="df-study-text">
       <h1>{headline(story)}</h1>
@@ -223,12 +226,19 @@ function Study({ story, viewer, cursor, remember }: {
       </div>)}
       <small>Winning bids alone don’t establish completed purchases.</small>
       <div className="df-actions">
+        {saved && matches && <button type="button" className="df-primary df-compose"
+          onClick={() => setWriting([reference(saved)])}>Write with {earlier ? 'both auctions' : 'this auction'} <ArrowRight size={17} /></button>}
         {saved ? <PrefetchLink className="df-secondary" to="/?tab=notebook"><Check size={18} />In notebook</PrefetchLink> :
           <button type="button" className="df-primary" onClick={() => book.save(savePage(story))}>
             <Bookmark size={18} />{earlier ? 'Save both sources' : 'Save source'}
           </button>}
         <PrefetchLink className="df-link" to={'/vehicle/' + lot.vehicleId}>Vehicle history <ArrowRight /></PrefetchLink>
       </div>
+      {saved && !matches && <small>Your notebook has a different record of this listing. Open it to review the saved evidence.</small>}
+      {!saved && <small>Save the evidence to write a field note with citations in this browser.</small>}
+      {writing && <Suspense fallback={<div role="status">Opening field note…</div>}>
+        <FieldNote initial={writing} book={book} close={() => setWriting(null)} />
+      </Suspense>}
       {book.error && <p role="alert">{book.error}</p>}
     </div>
     <Playback key={play.run} lot={play.lot} started={play.run > 0} resume={cursor?.position}

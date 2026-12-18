@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -476,15 +476,12 @@ function FrontPage({ viewer }: { viewer: string }) {
             <Feature items={lead} actions={actions} picked={story} select={setStory}>{reminder}</Feature>
             {start}
           </div>
+          {!archiveFirst && <ArchivePreview onOpen={remember} />}
           {classifieds.isLoading ? <ShelfSpace /> : first &&
             <Shelf key={first.theme} title={first.title} items={first.items} actions={actions} positions={offsets} />}
           <ProjectShelf viewer={viewer} now={now} held={held} retain={retain}
             placed={[...lead, ...sections.flatMap(row => row.items)]} remember={remember} />
-          {!archiveFirst && !rest.length && <ArchivePreview onOpen={remember} />}
-          {rest.map((s, i) => <Fragment key={s.theme}>
-            <Shelf title={s.title} items={s.items} actions={actions} positions={offsets} />
-            {!archiveFirst && i === 0 && <ArchivePreview onOpen={remember} />}
-          </Fragment>)}
+          {rest.map(s => <Shelf key={s.theme} title={s.title} items={s.items} actions={actions} positions={offsets} />)}
           {(board.isError || classifieds.isError) && <div className="df-retry">
             {board.isError && classifieds.isError ? 'Listings couldn’t refresh.' :
               (board.isError ? 'Auction stories' : 'Classifieds') + ' couldn’t load.'}

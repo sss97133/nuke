@@ -1,3 +1,4 @@
+import type { ArchiveStory } from './auctionArchiveStudy';
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFindsHistory, useRecordStep } from './useFinds';
@@ -21,6 +22,14 @@ export type Page = {
   references?: Reference[];
   receipt?: { sample?: AskSample; text: string; observed: number; observation?: string; project?: boolean; noListing?: boolean; archive?: { id: string; earlier?: string } };
 };
+
+// Only the matching study may supply bid charts for a saved citation.
+export function matchesArchive(page: Page, { lot, earlier }: ArchiveStory, readAt: string) {
+  const receipt = page.receipt;
+  return page.source === 'bat' && receipt?.archive?.id === lot.id && receipt.observed === Date.parse(readAt) &&
+    receipt.archive.earlier === earlier?.sourceUrl && lot.sourceUrl === page.url &&
+    lot.title === page.title && keyFor(lot.vehicleId, lot.sourceUrl) === page.key;
+}
 
 export function archivePath(id: string) {
   return '/?tab=archive&lot=' + encodeURIComponent(id);

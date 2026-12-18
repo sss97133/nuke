@@ -51,3 +51,7 @@
 .df .df-sample { background: var(--bg); padding: 16px; margin-top: 10px; border-radius: var(--radius); }
 .df .df-sample p { margin: 6px 0; }
 .df .df-field p[role=alert] { color: var(--error); }
+.df .df-note-bids { margin: 18px 0; font-size: 15px; }
+.df-note-bids > div > div { display: flex; align-items: flex-end; gap: 2px; height: 80px; margin: 8px 0 16px; }
+.df-note-bids span { flex: 1; background: var(--action); }
+.df-note-bids figcaption { color: var(--text-secondary); font-size: 14px; }
