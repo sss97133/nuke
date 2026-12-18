@@ -73,6 +73,19 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         PHPhotoLibrary.shared().register(self)
     }
 
+    /// A catalog read under a different grant (none, then full; full, then limited) describes a library
+    /// the app no longer sees: mark it for a fresh read. Reads the status only; never asks.
+    private func markCatalogStaleIfAccessChanged() {
+        guard let scope = albumCatalog?.accessScope else { return }
+        let now: String
+        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+        case .authorized: now = "full"
+        case .limited: now = "limited"
+        default: now = "unavailable"
+        }
+        if scope != now { catalogStale = true }
+    }
+
     func asset(at index: Int) -> PHAsset? {
         guard index >= 0, index < assets.count else { return nil }
         return assets.object(at: index)
@@ -127,6 +140,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// albums; retain that coverage boundary instead of reporting an empty garage.
     func refreshAlbums(force: Bool = false) async {
         readIfAllowed()
+        markCatalogStaleIfAccessChanged()
         if refreshingAlbums {
             if force { albumRefreshPending = true }
             // A filing pass needs the completed catalog, not a stale or absent snapshot.
@@ -162,10 +176,12 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// in-memory or stored catalog, kept current incrementally; a full read only when none exists.
     func ensureAlbumCatalog() async {
         readIfAllowed()
+        markCatalogStaleIfAccessChanged()
         if albumCatalog != nil, !catalogStale { return }
         if albumCatalog == nil {
             let stored = await Task.detached(priority: .utility) { try? LocalStore.shared.latestAlbumCatalog() }.value
             if albumCatalog == nil, let stored { albumCatalog = stored }
+            markCatalogStaleIfAccessChanged()
         }
         // A stored snapshot has no live fetches to diff against; the next library change (or the
         // library screen's own cooldown refresh) rescans. Only no catalog at all forces a read now.

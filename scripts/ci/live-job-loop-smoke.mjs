@@ -243,6 +243,15 @@ function ownershipReviewScenario() {
     check('approve_ownership_verification: approved with reviewer, notes and clocks', `${ctx('ap')} = 'true'::jsonb AND EXISTS (SELECT 1 FROM ownership_verifications WHERE id = ${ov} AND status = 'approved' AND human_reviewer_id = ${lit(R)} AND human_review_notes = 'smoke review' AND approved_at IS NOT NULL AND human_reviewed_at IS NOT NULL)`),
     check('approve_ownership_verification: one audit row', `(SELECT count(*) FROM verification_audit_log WHERE verification_id = ${ov} AND action = 'approved' AND actor_id = ${lit(R)}) = 1`),
     check('approval grants the owner permission and verified ownership', `public.vehicle_verified_owner(${lit(U)}, ${lit(V)}) AND EXISTS (SELECT 1 FROM vehicle_user_permissions WHERE vehicle_id = ${lit(V)} AND user_id = ${lit(U)} AND role = 'owner' AND is_active)`),
+    check('approval stamps the title category nobody else sets', `EXISTS (SELECT 1 FROM ownership_verifications WHERE id = ${ov} AND verification_category = 'title_document')`),
+    // -- ALLOW_RAW_TESTIMONY_WRITE: synthetic rows inside the rolled-back transaction. A person already holding a
+    // row on the car (one row per vehicle and user) is raised to owner by a later approval, not inserted beside.
+    `UPDATE vehicle_user_permissions SET role = 'contributor' WHERE vehicle_id = ${lit(V)} AND user_id = ${lit(U)}`,
+    `UPDATE ownership_verifications SET status = 'pending' WHERE id = ${ov}`,
+    asService,
+    `SELECT approve_ownership_verification(${ov}, ${lit(R)}, 'smoke review 2')`,
+    'RESET ROLE',
+    check('approval raises an existing contributor row to owner, one row', `(SELECT count(*) FROM vehicle_user_permissions WHERE vehicle_id = ${lit(V)} AND user_id = ${lit(U)}) = 1 AND EXISTS (SELECT 1 FROM vehicle_user_permissions WHERE vehicle_id = ${lit(V)} AND user_id = ${lit(U)} AND role = 'owner' AND is_active AND context LIKE '%(was contributor)')`),
     'SELECT jsonb_agg(jsonb_build_object(\'step\', step, \'ok\', ok, \'detail\', detail) ORDER BY n) AS log FROM smoke_log',
   ];
   return { name: 'ownership_review', sql: rolledBack(statements), synthetic: { U, R, V } };
