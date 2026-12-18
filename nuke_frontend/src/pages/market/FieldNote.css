@@ -55,3 +55,6 @@
 .df-note-bids > div > div { display: flex; align-items: flex-end; gap: 2px; height: 80px; margin: 8px 0 16px; }
 .df-note-bids span { flex: 1; background: var(--action); }
 .df-note-bids figcaption { color: var(--text-secondary); font-size: 14px; }
+.df .df-brief { margin-top: 16px; border-top: 1px solid var(--border); }
+.df .df-brief summary { padding: 14px 0; cursor: pointer; font-weight: 600; }
+.df .df-brief button { margin-bottom: 12px; }

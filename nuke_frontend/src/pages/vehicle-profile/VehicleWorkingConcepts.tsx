@@ -23,9 +23,15 @@ interface ConceptRead {
 
 const maxBriefBytes = 65536;
 
+// Markdown backslash escapes apply to ASCII punctuation. The title field
+// is plain text, so decode before limiting its length or comparing headings.
+function headingText(value: string) {
+  return value.trim().replace(/\\([!-/:-@\[-`{-~])/g, '$1');
+}
+
 function briefForDisplay(row: Proposal) {
   const heading = row.brief.match(/^#([^\S\n]+)([^\n]+)\r?\n/);
-  return heading && heading[2].trim() === row.title.trim() ? row.brief.slice(heading[0].length) : row.brief;
+  return heading && (heading[2].trim() === row.title.trim() || headingText(heading[2]) === row.title.trim()) ? row.brief.slice(heading[0].length) : row.brief;
 }
 
 export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehicleId: string; accountId?: string }) {
@@ -80,7 +86,44 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
   useEffect(() => {
     if (!targeted || !data) return;
     const target = document.getElementById(hash.slice(1)) ?? focus.current;
-    target?.scrollIntoView?.({ block: 'start' });
+    if (!target) return;
+    const show = () => target.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+    show();
+    // Like a listing citation, this can land before the measured masthead
+    // and seller description finish loading. Never fight the reader's scroll.
+    const profile = target.closest('.vehicle-profile-page');
+    if (!profile || typeof ResizeObserver === 'undefined') return;
+    const controller = new AbortController();
+    const correct = () => {
+      if (controller.signal.aborted) return;
+      const top = target.getBoundingClientRect().top;
+      if (top < parseFloat(getComputedStyle(target).scrollMarginTop) - 1 || top > window.innerHeight * .8) show();
+    };
+    const observer = new ResizeObserver(correct);
+    observer.observe(profile);
+    const header = profile.querySelector('.vp-header-sticky');
+    if (header) observer.observe(header);
+    // Desktop has its own scrolling column. A late seller description can
+    // displace the heading without resizing the column or the page.
+    const column = target.closest('.vp-col-left');
+    const watchPreceding = () => {
+      if (!column || controller.signal.aborted) return;
+      for (const child of Array.from(column.children)) {
+        observer.observe(child);
+        if (child.contains(target)) break;
+      }
+      correct();
+    };
+    const children = new MutationObserver(watchPreceding);
+    if (column) {
+      watchPreceding();
+      children.observe(column, { childList: true });
+    }
+    const stop = () => { controller.abort(); observer.disconnect(); children.disconnect(); };
+    for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
+      window.addEventListener(event, stop, { passive: true, capture: true, signal: controller.signal });
+    }
+    return stop;
   }, [hash, targeted, data]);
 
   const own = data?.proposals.find(row => row.id === data?.own_head?.id);
@@ -109,7 +152,8 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
       }
       if (generation !== upload.current) return;
       setBrief(body);
-      setTitle(current => current || (body.match(/^#\s+(.+)$/m)?.[1] ?? file.name.replace(/\.[^.]+$/, '')).trim().slice(0, 160));
+      const heading = body.match(/^#[ \t]+(.+)$/m)?.[1];
+      setTitle(current => current || (heading ? headingText(heading) : file.name.replace(/\.[^.]+$/, '').trim()).slice(0, 160));
     } catch (e) {
       if (generation === upload.current) setError(e instanceof TypeError ? 'Choose a UTF-8 text or Markdown file.' : (e as Error).message);
     }
@@ -161,6 +205,9 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
     {targeted && !data && !loadError && <p>Loading working concepts…</p>}
     {currentAnchorMissing && <p>This revision is no longer public.</p>}
     {targeted && data && !data.proposals.length && <p>No working concept is published for this vehicle.</p>}
+    {hash === '#working-concepts' && accountId && data && !data.can_publish && <p>
+      You don’t have publishing access here. A public vehicle profile and verified ownership or an active owner, co-owner or restorer role are required. <Link to="/?tab=garage&publish=concept">Choose another vehicle</Link>
+    </p>}
     {editing && <form onSubmit={e => { e.preventDefault(); void publish(false); }}>
       <div><label htmlFor={id + '-file'}>Import a working brief</label><input id={id + '-file'} type="file" accept=".md,.txt,text/plain,text/markdown" disabled={busy} onChange={e => { void importBrief(e.target.files?.[0]); e.target.value = ''; }} /></div>
       <div><label htmlFor={id + '-title'}>Concept title</label><input id={id + '-title'} value={title} maxLength={160} required disabled={busy} onChange={e => setTitle(e.target.value)} /></div>
