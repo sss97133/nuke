@@ -549,7 +549,7 @@ BEGIN
    WHERE p.piece_key = v_piece
      AND NOT EXISTS (
        SELECT 1 FROM film_publish_due d
-        WHERE d.piece_key = v_piece AND d.status IN ('open', 'assigned')
+        WHERE d.piece_key = v_piece AND d.status IS DISTINCT FROM 'posted'
      );
 END
 $$;
