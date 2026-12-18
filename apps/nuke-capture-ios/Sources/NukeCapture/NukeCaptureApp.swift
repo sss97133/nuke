@@ -230,6 +230,17 @@ struct NukeCaptureApp: App {
             .onOpenURL(perform: handleOpenURL)
             #if DEBUG
             .overlay(alignment: .topLeading) { if FixtureBackend.isActive { FixtureWriteLogOverlay() } }
+            .overlay(alignment: .bottomLeading) {
+                // What iOS itself says about the library, for the guest tests: an alert XCTest dismissed still changes this.
+                if FixtureBackend.isActive, ProcessInfo.processInfo.environment["NUKE_FIXTURE_GUEST"] == "1" {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Color.clear.frame(width: 1, height: 1)
+                            .accessibilityElement()
+                            .accessibilityIdentifier("fixture.photos")
+                            .accessibilityLabel(["undecided", "restricted", "denied", "full", "limited"][safe: PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue] ?? "other")
+                    }
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if FixtureBackend.isActive && ProcessInfo.processInfo.environment["NUKE_FIXTURE_SWITCH_ACCOUNT"] == "1" {
                     Button("Switch fixture account") {
@@ -359,6 +370,7 @@ struct NukeCaptureApp: App {
                             .task {  // the guest UI test: a person who has given full access elsewhere in the app
                                 if ProcessInfo.processInfo.environment["NUKE_FIXTURE_ASK_LIBRARY"] == "1" {
                                     _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                                    LibraryStore.shared.readIfAllowed()
                                 }
                             }
                             #endif
@@ -840,5 +852,11 @@ private struct DebugCohortDeepLink: View {
             }
         }
     }
+}
+#endif
+
+#if DEBUG
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 #endif

@@ -284,6 +284,7 @@ final class SyncEngine: ObservableObject {
         }
 
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        await MainActor.run { LibraryStore.shared.readIfAllowed() }
         guard status == .authorized || status == .limited else {
             authorizationDenied = true
             lastError = "Photos access denied — enable it in Settings → Privacy & Security → Photos → Nuke"
