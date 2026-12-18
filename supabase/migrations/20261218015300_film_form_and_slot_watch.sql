@@ -12,11 +12,16 @@
 -- low_usd, high_usd, and the quote), not a figure of this form, so the evidence beat
 -- keeps it as a quote.
 --
--- The clock is 17:05 America/Los_Angeles, every day, one cut on three surfaces. That minute
--- is not an audience optimum. Read 2026-12-18: social_posts held 6 rows, all platform x, and
--- no impression count to rank an hour. The thirteen films already rendered are queued on that
--- clock from 2026-12-18, one a day, status developed. The alarm fires when an approved cut
--- misses its minute. A developed cut waits. The minute moves only from views.
+-- The channel is YouTube. place channel is the full-length video. place reel is the YouTube
+-- short. place crosspost is the same short on Instagram and TikTok. The thirteen films already
+-- rendered are reels, so they queue on the reel and its crossposts, not on the channel slot.
+-- The full-length form has no beats yet: a plan against it fails form_unset, and the slot
+-- stays inactive so the watch does not open an empty day.
+--
+-- The reel clock is 17:05 America/Los_Angeles, every day. That minute is not an audience
+-- optimum. Read 2026-12-18: social_posts held 6 rows, all platform x, and no impression count
+-- to rank an hour. The alarm fires when an approved cut misses its minute. A developed cut
+-- waits. The minute moves only from views.
 --
 -- REVERT: unschedule film-slot-watch and film-slot-alarm; drop the functions, then
 -- film_cut_slots, film_cuts, film_publish_due, and the doctrine tables this file creates.
@@ -69,8 +74,9 @@ CREATE TABLE IF NOT EXISTS public.film_pieces (
 );
 
 CREATE TABLE IF NOT EXISTS public.film_publish_slots (
-  slot_key text PRIMARY KEY CHECK (slot_key ~ '^[a-z0-9_]+$'),
-  platform text NOT NULL CHECK (platform IN ('youtube_shorts', 'instagram_reels', 'tiktok')),
+  slot_key text PRIMARY KEY CHECK (slot_key ~ '^[a-z0-9_-]+$'),
+  platform text NOT NULL CHECK (platform IN ('youtube', 'youtube_shorts', 'instagram_reels', 'tiktok')),
+  place text NOT NULL CHECK (place IN ('channel', 'reel', 'crosspost')),
   form_key text NOT NULL REFERENCES public.film_forms (form_key),
   iso_dow smallint CHECK (iso_dow BETWEEN 1 AND 7),
   local_time time NOT NULL,
@@ -79,8 +85,17 @@ CREATE TABLE IF NOT EXISTS public.film_publish_slots (
   alarm_when_empty boolean NOT NULL DEFAULT false,
   active boolean NOT NULL DEFAULT true,
   run_id text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (
+    (place = 'channel' AND platform = 'youtube')
+    OR (place = 'reel' AND platform = 'youtube_shorts')
+    OR (place = 'crosspost' AND platform IN ('instagram_reels', 'tiktok'))
+  )
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS film_publish_slots_one_channel_or_reel
+  ON public.film_publish_slots (place)
+  WHERE place IN ('channel', 'reel');
 
 CREATE TABLE IF NOT EXISTS public.film_publish_due (
   slot_key text NOT NULL REFERENCES public.film_publish_slots (slot_key),
@@ -110,7 +125,7 @@ COMMENT ON TABLE public.film_form_beats IS
 COMMENT ON TABLE public.film_pieces IS
   'A cut. status leaves draft only when film_form_violations returns no row. scheduled requires a slot assignment.';
 COMMENT ON TABLE public.film_publish_slots IS
-  'The posting clock. 17:05 America/Los_Angeles is a fixed minute, not a measured best hour.';
+  'The posting clock. place channel is the YouTube full-length video. place reel is the YouTube short. place crosspost carries that same short. 17:05 America/Los_Angeles is the reel minute, not a measured best hour.';
 COMMENT ON TABLE public.film_publish_due IS
   'One row per slot per local day once the minute has passed. missed is an assignment that was not posted within 40 minutes.';
 
@@ -131,7 +146,10 @@ ON CONFLICT (column_key) DO NOTHING;
 
 INSERT INTO public.film_forms (form_key, purpose, run_id) VALUES
   ('fireship',
-   'Eight beats. No number until a measure card. Two lot-grain figures, then one series figure, then a turn that adds none, then the end beat.',
+   'Eight beats. No number until a measure card. Two lot-grain figures, then one series figure, then a turn that adds none, then the end beat. This is the YouTube reel.',
+   'film-form-clock-20261218'),
+  ('youtube_long',
+   'The full-length YouTube video. No beats yet, so film_form_violations returns form_unset and nothing can be approved onto the channel slot.',
    'film-form-clock-20261218')
 ON CONFLICT (form_key) DO NOTHING;
 
@@ -149,17 +167,20 @@ VALUES
 ON CONFLICT (form_key, ord) DO NOTHING;
 
 INSERT INTO public.film_publish_slots
-  (slot_key, platform, form_key, local_time, tz, basis, alarm_when_empty, run_id)
+  (slot_key, platform, place, form_key, local_time, tz, basis, alarm_when_empty, active, run_id)
 VALUES
-  ('shorts-daily', 'youtube_shorts', 'fireship', '17:05', 'America/Los_Angeles',
-   'unmeasured. One cut at 17:05 America/Los_Angeles every day. social_posts held 6 rows, all x, with no impression count (2026-12-18).',
-   false, 'film-form-clock-20261218'),
-  ('reels-daily', 'instagram_reels', 'fireship', '17:05', 'America/Los_Angeles',
-   'Same minute as shorts-daily. One cut, not a second film.',
-   false, 'film-form-clock-20261218'),
-  ('tiktok-daily', 'tiktok', 'fireship', '17:05', 'America/Los_Angeles',
-   'Same minute as shorts-daily. One cut, not a second film.',
-   false, 'film-form-clock-20261218')
+  ('youtube-channel', 'youtube', 'channel', 'youtube_long', '17:05', 'America/Los_Angeles',
+   'YouTube channel, full length. Cadence unset: no full-length film is rendered and the form has no beats. Inactive so the watch does not open an empty day. The 17:05 minute belongs to the reel.',
+   false, false, 'film-form-clock-20261218'),
+  ('shorts-daily', 'youtube_shorts', 'reel', 'fireship', '17:05', 'America/Los_Angeles',
+   'unmeasured. The YouTube reel, one cut at 17:05 America/Los_Angeles every day. social_posts held 6 rows, all x, with no impression count (2026-12-18).',
+   false, true, 'film-form-clock-20261218'),
+  ('reels-daily', 'instagram_reels', 'crosspost', 'fireship', '17:05', 'America/Los_Angeles',
+   'The same reel as shorts-daily, not a second film.',
+   false, true, 'film-form-clock-20261218'),
+  ('tiktok-daily', 'tiktok', 'crosspost', 'fireship', '17:05', 'America/Los_Angeles',
+   'The same reel as shorts-daily, not a second film.',
+   false, true, 'film-form-clock-20261218')
 ON CONFLICT (slot_key) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS public.film_cuts (
@@ -192,7 +213,7 @@ CREATE TABLE IF NOT EXISTS public.film_cut_slots (
 COMMENT ON TABLE public.film_cuts IS
   'A film already rendered. developed waits. approved means it may post at its minute. No amounts are stored here.';
 COMMENT ON TABLE public.film_cut_slots IS
-  'The day and surface a developed film is due. One cut a day, the same cut on every daily surface.';
+  'The day a developed film is due. The rendered films queue on the YouTube reel and its crossposts. The channel slot is full length and has none.';
 
 INSERT INTO public.film_cuts (cut_key, series_key, ord, title, source_note, run_id) VALUES
   ('open',   'was-it-worth-it', 1,  'Where the money went',     'Same chassis at two auctions. Winning bids, fees excluded.', 'film-form-clock-20261218'),
@@ -254,6 +275,10 @@ AS $$
   )
   SELECT 0, NULL::text, 'unknown_form', COALESCE(p_plan->>'form', 'missing')
    WHERE NOT EXISTS (SELECT 1 FROM form)
+  UNION ALL
+  SELECT 0, NULL::text, 'form_unset', form.form_key
+    FROM form
+   WHERE NOT EXISTS (SELECT 1 FROM spec)
   UNION ALL
   SELECT s.ord, s.beat_key, 'beat_missing', 'form ord ' || s.ord::text
     FROM spec s
@@ -666,6 +691,13 @@ BEGIN
     RAISE EXCEPTION 'a number in the turn should fail';
   END IF;
 
+  SELECT count(*) INTO v_n
+    FROM film_form_violations('{"form":"youtube_long","beats":[]}'::jsonb)
+   WHERE rule = 'form_unset';
+  IF v_n <> 1 THEN
+    RAISE EXCEPTION 'a full-length plan with no beats must fail';
+  END IF;
+
   IF has_function_privilege('anon', 'public.film_slot_watch()', 'EXECUTE')
      OR has_function_privilege('anon', 'public.film_slot_alarm()', 'EXECUTE')
      OR has_function_privilege('anon', 'public.film_assign_slot(text,text,date)', 'EXECUTE')
@@ -689,6 +721,17 @@ BEGIN
   END IF;
   IF (SELECT status FROM film_cuts WHERE cut_key = 'open') <> 'developed' THEN
     RAISE EXCEPTION 'a rendered cut stays developed until it is approved';
+  END IF;
+  IF (SELECT place FROM film_publish_slots WHERE slot_key = 'youtube-channel') IS DISTINCT FROM 'channel'
+     OR (SELECT platform FROM film_publish_slots WHERE slot_key = 'youtube-channel') IS DISTINCT FROM 'youtube'
+     OR (SELECT active FROM film_publish_slots WHERE slot_key = 'youtube-channel') THEN
+    RAISE EXCEPTION 'the channel slot is full-length YouTube and stays off the daily reel clock';
+  END IF;
+  IF EXISTS (SELECT 1 FROM film_cut_slots WHERE slot_key = 'youtube-channel') THEN
+    RAISE EXCEPTION 'a short must not queue on the full-length slot';
+  END IF;
+  IF (SELECT place FROM film_publish_slots WHERE slot_key = 'shorts-daily') IS DISTINCT FROM 'reel' THEN
+    RAISE EXCEPTION 'the rendered films are the YouTube reel';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-watch')
      OR NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'film-slot-alarm') THEN
