@@ -314,6 +314,7 @@ struct PhotoDaysScreen: View {
     #if DEBUG
     @State private var locatedRead = 0
     @State private var accessRead = "reading"
+    @State private var seededRead = 0
     #endif
 
     var body: some View {
@@ -352,6 +353,8 @@ struct PhotoDaysScreen: View {
                         .accessibilityLabel(accessRead).accessibilityIdentifier("photodays.access")
                     Text(" ").font(.caption2).frame(width: 1, height: 1)
                         .accessibilityLabel("\(locatedRead)").accessibilityIdentifier("photodays.located")
+                    Text(" ").font(.caption2).frame(width: 1, height: 1)
+                        .accessibilityLabel("\(seededRead)").accessibilityIdentifier("photodays.seeded")
                 }
                 .allowsHitTesting(false)
             }
@@ -376,24 +379,30 @@ struct PhotoDaysScreen: View {
         // Stored sites only: SiteStore.shared would pull server sites and geocode. Nothing here is sent.
         var read = await PhotoDaysReader.read(sites: sites ?? SiteStore.storedSites())
         #if DEBUG
+        #if targetEnvironment(simulator)
         // Full access only: under limited access every seeded photo joins the selection, so it would never be enough.
-        if status == .authorized, await DebugPhotoDaysSeed.seedIfNeeded(located: read.facts.filter(\.located).count) {
-            read = await PhotoDaysReader.read(sites: sites ?? SiteStore.storedSites())
+        if status == .authorized {
+            seededRead = await DebugPhotoDaysSeed.seedIfNeeded(located: read.facts.filter(\.located).count)
+            if seededRead > 0 { read = await PhotoDaysReader.read(sites: sites ?? SiteStore.storedSites()) }
         }
+        #endif
         locatedRead = PhotoDaysWire.screenRead(read.facts)
         #endif
         load = .loaded(read.days, limited: status == .limited)
     }
 }
 
-#if DEBUG
+#if DEBUG && targetEnvironment(simulator)
 /// NUKE_DEBUG_SEED_LOCATED=<n>: a UI test's library with fewer than n photos that have a time and a place gets synthetic
 /// ones (a plain colour square, a made-up date and a place in Nevada), so the no-send check always has values to look
-/// for, also on a CI runner with an empty library. Only once access is granted; DEBUG only.
+/// for, also on a CI runner with an empty library. It writes into the photo library, so it compiles only for the
+/// simulator (a debug build on a phone cannot carry it) and runs only against the fixture backend, on full access.
+/// Returns how many photos it added.
 enum DebugPhotoDaysSeed {
-    static func seedIfNeeded(located: Int) async -> Bool {
-        guard let wanted = ProcessInfo.processInfo.environment["NUKE_DEBUG_SEED_LOCATED"].flatMap(Int.init),
-              located < wanted else { return false }
+    static func seedIfNeeded(located: Int) async -> Int {
+        guard FixtureBackend.isActive,
+              let wanted = ProcessInfo.processInfo.environment["NUKE_DEBUG_SEED_LOCATED"].flatMap(Int.init),
+              located < wanted else { return 0 }
         let missing = wanted - located
         let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
             UIColor.systemTeal.setFill()
@@ -409,10 +418,10 @@ enum DebugPhotoDaysSeed {
                 }
             }
             NSLog("NukeCapture DEBUG photo days: seeded %d located photos", missing)
-            return true
+            return missing
         } catch {
             NSLog("NukeCapture DEBUG photo days: seeding failed: %@", error.localizedDescription)
-            return false
+            return 0
         }
     }
 }

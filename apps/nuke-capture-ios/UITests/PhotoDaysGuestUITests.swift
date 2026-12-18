@@ -108,11 +108,19 @@ final class PhotoDaysGuestUITests: XCTestCase {
         app.descendants(matching: .any)["photodays.access"].label
     }
 
+    /// One line in the CI console (ios-build.yml keeps lines starting "PhotoDaysCI:"): the grant as read back, how many
+    /// photos with a time and a place the check compared against, and how many of them the seeder added on this run.
+    private func report(_ app: XCUIApplication, _ name: String) {
+        let element = { (id: String) in app.descendants(matching: .any)[id].label }
+        print("PhotoDaysCI: \(name) access=\(element("photodays.access")) located=\(element("photodays.located")) seeded=\(element("photodays.seeded"))")
+    }
+
     /// On Photo days: allow full access, wait for the counts, open a day and close it, leave, then background and
     /// foreground the app and check every window.
     private func walkPhotoDays(_ app: XCUIApplication, _ name: String, writesBefore: String = "no writes", back: () -> Void) {
         let counted = app.staticTexts["Photos counted"]
         XCTAssertTrue(counted.waitForExistence(timeout: 120), "answered the Photos prompt: \(answered); \(app.debugDescription)")
+        report(app, name)
         XCTAssertEqual(access(app), "authorized", "the walk ran on a full grant")
         let located = Int(app.descendants(matching: .any)["photodays.located"].label) ?? 0
         XCTAssertGreaterThanOrEqual(located, 100, "the no-send check needs photos with a time and a place to look for")
@@ -158,6 +166,7 @@ final class PhotoDaysGuestUITests: XCTestCase {
         let app = guest(answer: "Don\u{2019}t Allow")
         openFromProfile(app)
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 20), "answered: \(answered); \(app.debugDescription)")
+        report(app, "refused")
         XCTAssertEqual(access(app), "denied")
         XCTAssertTrue(app.staticTexts["Photos, Off"].exists, app.debugDescription)
         keep("refused-1-off")
@@ -174,6 +183,7 @@ final class PhotoDaysGuestUITests: XCTestCase {
         let shown = NSPredicate { _, _ in counted.exists || nonePicked.exists }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: shown, object: nil)], timeout: 60), .completed,
                        "answered: \(answered); \(app.debugDescription)")
+        report(app, "limited")
         XCTAssertEqual(access(app), "limited")
         XCTAssertFalse(app.staticTexts["No photos on this phone yet."].exists)
         let outcome = XCTAttachment(string: counted.exists ? "one photo picked and counted" : "nothing picked")

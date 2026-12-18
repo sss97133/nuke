@@ -83,8 +83,10 @@ struct CaptureSections: View {
         Section {
             NavigationLink("Recent photo deliveries") { RecentCaptureHistory() }
                 .accessibilityIdentifier("capture.recentDeliveries")
-            NavigationLink("Photo filter decisions") { VisionDecisionCountsView() }
-                .font(.footnote)
+            if tools.contains(.filterDecisions) {
+                NavigationLink("Photo filter decisions") { VisionDecisionCountsView() }
+                    .font(.footnote)
+            }
         }
         // ── On the record · the same ledger the website shows at /capture/ledger, in the same words ──
         Section {
@@ -133,7 +135,7 @@ struct CaptureSections: View {
 
         // ── Live metrics strip ──
         Section {
-            LiveMetricsStrip(engine: engine)
+            LiveMetricsStrip(engine: engine, showsSync: tools.contains(.syncState))
                 .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
                 .listRowBackground(Color.clear)
         }
@@ -448,6 +450,8 @@ private struct UnderstandingPanel: View {
 /// pushes to analyzed" bug). Removed — the tap now goes to the live local record.
 private struct LiveMetricsStrip: View {
     @ObservedObject var engine: SyncEngine
+    /// The queued-uploads and last-sync lines: sync's own state, nothing to say where sync never runs.
+    var showsSync = true
     @State private var showDays = false
 
     /// The funnel numbers — pure display; the tap target is owned by the caller below.
@@ -521,7 +525,7 @@ private struct LiveMetricsStrip: View {
 
             // The local drain — this device's upload queue with an HONEST ETA
             // from the measured rate (C4: "estimating…" until a real rate exists).
-            if engine.backfillRemaining > 0 {
+            if showsSync, engine.backfillRemaining > 0 {
                 Text(engine.isPaused ? "Uploads paused · \(engine.backfillRemaining) photos queued"
                      : engine.thermalHold
                         ? "Uploads waiting · the phone is hot or in Low Power Mode · \(engine.backfillRemaining) photos queued, resumes when it cools"
@@ -537,30 +541,32 @@ private struct LiveMetricsStrip: View {
             }
 
             // Last sync line
-            HStack {
-                if engine.isSyncing {
-                    ProgressView()
-                        .scaleEffect(0.7)
-                    Text("Syncing…")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else if let last = engine.lastSyncDate {
-                    Text("Last sync: ")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    + Text(last, style: .relative)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    + Text(" ago")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("Never synced")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+            if showsSync {
+                HStack {
+                    if engine.isSyncing {
+                        ProgressView()
+                            .scaleEffect(0.7)
+                        Text("Syncing…")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else if let last = engine.lastSyncDate {
+                        Text("Last sync: ")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        + Text(last, style: .relative)
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        + Text(" ago")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Never synced")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
                 }
-                Spacer()
             }
         }
         // The on-device day-by-day record (LibraryDaysView reads LocalStore — no
@@ -800,13 +806,17 @@ struct CaptureLedgerSummaryRow: View {
 
 /// What the Capture screen's Tools offer and say, by whether this account's library may be sent (PhotoSharing).
 enum CaptureTools {
-    enum Control: Hashable { case syncNow, analyzeToday, repairDates, uploads }
+    enum Control: Hashable { case syncNow, analyzeToday, repairDates, uploads, filterDecisions, syncState }
 
     /// Sync Now, Analyze Today and the Uploads switch run only behind `allowsLibrary()`, and Repair photo dates only
     /// works on photos the server already holds: for an account whose library stays on the phone (or that the server
-    /// has not answered for yet, which reads the same) none of them does anything.
+    /// has not answered for yet, which reads the same) none of them does anything. "Photo filter decisions" is sync's
+    /// own log on this phone and the last-sync / queued line is sync's state: both stay empty ("Never synced") when
+    /// sync never runs. What is kept for such an account has something to say about the photos it picks: On the record
+    /// (get_capture_ledger over its vehicle_images), the UPLOADED and DAYS counts (get_user_capture_stats), photo
+    /// deliveries and Live analysis (its own user_image_deep_reads).
     static func controls(_ sharing: PhotoSharing.State) -> Set<Control> {
-        sharing == .library ? [.syncNow, .analyzeToday, .repairDates, .uploads] : []
+        sharing == .library ? [.syncNow, .analyzeToday, .repairDates, .uploads, .filterDecisions, .syncState] : []
     }
 
     /// The line under the Tools. `notSent` is SyncEngine.totalSkippedOffShop: screenshots, photos from shared albums
