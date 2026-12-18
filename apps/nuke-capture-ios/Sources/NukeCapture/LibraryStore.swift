@@ -42,20 +42,35 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// 3-up grid → ~130pt cells; 2x for retina crispness.
     private lazy var thumbSize = CGSize(width: 130 * scale, height: 130 * scale)
 
+    /// Whether the fetch below has run. Until the person has answered the system's question, it has not.
+    private var reading = false
+
     private override init() {
+        // Empty until access exists: a fetch on a phone that has not been asked is what asks, and nobody
+        // is asked for their library because a screen happened to load (case ledger section 23).
+        assets = PHFetchResult<PHAsset>()
+        count = 0
+        super.init()
+        readIfAllowed()
+        // The stored catalog is a JSON copy of every photo id: decode it off the main thread.
+        Task { @MainActor [weak self] in
+            let stored = await Task.detached(priority: .utility) { try? LocalStore.shared.latestAlbumCatalog() }.value
+            if let self, self.albumCatalog == nil { self.albumCatalog = stored }
+        }
+    }
+
+    /// Starts reading the library once access has been given; call it wherever access may have just changed. Never asks.
+    func readIfAllowed() {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard !reading, status == .authorized || status == .limited else { return }
+        reading = true
         let opts = PHFetchOptions()
         opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let result = PHAsset.fetchAssets(with: opts)
         assets = result
         count = result.count
-        super.init()
         PHPhotoLibrary.shared().register(self)
-        // The stored catalog is a JSON copy of every photo id: decode it off the main thread.
-        Task { @MainActor [weak self] in
-            let stored = await Task.detached(priority: .utility) { try? LocalStore.shared.latestAlbumCatalog() }.value
-            if let self, self.albumCatalog == nil { self.albumCatalog = stored }
-        }
     }
 
     func asset(at index: Int) -> PHAsset? {
@@ -66,6 +81,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// Snapshot the newest `limit` assets (newest-first, the fetch order) for the
     /// background LocalStore ingest pass. Main-actor read of the PHFetchResult.
     func newestAssets(_ limit: Int) -> [PHAsset] {
+        readIfAllowed()
         let n = min(assets.count, limit)
         guard n > 0 else { return [] }
         var out: [PHAsset] = []; out.reserveCapacity(n)
@@ -110,6 +126,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// photo uploads, and no change to Photos. Limited access cannot fetch user
     /// albums; retain that coverage boundary instead of reporting an empty garage.
     func refreshAlbums(force: Bool = false) async {
+        readIfAllowed()
         if refreshingAlbums {
             if force { albumRefreshPending = true }
             // A filing pass needs the completed catalog, not a stale or absent snapshot.
@@ -144,6 +161,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// Read the catalog for screens that only need it present (attribution, profile): the cached
     /// in-memory or stored catalog, kept current incrementally; a full read only when none exists.
     func ensureAlbumCatalog() async {
+        readIfAllowed()
         if albumCatalog != nil, !catalogStale { return }
         if albumCatalog == nil {
             let stored = await Task.detached(priority: .utility) { try? LocalStore.shared.latestAlbumCatalog() }.value

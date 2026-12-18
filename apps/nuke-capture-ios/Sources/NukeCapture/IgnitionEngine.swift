@@ -95,6 +95,7 @@ final class IgnitionEngine: ObservableObject {
         started = true
 
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        await MainActor.run { LibraryStore.shared.readIfAllowed() }
         switch status {
         case .authorized:
             limitedScope = false

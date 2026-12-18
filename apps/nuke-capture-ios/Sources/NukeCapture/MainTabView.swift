@@ -61,7 +61,7 @@ struct MainTabView: View {
             if session.isSignedIn && fullAccess {
                 Tab(NukeDestination.library.title, systemImage: NukeDestination.library.systemImage,
                     value: NukeDestination.library) {
-                    LibraryView()
+                    LibraryView().onAppear { LibraryStore.shared.readIfAllowed() }
                 }
             }
 
@@ -150,6 +150,7 @@ struct MainTabView: View {
             if phase == .active {
                 photoGrant = Self.currentPhotoGrant()
                 fullAccess = (Self.currentPhotoStatus() == .authorized)
+                if fullAccess { LibraryStore.shared.readIfAllowed() }  // access given in Settings while we were away
                 Task { await inboxBadge.refresh() }
                 Task { await ingest.refresh() }
                 Task { await ReactorIcon.refresh(signedIn: session.isSignedIn) }

@@ -38,6 +38,33 @@ final class StartCarUITests: XCTestCase {
         keep("4-picker", app)
     }
 
+    /// He picks through the system picker, which needs no permission. Nothing else may ask for his library unasked.
+    func testLookingAroundNeverAsksForTheLibrary() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
+        app.launchEnvironment = ["NUKE_FIXTURE_GUEST": "1", "NUKE_FIXTURE_SCENARIO": "navigation-garage"]
+        app.resetAuthorizationStatus(for: .photos)
+        app.launch()
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        XCTAssertTrue(app.buttons["Look around"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["Look around"].tap()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        // Look before touching anything: a tap makes XCTest dismiss a system alert on its own, and the check would miss it.
+        XCTAssertFalse(prompt.waitForExistence(timeout: 8), "asked for the library when the tabs opened: \(prompt.label)")
+        let tabs = app.tabBars.buttons
+        for i in 0..<tabs.count {
+            let tab = tabs.element(boundBy: i)
+            tab.tap()
+            XCTAssertFalse(prompt.waitForExistence(timeout: 5), "asked for the library on the \(tab.label) tab")
+        }
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertFalse(prompt.waitForExistence(timeout: 6), "asked for the library on coming back")
+        // An alert that XCTest dismissed on its own would have left "denied" here.
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.photos"].label, "undecided")
+        keep("9-tabs", app)
+    }
+
     /// Full access to Photos is not consent to send. The fixture backend logs any request that names a library photo.
     func testFullAccessNamesNoLibraryPhotoToTheServer() {
         let app = XCUIApplication()
@@ -90,5 +117,15 @@ final class StartCarUITests: XCTestCase {
         // Album names and photo tags carry no photo id, so the tripwire cannot see them; the writer log can.
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
         keep("6-after", app)
+
+        // A phone that gave access long ago: a cold start reads the library with nothing asking again.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Look around"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["Look around"].tap()
+        XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
+        library.tap()
+        XCTAssertTrue(app.buttons["Photo"].firstMatch.waitForExistence(timeout: 90), "the library is empty after a cold start with access")
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.photos"].label, "full")
     }
 }
