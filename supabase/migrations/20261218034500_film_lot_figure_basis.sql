@@ -2,10 +2,14 @@
 -- winning_bid is the stored result. It may be cited only when that row's price_basis
 -- is hammer. hammer_price may be cited when the row carries a hammer, including one
 -- derived from a gross result. The lot has to be a sale: auction_events.outcome sold,
--- or vehicle_events.event_status sold. price_kind is null on the hammer rows already
--- marked sold (244452 auction rows, read 2026-12-18), so a null kind still passes;
--- a set kind other than sale does not. The conflict flag is off, and the currency
--- is USD or an fx_to_usd rate is stored. A missing lot fails closed.
+-- or vehicle_events.event_status sold. A vehicle row whose sale_outcome is set and
+-- not sold, including unknown, is not a sale. An auction row fails when
+-- auction_event_typed_not_sold says the same listing is bid_to, no_sale, or
+-- withdrawn; unknown on that listing does not veto it. price_kind is null on the
+-- hammer rows already marked sold (244452 auction rows, read 2026-12-18), so a
+-- null kind still passes; a set kind other than sale does not. The conflict flag
+-- is off, and the currency is USD or an fx_to_usd rate is stored. A missing lot
+-- fails closed.
 --
 -- REVERT: restore fees = 'excluded' on the three lot columns, restore the fees check,
 -- and restore film_form_violations from 20261218015300.
@@ -102,7 +106,9 @@ BEGIN
   IF p_relation = 'auction_events' THEN
     SELECT e.price_basis, e.price_basis_conflict IS TRUE, e.currency_code, e.fx_to_usd,
            e.winning_bid IS NOT NULL, e.hammer_price IS NOT NULL,
-           e.outcome = 'sold', e.price_kind
+           e.outcome = 'sold'
+             AND NOT public.auction_event_typed_not_sold(e.vehicle_id, e.source_url),
+           e.price_kind
       INTO v_basis, v_conflict, v_currency, v_fx, v_has_winning, v_has_hammer,
            v_sold, v_kind
       FROM auction_events e
@@ -110,7 +116,9 @@ BEGIN
   ELSE
     SELECT e.price_basis, e.price_basis_conflict IS TRUE, e.currency_code, e.fx_to_usd,
            false, e.hammer_price IS NOT NULL,
-           e.event_status = 'sold', e.price_kind
+           e.event_status = 'sold'
+             AND (e.sale_outcome IS NULL OR e.sale_outcome = 'sold'),
+           e.price_kind
       INTO v_basis, v_conflict, v_currency, v_fx, v_has_winning, v_has_hammer,
            v_sold, v_kind
       FROM vehicle_events e
@@ -262,7 +270,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION public.film_lot_figure_rule(text, public.price_basis_t, boolean, text, numeric, boolean, boolean, boolean, text) IS
-  'Whether one lot figure is a sold, fee-excluded number in USD. The lot must be a sale. A null price_kind still passes; any other kind fails. winning_bid requires basis hammer. hammer_price requires a hammer on a hammer or gross row. Conflict fails. Currency must be USD, or a non-USD row must carry fx_to_usd.';
+  'Whether one lot figure is a sold, fee-excluded number in USD. The lot must be a sale. A vehicle sale_outcome other than sold fails, and an auction row fails when auction_event_typed_not_sold matches the listing. A null price_kind still passes; any other kind fails. winning_bid requires basis hammer. hammer_price requires a hammer on a hammer or gross row. Conflict fails. Currency must be USD, or a non-USD row must carry fx_to_usd.';
 COMMENT ON FUNCTION public.film_lot_row_rule(text, text, text) IS
   'Resolves a lot figure_row to auction_events or vehicle_events and returns film_lot_figure_rule. A missing or non-uuid row is figure_row_unresolved. Does not return the amount.';
 COMMENT ON FUNCTION public.film_form_violations(jsonb) IS
@@ -350,11 +358,20 @@ BEGIN
     RAISE EXCEPTION 'a hammer row with no stored result must fail';
   END IF;
 
+  IF public.auction_event_typed_not_sold(NULL, NULL) IS TRUE THEN
+    RAISE EXCEPTION 'a listing without a url is not a typed non-sale';
+  END IF;
   SELECT count(*) INTO v_n FROM public.film_lot_row_rule(
     'auction_events', 'winning_bid', '00000000-0000-0000-0000-000000000000')
    WHERE rule = 'figure_row_unresolved';
   IF v_n <> 1 THEN
     RAISE EXCEPTION 'a missing lot must fail closed';
+  END IF;
+  SELECT count(*) INTO v_n FROM public.film_lot_row_rule(
+    'vehicle_events', 'hammer_price', '00000000-0000-0000-0000-000000000000')
+   WHERE rule = 'figure_row_unresolved';
+  IF v_n <> 1 THEN
+    RAISE EXCEPTION 'a missing vehicle event must fail closed';
   END IF;
   SELECT count(*) INTO v_n FROM public.film_lot_row_rule(
     'auction_events', 'winning_bid', 'lot-a')
