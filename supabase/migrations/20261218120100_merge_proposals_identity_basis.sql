@@ -13,7 +13,7 @@
 -- Schema only: no proposal or vehicle rows are written. Backfill of identity_basis is a separate, later step.
 -- Added over the staged file: RLS on the new table with no policy, as on vehicle_listing_identity_conflicts, because
 -- default privileges grant anon and authenticated SELECT/INSERT/UPDATE/DELETE on new public tables.
--- Revert: supabase/rollbacks/20261218120000_merge_proposals_identity_basis_down.sql.
+-- Revert: supabase/rollbacks/20261218120100_merge_proposals_identity_basis_down.sql.
 SET lock_timeout = '20s';
 SET statement_timeout = '50s';
 

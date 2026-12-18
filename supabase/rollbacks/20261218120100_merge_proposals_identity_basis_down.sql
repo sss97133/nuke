@@ -1,4 +1,4 @@
--- Reverts 20261218120000: drops the platform photo-key lookup table and extractor, and the typed identity columns on
+-- Reverts 20261218120100: drops the platform photo-key lookup table and extractor, and the typed identity columns on
 -- public.merge_proposals.
 -- WARNING: dropping identity_basis, identity_overlap and identity_evidence deletes any backfilled identity basis, and
 -- dropping vehicle_platform_image_keys deletes its keys. Export them first if they must be kept. No proposal or

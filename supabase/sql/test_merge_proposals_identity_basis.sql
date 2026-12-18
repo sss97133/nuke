@@ -1,5 +1,5 @@
 -- Disposable PG17: typed identity basis on merge_proposals, vehicle_platform_image_keys and
--- extract_platform_image_key (20261218120000), and its rollback.
+-- extract_platform_image_key (20261218120100), and its rollback.
 -- Covers: the three nullable identity columns and their CHECKs (allowed bases, overlap in [0, 1]); existing proposal
 -- rows are untouched (NULL identity fields); the extractor returns the eBay /g/<key>/ and Craigslist <slot>_<id> keys
 -- and nothing for other URLs or NULL; the lookup table keys (platform, image_key, vehicle_id), allows one key on
@@ -35,8 +35,8 @@ INSERT INTO public.vehicles VALUES
 INSERT INTO public.merge_proposals (vehicle_a_id, vehicle_b_id, detection_source, ai_decision, match_tier) VALUES
   ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000b', 'ingest-entity-resolution', 'REVIEW', 3);
 
-\i supabase/migrations/20261218120000_merge_proposals_identity_basis.sql
-\i supabase/migrations/20261218120000_merge_proposals_identity_basis.sql
+\i supabase/migrations/20261218120100_merge_proposals_identity_basis.sql
+\i supabase/migrations/20261218120100_merge_proposals_identity_basis.sql
 
 -- Columns
 SELECT public.assert_true((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
@@ -110,7 +110,7 @@ SELECT public.assert_true((SELECT count(*) FROM public.vehicle_platform_image_ke
   'keys cascade when their vehicle is deleted');
 
 -- Rollback
-\i supabase/rollbacks/20261218120000_merge_proposals_identity_basis_down.sql
+\i supabase/rollbacks/20261218120100_merge_proposals_identity_basis_down.sql
 SELECT public.assert_true(to_regclass('public.vehicle_platform_image_keys') IS NULL
   AND to_regclass('public.idx_vpik_vehicle_id') IS NULL
   AND to_regprocedure('public.extract_platform_image_key(text)') IS NULL, 'rollback drops lookup table, index and extractor');
