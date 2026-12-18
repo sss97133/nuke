@@ -36,6 +36,7 @@ struct GarageView: View {
     @State private var agentVehicle: GarageVehicle?
     @State private var requests = ReadRequestGuard()
     @State private var openRoute: GarageRoute?
+    @State private var addingCar = false
     @StateObject private var activity = GarageActivityStore()
     @State private var liveByVehicle: [String: LiveListing] = [:]
     @Environment(\.scenePhase) private var scenePhase
@@ -95,6 +96,21 @@ struct GarageView: View {
             }
         }
         .navigationTitle("Garage")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { addingCar = true } label: { Label("Add a car", systemImage: "plus") }
+                    .accessibilityIdentifier("garage.addCar")
+            }
+        }
+        .sheet(isPresented: $addingCar) {
+            NavigationStack {
+                StartCarView(userId: userId) { id in
+                    addingCar = false
+                    if let id { openRoute = GarageRoute(id: id, fromCard: false) }
+                    Task { await loadGarage() }
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Year, make or model")
         .refreshable { await load() }
