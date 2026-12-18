@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS public.film_publish_due (
   CHECK (
     (status = 'open' AND piece_key IS NULL AND posted_at IS NULL AND missed_at IS NULL)
     OR (status = 'assigned' AND piece_key IS NOT NULL AND posted_at IS NULL AND missed_at IS NULL)
-    OR (status = 'posted' AND piece_key IS NOT NULL AND posted_at IS NOT NULL)
+    OR (status = 'posted' AND piece_key IS NOT NULL AND posted_at IS NOT NULL AND social_post_id IS NOT NULL)
     OR (status = 'missed' AND missed_at IS NOT NULL)
   )
 );
@@ -370,6 +370,12 @@ AS $$
     JOIN film_figure_columns c ON c.column_key = g.figure_column AND c.retired_at IS NULL
    WHERE s.figure_grain <> 'none' AND c.grain IS DISTINCT FROM s.figure_grain
   UNION ALL
+  SELECT g.n, g.beat, 'relative_not_index', g.figure_column
+    FROM got g
+    JOIN spec s ON s.ord = g.n
+   WHERE s.beat_key = 'relative'
+     AND g.figure_column IS DISTINCT FROM 'family_price_index.index_usd'
+  UNION ALL
   SELECT g.n, g.beat, 'figure_not_on_card', 'the figure zone is empty'
     FROM got g
     JOIN spec s ON s.ord = g.n
@@ -419,6 +425,11 @@ BEGIN
     IF v_why IS NOT NULL THEN
       RAISE EXCEPTION 'film piece % fails the form: %', NEW.piece_key, v_why;
     END IF;
+  END IF;
+  IF NEW.status = 'pulled' THEN
+    UPDATE film_publish_due
+       SET status = 'open', piece_key = NULL, assigned_at = NULL
+     WHERE piece_key = NEW.piece_key AND status = 'assigned';
   END IF;
   IF NEW.status IN ('scheduled', 'posted') AND NOT EXISTS (
     SELECT 1 FROM film_publish_due d
@@ -470,6 +481,18 @@ BEGIN
   IF p_due < (timezone(v_tz, now()))::date THEN
     RAISE EXCEPTION 'film_assign_slot: % is past', p_due;
   END IF;
+  IF EXISTS (
+    SELECT 1
+      FROM film_publish_due d
+      JOIN film_publish_slots s ON s.slot_key = d.slot_key
+     WHERE d.due_on = p_due
+       AND s.form_key = v_form
+       AND s.active
+       AND d.status IN ('assigned', 'posted')
+       AND d.piece_key IS DISTINCT FROM p_piece
+  ) THEN
+    RAISE EXCEPTION 'film_assign_slot: % already has another piece', p_due;
+  END IF;
 
   INSERT INTO film_publish_due (slot_key, due_on, status, piece_key, assigned_at)
   VALUES (p_slot, p_due, 'assigned', p_piece, now())
@@ -499,23 +522,34 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_piece text;
+  v_status text;
 BEGIN
   IF coalesce(auth.role(), 'postgres') NOT IN ('service_role', 'postgres') THEN
     RAISE EXCEPTION 'film_mark_posted: service admission required' USING ERRCODE = '42501';
   END IF;
-  UPDATE film_publish_due
-     SET status = 'posted', posted_at = now(), social_post_id = p_social_post
-   WHERE slot_key = p_slot AND due_on = p_due AND status = 'assigned'
-  RETURNING piece_key INTO v_piece;
+  IF p_social_post IS NULL THEN
+    RAISE EXCEPTION 'film_mark_posted: a post needs a social_posts id';
+  END IF;
+  SELECT piece_key INTO v_piece
+    FROM film_publish_due
+   WHERE slot_key = p_slot AND due_on = p_due AND status IN ('assigned', 'missed')
+   FOR UPDATE;
   IF v_piece IS NULL THEN
     RAISE EXCEPTION 'film_mark_posted: % on % is not an assignment', p_slot, p_due;
   END IF;
+  SELECT status INTO v_status FROM film_pieces WHERE piece_key = v_piece FOR UPDATE;
+  IF v_status = 'pulled' THEN
+    RAISE EXCEPTION 'film_mark_posted: % is pulled', v_piece;
+  END IF;
+  UPDATE film_publish_due
+     SET status = 'posted', posted_at = now(), social_post_id = p_social_post
+   WHERE slot_key = p_slot AND due_on = p_due;
   UPDATE film_pieces p
      SET status = 'posted'
    WHERE p.piece_key = v_piece
      AND NOT EXISTS (
        SELECT 1 FROM film_publish_due d
-        WHERE d.piece_key = v_piece AND d.status IS DISTINCT FROM 'posted'
+        WHERE d.piece_key = v_piece AND d.status IN ('open', 'assigned')
      );
 END
 $$;
@@ -550,8 +584,8 @@ BEGIN
    WHERE d.slot_key = s.slot_key
      AND d.status = 'assigned'
      AND d.posted_at IS NULL
-     AND d.due_on = (timezone(s.tz, now()))::date
-     AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time;
+     AND d.due_on >= (timezone(s.tz, now()))::date - 1
+     AND (d.due_on + s.local_time + interval '40 minutes') < timezone(s.tz, now());
   GET DIAGNOSTICS v_missed = ROW_COUNT;
 
   UPDATE film_cut_slots d
@@ -559,10 +593,10 @@ BEGIN
     FROM film_cuts c, film_publish_slots s
    WHERE d.cut_key = c.cut_key
      AND d.slot_key = s.slot_key
-     AND c.status = 'approved'
+     AND c.status IN ('approved', 'scheduled')
      AND d.status = 'queued'
-     AND d.due_on = (timezone(s.tz, now()))::date
-     AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time;
+     AND d.due_on >= (timezone(s.tz, now()))::date - 1
+     AND (d.due_on + s.local_time + interval '40 minutes') < timezone(s.tz, now());
   GET DIAGNOSTICS v_cut_missed = ROW_COUNT;
   v_missed := v_missed + v_cut_missed;
 
@@ -590,18 +624,26 @@ BEGIN
       SELECT format('%s %s %s', d.slot_key, d.due_on, d.status) AS line
         FROM film_publish_due d
         JOIN film_publish_slots s ON s.slot_key = d.slot_key
-       WHERE (d.status = 'missed' AND d.due_on >= (timezone(s.tz, now()))::date - 1)
-          OR (s.alarm_when_empty AND d.status = 'open'
-              AND d.due_on = (timezone(s.tz, now()))::date
-              AND (timezone(s.tz, now()))::time > (s.local_time + interval '40 minutes')::time)
+       WHERE d.due_on >= (timezone(s.tz, now()))::date - 1
+         AND (
+           d.status = 'missed'
+           OR (d.status = 'assigned'
+               AND (d.due_on + s.local_time + interval '40 minutes') < timezone(s.tz, now()))
+           OR (s.alarm_when_empty AND d.status = 'open'
+               AND (d.due_on + s.local_time + interval '40 minutes') < timezone(s.tz, now()))
+         )
       UNION ALL
       SELECT format('cut %s %s %s', cs.cut_key, cs.due_on, cs.status)
         FROM film_cut_slots cs
         JOIN film_cuts c ON c.cut_key = cs.cut_key
         JOIN film_publish_slots ss ON ss.slot_key = cs.slot_key
-       WHERE c.status = 'approved'
-         AND cs.status = 'missed'
+       WHERE c.status IN ('approved', 'scheduled')
          AND cs.due_on >= (timezone(ss.tz, now()))::date - 1
+         AND (
+           cs.status = 'missed'
+           OR (cs.status = 'queued'
+               AND (cs.due_on + ss.local_time + interval '40 minutes') < timezone(ss.tz, now()))
+         )
     ) q;
   IF v_why IS NOT NULL THEN
     RAISE EXCEPTION 'film slot: %', v_why;
@@ -803,6 +845,14 @@ BEGIN
    WHERE rule = 'form_unset';
   IF v_n <> 1 THEN
     RAISE EXCEPTION 'a full-length plan with no beats must fail';
+  END IF;
+
+  v_bad := jsonb_set(v_good, '{beats,5,figure_column}', '"family_price_index.n"');
+  SELECT count(*) INTO v_n
+    FROM film_form_violations(v_bad)
+   WHERE rule = 'relative_not_index';
+  IF v_n <> 1 THEN
+    RAISE EXCEPTION 'the relative beat must cite the family index';
   END IF;
 
   IF has_function_privilege('anon', 'public.film_slot_watch()', 'EXECUTE')
