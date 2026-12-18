@@ -290,12 +290,14 @@ const CALLOUT_LABEL: Record<Callout['kind'], string> = { gain: 'Biggest gain', l
 /** The map's counted callouts, one line above it: the largest gain, the largest drop and the tile with the most window
  *  dollars, each by the % its tile prints, led by the window they count and the sales floor they were picked under
  *  (`floor`, e.g. "among makes with 100+ sales in both windows"), and the clock of the reader the counts came from. */
-export function MapCallouts({ items, onPick, windowLabel, floor, clock = '' }: { items: Callout[]; onPick: (name: string) => void; windowLabel?: string; floor?: string; clock?: string }) {
+export function MapCallouts({ items, onPick, windowLabel, floor, clock = '', invite = false }: { items: Callout[]; onPick: (name: string) => void; windowLabel?: string; floor?: string; clock?: string; invite?: boolean }) {
   if (!items.length) return null;
+  const order = invite ? (['largest', 'gain', 'loss'] as const) : null;
+  const shown = order ? order.flatMap((kind) => items.filter((item) => item.kind === kind)) : items;
   return (
-    <div className="map-callouts" aria-label="What moved most">
-      <span className="map-callouts__window">{windowLabel ?? 'last 12 months against the 12 before'}{floor ? ` · ${floor}` : ''}{clock}</span>
-      {items.map((c) => (
+    <div className={`map-callouts${invite ? ' map-callouts--invite' : ''}`} aria-label="What moved most">
+      <span className="map-callouts__window">{invite ? 'Open one. The map is that market. ' : ''}{windowLabel ?? 'last 12 months against the 12 before'}{floor ? ` · ${floor}` : ''}{clock}</span>
+      {shown.map((c) => (
         <button key={c.kind} type="button" className={`map-callouts__item map-callouts__item--${c.kind}`} onClick={() => onPick(c.name)}>
           <span className="map-callouts__label">{CALLOUT_LABEL[c.kind]}</span>
           <span className="map-callouts__name">{c.name}</span>
