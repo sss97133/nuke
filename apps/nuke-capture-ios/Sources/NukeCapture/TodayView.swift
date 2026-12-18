@@ -57,7 +57,7 @@ struct CaptureSections: View {
 
     var body: some View {
         // ── Errors / permission banner ──
-        if engine.authorizationDenied {
+        if engine.authorizationDenied, tools.contains(.accessBanner) {
             Section {
                 Label(
                     "Photos access is off. Enable it in Settings → Privacy & Security → Photos → Nuke.",
@@ -806,7 +806,7 @@ struct CaptureLedgerSummaryRow: View {
 
 /// What the Capture screen's Tools offer and say, by whether this account's library may be sent (PhotoSharing).
 enum CaptureTools {
-    enum Control: Hashable { case syncNow, analyzeToday, repairDates, uploads, filterDecisions, syncState }
+    enum Control: Hashable { case syncNow, analyzeToday, repairDates, uploads, filterDecisions, syncState, accessBanner }
 
     /// Sync Now, Analyze Today and the Uploads switch run only behind `allowsLibrary()`, and Repair photo dates only
     /// works on photos the server already holds: for an account whose library stays on the phone (or that the server
@@ -814,9 +814,11 @@ enum CaptureTools {
     /// own log on this phone and the last-sync / queued line is sync's state: both stay empty ("Never synced") when
     /// sync never runs. What is kept for such an account has something to say about the photos it picks: On the record
     /// (get_capture_ledger over its vehicle_images), the UPLOADED and DAYS counts (get_user_capture_stats), photo
-    /// deliveries and Live analysis (its own user_image_deep_reads).
+    /// deliveries and Live analysis (its own user_image_deep_reads). The "Photos access is off" banner is for sync too:
+    /// such an account picks through the system picker and needs no access, so the banner would report a fault that
+    /// isn't one.
     static func controls(_ sharing: PhotoSharing.State) -> Set<Control> {
-        sharing == .library ? [.syncNow, .analyzeToday, .repairDates, .uploads, .filterDecisions, .syncState] : []
+        sharing == .library ? [.syncNow, .analyzeToday, .repairDates, .uploads, .filterDecisions, .syncState, .accessBanner] : []
     }
 
     /// The line under the Tools. `notSent` is SyncEngine.totalSkippedOffShop: screenshots, photos from shared albums

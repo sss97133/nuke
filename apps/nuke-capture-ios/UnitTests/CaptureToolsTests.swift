@@ -19,13 +19,15 @@ final class CaptureToolsTests: XCTestCase {
 
     func testLibraryAccountKeepsEveryTool() {
         XCTAssertEqual(CaptureTools.controls(.library),
-                       [.syncNow, .analyzeToday, .repairDates, .uploads, .filterDecisions, .syncState])
+                       [.syncNow, .analyzeToday, .repairDates, .uploads, .filterDecisions, .syncState, .accessBanner])
     }
 
     func testByHandAccountSaysOnlyPicksAreSentAndHidesTheSwitches() {
         for state in [PhotoSharing.State.byHand, .unknown] {
             XCTAssertEqual(CaptureTools.footer(state, notSent: 7), "Only photos you pick are sent.")
-            // No sync controls, no sync log ("Photo filter decisions") and no "Never synced" line: sync never runs.
+            // No sync controls, no sync log ("Photo filter decisions"), no "Never synced" line and no "Photos access is
+            // off" banner: sync never runs, and picking needs no access.
+            XCTAssertFalse(CaptureTools.controls(state).contains(.accessBanner))
             XCTAssertEqual(CaptureTools.controls(state), [], "\(state)")
         }
     }
