@@ -369,7 +369,9 @@ it('offers the local notebook during a slow first read, even before a response',
   api.rpc.mockImplementation(() => ({ abortSignal: () => new Promise(() => {}) }));
   await draw();
   expect(host.querySelector('.df-placeholder')).not.toBeNull();
+  await click('.df-topics button:nth-child(3)');
   await act(() => vi.advanceTimersByTimeAsync(3100));
+  expect(host.querySelector('.df-start a')?.getAttribute('href')).toBe('/mcp-advisor');
   expect(host.textContent).toContain('taking longer');
   expect(host.querySelector('.df-archive-preview')?.textContent).toContain(edition.stories[0].lot.title);
   await click('.df-empty a');

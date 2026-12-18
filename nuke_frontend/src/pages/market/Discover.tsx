@@ -34,10 +34,12 @@ function AgentQuestion({ item }: { item: Find }) {
   </>;
 }
 
-function StartHere({ guest, remember, item, open }: {
+type StartTopic = 'Garage' | 'Publish' | 'Agents' | 'iPhone';
+
+function StartHere({ guest, remember, item, open, topic, choose }: {
+  topic: StartTopic; choose: (value: StartTopic) => void;
   guest: boolean; remember: () => void; item?: Find; open: Actions['open'];
 }) {
-  const [topic, choose] = useState<'Garage' | 'Publish' | 'Agents' | 'iPhone'>('Garage');
   return <aside className="df-start" aria-label="Using Nuke">
     <div className="df-topics">
       {(['Garage', 'Publish', 'Agents', 'iPhone'] as const).map(label =>
@@ -340,6 +342,8 @@ function FrontPage({ viewer }: { viewer: string }) {
   // when the car photos arrive, even on a slow or interrupted visit.
   const [openingQuestion] = useState(() => !notebook && !projects && !key && !visit && !lead.length &&
     progress && !('car' in progress.step) ? progress : undefined);
+  // Keep the visitor's choice when the archive replaces a slow opening.
+  const [topic, choose] = useState<StartTopic>('Garage');
   const [archiveFirst, setArchiveFirst] = useState(!!visit?.archiveFirst);
   const leadWithQuestion = archiveFirst || (!!openingQuestion && progress === openingQuestion);
   const loading = board.isLoading || classifieds.isLoading;
@@ -458,7 +462,7 @@ function FrontPage({ viewer }: { viewer: string }) {
   const first = classifieds.isLoading ? undefined : sections[0];
   const rest = first ? sections.slice(1) : sections;
 
-  const start = <StartHere guest={viewer.endsWith(':guest')} remember={remember}
+  const start = <StartHere topic={topic} choose={choose} guest={viewer.endsWith(':guest')} remember={remember}
     item={lead.find(f => f.key === story) ?? lead[0]} open={open} />;
   return <div className="discover-width df">
     {book.error && !key && <p role="alert">{book.error}</p>}

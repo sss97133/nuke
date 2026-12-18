@@ -557,7 +557,7 @@ html:has(.df-sheet[open]) { overflow: hidden; }
 .df .df-opening .df-feature h1 { font-size: clamp(28px, 2.8vw, 41px); margin: 4px 0 10px; }
 .df-opening .df-feature-copy { gap: 16px; }
 .df-opening .df-feature .df-identity { font-size: 17px; }
-.df-opening .df-feature .df-intro {  margin-top: 10px; font-size: 15px; }
+.df-opening .df-feature .df-intro { margin-top: 10px; font-size: 15px; }
 .df .df-opening .df-feature-photo { aspect-ratio: 1.5; }
 .df-topics { display: flex; border-bottom: 1px solid var(--border); gap: clamp(14px,1.6vw,24px); }
 .df .df-topics button { min-height: 44px; font-size: 15px; font-weight: 580; color: var(--text-secondary); border-bottom: 2px solid transparent; }
@@ -573,7 +573,7 @@ html:has(.df-sheet[open]) { overflow: hidden; }
   .df .df-opening .df-feature { margin-bottom: 18px; }
   .df .df-opening .df-feature-photo { aspect-ratio: 1.52; }
 }
-@media (max-width: 680px) {
+@media (max-width: 850px) {
   .df .df-opening .df-feature, .df-opening .df-placeholder { grid-template-columns: 100%; gap: 4px; }
   .df-opening .df-feature .df-intro { display: none; }
   .df-opening .df-feature-copy { gap: 10px; }
