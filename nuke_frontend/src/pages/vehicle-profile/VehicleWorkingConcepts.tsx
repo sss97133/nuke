@@ -86,7 +86,26 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
   useEffect(() => {
     if (!targeted || !data) return;
     const target = document.getElementById(hash.slice(1)) ?? focus.current;
-    target?.scrollIntoView?.({ block: 'start' });
+    if (!target) return;
+    const show = () => target.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+    show();
+    // Like a listing citation, this can land before the measured masthead
+    // and seller description finish loading. Never fight the reader's scroll.
+    const profile = target.closest('.vehicle-profile-page');
+    if (!profile || typeof ResizeObserver === 'undefined') return;
+    const controller = new AbortController();
+    const observer = new ResizeObserver(() => {
+      const top = target.getBoundingClientRect().top;
+      if (top < parseFloat(getComputedStyle(target).scrollMarginTop) - 1 || top > window.innerHeight * .8) show();
+    });
+    observer.observe(profile);
+    const header = profile.querySelector('.vp-header-sticky');
+    if (header) observer.observe(header);
+    const stop = () => { observer.disconnect(); controller.abort(); };
+    for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
+      window.addEventListener(event, stop, { passive: true, capture: true, signal: controller.signal });
+    }
+    return stop;
   }, [hash, targeted, data]);
 
   const own = data?.proposals.find(row => row.id === data?.own_head?.id);
