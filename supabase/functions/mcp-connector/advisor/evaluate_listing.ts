@@ -1509,7 +1509,59 @@ export async function handleEvaluateListing(
     );
   }
 
-  const { comps, excluded } = await loadCompsForListing(deps, listing);
+  // None of these five reads needs another's answer, so they run together: one after the other they were most of the
+  // wait on a first /check. Query builders start only when awaited, which Promise.all does.
+  const lotBare = lotUrl ? lotUrl.replace(/\/$/, "") : null;
+  const feeSource = feePlatform(listing.source);
+  const [{ comps, excluded }, valued, storedLot, priorEvents, feeRead] = await Promise.all([
+    loadCompsForListing(deps, listing),
+    (async () => {
+      if (!matchedId || !deps.valueAsset) return null;
+      try {
+        return await deps.valueAsset(matchedId, {
+          subjectText: `${listing.title || ""} ${listing.model || ""} ${listing.url}`,
+          subjectMileage: listing.mileage ?? null,
+          excludeUrls: [listing.url, url],
+          ownSaleIsSubject: subjectSale != null,
+          ignoreDbSubjectAttrs: fieldConflicts.some((c) => c.field === "mileage"),
+        });
+      } catch {
+        return null; // the listing-only comp path below answers instead
+      }
+    })(),
+    matchedId && lotBare && listing.listing_kind === "auction_live" && (listing.current_bid ?? 0) > 0
+      ? sb
+        .from("auction_events")
+        .select("id, high_bid, updated_at, outcome")
+        .eq("vehicle_id", matchedId)
+        .in("source_url", [lotBare, `${lotBare}/`])
+        .is("duplicate_of", null)
+        .order("updated_at", { ascending: false })
+        .limit(1)
+      : null,
+    matchedId
+      ? sb
+        .from("vehicle_events")
+        .select(
+          "id, event_type, event_status, sold_at, ended_at, started_at, final_price, current_price, starting_price, source_platform, source_url",
+        )
+        .eq("vehicle_id", matchedId)
+        .order("sold_at", { ascending: false, nullsFirst: false })
+        .limit(20)
+      : null,
+    (async () => {
+      if (!feeSource) return null;
+      try {
+        return await sb
+          .from("platform_fee_schedule")
+          .select("id, platform, role, fee_kind, rate, min_amount, cap_amount, flat_amount, currency, published_price_basis, valid_from, valid_to, source_url, lot_class, sale_type")
+          .eq("platform", feeSource)
+          .eq("role", "buyer");
+      } catch {
+        return null; // all-in is additive
+      }
+    })(),
+  ]);
   const buckets = filterSubjectComps(comps, listing);
   const originalPrices = buckets.original_sold.map((c) => c.sale_price!).filter((n) => n > 0);
   const conversionPrices = buckets.conversion_sold.map((c) => c.sale_price!).filter((n) => n > 0);
@@ -1607,16 +1659,9 @@ export async function handleEvaluateListing(
   let sharedComps: CompRow[] | null = null;
   let sharedExcluded: Record<string, number> | null = null;
   let sharedTrend: Record<string, unknown> | null = null;
-  if (matchedId && deps.valueAsset) {
+  if (valued) {
     try {
-      const va = await deps.valueAsset(matchedId, {
-        subjectText: `${listing.title || ""} ${listing.model || ""} ${listing.url}`,
-        subjectMileage: listing.mileage ?? null,
-        excludeUrls: [listing.url, url],
-        ownSaleIsSubject: subjectSale != null,
-        ignoreDbSubjectAttrs: fieldConflicts.some((c) => c.field === "mileage"),
-      });
-      const sc = va.isError ? null : (va.structuredContent as unknown as Record<string, unknown>);
+      const sc = valued.isError ? null : (valued.structuredContent as unknown as Record<string, unknown>);
       if (sc && !sc.error) {
         const vLow = typeof sc.value_low === "number" ? sc.value_low : null;
         const vHigh = typeof sc.value_high === "number" ? sc.value_high : null;
@@ -1704,16 +1749,8 @@ export async function handleEvaluateListing(
   // T7: a live BaT lot's stored bid vs the page. When the page is ahead, the lot is re-read through the
   // existing writer (extract-bat-core) in the background; the answer itself always uses the page.
   let storedBid: StoredBidCheck | null = null;
-  if (matchedId && lotUrl && listing.listing_kind === "auction_live" && (listing.current_bid ?? 0) > 0) {
-    const bare = lotUrl.replace(/\/$/, "");
-    const { data: aeRows, error: aeErr } = await sb
-      .from("auction_events")
-      .select("id, high_bid, updated_at, outcome")
-      .eq("vehicle_id", matchedId)
-      .in("source_url", [bare, `${bare}/`])
-      .is("duplicate_of", null)
-      .order("updated_at", { ascending: false })
-      .limit(1);
+  if (storedLot && lotUrl) {
+    const { data: aeRows, error: aeErr } = storedLot;
     if (!aeErr) {
       const row = (aeRows?.[0] ?? null) as
         | { id: string; high_bid: number | null; updated_at: string | null; outcome: string | null }
@@ -1740,14 +1777,7 @@ export async function handleEvaluateListing(
   // Prior sales / relists of the matched asset.
   let priorSales: Array<Record<string, unknown>> = [];
   if (matchedId) {
-    const { data: events } = await sb
-      .from("vehicle_events")
-      .select(
-        "id, event_type, event_status, sold_at, ended_at, started_at, final_price, current_price, starting_price, source_platform, source_url",
-      )
-      .eq("vehicle_id", matchedId)
-      .order("sold_at", { ascending: false, nullsFirst: false })
-      .limit(20);
+    const events = priorEvents?.data;
     priorSales = (events || []).filter((e: Record<string, unknown>) => !sameListing(e.source_url)).map((e: Record<string, unknown>) => ({
       event_type: e.event_type ?? null,
       event_date: e.sold_at || e.ended_at || e.started_at || null,
@@ -1790,18 +1820,8 @@ export async function handleEvaluateListing(
     }));
 
   // T4: money, position and trend — each cited.
-  let feeRows: FeeRow[] = [];
-  const platform = feePlatform(listing.source);
-  if (platform) {
-    try {
-      const { data } = await sb
-        .from("platform_fee_schedule")
-        .select("id, platform, role, fee_kind, rate, min_amount, cap_amount, flat_amount, currency, published_price_basis, valid_from, valid_to, source_url, lot_class, sale_type")
-        .eq("platform", platform)
-        .eq("role", "buyer");
-      feeRows = (data || []) as FeeRow[];
-    } catch { /* all-in is additive */ }
-  }
+  const feeRows = (feeRead?.data || []) as FeeRow[];
+  const platform = feeSource;
   const subjectPriceKind = listing.price_kind ?? null;
   const subjectPrice = listing.price ?? (listing.listing_kind === "auction_live" ? listing.current_bid ?? null : listing.asking_price) ?? null;
   const allIn = platform
