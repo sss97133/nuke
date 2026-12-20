@@ -31,7 +31,7 @@ COMMENT ON COLUMN public.index_lot_page_reads.basis IS 'Measured gap and drain t
 COMMENT ON COLUMN public.index_lot_page_reads.created_at IS 'When the rule landed.';
 
 INSERT INTO public.index_lot_page_reads (extractor_version, url_pattern, queue_tag, max_pending, basis) VALUES
-  ('mecum-index-v1', '^https://www[.]mecum[.]com/lots/[0-9]+/[^/?#]+/$', 'mecum-targets:1', 20,
+  ('mecum-index-v1', '^https://www[.]mecum[.]com/lots/[0-9]+/[^/?#]+/$', 'mecum-targets:1', 80,
    '141,564 of 147,312 index-born vehicles had no import_queue row (2026-12-20); drained by extract-mecum batch_from_targets (cron mecum-targets-landing, mecum-reverify-drain-b), direct fetch only')
 ON CONFLICT (extractor_version) DO NOTHING;
 
