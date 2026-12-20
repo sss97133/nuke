@@ -29,6 +29,7 @@
 
 import { runCraigslistCards } from "./cards.ts";
 import { cardPriority, readCardHints, type CardPriority } from "./cardPriority.ts";
+import { countPreferred, orderByTaste, readUrlTaste, type TasteSummary } from "./taste.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
@@ -284,6 +285,7 @@ interface FeedResult {
   error: string | null;
   deferred_reason?: string | null;
   retained_inventory?: Record<string, unknown>;
+  taste?: TasteSummary; // firecrawl_html path: preferred vehicles read first
 }
 
 /**
@@ -966,6 +968,18 @@ async function pollFirecrawlHtmlFeed(
     const proved = prepareCollectingCarsLedger(urls, ledgerRows, nativeLedger, admitted, nativeSourceId!, ccHistory ? Infinity : collectingCarsCaptureInterval(feed.search_criteria), Date.now(), ccRefreshes);
     result.retained_inventory = { ...result.retained_inventory, eligible_after_year_filter: urls.length, current_full_listing_receipts: proved.size };
   }
+  // Preferred vehicles first: when the page holds more listings than this poll
+  // reads, order it by the taste of each URL's year, make and model so the cap
+  // goes to preferred vehicles. Native dealer and CC pages keep their own order.
+  // A failed score read keeps the page order.
+  let taste = new Map<string, number>();
+  const readCap = Math.min(MAX_NEW_INGESTS_PER_POLL, allocation);
+  if (!nativeDealer && !nativeCc && readCap > 0 && urls.length > readCap && budget.remainingMs() > 20_000) {
+    const read = await readUrlTaste(supabase, urls, Math.min(3000, budget.remainingMs() - 15_000));
+    taste = read.taste;
+    if (taste.size > 0) urls = orderByTaste(urls, taste);
+    result.taste = { scored: taste.size, preferred_found: countPreferred(urls, taste), error: read.error };
+  }
   const cardPick = feed.source_slug === "craigslist" && !feed.search_criteria?.listing_url_regex ? priority : undefined;
   if (cardPick && allocation > 0 && urls.length > allocation) await cardPick.prepare(budget.remainingMs());
   // CC reserves the first slot for a due retry and keeps uncaptured lots ahead of refreshes.
@@ -975,6 +989,7 @@ async function pollFirecrawlHtmlFeed(
     feed.source_slug === "craigslist" ? { ...CRAIGSLIST_REVISIT, max: Math.min(CRAIGSLIST_REVISIT.max, budget.revisitAllowance()) } : null,
     cardPick?.choose);
   budget.spendRevisits(plan.revisits ?? 0);
+  if (result.taste) result.taste.preferred_planned = countPreferred(plan.toIngest, taste);
   result.matched_existing = nativeCc
     ? Number(result.retained_inventory?.current_full_listing_receipts ?? 0)
     : plan.settled + plan.backoff;
