@@ -35,7 +35,7 @@ jq -n --argjson n "$MAX" '{step:"prepare", batch_size:$n}' > "$TMP/prep.json"; c
 n=$(jq '(.samples // []) | length' "$TMP/prep.out")
 echo "owed lots prepared: $n (more waiting: $(jq -r '.remaining // 0' "$TMP/prep.out"))"
 stored=0; failed=0
-for i in $(seq 0 $((n - 1))); do
+for ((i = 0; i < n; i++)); do  # not seq: on macOS `seq 0 -1` counts down, so zero owed lots ran twice as "null"
   id=$(jq -r ".samples[$i].vehicle_id" "$TMP/prep.out")
   jq -r ".samples[$i].prompt" "$TMP/prep.out" > "$TMP/prompt.txt"
   # The subscription login, never an API key; no tools, since the prompt carries text strangers wrote.
