@@ -6,6 +6,8 @@
 -- (token 2). Cars & Bids writes its model field as '<generation> Corvette', so every C&B Corvette split out.
 -- Fix: the two-word phrases are names of the Corvette row, so the 2-gram beats either 1-gram. Dimension rows only.
 -- Revert: array_remove each phrase from canonical_models 0916df62-aa86-48a8-a672-8923f58aa730 aliases.
+SET lock_timeout = '3s';
+SET statement_timeout = '110s';
 UPDATE public.canonical_models
    SET aliases = aliases || ARRAY(SELECT p FROM unnest(ARRAY['c1 corvette','c2 corvette','c3 corvette','c4 corvette',
                                                             'c5 corvette','c6 corvette','c7 corvette','c8 corvette']) p

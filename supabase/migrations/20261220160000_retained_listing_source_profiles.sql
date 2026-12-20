@@ -16,6 +16,8 @@
 -- activate_retained_listing_source_profiles() after it deploys ingest-observation, so no work row is queued for a
 -- function that would refuse it.
 -- Revert: UPDATE retained_listing_source_profiles SET enabled=false; unschedule the sweep.
+SET lock_timeout = '3s';
+SET statement_timeout = '110s';
 
 CREATE TABLE IF NOT EXISTS public.retained_listing_source_profiles (
   source_slug       text NOT NULL,

@@ -4,6 +4,8 @@
 -- without the arrival trigger catching it (100-lot cap), stayed open forever.
 -- Fix: standing_sweep_cursors holds a sweep's position; key_auction_event_identities_tick advances one walker step per
 -- run and wraps to block 0 at the end, so every lot is revisited each pass. Revert: unschedule the job, drop the tick.
+SET lock_timeout = '3s';
+SET statement_timeout = '110s';
 
 CREATE TABLE IF NOT EXISTS public.standing_sweep_cursors (
   sweep       text PRIMARY KEY,

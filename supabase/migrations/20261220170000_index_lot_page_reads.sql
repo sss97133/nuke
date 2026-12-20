@@ -9,6 +9,8 @@
 -- (extract-mecum batch_from_targets, skipFirecrawl) reads them through saveVehicle, which fills only missing fields.
 -- The cap leaves each drain run room for upcoming sales, reverify rows and new targets. Low priority (5).
 -- Revert: UPDATE index_lot_page_reads SET enabled=false; unschedule index-lot-page-reads.
+SET lock_timeout = '3s';
+SET statement_timeout = '110s';
 
 CREATE TABLE IF NOT EXISTS public.index_lot_page_reads (
   extractor_version text PRIMARY KEY,

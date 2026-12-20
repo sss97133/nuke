@@ -5,9 +5,8 @@
 --    2026-12-20 15:15 UTC: 5,135 rows for vehicles with is_public false, all written by the fleet sweep since 14:30.
 --    Fix: the writer admits public vehicles only; the read policy follows the parent vehicle's current visibility, so
 --    a vehicle made private later drops out too; the rows written for private vehicles are removed (re-derivable).
--- 2. Arrival. trg_key_auction_events_on_identity_arrival kept WHEN (NEW.platform = 'bat') from 20261007091000, so
---    Cars & Bids and PCarMarket handles never reached the generalized function on arrival. The function already
---    returns at once for a platform with no auction_source_identity_platforms row, so the WHEN goes.
+-- 2. Arrival. trg_key_auction_events_on_identity_arrival keeps WHEN (NEW.platform = 'bat') for now; widening it waits
+--    on cross-source open-handle indexes (see below).
 -- 3. Cursor. retained_listing_profile_enqueue_tick keyed its cursor on source_identifier alone; that is not unique per
 --    source, so a batch boundary inside one identifier skipped the rest of it. The cursor is now (source_identifier, id).
 --    The profile was still disabled, so nothing was skipped in production.
@@ -19,6 +18,8 @@
 -- 4. Grants. The four control tables added today were created without explicit RLS or REVOKE in these files.
 --    In production RLS was already on with no policies (checked 15:22 UTC), so anon and authenticated could not
 --    read or change rows; this states it in the migration so other environments match.
+SET lock_timeout = '3s';
+SET statement_timeout = '110s';
 
 -- 1. Visibility
 CREATE OR REPLACE FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(p_scan integer DEFAULT 4000)
@@ -102,10 +103,10 @@ DELETE FROM public.vehicle_model_text_decodes d
  WHERE v.id = d.vehicle_id AND v.is_public IS NOT TRUE;
 
 -- 2. Arrival
-DROP TRIGGER IF EXISTS trg_key_auction_events_on_identity_arrival ON public.external_identities;
-CREATE TRIGGER trg_key_auction_events_on_identity_arrival
-  AFTER INSERT ON public.external_identities
-  FOR EACH ROW EXECUTE FUNCTION public.key_auction_events_on_identity_arrival();
+-- 2. Arrival: not changed here. Widening trg_key_auction_events_on_identity_arrival needs open-handle indexes that
+--    cover every source (the existing ones are BaT-only partial indexes); building them takes CREATE INDEX
+--    CONCURRENTLY outside a migration. See supabase/sql/after_merge_identity_arrival_all_platforms.sql. Until then
+--    the per-minute key-auction-event-identities sweep keys Cars & Bids and PCarMarket lots.
 
 -- 3. Cursor
 CREATE OR REPLACE FUNCTION public.retained_listing_profile_enqueue_tick(p_batch integer DEFAULT 200)

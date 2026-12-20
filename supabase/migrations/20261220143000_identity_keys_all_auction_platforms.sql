@@ -13,6 +13,8 @@
 -- seller-flag fallback, stop words, contradiction by bids / seller flags).
 -- Revert: supabase/sql/revert_20261220143000_identity_keys_all_auction_platforms.sql (restores the BaT-only bodies;
 -- keys written stay, they are derivable and each one is an exact handle match).
+SET lock_timeout = '3s';
+SET statement_timeout = '110s';
 
 CREATE TABLE IF NOT EXISTS public.auction_source_identity_platforms (
   source     text PRIMARY KEY,

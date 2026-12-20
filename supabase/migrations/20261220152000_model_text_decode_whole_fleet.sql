@@ -7,6 +7,8 @@
 -- Fix: a second, standing writer over the whole vehicles table by id, same decoder (model_text_decode_v1), same rules
 -- version, same row shape; family from mv_model_family_names (every name, not only sold ones). v1 stays as is.
 -- Revert: unschedule vehicle-model-text-decode-fleet; drop the function. Rows written are re-derivable folds.
+SET lock_timeout = '3s';
+SET statement_timeout = '110s';
 
 CREATE OR REPLACE FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(p_scan integer DEFAULT 4000)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public','pg_temp'
