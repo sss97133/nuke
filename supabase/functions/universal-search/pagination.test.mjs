@@ -15,6 +15,8 @@ new Function('exports', compile('./pagination.ts'))(helperModule.exports);
 const { candidatePage, preservePrimaryPage } = helperModule.exports;
 const regionModule = { exports: {} };
 new Function('exports', compile('./regionQuery.ts'))(regionModule.exports);
+const boundsModule = { exports: {} };
+new Function('exports', compile('./boundsQuery.ts'))(boundsModule.exports);
 const listingUrlModule = { exports: {} };
 new Function('exports', compile('./listingUrl.ts'))(listingUrlModule.exports);
 const handlerCode = compile('./index.ts');
@@ -59,7 +61,7 @@ const applyPredicates = (values, q) => {
 
 function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], vin = [], vinLookup = null, vinLookupError = false, deep = [], fuzzy = [], parents = [], missingIds = [], tags = [], owned = [],
   rankedError = () => false, enrichmentError = () => false, directError = false, ilikeError = false,
-  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null, urlIds = null } = {}) {
+  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null, urlIds = null, within = null } = {}) {
   const calls = [], allVehicles = new Map([...ranked, ...direct, ...ilike, ...year, ...vin, ...owned,
     ...deep.map(v => ({ ...v, id: v.vehicle_id })), ...fuzzy.map(v => ({ ...v, id: v.vehicle_id })), ...parents].map(v => [v.id, v]));
   for (const id of missingIds) allVehicles.delete(id);
@@ -106,6 +108,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
       if (name === 'search_vehicles_region') return region ? region(args) : { data: null, error: { code: '22023', message: 'no point for city' } };
       // listing_url_vehicle_ids: absent (as before its migration) unless a fixture names its answer
       if (name === 'listing_url_vehicle_ids') return urlIds ? urlIds(args) : { data: null, error: { code: 'PGRST202', message: 'not found' } };
+      if (name === 'search_vehicles_within') return within ? within(args) : { data: null, error: { code: 'PGRST202', message: 'not found' } };
       if (name === 'search_vehicles_deep') return { data: deep };
       if (name === 'search_vehicles_fuzzy') return { data: fuzzy };
       if (name === 'expand_search_query') {
@@ -121,6 +124,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
     if (name === 'https://esm.sh/@supabase/supabase-js@2') return { createClient: () => client };
     if (name === './pagination.ts') return helperModule.exports;
     if (name === './regionQuery.ts') return regionModule.exports;
+    if (name === './boundsQuery.ts') return boundsModule.exports;
     if (name === './listingUrl.ts') return listingUrlModule.exports;
     if (name === '../_shared/rateLimit.ts') return { checkRateLimit: async () => ({ allowed: true }), getClientIp: () => 'offline', rateLimitHeaders: () => ({}) };
     if (name === '../_shared/supabaseKeys.ts') return { projectSecretKey: () => 'offline-service-key' };
@@ -212,6 +216,30 @@ test('ILIKE replacement and direct fallback keep the same reader and stable tie-
   const d2 = await direct.search({ types: ['vehicle'], offset: d1.meta.next_offset, vehicle_source: 'direct' });
   assert.deepEqual(d2.results.map(v => v.id), rows(200).slice(100).map(v => v.id));
   assert.equal(direct.calls.filter(c => c.rpc === 'search_vehicles_fts').length, 1);
+});
+
+test('a typed budget goes to the reader as limits, keeps its order and pages on its own source', async () => {
+  const parents = rows(150), page = args => ({ data: parents.slice(args.p_offset, args.p_offset + args.p_limit).map(v => ({ vehicle_id: v.id })) });
+  const f = edgeFixture({ ranked: [], parents, missingIds: [row(3).id], within: page });
+  const query = 'Ford Bronco 1966-1977 under 25k';
+  const first = await f.search({ query, types: ['vehicle'] });
+  assert.equal(first.status, 200); assert.equal(first.meta.vehicle_source, 'within'); assert.equal(first.meta.next_offset, 100);
+  const next = await f.search({ query, types: ['vehicle'], offset: 100, vehicle_source: 'within' });
+  assert.equal(next.meta.has_more, false);
+  assert.deepEqual([...first.results, ...next.results].map(v => v.id), parents.map(v => v.id).filter(id => id !== row(3).id));
+  const calls = f.calls.filter(c => c.rpc === 'search_vehicles_within').map(c => c.args);
+  assert.deepEqual(calls[0], { p_words: 'ford & bronco', p_price_min: null, p_price_max: 25000, p_year_min: 1966, p_year_max: 1977, p_limit: 101, p_offset: 0 });
+  assert(!f.calls.some(c => c.rpc === 'search_vehicles_fts'));
+});
+
+test('a failed limit reader falls back on page one only, and years alone keep the ranked reader', async () => {
+  const down = edgeFixture();
+  const first = await down.search({ query: 'porsche under 25k', types: ['vehicle'] });
+  assert.equal(first.status, 200); assert.equal(first.meta.vehicle_source, 'ranked');
+  assert.equal((await down.search({ query: 'porsche under 25k', offset: 100, vehicle_source: 'within' })).status, 500);
+  assert.equal((await down.search({ query: 'porsche', offset: 100, vehicle_source: 'within' })).status, 400);
+  const years = edgeFixture({ within: () => { throw new Error('not for years alone'); } });
+  assert.equal((await years.search({ query: 'porsche 1970-1979', types: ['vehicle'] })).meta.vehicle_source, 'ranked');
 });
 
 test('ranked, enrichment and continued fallback failures cannot issue an exhausted or advanced cursor', async () => {
