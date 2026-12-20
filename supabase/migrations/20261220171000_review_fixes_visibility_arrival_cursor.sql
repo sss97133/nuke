@@ -98,9 +98,11 @@ CREATE POLICY vehicle_model_text_decodes_public_read ON public.vehicle_model_tex
   FOR SELECT TO anon, authenticated
   USING (EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = vehicle_model_text_decodes.vehicle_id AND v.is_public IS TRUE));
 
+-- Only rows written since the fleet sweep began (2026-12-20) can belong to a vehicle that is not public; the policy
+-- above already hides any other. Applied by hand at 15:40 UTC (6,239 rows); a re-run finds none.
 DELETE FROM public.vehicle_model_text_decodes d
- USING public.vehicles v
- WHERE v.id = d.vehicle_id AND v.is_public IS NOT TRUE;
+ WHERE d.decoded_at >= '2026-12-20 14:00+00'
+   AND NOT EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = d.vehicle_id AND v.is_public IS TRUE);
 
 -- 2. Arrival
 -- 2. Arrival: not changed here. Widening trg_key_auction_events_on_identity_arrival needs open-handle indexes that
