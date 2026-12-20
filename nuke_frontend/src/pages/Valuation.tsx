@@ -119,6 +119,9 @@ const FS = {
 const MONO = "'Courier New', monospace";
 const TRANSITION = '0.12s ease';
 
+const isTimeout = (e: { code?: string; message?: string } | null | undefined) =>
+  e?.code === '57014' || /statement timeout/i.test(e?.message ?? '');
+
 export default function Valuation() {
   const [params, setParams] = useSearchParams();
   const [year, setYear] = useState(params.get('year') ?? '');
@@ -183,9 +186,12 @@ export default function Valuation() {
       // StrictMode may replay the arrival effect. Share its actual promise (the
       // Supabase builder is a thenable that would fetch again on each await).
       // Explicit refreshes always make a new request and retain the stale guard.
-      const response = reuseInitialLookup
-        ? (initialLookup.current ??= Promise.resolve(supabase.rpc('valuation_by_ymm', request)))
-        : supabase.rpc('valuation_by_ymm', request);
+      // A cohort nobody has opened lately is read from disk and can pass the reader's 10 s limit; the same request then
+      // answers from cache (1966 Mustang, 2026-12-20: 10.3 s timeout, then 3.8 s). So a timeout is asked once more.
+      const ask = () => Promise.resolve(supabase.rpc('valuation_by_ymm', request));
+      const askTwice = () => ask().then(first => isTimeout(first.error)
+        && (reuseInitialLookup || requestId === latestRequest.current) ? ask() : first);
+      const response = reuseInitialLookup ? (initialLookup.current ??= askTwice()) : askTwice();
       const { data, error: rpcError } = await response;
       if (requestId !== latestRequest.current) return;
       if (rpcError) throw rpcError;
@@ -200,7 +206,7 @@ export default function Valuation() {
           ? { result: prior.result, request: prior.request, contextKey: prior.contextKey } : null }));
       setSourcePage(0);
     } catch (e: any) {
-      if (requestId === latestRequest.current) setError(e?.code === '57014' || /statement timeout/i.test(e?.message ?? '')
+      if (requestId === latestRequest.current) setError(isTimeout(e)
         ? 'Sale evidence took too long to load. Choose a narrower year, model or sales window and try again. No new comparison was produced.'
         : e?.message || 'Sale evidence could not be loaded. Try again.');
     } finally {

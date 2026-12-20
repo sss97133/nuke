@@ -192,6 +192,12 @@ export function useSearchPage() {
   const urlPriceMax = searchParams.get('priceMax') || '';
   const urlColor = searchParams.get('color') || '';
   const parsedQuery = useMemo(() => parseQuery(query), [query]);
+  // A typed range ("911 1970-1979") is a year filter. A single year is already matched by the search itself, and four
+  // digits outside the model years ("5000-9000") are not years.
+  const typedYears = parsedQuery.yearMin != null && parsedQuery.yearMax != null
+    && parsedQuery.yearMin >= 1885 && parsedQuery.yearMax <= 2100 && parsedQuery.yearMin < parsedQuery.yearMax;
+  const typedYearMin = typedYears ? String(parsedQuery.yearMin) : '';
+  const typedYearMax = typedYears ? String(parsedQuery.yearMax) : '';
 
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searchSummary, setSearchSummary] = useState('');
@@ -211,8 +217,8 @@ export function useSearchPage() {
   const [filters, setFilters] = useState<VehicleFilters>(() => ({
     ...DEFAULT_FILTERS,
     make: urlMake,
-    yearMin: urlYearMin,
-    yearMax: urlYearMax,
+    yearMin: urlYearMin || typedYearMin,
+    yearMax: urlYearMax || typedYearMax,
     priceMin: urlPriceMin || (parsedQuery.priceMin == null ? '' : String(parsedQuery.priceMin)),
     priceMax: urlPriceMax || (parsedQuery.priceMax == null ? '' : String(parsedQuery.priceMax)),
   }));
@@ -221,11 +227,11 @@ export function useSearchPage() {
   // just as the intent router does. A prior query's budget must not linger.
   useEffect(() => {
     setFilters(previous => ({ ...DEFAULT_FILTERS, showFilters: previous.showFilters,
-      make: urlMake, yearMin: urlYearMin, yearMax: urlYearMax,
+      make: urlMake, yearMin: urlYearMin || typedYearMin, yearMax: urlYearMax || typedYearMax,
       priceMin: urlPriceMin || (parsedQuery.priceMin == null ? '' : String(parsedQuery.priceMin)),
       priceMax: urlPriceMax || (parsedQuery.priceMax == null ? '' : String(parsedQuery.priceMax)),
     }));
-  }, [query, urlMake, urlYearMin, urlYearMax, urlPriceMin, urlPriceMax, parsedQuery.priceMin, parsedQuery.priceMax]);
+  }, [query, urlMake, urlYearMin, urlYearMax, typedYearMin, typedYearMax, urlPriceMin, urlPriceMax, parsedQuery.priceMin, parsedQuery.priceMax]);
 
   // Browse stats for context (fetched alongside results)
   const [browseStats, setBrowseStats] = useState<BrowseStats | null>(null);
