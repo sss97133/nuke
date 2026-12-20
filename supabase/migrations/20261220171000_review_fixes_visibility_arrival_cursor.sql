@@ -159,12 +159,23 @@ COMMENT ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) IS 'St
 REVOKE ALL ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) FROM PUBLIC, anon, authenticated, service_role;
 
 -- 4. Grants
-ALTER TABLE public.auction_source_identity_platforms ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.standing_sweep_cursors ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.retained_listing_source_profiles ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.index_lot_page_reads ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.auction_source_identity_platforms, public.standing_sweep_cursors,
-  public.retained_listing_source_profiles, public.index_lot_page_reads FROM PUBLIC, anon, authenticated;
+-- Only when needed: the sweeps hold row locks on standing_sweep_cursors every minute, so an unconditional ALTER TABLE
+-- would wait on them. Production already matches (applied by hand 2026-12-20 16:00 UTC).
+DO $grants$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['auction_source_identity_platforms','standing_sweep_cursors',
+                           'retained_listing_source_profiles','index_lot_page_reads'] LOOP
+    IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = ('public.' || t)::regclass) THEN
+      EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+    END IF;
+    IF has_table_privilege('anon', 'public.' || t, 'SELECT,INSERT,UPDATE,DELETE')
+       OR has_table_privilege('authenticated', 'public.' || t, 'SELECT,INSERT,UPDATE,DELETE') THEN
+      EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon, authenticated', t);
+    END IF;
+  END LOOP;
+END
+$grants$;
 
 -- 5. Verdicts
 CREATE OR REPLACE FUNCTION public.retained_projection_input_fps_v(p_ids uuid[], p_force_v2 boolean DEFAULT false)
