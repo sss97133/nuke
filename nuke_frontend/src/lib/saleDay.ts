@@ -1,11 +1,19 @@
-/** A row of public.sale_day_end_clock: the clock at which this house's stored end means "this day, hour unknown". */
+/** A row of public.sale_day_end_clock: a clock at which this house's stored end means "this day, hour unknown". A house may have several. */
 export interface SaleDayRule { source_platform: string; time_zone: string; day_clock: string }
 
 /** The sale day (YYYY-MM-DD, in the house's zone) when the stored end holds only a day; null when it is a real time. */
 export function saleDayOf(rules: SaleDayRule[], platform: string, endIso: string | null): string | null {
-  const rule = rules.find((r) => r.source_platform === platform);
-  const end = rule && endIso ? new Date(endIso) : null;
-  if (!rule || !end || Number.isNaN(end.getTime())) return null;
+  const end = endIso ? new Date(endIso) : null;
+  if (!end || Number.isNaN(end.getTime())) return null;
+  for (const rule of rules) {
+    if (rule.source_platform !== platform) continue;
+    const day = dayAt(rule, end);
+    if (day) return day;
+  }
+  return null;
+}
+
+function dayAt(rule: SaleDayRule, end: Date): string | null {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: rule.time_zone, hourCycle: 'h23', year: 'numeric', month: '2-digit',
     day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(end);
   const at = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
