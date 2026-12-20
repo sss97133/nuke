@@ -15,12 +15,12 @@ BEGIN
 END $$;
 
 CREATE TABLE vehicles(id uuid PRIMARY KEY, year int, make text, model text, is_public boolean, deleted_at timestamptz, listing_kind text);
-CREATE TABLE reported_spend_statements(id uuid PRIMARY KEY, vehicle_id uuid, source_url text, quote text, read_at timestamptz,
+CREATE TABLE reported_spend_statements(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), source_url text, quote text, read_at timestamptz,
   sell_event_id uuid, statement_kind text, low_usd numeric, since_event_id uuid, superseded_by uuid, spend_scope text, high_usd numeric);
-CREATE TABLE vehicle_events(id uuid PRIMARY KEY, vehicle_id uuid, currency_code text, hammer_price numeric, source_url text, rule text);
+CREATE TABLE vehicle_events(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), currency_code text, hammer_price numeric, source_url text, rule text);
 CREATE TABLE film_claims(claim_key text PRIMARY KEY, retired_at timestamptz);
 CREATE TABLE film_claim_parts(claim_key text, part_ord smallint, part_key text, form_key text, column_key text, required text, measure text);
-CREATE TABLE hold_fixture(statement_id uuid, vehicle_id uuid, buy_event_id uuid, sell_event_id uuid,
+CREATE TABLE hold_fixture(statement_id uuid, vehicle_id uuid REFERENCES public.vehicles(id), buy_event_id uuid, sell_event_id uuid,
   bought_on date, sold_on date, buy_usd numeric, sell_usd numeric, counterfactual_usd numeric, n_buy int, n_sell int,
   statement_kind text, spend_usd numeric, hold_cents numeric, hold_cents_low numeric, hold_cents_high numeric, unmeasured_reason text);
 CREATE FUNCTION vehicle_hold(uuid) RETURNS SETOF hold_fixture LANGUAGE sql AS 'SELECT * FROM hold_fixture WHERE vehicle_id=$1';
@@ -29,7 +29,7 @@ CREATE FUNCTION film_lot_row_rule(text,text,text) RETURNS TABLE(rule text) LANGU
 CREATE FUNCTION vehicle_paper_spend(uuid) RETURNS TABLE(sell_event_id uuid,papers integer,papers_held integer)
   LANGUAGE sql AS 'SELECT sell_event_id,0,0 FROM hold_fixture WHERE vehicle_id=$1';
 
-SELECT gen_random_uuid() AS car, gen_random_uuid() AS stmt, gen_random_uuid() AS buy, gen_random_uuid() AS sell \gset
+SELECT gen_random_uuid() AS car, gen_random_uuid() AS stmt, gen_random_uuid() AS buy, gen_random_uuid() AS other_car, gen_random_uuid() AS sell \gset
 INSERT INTO film_claims VALUES ('vehicle_hold',NULL);
 INSERT INTO film_claim_parts VALUES
  ('vehicle_hold',1,'sell','claim_figure','auction_events.winning_bid','always','none'),
@@ -37,7 +37,8 @@ INSERT INTO film_claim_parts VALUES
  ('vehicle_hold',3,'bill','claim_word',NULL,'always','none'),
  ('vehicle_hold',4,'result','claim_figure','vehicle_hold.hold_cents','when_measured','hold_cents'),
  ('vehicle_hold',5,'limit','claim_word',NULL,'always','none');
-INSERT INTO vehicles VALUES (:'car',1980,'Example','One',true,NULL,'vehicle');
+INSERT INTO vehicles VALUES (:'car',1980,'Example','One',true,NULL,'vehicle'),
+  (:'other_car',1981,'Example','Two',true,NULL,'vehicle');
 INSERT INTO vehicle_events VALUES (:'buy',:'car','USD',100,'buy',NULL),(:'sell',:'car','USD',90,'sell',NULL);
 INSERT INTO reported_spend_statements VALUES (:'stmt',:'car','sell','quoted work',now(),:'sell','total',50,:'buy',NULL,'since_purchase');
 INSERT INTO hold_fixture VALUES (:'stmt',:'car',:'buy',:'sell','2022-01-01','2023-02-01',100,90,85,12,15,'total',50,10,-1,22,NULL);
@@ -80,7 +81,7 @@ SELECT pg_temp.ok('no forced story',count(*)=1 AND bool_and(hold_reason='no_reve
 UPDATE hold_fixture SET counterfactual_usd=NULL,unmeasured_reason='index_thin';
 SELECT pg_temp.ok('no benchmark',hold_reason='index_thin' AND basis IS NULL) FROM board;
 UPDATE hold_fixture SET counterfactual_usd=95,unmeasured_reason=NULL;
-UPDATE vehicle_events SET vehicle_id=gen_random_uuid() WHERE id=:'sell';
+UPDATE vehicle_events SET vehicle_id=:'other_car' WHERE id=:'sell';
 SELECT pg_temp.ok('wrong vehicle',hold_reason='check_sale_pair') FROM board;
 UPDATE vehicle_events SET vehicle_id=:'car';
 UPDATE film_claim_parts SET column_key='vehicle_hold.hold_cents' WHERE part_key='path';
