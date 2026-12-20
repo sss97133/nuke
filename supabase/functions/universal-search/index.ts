@@ -668,9 +668,7 @@ Deno.serve(async (req) => {
     // TEXT SEARCH - Full search across all entities
     // ============================================
     // "Ford Bronco 1966-1977 under 25k": the limits go to search_vehicles_within, the rest are the words to match.
-    // Years alone keep the ranked order.
-    const typed = queryType === 'text' ? parseBoundsQuery(trimmedQuery) : null;
-    const bounds = typed && (typed.priceMin !== undefined || typed.priceMax !== undefined) ? typed : null;
+    const bounds = queryType === 'text' ? parseBoundsQuery(trimmedQuery) : null;
     if (requestedSource === 'within' && !bounds) {
       return new Response(JSON.stringify({ success: false, error: 'Search pagination source does not match query', results: [] }),
         { status: 400, headers: { ...corsHeaders, ...rlHeaders, 'Content-Type': 'application/json' } });

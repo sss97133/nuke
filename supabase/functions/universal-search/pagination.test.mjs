@@ -232,14 +232,17 @@ test('a typed budget goes to the reader as limits, keeps its order and pages on 
   assert(!f.calls.some(c => c.rpc === 'search_vehicles_fts'));
 });
 
-test('a failed limit reader falls back on page one only, and years alone keep the ranked reader', async () => {
+test('a failed limit reader falls back on page one only, and years alone are limits too', async () => {
   const down = edgeFixture();
   const first = await down.search({ query: 'porsche under 25k', types: ['vehicle'] });
   assert.equal(first.status, 200); assert.equal(first.meta.vehicle_source, 'ranked');
   assert.equal((await down.search({ query: 'porsche under 25k', offset: 100, vehicle_source: 'within' })).status, 500);
   assert.equal((await down.search({ query: 'porsche', offset: 100, vehicle_source: 'within' })).status, 400);
-  const years = edgeFixture({ within: () => { throw new Error('not for years alone'); } });
-  assert.equal((await years.search({ query: 'porsche 1970-1979', types: ['vehicle'] })).meta.vehicle_source, 'ranked');
+  const years = edgeFixture({ ranked: [], parents: rows(2), within: () => ({ data: rows(2).map(v => ({ vehicle_id: v.id })) }) });
+  const found = await years.search({ query: 'porsche 1970-1979', types: ['vehicle'] });
+  assert.equal(found.meta.vehicle_source, 'within'); assert.equal(found.results.length, 2);
+  const { args } = years.calls.find(c => c.rpc === 'search_vehicles_within');
+  assert.deepEqual([args.p_words, args.p_price_min, args.p_price_max, args.p_year_min, args.p_year_max], ['porsche', null, null, 1970, 1979]);
 });
 
 test('ranked, enrichment and continued fallback failures cannot issue an exhausted or advanced cursor', async () => {
