@@ -11,6 +11,9 @@
 -- 3. Cursor. retained_listing_profile_enqueue_tick keyed its cursor on source_identifier alone; that is not unique per
 --    source, so a batch boundary inside one identifier skipped the rest of it. The cursor is now (source_identifier, id).
 --    The profile was still disabled, so nothing was skipped in production.
+-- 4. Grants. The four control tables added today were created without explicit RLS or REVOKE in these files.
+--    In production RLS was already on with no policies (checked 15:22 UTC), so anon and authenticated could not
+--    read or change rows; this states it in the migration so other environments match.
 
 -- 1. Visibility
 CREATE OR REPLACE FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(p_scan integer DEFAULT 4000)
@@ -146,3 +149,11 @@ BEGIN
 END $function$;
 COMMENT ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) IS 'Standing sweep: walks each enabled retained_listing_source_profiles source by (source_identifier, id) and hands listing observations to enqueue_retained_listing_properties (the same call the insert trigger makes). Idempotent: work rows are ON CONFLICT DO NOTHING. 2026-12-20; composite cursor since 20261220171000.';
 REVOKE ALL ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) FROM PUBLIC, anon, authenticated;
+
+-- 4. Grants
+ALTER TABLE public.auction_source_identity_platforms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.standing_sweep_cursors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.retained_listing_source_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.index_lot_page_reads ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.auction_source_identity_platforms, public.standing_sweep_cursors,
+  public.retained_listing_source_profiles, public.index_lot_page_reads FROM PUBLIC, anon, authenticated;
