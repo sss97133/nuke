@@ -1,10 +1,12 @@
--- Contract for 20261220161500_search_vehicles_within. scripts/ci/run-db-contracts.sh test_search_vehicles_within.sql
+-- Contract for 20261220161500_search_vehicles_within and 20261220180500_search_vehicles_within_unpriced.
+-- scripts/ci/run-db-contracts.sh test_search_vehicles_within.sql
 -- EMPTY DISPOSABLE PG17 ONLY; synthetic rows. Claims:
 --   1. live asks inside the limits come first, newest listing first, then recorded sales inside them, dearest first;
 --   2. a recorded sale outside the limits drops the car whatever its ask; so does a stored value outside them;
 --   3. private, deleted, non-vehicle, out-of-year, other-word and no-longer-for-sale rows are never returned;
 --   4. pages join without a gap or a repeat; no words, or a minimum over the maximum, returns nothing;
---   5. only the service role can call it, and applying it twice changes nothing.
+--   5. only the service role can call it, and applying it twice changes nothing;
+--   6. with no price limit, every other match follows, once each, and the public gate still holds.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() !~ '^dm_refinement_' OR to_regclass('public.vehicles') IS NOT NULL THEN
@@ -48,6 +50,7 @@ INSERT INTO public.vehicles (id,year,make,model,sale_price,is_public,deleted_at,
   (pg_temp.uid(32),1970,'Ford','Bronco',10000,true,NULL,'non_vehicle_item');
 
 \ir ../migrations/20261220161500_search_vehicles_within.sql
+\ir ../migrations/20261220180500_search_vehicles_within_unpriced.sql
 
 CREATE FUNCTION pg_temp.got(VARIADIC a text[]) RETURNS int[] LANGUAGE sql AS $$
   SELECT coalesce(array_agg(ltrim(replace(vehicle_id::text,'-',''),'0')::int ORDER BY n), '{}') FROM public.search_vehicles_within(
@@ -60,6 +63,12 @@ SELECT pg_temp.ok('years are optional', pg_temp.got('bronco','11000','13000',NUL
 SELECT pg_temp.ok('a minimum alone works', pg_temp.got('bronco','100000',NULL,NULL,NULL,'100','0') = ARRAY[20]);
 SELECT pg_temp.ok('pages join without a gap or a repeat',
   pg_temp.got('ford & bronco',NULL,'25000','1966','1977','4','0') || pg_temp.got('ford & bronco',NULL,'25000','1966','1977','4','4') = ARRAY[2,1,3,5,4,6]);
+-- 21 and 22 carry the same listing_updated_at, so either may lead.
+SELECT pg_temp.ok('years alone: asks, sales, then the rest by id, once each',
+  g[1:2] <@ ARRAY[21,22] AND g[1] <> g[2] AND g[3:] = ARRAY[2,1,3,20,5,4,6,25,26])
+  FROM (SELECT pg_temp.got('ford & bronco',NULL,NULL,'1966','1977','100','0') g) x;
+SELECT pg_temp.ok('a price limit never returns a car without a price',
+  NOT pg_temp.got('ford & bronco','1',NULL,'1966','1977','100','0') && ARRAY[25,26]);
 SELECT pg_temp.ok('no words or crossed limits return nothing',
   pg_temp.got('',NULL,'25000',NULL,NULL,'100','0') = '{}' AND pg_temp.got(NULL,NULL,'25000',NULL,NULL,'100','0') = '{}'
   AND pg_temp.got('bronco','30000','20000',NULL,NULL,'100','0') = '{}');
@@ -68,6 +77,6 @@ SELECT pg_temp.ok('only the service role can call it',
    FROM unnest(ARRAY['anon','authenticated','service_role']) r));
 
 CREATE TEMP TABLE before AS SELECT pg_get_functiondef('public.search_vehicles_within(text,numeric,numeric,integer,integer,integer,integer)'::regprocedure) d;
-\ir ../migrations/20261220161500_search_vehicles_within.sql
+\ir ../migrations/20261220180500_search_vehicles_within_unpriced.sql
 SELECT pg_temp.ok('applying it twice changes nothing',
   (SELECT d = pg_get_functiondef('public.search_vehicles_within(text,numeric,numeric,integer,integer,integer,integer)'::regprocedure) FROM before));
