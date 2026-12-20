@@ -59,6 +59,19 @@ it('uses explicit URL price filters and never lets absent sale prices bypass an 
   await act(async () => root.render(<Harness />));
   expect(state.displayResults.map(r => r.id)).toEqual(['under']);
 });
+it('filters for sale and sold on the status fields the search function sends', async () => {
+  const rows = { available: { sale_status: 'available' }, live: { auction_status: 'live' }, sold: { sale_status: 'sold' },
+    unsold: { sale_status: 'not_sold' }, unknown: {}, withheld: { sale_status: 'available', is_for_sale: false } };
+  fixture.params = new URLSearchParams({ q: '1973 Porsche 911' });
+  fixture.respond = () => ({ error: null, data: { results: Object.entries(rows).map(([id, metadata]) => ({ id, type: 'vehicle', metadata })),
+    meta: { total_count: null, returned_count: 6, offset: 0, limit: 100, has_more: false, next_offset: null, vehicle_source: 'ranked' } } });
+  await act(async () => root.render(<Harness />));
+  expect(state.displayResults).toHaveLength(6);
+  await act(async () => state.setFilters(previous => ({ ...previous, listingStatus: 'sold' })));
+  expect(state.displayResults.map(r => r.id)).toEqual(['sold']);
+  await act(async () => state.setFilters(previous => ({ ...previous, listingStatus: 'for_sale' })));
+  expect(state.displayResults.map(r => r.id)).toEqual(['available', 'live']);
+});
 
 const vehicle = (n: number) => ({ id: `vehicle_${n}`, type: 'vehicle', metadata: {} });
 const page = (results: any[], offset: number, next: number | null, source = 'ranked') => ({ error: null, data: {
