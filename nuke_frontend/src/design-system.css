@@ -1548,7 +1548,7 @@ body {
   border: none;
   border-radius: 0;
   background: transparent;
-  color: var(--text);
+  color: inherit;
   font-size: 10px;
   line-height: 1;
   white-space: nowrap;
@@ -1596,9 +1596,9 @@ body {
 
 .odometer-badge__unit {
   font-weight: 700;
-  color: var(--text-muted);
-  font-size: 9px;
-  margin-left: 1px;
+  color: inherit;
+  font-size: 10px;
+  margin-left: 3px;
 }
 
 .odometer-badge__note {
