@@ -1720,9 +1720,13 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       const readPartition = async (partition: number) => {
         let cursor: string | null = null;
         for (let page = 0; page < 100; page++) {
-          const { data, error }: { data: unknown; error: unknown } = await supabase.rpc('treemap_family_models', {
+          const ask = async (): Promise<{ data: unknown; error: { code?: string; message?: string } | null }> => await supabase.rpc('treemap_family_models', {
             p_brand: currentLevel.make!, p_family_key: currentLevel.family!, p_members: true, p_after: cursor, p_partition: partition,
           });
+          let { data, error } = await ask();
+          // A page read from disk can pass the 15 s limit and answers from cache when asked again (Chevrolet, signed
+          // out, 2026-12-20: two of four parts timed out on the first visit, none on the second). Asked once more.
+          if (live && error && (error.code === '57014' || /statement timeout/i.test(error.message ?? ''))) ({ data, error } = await ask());
           if (!live) return;
           const parsed = error ? null : parseTruckMembers(data);
           const meta = data as { has_more?: unknown; snapshot?: unknown; next_cursor?: unknown } | null;
