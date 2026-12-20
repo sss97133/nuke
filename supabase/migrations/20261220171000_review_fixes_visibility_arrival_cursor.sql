@@ -11,9 +11,10 @@
 -- 3. Cursor. retained_listing_profile_enqueue_tick keyed its cursor on source_identifier alone; that is not unique per
 --    source, so a batch boundary inside one identifier skipped the rest of it. The cursor is now (source_identifier, id).
 --    The profile was still disabled, so nothing was skipped in production.
--- 5. Verdicts. retained_projection_input_fps fingerprinted the source row but not its retained_listing_source_profiles
---    row, so tightening a profile left graded verdicts looking fresh. The profile row joins the fingerprint; for a
---    source with no profile concat_ws drops the NULL, so existing fingerprints do not change.
+-- 5. Verdicts. retained_projection_input_fps_v fingerprinted the source row but not its retained_listing_source_profiles
+--    row, so tightening a profile left graded verdicts looking fresh. The profile row joins the v2 fingerprint (every
+--    profile-admitted projection is graded after this, so v2); concat_ws drops the NULL for a source with no profile,
+--    so existing fingerprints do not change. v1 stays byte-identical to retained_projection_input_fps.
 -- 4. Grants. The four control tables added today were created without explicit RLS or REVOKE in these files.
 --    In production RLS was already on with no policies (checked 15:22 UTC), so anon and authenticated could not
 --    read or change rows; this states it in the migration so other environments match.
@@ -162,20 +163,40 @@ REVOKE ALL ON TABLE public.auction_source_identity_platforms, public.standing_sw
   public.retained_listing_source_profiles, public.index_lot_page_reads FROM PUBLIC, anon, authenticated;
 
 -- 5. Verdicts
-CREATE OR REPLACE FUNCTION public.retained_projection_input_fps(p_ids uuid[])
-RETURNS TABLE (projection_id uuid, input_fp text, p_time timestamptz)
-LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $f$
-  SELECT o.id,
-         md5(concat_ws('|',
-           p.xmin::text, p.ctid::text,
-           ROW(o.is_superseded, o.agent_cost_cents, o.agent_model)::text,
-           ROW(v.id, v.is_public, v.deleted_at, v.listing_kind, v.listing_url, v.discovery_url, v.year, v.make, v.model)::text,
-           s::text, r::text, sp::text, lp::text,
-           ROW(n1.id, n1.success, n1.http_status, n1.platform, n1.listing_url, n1.html_sha256, n1.metadata, n1.fetched_at, n1.created_at)::text,
-           ROW(n2.id, n2.success, n2.http_status, n2.platform, n2.listing_url, n2.html_sha256, n2.metadata, n2.fetched_at, n2.created_at)::text)),
+CREATE OR REPLACE FUNCTION public.retained_projection_input_fps_v(p_ids uuid[], p_force_v2 boolean DEFAULT false)
+ RETURNS TABLE(projection_id uuid, fp_version smallint, input_fp text, p_time timestamp with time zone)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+  -- Each id is fingerprinted with the version its stored verdict carries (v1 rows stay comparable as v1); ids with no
+  -- verdict, or p_force_v2 (grading), get v2. CASE evaluates only the needed formula.
+  SELECT o.id, z.ver,
+         CASE WHEN z.ver = 1 THEN
+           md5(concat_ws('|',
+             p.xmin::text, p.ctid::text,
+             ROW(o.is_superseded, o.agent_cost_cents, o.agent_model)::text,
+             ROW(v.id, v.is_public, v.deleted_at, v.listing_kind, v.listing_url, v.discovery_url, v.year, v.make, v.model)::text,
+             s::text, r::text, sp::text,
+             ROW(n1.id, n1.success, n1.http_status, n1.platform, n1.listing_url, n1.html_sha256, n1.metadata, n1.fetched_at, n1.created_at)::text,
+             ROW(n2.id, n2.success, n2.http_status, n2.platform, n2.listing_url, n2.html_sha256, n2.metadata, n2.fetched_at, n2.created_at)::text))
+         ELSE
+           md5(concat_ws('|', 'v2',
+             p.xmin::text,
+             ROW(o.is_superseded, o.agent_cost_cents, o.agent_model)::text,
+             ROW(v.id, v.is_public, v.deleted_at, v.listing_kind, v.listing_url, v.discovery_url, v.year, v.make, v.model)::text,
+             s::text, r::text, sp::text,
+             ROW(n1.id, n1.success, n1.http_status, n1.platform, n1.listing_url, n1.html_sha256,
+                 n1.metadata->>'vehicle_id', n1.metadata->'vehicle_matched', n1.fetched_at, n1.created_at)::text,
+             ROW(n2.id, n2.success, n2.http_status, n2.platform, n2.listing_url, n2.html_sha256,
+                 n2.metadata->>'vehicle_id', n2.metadata->'vehicle_matched', n2.fetched_at, n2.created_at)::text,
+             lp::text))  -- 20261220171000: the source profile row, NULL (dropped) for a source with none
+         END,
          greatest(p.ingested_at, p.observed_at)
     FROM public.vehicle_observations o
     JOIN public.vehicle_observations p ON p.id = o.source_observation_id
+    LEFT JOIN public.retained_projection_verdicts d ON d.projection_id = o.id
+    CROSS JOIN LATERAL (SELECT CASE WHEN p_force_v2 OR d.projection_id IS NULL THEN 2::smallint ELSE d.fp_version END AS ver) z
     LEFT JOIN public.vehicles v ON v.id = p.vehicle_id
     LEFT JOIN public.observation_sources s ON s.id = p.source_id
     LEFT JOIN public.retained_listing_source_profiles lp
@@ -190,5 +211,5 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $f$
       THEN substr(p.raw_source_ref, 24)::uuid END
    WHERE o.id = ANY (p_ids)
      AND o.extraction_method = 'retained_listing_property_projection_v1'
-$f$;
-REVOKE ALL ON FUNCTION public.retained_projection_input_fps(uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+$function$;
+REVOKE ALL ON FUNCTION public.retained_projection_input_fps_v(uuid[], boolean) FROM PUBLIC, anon, authenticated;
