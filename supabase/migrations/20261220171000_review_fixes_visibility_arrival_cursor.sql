@@ -1,0 +1,148 @@
+-- data-backfill 2026-12-20: three fixes from review of PR 5173.
+--
+-- 1. Visibility. vehicle_model_text_decode_fleet_tick_v1 (20261220152000) walked every live vehicle, private ones
+--    included, into vehicle_model_text_decodes, which anon and authenticated read with USING (true). Measured
+--    2026-12-20 15:15 UTC: 5,135 rows for vehicles with is_public false, all written by the fleet sweep since 14:30.
+--    Fix: the writer admits public vehicles only; the read policy follows the parent vehicle's current visibility, so
+--    a vehicle made private later drops out too; the rows written for private vehicles are removed (re-derivable).
+-- 2. Arrival. trg_key_auction_events_on_identity_arrival kept WHEN (NEW.platform = 'bat') from 20261007091000, so
+--    Cars & Bids and PCarMarket handles never reached the generalized function on arrival. The function already
+--    returns at once for a platform with no auction_source_identity_platforms row, so the WHEN goes.
+-- 3. Cursor. retained_listing_profile_enqueue_tick keyed its cursor on source_identifier alone; that is not unique per
+--    source, so a batch boundary inside one identifier skipped the rest of it. The cursor is now (source_identifier, id).
+--    The profile was still disabled, so nothing was skipped in production.
+
+-- 1. Visibility
+CREATE OR REPLACE FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(p_scan integer DEFAULT 4000)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public','pg_temp'
+AS $function$
+DECLARE c_sweep constant text := 'vehicle-model-text-decode-fleet';
+        v_ver text; v_after uuid; v_last uuid; v_scanned int; v_n int := 0; v_t0 timestamptz := clock_timestamp();
+        ids uuid[]; b text[]; fk text[]; fam text[]; txt text[];
+BEGIN
+  IF p_scan IS NULL OR p_scan NOT BETWEEN 1 AND 20000 THEN RAISE EXCEPTION 'scan 1..20000'; END IF;
+  IF NOT pg_try_advisory_xact_lock(hashtext(c_sweep)) THEN RETURN jsonb_build_object('skipped','locked'); END IF;
+  INSERT INTO public.standing_sweep_cursors(sweep) VALUES (c_sweep) ON CONFLICT DO NOTHING;
+  SELECT nullif(last_result->>'after','')::uuid INTO v_after FROM public.standing_sweep_cursors WHERE sweep=c_sweep FOR UPDATE;
+  v_ver := public.model_text_rules_version_v1();
+
+  CREATE TEMP TABLE IF NOT EXISTS _mtd_scan (id uuid, make text, model text, series text, trim text, title text, is_public boolean) ON COMMIT DROP;
+  TRUNCATE _mtd_scan;
+  INSERT INTO _mtd_scan
+  SELECT v.id, v.make, v.model, v.series, v.trim, COALESCE(v.listing_title, v.title), v.is_public
+    FROM public.vehicles v
+   WHERE (v_after IS NULL OR v.id > v_after) AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
+   ORDER BY v.id LIMIT p_scan;
+  GET DIAGNOSTICS v_scanned = ROW_COUNT;
+  SELECT id INTO v_last FROM _mtd_scan ORDER BY id DESC LIMIT 1;
+
+  WITH todo AS (
+    SELECT DISTINCT ON (s.id) s.id, nd.brand, nd.family_key, nd.family,
+           btrim(concat_ws(' ', NULLIF(btrim(s.model), ''), NULLIF(btrim(s.series), ''), NULLIF(btrim(s.trim), ''),
+                           NULLIF(btrim(s.title), ''))) AS txt
+      FROM _mtd_scan s
+      JOIN public.mv_model_family_names f ON f.make_l = lower(btrim(s.make)) AND f.model_l = lower(btrim(s.model))
+      JOIN public.model_name_decodes nd
+        ON nd.family_key = f.family_id::text AND nd.model_key = lower(btrim(s.model)) AND nd.curated
+      LEFT JOIN public.vehicle_model_text_decodes x ON x.vehicle_id = s.id
+     WHERE s.is_public IS TRUE
+       AND (x.vehicle_id IS NULL OR x.rules_version <> v_ver)
+     ORDER BY s.id)
+  SELECT array_agg(t.id ORDER BY t.id), array_agg(t.brand ORDER BY t.id), array_agg(t.family_key ORDER BY t.id),
+         array_agg(t.family ORDER BY t.id), array_agg(t.txt ORDER BY t.id)
+    INTO ids, b, fk, fam, txt FROM todo t WHERE t.txt <> '';
+
+  IF ids IS NOT NULL THEN
+    INSERT INTO public.vehicle_model_text_decodes AS t (vehicle_id, brand, family_key, model_text, trim_code, trim_label, trim_match,
+      trim_rule_id, badge_held_by, slots, rules_version, decoded_at)
+    SELECT ids[x.ord], b[x.ord], fk[x.ord], txt[x.ord],
+           CASE WHEN x.badge_held_by IS NULL THEN x.slots #>> '{trim,code}' END,
+           CASE WHEN x.badge_held_by IS NULL THEN x.slots #>> '{trim,label}' END,
+           x.slots #>> '{trim,match}',
+           CASE WHEN x.badge_held_by IS NULL THEN (x.slots #>> '{trim,rule_id}')::uuid END,
+           x.badge_held_by, COALESCE(x.slots, '{}'::jsonb), v_ver, now()
+      FROM public.model_text_decode_v1(b, fam, txt) x
+    ON CONFLICT (vehicle_id) DO UPDATE SET
+      brand = EXCLUDED.brand, family_key = EXCLUDED.family_key, model_text = EXCLUDED.model_text,
+      trim_code = EXCLUDED.trim_code, trim_label = EXCLUDED.trim_label, trim_match = EXCLUDED.trim_match,
+      trim_rule_id = EXCLUDED.trim_rule_id, badge_held_by = EXCLUDED.badge_held_by, slots = EXCLUDED.slots,
+      rules_version = EXCLUDED.rules_version, decoded_at = EXCLUDED.decoded_at;
+    GET DIAGNOSTICS v_n = ROW_COUNT;
+  END IF;
+
+  UPDATE public.standing_sweep_cursors
+     SET last_result = jsonb_build_object('after', CASE WHEN v_scanned < p_scan THEN '' ELSE v_last::text END,
+                                          'scanned', v_scanned, 'decoded', v_n, 'rules_version', v_ver,
+                                          'ms', round(extract(epoch FROM clock_timestamp() - v_t0) * 1000)),
+         passes = passes + CASE WHEN v_scanned < p_scan THEN 1 ELSE 0 END,
+         updated_at = now()
+   WHERE sweep = c_sweep;
+  RETURN jsonb_build_object('scanned', v_scanned, 'decoded', v_n, 'after', v_last,
+                            'ms', round(extract(epoch FROM clock_timestamp() - v_t0) * 1000));
+END $function$;
+COMMENT ON FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(integer) IS
+'Standing writer of vehicle_model_text_decodes over every live public vehicle (is_public true; keyset by id, cursor in standing_sweep_cursors, wraps). Family from mv_model_family_names, decode only for curated model_name_decodes names, same decoder and rules version as vehicle_model_text_decode_tick_v1. Added 2026-12-20, public-only since 20261220171000 (data-backfill).';
+REVOKE ALL ON FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(integer) FROM PUBLIC, anon, authenticated;
+
+DROP POLICY IF EXISTS vehicle_model_text_decodes_public_read ON public.vehicle_model_text_decodes;
+CREATE POLICY vehicle_model_text_decodes_public_read ON public.vehicle_model_text_decodes
+  FOR SELECT TO anon, authenticated
+  USING (EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = vehicle_model_text_decodes.vehicle_id AND v.is_public IS TRUE));
+
+DELETE FROM public.vehicle_model_text_decodes d
+ USING public.vehicles v
+ WHERE v.id = d.vehicle_id AND v.is_public IS NOT TRUE;
+
+-- 2. Arrival
+DROP TRIGGER IF EXISTS trg_key_auction_events_on_identity_arrival ON public.external_identities;
+CREATE TRIGGER trg_key_auction_events_on_identity_arrival
+  AFTER INSERT ON public.external_identities
+  FOR EACH ROW EXECUTE FUNCTION public.key_auction_events_on_identity_arrival();
+
+-- 3. Cursor
+CREATE OR REPLACE FUNCTION public.retained_listing_profile_enqueue_tick(p_batch integer DEFAULT 200)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public','pg_temp'
+AS $function$
+DECLARE c_sweep constant text := 'retained-listing-profile-enqueue'; r record; v_cur jsonb; v_key text;
+        v_after_i text; v_after_id uuid; v_ids uuid[]; v_last_i text; v_last_id uuid; v_seen int;
+        v_queued int := 0; v_out jsonb := '{}'::jsonb; v_done boolean;
+BEGIN
+  IF p_batch IS NULL OR p_batch NOT BETWEEN 1 AND 500 THEN RAISE EXCEPTION 'batch 1..500'; END IF;
+  IF NOT pg_try_advisory_xact_lock(hashtext(c_sweep)) THEN RETURN jsonb_build_object('skipped','locked'); END IF;
+  INSERT INTO public.standing_sweep_cursors(sweep, last_result) VALUES (c_sweep, '{}'::jsonb) ON CONFLICT DO NOTHING;
+  SELECT coalesce(last_result, '{}'::jsonb) INTO v_cur FROM public.standing_sweep_cursors WHERE sweep = c_sweep FOR UPDATE;
+  v_done := true;
+  FOR r IN SELECT f.source_slug, f.extraction_method, s.id AS source_id FROM public.retained_listing_source_profiles f
+             JOIN public.observation_sources s ON s.slug = f.source_slug WHERE f.enabled LOOP
+    v_key := r.source_slug || '/' || r.extraction_method;
+    v_after_i := coalesce(v_cur->'after'->v_key->>'i', '');
+    v_after_id := coalesce(nullif(v_cur->'after'->v_key->>'id', '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid);
+    WITH b AS MATERIALIZED (
+      SELECT o.id, o.extraction_method, o.kind, o.is_superseded, o.source_identifier
+        FROM public.vehicle_observations o
+       WHERE o.source_id = r.source_id AND (o.source_identifier, o.id) > (v_after_i, v_after_id)
+       ORDER BY o.source_identifier, o.id LIMIT p_batch)
+    SELECT array_agg(b.id) FILTER (WHERE b.extraction_method = r.extraction_method AND b.kind::text = 'listing' AND b.is_superseded IS FALSE),
+           count(*),
+           (SELECT b2.source_identifier FROM b b2 ORDER BY b2.source_identifier DESC, b2.id DESC LIMIT 1),
+           (SELECT b2.id FROM b b2 ORDER BY b2.source_identifier DESC, b2.id DESC LIMIT 1)
+      INTO v_ids, v_seen, v_last_i, v_last_id
+      FROM b;
+    IF v_ids IS NOT NULL AND cardinality(v_ids) > 0 THEN
+      v_queued := v_queued + public.enqueue_retained_listing_properties(v_ids);
+    END IF;
+    IF v_seen < p_batch THEN
+      v_out := jsonb_set(v_out, ARRAY[v_key], jsonb_build_object('i', '', 'id', ''));
+    ELSE
+      v_done := false;
+      v_out := jsonb_set(v_out, ARRAY[v_key], jsonb_build_object('i', v_last_i, 'id', v_last_id));
+    END IF;
+  END LOOP;
+  UPDATE public.standing_sweep_cursors
+     SET last_result = jsonb_build_object('after', v_out, 'queued', v_queued),
+         passes = passes + CASE WHEN v_done THEN 1 ELSE 0 END, updated_at = now()
+   WHERE sweep = c_sweep;
+  RETURN jsonb_build_object('queued', v_queued, 'after', v_out, 'pass_done', v_done);
+END $function$;
+COMMENT ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) IS 'Standing sweep: walks each enabled retained_listing_source_profiles source by (source_identifier, id) and hands listing observations to enqueue_retained_listing_properties (the same call the insert trigger makes). Idempotent: work rows are ON CONFLICT DO NOTHING. 2026-12-20; composite cursor since 20261220171000.';
+REVOKE ALL ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) FROM PUBLIC, anon, authenticated;
