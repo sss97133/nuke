@@ -14,7 +14,7 @@ import { optimizeImageUrl } from '../lib/imageOptimizer';
 
 const AUCTION_PLATFORMS = [
   'bat', 'cars_and_bids', 'collecting_cars', 'broad_arrow',
-  'rmsothebys', 'gooding', 'sbx', 'barrettjackson', 'mecum', 'ebay_motors', 'pcarmarket', 'purplewave',
+  'rm-sothebys', 'rmsothebys', 'bonhams', 'hagerty', 'gooding', 'sbx', 'barrettjackson', 'mecum', 'ebay_motors', 'pcarmarket', 'purplewave',
 ] as const;
 
 // vehicle_events has no reserve or currency columns; they live in metadata and are read by path, so the photo
@@ -37,11 +37,37 @@ const PLATFORM_LABELS: Record<string, string> = {
   collecting_cars: 'CC',
   broad_arrow: 'BA',
   rmsothebys: 'RM',
+  'rm-sothebys': 'RM',
+  bonhams: 'BONHAMS',
+  hagerty: 'HAGERTY',
   gooding: 'GOODING',
   sbx: 'SBX',
   barrettjackson: 'B-J',
   mecum: 'MECUM',
 };
+
+const PAGE_ROWS = 1000;
+/**
+ * Every row of an ordered read, 1,000 at a time: the first page alone, then three at once until one comes back short.
+ * The board stopped at 3,000 rows and dropped 1,881 of the lots inside its own 60 days (2026-12-20). A page that fails
+ * ends the list there, so what is shown has no gap in its order.
+ */
+export async function readEveryPage<T>(
+  read: (from: number, to: number) => PromiseLike<{ data: T[] | null }>, maxPages = 10,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let next = 0; next < maxPages;) {
+    const batch = Array.from({ length: Math.min(next === 0 ? 1 : 3, maxPages - next) }, (_, i) => (next + i) * PAGE_ROWS);
+    const pages = await Promise.all(batch.map((from) => read(from, from + PAGE_ROWS - 1)));
+    for (const { data } of pages) {
+      if (!data) return rows;
+      rows.push(...data);
+      if (data.length < PAGE_ROWS) return rows;
+    }
+    next += batch.length;
+  }
+  return rows;
+}
 
 const RECENT_AUCTION_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -191,19 +217,16 @@ export default function AuctionMarketplace() {
         supabase.from('sale_day_end_clock').select('source_platform, time_zone, day_clock'),
       ).then(({ data }) => (data as SaleDayRule[] | null) ?? [], () => []);
       const events: any[] = [];
-      for (let from = 0; from < 3000; from += 1000) {
-        const { data: page } = await supabase
-          .from('vehicle_events')
-          .select(EVENT_SELECT)
-          .in('source_platform', AUCTION_PLATFORMS.filter(p => p !== 'purplewave'))
-          .gt('ended_at', nowIso)
-          .order('ended_at', { ascending: true })
-          .order('id', { ascending: true })
-          .range(from, from + 999);
-        if (!page) break;
-        events.push(...page);
-        if (page.length < 1000) break;
-      }
+      const untilIso = new Date(Date.now() + SIXTY_DAYS_MS).toISOString();
+      events.push(...await readEveryPage<any>((from, to) => supabase
+        .from('vehicle_events')
+        .select(EVENT_SELECT)
+        .in('source_platform', AUCTION_PLATFORMS.filter(p => p !== 'purplewave'))
+        .gt('ended_at', nowIso)
+        .lte('ended_at', untilIso)
+        .order('ended_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to)));
 
       // Purple Wave preserves its moving close clock on its listing episode, not in the terminal ended_at field.
       for (let from = 0; from < 3000; from += 1000) {
