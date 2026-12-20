@@ -10,6 +10,7 @@ import SourcesBoard, {
   categoryBadgeLabel,
   describeDealerConsignment,
   describeRecordDate,
+  recordSaleDay,
   formatCountdown,
   formatDealerHqBadge,
   type LandingRecentEvent,
@@ -1006,4 +1007,15 @@ it('hides owner-private capture channels and their footnote from a signed-out vi
     .toBe('not ranked: 1 source without species evidence');
   expect(container.querySelector('.market-sources__foot .market-sources__more')).toBeNull();
   expect((container.textContent ?? '')).toContain('Bring a Trailer');
+});
+
+it('a sale day with no hour shows the day, never a countdown, and sorts with the timed lots', () => {
+  const now = Date.parse('2026-12-20T20:00:00Z');
+  expect(recordSaleDay('2027-01-29', now)?.text).toBe('Jan 29');
+  expect(recordSaleDay('2026-12-20', now)?.text).toBe('Dec 20');
+  expect(recordSaleDay('2026-12-17', now)?.text).toBe('ended 2d');
+  for (const other of ['2027-01-29 15:30:00+00', '2019', null]) expect(recordSaleDay(other, now)).toBeNull();
+  const mk = (id: string, recordDate: string | null) => ({ id, recordDate } as LandingRecentEvent);
+  const rows = [mk('none', null), mk('later', '2027-02-04 12:30:00+00'), mk('day', '2027-01-29'), mk('soon', '2026-12-21T02:00:00Z')];
+  expect(sortDrillColumn(rows, { key: 'ends', dir: 'asc' }, now).map((r) => r.id)).toEqual(['soon', 'day', 'later', 'none']);
 });
