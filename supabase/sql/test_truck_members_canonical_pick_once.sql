@@ -1,11 +1,12 @@
--- Contract for 20261220151500_truck_members_canonical_pick_once. EMPTY DISPOSABLE LOCAL PG17 ONLY (database truck_contract*).
+-- Contract for 20261220151500_truck_members_canonical_pick_once. EMPTY DISPOSABLE PG17 ONLY
+-- (scripts/ci/run-db-contracts.sh test_truck_members_canonical_pick_once.sql).
 -- Synthetic stubs only, no testimony writes. Claims:
 --   1. the member reader's rows and decoded facts are the same before and after, for typed, conflicting, withdrawn and
 --      unread trucks, as the owner and as anon;
 --   2. after it, vehicle_canonical is read once per truck, however many specification rows the truck has;
 --   3. applying it twice changes nothing, and a body without the anchors is refused.
 \set ON_ERROR_STOP on
-DO $$ BEGIN IF current_database() !~ '^truck_contract' THEN RAISE EXCEPTION 'disposable truck_contract database required'; END IF; END $$;
+DO $$ BEGIN IF current_database() !~ '^(truck_contract|dm_refinement_)' THEN RAISE EXCEPTION 'disposable truck_contract or dm_refinement_ database required'; END IF; END $$;
 DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; END $$;
 DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; END $$;
 DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END $$;
