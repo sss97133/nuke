@@ -46,4 +46,4 @@ SELECT public.job_registry_register('key-auction-event-identities', 'data-backfi
   50000, 60, 0.2, interval '1 hour', 0.05, 'measured 2026-12-20: 12k-row step 5-30 s', 'data-backfill thread', false, 3,
   'supabase/migrations/20261220150000_standing_identity_key_sweep.sql');
 
-REVOKE ALL ON FUNCTION public.key_auction_event_identities_tick(integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.key_auction_event_identities_tick(integer) FROM PUBLIC, anon, authenticated, service_role;

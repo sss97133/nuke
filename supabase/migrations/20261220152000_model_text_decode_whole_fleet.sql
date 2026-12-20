@@ -86,4 +86,4 @@ SELECT public.job_registry_register('vehicle-model-text-decode-fleet', 'data-bac
   50000, 60, 0.2, interval '1 hour', 0.05, 'measured 2026-12-20: 4k-row scan 4.9 s, 725 decoded', 'data-backfill thread', false, 3,
   'supabase/migrations/20261220152000_model_text_decode_whole_fleet.sql');
 
-REVOKE ALL ON FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(integer) FROM PUBLIC, anon, authenticated, service_role;

@@ -142,6 +142,6 @@ BEGIN
   RETURN jsonb_build_object('profiles_enabled', v_n, 'sweep', 'retained-listing-profile-enqueue');
 END $function$;
 COMMENT ON FUNCTION public.activate_retained_listing_source_profiles() IS 'Called by supabase-deploy.yml after ingest-observation is deployed: enables the profile rows and schedules their standing enqueue sweep. Idempotent. 2026-12-20.';
-REVOKE ALL ON FUNCTION public.activate_retained_listing_source_profiles() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.activate_retained_listing_source_profiles() FROM PUBLIC, anon, authenticated, service_role;
 
-REVOKE ALL ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) FROM PUBLIC, anon, authenticated, service_role;

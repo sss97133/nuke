@@ -91,7 +91,7 @@ BEGIN
 END $function$;
 COMMENT ON FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(integer) IS
 'Standing writer of vehicle_model_text_decodes over every live public vehicle (is_public true; keyset by id, cursor in standing_sweep_cursors, wraps). Family from mv_model_family_names, decode only for curated model_name_decodes names, same decoder and rules version as vehicle_model_text_decode_tick_v1. Added 2026-12-20, public-only since 20261220171000 (data-backfill).';
-REVOKE ALL ON FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.vehicle_model_text_decode_fleet_tick_v1(integer) FROM PUBLIC, anon, authenticated, service_role;
 
 DROP POLICY IF EXISTS vehicle_model_text_decodes_public_read ON public.vehicle_model_text_decodes;
 CREATE POLICY vehicle_model_text_decodes_public_read ON public.vehicle_model_text_decodes
@@ -154,7 +154,7 @@ BEGIN
   RETURN jsonb_build_object('queued', v_queued, 'after', v_out, 'pass_done', v_done);
 END $function$;
 COMMENT ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) IS 'Standing sweep: walks each enabled retained_listing_source_profiles source by (source_identifier, id) and hands listing observations to enqueue_retained_listing_properties (the same call the insert trigger makes). Idempotent: work rows are ON CONFLICT DO NOTHING. 2026-12-20; composite cursor since 20261220171000.';
-REVOKE ALL ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) FROM PUBLIC, anon, authenticated, service_role;
 
 -- 4. Grants
 ALTER TABLE public.auction_source_identity_platforms ENABLE ROW LEVEL SECURITY;

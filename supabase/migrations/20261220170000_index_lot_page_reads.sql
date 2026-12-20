@@ -88,7 +88,7 @@ BEGIN
   RETURN jsonb_build_object('queued', v_total, 'after', v_out);
 END $function$;
 COMMENT ON FUNCTION public.index_lot_page_reads_tick(integer) IS 'Standing sweep over vehicles by id: for each enabled index_lot_page_reads rule, tops import_queue up to max_pending pending rows (raw_data.reason index_lot_page_read) for index-born vehicles whose lot page was never queued. 2026-12-20.';
-REVOKE ALL ON FUNCTION public.index_lot_page_reads_tick(integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.index_lot_page_reads_tick(integer) FROM PUBLIC, anon, authenticated, service_role;
 
 SELECT cron.schedule('index-lot-page-reads', '*/2 * * * *',
   $$SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '2s'; SELECT public.index_lot_page_reads_tick(3000);$$);
