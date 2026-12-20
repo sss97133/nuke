@@ -24,14 +24,14 @@ CREATE TYPE public.sale_outcome_t AS ENUM ('sold', 'bid_to', 'no_sale', 'withdra
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, model text, year integer, vin text, color text, mileage integer,
   transmission text, drivetrain text, body_style text, is_public boolean DEFAULT true, deleted_at timestamptz, trim text,
   primary_image_url text, engine_type text, location text, listing_kind text);
-CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, source text, source_url text,
+CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), source text, source_url text,
   auction_end_date timestamptz, outcome text, raw_data jsonb, currency_code text, hammer_price numeric, gross_price numeric,
   net_to_owner numeric, duplicate_of uuid);
 CREATE VIEW public.auction_events_canonical AS SELECT * FROM public.auction_events WHERE duplicate_of IS NULL;
-CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY, vehicle_id uuid, source_platform text, source_url text, event_status text,
+CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), source_platform text, source_url text, event_status text,
   ended_at timestamptz, sold_at timestamptz, hammer_price numeric, gross_price numeric, net_to_owner numeric,
   price_verification text, source_suspect text[], sale_outcome public.sale_outcome_t);
-CREATE TABLE public.vehicle_lot_class (vehicle_id uuid, lot_class public.lot_class_t, retired_at timestamptz);
+CREATE TABLE public.vehicle_lot_class (vehicle_id uuid REFERENCES public.vehicles(id), lot_class public.lot_class_t, retired_at timestamptz);
 CREATE TABLE public.record_quarantine (tbl text, row_id uuid, released_at timestamptz);
 CREATE TABLE public.low_trust (event_id uuid PRIMARY KEY);
 CREATE INDEX ON public.vehicles (lower(make), year);
