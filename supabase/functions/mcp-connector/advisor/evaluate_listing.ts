@@ -523,6 +523,9 @@ async function analyzePhotos(
   return out;
 }
 
+/** Wait before asking the comparable-sales query again after an error. */
+const COMPS_SAME_QUERY_RETRY_MS = 400;
+
 async function loadCompsForListing(
   deps: EvaluateDeps,
   listing: FetchedListing,
@@ -548,7 +551,10 @@ async function loadCompsForListing(
 
   let rpcRows: unknown = null;
   let rpcErr: { message?: string } | null = null;
-  {
+  // An error here is nearly always the query's own 10 s limit on a cold read. Ask the same question once more, its pages
+  // are then in memory; the wider questions below cost more and are for a model that matched nothing.
+  for (const waitMs of [0, COMPS_SAME_QUERY_RETRY_MS]) {
+    if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
     const res = await sb.rpc("get_comps_combined", {
       p_basis: "hammer",
       p_make: make,
@@ -562,6 +568,7 @@ async function loadCompsForListing(
     });
     rpcRows = res.data;
     rpcErr = res.error;
+    if (!rpcErr) break;
   }
   // A full title model ("Mustang Shelby GT350 Track Package") can match nothing: retry on the model
   // family; the variant and junk filters below keep the cohort honest.
