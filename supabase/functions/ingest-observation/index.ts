@@ -45,7 +45,7 @@ import { RETAINED_VIN_MODE, RETAINED_VIN_METHOD, retainedVinSelector,
 import { RETAINED_VIN_BATCH_MODE, ingestRetainedVinBatch } from "./retainedVinBatch.ts";
 import { ingestBatLive, type BatLiveDiagnostics } from "./batLive.ts";
 import { RETAINED_REPORTED_WORK_MODE, retainedReportedWorkSelector, deriveRetainedReportedWork } from "./retainedReportedWork.ts";
-import { RETAINED_PROPERTY_KEYS, RETAINED_PROPERTY_MODES, RETAINED_INTERIOR_METHOD, retainedInteriorSelector, deriveRetainedInterior } from "./retainedInterior.ts";
+import { RETAINED_PROPERTY_KEYS, RETAINED_PROPERTY_MODES, RETAINED_INTERIOR_METHOD, RETAINED_CUSTODY_SLUGS, retainedInteriorSelector, deriveRetainedInterior } from "./retainedInterior.ts";
 import { RETAINED_LISTING_DRAIN_MODE, drainRetainedListingProperties, RetainedBatchLookups } from "./retainedListingDrain.ts";
 import { drainBatSaleQueue } from "../batch-extract-snapshots/batSaleQueue.ts";
 import { RETAINED_IDENTITY_MODE, retainedIdentitySelector, ingestRetainedIdentity, retainedIdentityStore, RetainedIdentityConflict } from "./retainedIdentity.ts";
@@ -747,7 +747,15 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       const vehicle = await read(`vehicle:${row.vehicle_id}`, () => supabase.from("vehicles").select("id,is_public,deleted_at,listing_kind").eq("id", row.vehicle_id).maybeSingle());
       const source = await read(`source-id:${row.source_id}`, () => supabase.from("observation_sources").select("id,slug,base_trust_score,supported_observations").eq("id", row.source_id).maybeSingle());
       if (vehicle.error || source.error) throw new Error("Retained source qualification unavailable");
-      const derived = deriveRetainedInterior(row, vehicle.data, source.data, input.mode);
+      // A source without its own custody path may be admitted by a retained_listing_source_profiles row. Postgres
+      // decides on the stored row; the selector cannot claim it.
+      let profileAdmitted = false;
+      if (source.data && !RETAINED_CUSTODY_SLUGS.includes(source.data.slug)) {
+        const profile = await read(`profile:${sourceId}`, () => supabase.rpc("retained_listing_profile_admits", { p_source: sourceId }));
+        if (profile.error) throw new Error("Retained source qualification unavailable");
+        profileAdmitted = profile.data === true;
+      }
+      const derived = deriveRetainedInterior(row, vehicle.data, source.data, input.mode, profileAdmitted);
       if (!derived) return new Response(JSON.stringify({ error: "Retained source ineligible" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       batchLookups?.remember(`parent:${sourceId}`, parent);
