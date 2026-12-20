@@ -9,9 +9,9 @@ CREATE ROLE service_role;
 CREATE FUNCTION fixture_id(i int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT md5(i::text)::uuid $$;
 
 CREATE TABLE vehicles (id uuid PRIMARY KEY, year integer, make text, model text, is_public boolean, deleted_at timestamptz);
-CREATE TABLE vehicle_events (id uuid PRIMARY KEY, vehicle_id uuid, final_price numeric, sold_at timestamptz,
+CREATE TABLE vehicle_events (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES vehicles (id), final_price numeric, sold_at timestamptz,
   ended_at timestamptz, source_url text, duplicate_of_event_id uuid);
-CREATE TABLE reported_spend_statements (id uuid PRIMARY KEY, vehicle_id uuid, since_event_id uuid, sell_event_id uuid,
+CREATE TABLE reported_spend_statements (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES vehicles (id), since_event_id uuid, sell_event_id uuid,
   quote text, low_usd numeric, statement_kind text, witness_class text, read_at timestamptz, superseded_by uuid);
 
 -- 1: made money. 2: broke even. 3: lost. 4: private car. 5: deleted car. 6: superseded statement.
