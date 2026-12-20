@@ -1,6 +1,6 @@
 -- A producer can ask what changes the viewer's reading of a sale *before*
 -- commissioning a piece. A comparison is a lead, never a release.
--- Revert: drop function public.film_preproduction(uuid), then table public.film_story_angles.
+-- Revert: drop function public.film_preproduction(uuid), then tables public.film_direction_cues and public.film_story_angles.
 SET lock_timeout = '3s';
 SET statement_timeout = '10s';
 
@@ -43,19 +43,44 @@ VALUES
    'The hammer stood still while the family index climbed.',
    'Match the price cards exactly. Keep them still while the dashed path rises into the empty space above.');
 
+-- These durations are for an editorial read-through. They do not override the
+-- separate maximum spoken words, timing or zone rules on individual cut plans.
+CREATE TABLE public.film_direction_cues (
+  claim_key text NOT NULL,
+  part_key text NOT NULL,
+  preview_ms integer NOT NULL CHECK (preview_ms BETWEEN 1000 AND 30000),
+  sound_cue text NOT NULL CHECK (btrim(sound_cue) <> ''),
+  PRIMARY KEY (claim_key, part_key),
+  FOREIGN KEY (claim_key, part_key) REFERENCES public.film_claim_parts(claim_key, part_key)
+);
+COMMENT ON TABLE public.film_direction_cues IS
+  'One rehearsal duration in milliseconds and proposed sound treatment per registered claim part. Neither recorded audio nor approval.';
+ALTER TABLE public.film_direction_cues ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.film_direction_cues FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.film_direction_cues TO service_role;
+CREATE POLICY film_direction_cues_producer ON public.film_direction_cues FOR SELECT TO service_role USING (true);
+
+INSERT INTO public.film_direction_cues (claim_key, part_key, preview_ms, sound_cue)
+VALUES
+  ('vehicle_hold','sell',6200,'Sound a key click for each date. Keep the second image in silence for one breath.'),
+  ('vehicle_hold','path',7500,'Hold a tone at the resale marker. Move a second tone with the dashed line.'),
+  ('vehicle_hold','bill',9900,'Cut the music on the word that qualifies the amount. Leave room to read it.'),
+  ('vehicle_hold','result',8400,'Pulse once for the central estimate. Spread the tone across the range.'),
+  ('vehicle_hold','limit',6900,'Return to the first key click. Let the last note decay without resolving.');
+
 -- One indexed subject per call, independent of the number of viewers or cuts.
 -- No render, rights, assignment or publishing authority. No side effects on read.
 CREATE FUNCTION public.film_preproduction(p_statement_id uuid)
 RETURNS TABLE (
   statement_id uuid, vehicle_id uuid, subject text, hold_reason text, story_key text,
   hook text, claim_key text, part_ord smallint, part_key text, form_key text,
-  direction text, line text, figure_column text, figure_row uuid, figure_value numeric,
+  direction text, line text, preview_ms integer, sound_cue text, figure_column text, figure_row uuid, figure_value numeric,
   request_key text, request_action text, request_brief text, revision text, basis jsonb
 )
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, public AS $brief$
 WITH source AS MATERIALIZED (
   SELECT s.id, s.vehicle_id, concat_ws(' ',v.year,v.make,v.model) AS subject,
-         s.source_url, s.quote, s.read_at, s.sell_event_id, s.statement_kind,
+         coalesce(nullif(btrim(v.make),''),'car') AS make, s.source_url, s.quote, s.read_at, s.sell_event_id, s.statement_kind,
          s.low_usd, s.high_usd, s.since_event_id, c.claim_key
   FROM public.reported_spend_statements s
   JOIN public.vehicles v ON v.id = s.vehicle_id
@@ -63,7 +88,7 @@ WITH source AS MATERIALIZED (
   WHERE s.id = p_statement_id AND s.superseded_by IS NULL AND s.spend_scope = 'since_purchase'
     AND v.is_public AND v.deleted_at IS NULL AND v.listing_kind = 'vehicle'
 ), checked AS MATERIALIZED (
-  SELECT s.id, s.vehicle_id, s.subject, s.claim_key, s.sell_event_id, s.statement_kind,
+  SELECT s.id, s.vehicle_id, s.subject, s.make, s.claim_key, s.sell_event_id, s.statement_kind,
     h.buy_event_id, h.sell_usd, h.counterfactual_usd, h.hold_cents,
     h.hold_cents_low, h.hold_cents_high, a.story_key, a.hook, a.reveal, a.direction,
     CASE
@@ -87,6 +112,7 @@ WITH source AS MATERIALIZED (
       WHEN a.story_key IS NULL THEN 'no_reversal'
       WHEN NOT EXISTS (
         SELECT 1 FROM public.film_claim_parts cp
+        JOIN public.film_direction_cues dc USING (claim_key,part_key)
         JOIN (VALUES
           (1,'sell','claim_figure','always','none','auction_events.winning_bid'),
           (2,'path','claim_figure','when_measured','counterfactual','vehicle_hold.counterfactual_usd'),
@@ -122,19 +148,20 @@ WITH source AS MATERIALIZED (
     AND a.nominal_sign = sign(h.sell_usd - h.buy_usd)
     AND a.relative_sign = sign(h.sell_usd - h.counterfactual_usd)
 ), parts AS (
-  SELECT c.*, p.part_ord, p.part_key, p.form_key, p.column_key,
+  SELECT c.*, p.part_ord, p.part_key, p.form_key, p.column_key, d.preview_ms, d.sound_cue,
          c.hold_cents_low < 0 AND c.hold_cents_high > 0 AS spans_zero
   FROM checked c
   LEFT JOIN public.film_claim_parts p ON c.reason IS NULL AND p.claim_key = c.claim_key
     AND (p.required = 'always' OR (p.measure = 'counterfactual' AND c.counterfactual_usd IS NOT NULL)
       OR (p.measure = 'hold_cents' AND c.statement_kind = 'total' AND c.hold_cents IS NOT NULL))
+  LEFT JOIN public.film_direction_cues d ON d.claim_key = p.claim_key AND d.part_key = p.part_key
 ), board AS (
   SELECT id AS statement_id, vehicle_id, subject, reason AS hold_reason,
     CASE WHEN reason IS NULL THEN story_key END AS story_key,
     CASE WHEN reason IS NULL THEN hook END AS hook,
     claim_key, part_ord, part_key, form_key,
     CASE part_key
-      WHEN 'sell' THEN 'Match the same car at both auctions by wheel centers. Cut on the gavel. Hold the second hammer before showing the comparison.'
+      WHEN 'sell' THEN 'Match both auction views on the badge head-on or the wheel centers in profile. Cut on the gavel. Hold the second hammer before showing the comparison.'
       WHEN 'path' THEN direction
       WHEN 'bill' THEN 'Isolate the seller’s exact words. Underline the qualifier. Match one named job to a detail shot only if verified. Redact personal details.'
       WHEN 'result' THEN 'Bracket the distance between the endpoints. Divide by the stated total. Widen to the sell-period index band.'
@@ -142,7 +169,11 @@ WITH source AS MATERIALIZED (
         ELSE 'Return to the same detail. Separate the cost of the work from the resale price.' END
     END AS direction,
     CASE part_key
-      WHEN 'sell' THEN 'Watch the same car cross the block twice.'
+      WHEN 'sell' THEN CASE story_key
+        WHEN 'down_above' THEN format('The %s sold for less. What fell even faster?',make)
+        WHEN 'up_below' THEN format('The %s sold for more. How did it fall behind?',make)
+        WHEN 'flat_above' THEN format('Watch the price of this %s. Now watch the date.',make)
+        WHEN 'flat_below' THEN format('The %s price stood still. How did it fall behind?',make) END
       WHEN 'path' THEN reveal
       WHEN 'bill' THEN CASE statement_kind
         WHEN 'at_least' THEN 'The seller gave us a floor. How much more is missing?'
@@ -151,7 +182,7 @@ WITH source AS MATERIALIZED (
       WHEN 'result' THEN 'Here’s the gap per stated dollar. What happens when the benchmark moves?'
       WHEN 'limit' THEN CASE WHEN spans_zero THEN 'Even the sign can change. We can’t price the work from this sale.'
         ELSE 'Would this car have sold for less without the work? The auctions can’t tell us.' END
-    END AS line,
+    END AS line, preview_ms, sound_cue,
     CASE WHEN part_key = 'sell' THEN 'vehicle_events.hammer_price' ELSE column_key END AS figure_column,
     CASE WHEN part_key = 'sell' THEN sell_event_id WHEN column_key IS NOT NULL THEN id END AS figure_row,
     CASE part_key WHEN 'sell' THEN sell_usd WHEN 'path' THEN counterfactual_usd WHEN 'result' THEN hold_cents END AS figure_value,
@@ -168,7 +199,7 @@ WITH source AS MATERIALIZED (
   FROM parts
 )
 SELECT b.statement_id,b.vehicle_id,b.subject,b.hold_reason,b.story_key,b.hook,b.claim_key,
-       b.part_ord,b.part_key,b.form_key,b.direction,b.line,b.figure_column,b.figure_row,
+       b.part_ord,b.part_key,b.form_key,b.direction,b.line,b.preview_ms,b.sound_cue,b.figure_column,b.figure_row,
        b.figure_value,b.request_key,b.request_action,b.request_brief,
        CASE WHEN b.hold_reason IS NULL THEN
          md5(jsonb_agg(to_jsonb(b)) OVER (PARTITION BY b.statement_id ORDER BY b.part_ord

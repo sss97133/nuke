@@ -19,7 +19,7 @@ CREATE TABLE reported_spend_statements(id uuid PRIMARY KEY, vehicle_id uuid REFE
   sell_event_id uuid, statement_kind text, low_usd numeric, since_event_id uuid, superseded_by uuid, spend_scope text, high_usd numeric);
 CREATE TABLE vehicle_events(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), currency_code text, hammer_price numeric, source_url text, rule text);
 CREATE TABLE film_claims(claim_key text PRIMARY KEY, retired_at timestamptz);
-CREATE TABLE film_claim_parts(claim_key text, part_ord smallint, part_key text, form_key text, column_key text, required text, measure text);
+CREATE TABLE film_claim_parts(claim_key text, part_ord smallint, part_key text, form_key text, column_key text, required text, measure text, PRIMARY KEY(claim_key,part_key));
 CREATE TABLE hold_fixture(statement_id uuid, vehicle_id uuid REFERENCES public.vehicles(id), buy_event_id uuid, sell_event_id uuid,
   bought_on date, sold_on date, buy_usd numeric, sell_usd numeric, counterfactual_usd numeric, n_buy int, n_sell int,
   statement_kind text, spend_usd numeric, hold_cents numeric, hold_cents_low numeric, hold_cents_high numeric, unmeasured_reason text);
@@ -56,6 +56,10 @@ SELECT pg_temp.ok('reversal, complete, same revision, two work keys', count(*)=5
 SELECT pg_temp.ok('sell binds exact lot',figure_row=:'sell' AND figure_column='vehicle_events.hammer_price' AND figure_value=90)
   FROM board WHERE part_key='sell';
 SELECT pg_temp.ok('uncertainty visible', line LIKE '%sign%') FROM board WHERE part_key='limit';
+SELECT pg_temp.ok('short read-through',sum(preview_ms)=38900 AND bool_and(sound_cue <> '')) FROM board;
+UPDATE film_direction_cues SET preview_ms=6201 WHERE part_key='sell';
+SELECT pg_temp.ok('cue change invalidates every part',bool_and(revision<>:'original')) FROM board;
+UPDATE film_direction_cues SET preview_ms=6200 WHERE part_key='sell';
 UPDATE reported_spend_statements SET high_usd=80;
 SELECT pg_temp.ok('conflicting total',hold_reason='conflicting_total' AND figure_value IS NULL) FROM board;
 UPDATE reported_spend_statements SET high_usd=NULL;
@@ -87,6 +91,8 @@ UPDATE vehicle_events SET vehicle_id=:'car';
 UPDATE film_claim_parts SET column_key='vehicle_hold.hold_cents' WHERE part_key='path';
 SELECT pg_temp.ok('incorrect unit mapping',hold_reason='check_claim_parts') FROM board;
 UPDATE film_claim_parts SET column_key='vehicle_hold.counterfactual_usd' WHERE part_key='path';
+DELETE FROM film_direction_cues WHERE part_key='limit';
+SELECT pg_temp.ok('missing cue',hold_reason='check_claim_parts') FROM board;
 DELETE FROM film_claim_parts WHERE part_key='limit';
 SELECT pg_temp.ok('lost limit',hold_reason='check_claim_parts') FROM board;
 UPDATE vehicles SET is_public=false;
