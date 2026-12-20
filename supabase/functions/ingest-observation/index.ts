@@ -1089,6 +1089,20 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
+    // A listing written under a (source, extraction_method) pair that a retained_listing_source_profiles row names is
+    // extractor testimony the description parser projects as a retained claim, so only the service role may write it.
+    // Any profile row counts, enabled or not; an error reading the rule fails closed. (20261220171000)
+    if (input.kind === "listing" && input.extraction_method && !RETAINED_CUSTODY_SLUGS.includes(input.source_slug)) {
+      const profileMethod = await supabase.rpc("retained_listing_profile_method", { p_source: source.id, p_method: input.extraction_method });
+      if (profileMethod.error || profileMethod.data === true) {
+        const writer = await authenticateWriter(req);
+        if (!writer.ok || writer.caller.kind !== "service_role") {
+          return new Response(JSON.stringify({ error: "This source's listing capture is written by its extractor only", writes: 0 }),
+            { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        }
+      }
+    }
+
     // This existing source's new capability is restricted to the protected
     // report selector, including service callers; generic activity is broader.
     if (source.id === "4cdc735c-f117-42f2-889f-ba33805639a5" && input.kind === "activity" && !retainedReportedWork) {

@@ -15,6 +15,7 @@
 --    row, so tightening a profile left graded verdicts looking fresh. The profile row joins the v2 fingerprint (every
 --    profile-admitted projection is graded after this, so v2); concat_ws drops the NULL for a source with no profile,
 --    so existing fingerprints do not change. v1 stays byte-identical to retained_projection_input_fps.
+-- 6. Writers. A profile-named (source, extraction_method) listing is written by the service role only (see below).
 -- 4. Grants. The four control tables added today were created without explicit RLS or REVOKE in these files.
 --    In production RLS was already on with no policies (checked 15:22 UTC), so anon and authenticated could not
 --    read or change rows; this states it in the migration so other environments match.
@@ -213,3 +214,17 @@ AS $function$
      AND o.extraction_method = 'retained_listing_property_projection_v1'
 $function$;
 REVOKE ALL ON FUNCTION public.retained_projection_input_fps_v(uuid[], boolean) FROM PUBLIC, anon, authenticated;
+
+-- 6. Writers. ingest-observation took extraction_method from any signed-in caller, so a caller could write a listing
+--    under a profile's (source, method) pair and have it projected as extractor testimony. The function now asks this
+--    and lets only the service role write such a pair (any profile row, enabled or not).
+CREATE OR REPLACE FUNCTION public.retained_listing_profile_method(p_source uuid, p_method text)
+ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' SET statement_timeout TO '3s'
+AS $function$
+  SELECT EXISTS (SELECT 1 FROM public.retained_listing_source_profiles f
+                   JOIN public.observation_sources s ON s.slug = f.source_slug
+                  WHERE s.id = p_source AND f.extraction_method = p_method);
+$function$;
+COMMENT ON FUNCTION public.retained_listing_profile_method(uuid, text) IS 'ingest-observation asks this before a generic listing write: true when a retained_listing_source_profiles row names the pair, so only the service role may write it. 2026-12-20.';
+REVOKE ALL ON FUNCTION public.retained_listing_profile_method(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retained_listing_profile_method(uuid, text) TO service_role;
