@@ -152,18 +152,19 @@ const ref = (id: string, label?: string) => {
   return `<a href="${escapeHtml(c.href)}">${escapeHtml(label ?? c.title)}</a>`;
 };
 
-export const NUKE_CLAIM_LOCKSTEP: { phrase: string; files: string[] }[] = [
+/** `phrase` is what the page says; `source` is the name to find in the files when the code's word differs from the page's. */
+export const NUKE_CLAIM_LOCKSTEP: { phrase: string; source?: string; files: string[] }[] = [
   { phrase: 'Not a price guide', files: ['nuke_frontend/src/pages/About.tsx', 'nuke_frontend/src/lib/trustFaces.ts'] },
   { phrase: 'Not a marketplace', files: ['nuke_frontend/src/pages/About.tsx', 'nuke_frontend/src/lib/trustFaces.ts'] },
   { phrase: 'nothing is listed or sold', files: ['nuke_frontend/src/pages/About.tsx'] },
   { phrase: 'sensors, never sources', files: ['docs/POSITIONING.md', 'nuke_frontend/src/lib/trustFaces.ts'] },
   { phrase: 'Asking prices are not sales', files: ['supabase/functions/mcp-connector/advisor/tools.ts'] },
   { phrase: 'capped at 0.6', files: ['supabase/functions/mcp-connector/advisor/tools.ts', 'nuke_frontend/src/lib/trustFaces.ts'] },
-  { phrase: 'valuation_by_ymm', files: ['nuke_frontend/src/lib/productFaces.ts'] },
+  { phrase: 'sale results Nuke recorded from Bring a Trailer', source: 'valuation_by_ymm', files: ['nuke_frontend/src/lib/productFaces.ts'] },
   { phrase: 'Condition and equipment are not matched', files: ['nuke_frontend/src/lib/productFaces.ts', 'nuke_frontend/src/pages/Valuation.tsx'] },
-  { phrase: 'evaluate_listing', files: ['supabase/functions/mcp-connector/advisor/tools.ts'] },
-  { phrase: 'Bring a Trailer URLs only', files: ['nuke_frontend/src/lib/productFaces.ts'] },
-  { phrase: 'market_sources_read', files: ['nuke_frontend/src/lib/trustFaces.ts'] },
+  { phrase: 'listing check', source: 'evaluate_listing', files: ['supabase/functions/mcp-connector/advisor/tools.ts'] },
+  { phrase: 'Bring a Trailer links only', source: 'Bring a Trailer URLs only', files: ['nuke_frontend/src/lib/productFaces.ts'] },
+  { phrase: 'by the lots Nuke holds', source: 'market_sources_read', files: ['nuke_frontend/src/lib/trustFaces.ts'] },
   { phrase: '/evidence.md', files: ['nuke_frontend/src/lib/trustFaces.ts'] },
 ];
 
@@ -252,8 +253,8 @@ function hagertyFace(): FacePage {
     `<p>${ref('hagerty-valuation-tool')} says the tool uses “four different condition classifications for every rated vehicle.”</p>` +
     `<p>${ref('hagerty-insurance')} presents “Classic and collector car insurance,” with insurance services administered by Hagerty Insurance Agency, LLC.</p></section>` +
     `<section><h2>What Nuke does</h2>` +
-    `<p>Nuke’s <a href="${SITE}/about">About</a> page says it is not a price guide and not a marketplace: nothing is listed or sold here. It does not sell insurance. Language and vision models are sensors, never sources, as stated in <a href="https://github.com/sss97133/nuke/blob/main/docs/POSITIONING.md">docs/POSITIONING.md</a>.</p>` +
-    `<p>The <a href="${SITE}/valuation">valuation</a> page calls <code>valuation_by_ymm</code> against recorded Bring a Trailer sold-result snapshots. Condition and equipment are not matched. Advisor instructions say asking prices are not sales, and confidence is capped at 0.6 until a published sale backtest justifies more. Predictions that have been graded are published in the daily table at <a href="${SITE}/evidence.md">/evidence.md</a> and on About when that file can be read. Methodology is at <a href="${SITE}/methodology">/methodology</a>.</p></section>` +
+    `<p>Nuke’s <a href="${SITE}/about">About</a> page says it is not a price guide and not a marketplace: nothing is listed or sold here. It does not sell insurance. AI models are sensors, never sources: they can read a photo or a page, and the fact is still credited to that photo or page (<a href="https://github.com/sss97133/nuke/blob/main/docs/POSITIONING.md">how Nuke describes itself</a>).</p>` +
+    `<p>The <a href="${SITE}/valuation">valuation</a> page uses sale results Nuke recorded from Bring a Trailer. Condition and equipment are not matched. Asking prices are not sales, and confidence is capped at 0.6 out of 1 until a published test against real sales justifies more. Predictions that have been graded are published in the daily table at <a href="${SITE}/evidence.md">/evidence.md</a> and on About when that file can be read. Methodology is at <a href="${SITE}/methodology">/methodology</a>.</p></section>` +
     `<section><h2>What this page does not claim</h2>` +
     `<p>It does not claim that Hagerty does or does not publish an error table; none was found on the pages cited here. It does not treat asking prices as sales on either side. It does not compare the number of vehicles in the Hagerty guide with the number of observations Nuke holds.</p></section>` +
     HAGERTY_FAQS.map((f) => `<section><h2>${escapeHtml(f.q)}</h2><p>${escapeHtml(f.a)}</p></section>`).join('') +
@@ -284,7 +285,7 @@ function classicFace(): FacePage {
     `<p>${ref('classic-cmb')} defines CMB as the “CLASSIC.COM Market Benchmark,” says Average Price is “the mean sale price for a group of sold listings,” notes that CMB is calculated “placing greater weight on more recent transactions,” and states: “Neither figure should be used as the exact value of a specific vehicle.”</p>` +
     `<p>${ref('classic-valuation')} says: “Values are updated every day based on sale prices from over 600 auctions and dealers around the world.” That wording is from the page as fetched on ${COMPARE_FETCHED_ON}.</p></section>` +
     `<section><h2>What Nuke does</h2>` +
-    `<p>Nuke is not a marketplace: nothing is listed or sold here. Sources are ranked on <a href="${SITE}/sources">/sources</a> by the lots Nuke holds, using <code>market_sources_read</code>. Year-cohort pages and <a href="${SITE}/valuation">/valuation</a> show recorded sold prices (valuation_by_ymm is Bring a Trailer sold-result snapshots; condition and equipment are not matched). The Asset Advisor cites sources and caps confidence at 0.6 until a published sale backtest justifies more. Asking prices are not sales.</p></section>` +
+    `<p>Nuke is not a marketplace: nothing is listed or sold here. Sources are ranked on <a href="${SITE}/sources">/sources</a> by the lots Nuke holds. The pages for one model and year and <a href="${SITE}/valuation">/valuation</a> show recorded sold prices; the valuation page uses Bring a Trailer results only, and condition and equipment are not matched. The Asset Advisor cites its sources and caps its confidence at 0.6 out of 1 until a published test against real sales justifies more. Asking prices are not sales.</p></section>` +
     `<section><h2>What this page does not claim</h2>` +
     `<p>It does not repeat unsourced coverage superlatives, and it does not compare source counts with Nuke’s held-lot counts, because those are not the same unit.</p></section>` +
     CLASSIC_FAQS.map((f) => `<section><h2>${escapeHtml(f.q)}</h2><p>${escapeHtml(f.a)}</p></section>`).join('') +
@@ -295,7 +296,7 @@ function classicFace(): FacePage {
 const BAT_FAQS: { q: string; a: string }[] = [
   {
     q: 'Does Nuke replace Bring a Trailer auction results?',
-    a: 'No. Bring a Trailer is an online vehicle auction platform, and its About page says all auction results are published in a comprehensive, searchable database visible to everyone. Nuke is not an auction house. It treats Bring a Trailer as a source: /valuation and evaluate_listing work from recorded or live BaT listings, and evaluate_listing currently accepts Bring a Trailer URLs only.',
+    a: 'No. Bring a Trailer is an online vehicle auction platform, and its About page says all auction results are published in a comprehensive, searchable database visible to everyone. Nuke is not an auction house. It treats Bring a Trailer as a source: the valuation page and the listing check work from recorded or live Bring a Trailer listings, and the listing check currently accepts Bring a Trailer links only.',
   },
 ];
 
@@ -314,7 +315,7 @@ function batFace(): FacePage {
     `<p>${ref('bat-about')} states: “Bring a Trailer is an online vehicle auction platform and enthusiast community.” It says “We curate every vehicle that we list,” and: “All auction results are published in a comprehensive, searchable database that’s visible to everyone for all time.”</p>` +
     `<p>${ref('bat-results')} was headed “View 275,777 Completed Auctions” when fetched on ${COMPARE_FETCHED_ON}. That is a count from BaT’s page on that day, not a count of rows Nuke holds.</p></section>` +
     `<section><h2>What Nuke does</h2>` +
-    `<p>Nuke is not a marketplace and not an auction platform: nothing is listed or sold here. Bring a Trailer appears as a source on the <a href="${SITE}/sources">sources board</a> (<code>market_sources_read</code>). The <a href="${SITE}/valuation">valuation</a> page reports recorded Bring a Trailer sold-result snapshots via <code>valuation_by_ymm</code>; condition and equipment are not matched. The Asset Advisor tool evaluate_listing currently accepts Bring a Trailer URLs only, as documented on <a href="${SITE}/mcp-advisor">/mcp-advisor</a>.</p></section>` +
+    `<p>Nuke is not a marketplace and not an auction platform: nothing is listed or sold here. Bring a Trailer appears as a source on the <a href="${SITE}/sources">sources board</a>. The <a href="${SITE}/valuation">valuation</a> page reports sale results Nuke recorded from Bring a Trailer; condition and equipment are not matched. The Asset Advisor’s listing check currently accepts Bring a Trailer links only, as documented on <a href="${SITE}/mcp-advisor">/mcp-advisor</a>.</p></section>` +
     `<section><h2>What this page does not claim</h2>` +
     `<p>It does not equate BaT’s completed-auction heading with Nuke’s held-lot count, and it does not restate buyer-fee percentages from pages that were not used as citations here.</p></section>` +
     BAT_FAQS.map((f) => `<section><h2>${escapeHtml(f.q)}</h2><p>${escapeHtml(f.a)}</p></section>`).join('') +
