@@ -18,6 +18,14 @@ test('years and a budget leave the words', () => {
   assert.deepEqual(parseBoundsQuery('1973 Porsche 911 over $50,000'), { words: '1973 Porsche 911', priceMin: 50000 });
 });
 
+test('one-sided years, and "for sale" beside a limit', () => {
+  assert.deepEqual(parseBoundsQuery('manual pickup truck before 1980 for sale'), { words: 'manual pickup truck', yearMax: 1979 });
+  assert.deepEqual(parseBoundsQuery('pre-1974 Porsche 911'), { words: 'Porsche 911', yearMax: 1973 });
+  assert.deepEqual(parseBoundsQuery('Ferrari after 1990 under 100k'), { words: 'Ferrari', yearMin: 1991, priceMax: 100000 });
+  assert.deepEqual(parseBoundsQuery('BMW since 1990 before 2000'), { words: 'BMW', yearMin: 1990, yearMax: 1999 });
+  for (const q of ['mustang for sale', 'before 1980', 'Prelude 1990', 'Postal jeep 1980']) assert.equal(parseBoundsQuery(q), null, q);
+});
+
 test('price ranges', () => {
   assert.deepEqual(parseBoundsQuery('mustang $20k-30k'), { words: 'mustang', priceMin: 20000, priceMax: 30000 });
   assert.deepEqual(parseBoundsQuery('mustang 20-30k'), { words: 'mustang', priceMin: 20000, priceMax: 30000 });
