@@ -28,7 +28,10 @@ COMMENT ON COLUMN public.sale_day_end_clock.evidence IS 'What was counted to set
 COMMENT ON COLUMN public.sale_day_end_clock.set_at IS 'When the rule was written.';
 ALTER TABLE public.sale_day_end_clock ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.sale_day_end_clock FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.sale_day_end_clock TO service_role;
+-- /auctions reads vehicle_events itself, so it reads the rule too; the rows hold nothing private.
+GRANT SELECT ON public.sale_day_end_clock TO anon, authenticated, service_role;
+DROP POLICY IF EXISTS sale_day_end_clock_read ON public.sale_day_end_clock;
+CREATE POLICY sale_day_end_clock_read ON public.sale_day_end_clock FOR SELECT TO anon, authenticated USING (true);
 
 INSERT INTO public.sale_day_end_clock (source_platform, time_zone, day_clock, evidence) VALUES
   ('rm-sothebys', 'UTC', '12:00', '2026-12-20: 259 upcoming lots, 6 distinct ends, all 12:00 UTC'),

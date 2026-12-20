@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { publicFact, publicIdentity, publicSourceFavicon, publicSourceName, publicTimeLeft } from '../lib/publicCopy';
 import { useIsPublicViewer } from '../lib/publicCopy/useIsPublicViewer';
 import { resolveCurrencyCode } from '../utils/currency';
+import { saleDayOf, saleDayText, type SaleDayRule } from '../lib/saleDay';
 import '../styles/unified-design-system.css';
 import '../styles/auction-card.css';
 import { AuctionFlow } from './market/AuctionFlow';
@@ -58,6 +59,8 @@ export interface MarketplaceAuction {
   platform: string;
   source_url: string | null;
   end_time: string | null;
+  /** Set when the house gave a sale day and no hour: end_time then orders the lot but is not a closing time. */
+  sale_day?: string | null;
   current_price_cents: number | null;
   currency_code: string | null;
   bid_count: number | null;
@@ -183,6 +186,10 @@ export default function AuctionMarketplace() {
       // 1. External auctions from vehicle_events — real auction platforms only. A lot is live while its end time
       // is ahead: event_status 'active' alone also matched 2,924 BaT lots that ended without a status update
       // (2026-10-14). PostgREST returns at most 1,000 rows a request, so page by end time.
+      // Started here and awaited after the lots, so it adds no wait; without it every end reads as a time, as before.
+      const saleDayRules: Promise<SaleDayRule[]> = Promise.resolve(
+        supabase.from('sale_day_end_clock').select('source_platform, time_zone, day_clock'),
+      ).then(({ data }) => (data as SaleDayRule[] | null) ?? [], () => []);
       const events: any[] = [];
       for (let from = 0; from < 3000; from += 1000) {
         const { data: page } = await supabase
@@ -210,6 +217,7 @@ export default function AuctionMarketplace() {
 
       if (events) {
         const nowMs = Date.now();
+        const dayRules = await saleDayRules;
         for (const ev of events as any[]) {
           const platform = ev.source_platform;
           const v = ev.vehicle;
@@ -259,6 +267,7 @@ export default function AuctionMarketplace() {
             source_observed_at: ev.source_observed_at ?? null,
             source_url: ev.source_url ?? null,
             end_time: endMs !== null ? endDate!.toISOString() : null,
+            sale_day: endMs !== null ? saleDayOf(dayRules, platform, endDate!.toISOString()) : null,
             current_price_cents: Number.isFinite(priceCents) && priceCents! > 0 ? priceCents : null,
             currency_code: currCode,
             bid_count: typeof ev.bid_count === 'number' ? ev.bid_count : null,
@@ -483,7 +492,7 @@ export default function AuctionMarketplace() {
   const endingNow = useMemo(() => {
     const now = nowTick;
     return filtered.filter(a => {
-      if (!a.end_time) return false;
+      if (!a.end_time || a.sale_day) return false;
       const diff = new Date(a.end_time).getTime() - now;
       return diff > 0 && diff <= TWO_HOURS_MS;
     }).sort((a, b) => new Date(a.end_time!).getTime() - new Date(b.end_time!).getTime());
@@ -844,8 +853,9 @@ export function AuctionCard({ auction, now }: { auction: MarketplaceAuction; now
   const endMs = auction.end_time ? new Date(auction.end_time).getTime() : null;
   const diffMs = endMs !== null ? endMs - now : null;
   const ended = diffMs !== null && diffMs <= 0;
-  const timeLeft = publicTimeLeft(auction.end_time, now) ?? 'No end time';
-  const timeColor = getTimeColor(diffMs);
+  const onDay = !ended && auction.sale_day ? auction.sale_day : null;
+  const timeLeft = onDay ? saleDayText(onDay) : publicTimeLeft(auction.end_time, now) ?? 'No end time';
+  const timeColor = getTimeColor(onDay ? null : diffMs);
 
   const status = String(auction.status ?? '').toLowerCase();
   const priceLabel = !ended ? 'Current bid' : status === 'sold' ? 'Sold for' : 'High bid';

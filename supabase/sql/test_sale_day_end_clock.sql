@@ -46,6 +46,7 @@ BEGIN
     n := n + 1;
   END LOOP;
   IF n <> 14 THEN RAISE EXCEPTION 'checked % of 14', n; END IF;
+  IF (SELECT count(*) FROM public.sale_day_end_clock) <> 3 THEN RAISE EXCEPTION 'a visitor does not read the three rules'; END IF;
 END $$;
 RESET ROLE;
 DO $$ BEGIN
@@ -53,8 +54,8 @@ DO $$ BEGIN
              UNION ALL (SELECT list, lot, rest FROM pg_temp.lots() EXCEPT ALL SELECT list, lot, rest FROM was)) THEN
     RAISE EXCEPTION 'something other than record_date changed';
   END IF;
-  IF has_table_privilege('anon', 'public.sale_day_end_clock', 'SELECT') OR has_function_privilege('anon', 'public.event_end_text(text,timestamptz)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'the rule table or helper is open to a visitor';
+  IF has_table_privilege('anon', 'public.sale_day_end_clock', 'INSERT, UPDATE, DELETE') OR has_function_privilege('anon', 'public.event_end_text(text,timestamptz)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'a visitor can write the rules or call the helper';
   END IF;
 END $$;
 \echo 'ok: sale day end clock'
