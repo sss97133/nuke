@@ -25,7 +25,8 @@
  * The subscription path splits one summary in two so the model call can run elsewhere (the owner's Claude
  * subscription, driven by scripts/comment-summary-subscription.sh). "prepare" returns the owed lots' prompts and
  * calls no model. "store" takes {vehicle_ids: [one id], model, text}: the model's answer for that lot. It rebuilds
- * the same comment set, applies the same quote check and writes the same row, marked written_via "subscription".
+ * the same comment set, applies the same quote check and writes the same row, marked written_via "subscription", or
+ * "batch" when the caller passes via: "batch" (scripts/comment-summary-batch.mjs, the half-price Message Batches API).
  * A call never chains another call: a schedule decides how often a bounded batch runs.
  */
 
@@ -183,6 +184,8 @@ Deno.serve(async (req) => {
       }
       if (!DISCOVERY_MODELS.includes(body.model)) return jsonResponse({ error: "store needs a model from DISCOVERY_MODELS" }, 400);
     }
+    // How a handed-in answer was produced, stored with the row: the owner's subscription, or the Message Batches API.
+    const suppliedVia = body.via === "batch" ? "batch" : "subscription";
     const usage = { input_tokens: 0, output_tokens: 0, calls: 0 };
 
     // Candidates: lots that ended inside the window (settled at least 30 minutes ago) and whose vehicle has no
@@ -253,7 +256,7 @@ Deno.serve(async (req) => {
 
       const chunk = vehiclesToProcess.slice(i, i + PARALLEL);
       if (creditExhausted) break;
-      const promises = chunk.map(v => processVehicle(supabase, v, anthropicKey, maxCommentChars, { model, dryRun, usage, prepareOnly, suppliedText }));
+      const promises = chunk.map(v => processVehicle(supabase, v, anthropicKey, maxCommentChars, { model, dryRun, usage, prepareOnly, suppliedText, suppliedVia }));
       const settled = await Promise.allSettled(promises);
 
       for (let j = 0; j < settled.length; j++) {
@@ -293,7 +296,7 @@ async function processVehicle(
   anthropicKey: string,
   maxChars: number,
   run: { model: string; dryRun: boolean; usage: { input_tokens: number; output_tokens: number; calls: number };
-    prepareOnly?: boolean; suppliedText?: string | null },
+    prepareOnly?: boolean; suppliedText?: string | null; suppliedVia?: string },
 ): Promise<{ success: boolean; sample?: any; error?: string }> {
   try {
     // Get comments for this vehicle — try auction_comments first (BaT), then vehicle_observations (Hagerty)
@@ -437,7 +440,7 @@ async function processVehicle(
     }
 
     discovered.comments_analyzed = count;
-    if (run.suppliedText != null) discovered.written_via = "subscription";
+    if (run.suppliedText != null) discovered.written_via = run.suppliedVia ?? "subscription";
 
     // Extract top-level fields for quick access
     const sentiment = discovered.sentiment?.overall || null;
