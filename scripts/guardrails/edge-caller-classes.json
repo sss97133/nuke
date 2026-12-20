@@ -803,6 +803,14 @@
     "extract-sbx-wayback": {
       "class": "service",
       "reason": "no end-user caller; called only by the sbx-wayback-batch cron with the service key, and it calls requireAdminOrService (2026-12-10)"
+    },
+    "onboard-dealer-feeds": {
+      "class": "service",
+      "reason": "scheduled discovery job (cron, service key); no end-user caller (2026-12-20)"
+    },
+    "discover-osm-places": {
+      "class": "service",
+      "reason": "scheduled discovery job (cron, service key); no end-user caller (2026-12-20)"
     }
   }
 }
