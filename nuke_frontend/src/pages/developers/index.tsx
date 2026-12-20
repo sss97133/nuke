@@ -365,9 +365,11 @@ function OverviewSection() {
   } | null>(null);
 
   useEffect(() => {
-    fetch(`${SUPABASE_URL}/functions/v1/db-stats`)
-      .then(r => r.json())
+    fetch(`${SUPABASE_URL}/functions/v1/db-stats?counts=1`)
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`db-stats ${r.status}`))))
       .then((d) => {
+        // A read without its counts shows no bar, never a row of zeros.
+        if (!(d?.vehicles > 0 && d?.images > 0 && d?.observations > 0 && d?.details?.auctions?.total > 0)) return;
         const fmtK = (n: number) => n >= 1_000_000
           ? (Math.floor(n / 100_000) / 10).toFixed(1) + 'M'
           : Math.floor(n / 1_000) + 'K';

@@ -510,12 +510,11 @@ export default function Valuation() {
           }}>Try a benchmark</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {[
-              { year: '1989', make: 'Ferrari', model: '328' },
-              { year: '1969', make: 'Chevrolet', model: 'Camaro' },
-              { year: '1995', make: 'Toyota', model: 'Land Cruiser' },
-              { year: '2015', make: 'Porsche', model: '911' },
-              { year: '1965', make: 'Shelby', model: 'Cobra' },
+              // Each returned a median signed out on 2026-12-20 (10 or more qualified sales); five of the six before them did not.
+              { year: '2005', make: 'Ford', model: 'GT' },
+              { year: '1972', make: 'Chevrolet', model: 'C10' },
               { year: '2002', make: 'BMW', model: 'Z8' },
+              { year: '1988', make: 'BMW', model: 'M3' },
             ].map((p) => (
               <button
                 key={`${p.year}-${p.make}-${p.model}`}
