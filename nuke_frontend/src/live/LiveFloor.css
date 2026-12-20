@@ -44,3 +44,11 @@
 :root[data-theme="light"] .live-floor__source-logo--light {
   filter: invert(1) hue-rotate(180deg);
 }
+
+.live-floor__auctions {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  font-size: 14px;
+}
