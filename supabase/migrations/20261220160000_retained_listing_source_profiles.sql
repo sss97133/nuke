@@ -12,6 +12,9 @@
 -- retained_listing_profile_admits for sources without their own custody path. Sources whose base trust is under 0.6
 -- (eBay 0.50, Craigslist 0.40, Barn Finds 0.55, Facebook listings 0.40-0.45) stay out by the trust rule, not by omission.
 -- Existing rows heal through the standing sweep retained-listing-profile-enqueue, which calls the same enqueue.
+-- Install paused: profiles land disabled and no sweep is scheduled. supabase-deploy.yml calls
+-- activate_retained_listing_source_profiles() after it deploys ingest-observation, so no work row is queued for a
+-- function that would refuse it.
 -- Revert: UPDATE retained_listing_source_profiles SET enabled=false; unschedule the sweep.
 
 CREATE TABLE IF NOT EXISTS public.retained_listing_source_profiles (
@@ -31,9 +34,9 @@ COMMENT ON COLUMN public.retained_listing_source_profiles.basis IS 'Why the extr
 COMMENT ON COLUMN public.retained_listing_source_profiles.enabled IS 'false stops new admissions; rows already projected stay.';
 COMMENT ON COLUMN public.retained_listing_source_profiles.created_at IS 'When the profile landed.';
 
-INSERT INTO public.retained_listing_source_profiles (source_slug, extraction_method, url_pattern, basis) VALUES
+INSERT INTO public.retained_listing_source_profiles (source_slug, extraction_method, url_pattern, basis, enabled) VALUES
   ('cars-and-bids', 'cab_v2_api', '^https://carsandbids[.]com/auctions/[A-Za-z0-9]+/[^/?#]+/?$',
-   'C&B API listing capture, confidence 0.85, named spec fields from the publisher''s own fact table; 5 Corvette samples read 2026-12-20 (colour, interior, 6.2L V8, Manual, 17-character VIN)')
+   'C&B API listing capture, confidence 0.85, named spec fields from the publisher''s own fact table; 5 Corvette samples read 2026-12-20 (colour, interior, 6.2L V8, Manual, 17-character VIN)', false)
 ON CONFLICT (source_slug, extraction_method) DO NOTHING;
 
 UPDATE public.observation_sources
@@ -121,9 +124,22 @@ BEGIN
 END $function$;
 COMMENT ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) IS 'Standing sweep: walks each enabled retained_listing_source_profiles source by source_identifier and hands listing observations to enqueue_retained_listing_properties (the same call the insert trigger makes). Idempotent: work rows are ON CONFLICT DO NOTHING. 2026-12-20.';
 
-SELECT cron.schedule('retained-listing-profile-enqueue', '* * * * *',
-  $$SET client_min_messages = error; SET statement_timeout = '50s'; SET lock_timeout = '2s'; SELECT public.retained_listing_profile_enqueue_tick(200);$$);
-SELECT public.job_registry_register('retained-listing-profile-enqueue', 'data-backfill',
-  'Hands listing observations of every enabled retained_listing_source_profiles source to enqueue_retained_listing_properties; standing sweep.',
-  50000, 60, 0.2, interval '1 hour', 0.05, 'enqueue is capped at 500 ids and 5 s per call', 'data-backfill thread', false, 3,
-  'supabase/migrations/20261220160000_retained_listing_source_profiles.sql');
+CREATE OR REPLACE FUNCTION public.activate_retained_listing_source_profiles()
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public','pg_temp'
+AS $function$
+DECLARE v_n int;
+BEGIN
+  UPDATE public.retained_listing_source_profiles SET enabled = true WHERE NOT enabled;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  PERFORM cron.schedule('retained-listing-profile-enqueue', '* * * * *',
+    $c$SET client_min_messages = error; SET statement_timeout = '50s'; SET lock_timeout = '2s'; SELECT public.retained_listing_profile_enqueue_tick(200);$c$);
+  PERFORM public.job_registry_register('retained-listing-profile-enqueue', 'data-backfill',
+    'Hands listing observations of every enabled retained_listing_source_profiles source to enqueue_retained_listing_properties; standing sweep.',
+    50000, 60, 0.2, interval '1 hour', 0.05, 'enqueue is capped at 500 ids and 5 s per call', 'data-backfill thread', false, 3,
+    'supabase/migrations/20261220160000_retained_listing_source_profiles.sql');
+  RETURN jsonb_build_object('profiles_enabled', v_n, 'sweep', 'retained-listing-profile-enqueue');
+END $function$;
+COMMENT ON FUNCTION public.activate_retained_listing_source_profiles() IS 'Called by supabase-deploy.yml after ingest-observation is deployed: enables the profile rows and schedules their standing enqueue sweep. Idempotent. 2026-12-20.';
+REVOKE ALL ON FUNCTION public.activate_retained_listing_source_profiles() FROM PUBLIC, anon, authenticated;
+
+REVOKE ALL ON FUNCTION public.retained_listing_profile_enqueue_tick(integer) FROM PUBLIC, anon, authenticated;
