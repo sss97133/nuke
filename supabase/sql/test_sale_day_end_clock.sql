@@ -1,7 +1,8 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_sale_day_end_clock -f this-file.sql
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic rows in an empty throwaway database; the included contract refuses any other.
 -- Contract for 20261220212000_sale_day_end_clock.sql, on top of the source page reader's window contract:
---   * a lot whose house gave only a day reads as that day, in the house's zone, summer and winter;
+--   * a lot whose house gave only a day reads as that day, in the house's zone, summer and winter; Mecum at either of
+--     its two clocks (20261220221500);
 --   * the same house at any other clock, and any other house at that clock, keep the stored time;
 --   * both of the reader's lists say the same, signed out, and only record_date changes.
 \ir test_market_source_landing_window.sql
@@ -17,7 +18,8 @@ INSERT INTO public.vehicle_events (source_platform, created_at, event_type, even
   ('rm-sothebys', now() - interval '1 minute', 'auction', 'pending', 'rm-hour', '2027-01-29 15:30Z', '{}'),
   ('mecum', now() - interval '1 minute', 'auction', 'upcoming', 'mecum-winter', '2027-01-08 06:00Z', '{}'),
   ('mecum', now() - interval '1 minute', 'auction', 'upcoming', 'mecum-summer', '2027-05-15 05:00Z', '{}'),
-  ('mecum', now() - interval '1 minute', 'auction', 'upcoming', 'mecum-hour', '2027-01-08 05:00Z', '{}'),
+  ('mecum', now() - interval '1 minute', 'auction', 'upcoming', 'mecum-winter-five', '2027-01-06 05:00Z', '{}'),
+  ('mecum', now() - interval '1 minute', 'auction', 'upcoming', 'mecum-hour', '2027-01-08 03:30Z', '{}'),
   ('broad_arrow', now() - interval '1 minute', 'auction', 'upcoming', 'ba-day', '2027-03-05 00:00Z', '{}'),
   ('bat', now() - interval '1 minute', 'auction', 'active', 'bat-noon', '2027-01-29 12:00Z', '{}');
 
@@ -28,6 +30,8 @@ GRANT USAGE ON SCHEMA public TO anon;
 CREATE TEMP TABLE was AS SELECT * FROM pg_temp.lots();
 \ir ../migrations/20261220212000_sale_day_end_clock.sql
 \ir ../migrations/20261220212000_sale_day_end_clock.sql
+\ir ../migrations/20261220221500_sale_day_end_clock_mecum_clocks.sql
+\ir ../migrations/20261220221500_sale_day_end_clock_mecum_clocks.sql
 
 SET ROLE anon;
 DO $$
@@ -35,7 +39,7 @@ DECLARE r record; n int := 0;
 BEGIN
   FOR r IN SELECT w.lot, w.want, s.src FROM (VALUES
       ('rm-day', 'rm-sothebys', '2027-01-29'), ('rm-hour', 'rm-sothebys', timestamptz '2027-01-29 15:30Z'::text),
-      ('mecum-winter', 'mecum', '2027-01-08'), ('mecum-summer', 'mecum', '2027-05-15'), ('mecum-hour', 'mecum', timestamptz '2027-01-08 05:00Z'::text),
+      ('mecum-winter', 'mecum', '2027-01-08'), ('mecum-summer', 'mecum', '2027-05-15'), ('mecum-winter-five', 'mecum', '2027-01-06'), ('mecum-hour', 'mecum', timestamptz '2027-01-08 03:30Z'::text),
       ('ba-day', 'broad_arrow', '2027-03-05'), ('bat-noon', 'bat', timestamptz '2027-01-29 12:00Z'::text)) w(lot, src, want),
       LATERAL (VALUES (NULL::text), (w.src)) s(src) LOOP
     IF (SELECT array_agg(x ->> 'record_date') FROM jsonb_array_elements(public.market_source_landing_read(r.src) -> 'recent') x WHERE x ->> 'lot' = r.lot)
@@ -45,8 +49,8 @@ BEGIN
     END IF;
     n := n + 1;
   END LOOP;
-  IF n <> 14 THEN RAISE EXCEPTION 'checked % of 14', n; END IF;
-  IF (SELECT count(*) FROM public.sale_day_end_clock) <> 3 THEN RAISE EXCEPTION 'a visitor does not read the three rules'; END IF;
+  IF n <> 16 THEN RAISE EXCEPTION 'checked % of 16', n; END IF;
+  IF (SELECT count(*) FROM public.sale_day_end_clock) <> 4 THEN RAISE EXCEPTION 'a visitor does not read the four rules'; END IF;
 END $$;
 RESET ROLE;
 DO $$ BEGIN
