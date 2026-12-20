@@ -575,8 +575,11 @@ export function useSearchPage() {
         if (filters.transmission === 'automatic' && !t.includes('auto')) return false;
         if (filters.transmission === 'manual' && !(t.includes('manual') || t.includes('stick') || /[3-6]-speed/.test(t))) return false;
       }
-      if (filters.listingStatus === 'for_sale' && !m.is_for_sale) return false;
-      if (filters.listingStatus === 'sold' && m.is_for_sale !== false) return false;
+      // The search function's own scope rule (inVehicleScope): it sends sale_status and auction_status, never is_for_sale.
+      // The VIN and id lookups send is_for_sale, and an explicit answer there wins.
+      if (filters.listingStatus === 'for_sale' && !(m.is_for_sale
+        ?? (m.sale_status === 'available' || m.auction_status === 'active' || m.auction_status === 'live'))) return false;
+      if (filters.listingStatus === 'sold' && m.sale_status !== 'sold') return false;
 
       return true;
     });
