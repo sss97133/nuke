@@ -9,6 +9,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { candidatePage, preservePrimaryPage, MAX_SEARCH_OFFSET, type VehicleSource } from './pagination.ts';
 import { parseRegionQuery, stateCode, type RegionQuery } from './regionQuery.ts';
+import { parseBoundsQuery } from './boundsQuery.ts';
 import { listingUrlKeys } from './listingUrl.ts';
 
 // Only a user's session JWT can name a user. A signed-out visitor sends the publishable key (not a JWT) or the legacy
@@ -295,7 +296,7 @@ Deno.serve(async (req) => {
     const vehicleScope = scopeRaw === 'for_sale' || scopeRaw === 'sold' || scopeRaw === 'auction' ? scopeRaw : undefined;
 
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_SEARCH_OFFSET || !Number.isSafeInteger(limit) || limit < 1 ||
-      (requestedSource != null && !['ranked', 'direct', 'ilike', 'year', 'region'].includes(requestedSource))) {
+      (requestedSource != null && !['ranked', 'direct', 'ilike', 'year', 'region', 'within'].includes(requestedSource))) {
       return new Response(JSON.stringify({ success: false, error: 'Invalid search pagination; offset must be between 0 and 10000', results: [] }),
         { status: 400, headers: { ...corsHeaders, ...rlHeaders, 'Content-Type': 'application/json' } });
     }
@@ -666,7 +667,13 @@ Deno.serve(async (req) => {
     // ============================================
     // TEXT SEARCH - Full search across all entities
     // ============================================
-    const tokens = tokenizeQuery(trimmedQuery);
+    // "Ford Bronco 1966-1977 under 25k": the limits go to search_vehicles_within, the rest are the words to match.
+    const bounds = queryType === 'text' ? parseBoundsQuery(trimmedQuery) : null;
+    if (requestedSource === 'within' && !bounds) {
+      return new Response(JSON.stringify({ success: false, error: 'Search pagination source does not match query', results: [] }),
+        { status: 400, headers: { ...corsHeaders, ...rlHeaders, 'Content-Type': 'application/json' } });
+    }
+    const tokens = tokenizeQuery(bounds?.words ?? trimmedQuery);
     const searchPattern = `%${escapeIlike(trimmedQuery)}%`;
     const allowedTypes = types || ['vehicle', 'organization', 'user', 'tag', 'external_identity'];
 
@@ -731,9 +738,32 @@ Deno.serve(async (req) => {
           return useCandidates(data || [], 'direct');
         };
 
+        // Typed price limits are applied in the read, so a page is never filled with cars the visitor ruled out.
+        // A failed first page falls back to the ordinary search below.
+        const withinSearch = async (): Promise<boolean> => {
+          const { data, error } = await supabase.rpc('search_vehicles_within', {
+            p_words: tsqueryStr, p_price_min: bounds!.priceMin ?? null, p_price_max: bounds!.priceMax ?? null,
+            p_year_min: bounds!.yearMin ?? null, p_year_max: bounds!.yearMax ?? null,
+            p_limit: vehicleLimit + 1, p_offset: offset,
+          });
+          if (error) {
+            if (requestedSource) throw new Error('Vehicle search within the typed limits failed; retry the same page');
+            console.error('search_vehicles_within failed:', error.message);
+            return false;
+          }
+          const ids = useCandidates(data || [], 'within').map((r: any) => r.vehicle_id);
+          const byId = new Map((await publicVehiclesByIds(ids)).map((v: any) => [v.id, v]));
+          vehicles = ids.filter((id: string) => byId.has(id)).map((id: string) => ({ ...(byId.get(id) as any), relevance: 0.9 }));
+          vehicles.forEach((v: any, i: number) => rpcRank.set(v.id, i));
+          return true;
+        };
+
         // Continue the reader selected on page one. Never change sources after
         // consuming offsets: their populations/orderings are not interchangeable.
-        if (requestedSource === 'direct') {
+        const within = !!bounds && !!tsqueryStr && (requestedSource == null || requestedSource === 'within') && await withinSearch();
+        if (within) {
+          // vehicles are set, in the reader's order
+        } else if (requestedSource === 'direct') {
           vehicles = await directSearch();
         } else if (requestedSource !== 'ilike' && tsqueryStr) {
           const { data, error } = await supabase.rpc('search_vehicles_fts', {
@@ -765,7 +795,7 @@ Deno.serve(async (req) => {
         //  - single-token queries ("mustang"): the ranked FTS RPC already covers these,
         //    and broad ILIKE merges junk (e.g. "Mustang-Style Pedal Car") that then floats up.
         // First-page selection remains limited to multi-token precision queries.
-        const skipIlike = requestedSource !== 'ilike' && (!firstPage || !!requestedSource || tokens.length < 2 || vehicles.length >= Math.ceil(vehicleLimit / 2));
+        const skipIlike = within || requestedSource !== 'ilike' && (!firstPage || !!requestedSource || tokens.length < 2 || vehicles.length >= Math.ceil(vehicleLimit / 2));
         if (!skipIlike) {
           const yearMatch = trimmedQuery.match(/^(\d{4})\s+(.+)$/);
           const matchGroups = vehicleMatchGroups();

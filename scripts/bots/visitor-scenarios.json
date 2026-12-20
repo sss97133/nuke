@@ -1,0 +1,194 @@
+{
+  "_note": "personas mirrors bot_personas by slug. {vehicle} and {lot_url} are filled from --vehicle and --lot-url. Every visitor is signed out with no account.",
+  "personas": {
+    "casual_browser": {
+      "description": "Just browsing, window shopping for vehicles. Doesn't log in.",
+      "patience_level": 7,
+      "tech_savviness": 4
+    },
+    "confused_carl": {
+      "description": "New user who doesn't understand the UI, clicks wrong things.",
+      "patience_level": 8,
+      "tech_savviness": 2
+    },
+    "impatient_ian": {
+      "description": "Doesn't wait for loading and gives up when a page is slow.",
+      "patience_level": 1,
+      "tech_savviness": 3
+    },
+    "mobile_mary": {
+      "description": "Uses the site only on a phone.",
+      "patience_level": 6,
+      "tech_savviness": 5
+    },
+    "power_user_pat": {
+      "description": "Expert user who looks for filters, sorting and detail.",
+      "patience_level": 4,
+      "tech_savviness": 9
+    }
+  },
+  "scenarios": [
+    {
+      "id": "home-cold",
+      "persona": "casual_browser",
+      "device": "mobile",
+      "start": "/",
+      "who": "You like old trucks and have never heard of this site.",
+      "arrival": "A friend texted you only the address, nuke.ag.",
+      "goal": "Work out what this site is and whether it has anything for you."
+    },
+    {
+      "id": "home-desktop",
+      "persona": "confused_carl",
+      "device": "desktop",
+      "start": "/",
+      "who": "You are 64 and own one car, a 1972 Chevrolet C10 you are thinking of selling.",
+      "arrival": "Your nephew told you this site knows what old cars are worth.",
+      "goal": "Find out roughly what trucks like yours have sold for."
+    },
+    {
+      "id": "shared-vehicle",
+      "persona": "mobile_mary",
+      "device": "mobile",
+      "start": "/vehicle/{vehicle}",
+      "who": "You follow collector cars on Facebook and sometimes bid.",
+      "arrival": "Someone posted a link to this car in a Facebook group and you tapped it.",
+      "goal": "Decide whether this car is any good: what it is, what it sold for, and what is known about its condition."
+    },
+    {
+      "id": "check-listing",
+      "persona": "impatient_ian",
+      "device": "mobile",
+      "start": "/check",
+      "who": "You are about to bid on an auction that ends today.",
+      "arrival": "A comment said you can paste a listing here and see if the price is fair.",
+      "goal": "Paste this listing, {lot_url}, and decide whether to bid."
+    },
+    {
+      "id": "live-auctions",
+      "persona": "casual_browser",
+      "device": "mobile",
+      "start": "/auctions",
+      "who": "You browse auctions every evening on your couch.",
+      "arrival": "You searched the web for live car auctions in one place.",
+      "goal": "Find a car under $30,000 ending soon that you would want, and open it."
+    },
+    {
+      "id": "search-specific",
+      "persona": "power_user_pat",
+      "device": "desktop",
+      "start": "/search",
+      "who": "You have owned six air-cooled Porsches and know the market cold.",
+      "arrival": "A forum post linked the search page.",
+      "goal": "Find 1970s Porsche 911 sales, narrow them, and check whether the numbers look right to an expert."
+    },
+    {
+      "id": "valuation",
+      "persona": "confused_carl",
+      "device": "mobile",
+      "start": "/valuation",
+      "who": "You inherited a 1966 Ford Mustang coupe and know little about cars.",
+      "arrival": "You searched the web for what your car is worth.",
+      "goal": "Get a value you would trust enough to tell your family."
+    },
+    {
+      "id": "cohort-market",
+      "persona": "power_user_pat",
+      "device": "desktop",
+      "start": "/cohort/Porsche/911",
+      "who": "You buy and sell ten cars a year and watch prices weekly.",
+      "arrival": "Someone sent you this market page.",
+      "goal": "Decide whether prices for this model are going up or down, and how far you trust the answer."
+    },
+    {
+      "id": "seller-first",
+      "persona": "impatient_ian",
+      "device": "desktop",
+      "start": "/",
+      "who": "You build and sell trucks out of a small shop and keep every receipt.",
+      "arrival": "Another builder said he keeps his build records here.",
+      "goal": "Find out how to put one of your trucks on here and what you would get for it, before making any account."
+    },
+    {
+      "id": "map-local",
+      "persona": "mobile_mary",
+      "device": "mobile",
+      "start": "/map",
+      "who": "You live in Las Vegas and want to see cars near you.",
+      "arrival": "You tapped a map link in a message.",
+      "goal": "Find a car for sale near Las Vegas and open it."
+    },
+    {
+      "id": "live-floor",
+      "persona": "casual_browser",
+      "device": "mobile",
+      "start": "/live",
+      "who": "You watch car auctions the way other people watch sports.",
+      "arrival": "A friend sent you this page and said it shows auctions as they happen.",
+      "goal": "Find the auction closing soonest, see its current bid, and open it."
+    },
+    {
+      "id": "browse-filter",
+      "persona": "power_user_pat",
+      "device": "desktop",
+      "start": "/browse",
+      "who": "You want a manual-gearbox pickup built before 1980 and you are ready to buy.",
+      "arrival": "You found this page from a web search for old trucks for sale.",
+      "goal": "Narrow the list to trucks that fit, and open one that is for sale right now."
+    },
+    {
+      "id": "sources-trust",
+      "persona": "power_user_pat",
+      "device": "desktop",
+      "start": "/sources",
+      "who": "You run a small car-data newsletter and distrust aggregated numbers.",
+      "arrival": "Someone claimed this site covers every auction house.",
+      "goal": "Work out which sites the data comes from, how fresh each one is, and whether you believe it."
+    },
+    {
+      "id": "search-for-sale",
+      "persona": "impatient_ian",
+      "device": "mobile",
+      "start": "/search",
+      "who": "You have $25,000 and want a first-generation Ford Bronco this month.",
+      "arrival": "A coworker told you the search here is good.",
+      "goal": "Find Broncos that are for sale now within your budget and open one."
+    },
+    {
+      "id": "compare-sites",
+      "persona": "confused_carl",
+      "device": "desktop",
+      "start": "/compare",
+      "who": "You already use two other car-value sites.",
+      "arrival": "You searched the web for an alternative to them.",
+      "goal": "Work out in plain words what this site does that the others do not."
+    },
+    {
+      "id": "methodology-skeptic",
+      "persona": "power_user_pat",
+      "device": "desktop",
+      "start": "/methodology",
+      "who": "You are a statistician who collects cars.",
+      "arrival": "A price on this site looked wrong to you, so you looked for how it is worked out.",
+      "goal": "Find out how prices are worked out and check one real example against its source."
+    },
+    {
+      "id": "developer-api",
+      "persona": "power_user_pat",
+      "device": "desktop",
+      "start": "/developers",
+      "who": "You write software for a car-insurance company.",
+      "arrival": "You searched the web for a vehicle sales data API.",
+      "goal": "Work out what the API returns, what it costs, and how you would make a first request, without signing up."
+    },
+    {
+      "id": "org-page",
+      "persona": "mobile_mary",
+      "device": "mobile",
+      "start": "/org",
+      "who": "You are choosing a shop to restore your father's car.",
+      "arrival": "You tapped a link that promised a list of shops.",
+      "goal": "Find a restoration shop, and judge its work from what is shown here."
+    }
+  ]
+}

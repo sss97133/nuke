@@ -7,6 +7,7 @@ import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
 import { test } from 'node:test';
 import * as cardPriority from '../supabase/functions/poll-listing-feeds/cardPriority.ts';
+import * as taste from '../supabase/functions/poll-listing-feeds/taste.ts';
 import * as ledger from '../supabase/functions/poll-listing-feeds/ledger.ts';
 import { captureLedgerFields } from '../supabase/functions/poll-listing-feeds/captureLedger.ts';
 import * as collectingCars from '../supabase/functions/poll-listing-feeds/collectingCars.ts';
@@ -260,6 +261,7 @@ export function fixture(options = {}) {
       if (name.endsWith('/removal.ts')) return { sweepCraigslistRemovals: async () => null, noticeFrom: () => null };
       if (name.endsWith('/kslCards.ts')) return { parseKslSearchCards: () => [] };
       if (name === './cardPriority.ts') return cardPriority;
+      if (name === './taste.ts') return taste;
       if (name.endsWith('/cards.ts')) return { runCraigslistCards: async () => { throw new Error('unexpected card run'); } };
       if (name === './mccormick.ts') return { pollMcCormick: async () => { throw new Error('unexpected McCormick source'); } };
       if (name === './collectingCars.ts') return collectingCars;
