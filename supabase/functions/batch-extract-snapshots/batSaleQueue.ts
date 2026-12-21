@@ -1,4 +1,5 @@
 // Deterministic retained-capture lane. Only canonical ingest may admit testimony.
+import { runRetainedDrain } from "../_shared/retainedDrain.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
@@ -9,8 +10,10 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
   status, headers: { ...corsHeaders, "Content-Type": "application/json" },
 });
 
+type CanonicalAdmission = { request: Request; admit: (request: Request) => Promise<Response> };
+
 export async function drainBatSaleQueue(supabase: any, body: any,
-  canonical?: { request: Request; admit: (request: Request) => Promise<Response> },
+  canonical?: CanonicalAdmission,
 ): Promise<Response> {
   // Two canonical records share the existing finite budget without nested Edge
   // calls. The legacy outer worker stays sequential with its20-call ceiling.
@@ -24,6 +27,16 @@ export async function drainBatSaleQueue(supabase: any, body: any,
     || !Number.isInteger(limit) || limit < 1 || limit > ceiling) {
     return json({ success: false, error: "source_queue_requires_explicit_bounded_write", writes: 0, model_calls: 0 }, 400);
   }
+  if (!canonical) return drainSaleBatch(supabase, limit);
+  return runRetainedDrain(() => drainSaleBatch(supabase, limit, canonical), () => json({
+    success: true, mode: "source_sale_qualification", use_source_queue: true, dry_run: false,
+    status: "skipped", reason: "retained_drain_busy", claimed: 0, stored: 0, refused: 0,
+    retries: 0, completion_failures: 0, writes_reported: 0, writes: 0, model_calls: 0,
+    record_concurrency: 0, duration_ms: 0, results: [],
+  }));
+}
+
+async function drainSaleBatch(supabase: any, limit: number, canonical?: CanonicalAdmission): Promise<Response> {
   const worker = `bat-sale-${crypto.randomUUID()}`;
   const started = Date.now();
   const { data: items, error } = await supabase.rpc("claim_bat_sale_snapshots", {
