@@ -9,7 +9,7 @@ SET LOCAL lock_timeout = '2s';
 DO $guard$
 BEGIN
   IF (SELECT md5(prosrc) FROM pg_proc WHERE oid='public.mecum_corroborate_reverified(integer)'::regprocedure)
-      NOT IN ('705a4228013629e9dd19c871ddb6d927','8ad6f8011b9c2f74a7c0f21979944f3f') THEN
+      NOT IN ('705a4228013629e9dd19c871ddb6d927','f35cea740ba009cc2d4536e9ef1945b4') THEN
     RAISE EXCEPTION 'Mecum corroboration changed since plan review';
   END IF;
   IF NOT EXISTS (SELECT FROM pg_index WHERE indexrelid='public.vehicle_events_mecum_reverified_idx'::regclass
@@ -19,45 +19,54 @@ BEGIN
 END
 $guard$;
 
+-- Preserve the exact equivalent plan installed by the watchdog on Dec 21.
 CREATE OR REPLACE FUNCTION public.mecum_corroborate_reverified(p_limit integer DEFAULT 2000)
-RETURNS integer
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
 DECLARE n integer;
 BEGIN
-  WITH confirmed AS MATERIALIZED (
-    SELECT id FROM public.vehicle_events
-    WHERE source_platform = 'mecum' AND metadata ->> 'sale_reverified' = 'confirmed'
-      AND final_price IS NOT NULL
-  ), low AS MATERIALIZED (
-    SELECT event_id, run_id, writer FROM public.vehicle_event_trust
-    WHERE retired_at IS NULL AND trust = 'low'
-  ), candidates AS MATERIALIZED (
-    SELECT low.* FROM low JOIN confirmed ON confirmed.id = low.event_id
-  ), c AS MATERIALIZED (
-    SELECT t.event_id, t.run_id, t.writer, e.final_price
-    FROM candidates t
-    JOIN public.vehicle_events e ON e.id = t.event_id
+  WITH low_t AS MATERIALIZED (
+    SELECT t.event_id, t.run_id, t.writer
+    FROM public.vehicle_event_trust t
+    WHERE t.retired_at IS NULL AND t.trust = 'low'
+  ),
+  rev_e AS MATERIALIZED (
+    SELECT e.id
+    FROM public.vehicle_events e
+    WHERE e.source_platform = 'mecum'
+      AND e.metadata ->> 'sale_reverified' = 'confirmed'
+      AND e.final_price IS NOT NULL
+  ),
+  hit AS MATERIALIZED (
+    SELECT t.event_id, t.run_id, t.writer
+    FROM low_t t
+    JOIN rev_e r ON r.id = t.event_id
+  ),
+  c AS MATERIALIZED (
+    SELECT h.event_id, h.run_id, h.writer, e.final_price
+    FROM hit h
+    JOIN public.vehicle_events e ON e.id = h.event_id
     JOIN public.vehicles v ON v.id = e.vehicle_id
-    WHERE e.final_price = v.sale_price::numeric
+    WHERE e.final_price IS NOT NULL AND e.final_price = v.sale_price::numeric
     LIMIT greatest(least(p_limit, 10000), 1)
   ), ins AS (
-    INSERT INTO vehicle_event_trust (event_id, run_id, writer, trust, corroborated_by, corroborated_price)
+    INSERT INTO public.vehicle_event_trust (event_id, run_id, writer, trust, corroborated_by, corroborated_price)
     SELECT event_id, 'mecum_reverify_page_v1', writer, 'normal', 'page:mecum-reverify:1', final_price FROM c
     ON CONFLICT DO NOTHING
     RETURNING event_id
   )
-  UPDATE vehicle_event_trust t SET retired_at = now()
+  UPDATE public.vehicle_event_trust t SET retired_at = now()
   FROM c
   WHERE t.event_id = c.event_id AND t.run_id = c.run_id AND t.retired_at IS NULL
     AND (EXISTS (SELECT 1 FROM ins WHERE ins.event_id = c.event_id)
-         OR EXISTS (SELECT 1 FROM vehicle_event_trust s WHERE s.event_id = c.event_id
+         OR EXISTS (SELECT 1 FROM public.vehicle_event_trust s WHERE s.event_id = c.event_id
                       AND s.run_id = 'mecum_reverify_page_v1' AND s.retired_at IS NULL));
   GET DIAGNOSTICS n = row_count;
   RETURN n;
-END $$;
+END $function$;
 
 -- Resume only the observed failure-rate pause. Do not revive a later hold
 -- or undo the move from hourly to daily. Leave every budget in force.
