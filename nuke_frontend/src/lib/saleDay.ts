@@ -20,6 +20,15 @@ function dayAt(rule: SaleDayRule, end: Date): string | null {
   return `${at('hour')}:${at('minute')}:${at('second')}` === rule.day_clock.padEnd(8, ':00') ? `${at('year')}-${at('month')}-${at('day')}` : null;
 }
 
+/** How long a day-only lot stays open after its stored clock: the sale day itself. */
+export const SALE_DAY_MS = 24 * 60 * 60 * 1000;
+
+/** When a lot stops being open: its end, or a day after the stored clock when the house gave only a day. */
+export function openUntilMs(endIso: string | null, saleDay: string | null | undefined): number | null {
+  const end = endIso ? Date.parse(endIso) : NaN;
+  return Number.isFinite(end) ? end + (saleDay ? SALE_DAY_MS : 0) : null;
+}
+
 /** "Sells Jan 8" */
 export const saleDayText = (day: string) =>
   `Sells ${new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}`;
