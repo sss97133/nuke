@@ -19,7 +19,7 @@
 -- Not covered: no job reruns it, as for the other lot classes (their runs are dated 2026-10-25 and 2026-11-15); a Singer
 -- listed after this run is a 'car' until stage_builder_lot_class runs again.
 --
--- Tables: lot_class_builder_rule (new), vehicle_lot_class (check constraint; new rows). Reads vehicles.
+-- Tables: lot_class_builder_rule (new; registered in reference_table_registry), vehicle_lot_class (check constraint; new rows). Reads vehicles.
 -- Each statement commits on its own (supabase-deploy applies files without -1), so the new enum value is usable below.
 SET statement_timeout = '60s';
 SET lock_timeout = '10s';
@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS public.lot_class_builder_rule (
 ALTER TABLE public.lot_class_builder_rule ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.lot_class_builder_rule FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.lot_class_builder_rule TO service_role;
+-- A rule table cites its evidence (20261215204500_reference_citations.sql): enforced, so a rule row needs non-blank evidence.
+DO $r$ BEGIN
+  IF to_regprocedure('public.register_reference_table(text,text,text,text,text,text)') IS NOT NULL THEN
+    PERFORM public.register_reference_table('lot_class_builder_rule', 'enforced', 'policy', 'evidence');
+  END IF;
+END $r$;
 COMMENT ON TABLE public.lot_class_builder_rule IS
   'Builders whose rebuilds sell as their own market. stage_builder_lot_class gives a matching vehicle (same make, title or description pattern) the builder_rebuild lot class, so comps compare it only with other rebuilds.';
 
