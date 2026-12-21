@@ -2,6 +2,7 @@
 /**
  * extract-bat-core
  *
+ * Version: 4.7.1 — compare gallery hashes only with external BaT links (2026-12-21)
  * Version: 4.7.0 — stored BaT pages are gzip (.html.gz, storage_encoding gzip), read through the shared
  *   snapshot storage reader (2026-12-16)
  * Version: 4.6.0 — every direct BaT fetch keeps its full page as a listing-snapshots storage object; the snapshot row
@@ -45,6 +46,7 @@
  * Comments/bids are handled separately by extract-auction-comments and stored in auction_comments.
  */
 
+import { indexBatGallery } from "./galleryHashes.ts";
 import { uniqueConflictFields } from "./uniqueConflict.ts";
 import { fullDescriptionText, shouldReplaceDescription } from "./descriptionText.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -76,7 +78,7 @@ import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 // Extractor versioning - update on each significant change
-const EXTRACTOR_VERSION = 'extract-bat-core:4.7.0';
+const EXTRACTOR_VERSION = 'extract-bat-core:4.7.1';
 
 // Shared column list for the four vehicle-existence lookups below
 // (discovery_url / bat_auction_url / listing_url / update-existing-vehicle
@@ -2365,7 +2367,7 @@ Deno.serve(async (req) => {
           for (let from = 0; ; from += 1000) {
             const { data: page, error: existingErr } = await supabase
               .from("vehicle_images")
-              .select("id, image_url, source_url, exif_data, is_primary, is_document, is_duplicate, file_hash")
+              .select("id, image_url, source_url, exif_data, is_primary, is_document, is_duplicate, file_hash, source, is_external, storage_path")
               .eq("vehicle_id", vehicleId)
               // Rows marked is_duplicate are read too: a link already held as a copy of another photo is held, not
               // missing. Skipping them re-inserted every marked link on the next read (395 rows on 2026-12-03, one
@@ -2393,20 +2395,7 @@ Deno.serve(async (req) => {
             return "";
           };
 
-          const byKey = new Map<string, any>();
-          const existingFileHashes = new Set<string>();
-          for (const r of existing) {
-            const k = keyFromRow(r);
-            if (!k) continue;
-            // a live row wins the key over a row marked as a copy, so provenance updates land on the live one
-            if (!byKey.has(k) || (byKey.get(k)?.is_duplicate && !r?.is_duplicate)) byKey.set(k, r);
-            // Only BaT link rows carry hashes made by the recipe below (sha256 of the text-decoded download). An
-            // owner's uploaded photo carries the app's byte hash, which that recipe never reproduces, so hashing
-            // every gallery photo against them matched nothing and spent the worker's CPU: on the owner's 1966
-            // Mustang (373 hashed photos) every read died "CPU Time exceeded" before its auction record (2026-09-28).
-            const fh = String((r as any)?.file_hash || "").trim();
-            if (fh && k.includes("bringatrailer.com")) existingFileHashes.add(fh);
-          }
+          const { byKey, existingFileHashes } = indexBatGallery(existing, keyFromRow);
 
           const updates: any[] = [];
           const inserts: any[] = [];
