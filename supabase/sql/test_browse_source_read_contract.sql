@@ -534,6 +534,20 @@ SELECT pg_temp.check(
   AND public.browse_source_when('2001-02-03T02:03:04-08',true) = '2001-02-03 10:03:04+00'::timestamptz
   AND public.browse_source_when('2001-02-03',NULL) IS NULL,
   'UTC bounds, invalid days, explicit offsets and strict nulls survive replay');
+SELECT pg_temp.check(NOT EXISTS (
+  SELECT 1 FROM (VALUES (NULL::jsonb), ('null'::jsonb), ('[]'::jsonb), ('["2026-03-08"]'::jsonb),
+                        ('"2012-01-03"'::jsonb), ('1'::jsonb), ('false'::jsonb)) m(doc)
+  CROSS JOIN LATERAL public.browse_source_clocks(NULL,'2026-01-01 09:00+00',m.doc) c
+  WHERE c.listed_at IS NOT NULL OR c.ends_at IS DISTINCT FROM '2026-01-01 09:00+00'::timestamptz
+     OR c.happened_at IS DISTINCT FROM c.ends_at),
+  'non-object metadata has no named fields and preserves the explicit endpoint');
+SELECT pg_temp.check((SELECT c.listed_at='2025-03-02 00:00+00'::timestamptz
+    AND c.ends_at='2025-03-03 23:59:59+00'::timestamptz AND c.happened_at=c.ends_at
+   FROM public.browse_source_clocks(NULL,NULL,
+     jsonb_build_object('description',repeat('x',20000),'listing_posted_at','invalid',
+                        'sale_starts_on','2025-03-02','listing_ends_at',NULL,'sale_ends_on','2025-03-03',
+                        'auction_date','2025-03-04')) c),
+  'wide documents keep date precedence and UTC end of day across invalid keys');
 RESET TIME ZONE;
 
 SELECT pg_temp.check((SELECT bool_and(NOT relispopulated) AND count(*) = 2 FROM pg_class
