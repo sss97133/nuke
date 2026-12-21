@@ -1,4 +1,4 @@
--- Contract for 20261221173000_lot_class_builder_rebuild.
+-- Contract for 20261221173000_lot_class_builder_rebuild and 20261221190500_lot_class_builder_listing_url.
 -- scripts/ci/run-db-contracts.sh test_lot_class_builder_rebuild.sql
 -- EMPTY DISPOSABLE PG17 ONLY; synthetic rows. Claims:
 --   1. a Porsche whose title or model names the builder gets builder_rebuild, basis title, the phrase cited;
@@ -6,7 +6,8 @@
 --   3. a passing mention ("Before Singer's creations", "in the style of", Norbert Singer), another make, and a car with an active lot
 --      class from another run get nothing;
 --   4. a second run, and applying the migration twice, add nothing;
---   5. the rule table and the writer are closed to anon and authenticated.
+--   5. the rule table and the writer are closed to anon and authenticated;
+--   6. after 20261221190500, a builder named only in the listing URL slug gets basis listing_url; a plain URL gets nothing.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() !~ '^dm_refinement_' OR to_regclass('public.vehicles') IS NOT NULL THEN
@@ -45,7 +46,9 @@ INSERT INTO public.vehicles (id, year, make, model, listing_title, description, 
   (pg_temp.uid(12), 1967, 'Volkswagen', 'Beetle', '1967 Volkswagen Beetle by Singer', NULL, 'https://x/12'),
   (pg_temp.uid(13), 1991, 'Porsche', '911 by Singer', '1991 Porsche 911 by Singer', NULL, 'https://x/13'),
   (pg_temp.uid(4), 1990, 'Porsche', '911', '1990 Porsche 911', '1990 Porsche 911 Carrera Coupe "Classic Study" by Singer. The Munich Commission.', 'https://x/4'),
-  (pg_temp.uid(14), 1980, 'Porsche', '924 GTP', '1980 Porsche 924 GTP', 'Porsche engineer Norbert Singer developed the 924 GTP; designed by Norbert Singer.', 'https://x/14');
+  (pg_temp.uid(14), 1980, 'Porsche', '924 GTP', '1980 Porsche 924 GTP', 'Porsche engineer Norbert Singer developed the 924 GTP; designed by Norbert Singer.', 'https://x/14'),
+  (pg_temp.uid(5), 1990, 'Porsche', '911', NULL, NULL, 'https://www.mecum.com/lots/1168738/1990-porsche-911-by-singer/'),
+  (pg_temp.uid(15), 1990, 'Porsche', '911', NULL, NULL, 'https://www.mecum.com/lots/1/1990-porsche-911-carrera-2/');
 INSERT INTO public.vehicle_lot_class (vehicle_id, run_id, lot_class, basis, cited_phrase)
   VALUES (pg_temp.uid(13), 'earlier_run', 'memorabilia', 'title', 'scale model');
 
@@ -73,3 +76,15 @@ SELECT pg_temp.ok('rules and writer are closed to visitors',
   AND NOT has_function_privilege('anon', 'public.stage_builder_lot_class(text)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.stage_builder_lot_class(text)', 'EXECUTE')
   AND has_function_privilege('service_role', 'public.stage_builder_lot_class(text)', 'EXECUTE'));
+
+SELECT pg_temp.ok('before the URL rule, a builder named only in the URL is not classed', NOT EXISTS (SELECT 1 FROM public.vehicle_lot_class WHERE vehicle_id = pg_temp.uid(5)));
+\ir ../migrations/20261221190500_lot_class_builder_listing_url.sql
+SELECT pg_temp.ok('a builder named only in the listing URL: basis listing_url, slug cited',
+  (SELECT lot_class || '/' || basis || '/' || cited_phrase || '/' || source_field FROM public.vehicle_lot_class
+    WHERE vehicle_id = pg_temp.uid(5) AND retired_at IS NULL AND run_id = 'lot_class_builder_url_v1_20261221') = 'builder_rebuild/listing_url/by-singer/vehicles.listing_url');
+SELECT pg_temp.ok('a plain URL and the passing mentions still get nothing, earlier rows kept',
+  NOT EXISTS (SELECT 1 FROM public.vehicle_lot_class WHERE vehicle_id IN (pg_temp.uid(15), pg_temp.uid(10), pg_temp.uid(11), pg_temp.uid(12), pg_temp.uid(14)))
+  AND (SELECT count(*) FROM public.vehicle_lot_class) = 6);
+\ir ../migrations/20261221190500_lot_class_builder_listing_url.sql
+SELECT pg_temp.ok('applying the URL migration twice changes nothing', (SELECT count(*) FROM public.vehicle_lot_class) = 6
+  AND NOT has_function_privilege('anon', 'public.stage_builder_lot_class(text)', 'EXECUTE'));
