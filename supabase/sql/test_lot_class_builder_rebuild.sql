@@ -7,7 +7,8 @@
 --      class from another run get nothing;
 --   4. a second run, and applying the migration twice, add nothing;
 --   5. the rule table and the writer are closed to anon and authenticated;
---   6. after 20261221190500, a builder named only in the listing URL slug gets basis listing_url; a plain URL gets nothing.
+--   6. after 20261221190500, a builder named only in the listing URL slug gets basis listing_url; a plain URL gets nothing;
+--   7. after 20261221194000 (literal-plan writer), the same rows and citations.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() !~ '^dm_refinement_' OR to_regclass('public.vehicles') IS NOT NULL THEN
@@ -88,3 +89,26 @@ SELECT pg_temp.ok('a plain URL and the passing mentions still get nothing, earli
 \ir ../migrations/20261221190500_lot_class_builder_listing_url.sql
 SELECT pg_temp.ok('applying the URL migration twice changes nothing', (SELECT count(*) FROM public.vehicle_lot_class) = 6
   AND NOT has_function_privilege('anon', 'public.stage_builder_lot_class(text)', 'EXECUTE'));
+
+-- 7. 20261221194000: the writer runs each rule's reads with literal patterns; same rows and citations.
+INSERT INTO public.vehicles (id, year, make, model, listing_title, description, listing_url) VALUES
+  (pg_temp.uid(6), 1992, 'Porsche', '911', NULL, NULL, 'https://www.mecum.com/lots/2/1992-porsche-911-targa-by-singer/'),
+  (pg_temp.uid(7), 1991, 'Porsche', '911', '1991 Porsche 911 Reimagined by Singer', NULL, 'https://x/7'),
+  (pg_temp.uid(8), 1990, 'Porsche', '911', '1990 Porsche 911 by Singer', NULL, 'https://x/8/1990-porsche-911-by-singer'),
+  (pg_temp.uid(16), 1989, 'Porsche', '911', '1989 Porsche 911 Carrera', 'Porsche engineer Norbert Singer.', 'https://x/16/1989-porsche-911-carrera');
+\ir ../migrations/20261221194000_lot_class_builder_writer_literal_plans.sql
+CREATE FUNCTION pg_temp.cls2(i int) RETURNS text LANGUAGE sql AS $$
+  SELECT basis || '/' || lower(cited_phrase) || '/' || source_field FROM public.vehicle_lot_class
+  WHERE vehicle_id = pg_temp.uid(i) AND retired_at IS NULL AND run_id = 'lot_class_builder_url_v1_20261221' $$;
+SELECT pg_temp.ok('literal-plan writer: URL-only lot gets listing_url', pg_temp.cls2(6) = 'listing_url/by-singer/vehicles.listing_url');
+SELECT pg_temp.ok('literal-plan writer: title match still cites the title', pg_temp.cls2(7) = 'title/reimagined by singer/vehicles.listing_title');
+SELECT pg_temp.ok('literal-plan writer: title and URL both match, title wins, one row', pg_temp.cls2(8) = 'title/by singer/vehicles.listing_title'
+  AND (SELECT count(*) FROM public.vehicle_lot_class WHERE vehicle_id = pg_temp.uid(8)) = 1);
+SELECT pg_temp.ok('literal-plan writer: passing mention and plain URL still nothing; earlier rows kept',
+  NOT EXISTS (SELECT 1 FROM public.vehicle_lot_class WHERE vehicle_id IN (pg_temp.uid(16), pg_temp.uid(15), pg_temp.uid(14), pg_temp.uid(10)))
+  AND (SELECT count(*) FROM public.vehicle_lot_class) = 9);
+\ir ../migrations/20261221194000_lot_class_builder_writer_literal_plans.sql
+SELECT pg_temp.ok('literal-plan writer: a second apply adds nothing, writer still closed to visitors',
+  (SELECT count(*) FROM public.vehicle_lot_class) = 9
+  AND NOT has_function_privilege('anon', 'public.stage_builder_lot_class(text)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.stage_builder_lot_class(text)', 'EXECUTE'));
