@@ -79,7 +79,7 @@ export async function drainRetainedListingProperties(
   }
   return runRetainedDrain(() => drainListingBatch(req, Number(limit), db, admit), () => json({
     success: true, mode: RETAINED_LISTING_DRAIN_MODE, status: "skipped", reason: "retained_drain_busy",
-    claimed: 0, stored: 0, writes: 0, duplicates: 0, retries: 0, refused: 0, deferred: 0,
+    claimed: 0, stored: 0, writes: 0, duplicates: 0, recovered_after_timeout: 0, retries: 0, refused: 0, deferred: 0,
     completion_failures: 0, model_calls: 0, provider_calls: 0, duration_ms: 0,
   }));
 }
@@ -102,7 +102,7 @@ async function drainListingBatch(req: Request, limit: number, db: any, admit: Ad
     keys.add(key);return false;
   })) return json({ success: false, error: "invalid_claimed_listing_work", writes: 0, model_calls: 0 }, 503);
   const lookups = new RetainedBatchLookups();
-  const summary = { claimed: rows.length, stored: 0, writes: 0, duplicates: 0, refused: 0,
+  const summary = { claimed: rows.length, stored: 0, writes: 0, duplicates: 0, recovered_after_timeout: 0, refused: 0,
     retries: 0, deferred: 0, completion_failures: 0, model_calls: 0, provider_calls: 0,
     // Counts describe failed operations, not unique items or a historical root
     // cause. A failed done CAS and its failed retry can both be represented.
@@ -111,7 +111,7 @@ async function drainListingBatch(req: Request, limit: number, db: any, admit: Ad
       completion_budget: 0, completion_retry: 0 },
     admission_http_statuses: {} as Record<string, number> };
   const process = async (row: any) => {
-    let status = "deferred", result: string | null = null, duplicate = false;
+    let status = "deferred", result: string | null = null, duplicate = false, recovered = false;
     if (!req.signal.aborted && Date.now() - started < 35000) {
       status = "retry";
       try {
@@ -122,6 +122,7 @@ async function drainListingBatch(req: Request, limit: number, db: any, admit: Ad
         if (response.status === 200 && body.success === true && UUID.test(body.observation_id ?? "") &&
           typeof body.duplicate === "boolean") {
           status = "done";result = body.observation_id;duplicate = body.duplicate;
+          recovered = duplicate && body.recovered_after_timeout === true;
         } else if (response.status === 400 && body.error === "Retained source ineligible") status = "refused";
         else if (!response.ok) {
           summary.failure_stages.admission_http++;
@@ -150,7 +151,13 @@ async function drainListingBatch(req: Request, limit: number, db: any, admit: Ad
         }
         return;
       }
-      if (status === "done") { summary.stored++;if (duplicate) summary.duplicates++;else summary.writes++; }
+      if (status === "done") {
+        summary.stored++;
+        // A matched receipt proves custody but cannot identify which request committed it.
+        if (recovered) summary.recovered_after_timeout++;
+        else if (duplicate) summary.duplicates++;
+        else summary.writes++;
+      }
       else if (status === "refused") summary.refused++;
       else if (status === "deferred") summary.deferred++;
       else summary.retries++;
