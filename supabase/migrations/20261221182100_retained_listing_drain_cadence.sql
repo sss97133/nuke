@@ -14,8 +14,11 @@ DECLARE
   g public.job_registry%ROWTYPE;
   j cron.job%ROWTYPE;
 BEGIN
+  -- The deployment role can read cron.job but cannot lock it FOR UPDATE.
+  -- Serialize governor changes on its registry row. Only cron.alter_job
+  -- writes the schedule. Recheck the command and schedule before commit.
   SELECT * INTO STRICT g FROM public.job_registry WHERE jobname = target FOR UPDATE;
-  SELECT * INTO STRICT j FROM cron.job WHERE jobname = target FOR UPDATE;
+  SELECT * INTO STRICT j FROM cron.job WHERE jobname = target;
   IF j.schedule = cadence THEN RETURN; END IF;
   -- Never override a human hold, a later pause or a different worker.
   IF g.status <> 'paused_by_governor' OR g.paused_reason IS DISTINCT FROM 'budget breach: runs_per_hour'
@@ -35,6 +38,10 @@ BEGIN
   PERFORM public.job_registry_set_budget(target,g.max_runtime_ms,g.max_runs_per_hour,g.max_failure_rate,
     g.failure_window,g.max_daily_db_share,why || ' Prior basis: ' || g.budget_basis,actor);
   PERFORM public.job_governor_resume(target,actor,why);
+  IF NOT EXISTS (SELECT FROM cron.job WHERE jobid = j.jobid AND jobname = target
+                 AND active AND schedule = cadence AND command = j.command) THEN
+    RAISE EXCEPTION 'Retained listing worker changed during resume';
+  END IF;
 END
 $guard$;
 COMMIT;
