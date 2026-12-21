@@ -16,12 +16,13 @@ async function run(scenario = "new", token = "test-key") {
     "ece619f7-c49a-44f7-999f-a41acf5d4dc3":"year", "8d274b73-a8a6-43bf-9036-5864d0152725":"make",
     "a79b528f-7d9d-46ca-96f9-96d899e81d10":"model", "9fc93dd3-3639-439a-8eed-3e9a0f846334":"vin"
   } : {[INTERIOR]:"interior_color",[EXTERIOR]:"exterior_color"};
-  const rows = Array.from({ length: mc ? 2 : 30 }, (_, i) => Object.keys(properties).map(property_id => ({
+  const ambiguous = scenario.startsWith("insert_");
+  const rows = Array.from({ length: mc ? 2 : ambiguous ? 1 : 30 }, (_, i) => Object.keys(properties).map(property_id => ({
     source_observation_id: `11111111-1111-4111-8111-${String(i).padStart(12,"0")}`,property_id,
     mode: `retained_listing_${properties[property_id]}_v1`,
   }))).flat();
   const persisted = new Map<string, any>(), calls: { path: string; method: string; parentRead: boolean }[] = [];
-  let writes = 0;
+  let writes = 0, recoveryReads = 0;
   const original = globalThis.fetch;
   const respond = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
     status,headers:{"Content-Type":"application/json"},
@@ -41,6 +42,7 @@ async function run(scenario = "new", token = "test-key") {
       assert(o.vehicle_id === VID && o.source_id === sourceId && o.observed_at === "2026-09-01T00:00:00.123456Z");
       assert(o.structured_data.factory_configuration_status === "unknown" && o.structured_data.independent_source === false);
       assert(o.agent_cost_cents === 0 && o.agent_model === null && o.confidence_score <= .6);
+      if (scenario === "insert_custody") return respond(false);
       return respond(true);
     }
     if (url.pathname.endsWith("observation_sources")) return respond([{id:sourceId,slug:mc?"mccormicks":"bat",base_trust_score:.85,supported_observations:["specification","listing"]}]);
@@ -52,7 +54,10 @@ async function run(scenario = "new", token = "test-key") {
     if (url.pathname.endsWith("vehicle_observations")) {
       if (method === "POST") {
         writes++;const row = {...payload,id:`77777777-7777-4777-8777-${String(writes).padStart(12,"0")}`};
-        persisted.set(payload.content_hash,row);return respond(row,201);
+        if (scenario !== "insert_missing") persisted.set(payload.content_hash,row);
+        if (scenario === "insert_rejected") return respond({code:"23514",message:"rejected"},400);
+        if (ambiguous) throw new DOMException("Signal timed out.", "TimeoutError");
+        return respond(row,201);
       }
       const id = url.searchParams.get("id")?.slice(3);
       if (id) return respond([{id,vehicle_id:VID,source_id:sourceId,source_url:mc?"https://www.classic-carauction.com/auction-cars?auctionid=7309":"https://bringatrailer.com/listing/retained-fixture",
@@ -67,6 +72,17 @@ async function run(scenario = "new", token = "test-key") {
          parser:"mccormick_html_v1",source_id:"7309",source_claims_only:true,source_event_at:null,source_captured_at:"2026-08-31T00:00:00.123456Z"
         }:{interior_color:"Exact Black Vinyl",color:scenario === "unknown" ? "unknown" : "Exact Signal Red"}}]);
       const hash = url.searchParams.get("content_hash")?.slice(3);
+      if (ambiguous && url.searchParams.has("source_observation_id")) {
+        recoveryReads++;
+        if (scenario === "insert_unavailable") return respond({message:"unavailable"},500);
+        const o = persisted.get(hash ?? "");
+        if (!o) return respond([]);
+        for (const key of ["source_id","source_identifier","kind","vehicle_id","property_id","source_observation_id","extraction_method"]) {
+          assert(o[key] && url.searchParams.get(key) === "eq." + o[key]);
+        }
+        assert(url.searchParams.get("is_superseded") === "eq.false" && url.searchParams.get("select") === "id");
+        return respond(scenario === "insert_ambiguous" ? [{id:o.id},{id:VID}] : [{id:o.id}]);
+      }
       return respond(hash && persisted.has(hash) ? [persisted.get(hash)] : []);
     }
     throw new Error(`unexpected route ${url.pathname}`);
@@ -77,7 +93,7 @@ async function run(scenario = "new", token = "test-key") {
       body:JSON.stringify({mode:RETAINED_LISTING_DRAIN_MODE,batch_size:60})});
     const response = await handler(request()),body = await response.json();
     const replay = ["new","sale_result","mccormick"].includes(scenario) ? await (await handler(request())).json() : null;
-    return {status:response.status,body,replay,writes,calls,persisted};
+    return {status:response.status,body,replay,writes,calls,persisted,recoveryReads};
   } finally {
     globalThis.fetch = original;
     for (const [i,key] of ["SUPABASE_URL","SUPABASE_SERVICE_ROLE_KEY"].entries()) {
@@ -104,6 +120,20 @@ Deno.test("scheduled sixty-property drain uses real canonical selector/SDK/hash 
     assert(o.structured_data.source_observed_at === null && o.structured_data.observed_at_basis === "source_testimony_recorded_at");
     assert(o.structured_data[o.property_id === INTERIOR ? "interior_color" : "exterior_color"] ===
       (o.property_id === INTERIOR ? "Exact Black Vinyl" : "Exact Signal Red"));
+  }
+});
+Deno.test("a lost listing insert acknowledgement requires a single exact receipt and the current custody check", async () => {
+  const r = await run("insert_committed");
+  assert(r.writes === 2 && r.persisted.size === 2 && r.recoveryReads === 2);
+  assert(r.body.stored === 2 && r.body.recovered_after_timeout === 2 && r.body.retries === 0);
+  assert(r.body.duplicates === 0 && r.body.writes === 0 && r.body.model_calls === 0);
+  assert(r.calls.filter(c=>c.path.endsWith("finish_retained_listing_property")).length === 2);
+  for (const scenario of ["insert_rejected","insert_missing","insert_unavailable","insert_ambiguous","insert_custody"]) {
+    const r = await run(scenario);
+    assert(r.writes === 2 && r.recoveryReads === (scenario === "insert_rejected" ? 0 : 2));
+    assert(r.body.stored === 0 && r.body.recovered_after_timeout === 0 && r.body.retries === 2);
+    assert(r.body.completion_failures === (scenario === "insert_custody" ? 2 : 0));
+    assert(r.body.writes === 0 && r.body.duplicates === 0 && !JSON.stringify(r.body).includes("Signal timed out"));
   }
 });
 Deno.test("real scheduled drain refuses private parents and explicit unknown values", async () => {

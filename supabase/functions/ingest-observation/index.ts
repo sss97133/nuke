@@ -1438,6 +1438,24 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       .maybeSingle();
 
     if (insertError) {
+      // The SDK can time out after an insert commits. Only the in-process
+      // listing drain may look up that exact result. It still has to pass
+      // finish_retained_listing_property under its current lease.
+      if (batchLookups && retainedSourceId && input.extraction_method === RETAINED_INTERIOR_METHOD &&
+          property.propertyId && input.source_identifier && vehicleId && !req.signal.aborted &&
+          !insertError.code && /^TimeoutError\b/.test(insertError.message)) {
+        const receipt = await supabase.from("vehicle_observations").select("id")
+          .eq("source_id", source.id).eq("source_identifier", input.source_identifier)
+          .eq("kind", input.kind).eq("content_hash", contentHash)
+          .eq("source_observation_id", retainedSourceId).eq("property_id", property.propertyId)
+          .eq("vehicle_id", vehicleId).eq("extraction_method", RETAINED_INTERIOR_METHOD)
+          .eq("is_superseded", false).abortSignal(AbortSignal.timeout(5000)).maybeSingle();
+        if (!receipt.error && receipt.data?.id) {
+          return new Response(JSON.stringify({ success: true, duplicate: true,
+            recovered_after_timeout: true, observation_id: receipt.data.id }),
+            { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        }
+      }
       // Two identical workers may pass the pre-read simultaneously. Protected
       // replay resolves the complete source/id/kind/hash tuple; other failures fail.
       if (insertError.code === "23505") {
