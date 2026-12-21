@@ -226,9 +226,25 @@ describe('selectBestHeroImage', () => {
     const client = imageClient(recent, [primary]);
     expect((await selectBestHeroImage('older-primary', client))?.url).toBe(primary.image_url);
     expect(client.calls).toEqual([
-      { filters: { vehicle_id: 'older-primary' }, limit: 60 },
-      { filters: { vehicle_id: 'older-primary', is_primary: true }, limit: 10 },
+      { filters: { vehicle_id: 'older-primary', vehicle_image_gallery_eligible: true }, limit: 60 },
+      { filters: { vehicle_id: 'older-primary', is_primary: true, vehicle_image_gallery_eligible: true }, limit: 10 },
     ]);
+    expect(client.from.mock.calls).toEqual([['vehicle_images_public'], ['vehicle_images_public']]);
+  });
+
+  it.each(['jpg', ' JPG ', 'jpeg', 'png', 'file:///local.png'])('passes over an unusable primary %s', async image_url => {
+    const invalid = photo('broken', { is_primary: true, image_url });
+    const usable = photo('exterior');
+    expect((await selected([invalid, usable]))?.url).toBe(usable.image_url);
+    expect(await selected([invalid], String(usable.image_url))).toBeNull();
+  });
+
+  it('tries another size of the same screened photograph before giving up', async () => {
+    const medium_url = 'https://images.example/primary-medium.jpg';
+    const primary = photo('primary', { is_primary: true, large_url: 'jpg', medium_url });
+    expect((await selected([primary]))?.url).toBe(medium_url);
+    expect((await selected([{ ...primary, medium_url: '  PNG  ' }]))?.url).toBe(primary.image_url);
+    expect(await selected([{ ...primary, is_sensitive: true }])).toBeNull();
   });
 
   it('still prefers the newest eligible owner exterior to an older explicit primary', async () => {
@@ -242,6 +258,7 @@ describe('selectBestHeroImage', () => {
     const client = imageClient([], [primary]);
     expect((await selectBestHeroImage('prefetch-without-primary', client, null, [photo('new')]))?.url).toBe(primary.image_url);
     expect(client.calls).toHaveLength(1);
+    expect(client.calls[0].filters.vehicle_image_gallery_eligible).toBe(true);
   });
 
   it.each([
