@@ -19,16 +19,18 @@
 -- is stored and indexed, and the cohort/total CTEs are MATERIALIZED so each computes once.
 --
 -- WHAT.
---   1. mv_vehicle_search_feed: the vehicle_search_feed fold, materialized. Same grain (one row per
---      vehicle in vehicle_valuation_feed), same columns, same visibility test (the source view
---      states it on vehicles itself: is_public, not deleted, not merged, not a non-vehicle item),
---      same clocks and clock-source labels, same text-derived flags. days_on_market is NOT stored:
+--   1. mv_vehicle_search_feed: the vehicle_search_feed fold, materialized. Same columns, same
+--      visibility test (stated on vehicles itself: is_public, not deleted, not merged, not a
+--      non-vehicle item), same clocks and clock-source labels, same text-derived flags. Grain is
+--      the reader-eligible population only (fix-in-place note below): one row per vehicle the
+--      reader can ever return. days_on_market is NOT stored:
 --      listing_started_at / listing_ended_at are, and the reader recomputes days_on_market with the
 --      exact deployed formula at call time, so a live listing keeps ageing between refreshes and
 --      the floor-clock caveat (listing_clock_source = marketplace_listings.first_seen_at) is
 --      unchanged. Capability check before minting (scripts/guardrails/check-capability-before-mint):
---      no canonical owner existed for this fold; the view stays as the fold's definition and this
---      matview is its stored form, not a second definition.
+--      no canonical owner existed for this fold; the matview is the view's stored form, not a
+--      second fold - as fixed in place (header note), its definition is the view's own joins and
+--      regexes with the reader-eligible population predicate applied under the LATERALs.
 --   2. Indexes shaped to the reader: unique vehicle_id (also what REFRESH ... CONCURRENTLY needs),
 --      a partial band index on (display_price, discovery_source) over live asks, a cohort index on
 --      (upper(make), upper(model)), and the reader's ordering (feed_rank_score, listing_started_at).
@@ -43,6 +45,40 @@
 --      this same migration (governor rule, 20261216203000). Cost: one view expansion per four
 --      hours, replacing one per search call.
 --
+-- FIX IN PLACE, 2026-12-21 (this file never applied; edited under the same version, the repo
+-- pattern for a refused deploy). As first merged (PR #5210, commit 4b48cf9a), the deploy run
+-- 50847118975 failed at the CREATE MATERIALIZED VIEW below: the unfiltered fold of
+-- vehicle_search_feed ran exactly 600 s and was cancelled by this migration's own SET LOCAL
+-- statement_timeout. Rolled back cleanly; nothing applied. Measured live before this fix
+-- (PostgREST count=exact, 2026-12-21): vehicle_valuation_feed holds 1,228,894 rows, of which
+-- the reader-eligible population (is_for_sale AND display_price > 0 - the predicate
+-- search_vehicles_in_band applies to every call, before any band parameter) is 127,213 rows,
+-- 10.4%. A count over the view restricted to that same population still exceeded PostgREST's
+-- 60 s cap, which prices the view's per-row work (two LATERAL joins plus
+-- marketplace_listing_posted_at and pg_input_is_valid, each evaluated twice per row) at
+-- roughly 0.5 ms/row: the cost is per-row, not per-band, so folding rows the reader can never
+-- return is pure waste. The fix narrows the work instead of raising any timeout (db-safety:
+-- never raise statement_timeout; narrow the query):
+--   - The matview folds ONLY the reader-eligible population, with the feed predicate applied
+--     to vehicle_valuation_feed before the LATERAL joins run, so they execute ~127k times, not
+--     ~1.23M. Output for the reader is identical: every call filters is_for_sale IS TRUE AND
+--     display_price > 0 first, and run_saved_vehicle_search only ever calls the reader, so no
+--     saved search the table can express can see a row this fold omits. Rows that are not for
+--     sale or carry no positive price are the only omission, and the reader already refuses
+--     them on every call.
+--   - marketplace_listing_posted_at(...) and the pg_input_is_valid(...) cast are each computed
+--     ONCE per row (named columns in the fold's base), not twice as in the view's COALESCE +
+--     CASE pair. Values are the same; the CASE below tests the computed columns.
+--   - The fold is written out in this migration (same joins, same clock order, same regexes as
+--     vehicle_search_feed, 20261220235900) because the population predicate has to sit under
+--     the LATERALs, which a SELECT over the view cannot guarantee. The view stays live and
+--     unchanged for any other reader; this matview is its stored, narrowed form for the band
+--     reader only, as the capability note in (1) already framed it.
+--   - The refresh command already ran REFRESH ... CONCURRENTLY (the matview's unique index
+--     makes that possible) and keeps its 600 s cap: at the measured per-row cost the narrowed
+--     fold is ~127k rows of the same work that priced ~0.5 ms/row, an order of magnitude
+--     inside the cap, and CONCURRENTLY means a refresh never blocks the reader.
+--
 -- READERS. search_vehicles_in_band / run_saved_vehicle_search (anon-readable, as deployed).
 -- WRITES. The matview and its refresh job only. No testimony, vehicle, event or listing row.
 -- REVERT: supabase/rollbacks/20261221091700_vehicle_band_search_perf_down.sql
@@ -54,45 +90,120 @@ SET LOCAL statement_timeout = '600s';
 -- 1. The fold, stored -----------------------------------------------------------
 
 CREATE MATERIALIZED VIEW public.mv_vehicle_search_feed AS
+WITH base AS (
+  SELECT
+    f.vehicle_id,
+    f.year,
+    f.make,
+    f.model,
+    f."trim",
+    f.mileage,
+    f.display_price,
+    f.asking_price,
+    f.is_for_sale,
+    f.sale_status,
+    f.discovery_source,
+    COALESCE(ps.city, f.city) AS city,
+    COALESCE(ps.state_code, f.state) AS state,
+    f.listing_location,
+    f.primary_image_url,
+    f.has_photos,
+    f.nuke_estimate,
+    f.deal_score,
+    f.deal_score_label,
+    f.feed_rank_score,
+    f.created_at AS feed_created_at,
+    COALESCE(ps.lat, v.gps_latitude) AS latitude,
+    COALESCE(ps.lng, v.gps_longitude) AS longitude,
+    CASE
+      WHEN ps.lat IS NOT NULL THEN ps.place_basis
+      WHEN v.gps_latitude IS NOT NULL AND v.gps_longitude IS NOT NULL THEN 'vehicles_gps'
+    END AS place_basis,
+    ps.zcta,
+    lower(concat_ws(' ', f.year, f.make, f.model, f."trim", v.title, ml.title)) AS search_text,
+    lower(concat_ws(' ', v.title, ml.title, v.description, ml.description)) AS condition_text,
+    (nullif(btrim(concat_ws(' ', v.title, ml.title, v.description, ml.description)), '') IS NOT NULL) AS condition_text_present,
+    v.listing_posted_at AS v_posted_at,
+    ev.started_at AS ev_started_at,
+    ml.first_seen_at AS ml_first_seen_at,
+    COALESCE(ev.ended_at, ev.sold_at, ml.removed_at) AS listing_ended_at,
+    -- The view's two expensive per-row results, each computed once here (the view's
+    -- COALESCE + CASE pair evaluates each of them twice per row).
+    public.marketplace_listing_posted_at(ml.raw_scrape_data) AS ml_posted_at,
+    CASE WHEN pg_input_is_valid(ev.meta_posted_at, 'timestamptz') THEN ev.meta_posted_at::timestamptz END AS ev_posted_at
+  FROM public.vehicle_valuation_feed f
+  JOIN public.vehicles v ON v.id = f.vehicle_id
+  LEFT JOIN public.vehicle_place_search ps ON ps.vehicle_id = f.vehicle_id
+  LEFT JOIN LATERAL (
+    SELECT e.started_at, e.ended_at, e.sold_at, e.metadata ->> 'listing_posted_at' AS meta_posted_at
+    FROM public.vehicle_events e
+    WHERE e.vehicle_id = f.vehicle_id AND e.event_type = 'listing'
+    ORDER BY (e.event_status = 'active') DESC, e.created_at DESC
+    LIMIT 1
+  ) ev ON true
+  LEFT JOIN LATERAL (
+    SELECT m.title, m.description, m.first_seen_at, m.removed_at, m.raw_scrape_data
+    FROM public.marketplace_listings m
+    WHERE m.vehicle_id = f.vehicle_id
+    ORDER BY m.created_at DESC
+    LIMIT 1
+  ) ml ON true
+  -- The reader-eligible population, applied before the LATERALs above run for a row
+  -- (fix-in-place note in the header): the reader refuses every other row on every call.
+  WHERE f.is_for_sale IS TRUE
+    AND f.display_price IS NOT NULL AND f.display_price > 0
+    -- The public visibility test, stated on vehicles itself (same test as the view).
+    AND v.is_public IS TRUE
+    AND v.deleted_at IS NULL
+    AND v.merged_into_vehicle_id IS NULL
+    AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
+)
 SELECT
-  s.vehicle_id,
-  s.year,
-  s.make,
-  s.model,
-  s."trim",
-  s.mileage,
-  s.display_price,
-  s.asking_price,
-  s.is_for_sale,
-  s.sale_status,
-  s.discovery_source,
-  s.city,
-  s.state,
-  s.listing_location,
-  s.primary_image_url,
-  s.has_photos,
-  s.nuke_estimate,
-  s.deal_score,
-  s.deal_score_label,
-  s.feed_rank_score,
-  s.latitude,
-  s.longitude,
-  s.place_basis,
-  s.zcta,
-  s.search_text,
-  s.condition_text_present,
-  s.listing_started_at,
-  s.listing_clock_source,
-  s.listing_ended_at,
-  s.runs_and_drives,
-  s.needs_work,
-  s.needs_tires,
-  s.parts_or_bait,
-  s.title_issue
-FROM public.vehicle_search_feed s;
+  b.vehicle_id,
+  b.year,
+  b.make,
+  b.model,
+  b."trim",
+  b.mileage,
+  b.display_price,
+  b.asking_price,
+  b.is_for_sale,
+  b.sale_status,
+  b.discovery_source,
+  b.city,
+  b.state,
+  b.listing_location,
+  b.primary_image_url,
+  b.has_photos,
+  b.nuke_estimate,
+  b.deal_score,
+  b.deal_score_label,
+  b.feed_rank_score,
+  b.latitude,
+  b.longitude,
+  b.place_basis,
+  b.zcta,
+  b.search_text,
+  b.condition_text_present,
+  COALESCE(b.v_posted_at, b.ml_posted_at, b.ev_posted_at, b.ev_started_at, b.ml_first_seen_at, b.feed_created_at) AS listing_started_at,
+  CASE
+    WHEN b.v_posted_at IS NOT NULL THEN 'vehicles.listing_posted_at'
+    WHEN b.ml_posted_at IS NOT NULL THEN 'marketplace_listings.listing_created_at'
+    WHEN b.ev_posted_at IS NOT NULL THEN 'vehicle_events.metadata.listing_posted_at'
+    WHEN b.ev_started_at IS NOT NULL THEN 'vehicle_events.started_at'
+    WHEN b.ml_first_seen_at IS NOT NULL THEN 'marketplace_listings.first_seen_at'
+    ELSE 'vehicle_valuation_feed.created_at'
+  END AS listing_clock_source,
+  b.listing_ended_at,
+  (b.condition_text ~ '(runs and drives|runs & drives|runs great|runs good|runs strong|runs well|runs perfect|runs excellent|drives great|drives good|drives well|drive it home|drive away|daily driver|road ready|turn[ -]?key|starts and drives|start and drive)') AS runs_and_drives,
+  (b.condition_text ~ '(needs work|needs tlc|mechanic special|mechanic''s special|won''t start|wont start|does not run|doesn''t run|not running|no start|needs engine|needs a motor|needs transmission|needs a transmission|needs trans|blown engine|blown motor|blown transmission|seized|needs tires|needs brakes|needs a battery|for parts|parts only|parts car|parting out|project car|project vehicle|fixer upper|sold as is|as is where is)') AS needs_work,
+  (b.condition_text ~ '(needs tires|needs new tires|new tires needed|bald tires|tires are bald|needs rubber)') AS needs_tires,
+  (b.condition_text ~ '(for parts|parts only|parts car|parts vehicle|parting out)') AS parts_or_bait,
+  (b.condition_text ~ '(no title|salvage title|rebuilt title|bill of sale only)') AS title_issue
+FROM base b;
 
 COMMENT ON MATERIALIZED VIEW public.mv_vehicle_search_feed IS
-  'Stored form of vehicle_search_feed (grain: one row per vehicle in vehicle_valuation_feed), folded by cron job refresh-vehicle-search-feed every four hours after refresh-feed-mv. Same visibility test, clocks, listing_clock_source labels and text-derived flags as the view; days_on_market is deliberately not stored - search_vehicles_in_band recomputes it from listing_started_at / listing_ended_at at call time with the deployed formula, so live listings keep ageing between refreshes. Read by search_vehicles_in_band only.';
+  'Stored form of vehicle_search_feed for the band reader (grain: one row per reader-eligible vehicle - is_for_sale with a positive display_price, the population search_vehicles_in_band can ever return; 127,213 of 1,228,894 feed rows measured 2026-12-21), folded by cron job refresh-vehicle-search-feed every four hours after refresh-feed-mv. Same visibility test, clocks, listing_clock_source labels and text-derived flags as the view; days_on_market is deliberately not stored - search_vehicles_in_band recomputes it from listing_started_at / listing_ended_at at call time with the deployed formula, so live listings keep ageing between refreshes. Read by search_vehicles_in_band only.';
 
 CREATE UNIQUE INDEX mv_vehicle_search_feed_vehicle_id_idx
   ON public.mv_vehicle_search_feed (vehicle_id);
@@ -235,7 +346,7 @@ $job$;
 SELECT public.job_registry_register('refresh-vehicle-search-feed', 'band-search',
   'Folds vehicle_search_feed into mv_vehicle_search_feed after each refresh-feed-mv run, so search_vehicles_in_band reads an indexed stored fold instead of expanding the 1.16M-row feed view on every call.',
   900000, 1, 0.2, interval '1 day', 0.05,
-  'One fold per 4 h on the feed refresh cadence (refresh-feed-mv measured ~305 s a run, 2026-12-13); it replaces a ~58 s view expansion on every band search call (measured 2026-12-20), so even a handful of calls a day pays for the fold',
+  'One fold per 4 h on the feed refresh cadence. The fold covers only the reader-eligible population (127,213 of 1,228,894 vehicle_valuation_feed rows, PostgREST count=exact 2026-12-21); the unfiltered fold priced >600 s live (deploy run 50847118975 hit the 600 s cap) at ~0.5 ms of per-row lateral/function work, so the narrowed fold is expected an order of magnitude inside the refresh command''s 600 s cap, and REFRESH CONCURRENTLY never blocks the reader. It replaces a ~58 s view expansion on every band search call (measured 2026-12-20), so even a handful of calls a day pays for the fold',
   'band-search thread', false, 3,
   'supabase/migrations/20261221091700_vehicle_band_search_perf.sql');
 
