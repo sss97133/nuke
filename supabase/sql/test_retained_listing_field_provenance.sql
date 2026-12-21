@@ -21,14 +21,20 @@ CREATE VIEW public.vehicle_observations AS
     'source_observation_id',case when not src then parent end,
     'vehicle_id',case when src and scenario='moved' then '22222222-2222-2222-2222-222222222222'
                       else '11111111-1111-1111-1111-111111111111' end,
-    'kind',case when src then 'listing' else 'specification' end,
+    'kind',case when not src then 'specification' when bat and scenario<>'other_kind' then 'sale_result'
+                when bat then 'bid' else 'listing' end,
     'is_superseded',case when src then scenario='withdrawn' else scenario='retired' end,
     'observed_at','2026-12-01T04:05:06Z',
     'ingested_at','2026-12-01T04:05:06Z',
     'confidence_score',case when src then 0.9 else 0.6 end,
-    'source_url','https://fixture.test/lot/example',
+    'source_id',case when bat and scenario<>'other_site' then '4cdc735c-f117-42f2-889f-ba33805639a5'
+                     else '11111111-2222-4333-8444-555555555555' end,
+    'source_url',case when bat and scenario<>'other_url' then 'https://bringatrailer.com/listing/fixture/'
+                      else 'https://fixture.test/lot/example' end,
     'property_id',case when not src then '77777777-7777-7777-7777-000000000022' end,
-    'extraction_method',case when src then 'next_data_json_parse' else 'retained_listing_property_projection_v1' end,
+    'extraction_method',case when not src then 'retained_listing_property_projection_v1'
+                          when bat and scenario='other_method' then 'bat_public_live_v1'
+                          when bat then 'html_match' else 'next_data_json_parse' end,
     'structured_data',case when src then
         case scenario when 'shape' then '{"analysis_kind":"image_deep_byok"}'::jsonb
                       when 'private' then '{"invoice_number":"withheld"}'::jsonb
@@ -41,6 +47,7 @@ CREATE VIEW public.vehicle_observations AS
                              else 'retained_listing_property_projection' end) end))).*
   FROM (VALUES (true),(false)) x(src)
   CROSS JOIN (SELECT current_setting('test.listing',true) scenario,
+      current_setting('test.route',true)='bat' bat,
       coalesce(nullif(current_setting('test.field',true),''),'engine_configuration') asked,
       'aaaa0000-0000-4000-8000-000000000011'::uuid parent,
       'aaaa0000-0000-4000-8000-000000000022'::uuid child) f;
@@ -107,3 +114,49 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'PASS: native listing field provenance follows the source and current admission' AS result;
+
+-- Before this change the native and original BaT listing branches both
+-- omitted an otherwise accepted html_match sale result from the profile.
+SET test.auth_role='anon';
+SET test.auth_uid='';
+SET test.route='bat';
+SET test.listing='current';
+SET ROLE anon;
+DO $$ BEGIN ASSERT pg_temp.has_claim() IS FALSE, 'expected old BaT sale-result gap'; END $$;
+RESET ROLE;
+
+\ir ../migrations/20261221210400_retained_bat_result_field_provenance.sql
+\ir ../migrations/20261221210400_retained_bat_result_field_provenance.sql
+
+SET ROLE anon;
+DO $$ DECLARE scenario text; BEGIN
+  FOREACH scenario IN ARRAY ARRAY['exterior_color','interior_color','engine_displacement_l',
+                                  'transmission_type','drivetrain_layout','engine_configuration']
+  LOOP
+    PERFORM set_config('test.field',scenario,true);
+    ASSERT pg_temp.has_claim(), 'missing admitted BaT sale result for '||scenario;
+  END LOOP;
+  FOREACH scenario IN ARRAY ARRAY['other_site','other_method','other_url','other_kind','withdrawn',
+                                'retired','moved','refused','shape','private','private_child','wrong_edge','bad_clock']
+  LOOP
+    PERFORM set_config('test.listing',scenario,true);
+    ASSERT pg_temp.has_claim() IS FALSE, 'ineligible BaT source leaked: '||scenario;
+  END LOOP;
+  PERFORM set_config('test.listing','current',true);
+  PERFORM set_config('test.field','unrelated_field',true);
+  ASSERT pg_temp.has_claim() IS FALSE, 'admitted an out-of-scope sale field';
+END $$;
+RESET ROLE;
+SET test.auth_role='authenticated';
+SET test.auth_uid='cccccccc-cccc-cccc-cccc-cccccccccccc';
+SET ROLE authenticated;
+DO $$ BEGIN
+  ASSERT pg_temp.has_claim(), 'missing public BaT source for signed-in viewer';
+  PERFORM set_config('test.listing','shape',true);
+  ASSERT pg_temp.has_claim() IS FALSE, 'private BaT source visible to unrelated signed-in viewer';
+  PERFORM set_config('test.route','native',true);
+  PERFORM set_config('test.listing','current',true);
+  ASSERT pg_temp.has_claim(), 'existing native route regressed';
+END $$;
+RESET ROLE;
+SELECT 'PASS: BaT specification citations survive a public sale result with the same evidence gates' AS result;
