@@ -2705,32 +2705,42 @@ function WebhooksSection() {
   );
 }
 
+/**
+ * The limits keys actually get. A key made in the dashboard: api-keys-manage sets rate_limit_per_hour 1000. Agent keys:
+ * api-v1-agent-register trust tiers 1-3. Batch: api-v1-batch caps 1,000 vehicles, 10 for a staging-only key. The hourly
+ * limit is checked by check_api_key_rate_limit. Until 2026-12-21 this table named Free/Developer/Business plans no key had.
+ */
+const DEVELOPER_KEY_LIMITS = [
+  { key: 'Key made in your dashboard', perHour: '1,000', batch: '1,000' },
+  { key: 'Agent key, Sandbox', perHour: '100', batch: '10, held for review' },
+  { key: 'Agent key, Contributor', perHour: '1,000', batch: '1,000' },
+  { key: 'Agent key, Trusted', perHour: '5,000', batch: '1,000' },
+] as const;
+
 function ErrorsSection() {
   return (
     <div>
       <h1 style={s.h1}>Errors & Rate Limits</h1>
 
       <h2 style={s.h2}>Rate Limits</h2>
+      <p style={s.p}>
+        There are no paid plans. Every key has an hourly limit; a response carries what is left in{' '}
+        <code>X-RateLimit-Remaining</code>. Lists return 20 rows unless you ask for up to 100.
+      </p>
       <table style={s.table}>
         <thead>
           <tr>
-            <th style={s.th}>Tier</th>
-            <th style={s.th}>Requests/Hour</th>
-            <th style={s.th}>Batch Size</th>
-            <th style={s.th}>Page Size</th>
+            <th style={s.th}>Key</th>
+            <th style={s.th}>Requests an hour</th>
+            <th style={s.th}>Vehicles per batch</th>
           </tr>
         </thead>
         <tbody>
-          {[
-            { tier: 'Free', rph: '100', batch: '50', page: '20' },
-            { tier: 'Developer', rph: '1,000', batch: '500', page: '100' },
-            { tier: 'Business', rph: '10,000', batch: '1,000', page: '100' },
-          ].map((row) => (
-            <tr key={row.tier}>
-              <td style={{ ...s.td, fontWeight: 'bold' }}>{row.tier}</td>
-              <td style={s.td}>{row.rph}</td>
+          {DEVELOPER_KEY_LIMITS.map((row) => (
+            <tr key={row.key}>
+              <td style={{ ...s.td, fontWeight: 'bold' }}>{row.key}</td>
+              <td style={s.td}>{row.perHour}</td>
               <td style={s.td}>{row.batch}</td>
-              <td style={s.td}>{row.page}</td>
             </tr>
           ))}
         </tbody>
