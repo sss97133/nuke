@@ -9,7 +9,7 @@ DO $guard$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_proc WHERE oid='public.drain_sale_residual_fold()'::regprocedure
-    AND prosecdef AND md5(prosrc) IN ('ab44cdd706d3825a158b72f162fda116', '831dd7473de5f916078e9564ae317ca2')
+    AND prosecdef AND md5(prosrc) IN ('ab44cdd706d3825a158b72f162fda116', '9812bceec015a084e9e9d3776ad2eed9')
   ) OR md5(pg_get_functiondef('public.enqueue_sale_residual_fold(uuid,date,text,boolean)'::regprocedure))
        <> 'ef6355b7b992cff652528a37536785fc' THEN
     RAISE EXCEPTION 'S01 writer changed since review';
@@ -29,8 +29,26 @@ DECLARE
   f regprocedure := 'public.drain_sale_residual_fold()'::regprocedure;
   d text := pg_get_functiondef(f);
 BEGIN
-  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid=f)='831dd7473de5f916078e9564ae317ca2' THEN RETURN; END IF;
+  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid=f)='9812bceec015a084e9e9d3776ad2eed9' THEN RETURN; END IF;
   d := replace(d, 'v_error text;', 'v_error text; v_governor_yield boolean:=false;');
+  d := replace(d, $first$  IF NOT pg_try_advisory_xact_lock(879104,1) THEN RETURN jsonb_build_object('status','skipped','reason','worker_already_running'); END IF;$first$,
+    $burst$  -- A short burst of scheduled starts can exhaust the eight-client
+  -- budget for a fraction of a second. Only a scheduled, due task can
+  -- wait, once, before taking any worker or queue lock. The ordinary
+  -- pressure checks still gate every attempt inside the original budget.
+  IF current_setting('application_name',true)='pg_cron'
+     AND EXISTS (SELECT 1 FROM public.sale_residual_fold_queue WHERE enabled AND next_due_at<=statement_timestamp())
+     AND (SELECT count(*) FILTER (WHERE state='active' AND backend_type='client backend' AND datname=current_database())>8
+             AND count(*) FILTER (WHERE state='active' AND backend_type='client backend'
+                   AND datname=current_database() AND application_name='pg_cron')>=4
+             AND count(*) FILTER (WHERE state='active' AND backend_type='client backend'
+                   AND datname=current_database() AND application_name IS DISTINCT FROM 'pg_cron')<=8
+             AND count(*) FILTER (WHERE wait_event_type='Lock')=0
+          FROM pg_stat_activity WHERE pid<>pg_backend_pid()) THEN
+    PERFORM pg_sleep(2);
+    PERFORM pg_catalog.pg_stat_clear_snapshot();
+  END IF;
+$burst$ || $first$  IF NOT pg_try_advisory_xact_lock(879104,1) THEN RETURN jsonb_build_object('status','skipped','reason','worker_already_running'); END IF;$first$);
   d := replace(d, $old$IF EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock') THEN RAISE EXCEPTION 'Lock governor stopped fold'; END IF;
   EXCEPTION WHEN query_canceled OR OTHERS THEN
     GET STACKED DIAGNOSTICS v_error=MESSAGE_TEXT;$old$,
@@ -54,7 +72,7 @@ BEGIN
       RETURN jsonb_build_object('status','skipped','processed',0,'task_id',q.id,'reason','lock_or_load_governor');
     END IF;$new$);
   EXECUTE d;
-  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid=f) IS DISTINCT FROM '831dd7473de5f916078e9564ae317ca2' THEN
+  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid=f) IS DISTINCT FROM '9812bceec015a084e9e9d3776ad2eed9' THEN
     RAISE EXCEPTION 'Unexpected S01 worker body after patch';
   END IF;
 END
