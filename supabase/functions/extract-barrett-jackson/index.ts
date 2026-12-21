@@ -24,7 +24,7 @@
  */
 
 import { odometerMilesFromText } from "../_shared/odometerText.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readCatalogPages } from "./catalogProbe.ts";
 import { BJ_ORIGIN, type DocketLotAttrs, type DocketMode, docketApiUrl, docketLotDay, docketLotImages, docketLotPrice, docketLotStatus, docketLotUrl, parseDocketPage } from "./docketApi.ts";
 import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
@@ -36,9 +36,10 @@ import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.t
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
-import { ForcedVehicleMissing, forcedVehicleId, pickVehicleTarget } from "./vehicleTarget.ts";
+import { checkedIdentity, ForcedVehicleMissing, forcedVehicleId, resolveVehicleTarget } from "./vehicleTarget.ts";
 import { lotEventDate } from "./eventDate.ts";
-import { originImageUrl, storedImageUrls } from "./imageUrl.ts";
+import { originImageUrl } from "./imageUrl.ts";
+import { saveGallery } from "./gallery.ts";
 import { docketLotNumber, docketStatus, episodeSoldAt, episodeStatus, statesResult } from "./episode.ts";
 import { patchForLiveRow } from "../_shared/vehicleEventWrite.ts";
 import {
@@ -961,58 +962,37 @@ async function fetchAndParse(url: string, opts?: { retainedFirst?: boolean; noFi
 // ─── Save vehicle (with quality gate + pollution detection) ─────────────────
 
 async function saveVehicle(
-  supabase: ReturnType<typeof createClient>,
+  supabase: SupabaseClient,
   vehicle: BJVehicle,
   forceVehicleId?: string,
 ): Promise<{ vehicleId: string; isNew: boolean; fieldsUpdated: string[]; qualityScore: number }> {
   // Ensure deterministic facet extraction has run on the vehicle before identity check & write
   applyBarrettJacksonVehicleFacets(vehicle);
 
-  // Check if vehicle already exists by URL: every spelling of the canonical listing URL (http/https, www, trailing slash),
-  // oldest record first, so a re-crawl with a different spelling finds the existing vehicle instead of making a twin.
+  // Keep the oldest match among the known URL spellings. Read in target
+  // priority order so unavailable evidence never looks like a new vehicle.
   const urlSpellings = listingUrlSpellings(vehicle.url);
-  const { data: byUrl } = await supabase
-    .from("vehicles")
-    .select("id")
-    .in("discovery_url", urlSpellings)
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  // Check import_queue for existing vehicle_id
-  const { data: queueEntry } = await supabase
-    .from("import_queue")
-    .select("vehicle_id")
-    .in("listing_url", urlSpellings)
-    .not("vehicle_id", "is", null)
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  const target = pickVehicleTarget({ forced: forceVehicleId, queue: queueEntry?.vehicle_id, url: byUrl?.id });
-  let existingId = target.kind === "new" ? undefined : target.id;
-
-  // Also check by VIN (prevents duplicate key violations)
-  if (!existingId && vehicle.vin && vehicle.vin.length >= 5) {
-    const safeVin = String(vehicle.vin).replace(/[",().\\]/g, "");
-    const { data: byVin } = await supabase
-      .from("vehicles")
-      .select("id")
-      .eq("vin", safeVin)
-      .limit(1)
-      .maybeSingle();
-    if (byVin?.id) existingId = byVin.id;
-  }
+  const target = await resolveVehicleTarget(
+    forceVehicleId,
+    () => supabase.from("import_queue").select("vehicle_id")
+      .in("listing_url", urlSpellings).not("vehicle_id", "is", null)
+      .order("created_at", { ascending: true }).limit(1).maybeSingle(),
+    () => supabase.from("vehicles").select("id")
+      .in("discovery_url", urlSpellings).order("created_at", { ascending: true }).limit(1).maybeSingle(),
+    vehicle.vin && vehicle.vin.length >= 5
+      ? () => supabase.from("vehicles").select("id")
+        .eq("vin", String(vehicle.vin).replace(/[",().\\]/g, "")).limit(1).maybeSingle()
+      : undefined,
+  );
+  const existingId = target.kind === "new" ? undefined : target.id;
 
   // Identity guard: the lot must be the same car as the vehicle it resolved to (a VIN or URL match is not enough: the
   // docket car overwrote a BaT sport truck's year, make, model, VIN, URL and photos, 2026-10-15). Fill-only below.
-  let existingIdentity: { year: number | null; make: string | null; model: string | null; vin: string | null; sale_price?: number | null } | null = null;
-  if (existingId) {
-    const { data: idRow } = await supabase.from("vehicles").select("year,make,model,vin,sale_price").eq("id", existingId).maybeSingle();
-    existingIdentity = (idRow as typeof existingIdentity) ?? null;
-    // A forced vehicle must exist: never write the lot to a new vehicle in its place.
-    if (target.kind === "forced" && !idRow) throw new ForcedVehicleMissing(existingId);
-    const conflict = existingIdentity ? identityConflict(existingIdentity, { year: vehicle.year, make: vehicle.make, model: vehicle.model, vin: vehicle.vin }) : null;
+  type Existing = { year: number | null; make: string | null; model: string | null; vin: string | null; sale_price: number | null };
+  const existingIdentity = existingId ? checkedIdentity(target, await supabase.from("vehicles")
+    .select("year,make,model,vin,sale_price").eq("id", existingId).maybeSingle<Existing>()) : null;
+  if (existingId && existingIdentity) {
+    const conflict = identityConflict(existingIdentity, { year: vehicle.year, make: vehicle.make, model: vehicle.model, vin: vehicle.vin });
     if (conflict) throw new IdentityRefused(existingId, vehicle.url, conflict);
   }
 
@@ -1138,6 +1118,7 @@ async function saveVehicle(
       .maybeSingle();
 
     if (insertErr) throw new Error(`Vehicle insert failed: ${insertErr.message} (${insertErr.code})`);
+    if (!inserted?.id) throw new Error("Vehicle insert returned no ID");
     vehicleId = inserted.id;
     isNew = true;
   }
@@ -1159,33 +1140,22 @@ async function saveVehicle(
   }
 
   // Save images (non-fatal)
-  if (vehicle.image_urls.length > 0) {
-    const imageLimit = Math.min(vehicle.image_urls.length, 80);
-    for (let idx = 0; idx < imageLimit; idx++) {
-      try {
-        const imgUrl = vehicle.image_urls[idx];
-        const { data: existingImg } = await supabase
-          .from("vehicle_images")
-          .select("id")
-          .eq("vehicle_id", vehicleId)
-          .in("image_url", storedImageUrls(imgUrl))
-          .limit(1)
-          .maybeSingle();
-        if (!existingImg) {
-          mustWrite('vehicle_images insert', await supabase.from("vehicle_images").insert({
-            vehicle_id: vehicleId,
-            image_url: imgUrl,
-            source: "external_import",
-            source_url: imgUrl,
-            is_external: true,
-            position: idx,
-          }));
-        }
-      } catch (e) {
-        console.warn(`[BJ] Image insert failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
-  }
+  await saveGallery(
+    vehicle.image_urls, isNew,
+    (urls, limit) => supabase.from("vehicle_images").select("image_url")
+      .eq("vehicle_id", vehicleId).in("image_url", urls).limit(limit),
+    async (imgUrl, position) => {
+      mustWrite("vehicle_images insert", await supabase.from("vehicle_images").insert({
+        vehicle_id: vehicleId,
+        image_url: imgUrl,
+        source: "external_import",
+        source_url: imgUrl,
+        is_external: true,
+        position,
+      }));
+    },
+    (e) => console.warn(`[BJ] Image save failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`),
+  );
 
   // Create vehicle_event record (non-fatal)
   try {
@@ -1476,7 +1446,7 @@ Deno.serve(async (req) => {
         }
       }
 
-      return okJson({ success: true, ...results });
+      return okJson(results); // success is the number of items saved.
     }
 
     // ── Re-enrich existing vehicles (concurrent) ──────────────────────────
@@ -1542,7 +1512,7 @@ Deno.serve(async (req) => {
         await Promise.all(chunk.map(processOne));
       }
 
-      return okJson({ success: true, ...results });
+      return okJson(results); // success is the number of items saved.
     }
 
     // ── Stats ─────────────────────────────────────────────────────────────
