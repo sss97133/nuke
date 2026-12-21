@@ -12,7 +12,7 @@ SELECT pg_advisory_xact_lock(hashtextextended('retained_projection_grade_tick', 
 DO $guard$
 BEGIN
   IF (SELECT md5(prosrc) FROM pg_proc WHERE oid='public.retained_projection_grade_tick()'::regprocedure)
-      NOT IN ('1b5b6b66f55025e904c774fe08055695', '8cd86b73e136b8b6f06cd0aedf1e0e81')
+      NOT IN ('1b5b6b66f55025e904c774fe08055695', '8d7621404059524b82654d1ccfd6c4a1')
      OR (SELECT md5(prosrc) FROM pg_proc WHERE oid='public.retained_projection_grade_ids(uuid[],text)'::regprocedure)
         <> '5d1a958552e8f1d8282a93b756b242e2' THEN
     RAISE EXCEPTION 'Retained projection grader changed since review';
@@ -180,9 +180,9 @@ BEGIN
         SELECT array_agg(o.id ORDER BY o.id) INTO batch FROM public.vehicle_observations o
          WHERE o.ingested_at > st.tail_watermark AND o.ingested_at <= wm_hi
            AND o.extraction_method = 'retained_listing_property_projection_v1'
-           -- Committed admissions AND refusals are checkpoints. Readers still verify
+           -- A current matcher version checkpoints both admissions and refusals. Readers verify
            -- input/body fingerprints and the sweep still regrades stale verdicts.
-           AND NOT EXISTS (SELECT 1 FROM public.retained_projection_verdicts d WHERE d.projection_id = o.id);
+           AND NOT EXISTS (SELECT 1 FROM public.retained_projection_verdicts d WHERE d.projection_id = o.id AND d.body_key = key);
         i := 1;
         WHILE i <= coalesce(cardinality(batch), 0) AND clock_timestamp() < until LOOP
           n_tail := n_tail + public.retained_projection_grade_ids(batch[i:i + chunk - 1], key);
@@ -347,7 +347,7 @@ BEGIN
         SELECT count(*), min(p.observed_at), (array_agg(p.id ORDER BY p.observed_at, p.id))[1],
                array_agg(p.id ORDER BY p.observed_at DESC, p.id DESC) FILTER (
                  WHERE p.extraction_method = 'retained_listing_property_projection_v1'
-                   AND NOT EXISTS (SELECT 1 FROM public.retained_projection_verdicts d WHERE d.projection_id = p.id))
+                   AND NOT EXISTS (SELECT 1 FROM public.retained_projection_verdicts d WHERE d.projection_id = p.id AND d.body_key = key))
           INTO page_rows, page_time, page_id, ids FROM page p;
 
         i := 1; n := NULL;

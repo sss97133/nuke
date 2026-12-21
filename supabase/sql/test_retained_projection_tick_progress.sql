@@ -118,6 +118,22 @@ SET fixture.slow_grade='off';
 CALL public.retained_projection_grade_tick();
 SELECT pg_temp.check_e('finished after interrupted work',8);
 
+-- A new matcher body invalidates even a committed receipt. A page may skip
+-- only the current body's work before the sweep next reaches that UUID.
+UPDATE public.retained_projection_grading_state SET next_stage='tail',
+  tail_watermark=(SELECT min(ingested_at)-interval '1 minute' FROM public.vehicle_observations
+                   WHERE extraction_method='retained_listing_property_projection_v1') WHERE id;
+UPDATE public.retained_projection_verdicts SET body_key=md5('former matcher')
+ WHERE projection_id='00000000-0000-0000-0000-00000000e001';
+CALL public.retained_projection_grade_tick();
+DO $$ BEGIN
+  IF (SELECT last_run->>'tail' FROM public.retained_projection_grading_state)<>'1'
+     OR NOT pg_temp.counted('00000000-0000-0000-0000-00000000e001') THEN
+    RAISE EXCEPTION 'Stale matcher version blocked the tail';
+  END IF;
+  RAISE NOTICE 'PASS tail ran the new matcher for exactly the obsolete receipt';
+END $$;
+
 -- Exercise an all-nonprojection page, a restart and an observation timestamp tie.
 -- Only this test's inventory SELECT reads a padded view. The source rows, grader,
 -- fingerprints, visibility rules and the production-sized minimum chunk stay real.
@@ -147,7 +163,7 @@ UPDATE public.retained_projection_grading_state SET next_stage='inventory',backf
   tail_watermark=now()-interval '10 minutes' WHERE id;
 UPDATE public.retained_projection_backfill_cars SET graded_at=NULL
  WHERE vehicle_id='00000000-0000-0000-0000-0000000000a1';
-DELETE FROM public.retained_projection_verdicts d USING public.vehicle_observations o
+UPDATE public.retained_projection_verdicts d SET body_key=md5('prior inventory matcher') FROM public.vehicle_observations o
  WHERE o.id=d.projection_id AND o.vehicle_id='00000000-0000-0000-0000-0000000000a1';
 CALL public.retained_projection_grade_tick();
 DO $$ BEGIN
@@ -155,13 +171,15 @@ DO $$ BEGIN
                   WHERE vehicle_id='00000000-0000-0000-0000-0000000000a1' AND attempts=0
                     AND scan_before_id='ffffffff-ffff-ffff-ffff-000000000001'
                     AND scan_observed_at='2026-01-02 00:00+00' AND graded_at IS NULL)
-     OR (SELECT count(*) FROM public.retained_projection_verdicts)<>2 THEN
+     OR (SELECT count(*) FROM public.retained_projection_verdicts WHERE body_key=md5('prior inventory matcher'))<>9 THEN
     RAISE EXCEPTION 'Full page without projections prematurely closed the car';
   END IF;
 END $$;
+UPDATE public.retained_projection_grading_state SET next_stage='inventory' WHERE id;
 CALL public.retained_projection_grade_tick();
 DO $$ BEGIN
-  IF EXISTS(SELECT 1 FROM public.retained_projection_backfill_cars
+  IF (SELECT last_run->>'backfill' FROM public.retained_projection_grading_state)<>'9'
+     OR EXISTS(SELECT 1 FROM public.retained_projection_backfill_cars
              WHERE graded_at IS NULL OR attempts<>0 OR scan_before_id IS NOT NULL OR scan_observed_at IS NOT NULL)
      OR (SELECT count(*) FROM public.retained_projection_verdicts)<>11 THEN
     RAISE EXCEPTION 'Timestamp tie skipped a projection or failed to finish';
