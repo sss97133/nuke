@@ -1,3 +1,4 @@
+import { runRetainedDrain } from "../_shared/retainedDrain.ts";
 import { RETAINED_PROPERTY_MODES } from "./retainedInterior.ts";
 
 export const RETAINED_LISTING_DRAIN_MODE = "retained_listing_property_drain_v1";
@@ -62,11 +63,13 @@ export class RetainedBatchLookups {
   }
 }
 
+type AdmitListing = (request: Request, lookups?: RetainedBatchLookups) => Promise<Response>;
+
 /** Service-authorized scheduled work enters the existing selector handler in
  * process. No caller-supplied testimony and no nested Edge request per item. */
 export async function drainRetainedListingProperties(
   req: Request, input: Record<string, unknown>, db: any,
-  admit: (request: Request, lookups?: RetainedBatchLookups) => Promise<Response>,
+  admit: AdmitListing,
 ): Promise<Response> {
   const limit = input.batch_size;
   if (input.mode !== RETAINED_LISTING_DRAIN_MODE ||
@@ -74,6 +77,14 @@ export async function drainRetainedListingProperties(
     !Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > RETAINED_LISTING_DRAIN_LIMIT) {
     return json({ success: false, error: "invalid_bounded_listing_drain", writes: 0, model_calls: 0 }, 400);
   }
+  return runRetainedDrain(() => drainListingBatch(req, Number(limit), db, admit), () => json({
+    success: true, mode: RETAINED_LISTING_DRAIN_MODE, status: "skipped", reason: "retained_drain_busy",
+    claimed: 0, stored: 0, writes: 0, duplicates: 0, retries: 0, refused: 0, deferred: 0,
+    completion_failures: 0, model_calls: 0, provider_calls: 0, duration_ms: 0,
+  }));
+}
+
+async function drainListingBatch(req: Request, limit: number, db: any, admit: AdmitListing): Promise<Response> {
   const started = Date.now(), worker = `retained-listing:${crypto.randomUUID()}`;
   const call = (name: string, args: Record<string, unknown>) => db.rpc(name, args)
     .abortSignal(AbortSignal.timeout(Math.max(1, Math.min(5000, 55000 - (Date.now() - started)))));
@@ -82,7 +93,7 @@ export async function drainRetainedListingProperties(
     return json({ success: false, error: "listing_work_unavailable", writes: 0, model_calls: 0 }, 503);
   }
   const rows = claimed.data, keys = new Set();
-  if (rows.length > Number(limit) || rows.some((row: any) => {
+  if (rows.length > limit || rows.some((row: any) => {
     const property = PROPERTY_KEYS[row?.property_id];
     const expected = property ? `retained_listing_${property}_v1` : null;
     const key = `${row?.source_observation_id}:${row?.property_id}`;
