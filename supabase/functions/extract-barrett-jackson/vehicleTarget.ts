@@ -40,3 +40,35 @@ export class ForcedVehicleMissing extends Error {
     super(`forced vehicle ${vehicleId} does not exist`);
   }
 }
+
+type Read<T> = PromiseLike<{ data: T | null; error: unknown }>;
+
+/** Respect the existing priority. Only a successful empty read may fall
+ * through to another key or to creation. */
+export async function resolveVehicleTarget(
+  forced: string | undefined,
+  queue: () => Read<{ vehicle_id: string }>,
+  url: () => Read<{ id: string }>,
+  vin?: () => Read<{ id: string }>,
+): Promise<VehicleTarget> {
+  if (forced) return pickVehicleTarget({ forced });
+  const queued = await queue();
+  if (queued.error || (queued.data !== null && !queued.data?.vehicle_id)) throw new Error("Vehicle queue lookup unavailable");
+  if (queued.data?.vehicle_id) return pickVehicleTarget({ queue: queued.data.vehicle_id });
+  const discovered = await url();
+  if (discovered.error || (discovered.data !== null && !discovered.data?.id)) throw new Error("Listing URL lookup unavailable");
+  if (discovered.data?.id) return pickVehicleTarget({ url: discovered.data.id });
+  if (!vin) return { kind: "new" };
+  const matched = await vin();
+  if (matched.error || (matched.data !== null && !matched.data?.id)) throw new Error("VIN lookup unavailable");
+  return pickVehicleTarget({ vin: matched.data?.id });
+}
+
+export function checkedIdentity<T>(target: VehicleTarget, result: { data: T | null; error: unknown }): T {
+  if (result.error) throw new Error("Vehicle identity lookup unavailable");
+  if (result.data == null) {
+    if (target.kind === "forced") throw new ForcedVehicleMissing(target.id);
+    throw new Error("Matched vehicle no longer available");
+  }
+  return result.data;
+}
