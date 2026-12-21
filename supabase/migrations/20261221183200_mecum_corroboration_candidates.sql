@@ -67,14 +67,20 @@ DECLARE
   actor constant text := 'migration 20261221183200';
   why constant text := 'Mecum ID intersection before price lookup. Dec 21 read plan 133 price checks for 41528 confirmed events, 111 ms warm. Same limits.';
 BEGIN
+  -- The managed extension grants catalog reads and API calls, not row locks.
+  -- Hold the governor row and recheck the managed job after resuming.
   SELECT * INTO STRICT g FROM public.job_registry WHERE jobname='mecum-reverify-corroborate' FOR UPDATE;
   IF g.status='paused_by_governor' AND g.paused_reason='budget breach: failure_rate'
      AND g.paused_at=timestamptz '2026-12-18 00:00:00.657118+00'
      AND EXISTS (SELECT FROM cron.job WHERE jobname=g.jobname AND NOT active
-       AND schedule='20 3 * * *' AND md5(command)='15a8ddaa2a47133f19c44c39b4c5221a' FOR UPDATE) THEN
+       AND schedule='20 3 * * *' AND md5(command)='15a8ddaa2a47133f19c44c39b4c5221a') THEN
     PERFORM public.job_registry_set_budget(g.jobname,g.max_runtime_ms,g.max_runs_per_hour,g.max_failure_rate,
       g.failure_window,g.max_daily_db_share,why || ' Prior basis: ' || g.budget_basis,actor);
     PERFORM public.job_governor_resume(g.jobname,actor,why);
+    IF NOT EXISTS (SELECT FROM cron.job WHERE jobname=g.jobname AND active
+        AND schedule='20 3 * * *' AND md5(command)='15a8ddaa2a47133f19c44c39b4c5221a') THEN
+      RAISE EXCEPTION 'Mecum worker changed during resume';
+    END IF;
   END IF;
 END
 $resume$;
