@@ -38,11 +38,11 @@ CREATE VIEW public.vehicle_images AS
 CREATE FUNCTION public.vehicle_image_gallery_eligible(public.vehicle_images) RETURNS boolean
   LANGUAGE sql STABLE AS $$ SELECT ($1).eligible $$;
 CREATE TABLE public.vehicle_listing_photo_summary_queue(
-  vehicle_id uuid PRIMARY KEY, run_id text NOT NULL, enqueued_at timestamptz DEFAULT now());
+  vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id), run_id text NOT NULL, enqueued_at timestamptz DEFAULT now());
 CREATE TABLE public.profile_fix_log(
-  run_id uuid, rule text, vehicle_id uuid, target_table text, target_pk uuid, column_name text, op text,
+  run_id uuid, rule text, vehicle_id uuid REFERENCES public.vehicles(id), target_table text, target_pk uuid, column_name text, op text,
   before jsonb, after jsonb, evidence jsonb);
-CREATE TABLE refreshed(vehicle_id uuid, run_id text);
+CREATE TABLE refreshed(vehicle_id uuid REFERENCES public.vehicles(id), run_id text);
 CREATE FUNCTION public.refresh_listing_photo_summary(uuid[], text) RETURNS void LANGUAGE sql AS $$
   INSERT INTO refreshed SELECT unnest($1), $2
 $$;
