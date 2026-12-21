@@ -22,6 +22,7 @@ async function run(scenario = "new", token = "test-key") {
     mode: `retained_listing_${properties[property_id]}_v1`,
   }))).flat();
   const persisted = new Map<string, any>(), calls: { path: string; method: string; parentRead: boolean }[] = [];
+  const firstEmpty = new Set<string>(), stop = new AbortController();
   let writes = 0, recoveryReads = 0;
   const original = globalThis.fetch;
   const respond = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
@@ -81,6 +82,12 @@ async function run(scenario = "new", token = "test-key") {
           assert(o[key] && url.searchParams.get(key) === "eq." + o[key]);
         }
         assert(url.searchParams.get("is_superseded") === "eq.false" && url.searchParams.get("select") === "id");
+        if (scenario.startsWith("insert_late") && !firstEmpty.has(o.id)) {
+          firstEmpty.add(o.id);
+          if (scenario === "insert_late_cancel" && firstEmpty.size === 2) setTimeout(() => stop.abort(), 20);
+          return respond([]);
+        }
+        if (scenario === "insert_late_ambiguous") return respond([{id:o.id},{id:VID}]);
         return respond(scenario === "insert_ambiguous" ? [{id:o.id},{id:VID}] : [{id:o.id}]);
       }
       return respond(hash && persisted.has(hash) ? [persisted.get(hash)] : []);
@@ -90,7 +97,7 @@ async function run(scenario = "new", token = "test-key") {
   try {
     const request = () => new Request("https://db.test/functions/v1/ingest-observation", {method:"POST",
       headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
-      body:JSON.stringify({mode:RETAINED_LISTING_DRAIN_MODE,batch_size:60})});
+      signal:stop.signal,body:JSON.stringify({mode:RETAINED_LISTING_DRAIN_MODE,batch_size:60})});
     const response = await handler(request()),body = await response.json();
     const replay = ["new","sale_result","mccormick"].includes(scenario) ? await (await handler(request())).json() : null;
     return {status:response.status,body,replay,writes,calls,persisted,recoveryReads};
@@ -130,10 +137,23 @@ Deno.test("a lost listing insert acknowledgement requires a single exact receipt
   assert(r.calls.filter(c=>c.path.endsWith("finish_retained_listing_property")).length === 2);
   for (const scenario of ["insert_rejected","insert_missing","insert_unavailable","insert_ambiguous","insert_custody"]) {
     const r = await run(scenario);
-    assert(r.writes === 2 && r.recoveryReads === (scenario === "insert_rejected" ? 0 : 2));
+    assert(r.writes === 2 && r.recoveryReads === (scenario === "insert_rejected" ? 0 : scenario === "insert_missing" ? 4 : 2));
     assert(r.body.stored === 0 && r.body.recovered_after_timeout === 0 && r.body.retries === 2);
     assert(r.body.completion_failures === (scenario === "insert_custody" ? 2 : 0));
     assert(r.body.writes === 0 && r.body.duplicates === 0 && !JSON.stringify(r.body).includes("Signal timed out"));
+  }
+});
+Deno.test("an empty receipt immediately after timeout allows one delayed read, never another insert", async () => {
+  const r = await run("insert_late");
+  assert(r.writes === 2 && r.persisted.size === 2 && r.recoveryReads === 4);
+  assert(r.body.stored === 2 && r.body.recovered_after_timeout === 2 && r.body.recovered_after_delay === 2);
+  assert(r.body.duplicates === 0 && r.body.writes === 0 && r.body.retries === 0);
+  assert(r.calls.filter(c=>c.path.endsWith("finish_retained_listing_property")).length === 2);
+  for (const scenario of ["insert_late_ambiguous","insert_late_cancel"]) {
+    const r = await run(scenario);
+    assert(r.writes === 2 && r.recoveryReads === (scenario === "insert_late_cancel" ? 2 : 4));
+    assert(r.body.stored === 0 && r.body.recovered_after_timeout === 0 && r.body.recovered_after_delay === 0);
+    assert(r.body.retries === 2 && r.body.duplicates === 0 && r.body.writes === 0);
   }
 });
 Deno.test("real scheduled drain refuses private parents and explicit unknown values", async () => {
