@@ -9,7 +9,7 @@ SET LOCAL lock_timeout = '2s';
 DO $guard$
 BEGIN
   IF (SELECT md5(prosrc) FROM pg_proc WHERE oid='public.popup_make_stats_refresh(integer,integer,integer)'::regprocedure)
-      NOT IN ('1ba4f2e015653ffdfa100d84e79a49fa','ecb126ad50f03fd4409064cc86aff6c8')
+      NOT IN ('1ba4f2e015653ffdfa100d84e79a49fa','9dfc3e97b8b4af23e916864f42eda5a0','2be0150d2e5c0cabaa506123363b2ff7')
      OR (SELECT md5(prosrc) FROM pg_proc WHERE oid='public.popup_make_intel(text)'::regprocedure)
       NOT IN ('b3a22bffec78eddcafb8c793f3cc72e6','7419d11f0fdab8696c44d1db6d1b0fad') THEN
     RAISE EXCEPTION 'Make popup definitions changed since review';
@@ -17,17 +17,19 @@ BEGIN
 END
 $guard$;
 
-create or replace function public.popup_make_stats_refresh(p_limit integer default 10, p_min_vehicles integer default 500, p_budget_seconds integer default 150)
-returns integer
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $fn$
+CREATE OR REPLACE FUNCTION public.popup_make_stats_refresh(p_limit integer DEFAULT 10, p_min_vehicles integer DEFAULT 500, p_budget_seconds integer DEFAULT 120)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
 declare
   v_make text;
   v_done integer := 0;
   v_start timestamptz := clock_timestamp();
 begin
+  perform set_config('work_mem', '64MB', true);
+
   if not exists (select 1 from public.popup_make_stats where listed_at > now() - interval '1 day') then
     insert into public.popup_make_stats (make, vehicle_count, listed_at)
     select make, count(*)::int, now()
@@ -39,29 +41,36 @@ begin
     on conflict (make) do update set vehicle_count = excluded.vehicle_count, listed_at = excluded.listed_at;
   end if;
 
+  -- Materialize the compact set of vehicles that have any price_verification row once per run
+  -- instead of running a correlated EXISTS per vehicle per make.
+  create temp table if not exists _pms_verified_ve (
+    vehicle_id uuid primary key
+  ) on commit drop;
+  truncate table pg_temp._pms_verified_ve;
+  insert into pg_temp._pms_verified_ve (vehicle_id)
+  select distinct vehicle_id
+  from public.vehicle_events
+  where price_verification is not null and vehicle_id is not null;
+
   for v_make in
     select make from public.popup_make_stats order by computed_at nulls first, vehicle_count desc limit p_limit
   loop
-    -- A refresh can exceed the soft budget by one whole make. Reserve
-    -- headroom for the largest makes by starting them on their own tick.
-    exit when v_done > 0 and exists (select from public.popup_make_stats
-                                  where make = v_make and vehicle_count >= 50000);
-    -- One pass over the make's public rows; the trust filter runs once per priced row. Each
-    -- aggregate below matches the live popup expression it replaces (same filters, limits, order).
     with base as materialized (
       select v.model, v.year, v.platform_source, v.is_for_sale,
              coalesce(v.sale_price_usd, v.sale_price) as price,
-             case when v.sale_price > 0
-                  then (not exists (select 1 from public.vehicle_events g
-                                    where g.vehicle_id = v.id and g.price_verification is not null)
-                        or not coalesce((
-                          select t.untrusted from public.vehicle_sale_price_trust t
-                          where t.vehicle_id = v.id and t.sale_price = v.sale_price
-                            and not exists (select from public.vehicle_sale_price_trust_dirty d
-                                            where d.vehicle_id = t.vehicle_id)
-                        ), public.vehicle_sale_price_untrusted(v.id, v.sale_price)))
-                  else false end as trusted_priced
+             case when v.sale_price > 0 then
+               case
+                 when t.vehicle_id is not null and not t.untrusted then true
+                 when t.vehicle_id is not null and t.untrusted then (vv.vehicle_id is null)
+                 else (vv.vehicle_id is null or not public.vehicle_sale_price_untrusted(v.id, v.sale_price))
+               end
+             else false end as trusted_priced
       from public.vehicles v
+      left join public.vehicle_sale_price_trust t
+        on t.vehicle_id = v.id and t.sale_price = v.sale_price
+       and not exists (select from public.vehicle_sale_price_trust_dirty d where d.vehicle_id=t.vehicle_id)
+      left join pg_temp._pms_verified_ve vv
+        on vv.vehicle_id = v.id
       where v.make = v_make and v.is_public = true and v.deleted_at is null
         and v.listing_kind is distinct from 'non_vehicle_item'
     )
@@ -95,7 +104,7 @@ begin
   end loop;
   return v_done;
 end
-$fn$;
+$function$;
 
 CREATE OR REPLACE FUNCTION public.popup_make_intel(p_make text)
  RETURNS jsonb
@@ -176,23 +185,4 @@ AS $function$
   );
 $function$;
 
--- Refresh in the established oldest-first rotation. Do not evict the cache
--- en masse: that would send every reader through the expensive fallback.
-DO $resume$
-DECLARE
-  g public.job_registry%ROWTYPE;
-  actor constant text := 'migration 20261221184200';
-  why constant text := 'Dec 16: two timeout failures in five runs. Reuse clean price verdicts, avoid starting a large make mid-batch. Same budgets.';
-BEGIN
-  SELECT * INTO STRICT g FROM public.job_registry WHERE jobname='popup-make-stats-refresh' FOR UPDATE;
-  IF g.status='paused_by_governor' AND g.paused_reason='budget breach: failure_rate'
-     AND g.paused_at=timestamptz '2026-12-16 23:00:00.623021+00'
-     AND EXISTS (SELECT FROM cron.job WHERE jobname=g.jobname AND NOT active
-       AND schedule='5 * * * *' AND md5(command)='7174fb8f9947aae82235df715df03f5b' FOR UPDATE) THEN
-    PERFORM public.job_registry_set_budget(g.jobname,g.max_runtime_ms,g.max_runs_per_hour,g.max_failure_rate,
-      g.failure_window,g.max_daily_db_share,why || ' Prior basis: ' || g.budget_basis,actor);
-    PERFORM public.job_governor_resume(g.jobname,actor,why);
-  END IF;
-END
-$resume$;
 COMMIT;
