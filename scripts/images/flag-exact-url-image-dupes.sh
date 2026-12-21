@@ -1,18 +1,9 @@
 #!/bin/bash
-# WRITES PROD (through mark_as_duplicate). Moved here 2026-10-15 from ~/nuke-logs/image-url-dupes/run.sh, which launchd still runs
-# (agent ag.nuke.image-url-dupes; state, logs and not_before live in ~/nuke-logs/image-url-dupes/ and are not committed).
-# First ran 2026-10-15 08:41Z: 10,320 rows flagged on vehicle 65074605 by 10:22Z, then paused for the Mecum walk.
-# Gates now: REST probe, lock waits, active sessions, longest active client query, and IO waiters (DataFileRead).
-# flag-exact-url-image-dupes.sh [batch=120] [min_images=1000]
-#
-# vehicle_images has no unique key on (vehicle_id, image_url), and writers that inserted without looking added the same
-# URL again on every run (one Porsche 911: 9,972 rows for 719 URLs). vehicles.image_count counts the rows, search
-# "Relevance" sorts by it and the cards print it. This job flags every repeat of a URL the same vehicle already holds:
-# is_duplicate = true, duplicate_of = the keeper, through the existing mark_as_duplicate(image_id, original_id). It never
-# deletes. The keeper is the vehicle's primary row for that URL if there is one, else the earliest (created_at, id).
-# trg_vehicle_images_count recomputes vehicles.image_count (distinct non-duplicate, non-superseded rows) per flagged row,
-# so the count is corrected in the same statement.
-#
+# WRITES PROD via retire_duplicate_vehicle_image. launchd runs the private run.sh copy.
+# Only repeated web URLs on the same vehicle's external listing rows. Keep the primary,
+# then earliest row. The writer stores before-images for revert_duplicate_image_run.
+# done.txt means eligible rows drained. Inspect deferred.tsv and job.log for exceptions.
+# The actor UUID identifies this local worker installation, never a human account.
 # Resumable: state lives in $W (cursor, candidates.tsv, done.txt); run it again and it continues.
 # Single instance: a lock directory with the pid; a second copy exits. Run it under launchd (ag.nuke.image-url-dupes).
 # IO gate: skip while more than 3 client queries wait on IO/DataFileRead (the Mecum walk runs back to back from 03:00Z).
@@ -20,26 +11,31 @@
 # on a lock (2-9 are waiting at most hours on this box), fewer than 25 active sessions. Batch default 120 rows: each flagged row fires the count and primary-image
 # triggers, which read the vehicle's rows (about 0.1 s per row on a 10,000-row vehicle, 6.5 s for 50 rows measured).
 # Order: vehicles with the most image rows first.
-set -u
+set -uo pipefail
 BATCH=${1:-30}; MIN=${2:-1000}; MINB=5   # BATCH adapts: halves when a batch takes over 5 s or fails, doubles (to 120) under 2 s
 W=${DUPW:-$HOME/nuke-logs/image-url-dupes}; mkdir -p "$W"
-Q=/Users/skylar/nuke/scripts/data/q.sh
+Q="${HOME}/nuke/scripts/data/q.sh"
 LOG=$W/job.log
-cd /Users/skylar/nuke || exit 1
+cd "$HOME/nuke" || exit 1
+
+uuid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+[[ $BATCH =~ ^[1-9][0-9]{0,2}$ && $MIN =~ ^[0-9]+$ ]] && (( BATCH <= 120 )) || exit 1
 
 # single instance
 if ! mkdir "$W/lock" 2>/dev/null; then
   if kill -0 "$(cat "$W/lock/pid" 2>/dev/null)" 2>/dev/null; then echo "already running" >&2; exit 0; fi
-  rm -rf "$W/lock"; mkdir "$W/lock" || exit 1
+  [[ -s "$W/lock/pid" ]] || exit 1
+  rm -f "$W/lock/pid" && rmdir "$W/lock" && mkdir "$W/lock" || exit 1
 fi
 echo $$ > "$W/lock/pid"; trap 'rm -rf "$W/lock"' EXIT
 
 log() { echo "$(date -u +%FT%TZ) $*" >> "$LOG"; }
-probe() { dotenvx run -q -- bash -c 'curl -s -o /dev/null --max-time 15 -w "%{time_total}" "$VITE_SUPABASE_URL/rest/v1/vehicles?select=id&limit=1" -H "apikey: $VITE_SUPABASE_ANON_KEY" -H "Authorization: Bearer $VITE_SUPABASE_ANON_KEY"'; }
+probe() { dotenvx run -q -- bash -c 'curl -fs -o /dev/null --max-time 15 -w "%{time_total}" "$VITE_SUPABASE_URL/rest/v1/vehicles?select=id&limit=1" -H "apikey: $VITE_SUPABASE_ANON_KEY" -H "Authorization: Bearer $VITE_SUPABASE_ANON_KEY"'; }
 slow=0
 gate() {
   while :; do
-    local t; t=$(probe)
+    local t; t=$(probe) || t=99
+    [[ $t =~ ^[0-9]+([.][0-9]+)?$ ]] || t=99
     if [ "$(echo "${t:-99} > 3" | bc -l)" = "1" ]; then
       slow=$((slow+1)); log "probe ${t}s slow ($slow); pausing 120s"; [ "$slow" -ge 5 ] && { log "STOP: prod slow"; exit 2; }; sleep 120; continue
     fi
@@ -57,38 +53,105 @@ while [ "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \< "$NB" ]; do sleep 300; done
 
 # 1. discovery: walk vehicles by primary key, 4,000 rows a chunk, collecting those with more than MIN image rows
 CUR=$(cat "$W/cursor" 2>/dev/null || echo "00000000-0000-0000-0000-000000000000")
+[[ $CUR =~ $uuid ]] || exit 1
 if [ ! -f "$W/discovered" ]; then
   while :; do
     gate
-    r=$($Q "set statement_timeout='20s'; with c as (select id, image_count from vehicles where id > '$CUR'::uuid order by id limit 4000) select (select id::text from c order by id desc limit 1) mx, (select count(*) from c) n, coalesce((select json_agg(json_build_object('id',id,'n',image_count)) from c where image_count > $MIN),'[]'::json) hits")
+    r=$($Q "set statement_timeout='6s'; with c as (select id, image_count from vehicles where id > '$CUR'::uuid order by id limit 4000) select (select id::text from c order by id desc limit 1) mx, (select count(*) from c) n, coalesce((select json_agg(json_build_object('id',id,'n',image_count)) from c where image_count > $MIN),'[]'::json) hits")
     mx=$(echo "$r" | jq -r '.[0].mx // empty' 2>/dev/null)
     if [ -z "$mx" ]; then if echo "$r" | jq -e '.[0].n == 0' >/dev/null 2>&1; then touch "$W/discovered"; log "discovery complete"; break; fi; log "discovery chunk failed: $(echo "$r" | head -c 200)"; sleep 90; continue; fi
     echo "$r" | jq -r '.[0].hits[] | "\(.n)\t\(.id)"' >> "$W/candidates.tsv"
+    [[ $mx =~ $uuid ]] || exit 1
     CUR=$mx; echo "$CUR" > "$W/cursor"
   done
 fi
 
-# 2. worst vehicles first
-sort -t$'\t' -k1,1nr -u "$W/candidates.tsv" > "$W/queue.tsv"
-touch "$W/done.txt"; total=0
-log "start: $(wc -l < "$W/queue.tsv") candidate vehicles, batch $BATCH"
+# 2. Count determines priority, vehicle id determines uniqueness (including replayed pages).
+sort -t$'\t' -k1,1nr -k2,2 "$W/candidates.tsv" | awk -F'\t' '!seen[$2]++' > "$W/queue.tsv" || exit 1
+touch "$W/done.txt" || exit 1
+[[ -s $W/actor ]] || uuidgen > "$W/actor" || exit 1
+actor=$(cat "$W/actor")
+run=$(uuidgen)
+[[ $actor =~ $uuid && $run =~ $uuid ]] || exit 1
+total=0
+deferred=0
+log "start: $(wc -l < "$W/queue.tsv") candidates, batch $BATCH run $run actor $actor"
 while IFS=$'\t' read -r n v; do
+  [[ $v =~ $uuid && $n =~ ^[0-9]+$ ]] || exit 1
   grep -qx "$v" "$W/done.txt" && continue
+  [[ $? == 1 ]] || exit 1
   before=$n
+  failures=0
   while :; do
     gate
     s0=$(date +%s)
-    res=$($Q "set statement_timeout='15s'; select count(*) flagged from (select mark_as_duplicate(x.id, x.keeper) from (select id, first_value(id) over w keeper, row_number() over w rn from vehicle_images where vehicle_id='$v' and image_url is not null and is_duplicate is not true and is_superseded is not true window w as (partition by image_url order by (is_primary is true) desc, created_at, id)) x where x.rn>1 limit $BATCH) y")
-    f=$(echo "$res" | jq -r '.[0].flagged // empty' 2>/dev/null)
-    if [ -z "$f" ]; then BATCH=$(( BATCH / 2 )); [ "$BATCH" -lt "$MINB" ] && BATCH=$MINB; log "vehicle $v batch FAILED (batch now $BATCH): $(echo "$res" | head -c 160)"; sleep 90; continue; fi
+    # Lock both endpoints and recheck identity. Legacy relative URLs can fail the
+    # NOT VALID scheme check on UPDATE. Empty capture placeholders are not keys.
+    res=$("$Q" "set local lock_timeout='1s';
+      with ranked as (
+        select id, image_url, first_value(id) over w keeper
+        from public.vehicle_images
+        where vehicle_id='$v' and image_url ~ '^https?://[^/[:space:]]'
+          and is_external and user_id is null and is_duplicate is not true and is_superseded is not true
+          and is_sensitive is not true and is_document is not true and doc_flag is not true
+          and coalesce(image_vehicle_match_status,'') not in ('mismatch','unrelated')
+          and coalesce(vision_gate_status::text,'approved')='approved'
+        window w as (partition by image_url order by (is_primary is true) desc, created_at, id)
+      ), batch as materialized (
+        select c.id, k.id keeper from ranked r
+        join public.vehicle_images c on c.id=r.id
+        join public.vehicle_images k on k.id=r.keeper
+        where r.id<>r.keeper and c.vehicle_id='$v' and k.vehicle_id=c.vehicle_id
+          and c.image_url=r.image_url and k.image_url=c.image_url
+          and c.is_primary is not true and c.user_id is null and k.user_id is null
+          and (c.file_hash is null or k.file_hash is null or c.file_hash=k.file_hash)
+          and not coalesce(c.ai_scan_metadata ? 'byok_deep_analysis',false)
+          and not exists (select from public.image_observations io where io.image_id=c.id
+            and io.is_active and io.agent_version='reviewed_image_analysis_v1')
+        limit $BATCH for update of c,k
+      ), results as materialized (
+        select public.retire_duplicate_vehicle_image(id,keeper,'same vehicle and exact external image URL',
+          '$run','$actor') as result from batch
+      )
+      select count(*) filter(where result->>'status'='retired') flagged,
+        count(*) filter(where result->>'status' is distinct from 'retired') refused from results")
+    f=$(printf '%s' "$res" | jq -er '.[0].flagged | numbers' 2>/dev/null)
+    if [[ ! $f =~ ^[0-9]+$ ]]; then
+      failures=$((failures+1))
+      BATCH=$(( BATCH / 2 )); (( BATCH >= 1 )) || BATCH=1
+      code=$(printf '%s' "$res" | grep -Eo 'ERROR: +[A-Z0-9]{5}' | head -1)
+      log "vehicle $v batch failed ${code:-transport} attempt $failures batch $BATCH"
+      if (( failures >= 4 )); then
+        printf '%s\t%s\t%s\n' "$run" "$v" "${code:-transport}" >> "$W/deferred.tsv" || exit 1
+        deferred=$((deferred+1))
+        continue 2
+      fi
+      sleep 90
+      continue
+    fi
+    failures=0
     el=$(( $(date +%s) - s0 ))
     total=$((total+f)); log "vehicle $v: flagged $f in ${el}s, batch $BATCH (job total $total)"
-    if [ "$el" -gt 5 ]; then BATCH=$(( BATCH / 2 )); [ "$BATCH" -lt "$MINB" ] && BATCH=$MINB; elif [ "$el" -lt 2 ] && [ "$BATCH" -lt 120 ]; then BATCH=$(( BATCH * 2 )); fi
+    if (( f > 0 )); then
+      "$Q" "set statement_timeout='6s'; select count(*) lockw from pg_stat_activity where wait_event_type='Lock'" |
+        jq -e '.[0].lockw == 0' >/dev/null || { log "STOP: lock check failed or waits present"; exit 2; }
+    fi
+    if ! printf '%s' "$res" | jq -e '.[0].refused == 0' >/dev/null; then
+      printf '%s\t%s\trefused\n' "$run" "$v" >> "$W/deferred.tsv" || exit 1
+      deferred=$((deferred+1))
+      continue 2
+    fi
+    if (( el > 5 && BATCH > MINB )); then BATCH=$(( BATCH / 2 )); elif (( el < 2 && BATCH < 120 )); then BATCH=$(( BATCH * 2 )); (( BATCH <= 120 )) || BATCH=120; fi
     [ "$f" = "0" ] && break
     sleep 3
   done
-  ic=$($Q "set statement_timeout='6s'; select image_count from vehicles where id='$v'" | jq -r '.[0].image_count // empty')
+  ic=$("$Q" "set statement_timeout='6s'; select image_count from vehicles where id='$v'" | jq -r '.[0].image_count // empty')
+  if [[ ! $ic =~ ^[0-9]+$ ]]; then
+    printf '%s\t%s\tcount_unavailable\n' "$run" "$v" >> "$W/deferred.tsv" || exit 1
+    deferred=$((deferred+1))
+    continue
+  fi
   log "vehicle $v done: image_count $before -> $ic"
-  echo "$v" >> "$W/done.txt"
+  echo "$v" >> "$W/done.txt" || exit 1
 done < "$W/queue.tsv"
-log "complete: $total rows flagged"
+log "complete: $total rows flagged, $deferred vehicles deferred"
