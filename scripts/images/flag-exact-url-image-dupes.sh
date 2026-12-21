@@ -8,8 +8,7 @@
 # Single instance: a lock directory with the pid; a second copy exits. Run it under launchd (ag.nuke.image-url-dupes).
 # IO gate: skip while more than 3 client queries wait on IO/DataFileRead (the Mecum walk runs back to back from 03:00Z).
 # Load gate before every batch (10-15 night, disk-read-bound): REST probe under 3 s, 0 lock waits, fewer than 25 active sessions, no active client query older than 10 s.
-# on a lock (2-9 are waiting at most hours on this box), fewer than 25 active sessions. Batch default 120 rows: each flagged row fires the count and primary-image
-# triggers, which read the vehicle's rows (about 0.1 s per row on a 10,000-row vehicle, 6.5 s for 50 rows measured).
+# Count and cover fire on the final retirement per vehicle batch.
 # Order: vehicles with the most image rows first.
 set -uo pipefail
 BATCH=${1:-30}; MIN=${2:-1000}; MINB=5   # BATCH adapts: halves when a batch takes over 5 s or fails, doubles (to 120) under 2 s
@@ -88,33 +87,68 @@ while IFS=$'\t' read -r n v; do
     # Lock both endpoints and recheck identity. Legacy relative URLs can fail the
     # NOT VALID scheme check on UPDATE. Empty capture placeholders are not keys.
     res=$("$Q" "set local lock_timeout='1s';
-      with ranked as (
-        select id, image_url, first_value(id) over w keeper
-        from public.vehicle_images
-        where vehicle_id='$v' and image_url ~ '^https?://[^/[:space:]]'
-          and is_external and user_id is null and is_duplicate is not true and is_superseded is not true
-          and is_sensitive is not true and is_document is not true and doc_flag is not true
-          and coalesce(image_vehicle_match_status,'') not in ('mismatch','unrelated')
-          and coalesce(vision_gate_status::text,'approved')='approved'
-        window w as (partition by image_url order by (is_primary is true) desc, created_at, id)
-      ), batch as materialized (
-        select c.id, k.id keeper from ranked r
-        join public.vehicle_images c on c.id=r.id
-        join public.vehicle_images k on k.id=r.keeper
-        where r.id<>r.keeper and c.vehicle_id='$v' and k.vehicle_id=c.vehicle_id
-          and c.image_url=r.image_url and k.image_url=c.image_url
-          and c.is_primary is not true and c.user_id is null and k.user_id is null
-          and (c.file_hash is null or k.file_hash is null or c.file_hash=k.file_hash)
-          and not coalesce(c.ai_scan_metadata ? 'byok_deep_analysis',false)
-          and not exists (select from public.image_observations io where io.image_id=c.id
-            and io.is_active and io.agent_version='reviewed_image_analysis_v1')
-        limit $BATCH for update of c,k
-      ), results as materialized (
-        select public.retire_duplicate_vehicle_image(id,keeper,'same vehicle and exact external image URL',
-          '$run','$actor') as result from batch
-      )
-      select count(*) filter(where result->>'status'='retired') flagged,
-        count(*) filter(where result->>'status' is distinct from 'retired') refused from results")
+      do \$batch\$
+      declare
+        item record;
+        result jsonb;
+        retired int := 0;
+        refused int := 0;
+        prior text := coalesce(current_setting('app.skip_image_count_trigger',true),'');
+      begin
+        if prior='1' then raise exception 'Image recount unavailable'; end if;
+        -- The same deferral as supersede_junk_listing_images, confined to this
+        -- transaction and vehicle. Every row still goes through the audit writer.
+        -- The final retirement runs the normal count and cover triggers. A
+        -- refusal rolls back the entire group, including any earlier audit rows.
+        begin
+          for item in
+            with ranked as (
+              select id, image_url, first_value(id) over w keeper
+              from public.vehicle_images
+              where vehicle_id='$v' and image_url ~ '^https?://[^/[:space:]]'
+                and is_external and user_id is null and is_duplicate is not true and is_superseded is not true
+                and is_sensitive is not true and is_document is not true and doc_flag is not true
+                and coalesce(image_vehicle_match_status,'') not in ('mismatch','unrelated')
+                and coalesce(vision_gate_status::text,'approved')='approved'
+              window w as (partition by image_url order by (is_primary is true) desc, created_at, id)
+            ), batch as materialized (
+              select c.id, k.id keeper from ranked r
+              join public.vehicle_images c on c.id=r.id
+              join public.vehicle_images k on k.id=r.keeper
+              where r.id<>r.keeper and c.vehicle_id='$v' and k.vehicle_id=c.vehicle_id
+                and c.image_url=r.image_url and k.image_url=c.image_url
+                and c.is_primary is not true and c.user_id is null and k.user_id is null
+                and (c.file_hash is null or k.file_hash is null or c.file_hash=k.file_hash)
+                and not coalesce(c.ai_scan_metadata ? 'byok_deep_analysis',false)
+                and not exists (select from public.image_observations io where io.image_id=c.id
+                  and io.is_active and io.agent_version='reviewed_image_analysis_v1')
+              limit $BATCH for update of c,k
+            )
+            select id, keeper, lead(id) over (order by id) is null as final_row
+            from batch order by id
+          loop
+            perform set_config('app.skip_image_count_trigger',
+              case when item.final_row then prior else '1' end,true);
+            result := public.retire_duplicate_vehicle_image(item.id,item.keeper,
+              'same vehicle and exact external image URL','$run','$actor');
+            if result->>'status' is distinct from 'retired' then
+              raise exception 'Duplicate refused' using errcode='NX001';
+            end if;
+            retired := retired+1;
+          end loop;
+          if current_setting('app.skip_image_count_trigger',true)='1' then
+            raise exception 'Missing final image recount';
+          end if;
+        exception when sqlstate 'NX001' then
+          retired := 0;
+          refused := 1;
+        end;
+        perform set_config('nuke.dupes_retired',retired::text,true);
+        perform set_config('nuke.dupes_refused',refused::text,true);
+      end
+      \$batch\$;
+      select current_setting('nuke.dupes_retired')::int flagged,
+             current_setting('nuke.dupes_refused')::int refused")
     f=$(printf '%s' "$res" | jq -er '.[0].flagged | numbers' 2>/dev/null)
     if [[ ! $f =~ ^[0-9]+$ ]]; then
       failures=$((failures+1))
