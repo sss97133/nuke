@@ -1,4 +1,5 @@
--- Contract for 20261220161500_search_vehicles_within and 20261220180500_search_vehicles_within_unpriced.
+-- Contract for 20261220161500_search_vehicles_within, 20261220180500_search_vehicles_within_unpriced and
+-- 20261221161000_search_vehicles_within_named_first.
 -- scripts/ci/run-db-contracts.sh test_search_vehicles_within.sql
 -- EMPTY DISPOSABLE PG17 ONLY; synthetic rows. Claims:
 --   1. live asks inside the limits come first, newest listing first, then recorded sales inside them, dearest first;
@@ -6,7 +7,9 @@
 --   3. private, deleted, non-vehicle, out-of-year, other-word and no-longer-for-sale rows are never returned;
 --   4. pages join without a gap or a repeat; no words, or a minimum over the maximum, returns nothing;
 --   5. only the service role can call it, and applying it twice changes nothing;
---   6. with no price limit, every other match follows, once each, and the public gate still holds.
+--   6. with no price limit, every other match follows, once each, and the public gate still holds;
+--   7. words naming a profiled make or model put cars of that name (year, make, model, trim) before cars whose text
+--      only mentions it, in every part and across pages; words naming none keep the second version's order.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() !~ '^dm_refinement_' OR to_regclass('public.vehicles') IS NOT NULL THEN
@@ -24,8 +27,11 @@ BEGIN IF good IS NOT TRUE THEN RAISE EXCEPTION 'FAILED: %', what; END IF; RAISE 
 
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year integer, make text, model text, sale_price integer, asking_price numeric,
   current_value numeric, is_for_sale boolean, is_public boolean DEFAULT true, deleted_at timestamptz, listing_kind text,
-  listing_updated_at timestamptz,
-  search_vector tsvector GENERATED ALWAYS AS (to_tsvector('english'::regconfig, coalesce(make,'')||' '||coalesce(model,''))) STORED);
+  listing_updated_at timestamptz, trim text, description text,
+  search_vector tsvector GENERATED ALWAYS AS (to_tsvector('english'::regconfig,
+    coalesce(make,'')||' '||coalesce(model,'')||' '||coalesce(description,''))) STORED);
+CREATE TABLE public.make_model_profiles (subject_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), canonical_make text, canonical_model text);
+INSERT INTO public.make_model_profiles (canonical_make, canonical_model) VALUES ('Ford', 'Bronco');
 CREATE INDEX ON public.vehicles (sale_price DESC NULLS LAST);
 CREATE INDEX ON public.vehicles USING gin (search_vector);
 
@@ -51,6 +57,7 @@ INSERT INTO public.vehicles (id,year,make,model,sale_price,is_public,deleted_at,
 
 \ir ../migrations/20261220161500_search_vehicles_within.sql
 \ir ../migrations/20261220180500_search_vehicles_within_unpriced.sql
+\ir ../migrations/20261221161000_search_vehicles_within_named_first.sql
 
 CREATE FUNCTION pg_temp.got(VARIADIC a text[]) RETURNS int[] LANGUAGE sql AS $$
   SELECT coalesce(array_agg(ltrim(replace(vehicle_id::text,'-',''),'0')::int ORDER BY n), '{}') FROM public.search_vehicles_within(
@@ -77,6 +84,25 @@ SELECT pg_temp.ok('only the service role can call it',
    FROM unnest(ARRAY['anon','authenticated','service_role']) r));
 
 CREATE TEMP TABLE before AS SELECT pg_get_functiondef('public.search_vehicles_within(text,numeric,numeric,integer,integer,integer,integer)'::regprocedure) d;
-\ir ../migrations/20261220180500_search_vehicles_within_unpriced.sql
+\ir ../migrations/20261221161000_search_vehicles_within_named_first.sql
 SELECT pg_temp.ok('applying it twice changes nothing',
   (SELECT d = pg_get_functiondef('public.search_vehicles_within(text,numeric,numeric,integer,integer,integer,integer)'::regprocedure) FROM before));
+
+-- 7 (20261221161000). Words that name a profiled car: cars of that name first, then cars whose text only mentions it.
+-- 40 and 43 say "Porsche 911" only in their description.
+INSERT INTO public.make_model_profiles (canonical_make, canonical_model) VALUES ('Porsche', '911');
+INSERT INTO public.vehicles (id,year,make,model,sale_price,asking_price,is_for_sale,listing_updated_at,description) VALUES
+  (pg_temp.uid(40),1971,'Volkswagen','Bus',NULL,30000,true,'2026-12-20','Porsche 911 engine'),
+  (pg_temp.uid(41),1974,'Porsche','911',50000,NULL,false,NULL,NULL),
+  (pg_temp.uid(42),1972,'Porsche','911',NULL,60000,true,'2026-12-01',NULL),
+  (pg_temp.uid(43),1973,'Chevrolet','Corvette',90000,NULL,false,NULL,'beat a Porsche 911');
+-- 44's model is Carrera; its trim says 911, so it is named.
+INSERT INTO public.vehicles (id,year,make,model,trim,sale_price,description) VALUES (pg_temp.uid(44),1975,'Porsche','Carrera','911',40000,'a 911 Carrera');
+SELECT pg_temp.ok('named cars first (ask, then sales dearest), then text-only mentions; a trim counts as name',
+  pg_temp.got('porsche & 911',NULL,NULL,'1970','1979','100','0') = ARRAY[42,41,44,40,43]);
+SELECT pg_temp.ok('limits hold in both tiers', pg_temp.got('porsche & 911',NULL,'55000','1970','1979','100','0') = ARRAY[41,44,40]);
+SELECT pg_temp.ok('pages join across the tiers',
+  pg_temp.got('porsche & 911',NULL,NULL,'1970','1979','3','0') || pg_temp.got('porsche & 911',NULL,NULL,'1970','1979','3','3') = ARRAY[42,41,44,40,43]);
+DELETE FROM public.make_model_profiles WHERE canonical_make = 'Porsche';
+SELECT pg_temp.ok('words naming no profiled car keep the second version''s order',
+  pg_temp.got('porsche & 911',NULL,NULL,'1970','1979','100','0') = ARRAY[40,42,43,41,44]);
