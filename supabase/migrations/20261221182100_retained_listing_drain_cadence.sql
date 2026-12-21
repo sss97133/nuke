@@ -1,6 +1,6 @@
 -- The Dec 20 runs_per_hour pause stopped retained listing admission. The job
 -- ran every minute against an 18/hour limit. Keep the 120-item intake and
--- all governor limits. Fifteen dispatches per hour leave three spare.
+-- all governor limits. The watchdog restored 12/hour on Dec 21.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '6s';
@@ -8,15 +8,20 @@ SET LOCAL statement_timeout = '6s';
 DO $guard$
 DECLARE
   target constant text := 'project-retained-listing-properties';
-  cadence constant text := '1-59/4 * * * *';
+  cadence constant text := '1-59/5 * * * *';
   actor constant text := 'migration 20261221182100';
-  why constant text := 'Dec 20 governor recorded 20 starts against 18/hour. Schedule 15/hour with the same budget and bounded intake.';
+  why constant text := 'Dec 20 governor recorded 20 starts against 18/hour. Schedule 12/hour with the same budget and bounded intake.';
   g public.job_registry%ROWTYPE;
   j cron.job%ROWTYPE;
 BEGIN
+  -- The deployment role can read cron.job but cannot lock it FOR UPDATE.
+  -- Serialize governor changes on its registry row. Only cron.alter_job
+  -- writes the schedule. Recheck the command and schedule before commit.
   SELECT * INTO STRICT g FROM public.job_registry WHERE jobname = target FOR UPDATE;
-  SELECT * INTO STRICT j FROM cron.job WHERE jobname = target FOR UPDATE;
-  IF j.schedule = cadence THEN RETURN; END IF;
+  SELECT * INTO STRICT j FROM cron.job WHERE jobname = target;
+  -- The watchdog resumed this schedule on Dec 21. Never re-enable a
+  -- subsequent hold or log a second resume when replaying the migration.
+  IF j.schedule = cadence OR j.schedule = '1-59/4 * * * *' THEN RETURN; END IF;
   -- Never override a human hold, a later pause or a different worker.
   IF g.status <> 'paused_by_governor' OR g.paused_reason IS DISTINCT FROM 'budget breach: runs_per_hour'
      OR g.paused_at IS DISTINCT FROM timestamptz '2026-12-20 19:55:00.349103+00'
@@ -35,6 +40,10 @@ BEGIN
   PERFORM public.job_registry_set_budget(target,g.max_runtime_ms,g.max_runs_per_hour,g.max_failure_rate,
     g.failure_window,g.max_daily_db_share,why || ' Prior basis: ' || g.budget_basis,actor);
   PERFORM public.job_governor_resume(target,actor,why);
+  IF NOT EXISTS (SELECT FROM cron.job WHERE jobid = j.jobid AND jobname = target
+                 AND active AND schedule = cadence AND command = j.command) THEN
+    RAISE EXCEPTION 'Retained listing worker changed during resume';
+  END IF;
 END
 $guard$;
 COMMIT;
