@@ -88,3 +88,66 @@ SELECT fixture_assert((SELECT bool_and(q.next_due_at IS NULL AND q.consecutive_f
  FROM public.vehicle_taxonomy_recompute_queue q JOIN examples e USING(vehicle_id)),'recovery rechecks all receipts');
 SELECT fixture_assert(NOT has_function_privilege('anon','public.drain_vehicle_taxonomy_queue()','EXECUTE')
  AND has_function_privilege('service_role','public.drain_vehicle_taxonomy_queue()','EXECUTE'),'worker privileges intact');
+
+-- A transient launch burst may clear. Recheck before taking the worker
+-- lock and reapply the exact same load guard before any queue work.
+\ir ../migrations/20261221211100_taxonomy_cron_start_recheck.sql
+\ir ../migrations/20261221211100_taxonomy_cron_start_recheck.sql
+SELECT fixture_assert(NOT has_function_privilege('anon','public.drain_vehicle_taxonomy_queue()','EXECUTE')
+ AND has_function_privilege('service_role','public.drain_vehicle_taxonomy_queue()','EXECUTE'),'recheck preserves grants');
+
+-- Use the installed body, swapping only the activity source and time delay
+-- inside a disposable transaction. The synthetic wait can clear pressure,
+-- leave it in place, or introduce a lock before the second reading.
+BEGIN;
+CREATE TEMP TABLE load_sample AS
+ SELECT n AS pid, 'active'::text AS state, 'client backend'::text AS backend_type,
+        'pg_cron'::text AS application_name, NULL::text AS wait_event_type
+   FROM generate_series(-9,-1) n;
+CREATE TEMP TABLE waits (seconds integer);
+CREATE FUNCTION pg_temp.simulate_wait(seconds integer) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+ ASSERT NOT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()
+                    AND classid=879105 AND objid=1), 'wait acquired worker lock';
+ INSERT INTO pg_temp.waits VALUES(seconds);
+ IF current_setting('fixture.wave')='clears' THEN
+   DELETE FROM pg_temp.load_sample WHERE pid=-1;
+ ELSIF current_setting('fixture.wave')='lock' THEN
+   DELETE FROM pg_temp.load_sample WHERE pid=-1;
+   UPDATE pg_temp.load_sample SET wait_event_type='Lock' WHERE pid=-2;
+ END IF;
+END $$;
+DO $$ BEGIN
+ EXECUTE replace(replace(pg_get_functiondef('public.drain_vehicle_taxonomy_queue()'::regprocedure),
+    'FROM pg_stat_activity','FROM pg_temp.load_sample'),'PERFORM pg_sleep(1);','PERFORM pg_temp.simulate_wait(1);');
+END $$;
+
+UPDATE public.vehicle_taxonomy_recompute_queue SET next_due_at=now()
+ WHERE vehicle_id=(SELECT vehicle_id FROM examples WHERE n=1);
+-- The worker's transaction advisory lock survives even a governor skip.
+-- Release it between simulated cron calls by rolling back to this point.
+SET LOCAL application_name='pg_cron';
+SET LOCAL fixture.wave='stays';
+SAVEPOINT tick;
+SET LOCAL application_name='fixture';
+SELECT fixture_assert(drain_vehicle_taxonomy_queue()->>'reason'='lock_or_load_governor','ordinary caller still yields');
+SET LOCAL application_name='pg_cron';
+UPDATE load_sample SET application_name='other';
+SELECT fixture_assert(drain_vehicle_taxonomy_queue()->>'reason'='lock_or_load_governor','unrelated load yields');
+UPDATE load_sample SET application_name='pg_cron',wait_event_type='Lock' WHERE pid<0;
+SELECT fixture_assert(drain_vehicle_taxonomy_queue()->>'reason'='lock_or_load_governor','existing lock yields');
+SELECT fixture_assert(NOT EXISTS(SELECT FROM waits),'no wait during caller, lock or non-cron load');
+ROLLBACK TO tick;
+SELECT fixture_assert(drain_vehicle_taxonomy_queue()->>'reason'='lock_or_load_governor','persistent cron burst yields');
+SELECT fixture_assert((SELECT count(*)=1 AND max(seconds)=1 FROM waits),'one bounded recheck');
+ROLLBACK TO tick;
+SET LOCAL fixture.wave='lock';
+SELECT fixture_assert(drain_vehicle_taxonomy_queue()->>'reason'='lock_or_load_governor','new lock yields');
+SELECT fixture_assert((SELECT count(*)=1 FROM waits),'one recheck before yielding to a new lock');
+ROLLBACK TO tick;
+SET LOCAL fixture.wave='clears';
+SELECT fixture_assert((drain_vehicle_taxonomy_queue()->>'processed')::int=1,'nine clients fell to eight, work resumed');
+SELECT fixture_assert((drain_vehicle_taxonomy_queue()->>'processed')::int=0,'quiet tick is idle');
+SELECT fixture_assert((SELECT count(*)=1 AND sum(seconds)=1 FROM waits),'no wait on a quiet tick');
+ROLLBACK;
+SELECT 'PASS: transient cron burst rechecked once before acquisition, load and lock gates retained' AS result;
