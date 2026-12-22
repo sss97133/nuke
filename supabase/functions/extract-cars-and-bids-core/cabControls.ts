@@ -11,7 +11,7 @@ function optionalClick(selector: string, label: string, guard: string) {
     if (el.disabled || el.closest('a,form,[aria-disabled="true"],[aria-hidden="true"],[hidden],[inert]') ||
         !el.getClientRects().length || !(new RegExp(${
     JSON.stringify(label)
-  }, "i")).test(el.textContent.trim()) ||
+  }, "i")).test((el.innerText ?? el.textContent).trim().replace(/\\s+/g," ")) ||
         !(${guard})) return false;
     el.click();
     return true;
@@ -40,17 +40,37 @@ export const ALL_PHOTOS = optionalClick(
 export const READY_SORT = `(async () => {
     const selector = ".cnb-details-comments button.dropdown-toggle";
     let clicks = 0;
+    let state = "no_listing";
+    let scrolled = null;
     for (let tick = 0; tick < 21; tick++) {
       if (tick) await new Promise(done => setTimeout(done, 200));
+      // Some pages mount the discussion only as the auction body scrolls
+      // into view. Stay inside that listing. No generic page-level clicks.
+      const thread = document.querySelector(".cnb-details-comments");
+      const body = thread ?? document.querySelector(".auction-details .auction-content");
+      if (body && body !== scrolled) {
+        body.scrollIntoView({ block: thread ? "center" : "end", behavior: "instant" });
+        scrolled = body;
+      }
       const matches = document.querySelectorAll(selector);
       if (matches.length > 1) return "ambiguous";
       const toggle = matches[0];
-      if (!toggle) continue;
-      if (toggle.textContent.trim().toLowerCase() === "newest") return "selected";
+      if (!toggle) {
+        state = thread ? "no_toggle" : body ? "no_discussion" : "no_listing";
+        continue;
+      }
+      const label = (toggle.innerText ?? toggle.textContent).trim().replace(/\\s+/g," ");
+      if (label.toLowerCase() === "newest") return "selected";
       if (toggle.getAttribute("aria-expanded") === "true") return "open";
+      state = !toggle.getClientRects().length ? "hidden"
+        : toggle.disabled ? "disabled"
+        : toggle.closest('a,form,[aria-disabled="true"],[aria-hidden="true"],[hidden],[inert]') ? "blocked"
+        : !/^(Most Upvoted|Seller Comments|Bid History)$/i.test(label) ? "label_changed"
+        : toggle.getAttribute("aria-haspopup") !== "true" || toggle.getAttribute("aria-expanded") !== "false"
+          ? "attributes_changed" : "unavailable";
       if (clicks < 2 && tick % 5 === 0 && tick < 20 && ${OPEN_SORT}) clicks++;
     }
-    return clicks ? "closed" : "unavailable";
+    return clicks ? "closed" : state;
   })()`;
 
 // Only fixed status names and booleans enter the scheduled batch receipt.
@@ -65,7 +85,21 @@ export function discussionControlReceipt(raw: unknown) {
   const sort = values[0]?.value;
   if (
     typeof sort !== "string" ||
-    !["open", "selected", "unavailable", "closed", "ambiguous"].includes(sort)
+    ![
+      "open",
+      "selected",
+      "unavailable",
+      "closed",
+      "ambiguous",
+      "no_toggle",
+      "no_listing",
+      "no_discussion",
+      "hidden",
+      "disabled",
+      "blocked",
+      "label_changed",
+      "attributes_changed",
+    ].includes(sort)
   ) {
     return "unreported";
   }
