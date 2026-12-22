@@ -39,7 +39,7 @@ BEGIN
       jsonb_build_object('type', 'vehicle_observations', 'ref', c_obs, 'title', 'classiccars.com stored listing page, reread 2026-12-22',
                          'asserted_by', 'migration 20261222233000'),
       'The seller''s contact details in the write-up are not shown signed out; text_redact_contact applied.');
-    IF r ->> 'status' <> 'corrected' THEN RAISE EXCEPTION 'description not corrected: %', r ->> 'status'; END IF;
+    IF r ->> 'status' IS DISTINCT FROM 'corrected' THEN RAISE EXCEPTION 'description not corrected: %', r ->> 'status'; END IF;
   END IF;
 
   SELECT o.structured_data - 'description' - 'primary_image_url' INTO v_match FROM public.vehicle_observations o WHERE o.id = c_obs;

@@ -23,7 +23,8 @@ export function chassisNumber(raw: string | null, year: number | null, stockNumb
  * is its "Trim Level" ("Custom XLT", "Premium Pkg."), so it is read as trim and no body style is claimed.
  * Sellers type phone numbers and e-mail addresses into the write-up. The vehicle row and the observation are both readable
  * signed out, so every text field goes through redactContact (SQL: text_redact_contact); the stored page keeps the words.
- * The VIN, the stock number and the photo URL are identifiers, not prose, and a ten-digit one is not a phone number. */
+ * The VIN, the stock number and the photo URL are identifiers, not prose, and a ten-digit one is not a phone number:
+ * the car's own chassis number stays in the write-up too. */
 export function parseClassicCarsHtml(html: string, url: string): Record<string, unknown> {
   let page: ReturnType<typeof extractFromHtml>;
   try { page = extractFromHtml(html, url); } catch { return {}; }
@@ -41,6 +42,7 @@ export function parseClassicCarsHtml(html: string, url: string): Record<string, 
     restoration_history: a["Restoration History"] ?? null, interior_material: a["Seat Material"] ?? null,
   };
   const identifiers = new Set(["vin", "vin_field_as_listed", "stock_number", "primary_image_url"]);
+  const redact = (s: string) => (vin && /^\d{10}$/.test(vin) ? s.split(vin).map(redactContact).join(vin) : redactContact(s));
   return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && v !== "")
-    .map(([k, v]) => [k, typeof v === "string" && !identifiers.has(k) ? redactContact(v) : v]));
+    .map(([k, v]) => [k, typeof v === "string" && !identifiers.has(k) ? redact(v) : v]));
 }

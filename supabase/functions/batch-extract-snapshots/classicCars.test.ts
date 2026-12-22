@@ -29,6 +29,15 @@ Deno.test("a placeholder odometer is left out", () => {
 Deno.test("a page with no listing reads as empty instead of failing the batch", () => {
   assertEquals(parseClassicCarsHtml("<html><body>search results</body></html>", url), {});
 });
+Deno.test("a car's own ten-digit chassis number stays in the write-up, a phone number beside it does not", () => {
+  const before = parseClassicCarsHtml(html, url), said = String(before.description).slice(0, 20);
+  const f = parseClassicCarsHtml(html.replace('"vehicleIdentificationNumber": ""', '"vehicleIdentificationNumber": "1133003138"')
+    .replace('"productionDate": "1991"', '"productionDate": "1973"')
+    .replaceAll(said, `${said} VIN 1133003138, call 5550100199. `), url);
+  assertEquals(f.vin, "1133003138");
+  assertEquals(String(f.description).includes("VIN 1133003138, call [contact through Nuke]"), true, String(f.description));
+});
+
 Deno.test("a seller's phone number and e-mail leave every text field; identifiers and specs stay as they are", () => {
   const before = parseClassicCarsHtml(html, url);
   const said = String(before.description).slice(0, 20);
