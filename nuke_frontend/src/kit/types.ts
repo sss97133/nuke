@@ -97,6 +97,11 @@ export type GalleryImage = { id: string; url: string; taken_at?: string | null; 
 export type FacetItemStatus = 'established' | 'reading' | 'claim' | 'conflict' | 'missing';
 export type FacetItemSource = {
   slug?: string | null; label?: string | null; kind?: string | null; class?: string | null; url?: string | null;
+  same_listing?: boolean;
+  /** The reader attaches this only after qualification. Context leaves the record's witness count unchanged. */
+  listing_quote?: {
+    text: string; captured_at: string; property_key: string; observation_id: string; source_observation_id: string; context?: boolean;
+  } | null;
   method?: string | null; observed_at?: string | null; value?: unknown; value_label?: string | null; limitation?: string | null;
   decoded?: Record<string, unknown> | null; witness?: { kind: string; id: string; thumb?: string | null } | null;
 };

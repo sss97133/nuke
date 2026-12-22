@@ -113,6 +113,11 @@
 .k-item__source { display: flex; gap: 8px; align-items: flex-start; }
 .k-item__source-body { display: grid; gap: 1px; min-width: 0; }
 .k-item__source-head { display: inline-flex; gap: 8px; align-items: center; }
+.k-item__source-head:has(.k-item__listing) { flex-wrap: wrap; row-gap: 0; }
+.k-item__listing { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; min-width: 44px; }
+.k-item__listing .k-label { color: var(--link); }
+.k-item__source-body q { overflow-wrap: anywhere; }
+.k-item__quote-notes summary { cursor: pointer; padding-block: 6px; }
 .k-item__thumb { width: 40px; height: 40px; object-fit: cover; flex-shrink: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .k-status { font: 600 11px/1.4 var(--font-family); padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); white-space: nowrap; }
 .k-status[data-status="established"] { border-color: var(--success); color: var(--success); }
