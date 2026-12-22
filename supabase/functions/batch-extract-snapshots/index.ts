@@ -2,12 +2,12 @@
  * BATCH EXTRACT SNAPSHOTS v2 — Full structured extraction (NO LLM)
  *
  * Parses archived HTML snapshots using regex/JSON/structured parsing.
- * Supports: BaT, Barrett-Jackson, Mecum, Cars & Bids, Bonhams
+ * Supports: BaT, Barrett-Jackson, Mecum, Cars & Bids, Bonhams, classiccars.com
  *
  * POST /functions/v1/batch-extract-snapshots
  * Body: {
  *   "batch_size": number,       // default 50, max 200
- *   "platform": string,         // "bat", "bonhams", "mecum", "barrett-jackson", "carsandbids"
+ *   "platform": string,         // "bat", "bonhams", "mecum", "barrett-jackson", "carsandbids", "classiccars"
  *   "dry_run": boolean,
  *   "offset": number,           // for pagination (default 0)
  *   "mode": string,             // "skeleton" | "sparse" | "deep" | "force" (re-extract everything)
@@ -45,6 +45,7 @@ import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import { identityConflict } from '../_shared/identityMatch.ts';
 import { judge, pickBjLotPrice, urlVariants, type LotPage } from "./snapshotCompare.ts";
 import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
+import { chassisNumber, parseClassicCarsHtml } from "./classicCars.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -386,6 +387,8 @@ Deno.serve(async (req) => {
           parsed = parseBarrettJacksonHtml(snapshotHtml);
         } else if (platform === "carsandbids") {
           parsed = parseCarsAndBidsHtml(snapshotHtml);
+        } else if (platform === "classiccars") {
+          parsed = parseClassicCarsHtml(snapshotHtml, snapshot?.listing_url ?? vehicleUrl);
         } else {
           // Unknown platform: try AI extraction
           const snapshotMarkdown = snapshot?.markdown || null;
@@ -414,9 +417,11 @@ Deno.serve(async (req) => {
 
         // Identity guard: a snapshot of a different car must not fill, or force-overwrite, this vehicle. The row is left for a
         // relink (revision item: missing identity_match, reason different_car), counted, and its queue row marked failed.
-        if (platform === "barrett-jackson") {
+        if (platform === "barrett-jackson" || platform === "classiccars") {
+          // A dealer's stock number stored as this car's VIN says nothing about which car it is.
+          const vin = platform === "classiccars" ? chassisNumber(vehicle.vin, vehicle.year) : vehicle.vin;
           const conflict = identityConflict(
-            { year: vehicle.year, make: vehicle.make, model: vehicle.model, vin: vehicle.vin },
+            { year: vehicle.year, make: vehicle.make, model: vehicle.model, vin },
             { year: parsed.year, make: parsed.make, model: parsed.model, vin: parsed.vin },
           );
           if (conflict) {
