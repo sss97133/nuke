@@ -48,6 +48,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { parseTitle } from "./titleParse.ts";
+import { toMiles } from "../_shared/odometer.ts";
+import { parseBonhamsSpecs } from "../extract-bonhams/specBlock.ts";
 import { extractBonhamsHighlights, isBonhamsNonVehicleLot, parseSellerAssessment } from "../extract-bonhams/lotPage.ts";
 import { archiveFetch } from "../_shared/archiveFetch.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
@@ -311,6 +313,8 @@ function lotToExtraction(doc: BonhamsDoc, ctx: LandContext): Record<string, unkn
   const nonVehicle = isBonhamsNonVehicleLot({ title: doc.title ?? null, catalogText: doc.catalogDesc, footnotes: doc.footnotes, year: m.listing_year ?? null });
   const sellerAssessment = doc.footnotes ? parseSellerAssessment(doc.footnotes) : null;
   const highlights = doc.catalogDesc ? extractBonhamsHighlights(doc.catalogDesc) : [];
+  // The specification lines of a car's own catalogue text (specBlock.ts); a mascot or a handbook has none.
+  const specs = parseBonhamsSpecs(nonVehicle ? null : (raw.description as string | null));
   const registration = (doc.catalogDesc || "").match(/Registration\s+no\.?\s*:?\s*([^<\n]{2,20})/i)?.[1]?.trim() ?? null;
   return {
     non_vehicle_item: nonVehicle,
@@ -321,7 +325,9 @@ function lotToExtraction(doc: BonhamsDoc, ctx: LandContext): Record<string, unkn
     model: m.listing_model,
     vin: null,
     chassis_number: (raw.chassis as string | null) ?? null,
-    mileage: null, engine: null, transmission: null, exterior_color: null, interior_color: null, body_style: null,
+    mileage: specs.odometer ? toMiles(specs.odometer) : null, odometer: specs.odometer,
+    engine: specs.engine, transmission: specs.transmission,
+    exterior_color: null, interior_color: null, body_style: null, // not in the search index: null here means unread
     description: (raw.description as string | null) ?? null,
     sale_price: outcome.sale_price,
     price_currency: doc.currency?.iso_code ?? null,

@@ -66,7 +66,7 @@ export function parseTitle(title: string): ParsedTitle {
   // Patterns: "Chassis no. XXXXX", "Chassis no XXXXX", "VIN XXXXX"
   const chassisPatterns = [
     /Chassis\s+no\.?\s+([A-Z0-9*][A-Z0-9*./-]*)/i,
-    /VIN[:\s]+([A-HJ-NPR-Z0-9]{17})/i,
+    /VIN[.:\s]+([A-HJ-NPR-Z0-9]{17})/i,
     /Frame\s+no\.?\s+([A-Z0-9*][A-Z0-9*./-]*)/i,
   ];
   for (const pat of chassisPatterns) {
@@ -82,7 +82,7 @@ export function parseTitle(title: string): ParsedTitle {
     .replace(/\s*Chassis\s+no\.?\s+.*/i, "")
     .replace(/\s*Engine\s+no\.?\s+.*/i, "")
     .replace(/\s*Frame\s+no\.?\s+.*/i, "")
-    .replace(/\s*VIN[:\s]+.*/i, "")
+    .replace(/\s*VIN[.:\s]+.*/i, "")
     .trim();
 
   // A headline ahead of the car ("The ex-Peter Thornton, Ian Dalglish actively and successfully campaigned,1960 Aston Martin DB4 GT", "Ex-Charles
