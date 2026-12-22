@@ -29,7 +29,8 @@ import { resolveExistingVehicleId, discoveryUrlIlikePattern, followMergeTerminal
 import { writeObservation } from "../_shared/observationWriter.ts";
 import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
 import { chassisFromLotUrl, pickChassis } from "./lotPage.ts";
-import { fillOnlyIdentity, identityConflict } from "../_shared/identityMatch.ts";
+import { identityConflict } from "../_shared/identityMatch.ts";
+import { EXISTING_COLUMNS, updateFields } from "./updateFields.ts";
 import { recordRevision } from "../_shared/revision.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import {
@@ -1376,19 +1377,19 @@ async function saveVehicle(
   action = "updated";
   // Identity guard: a lot may only update the vehicle it is (same sale and lot), or one whose identity does not contradict
   // it. A different car is refused before anything is written and raised as a revision item; on another lot's vehicle the
-  // identity fields are fill-only.
+  // identity and descriptive fields are fill-only. A field the lot did not read never blanks one on file (updateFields.ts).
   const lotKey = (u: string | null | undefined) => {
     const m = (u ?? "").match(/\/auction\/(\d+)\/lot\/([^/?#]+)(?:\/([^/?#]+))?/i);
     return m ? (m[2] === "0" ? `${m[1]}/0/${m[3] ?? ""}` : `${m[1]}/${m[2]}`) : null; // lot 0 is the preview number: the slug names the lot
   };
   const guardTarget = async (id: string): Promise<{ refused: string | null; update: Record<string, any> }> => {
-    const { data: row } = await supabase.from("vehicles").select("year,make,model,vin,discovery_url").eq("id", id).maybeSingle();
+    const { data: row } = await supabase.from("vehicles").select(`${EXISTING_COLUMNS},discovery_url`).eq("id", id).maybeSingle();
     if (!row) return { refused: null, update: vehicleData };
     const same = lotKey(row.discovery_url) !== null && lotKey(row.discovery_url) === lotKey(extracted.url);
-    if (same) return { refused: null, update: vehicleData };
+    if (same) return { refused: null, update: updateFields(vehicleData, row, true) };
     const conflict = identityConflict(row, { year: vehicleData.year, make: vehicleData.make, model: vehicleData.model, vin: vehicleData.vin });
     if (conflict) return { refused: conflict, update: vehicleData };
-    return { refused: null, update: fillOnlyIdentity(vehicleData, row) };
+    return { refused: null, update: updateFields(vehicleData, row, false) };
   };
   const refuse = async (id: string, why: string) => {
     await recordRevision(supabase, { url: extracted.url, missing: ["identity_match"], reason: "bad_data", next_action: "relink", raised_by: "extract-bonhams", vehicle_id: id, detail: { reason: "different_car", detail: why } });
@@ -1974,7 +1975,7 @@ if (import.meta.main) Deno.serve(async (req) => {
               .maybeSingle();
 
             if (existing) {
-              mustWrite("vehicles update (catalog lot)", await supabase.from("vehicles").update(vehicleData).eq("id", existing.id));
+              mustWrite("vehicles update (catalog lot)", await supabase.from("vehicles").update(updateFields(vehicleData, {}, true)).eq("id", existing.id));
               updated++;
               lotResults.push({ lot: lot.lotNumber, url: lot.url, vehicle_id: existing.id, action: "updated" });
             } else {

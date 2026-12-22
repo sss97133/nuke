@@ -119,3 +119,9 @@ Deno.test('MG-prefixed models retain their model letter under make MG', () => {
   equal(parseTitle('1954 MG TF 1500').model, 'TF 1500');
   equal(parseTitle('2018 AMG GT R').make, 'AMG');
 });
+
+Deno.test('a VIN written "VIN. XXXXX" is the chassis, not part of the model', () => {
+  const t = parseTitle('2006 Mercedes-Benz SLR McLaren Coupe  VIN. WDDAJ76F95M000428');
+  equal(t.chassis, 'WDDAJ76F95M000428');
+  equal(/vin|wddaj/i.test(t.model ?? ''), false);
+});
