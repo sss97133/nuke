@@ -1,0 +1,129 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, ImageOff, Images } from 'lucide-react';
+import Link from '../../PrefetchLink';
+import { VehicleIdentity } from '../../common/MakeIdentity';
+import { SaveVehicle } from '../../map/SaveVehicle';
+import { displayToken } from '../../../lib/cohortReport';
+import { publicIdentity, publicMakeLabel } from '../../../lib/publicCopy';
+import { cleanDisplayModel, normalizeSupabaseStorageUrl, resolveVehicleImageUrl } from '../../../lib/feedImageUtils';
+import { fetchVehicleImages } from '../../../lib/fetchVehicleImages';
+import { SaleEvidence } from './SaleEvidence';
+import { isPosted, mileageLabel, price, sourcePage, timeLabel, type Listing } from './criteria';
+
+const safePhoto = (url: string | null) => url && /^https:\/\/[a-z0-9.-]+\//i.test(url) ? url : null;
+
+// Use the folded cover immediately. Request the existing screened gallery
+// only after a gesture or a failed cover. Never substitute another car.
+function ListingPhoto({ row, title, first }: {row: Listing; title: string; first: boolean}) {
+  const cover = safePhoto(normalizeSupabaseStorageUrl(row.primary_image_url));
+  const [pictures,setPictures] = useState<string[]>(cover ? [cover] : []);
+  const container = useRef<HTMLDivElement>(null);
+  const [shown,setShown] = useState('');
+  const [at,setAt] = useState(0);
+  const [status,setStatus] = useState<'idle'|'busy'|'ready'|'error'>('idle');
+  const current = pictures[at];
+  const touch = useRef<{x:number;y:number} | null>(null);
+  const failed = useRef(new Set<string>());
+  const inFlight = useRef(false);
+
+  const more = useCallback(async (advance: boolean) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setStatus('busy');
+    try {
+      const images = await fetchVehicleImages(row.vehicle_id,'image_url,large_url,medium_url,thumbnail_url,variants,storage_path',
+        {maxRows:16, count:false, timeoutMs:7500, includeMismatchFilter:true});
+      const all = [cover,...images.map(i => safePhoto(resolveVehicleImageUrl(i)))];
+      const result = [...new Set(all.filter((s):s is string => !!s && !failed.current.has(s)))];
+      setPictures(result); setAt(advance && result.length > 1 ? 1 : 0); setStatus('ready');
+    } catch { setStatus('error'); }
+    finally { inFlight.current = false; }
+  },[row.vehicle_id, cover]);
+  useEffect(() => {
+    if (cover || !container.current || status !== 'idle') return;
+    if (typeof IntersectionObserver !== 'function') { void more(false); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) { observer.disconnect(); void more(false); }
+    }, {rootMargin:'180px'});
+    observer.observe(container.current);
+    return () => observer.disconnect();
+  }, [cover,more,status]);
+  function move(delta: number) {
+    if (status === 'busy') return;
+    if (pictures.length < 2) { if (status !== 'ready') void more(true); return; }
+    setAt(i => (i + delta + pictures.length) % pictures.length);
+  }
+
+  return <div ref={container} className={'cb-media' + (!current ? ' cb-no-cover' : '')}
+    onTouchStart={e => { touch.current = e.touches.length === 1 ? {x:e.touches[0].clientX,y:e.touches[0].clientY} : null; }}
+    onTouchEnd={e => {
+      const start = touch.current; touch.current = null;
+      if (!start || !e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - start.x, dy = e.changedTouches[0].clientY - start.y;
+      if (Math.abs(dx) > 48 && Math.abs(dx) > 2 * Math.abs(dy)) move(dx > 0 ? -1 : 1);
+    }}>
+    <Link className="cb-open-photo" to={'/vehicle/' + row.vehicle_id} aria-label={'Open ' + title}>
+      {current && shown && current !== shown && <img className="cb-last" src={shown} alt="" aria-hidden referrerPolicy="no-referrer"/>}
+      {current ? <img key={current} src={current} alt={title} decoding="async" referrerPolicy="no-referrer"
+        loading={first || at>0 || !!shown ? 'eager' : 'lazy'} onLoad={() => setShown(current)} onError={() => {
+          failed.current.add(current);
+          setPictures(p => p.filter(s => s !== current)); setAt(0);
+          if (status === 'idle') void more(false);
+        }}/> : <span className="cb-empty-photo"><ImageOff size={23} />
+          {status === 'busy' ? 'Checking gallery…' : 'Photo unavailable'}</span>}
+    </Link>
+    {pictures.length > 1 ? <div className="cb-pager">
+      <button aria-label={'Previous photo of ' + title} onClick={() => move(-1)}><ChevronLeft size={18}/></button>
+      <span aria-live="polite">{at+1} / {pictures.length}</span>
+      <button aria-label={'Next photo of ' + title} onClick={() => move(1)}><ChevronRight size={18}/></button>
+    </div> : status === 'ready' ? <Link className="cb-photo-label" to={'/vehicle/' + row.vehicle_id}>View record</Link>
+      : <button className="cb-photo-label" onClick={() => void more(true)} disabled={status==='busy'}
+        aria-label={'View gallery for ' + title}><Images size={17} />{status==='busy' ? 'Checking…' : status==='error' ? 'Retry' : 'Photos'}</button>}
+  </div>;
+}
+
+export function ListingCard({ row, saved, first }: {row: Listing; saved?:boolean; first:boolean}) {
+  const model = displayToken(cleanDisplayModel(row.model) || row.model || '');
+  const title = publicIdentity({...row,model});
+  const listing = sourcePage(row)!;
+  const source = row.discovery_source === 'craigslist' ? 'Craigslist' : 'Facebook Marketplace';
+  const posted = isPosted(row) && timeLabel(row.listing_started_at);
+  const seen = timeLabel(row.last_recorded_at);
+  const place = [row.city,row.state].filter(Boolean).join(', ');
+  const claims = [...new Set([row.running_phrase,row.driving_phrase].filter(Boolean))];
+  const issues = [...new Set([row.concern_phrase && '“' + row.concern_phrase + '”',
+    row.title_issue && !/title|bill of sale/i.test(row.concern_phrase ?? '') && 'Check title',
+    row.needs_tires && !/tire/i.test(row.concern_phrase ?? '') && 'Check tires',
+    row.parts_or_bait && 'Possible parts ad', row.needs_work && !row.concern_phrase && 'Work mentioned',
+  ].filter(Boolean))];
+
+  return <article className="cb-card" aria-label={title} id={'ad-' + row.listing_event_id}>
+    <ListingPhoto key={row.vehicle_id + row.primary_image_url} row={row} title={title} first={first} />
+    <div className="cb-card-copy">
+      <div className="cb-id">
+        <Link to={'/vehicle/' + row.vehicle_id} aria-label={'Vehicle details for ' + title}>
+          <VehicleIdentity vehicleId={row.vehicle_id} year={row.year} make={publicMakeLabel(row.make)}
+            model={model} variants={row.trim ? [{kind:'trim',value:row.trim}] : []} compact />
+        </Link>
+        <a className="cb-ask" href={listing} target="_blank" rel="noreferrer" aria-label={'Asking ' + price(row.display_price) + ' on ' + source}>
+          <strong>{price(row.display_price)}</strong><span>Asking</span>
+        </a>
+      </div>
+      <div className="cb-place">{[place, mileageLabel(row.mileage,row.year)].filter(Boolean).join(' · ')}</div>
+      <div className="cb-quote">
+        {claims.length > 0 && <p><span>Seller</span> {claims.map(c => '“' + c + '”').join(' · ')}</p>}
+        {issues.length > 0 && <p className="cb-concern"><span>Check</span> {issues.join(' · ')}</p>}
+        {row.negotiation_phrase && <p><span>Terms</span> “{row.negotiation_phrase}”</p>}
+      </div>
+      <SaleEvidence row={row}/>
+      <div className="cb-links">
+        <a href={listing} target="_blank" rel="noreferrer"><img src={'/source-logos/' + row.discovery_source + '.png'} alt="" width="17" height="17"/>
+          {source} <ArrowUpRight size={15} aria-hidden /></a>
+        <SaveVehicle id={row.vehicle_id} title={title} saved={saved} />
+      </div>
+      <p className="cb-clock">{posted && <time dateTime={row.listing_started_at!}>Posted {posted}</time>}
+        {posted && seen && ' · '}{seen && <time dateTime={row.last_recorded_at}>Seen {seen}</time>}
+      </p>
+    </div>
+  </article>;
+}
