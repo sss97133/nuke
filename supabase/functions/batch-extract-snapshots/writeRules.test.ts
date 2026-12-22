@@ -50,7 +50,7 @@ const captureInput = {
   vehicleId: 'vehicle-a', platform: 'barrett-jackson',
   snapshot: { id: 'capture-a', listing_url: 'https://www.barrett-jackson.com/lot/a', fetched_at: '2026-10-14T03:00:00Z' },
   fields: { year: 1970, make: 'Chevrolet', transmission: '4-speed manual' },
-  method: 'snapshot_regex_parse', version: 'batch-extract-snapshots:2.0.1',
+  method: 'snapshot_regex_parse', version: 'batch-extract-snapshots:2.0.2',
 };
 
 function admissionDb(options: { duplicate?: boolean; reply?: any; change?: (row: any) => any } = {}) {
