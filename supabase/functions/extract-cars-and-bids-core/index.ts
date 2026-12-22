@@ -608,8 +608,12 @@ Deno.serve(async (req) => {
     console.log(`extract-cars-and-bids-core: Processing ${listingUrlCanonical}`);
 
     const pin = body?.repeat_pin;
+    const pinnedPrior = pin?.prior_snapshot_id !== undefined || pin?.prior_html_sha256 !== undefined;
+    if (pinnedPrior && !await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
     if (pin !== undefined && (!pin || body.retained_only !== true || body.require_ended !== true || body.recapture ||
         !pin.snapshot_id || pin.snapshot_id !== body.retained_snapshot_id || !pin.vehicle_id ||
+        (pinnedPrior && (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(pin.prior_snapshot_id) ||
+          !/^[a-f0-9]{64}$/.test(pin.prior_html_sha256))) ||
         !/^[a-f0-9]{64}$/.test(pin.html_sha256))) throw new CabMatchConflict("Invalid C&B repeat pin");
 
     // Cache-first: check listing_page_snapshots before calling Firecrawl
@@ -1088,6 +1092,7 @@ Deno.serve(async (req) => {
       repeat = await proveCabRepeat(supabase, {
         vehicleId, url: listingUrlCanonical, lot: extracted.lotNumber, vin: extracted.vin,
         year: extracted.year, make: extracted.make, model: extracted.model, sellerType: extracted.sellerId,
+        priorPin: pinnedPrior ? { id: pin.prior_snapshot_id, digest: pin.prior_html_sha256 } : undefined,
         depth, pinnedUnsold, snapshot: cachedSnapshot, expectedSnapshot: body.retained_snapshot_id, digest,
       });
       // Keep the content hash stable across replays and preserve all
@@ -1299,7 +1304,8 @@ Deno.serve(async (req) => {
           seed_snapshot_id: cachedSnapshot!.id, html_sha256: cachedSnapshot!.html_sha256,
           backfill: { metadata: seed.previousMetadata, high_bid: seed.high, sale_status: seed.saleStatus, auction_end_date: seed.timer } }),
         ...(repeat && { auction_observation_id: observationReceipt!.observationId,
-          repeat_snapshot_id: cachedSnapshot!.id, html_sha256: cachedSnapshot!.html_sha256 }),
+          repeat_snapshot_id: cachedSnapshot!.id, html_sha256: cachedSnapshot!.html_sha256,
+          ...(repeat.anchor && { repeat_anchor: repeat.anchor }) }),
         title: extracted.title,
         ...laterSale,
         seller_id: extracted.sellerId,
