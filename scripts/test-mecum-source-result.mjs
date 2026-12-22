@@ -272,6 +272,7 @@ function previewFixture(options = {}) {
         if (specifier === '../_shared/writeGuard.ts') return load('guard');
         if (specifier === './supabaseKeys.ts' || specifier === '../_shared/supabaseKeys.ts') return load('keys');
         if (specifier === '../_shared/vehicleEventWrite.ts') return { patchForLiveRow: () => assert.fail('No event write in the preview'), writeVehicleEventByKey: () => assert.fail('No event write in the preview'), vehicleEventWriterFor: () => () => assert.fail('No event write in the preview') };
+        if (specifier === './lotUrl.ts') return { mecumUrlSpellings: () => assert.fail('No page lookup by URL in the preview') };
         if (specifier === './indexLot.ts') return { indexLot: () => assert.fail('No index read in the preview'), parseSaleFacet: () => assert.fail('No index read in the preview') };
         if (specifier === './saleRoster.ts') return { readSale: () => assert.fail('No roster read in the preview'), salesInWindow: () => assert.fail('No roster read in the preview') };
         if (specifier === './auctionEndDate.ts') return { mecumAuctionEndDate: () => null };
@@ -389,3 +390,8 @@ if (process.env.MECUM_WITNESS_HTML && process.env.MECUM_WITNESS_PIN && process.e
       preview: preview.body }, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   });
 }
+
+// Archived pages are stored under www and bare hosts; an exact-URL lookup misses the page already held (extract-mecum/lotUrl.ts).
+test('the archived page lookup asks for every spelling of the lot URL', () => {
+  assert.match(source, /\.in\("listing_url", mecumUrlSpellings\(url\)\)/);
+});
