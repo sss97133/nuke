@@ -63,7 +63,8 @@ async function call(handler: Handler, request: Request, limiter?: Record<string,
       case "/rest/v1/rpc/check_api_key_rate_limit": return json(limiter ?? { allowed: false, error: "invalid_key" });
       case "/rest/v1/rpc/finish_api_usage": return json(true);
       case "/rest/v1/rpc/rate_limit_increment": return json(1);
-      case "/rest/v1/vehicles": return json([{ id: VEHICLE, vin: VIN, status: "active" }]);
+      case "/rest/v1/vehicles": return json([{ id: VEHICLE, vin: VIN, status: "active", is_public: true, deleted_at: null }]);
+      case "/rest/v1/rpc/vehicle_user_has_access": return json(false);
       case "/rest/v1/vehicle_observations": return json([]);
       case "/functions/v1/ingest-observation": return json({ success: true, observation_id: OBSERVATION, duplicate: false });
       case "/rest/v1/organization_contributors": return json(url.searchParams.get("user_id") === `eq.${MANAGER}` ? [{ organization_id: SHOP }] : []);
