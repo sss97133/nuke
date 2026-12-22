@@ -312,7 +312,7 @@ const ObservationTimeline: React.FC = () => {
         .from('vehicle_observations')
         .select(`
           id, kind, observed_at, ingested_at, source_url,
-          confidence, confidence_score, content_text, structured_data,
+          confidence, confidence_score, content_text:text_for_viewer, structured_data,
           observation_sources!left(display_name, slug)
         `)
         .eq('vehicle_id', vehicle.id)
@@ -325,7 +325,7 @@ const ObservationTimeline: React.FC = () => {
         // Fallback without join
         const { data: fallback } = await supabase
           .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, confidence, confidence_score, content_text, structured_data')
+          .select('id, kind, observed_at, ingested_at, source_url, confidence, confidence_score, content_text:text_for_viewer, structured_data')
           .eq('vehicle_id', vehicle.id)
           .eq('is_superseded', false)
           .order('observed_at', { ascending: false, nullsFirst: false })

@@ -110,7 +110,7 @@ async function fetchSubject(vehicleId: string): Promise<DealSubject | null> {
 async function fetchObservations(vehicleId: string): Promise<DealObservation[]> {
   const { data, error } = await standingReadings(supabase
     .from('vehicle_observations')
-    .select('id,kind,observed_at,ingested_at,source_url,source_identifier,content_text,structured_data,confidence,confidence_score,extraction_method,extraction_metadata')
+    .select('id,kind,observed_at,ingested_at,source_url,source_identifier,content_text:text_for_viewer,structured_data,confidence,confidence_score,extraction_method,extraction_metadata')
     .eq('vehicle_id', vehicleId))
     .order('observed_at', { ascending: false })
     .limit(50);
