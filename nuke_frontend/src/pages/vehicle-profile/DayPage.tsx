@@ -272,7 +272,7 @@ const DayPage: React.FC = () => {
       {current && !error && observationsError && <p role="alert" style={{ fontSize: 10 }}>Observations unavailable. Try again.</p>}
 
       {publicVehicle && auction && <DayAuction key={JSON.stringify([subject, auction, listing])}
-        vehicleId={vehicleId} date={date} url={auction} currentListing={auction === listing} requested={requested} />}
+        vehicleId={vehicleId} date={date} url={auction} requested={requested} />}
 
       {!loading && current && !error && !detailError && !detail && (
         <div style={{ fontSize: 10, color: 'var(--text-secondary)', padding: 12, border: '2px solid var(--text-disabled, #ccc)' }}>

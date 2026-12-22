@@ -172,7 +172,7 @@ it.each(['vehicles', 'get_daily_work_receipt'])('bounds a stalled %s read with c
 
 const lot = 'https://carsandbids.com/auctions/3xYp1AxQ/1972-example-coupe';
 const bat = 'https://bringatrailer.com/listing/1974-example';
-const post = (extra = {}) => ({ id: 'one', vehicle_id: PARENT, vehicles: { id: PARENT }, platform: 'cars_and_bids',
+const post = (extra = {}) => ({ id: 'one', vehicle_id: PARENT, vehicles: { id: PARENT, listing_url: lot }, platform: 'cars_and_bids',
   source_url: lot, auction_event_id: 'episode', canonical: { id: 'episode', vehicle_id: PARENT, source_url: lot + '/' },
   posted_at: DATE + 'T23:59:59.999999Z', comment_type: 'seller_response', comment_text: 'Paint was redone.',
   is_flagged: false, ...extra });
@@ -210,6 +210,7 @@ it('reads the day of the selected lot without counting auction activity as build
 it('does not present a different vehicle, day, hidden post, disowned event or lookalike URL', async () => {
   const unrelated = { id: 'episode', vehicle_id: PARENT, source_url: lot };
   publicDay([{ vehicle_id: 'other' }, { vehicles: { id: 'other' } }, { is_flagged: true }, { canonical: null },
+    { auction_event_id: null, canonical: null, vehicles: { id: PARENT, listing_url: bat } },
     { canonical: { ...unrelated, id: 'wrong' } }, { canonical: { ...unrelated, vehicle_id: 'other' } },
     { canonical: { ...unrelated, source_url: bat } }, { source_url: lot.toLowerCase() }, { platform: 'bat' },
     { posted_at: '2026-04-04T00:00:00Z' }, { posted_at: '2026-04-03T00:03:00+02:00' },
