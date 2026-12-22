@@ -40,6 +40,7 @@ import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import { extractStructuredLotFacets, indexLot, parseSaleFacet, priorSaleFacet, saleDay, summarizePriorSale, termName, type IndexLot } from "./indexLot.ts";
 import { fillOnlyIdentity, landedStatus, vinConflictHolder } from "./identityFill.ts";
 import { readSale, salesInWindow } from "./saleRoster.ts";
+import { mecumLotKey, mecumUrlSpellings } from "./lotUrl.ts";
 import { patchForLiveRow, vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-mecum");
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
@@ -797,8 +798,8 @@ async function fetchAndParse(url: string, opts?: { skipFirecrawl?: boolean }): P
   })();
   const { data: bestSnapshot } = await supabaseInner
     .from("listing_page_snapshots")
-    .select("id, html, html_storage_path")
-    .eq("listing_url", url)
+    .select("id, listing_url, html, html_storage_path")
+    .in("listing_url", mecumUrlSpellings(url))
     .eq("success", true)
     .eq("fetch_method", "direct")
     .order("content_length", { ascending: false })
@@ -817,7 +818,8 @@ async function fetchAndParse(url: string, opts?: { skipFirecrawl?: boolean }): P
     }
     if (archiveHtml) {
       const fromArchive = parseNextData(archiveHtml, url, postFromFlight(archiveHtml));
-      if (!fromArchive && archiveHtml.includes("404 - PAGE NOT FOUND")) throw new Error("PAGE_NOT_FOUND");
+      // Only the page stored under this exact URL can say the lot is gone; another spelling's 404 falls through to a fetch.
+      if (!fromArchive && bestSnapshot.listing_url === url && archiveHtml.includes("404 - PAGE NOT FOUND")) throw new Error("PAGE_NOT_FOUND");
       if (fromArchive && fromArchive.year && fromArchive.make) {
         console.log(`[MECUM] Parsed via archived __NEXT_DATA__ (snapshot ${bestSnapshot.id}): ${fromArchive.year} ${fromArchive.make} ${fromArchive.model}`);
         return applyStructuredVehicleFacets(fromArchive);
@@ -1261,23 +1263,6 @@ async function saveVehicle(
   }
 
   return { vehicleId, isNew, fieldsUpdated, qualityScore: gate.score, relinkVin };
-}
-
-// Existing mecum rows spell one lot several ways (measured 2026-10-15: with and without www, with and without the trailing
-// slash, a /sitemap.xml suffix, and, on vehicles.discovery_url, a lowercased path because canonicalize_vehicle_url lowercases
-// it: "FL15-204118" is stored as "fl15-204118"), so a lot is landed if any spelling has a row. The key ignores case.
-function mecumLotKey(url: string): string {
-  return url
-    .replace(/^https?:\/\/(www\.)?/, "")
-    .replace(/\/(sitemap\.xml)?\/?$/, "")
-    .replace(/^(mecum\.com\/lots\/)[a-z]{2}\d{2}-(\d+\/)/i, "$1$2")
-    .toLowerCase();
-}
-function mecumUrlSpellings(url: string): string[] {
-  const bare = url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/(sitemap\.xml)?\/?$/, "");
-  const lower = bare.toLowerCase();
-  const out = [`https://www.${bare}`, `https://www.${bare}/`, `https://${bare}`, `https://${bare}/`, `https://www.${bare}/sitemap.xml`];
-  return lower === bare ? out : [...out, `https://${lower}`, `https://www.${lower}`, `https://${lower}/`];
 }
 
 // ─── Main handler ───────────────────────────────────────────────────────
