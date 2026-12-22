@@ -19,16 +19,17 @@ CREATE OR REPLACE VIEW public.auction_events_canonical AS
          CASE WHEN i = 4 THEN timestamptz '2026-01-01' ELSE timestamptz '2026-01-03' END AS created_at
   FROM public.vehicles v CROSS JOIN LATERAL generate_series(1,CASE i WHEN 17 THEN 2 ELSE 1 END) g(k)
   WHERE i <> 2;
+CREATE TABLE fixture_image_variant(i integer PRIMARY KEY, kind text);
 CREATE OR REPLACE VIEW public.vehicle_images AS
   SELECT v.id vehicle_id,
-    CASE WHEN k > 1 OR i = 23 THEN 'bat_import'
-      WHEN i = 9 THEN 'unknown' WHEN i = 13 THEN 'organization_import'
+    CASE WHEN k > 1 OR (i = 23 AND kind IS NULL) THEN 'bat_import'
+      WHEN i = 9 THEN 'unknown' WHEN kind = 'alias' THEN 'organization_import'
       WHEN i = 14 THEN 'jamesedition' ELSE 'external_import' END AS source,
-    CASE WHEN k > 1 OR i = 23 THEN 'pending' END AS vision_gate_status,
-    NOT (i IN (13,14) AND k = 1) AS is_external, CASE WHEN i = 7 AND k = 1 THEN id END user_id,
+    CASE WHEN k > 1 OR (i = 23 AND kind IS NULL) THEN 'pending' END AS vision_gate_status,
+    NOT ((i = 14 OR coalesce(kind = 'alias', false)) AND k = 1) AS is_external, CASE WHEN i = 7 AND k = 1 THEN id END user_id,
     i = 8 AND k = 1 AS is_sensitive,
     CASE WHEN i = 21 THEN NULL
-      WHEN i = 23 THEN timestamptz '2026-01-01'
+      WHEN i = 23 AND kind IS NULL THEN timestamptz '2026-01-01'
       WHEN k = 1 THEN CASE i WHEN 16 THEN timestamptz '2026-01-02 23:59:59' ELSE timestamptz '2026-01-01' END
       WHEN i = 15 AND k = 2 THEN timestamptz '2026-01-02 23:59:57'
       WHEN i = 24 THEN timestamptz '2026-01-02 12:00'
@@ -36,9 +37,11 @@ CREATE OR REPLACE VIEW public.vehicle_images AS
     NOT (i = 10 AND k = 1) AS eligible,
     CASE WHEN k > 1 THEN jsonb_build_object('discovery_url', bat_auction_url,
       'source_url', CASE WHEN i = 20 THEN 'other' ELSE bat_auction_url END) END AS exif_data,
-    CASE WHEN i = 13 AND k = 1 THEN 'example/stored' END AS storage_path,
-    CASE WHEN i = 14 THEN 'https://img.jamesedition.com/example.jpg' END AS image_url
-  FROM public.vehicles v CROSS JOIN LATERAL
+    CASE WHEN kind IN ('alias','stored') AND k = 1 THEN 'example/stored' END AS storage_path,
+    CASE WHEN i = 14 THEN 'https://img.jamesedition.com/example.jpg' END AS image_url,
+    CASE WHEN kind = 'graphic' AND k = 1 THEN 'https://example.com/flags/us.svg?cache=1' END AS source_url,
+    kind = 'doc' AND k = 1 AS doc_flag
+  FROM public.vehicles v LEFT JOIN fixture_image_variant USING (i) CROSS JOIN LATERAL
     generate_series(1, CASE i WHEN 11 THEN 801 WHEN 13 THEN 800 ELSE 3 END) AS z(k);
 
 INSERT INTO public.vehicle_listing_photo_summary_queue
@@ -88,3 +91,17 @@ DO $$ BEGIN
      OR (SELECT count(*) FROM public.profile_fix_log WHERE rule='bat_gallery_after_listing_v1') <> 4
     THEN RAISE EXCEPTION 'trigger, overflow, source mismatch or duplicate receipt'; END IF;
 END $$;
+
+-- Eligible rows alone are insufficient when an older image has been copied
+-- into storage, bears a document flag or points back to site artwork.
+UPDATE public.vehicles SET image_count=1 WHERE i IN (1,13,14,23);
+INSERT INTO fixture_image_variant VALUES (1,'stored'), (13,'alias'), (14,'graphic'), (23,'doc');
+INSERT INTO public.vehicle_listing_photo_summary_queue(vehicle_id, run_id)
+SELECT id, 'listing_photo_summary_trigger' FROM public.vehicles WHERE i IN (1,13,14,23);
+DO $$ BEGIN
+  IF public.drain_listing_photo_summary_queue(20,40) <> 4
+    OR EXISTS (SELECT FROM public.vehicles WHERE i IN (1,13,14,23) AND image_count <> 1)
+    OR (SELECT count(*) FROM public.profile_fix_log WHERE rule='bat_gallery_after_prior_v1') <> 3
+    THEN RAISE EXCEPTION 'counted a stored import, site graphic or document'; END IF;
+END $$;
+UPDATE fixture_image_variant SET kind = NULL;

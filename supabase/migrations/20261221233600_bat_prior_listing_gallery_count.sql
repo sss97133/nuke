@@ -9,7 +9,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_proc
     WHERE oid = 'public.drain_listing_photo_summary_queue(integer,integer)'::regprocedure
-      AND NOT prosecdef AND md5(prosrc) IN ('8b8c93aca7fc62eaec6f9189cfc605c4', '7b56916daefd16155e29151226f46eb2')
+      AND NOT prosecdef AND md5(prosrc) IN ('8b8c93aca7fc62eaec6f9189cfc605c4', '8d3946cb5a8e50a38446d313f749c66c')
   ) THEN RAISE EXCEPTION 'Listing photo worker changed since review'; END IF;
   IF NOT EXISTS (
     SELECT 1 FROM cron.job WHERE jobname = 'drain-listing-photo-summary-queue' AND active
@@ -26,7 +26,7 @@ DECLARE
 BEGIN
   IF (SELECT md5(prosrc) FROM pg_proc
       WHERE oid = 'public.drain_listing_photo_summary_queue(integer,integer)'::regprocedure)
-      = '7b56916daefd16155e29151226f46eb2' THEN RETURN; END IF;
+      = '8d3946cb5a8e50a38446d313f749c66c' THEN RETURN; END IF;
   SELECT array_agg(vehicle_id) INTO targets FROM (
     SELECT DISTINCT v.id AS vehicle_id
     FROM public.monitored_auctions a
@@ -122,11 +122,13 @@ BEGIN
           HAVING count(*) BETWEEN 1 AND 800 AND count(b.created_at) = count(*)
              AND count(*) = count(*) FILTER (WHERE b.user_id IS NULL AND b.is_sensitive IS NOT TRUE
                AND public.vehicle_image_gallery_eligible(b::public.vehicle_images)
+               -- Stored aliases can disguise site graphics and recommended lots.
+               AND (v.image_count = 0 OR (b.storage_path IS NULL AND b.doc_flag IS NOT TRUE
+                 AND coalesce(b.image_url, '') !~* '(/themes/|[.](svg|ico)([?#]|$))'
+                 AND coalesce(b.source_url, '') !~* '(/themes/|[.](svg|ico)([?#]|$))'))
                AND (c.fresh OR (v.image_count > 0 AND (
                  (b.is_external AND b.source IN ('bat_import','external_import','ebay_motors','bat',
                                                    'broad_arrow','gooding','classiccars'))
-                 OR (b.is_external IS FALSE AND b.vision_gate_status IS NULL
-                     AND b.source IN ('organization_import','external_import') AND b.storage_path IS NOT NULL)
                  OR (b.source = 'jamesedition' AND b.image_url LIKE 'https://img.jamesedition.com/%')
                ))))
         ) a
