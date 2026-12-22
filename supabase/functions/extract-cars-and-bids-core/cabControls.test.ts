@@ -104,6 +104,7 @@ Deno.test("the sort menu opens after the discussion mounts and handlers are conn
       },
     };
     const doc = {
+      querySelector: () => null,
       querySelectorAll: (s: string) => {
         eq(s, selector);
         return ticks >= mount ? Array(copies).fill(toggle) : [];
@@ -120,10 +121,93 @@ Deno.test("the sort menu opens after the discussion mounts and handlers are conn
   eq(await simulate(3, 3), "open:1");
   eq(await simulate(0, 4), "open:2");
   eq(await simulate(0, 100), "closed:2");
-  eq(await simulate(100, 100), "unavailable:0");
+  eq(await simulate(100, 100), "no_listing:0");
   eq(await simulate(0, 0, "Most Upvoted", 2), "ambiguous:0");
   eq(await simulate(0, 0, "Newest"), "selected:0");
-  eq(await simulate(0, 0, "Place Bid"), "unavailable:0");
+  eq(await simulate(0, 0, "Place Bid"), "label_changed:0");
+});
+
+Deno.test("late discussion mounts only after the auction scrolls into view", async () => {
+  const run = new Function("document", "setTimeout", "return " + READY_SORT);
+  const seen: string[] = [];
+  let mounted = false, expanded = false;
+  const body = {
+    scrollIntoView: ({ block }: { block: string }) => {
+      seen.push("body:" + block);
+      mounted = true;
+    },
+  };
+  const thread = {
+    scrollIntoView: ({ block }: { block: string }) =>
+      seen.push("thread:" + block),
+  };
+  const button = {
+    type: "button",
+    textContent: "Most Upvoted (decorative text)",
+    innerText: " Most \n Upvoted ",
+    disabled: false,
+    closest: () => null,
+    getClientRects: () => [1],
+    getAttribute: (k: string) =>
+      k === "aria-haspopup" ? "true" : String(expanded),
+    click: () => {
+      expanded = true;
+      seen.push("open");
+    },
+  };
+  const doc = {
+    querySelector: (s: string) =>
+      s === ".cnb-details-comments" ? (mounted ? thread : null) : body,
+    querySelectorAll: () => mounted ? [button] : [],
+  };
+  const ready = (done: () => void) => done();
+  eq(await run(doc, ready), "open");
+  eq(seen.join(","), "body:end,open,thread:center");
+  eq(await run({ ...doc, querySelectorAll: () => [] }, ready), "no_toggle");
+  eq(
+    await run({ querySelector: () => null, querySelectorAll: () => [] }, ready),
+    "no_listing",
+  );
+  eq(
+    await run({
+      querySelector: (s: string) => s === ".cnb-details-comments" ? null : body,
+      querySelectorAll: () => [],
+    }, ready),
+    "no_discussion",
+  );
+  expanded = false;
+  eq(
+    await run({
+      ...doc,
+      querySelectorAll: () => [{ ...button, getClientRects: () => [] }],
+    }, ready),
+    "hidden",
+  );
+  eq(
+    await run({
+      ...doc,
+      querySelectorAll: () => [{
+        ...button,
+        getAttribute: () => null,
+      }],
+    }, ready),
+    "attributes_changed",
+  );
+  eq(
+    await run({
+      ...doc,
+      querySelectorAll: () => [{ ...button, disabled: true }],
+    }, ready),
+    "disabled",
+  );
+  eq(
+    await run({
+      ...doc,
+      querySelectorAll: () => [{ ...button, closest: () => ({}) }],
+    }, ready),
+    "blocked",
+  );
+  eq(seen.filter((x) => x === "open").length, 1);
 });
 
 Deno.test("only known sort states enter the batch receipt", () => {
@@ -140,6 +224,8 @@ Deno.test("only known sort states enter the batch receipt", () => {
   eq(receipt("open", "true"), "open");
   eq(receipt("selected"), "selected");
   eq(receipt("closed", null), "closed");
+  eq(receipt("no_discussion", false), "no_discussion");
+  eq(receipt("attributes_changed", false), "attributes_changed");
   eq(receipt("source content", true), "unreported");
   eq(receipt({}), "unreported");
   eq(discussionControlReceipt(null), "unreported");
