@@ -18,7 +18,7 @@ END $$;
 
 -- The two tables the writer touches, in the live shape it uses.
 CREATE TABLE public.vehicles (
-  id uuid PRIMARY KEY, vin text, body_style text, series text, trim text, notes text, engine_type text, engine_code text);
+  id uuid PRIMARY KEY, vin text, body_style text, series text, trim text, notes text, engine_type text, engine_code text, description text);
 CREATE TABLE public.superseded_rows (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_table text NOT NULL, row_id uuid NOT NULL, row_data jsonb NOT NULL,
   superseded_at timestamptz NOT NULL DEFAULT now(), asserted_by text NOT NULL, source jsonb NOT NULL, reason text NOT NULL,
@@ -28,10 +28,27 @@ CREATE TABLE public.superseded_rows (
 \ir ../migrations/20261110090000_tribute_badges_and_engine_correction.sql
 \ir ../migrations/20261110090000_tribute_badges_and_engine_correction.sql
 
+-- What 20261222233000 reads beside the writer. The observation table is empty here: withholding the live observation is
+-- checked signed out after the deploy, not in this contract.
+CREATE FUNCTION public.text_redact_contact(p_text text) RETURNS text LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
+  SELECT regexp_replace(p_text, '(\(\d{3}\)|\m\d{3})[-. )]*\d{3}[-. ]*\d{4}(?![0-9])', '[contact through Nuke]', 'g') $$;
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid, structured_data jsonb);
+CREATE TABLE public.vehicle_observation_private_shapes (shape_key text PRIMARY KEY CHECK (shape_key ~ '^[a-z][a-z0-9_]*$'), structured_match jsonb NOT NULL,
+  reader text, reason text, active boolean NOT NULL DEFAULT true, added_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO public.vehicles (id, description) VALUES ('06ba1e75-7bb2-413c-92f9-e0c5fc21b6d4', 'Runs. Call 555-010-0199.');
+SET statement_timeout = '5s';
+\ir ../migrations/20261222233000_correct_vehicle_description.sql
+\ir ../migrations/20261222233000_correct_vehicle_description.sql
+RESET statement_timeout;
+
 CREATE FUNCTION public.t_assert(p_ok boolean, p_what text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF NOT coalesce(p_ok, false) THEN RAISE EXCEPTION 'FAIL: %', p_what; END IF; END $$;
 CREATE FUNCTION public.t_error(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN EXECUTE p_sql; RETURN NULL; EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $$;
+
+SELECT public.t_assert((SELECT description FROM public.vehicles WHERE id = '06ba1e75-7bb2-413c-92f9-e0c5fc21b6d4') = 'Runs. Call [contact through Nuke].', 'the description is redacted');
+SELECT public.t_assert((SELECT count(*) FROM public.superseded_rows WHERE row_data->>'field' = 'description') = 1, 'the words as landed are kept once, also after a replay');
+TRUNCATE public.superseded_rows;
 
 INSERT INTO public.vehicles (id, vin, trim, engine_type) VALUES
  ('10000000-0000-0000-0000-000000000001', '2S87D3N143591', 'TRANS AM', 'SD-455');

@@ -52,7 +52,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const VERSION = "batch-extract-snapshots:2.0.1";
+const VERSION = "batch-extract-snapshots:2.0.2";
 
 Deno.serve(async (req) => {
   // Writes are never anonymous: service key, signed-in user, or nothing (P0.2, 2026-09-27).

@@ -2,6 +2,7 @@
 // this maps that reading to batch-extract-snapshots' field names. Checked on 80 stored pages, 2026-12-22.
 import { extractFromHtml } from "../extract-classiccars/extract.ts";
 import { isPlaceholderMileage } from "../_shared/odometer.ts";
+import { redactContact } from "../extract-ebay-motors/deletedMembers.ts";
 
 /** A chassis number, or null. Dealers put their stock number in the VIN field ("AMS38085", "AAH-3813") and pad or mask it
  * ("0000000000CBL0454", "HS1-30L577AAAAAAA", "18379XXXX"). vehicle_parse_repair_queue removes the stock numbers; this must
@@ -19,7 +20,10 @@ export function chassisNumber(raw: string | null, year: number | null, stockNumb
 
 /** Fields for the vehicle and the listing observation. {} when the page holds no listing (a search or removed page).
  * The asking price is asking_price, never sale_price. "Engine Size" ("V-8") is the cylinder layout. The page's bodyType
- * is its "Trim Level" ("Custom XLT", "Premium Pkg."), so it is read as trim and no body style is claimed. */
+ * is its "Trim Level" ("Custom XLT", "Premium Pkg."), so it is read as trim and no body style is claimed.
+ * Sellers type phone numbers and e-mail addresses into the write-up. The vehicle row and the observation are both readable
+ * signed out, so every text field goes through redactContact (SQL: text_redact_contact); the stored page keeps the words.
+ * The VIN, the stock number and the photo URL are identifiers, not prose, and a ten-digit one is not a phone number. */
 export function parseClassicCarsHtml(html: string, url: string): Record<string, unknown> {
   let page: ReturnType<typeof extractFromHtml>;
   try { page = extractFromHtml(html, url); } catch { return {}; }
@@ -36,5 +40,7 @@ export function parseClassicCarsHtml(html: string, url: string): Record<string, 
     stock_number: a["Stock Number"] ?? null, engine_history: a["Engine History"] ?? null,
     restoration_history: a["Restoration History"] ?? null, interior_material: a["Seat Material"] ?? null,
   };
-  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && v !== ""));
+  const identifiers = new Set(["vin", "vin_field_as_listed", "stock_number", "primary_image_url"]);
+  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && v !== "")
+    .map(([k, v]) => [k, typeof v === "string" && !identifiers.has(k) ? redactContact(v) : v]));
 }
