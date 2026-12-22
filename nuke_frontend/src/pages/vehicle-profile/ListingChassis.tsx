@@ -40,11 +40,14 @@ export function listingChassis(v: Subject | null | undefined, report: FieldProve
     || claim.current_chassis_listing !== listing
     || claim.independent_sources !== 1 || claim.citations !== 1 || claim.images !== 0
     || claim.evidence_mix?.listing_text !== 1 || Object.keys(claim.evidence_mix).length !== 1
-    || !Array.isArray(claim.text_sources) || claim.text_sources.length !== 1 || claim.text_sources[0] !== 'carsandbids'
-    || !Array.isArray(claim.rule_flags) || claim.rule_flags.length !== 1
-    || !['no_rule', 'out_of_range'].includes(claim.rule_flags[0])) return null;
+    || !Array.isArray(claim.text_sources) || claim.text_sources.length !== 1 || claim.text_sources[0] !== 'carsandbids') return null;
+  // Missing warnings alone say nothing about whether a rule ran.
+  const inRange = claim.current_chassis_rule === 'in_range' && claim.rule_flags === null;
+  const flagged = claim.current_chassis_rule === undefined && Array.isArray(claim.rule_flags)
+    && claim.rule_flags.length === 1 && ['no_rule', 'out_of_range'].includes(claim.rule_flags[0]);
+  if (!inRange && !flagged) return null;
   return { vehicleId: v.id, number: claim.value, listing, shared: c.shared_with_vehicles,
-    outsideRange: claim.rule_flags[0] === 'out_of_range' };
+    outsideRange: claim.rule_flags?.[0] === 'out_of_range' };
 }
 
 export function useListingChassis(v: Subject | null | undefined) {

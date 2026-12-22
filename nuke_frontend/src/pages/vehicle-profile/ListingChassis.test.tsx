@@ -34,6 +34,17 @@ describe('a single listed chassis', () => {
     expect(output.textContent).not.toContain('Same number');
   });
 
+  it('shows an explicit range match as listing testimony with an unverified VIN', () => {
+    const matched = { ...value, value: '365000123', value_norm: '365000123',
+      current_chassis_rule: 'in_range', rule_flags: null };
+    const claim = listingChassis(car, { ...report, identifier_consensus: { ...consensus, values: [matched] } })!;
+    expect(claim).toEqual({ vehicleId: car.id, listing, number: '365000123', shared: 0, outsideRange: false });
+    const text = renderToStaticMarkup(<ListingChassis claim={claim} />);
+    expect(text).toContain('VIN unverified');
+    expect(text).toContain('Reported chassis');
+    expect(text).not.toContain('Outside the expected range');
+  });
+
   it('keeps cross-profile and range warnings visible without resolving a conflict', () => {
     const claim = listingChassis(car, { ...report, identifier_consensus: { ...consensus,
       shared_with_vehicles: 1, values: [{ ...value, rule_flags: ['out_of_range'] }] } })!;
@@ -72,6 +83,9 @@ describe('a single listed chassis', () => {
       { current_chassis_listing: listing.replace('3xYp1AxQ', '3xYp1AxR') },
       { value: 'X', value_norm: 'X' }, { value: '000000', value_norm: '000000' }, { value_norm: 'CHANGED' },
       { evidence_mix: { photo_text: 1 } }, { rule_flags: null }, { rule_flags: ['unfamiliar'] },
+      { current_chassis_rule: 'unfamiliar', rule_flags: null }, { current_chassis_rule: 'in_range' },
+      { current_chassis_rule: 'in_range', rule_flags: [] }, { current_chassis_rule: 'in_range', rule_flags: ['out_of_range'] },
+      { current_chassis_rule: 'in_range', rule_flags: null, current_chassis_listing: listing.toLowerCase() },
     ]) expect(listingChassis(car, { ...report, identifier_consensus: { ...consensus, values: [{ ...value, ...change }] } })).toBeNull();
   });
 });
