@@ -89,7 +89,7 @@ const PartPage: React.FC = () => {
           .maybeSingle(),
         supabase
           .from('vehicle_observations')
-          .select('id, kind, observed_at, source_url, content_text, structured_data')
+          .select('id, kind, observed_at, source_url, content_text:text_for_viewer, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'specification')
@@ -98,7 +98,7 @@ const PartPage: React.FC = () => {
           .limit(1000),
         supabase
           .from('vehicle_observations')
-          .select('id, kind, observed_at, source_url, content_text, structured_data')
+          .select('id, kind, observed_at, source_url, content_text:text_for_viewer, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'condition')
@@ -106,7 +106,7 @@ const PartPage: React.FC = () => {
           .limit(500),
         supabase
           .from('vehicle_observations')
-          .select('id, kind, observed_at, source_url, content_text, structured_data')
+          .select('id, kind, observed_at, source_url, content_text:text_for_viewer, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'work_record')

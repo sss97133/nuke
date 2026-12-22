@@ -161,7 +161,7 @@ const TablePage: React.FC = () => {
           .maybeSingle(),
         supabase
           .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
+          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text:text_for_viewer, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'work_record')
@@ -169,7 +169,7 @@ const TablePage: React.FC = () => {
           .limit(1000),
         supabase
           .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
+          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text:text_for_viewer, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'specification')
@@ -178,7 +178,7 @@ const TablePage: React.FC = () => {
           .limit(1000),
         supabase
           .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
+          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text:text_for_viewer, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'condition')
@@ -186,7 +186,7 @@ const TablePage: React.FC = () => {
           .limit(1000),
         supabase
           .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
+          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text:text_for_viewer, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'comment')

@@ -101,7 +101,7 @@ export const OrganizationBroadcastIntelligence: React.FC<OrganizationBroadcastIn
         // Fallback direct query using indexed YouTube source_id
         const { data: fallbackRows } = await supabase
           .from('vehicle_observations')
-          .select('id, source_identifier, source_url, observed_at, ingested_at, confidence, confidence_score, content_text, structured_data')
+          .select('id, source_identifier, source_url, observed_at, ingested_at, confidence, confidence_score, content_text:text_for_viewer, structured_data')
           .eq('source_id', 'e980c7bd-404f-41f6-8a17-1c7cabd1d8a4')
           .eq('subject_type', 'organization')
           .eq('subject_id', organizationId)
