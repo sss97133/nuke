@@ -6,6 +6,7 @@ import OrphanedVehicleBanner from '../../components/vehicle/OrphanedVehicleBanne
 import { ListingChassis, useListingChassis } from './ListingChassis';
 import { ListingPrototype } from './ListingPrototype';
 import { listingPrototype } from './listedPrototype';
+import { useProfileRead } from './profileDocument';
 
 const SellerStackButton = React.lazy(() => import('./SellerStackButton'));
 const LiveAuctionBanner = React.lazy(() => import('../../components/auction/LiveAuctionBanner'));
@@ -23,7 +24,8 @@ const VehicleBanners: React.FC<VehicleBannersProps> = ({
 }) => {
   const { vehicle, session, permissions, auctionPulse, auctionCurrency, isVerifiedOwner } = useVehicleProfile();
   const chassis = useListingChassis(vehicle);
-  const prototype = listingPrototype(vehicle);
+  const record = useProfileRead(vehicle?.year === null && vehicle.vin === null ? vehicle.id : undefined);
+  const prototype = listingPrototype(vehicle, record.isError ? null : record.data);
   const activeExternal = isAuctionPresentation(auctionPulse) && !!auctionPulse?.listing_url && ['active', 'live'].includes(auctionPulse.listing_status);
   const { data: commentStats } = useAuctionCommentStats(activeExternal ? vehicle?.id : undefined, auctionPulse?.listing_url);
   if (!vehicle) return null;
