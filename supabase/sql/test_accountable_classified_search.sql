@@ -1,0 +1,125 @@
+-- PostgreSQL 17. Start from the deployed fold + saved reader, then change
+-- the live episode underneath it. No network or production data.
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF current_database() !~ '^dm_refinement_' THEN RAISE EXCEPTION 'disposable database only'; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+END $$;
+
+CREATE TABLE scenarios AS
+  SELECT i, md5('car'||i)::uuid AS car, md5('event'||i)::uuid AS episode,
+    CASE WHEN i IN (2,3) THEN 'facebook_marketplace' ELSE 'craigslist' END AS source,
+    CASE WHEN i IN (2,3) THEN 'https://www.facebook.com/marketplace/item/9123456/'
+         WHEN i = 1 THEN 'https://www.craigslist.org/view/d/heading/ABcdEf123'
+         ELSE 'https://local.craigslist.org/cto/d/heading/'||(8123450+i)||'.html' END AS url,
+    CASE WHEN i IN (2,3) THEN '9123456' ELSE (8123450+i)::text END AS native,
+    CASE WHEN i IN (2,3) THEN 5500 ELSE 6500 END AS ask, false AS changed
+  FROM generate_series(1,24) AS g(i);
+
+-- Model feed inputs with read-only projections of a single synthetic scenario
+-- table. The test only toggles the fixture timestamp boundary.
+CREATE VIEW vehicles AS SELECT car AS id, NULL::text AS listing_title, NULL::text AS title,
+    CASE i WHEN 1 THEN 'Runs well. I drive it to work. Interior is rough. Open to offers.'
+      WHEN 4 THEN 'Not a turn-key car. Will need to be towed.'
+      WHEN 5 THEN 'I will trade for a daily driver.'
+      WHEN 6 THEN 'Runs and drives, not road worthy. Yard truck.'
+      WHEN 7 THEN 'Runs well but hard to put in gear.'
+      WHEN 8 THEN 'Runs and drives. Needs front tires.'
+      WHEN 9 THEN 'Runs well.'
+      WHEN 10 THEN 'Runs and drives. Project truck.'
+      WHEN 21 THEN 'Looking for a car that runs and drives.'
+      WHEN 22 THEN 'Runs and drives but it won’t shift.'
+      WHEN 23 THEN 'Runs and drives. This is a project car.'
+      ELSE 'Runs and drives. Price firm.' END AS description,
+  CASE WHEN changed AND i=18 THEN now() END AS description_generated_at,
+  NULL::float8 AS gps_latitude, NULL::float8 AS gps_longitude,
+  CASE WHEN i<>9 THEN now()-interval '1 hour' * i END AS listing_posted_at,
+  CASE WHEN changed AND i=24 THEN 'https://www.craigslist.org/view/d/other/ZZZ123' ELSE replace(url,'www.','') END AS listing_url,
+  NOT(changed AND i=16) AS is_public, CASE WHEN changed AND i=15 THEN now() END AS deleted_at,
+  NULL::uuid AS merged_into_vehicle_id, CASE WHEN changed AND i=17 THEN 'non_vehicle_item' END AS listing_kind,
+  true AS is_for_sale, ask::numeric AS asking_price FROM scenarios;
+
+CREATE VIEW vehicle_valuation_feed AS SELECT car AS vehicle_id,1989 AS year,'Ford'::text AS make,'Test 4x4'::text AS model,
+  NULL::text AS "trim", NULL::int AS mileage, ask::numeric AS display_price, ask::numeric AS asking_price,
+  true AS is_for_sale, NULL::text AS sale_status, source AS discovery_source, NULL::text AS city,
+  CASE WHEN i=1 THEN 'MO' ELSE 'AZ' END AS state, NULL::text AS listing_location,
+  CASE WHEN i NOT IN (2,3) THEN 'https://img.example/photo.jpg' END AS primary_image_url, i NOT IN (2,3) AS has_photos,
+  NULL::numeric AS nuke_estimate, NULL::numeric AS deal_score, NULL::text AS deal_score_label, i::numeric AS feed_rank_score,
+  CASE WHEN i=11 THEN 'sale_price' ELSE 'asking_price' END AS price_source, NULL::text AS discovery_url, now() AS created_at
+  FROM scenarios;
+CREATE TABLE vehicle_place_search (vehicle_id uuid, city text, state_code text, lat float8, lng float8, place_basis text, zcta text);
+CREATE VIEW vehicle_events AS SELECT episode AS id, car AS vehicle_id, source AS source_platform, url AS source_url,
+  native AS source_listing_id, now() AS started_at, CASE WHEN changed AND i=14 THEN now() END AS ended_at,
+  CASE WHEN changed AND i=13 THEN now() END AS sold_at, now() AS created_at,
+  CASE WHEN changed AND i=20 THEN 9000 ELSE ask END::numeric AS current_price,
+  'listing'::text AS event_type, CASE WHEN changed AND i=12 THEN 'ended' ELSE 'active' END AS event_status,
+  NULL::jsonb AS metadata FROM scenarios;
+CREATE VIEW classified_asks_live AS SELECT car AS vehicle_id, episode AS event_id, source AS source_platform,
+  ask::numeric AS current_price,now()-interval '1 minute'*i AS witnessed_at,
+  CASE WHEN changed AND i=19 THEN now() ELSE now()+interval '1 day' END AS live_until FROM scenarios;
+CREATE TABLE marketplace_listings (
+  vehicle_id uuid, title text, description text, url text, first_seen_at timestamptz, removed_at timestamptz,
+  raw_scrape_data jsonb, created_at timestamptz
+);
+CREATE TABLE vehicle_saved_searches (
+  slug text, price_min numeric, price_max numeric, sources text[], year_min int, year_max int,
+  query_text text, require_running boolean, exclude_needs_work boolean
+);
+CREATE FUNCTION marketplace_listing_posted_at(jsonb) RETURNS timestamptz LANGUAGE sql AS $$SELECT NULL::timestamptz$$;
+-- Minimal existing classifier contract. The phrase is verbatim, NULL for an unknown.
+CREATE FUNCTION running_condition_match(t text, p_title boolean) RETURNS text[] LANGUAGE sql AS $$
+  SELECT CASE WHEN t ~* 'project car' THEN ARRAY['project','project car']
+    WHEN t ~* 'runs and drives|runs well' THEN ARRAY['running',substring(t FROM '(?i)(runs and drives|runs well)')]
+    ELSE ARRAY[NULL::text,NULL::text] END
+$$;
+CREATE FUNCTION canonical_listing_url(u text) RETURNS text LANGUAGE sql AS $$
+  SELECT regexp_replace(regexp_replace(lower(split_part(u,'?',1)), '^https?://(www\.)?', 'https://'), '/+$', '')
+$$;
+CREATE FUNCTION craigslist_post_id(u text) RETURNS text LANGUAGE sql AS $$
+  SELECT substring(u FROM '/([0-9]{6,12})\.html$')
+$$;
+GRANT SELECT ON vehicles, vehicle_events, classified_asks_live, vehicle_saved_searches TO anon;
+INSERT INTO vehicle_saved_searches VALUES ('cheap-running-5k-7k',5000,7000,ARRAY['craigslist','facebook_marketplace'],1960,1991,NULL,true,true);
+
+
+\ir ../migrations/20261221235900_vehicle_band_search_output_fields.sql
+
+UPDATE scenarios SET changed=true;
+
+\ir ../migrations/20261222191820_accountable_classified_search.sql
+
+SET ROLE anon;
+DO $$
+DECLARE r record; n int;
+BEGIN
+  SELECT count(*) INTO n FROM public.run_saved_vehicle_search('cheap-running-5k-7k',100,0);
+  IF n <> 3 THEN RAISE EXCEPTION 'expected two driving ads and one engine-only claim, got %', n; END IF;
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,1960,1991,'Ford',true,true,1,0,
+    NULL,'newest',false,NULL,true);
+  IF r.vehicle_id<>md5('car1')::uuid OR r.cohort_n<>2 OR r.total_count<>2 OR r.cohort_median_price<>6000
+    OR r.running_phrase IS DISTINCT FROM 'Runs well' OR r.driving_phrase IS DISTINCT FROM 'I drive it to work'
+    OR r.concern_phrase IS DISTINCT FROM 'Interior is rough' OR r.negotiation_phrase IS DISTINCT FROM 'Open to offers'
+    OR r.listing_event_id IS DISTINCT FROM md5('event1')::uuid OR r.native_listing_id IS DISTINCT FROM '8123451'
+    THEN RAISE EXCEPTION 'wrong provenance or page %', r; END IF;
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,NULL,NULL,NULL,true,true,1,1,
+    NULL,'newest',false,NULL,true);
+  IF r.vehicle_id<>md5('car2')::uuid OR r.total_count<>2 OR r.running_phrase IS DISTINCT FROM 'Runs and drives'
+    OR r.negotiation_phrase IS DISTINCT FROM 'Price firm' THEN RAISE EXCEPTION 'duplicate source identity or offset %', r; END IF;
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,NULL,NULL,NULL,true,true,30,0,
+    'mo','rank',true,now()-interval '2 hours',true);
+  IF r.total_count<>1 OR r.vehicle_id<>md5('car1')::uuid THEN RAISE EXCEPTION 'place/posted/photos filters %', r; END IF;
+  SELECT count(*) INTO n FROM public.search_vehicles_in_band(5000,7000,NULL,NULL,NULL,NULL,true,true,30,0,
+    'AZ','lowest',true,now()-interval '1 day',false);
+  IF n<>0 THEN RAISE EXCEPTION 'a first-seen clock or missing image qualified'; END IF;
+  SELECT count(*) INTO n FROM public.search_vehicles_in_band(5000,7000,ARRAY['craigslist'],NULL,NULL,NULL,true,false,30,0,
+    NULL,'rank',false,NULL,true) WHERE needs_work AND concern_phrase='Needs front tires';
+  IF n<>1 THEN RAISE EXCEPTION 'a relaxed repair filter must retain the seller caveat'; END IF;
+END $$;
+RESET ROLE;
+
+\ir ../rollbacks/20261222191820_accountable_classified_search_down.sql
+SET ROLE anon;
+SELECT vehicle_id FROM public.run_saved_vehicle_search('cheap-running-5k-7k',1,0);
+RESET ROLE;
