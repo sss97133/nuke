@@ -9,6 +9,7 @@
 
 import { firecrawlScrape, firecrawlRemainingCredits } from "../_shared/firecrawl.ts";
 import { sha256Hex } from "../_shared/batAuctionRecord.ts";
+import { chassisFromListItemText } from "../_shared/batChassis.ts";
 import { softWrite } from "../_shared/writeResult.ts";
 import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revisionWorker.ts";
 import { ALL_PHOTOS, captureFailure, discussionControlReceipt, NEWEST, READY_SORT } from "./cabControls.ts";
@@ -206,6 +207,36 @@ async function claimControlRetry(db: any): Promise<ControlLease | null> {
   return { ...row, worker };
 }
 
+/** An optional, secondary claim after the original queue has closed. Never
+ * reuse it to match a car, settle the lot, request another page or reopen a
+ * successful receipt. SQL reads the label again on these same retained bytes.
+ */
+export async function citeCabChassis(
+  db: any, queueId: string, url: string, html: string, out: any, deadline: number,
+): Promise<"landed" | "held" | "unconfirmed" | null> {
+  const year = out?.extracted?.year;
+  if (!Number.isInteger(year) || year < 1886 || year >= 1981 || out.extracted.vin != null ||
+      !html || out.created !== true || out.success !== true || out.repeat_event_id || out.listing_url !== url ||
+      !["sold", "reserve_not_met"].includes(out.result?.outcome) ||
+      ![queueId, out.vehicle_id, out.observation_id, out.snapshot_id].every(id => typeof id === "string" && UUID.test(id))) return null;
+
+  const label = html.match(/<dt>VIN<\/dt><dd>([A-Z0-9]{5,10})<\/dd>/)?.[1];
+  if (!label || chassisFromListItemText("VIN: " + label)?.value !== label) return null;
+  try {
+    const digest = await sha256Hex(html);
+    const remaining = Math.min(4000, deadline - Date.now());
+    if (remaining < 1000) return "unconfirmed";
+    const { data, error } = await db.rpc("land_cab_retained_chassis", {
+      p_queue: queueId, p_vehicle: out.vehicle_id, p_observation: out.observation_id,
+      p_snapshot: out.snapshot_id, p_sha: digest,
+    }).abortSignal(AbortSignal.timeout(remaining));
+    return error || typeof data !== "boolean" ? "unconfirmed" : data ? "landed" : "held";
+  } catch {
+    // The writer is idempotent. A lost reply is not proof of failure.
+    return "unconfirmed";
+  }
+}
+
 function controlLanding(t: Target, out: any) {
   const r = out?.result;
   if (out?.success !== true || out?.listing_url !== t.listing_url ||
@@ -312,7 +343,8 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
 
   const discussion_controls: Record<string, number> = {};
   const results = { candidates: picked.length, duplicate_claims: 0, landed: 0, failed: 0, credits: 0, cache_hits: 0,
-    control_retries: 0, control_whole: 0, control_partial: 0, discussion_controls, stopped: null as string | null, errors: [] as string[] };
+    control_retries: 0, control_whole: 0, control_partial: 0, discussion_controls,
+    chassis_claims: { landed: 0, held: 0, unconfirmed: 0 }, stopped: null as string | null, errors: [] as string[] };
   let streak = 0;
   let claimed = 0;
   // Substitute slots 1 and 3 of a full scheduled batch. Always leave room
@@ -432,6 +464,10 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
           ...(c.photos_claimed != null && c.photos_landed < c.photos_claimed ? ["photos"] : []),
         ];
         if (gaps.length) await recordRevision(supabase, { url: t.listing_url, missing: gaps, reason: "thin_landing", next: "refetch", raisedBy: "extract-cars-and-bids-core", vehicleId: out.vehicle_id, detail: c });
+      }
+      if (scheduled && !retained && !repeat) {
+        const cited = await citeCabChassis(supabase, row.id, t.listing_url, html, out, started + budgetMs - 3000);
+        if (cited) results.chassis_claims[cited]++;
       }
       results.landed++; streak = 0;
     } catch (err: any) {
