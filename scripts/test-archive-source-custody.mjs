@@ -60,6 +60,7 @@ const sources = new Map([
   ['writeRules',compile('../supabase/functions/batch-extract-snapshots/writeRules.ts')],
   ['snapshotCompare',compile('../supabase/functions/batch-extract-snapshots/snapshotCompare.ts')],
   ['classicCars',compile('../supabase/functions/batch-extract-snapshots/classicCars.ts')],
+  ['deletedMembers',compile('../supabase/functions/extract-ebay-motors/deletedMembers.ts')],
   ['classicCarsPage',compile('../supabase/functions/extract-classiccars/extract.ts')],
   ['odometer',compile('../supabase/functions/_shared/odometer.ts')],
   ['intake',compile('../supabase/functions/ingest-observation/index.ts')],
@@ -281,6 +282,7 @@ function fixture(options = {}) {
         if(specifier==='./snapshotCompare.ts')return load('snapshotCompare');
         if(specifier==='../_shared/odometer.ts')return load('odometer');
         if(specifier==='./classicCars.ts')return load('classicCars');
+        if(specifier==='../extract-ebay-motors/deletedMembers.ts')return load('deletedMembers');
         if(specifier==='../extract-classiccars/extract.ts')return load('classicCarsPage');
         if(specifier==='../batch-extract-snapshots/batSaleQueue.ts')return load('batSaleQueue');
         if(specifier==='./apiKeyAuth.ts')return {hashApiKey:()=>assert.fail('No API-key route')};
