@@ -93,13 +93,16 @@ Deno.serve(reportUsage(async (req) => {
     }
 
     // Query observations
+    // Counting exactly runs the row policy on every row of the car: 15 s and a timeout at 18,000 rows. "estimated" is
+    // exact for an ordinary car and the planner's figure for a very large one, and the answer says which kind it is.
+    const countMode = reader.tied ? "exact" : "estimated";
     let query = reader.db
       .from("vehicle_observations")
       .select(`
         id, vehicle_id, source_id, kind, observed_at,
         structured_data, confidence, ${reader.tied ? "content_text" : "content_text:text_for_viewer"},
         source_url, ingested_at
-      `, { count: "exact" })
+      `, { count: countMode })
       .eq("vehicle_id", vehicle.id);
 
     if (kindFilter) {
@@ -130,6 +133,7 @@ Deno.serve(reportUsage(async (req) => {
         page,
         limit,
         total: count,
+        total_is_estimate: countMode === "estimated",
         pages: Math.ceil((count || 0) / limit),
       },
     };
