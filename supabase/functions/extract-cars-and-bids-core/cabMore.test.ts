@@ -18,8 +18,12 @@ async function visit(options: {
   invisible?: boolean;
   hidden?: boolean;
   noThread?: boolean;
+  loadingTicks?: number;
+  loadingAfterClick?: boolean;
+  checkElapsed?: (elapsed: number) => void;
 } = {}) {
   let now = 0, rows = 80, clicks = 0, ticks = 0;
+  let loading = options.loadingTicks ?? 0;
   const button = {
     textContent: options.label ?? " Load More Comments ",
     disabled: options.disabled,
@@ -30,11 +34,16 @@ async function visit(options: {
     click() {
       clicks++;
       ticks = options.ticks ?? 2;
+      if (options.loadingAfterClick) loading = ticks;
     },
   };
   const thread = {
     querySelector(selector: string) {
+      if (selector === 'li.loading-more [role="status"]') {
+        return loading > 0 ? { getClientRects: () => [1] } : null;
+      }
       assertEquals(selector, "li.load-more > button");
+      if (loading > 0) return null;
       return clicks < (options.pages ?? 3) ? button : null;
     },
     querySelectorAll(selector: string) {
@@ -50,10 +59,12 @@ async function visit(options: {
   };
   function wait(done: () => void, ms: number) {
     now += ms;
+    if (loading > 0) loading--;
     if (--ticks === 0) rows += 40;
     done();
   }
   assertEquals(await run(document, wait, { now: () => now }), clicks);
+  options.checkElapsed?.(now);
   return clicks;
 }
 
@@ -75,4 +86,36 @@ Deno.test("C&B stops on stalled pages, time budget or page cap", async () => {
   assertEquals(await visit({ ticks: 50 }), 1);
   assertEquals(await visit({ ticks: 10, pages: 20 }), 5);
   assertEquals(await visit({ pages: 20 }), 12);
+});
+
+Deno.test("C&B waits for Newest to finish loading even without a load-more button", async () => {
+  const checkElapsed = (elapsed: number) => assertEquals(elapsed, 3600);
+  assertEquals(await visit({ loadingTicks: 20, pages: 0, checkElapsed }), 0);
+  assertEquals(await visit({ loadingTicks: 20, pages: 1 }), 1);
+  assertEquals(
+    await visit({ loadingTicks: 20, pages: 1, label: "Submit bid" }),
+    0,
+  );
+});
+
+Deno.test("C&B shares one deadline with slow or stuck discussion pages", async () => {
+  const checkElapsed = (elapsed: number) => assertEquals(elapsed, 8500);
+  assertEquals(await visit({ loadingTicks: 80, checkElapsed }), 0);
+  assertEquals(
+    await visit({ loadingAfterClick: true, ticks: 20, pages: 2 }),
+    2,
+  );
+  assertEquals(
+    await visit({ loadingAfterClick: true, ticks: 80, checkElapsed }),
+    1,
+  );
+  assertEquals(
+    await visit({
+      loadingTicks: 43,
+      loadingAfterClick: true,
+      ticks: 20,
+      checkElapsed,
+    }),
+    1,
+  );
 });
