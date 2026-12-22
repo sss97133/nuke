@@ -4,6 +4,7 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import ProfileIdentity from './ProfileIdentity';
 import { HeaderPriceClaim } from './HeaderPriceClaim';
 import { cancelledListing } from './cancelledListing';
+import { relistedResult } from './relistedResult';
 import { EngineIdentity } from '../../components/common/MakeIdentity';
 import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
 import { zipAreaRequest } from '../../components/map/zipAreaGeometry';
@@ -202,7 +203,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const isPublicViewer = useIsPublicViewer();
   const { vehicle, auctionPulse, auctionCurrency, galleryFilter, setGalleryFilter, timelineEvents, timelineReadState } = useVehicleProfile();
   const contributionDays = useContributionDays(vehicle?.id);
-  const priceOwnedByLiveStack = isAuctionPresentation(auctionPulse) && !!auctionPulse?.listing_url && ['active', 'live'].includes(auctionPulse.listing_status);
+  const hasLiveStack = isAuctionPresentation(auctionPulse) && !!auctionPulse?.listing_url && ['active', 'live'].includes(auctionPulse.listing_status);
   const listing = useMemo<ListingDisplayContext | undefined>(() => vehicle ? {
     listingTitle: vehicle.listing_title,
     batListingTitle: vehicle.bat_listing_title,
@@ -212,7 +213,10 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     reserveStatus: vehicle.reserve_status,
     saleStatus: vehicle.sale_status,
   } : undefined, [vehicle]);
-  const doc = useProfileDocument(vehicle?.id, priceOwnedByLiveStack, listing);
+  // Read the cited price before deciding whether the pulse still owns it.
+  const doc = useProfileDocument(vehicle?.id, false, listing);
+  const close = relistedResult(doc, vehicle, auctionPulse);
+  const priceOwnedByLiveStack = hasLiveStack && !close;
   const hasLocationToken = doc?.sections.some(section => section.kind === 'strip'
     && (section.facets.some(facet => facet.dimension === 'location') || section.gaps?.some(gap => gap.dimension === 'location')));
   const locationRead = useQuery({
@@ -261,7 +265,8 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   useEffect(() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setListingOpen(false); setZipOpen(false); }, [vehicle?.id]);
   useEffect(() => setLiveOpen(false), [vehicle?.id, auctionPulse?.listing_url, priceOwnedByLiveStack]);
 
-  const masthead = doc?.sections.find(s => s.kind === 'masthead');
+  const head = doc?.sections.find(s => s.kind === 'masthead');
+  const masthead = priceOwnedByLiveStack && head ? { ...head, price: null, priceLabel: null } : head;
   const strip = doc?.sections.find(s => s.kind === 'strip');
   const zipItem = locationRead.data?.find(item => item.key === 'location.map');
   const zipArea = zipItem && zipAreaRequest(zipItem);
@@ -454,13 +459,18 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     ? publicIdentity({ ...vehicle, listing_title: publicText((vehicle as { listing_title?: string | null }).listing_title) }) : title;
   const liveBidFact = auctionPulse ? publicFact({ label: 'Current bid', amount: auctionPulse.current_bid, currency: auctionCurrency,
     platform: auctionPulse.platform, sourceUrl: auctionPulse.listing_url, asOf: auctionPulse.source_observed_at ?? null }) : null;
+  // The native closing message supplies both currency and event day. The
+  // vehicle-level price reader can still be citing an earlier transaction.
+  const closedPrice = close && priceProjection && <ClaimView role="measure" label={close.sold ? 'Sold' : 'High bid'}
+    claim={{ ...priceProjection.claim, priceEvent: close.priceEvent }} format={() => priceProjection.priceText}
+    extra={<Text role="caption">Bring a Trailer · {close.sold ? 'Sold' : 'Reserve not met'} · USD</Text>} />;
   const market = (reduced = false) => priceOwnedByLiveStack && auctionPulse ? <React.Suspense fallback={null}><ExternalAuctionSummary
         currentBid={auctionPulse.current_bid} currencyCode={auctionCurrency} endDate={auctionPulse.end_date} listingStatus={auctionPulse.listing_status}
         sourceObservedAt={auctionPulse.source_observed_at}
         citation={isPublicViewer ? liveBidFact?.citation ?? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         sourceName={isPublicViewer ? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         hideAmount={reduced}
-        onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && priceProjection && <HeaderPriceClaim
+        onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && (closedPrice || (priceProjection && <HeaderPriceClaim
         label={displayPriceLabel(masthead.priceLabel, listing) ?? 'Recorded price'}
         vehicleId={vehicle.id}
         claim={priceProjection.claim}
@@ -469,7 +479,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
           {provenanceNote && !isPublicViewer && <Text role="caption">{provenanceNote}</Text>}
           {priceLotId && <PrefetchLink className="k-body" to={`/stacks/order-book/${vehicle.id}?lot=${priceLotId}`}>Open auction stack →</PrefetchLink>}
         </>}
-      />;
+      />));
 
   const trimLabel = masthead.identity?.differentiators?.find(token => token.kind === 'trim')?.value ?? null;
   const lead = vehicle.is_replica === true ? identityLead(masthead.token_items, trimLabel) : null;
@@ -477,7 +487,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   return <>
     <div ref={sticky} className="vp-header-sticky">
       <Masthead result={<div className="vp-header-departments">
-        <ProfileActivity vehicleId={vehicle.id} events={timelineEvents ?? []} pulse={auctionPulse} days={contributionDays} readState={timelineReadState}
+        <ProfileActivity vehicleId={vehicle.id} events={timelineEvents ?? []} pulse={close && auctionPulse ? { ...auctionPulse, listing_status: 'ended' } : auctionPulse} days={contributionDays} readState={timelineReadState}
           open={activityOpen} onToggle={() => { setFinancialOpen(false); setLiveOpen(false); setActiveFacet(null); setListingOpen(false); setZipOpen(false); setActivityOpen(current => !current); }}
           onClose={() => setActivityOpen(false)} boundaryRef={sticky} />
         <ProfileFinancials vehicleId={vehicle.id} market={market()} reducedMarket={market(true)} open={financialOpen}
@@ -489,6 +499,12 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
             ? <ProfileIdentity vehicleId={vehicle.id} compact year={masthead.year ?? vehicle.year} make={masthead.make ?? vehicle.make ?? ''} model={masthead.model!} variants={masthead.identity.differentiators} onExplore={explore} />
             : headerTitle}
         </Text>
+        {close && <Text role="label" as="p" className="vp-header-listing vp-header-result">
+          <a className="vp-header-listing__mark" href={close.url} target="_blank" rel="noopener noreferrer">
+            {close.sold ? 'Sold' : 'Reserve not met'} · {day(close.on)} · BaT ↗
+          </a>
+          {vehicle.id !== close.car && <PrefetchLink className="vp-header-listing__mark" to={`/vehicle/${close.car}`}>Vehicle history →</PrefetchLink>}
+        </Text>}
         {cancellation && <Text role="label" as="p" className="vp-header-listing">
           <a className="vp-header-listing__mark" href={cancellation} target="_blank" rel="noopener noreferrer">
             Auction canceled · Cars &amp; Bids ↗

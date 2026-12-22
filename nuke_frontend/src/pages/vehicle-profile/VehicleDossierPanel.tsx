@@ -20,6 +20,8 @@ import { readProfileSourcePage, sourceValueText, physicalRecordedValue, PHYSICAL
 import { useEndedBidCurrency } from './hooks/useEndedBidCurrency';
 import { currentBidEvidenceAmount, endedBidEvidence, isEndedBatBid } from './auctionEvidenceDisplay';
 import { useProfileRead } from './profileDocument';
+import { relistedResult } from './relistedResult';
+import { day, formatMeasure } from '../../kit/format';
 import { ItemList, Row, Rows, valueText } from '../../kit';
 import { priceEvidenceDay } from './priceEvidenceDay';
 import { ListingChassis, listingChassis, type ChassisClaim } from './ListingChassis';
@@ -43,15 +45,6 @@ const STRUCTURED_RECORD_LABELS: Record<RecordField, string> = { year: 'Year', ma
   body_style: 'Body style', engine_type: 'Engine type', engine_size: 'Engine size', transmission: 'Transmission',
   drivetrain: 'Drivetrain', color: 'Exterior color', interior_color: 'Interior color', mileage: 'Odometer' };
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-/** The header token whose line items state a record field (vehicle_profile_read masthead.token_items). Engine type
- * and size are both stated by the engine token, so its items render once, on the engine type row. */
-
-/** The masthead's token items from the page's one profile read (shared with the header; no new request). */
-function useTokenItems(vehicleId: string): TokenItems | null {
-  const { data } = useProfileRead(vehicleId);
-  const masthead = data?.sections.find(section => section.kind === 'masthead') as { token_items?: TokenItems | null } | undefined;
-  return masthead?.token_items ?? null;
-}
 
 /** Reuse the same source query as the value's first-click evidence surface. */
 function PhysicalRecordedValue({ vehicleId, field, label, fallback, fallbackNote, onInspect, optional = false }: {
@@ -664,7 +657,10 @@ const VehicleDossierPanel: React.FC = () => {
   const navigate = useNavigate();
   const { openPopup, closePopup } = usePopup();
   const { evidence, loading, error: evidenceError } = useFieldEvidence(vehicle?.id);
-  const tokenItems = useTokenItems(vehicle?.id || '');
+  const { data: read } = useProfileRead(vehicle?.id);
+  // Reuse the header's one read for token items and dated auction results.
+  const tokenItems: TokenItems | null = read?.sections.find(section => section.kind === 'masthead')?.token_items ?? null;
+  const close = !vehicleId || vehicleId === vehicle?.id ? relistedResult(read, vehicle, auctionPulse) : null;
   const configuration = useFieldProvenance(vehicle?.id || '', 'engine_configuration');
   const displacement = useFieldProvenance(vehicle?.id || '', 'engine_displacement_l');
   const vinRead = useFieldProvenance(vehicle?.id || '', 'vin');
@@ -681,8 +677,10 @@ const VehicleDossierPanel: React.FC = () => {
   const engineReadFailed = [configuration, displacement].some(read => !!read.error || provenanceCoverageUnavailable(read.data) || read.data?.canonical?.status === 'unavailable');
   // the SALE PRICE row is the typed price said as what it is (sold / bid / ask), never a raw sale_price
   const { priceFacts, priceSettled, priceFailed, priceReadAt } = useVehiclePriceFacts(vehicle?.id);
-  const endedBid = useEndedBidCurrency(vehicle?.id, priceFailed ? null : priceFacts, priceReadAt);
-  const priceKind = priceSettled && !priceFailed ? priceKindLabel(priceFacts) : null;
+  // The masthead owns a verified close. Keep any earlier sale in its
+  // own dated row, never the watcher's last in-progress bid.
+  const endedBid = useEndedBidCurrency(vehicle?.id, priceFailed || close ? null : priceFacts, priceReadAt);
+  const priceKind = priceSettled && !priceFailed && !close ? priceKindLabel(priceFacts) : null;
 
   const endedBatListing = isEndedBatBid(priceFacts) ? priceFacts?.source_url : null;
 
@@ -691,7 +689,7 @@ const VehicleDossierPanel: React.FC = () => {
   React.useLayoutEffect(() => () => {
     closeBid.current?.();
     closeBid.current = null;
-  }, [vehicleId, vehicle?.id, priceKind, priceFacts, endedBid]);
+  }, [vehicleId, vehicle?.id, priceKind, priceFacts, endedBid, close?.prior?.url, read?.read_at]);
 
   const [openDrawers, setOpenDrawers] = useState<Set<string>>(new Set());
   const [powerplantExpanded, setPowerplantExpanded] = useState(false);
@@ -853,6 +851,7 @@ const VehicleDossierPanel: React.FC = () => {
             if (RECORD_FIELDS.includes(field as RecordField)) return false;
             if (engineReads[field]) return !!engineValue(field);
             if (field === 'vin') return true; // Unknown canonical identity still has a useful source drill.
+            if (field === 'sale_price' && close) return !!close.prior;
             if (field === 'sale_price') return !!priceKind && (!endedBatListing
               || ((!vehicleId || vehicleId === vehicle.id) && priceFacts?.vehicle_id === vehicle.id));
             let pv = v[field];
@@ -905,6 +904,20 @@ const VehicleDossierPanel: React.FC = () => {
                 }
                 if (field === 'vin' && !displayValue) displayValue = 'Unknown';
                 let fieldLabel = FIELD_LABELS[field] || field.toUpperCase().replace(/_/g, ' ');
+                if (field === 'sale_price' && close?.prior) {
+                  const { value, on, url } = close.prior;
+                  const earlier = formatMeasure(value, 'USD') + ' · ' + day(on);
+                  return <FieldRow key={field} field={field} label="PRIOR SALE" displayValue={earlier}
+                    group={undefined} isMod={false} isOpen={false} onToggle={() => undefined}
+                    retainedClaimTooltip="Inspect the earlier sale" onValueClick={() => {
+                      closeBid.current?.();
+                      const id = openPopup(<Rows title="Earlier sale">
+                        <Row label="Sold" role="measure">{earlier}</Row>
+                        <Row label="Source"><a href={url} target="_blank" rel="noopener noreferrer">Original listing ↗</a></Row>
+                      </Rows>, 'Prior sale evidence', Math.min(480, window.innerWidth - 24), false);
+                      closeBid.current = () => closePopup(id);
+                    }} />;
+                }
                 if (field === 'sale_price') {
                   const on = priceEvidenceDay(priceFacts);
                   displayValue = priceKind && priceFacts ? (priceFacts.price_kind === 'bid'
