@@ -108,6 +108,47 @@ const auction = (source_url = 'https://bringatrailer.com/listing/x', extra = {})
   lot_number: 'EXACT-LOT', auction_end_date: '2025-02-03T04:05:06Z', broadcast_video_url: 'https://www.youtube.com/watch?v=exact_video',
   broadcast_timestamp_start: 125, broadcast_timestamp_end: 180, ...extra });
 
+it('links a canceled appearance without inferring an amount or using a second header', async () => {
+  const url = 'https://carsandbids.com/auctions/3xYp1AxQ/1966-example-coupe';
+  const evidence = { source_url: url, source_listing_id: '3xYp1AxQ', source_checked_at: '2026-03-01T04:12:07Z',
+    observation_id: '12341234-0000-4000-8000-000000000001' };
+  const state = { key: 'auction_state', origin: 'vehicle_events.event_status', status: 'source_reported',
+    value: { reported: 'cancelled', result_kind: 'cancelled' }, action: { kind: 'source_listing', url } };
+  const form = { version: 'auction_header_v1', form: 'auction_result_context',
+    appearance_id: '12341234-0000-4000-8000-000000000002', price_scope: 'withheld', evidence, items: [state] };
+  const set = async (item: unknown, withPrice = false) => {
+    const read = mustangRead();
+    const masthead = read.sections[0];
+    if (masthead.kind !== 'masthead') throw new Error('test needs a masthead');
+    if (!withPrice) { masthead.price = null; masthead.priceLabel = null; }
+    masthead.header_form = item;
+    fixture.read = read;
+    await render();
+  };
+  fixture.vehicle.listing_url = url;
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  await set(form);
+  expect(host.querySelectorAll('h1')).toHaveLength(1);
+  expect(host.querySelector<HTMLAnchorElement>('.vp-header-listing a')?.href).toBe(url);
+  expect(host.textContent).toContain('Auction canceled');
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')).toBeNull();
+
+  for (const change of [null, {}, { ...form, form: 'appearance_selection' }, { ...form, items: [state, state] },
+    { ...form, items: [{ ...state, value: { reported: 'ended', result_kind: 'cancelled' } }] },
+    { ...form, items: [{ ...state, action: { kind: 'source_listing', url: url + '2' } }] },
+    { ...form, evidence: { ...evidence, source_listing_id: 'OTHER' } },
+    { ...form, evidence: { ...evidence, source_checked_at: 'malformed' } }]) {
+    await set(change);
+    expect(host.textContent).not.toContain('Auction canceled');
+  }
+  await set(form, true);
+  expect(host.textContent).not.toContain('Auction canceled');
+  fixture.vehicle.listing_url = url + '2';
+  await set(form);
+  expect(host.textContent).not.toContain('Auction canceled');
+});
+
 it('says where the car is listed and what the listing waits on, only when the read carries it', async () => {
   await renderLoaded();
   expect(host.querySelector('.vp-header-listing')).toBeNull();

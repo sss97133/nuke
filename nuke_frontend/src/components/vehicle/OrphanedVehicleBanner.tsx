@@ -7,6 +7,7 @@ interface OrphanedVehicleBannerProps {
   session: any;
   permissions: any;
   chassisNote?: React.ReactNode;
+  donorOnly?: boolean;
   onDismiss?: () => void;
 }
 
@@ -15,6 +16,7 @@ const VehicleNotice: React.FC<OrphanedVehicleBannerProps> = ({
   session,
   permissions,
   chassisNote,
+  donorOnly,
   onDismiss
 }) => {
   const navigate = useNavigate();
@@ -114,7 +116,7 @@ const VehicleNotice: React.FC<OrphanedVehicleBannerProps> = ({
       </div>
       <div className="vp-attention-banner__actions">
         {imageStatus === 'unavailable' && <button type="button" className="vp-attention-banner__action" onClick={() => setImageAttempt(attempt => attempt + 1)}>Retry image check</button>}
-        {!hasVIN && (
+        {!hasVIN && !(chassisNote && donorOnly) && (
           <button
             onClick={handleCompleteProfile}
             className="vp-attention-banner__action"
@@ -150,4 +152,3 @@ const OrphanedVehicleBanner: React.FC<OrphanedVehicleBannerProps> = props => (
 );
 
 export default OrphanedVehicleBanner;
-

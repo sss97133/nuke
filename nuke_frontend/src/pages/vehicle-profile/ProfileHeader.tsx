@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import ProfileIdentity from './ProfileIdentity';
 import { HeaderPriceClaim } from './HeaderPriceClaim';
+import { cancelledListing } from './cancelledListing';
 import { EngineIdentity } from '../../components/common/MakeIdentity';
 import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
 import { zipAreaRequest } from '../../components/map/zipAreaGeometry';
@@ -447,6 +448,8 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   </div>;
 
   // One identity string per car, and the live bid cited to the one listing that states it.
+  const cancellation = doc.vehicle_id === vehicle.id && !priceOwnedByLiveStack && !masthead.price && !masthead.listing
+    ? cancelledListing(masthead.header_form, vehicle.listing_url) : null;
   const headerTitle = isPublicViewer && vehicle.listing_kind !== 'non_vehicle_item'
     ? publicIdentity({ ...vehicle, listing_title: publicText((vehicle as { listing_title?: string | null }).listing_title) }) : title;
   const liveBidFact = auctionPulse ? publicFact({ label: 'Current bid', amount: auctionPulse.current_bid, currency: auctionCurrency,
@@ -486,6 +489,11 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
             ? <ProfileIdentity vehicleId={vehicle.id} compact year={masthead.year ?? vehicle.year} make={masthead.make ?? vehicle.make ?? ''} model={masthead.model!} variants={masthead.identity.differentiators} onExplore={explore} />
             : headerTitle}
         </Text>
+        {cancellation && <Text role="label" as="p" className="vp-header-listing">
+          <a className="vp-header-listing__mark" href={cancellation} target="_blank" rel="noopener noreferrer">
+            Auction canceled · Cars &amp; Bids ↗
+          </a>
+        </Text>}
         {masthead.listing && (() => {
           const listing = masthead.listing;
           const venue = LISTING_VENUES[listing.platform] ?? listing.platform;

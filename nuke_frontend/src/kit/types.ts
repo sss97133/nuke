@@ -127,7 +127,7 @@ export type FacetItem = {
 export type TokenItems = Record<string, FacetItem[]>;
 
 export type Section =
-  | { kind: 'masthead'; identity: IdentityTokens; year: number | null; make: string | null; model: string | null; transmissionModel?: string | null; price?: HeadlinePrice | null; priceLabel?: string | null; identity_marks?: Record<string, unknown>[]; listing?: ListingState | null; token_items?: TokenItems | null }
+  | { kind: 'masthead'; identity: IdentityTokens; year: number | null; make: string | null; model: string | null; transmissionModel?: string | null; price?: HeadlinePrice | null; priceLabel?: string | null; identity_marks?: Record<string, unknown>[]; listing?: ListingState | null; header_form?: unknown; prototype_donor?: unknown; token_items?: TokenItems | null }
   | { kind: 'strip'; coverage: Coverage; facets: Array<{ dimension: string; label: string; member: Claim<string> }>; gaps?: Array<{ dimension: string; label: string; lead?: { key: string; value: string; status: string } | null }> | null; odometer?: Claim<number> | null }
   | { kind: 'measures'; stack: string; title: string; coverage: Coverage; items: Measure[] }
   | { kind: 'timeline'; coverage: Coverage; days: Array<{ day: string; kinds: Record<string, number> }> }
