@@ -87,7 +87,11 @@ CREATE VIEW lot_quality_signal AS SELECT evt event_id,'cab_seller_type_label' me
 CREATE VIEW vehicle_images AS
   SELECT md5(lot||n)::uuid id,car vehicle_id,'https://example.test/'||n image_url,NULL::uuid superseded_by,
     jsonb_build_object('source_url',CASE WHEN n<=shared THEN other_url ELSE url END) exif_data,
-    NOT (n=1 AND defect(lot,'photo')) eligible FROM sample CROSS JOIN LATERAL generate_series(1,photos) n;
+    NOT (n=1 AND defect(lot,'photo')) eligible FROM sample CROSS JOIN LATERAL generate_series(1,photos) n
+  UNION ALL
+  SELECT md5(lot||'held')::uuid,car,'https://example.test/1',NULL::uuid,
+    jsonb_build_object('source_url',url),false
+    FROM sample WHERE shared>0 AND defect(lot,'same_page');
 CREATE FUNCTION vehicle_image_gallery_eligible(vehicle_images) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT ($1).eligible $$;
 CREATE VIEW vehicle_observations AS
@@ -123,10 +127,19 @@ SET fixture.withdrawn='3qWX7x2z';
 DO $$ BEGIN
   ASSERT NOT EXISTS(SELECT FROM import_queue WHERE outcome IS NOT NULL OR revision_detail?'cab_retained_resolution_v1');
 END $$;
+-- A retired or otherwise ineligible row on this page is still a direct
+-- link. It cannot be counted a second time via the counterpart.
+RESET fixture.photo;
+SET fixture.same_page='37MXPnA0';
+\ir ../migrations/20261222215301_cab_retained_revision_receipts.sql
+DO $batch$ BEGIN
+  ASSERT NOT EXISTS(SELECT FROM import_queue WHERE outcome IS NOT NULL OR revision_detail?'cab_retained_resolution_v1');
+  ASSERT to_regprocedure('pg_temp.check_retained_revision_page(integer)') IS NULL;
+END $batch$;
+RESET fixture.same_page;
 UPDATE import_queue q SET locked_by=o.locked_by,next_action=o.next_action,revision_missing=o.revision_missing
   FROM original o WHERE o.id=q.id;
 RESET fixture.altered;
-RESET fixture.photo;
 RESET fixture.orphan;
 RESET fixture.superseded;
 RESET fixture.withdrawn;
