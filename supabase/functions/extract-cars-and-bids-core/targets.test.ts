@@ -58,7 +58,7 @@ Deno.test("scheduled requests respect the floor, distinguish contention, and ref
     from: (table: string) => {
       eq(table, "import_queue");
       return {
-        select: () => ({ eq: async () => ({ count }) }),
+        select: () => ({ eq: async () => ({ count }), not: () => ({ eq: async () => ({ count: 0 }) }) }),
         insert: () => ({ select: () => ({ single: async () => {
           claims++;
           return { error: conflict ? { code: "23505", message: "import_queue_listing_url_key" } : { code: "42501" } };
@@ -66,6 +66,7 @@ Deno.test("scheduled requests respect the floor, distinguish contention, and ref
       };
     },
     rpc: async (name: string) => {
+      if (name === "claim_cars_bids_control_retry") return { data: [] };
       eq(name, "cars_bids_unqueued_targets");
       if (failLookup) return { error: "timeout" };
       return { data: Array.from({ length: 21 }, (_, id) => ({ id, listing_url: "https://carsandbids.com/auctions/F" + id + "/coupe" })) };
@@ -106,7 +107,7 @@ Deno.test("schedule leaves time for capture and admission before claiming anothe
   let t = 0, claims = 0;
   const db = {
     from: () => ({
-      select: () => ({ eq: async () => ({ count: 10 }) }),
+      select: () => ({ eq: async () => ({ count: 10 }), not: () => ({ eq: async () => ({ count: 0 }) }) }),
       insert: () => ({ select: () => ({ single: async () => {
         claims++;
         t += 60_000;
@@ -134,6 +135,119 @@ const pin = { snapshot_id: "00000000-0000-0000-0000-000000000001", vehicle_id: "
   html_sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" };
 const pinned = { url: repeatUrl, retained_only: true, retained_snapshot_id: pin.snapshot_id,
   require_ended: true, skip_image_match: true, repeat_pin: pin };
+
+// Exercise the real scheduled loop on retained pages. Every call, including
+// the credit check, is local to this test. Any scrape would fail the test.
+Deno.test("control retries reuse only ordinary slots and a stale close stops the batch", async () => {
+  const net = globalThis.fetch, timer = globalThis.setTimeout;
+  const lot = (id: number) => ({ id, listing_url: "https://carsandbids.com/auctions/Id" + id + "/coupe" });
+  const primary = pin.snapshot_id;
+  const output = {
+    success: true, snapshot_id: primary, observation_id: pin.vehicle_id, vehicle_id: crypto.randomUUID(),
+    result: { outcome: "sold", amount: 8000, ended_at: "2025-01-03T19:50:00Z" },
+    completeness: { photos_claimed: 4, photos_landed: 4, comments_claimed: 0, comments_landed: 0, bids_claimed: 2, bids_landed: 2 },
+  };
+  let mode = "", available = 103, used: number | null = 0;
+  let loads: string[] = [], fresh: number[] = [], closed: any[] = [], claims: string[] = [];
+  let unexpected: string[] = [];
+  const db = {
+    rpc: async (name: string, args: any) => {
+      if (name === "cars_bids_unqueued_targets") return { data: [1, 2, 3, 4].map(lot) };
+      if (name === "claim_cars_bids_control_retry") {
+        claims.push(args.p_worker);
+        if (mode === "error") return { error: "timeout" };
+        if (mode === "bad") return { data: [{ ...lot(10), queue_id: "bad" }] };
+        if (mode === "empty") return { data: [] };
+        return { data: [{ ...lot(10 * claims.length), queue_id: primary }] };
+      }
+      if (name === "finish_cars_bids_control_retry") {
+        closed.push(args);
+        return mode === "stale" ? { error: "stale" } :
+          { data: args.p_receipt.kind === "failed" ? "held" : (mode === "partial" ? "partial" : "landed_whole") };
+      }
+      unexpected.push(name);
+      return { error: "unexpected" };
+    },
+    from: (table: string) => {
+      if (table === "listing_page_snapshots") {
+        const q: any = {};
+        for (const op of ["select", "in", "eq", "like", "order"]) q[op] = () => q;
+        q.limit = async () => mode === "unreadable" && fresh.length === 0 ? { error: "timeout" } : { data: [{ id: primary }] };
+        return q;
+      }
+      eq(table, "import_queue");
+      return {
+        select: () => ({ eq: async () => ({ count: 1000 }), not: (...args: any[]) => {
+          eq(args, ["revision_detail->cab_control_retry_v1", "is", null]);
+          return { eq: async () => ({ count: used }) };
+        } }),
+        insert: (input: any) => {
+          fresh.push(input.raw_data.target_id);
+          return { select: () => ({ single: async () => ({ data: { id: crypto.randomUUID() } }) }) };
+        },
+        update: () => ({ eq: async () => ({ error: null }) }),
+      };
+    },
+  };
+  globalThis.setTimeout = new Proxy(timer, { apply(_fn, _receiver, args) { args[0](); return 1; } });
+  globalThis.fetch = async (input, init) => {
+    if (String(input).endsWith("/v2/team/credit-usage")) return Response.json({ success: true, data: { remainingCredits: available } });
+    if (String(input) !== "https://stub.invalid/functions/v1/extract-cars-and-bids-core") {
+      unexpected.push(String(input));
+      throw Error("unplanned request");
+    }
+    const p = JSON.parse(String(init?.body));
+    eq([p.retained_only, p.retained_snapshot_id, p.require_ended, p.skip_image_match], [true, primary, true, true]);
+    loads.push(p.url);
+    const changed = mode === "wrong" && p.url === lot(10).listing_url;
+    return Response.json({ ...output, listing_url: changed ? lot(20).listing_url : p.url });
+  };
+  const run = async (scenario: string, max_total = 20000) => {
+    mode = scenario;
+    fresh = []; closed = []; loads = []; claims = [];
+    return await batchFromTargets(db, "https://stub.invalid", "", "", { action: "batch_all_ended", max_total });
+  };
+  try {
+    const full = await run("full");
+    eq(loads, [10, 1, 20].map(id => lot(id).listing_url));
+    eq(fresh, [1]);
+    eq(new Set(claims).size, 2);
+    eq(closed.map(c => c.p_worker), claims);
+    eq(closed.map(c => [c.p_id, c.p_receipt.kind]), [[primary, "landed"], [primary, "landed"]]);
+    eq("credits" in full && [full.control_retries, full.control_whole, full.credits, full.cache_hits], [2, 2, 0, 3]);
+    const partial = await run("partial");
+    eq("control_partial" in partial && [partial.control_partial, partial.control_whole], [2, 0]);
+    eq((await run("stale")).stopped, "retry_receipt_failed");
+    eq([loads.length, closed.length, fresh.length], [1, 1, 0]);
+    for (const bad of ["bad", "error"]) {
+      eq((await run(bad)).stopped, "retry_claim_failed");
+      eq([loads.length, fresh.length], [0, 0]);
+    }
+    for (const failure of ["wrong", "unreadable"]) {
+      const bad = await run(failure);
+      eq(bad.success, false);
+      eq([closed[0].p_receipt.kind, claims.length], ["failed", 1]);
+    }
+    await run("empty");
+    eq([claims.length, fresh], [1, [1, 2, 3]]);
+    available = 101;
+    await run("floor");
+    eq([claims.length, fresh], [0, [1]]);
+    available = 5000;
+    for (used of [null, 177, -1]) eq((await run("count")).stopped, "retry_count_unreadable");
+    used = 175;
+    eq((await run("total", 1175)).stopped, "max_total_reached");
+    eq(claims.length, 0);
+    await run("one", 1176);
+    eq([claims.length, fresh], [0, [1]]);
+    await run("last", 1178);
+    eq([claims.length, fresh], [1, [1, 2]]);
+    used = 176;
+    await run("done", 1179);
+    eq([claims.length, fresh], [0, [1, 2, 3]]);
+    eq(unexpected, []);
+  } finally { globalThis.fetch = net; globalThis.setTimeout = timer; }
+});
 
 Deno.test("only a matching fresh archive receipt permits the scheduled retained retry", async () => {
   const output = { ...pin, listing_url: repeatUrl, refused: "repeat_retained_required" };
