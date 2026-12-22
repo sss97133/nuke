@@ -96,6 +96,12 @@ Deno.test('C&B snapshot storage spelling resolves to its registered source on ca
   equal(db.calls[0].body.source_slug, 'cars-and-bids');
 });
 
+Deno.test('a classiccars page lands under its registered source slug', async () => {
+  const db = admissionDb({ duplicate: true });
+  await admitSnapshotObservation(db, { ...captureInput, platform: 'classiccars' });
+  equal(db.calls[0].body.source_slug, 'classiccars-com');
+});
+
 Deno.test('AI readings retain inferred qualification and exact sub-millisecond capture clocks', async () => {
   const db = admissionDb({ change: row => ({ ...row, observed_at: '2026-10-14T03:00:00.123455+00:00' }) });
   let refused = false;
