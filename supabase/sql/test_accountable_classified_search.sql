@@ -49,7 +49,9 @@ CREATE VIEW vehicle_valuation_feed AS SELECT car AS vehicle_id,1989 AS year,'For
   NULL::numeric AS nuke_estimate, NULL::numeric AS deal_score, NULL::text AS deal_score_label, i::numeric AS feed_rank_score,
   CASE WHEN i=11 THEN 'sale_price' ELSE 'asking_price' END AS price_source, NULL::text AS discovery_url, now() AS created_at
   FROM scenarios;
-CREATE TABLE vehicle_place_search (vehicle_id uuid, city text, state_code text, lat float8, lng float8, place_basis text, zcta text);
+CREATE VIEW vehicle_place_search AS
+  SELECT car AS vehicle_id, NULL::text AS city, NULL::text AS state_code, NULL::float8 AS lat,
+    NULL::float8 AS lng, NULL::text AS place_basis, NULL::text AS zcta FROM scenarios WHERE false;
 CREATE VIEW vehicle_events AS SELECT episode AS id, car AS vehicle_id, source AS source_platform, url AS source_url,
   native AS source_listing_id, now() AS started_at, CASE WHEN changed AND i=14 THEN now() END AS ended_at,
   CASE WHEN changed AND i=13 THEN now() END AS sold_at, now() AS created_at,
@@ -59,10 +61,10 @@ CREATE VIEW vehicle_events AS SELECT episode AS id, car AS vehicle_id, source AS
 CREATE VIEW classified_asks_live AS SELECT car AS vehicle_id, episode AS event_id, source AS source_platform,
   ask::numeric AS current_price,now()-interval '1 minute'*i AS witnessed_at,
   CASE WHEN changed AND i=19 THEN now() ELSE now()+interval '1 day' END AS live_until FROM scenarios;
-CREATE TABLE marketplace_listings (
-  vehicle_id uuid, title text, description text, url text, first_seen_at timestamptz, removed_at timestamptz,
-  raw_scrape_data jsonb, created_at timestamptz
-);
+CREATE VIEW marketplace_listings AS
+  SELECT car AS vehicle_id, NULL::text AS title, NULL::text AS description, NULL::text AS url,
+    NULL::timestamptz AS first_seen_at, NULL::timestamptz AS removed_at, NULL::jsonb AS raw_scrape_data,
+    NULL::timestamptz AS created_at FROM scenarios WHERE false;
 CREATE TABLE vehicle_saved_searches (
   slug text, price_min numeric, price_max numeric, sources text[], year_min int, year_max int,
   query_text text, require_running boolean, exclude_needs_work boolean
