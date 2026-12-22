@@ -11,6 +11,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { FORECAST_SEGMENT, handleForecast } from "./forecast.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -62,11 +63,14 @@ Deno.serve(reportUsage(async (req) => {
     }
 
     // Resolve VIN → vehicle
+    const vehicleId = await vehicleIdForVin(supabase, vin);
+    if (!vehicleId || !(await vehicleReader(supabase, auth, vehicleId))) {
+      return jsonResponse({ error: "Vehicle not found for VIN", vin }, 404);
+    }
     const { data: vehicle, error: vehicleError } = await supabase
       .from("vehicles")
       .select("id, year, make, model, vin, sale_price")
-      .ilike("vin", vin)
-      .limit(1)
+      .eq("id", vehicleId)
       .maybeSingle();
 
     if (vehicleError || !vehicle) {

@@ -1,0 +1,74 @@
+// Who may read one car through the API, and with which client. The network is a stand-in for PostgREST.
+//   deno test --no-check --allow-env supabase/functions/_shared/vehicleReader.test.ts
+import { textForReader, vehicleIdForVin, vehicleReader } from "./vehicleReader.ts";
+
+const eq = (got: unknown, want: unknown, what: string) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+};
+Deno.env.set("SUPABASE_URL", "https://db.test");
+Deno.env.set("SUPABASE_ANON_KEY", "sb_publishable_test");
+const ME = "00000000-0000-0000-0000-0000000000aa", OTHER = "00000000-0000-0000-0000-0000000000bb";
+const CAR = "49bf7c61-5885-49ed-8190-fe679a75605f";
+const OPTS = { sanitizeOps: false, sanitizeResources: false };
+const base = { is_public: false, deleted_at: null, merged_into_vehicle_id: null, owner_id: OTHER, user_id: null, uploaded_by: null, created_by_user_id: null };
+
+// deno-lint-ignore no-explicit-any
+function service(car: any, opts: { access?: unknown; carError?: boolean; rpcError?: boolean } = {}): any {
+  const calls: string[] = [];
+  return {
+    calls,
+    from: (t: string) => ({ select: () => ({ eq: () => ({ maybeSingle: () => {
+      calls.push(t);
+      return Promise.resolve(opts.carError ? { data: null, error: { message: "down" } } : { data: car, error: null });
+    } }) }) }),
+    rpc: (name: string) => {
+      calls.push(name);
+      if (opts.rpcError) return Promise.resolve({ data: null, error: { message: "down" } });
+      return Promise.resolve({ data: name === "text_redact_contact" ? "masked" : opts.access ?? false, error: null });
+    },
+  };
+}
+const throws = async (f: () => Promise<unknown>) => { try { await f(); return false; } catch { return true; } };
+
+Deno.test("the service role reads any car with the service client, without a lookup", OPTS, async () => {
+  const s = service(null);
+  const r = await vehicleReader(s, { userId: "service-role", isServiceRole: true }, CAR);
+  eq([r?.db === s, r?.tied, s.calls], [true, true, []], "service role");
+});
+Deno.test("a private car is null to a signed-in stranger", OPTS, async () => {
+  eq(await vehicleReader(service(base), { userId: ME }, CAR), null, "stranger");
+});
+Deno.test("a private car opens for each person tied to it", OPTS, async () => {
+  for (const key of ["owner_id", "user_id", "uploaded_by", "created_by_user_id"]) {
+    const s = service({ ...base, [key]: ME });
+    const r = await vehicleReader(s, { userId: ME }, CAR);
+    eq([r?.db === s, r?.tied], [true, true], key);
+  }
+  const s = service(base, { access: true });
+  eq((await vehicleReader(s, { userId: ME }, CAR))?.tied, true, "granted access");
+});
+Deno.test("a public car reads for a stranger through the publishable key, never the service client", OPTS, async () => {
+  const s = service({ ...base, is_public: true });
+  const r = await vehicleReader(s, { userId: ME }, CAR);
+  eq([r?.tied, r?.db === s, r?.db.supabaseKey], [false, false, "sb_publishable_test"], "stranger on a public car");
+});
+Deno.test("a deleted car is null even to its owner; a folded one still reads", OPTS, async () => {
+  const gone = { ...base, is_public: true, owner_id: ME, deleted_at: "2026-12-01T00:00:00Z" };
+  eq(await vehicleReader(service(gone), { userId: ME }, CAR), null, "deleted");
+  eq((await vehicleReader(service({ ...gone, merged_into_vehicle_id: OTHER }), { userId: ME }, CAR))?.tied, true, "folded");
+});
+Deno.test("no caller, or no such car, is null", OPTS, async () => {
+  eq(await vehicleReader(service({ ...base, is_public: true }), { userId: null }, CAR), null, "no caller");
+  eq(await vehicleReader(service(null), { userId: ME }, CAR), null, "no car");
+});
+Deno.test("a check that fails throws and never grants", OPTS, async () => {
+  eq(await throws(() => vehicleReader(service(base, { carError: true }), { userId: ME }, CAR)), true, "car read");
+  eq(await throws(() => vehicleReader(service({ ...base, is_public: true }, { rpcError: true }), { userId: ME }, CAR)), true, "access read");
+  eq(await throws(() => vehicleIdForVin(service(null, { rpcError: true }), "X")), true, "vin lookup");
+});
+Deno.test("text is masked for a stranger, whole for a tied person, and withheld when masking fails", OPTS, async () => {
+  const s = service(null);
+  eq(await textForReader(s, { db: s, tied: true }, "call me"), "call me", "tied");
+  eq(await textForReader(s, { db: s, tied: false }, "call me"), "masked", "stranger");
+  eq(await textForReader(service(null, { rpcError: true }), { db: s, tied: false }, "call me"), null, "mask failed");
+});

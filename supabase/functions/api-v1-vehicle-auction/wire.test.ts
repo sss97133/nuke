@@ -38,7 +38,7 @@ const readerResult = { status: "ok", reader: "live_lot_temperature_at", band: { 
 interface Seen { method: string; path: string; params: Record<string, string>; body: unknown }
 
 /** Answers PostgREST the way the database does for this lot; `keyAnswer` is what check_api_key_rate_limit says. */
-async function call(request: Request, opts: { keyAnswer?: unknown; vehicles?: unknown[] } = {}) {
+async function call(request: Request, opts: { keyAnswer?: unknown; vehicles?: unknown[]; vinCar?: string } = {}) {
   const seen: Seen[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
@@ -52,6 +52,7 @@ async function call(request: Request, opts: { keyAnswer?: unknown; vehicles?: un
       case "/rest/v1/rpc/check_api_key_rate_limit":
         return json(opts.keyAnswer ?? { allowed: true, remaining: 998, reset_at: "2026-10-07T08:00:00Z", user_id: PERSON, scopes: ["read"], usage_id: USAGE, agent: "api" });
       case "/rest/v1/rpc/finish_api_usage": return json(true);
+      case "/rest/v1/rpc/find_vehicle_by_vin": return json(opts.vinCar ?? null);
       case "/rest/v1/vehicles": return json(opts.vehicles ?? [{ id: VEH_ID }]);
       case "/rest/v1/auction_events": return json([lot]);
       case "/rest/v1/rpc/live_lot_temperature_at": return json(readerResult);
@@ -159,12 +160,13 @@ Deno.test("a bad request is 400 before any lookup, a miss is 404", WIRE, async (
   same(reads(r.seen).length, 0);
 });
 
-Deno.test("the VIN route is as it was, and only GET and OPTIONS are served", WIRE, async () => {
-  // the existing route: the last path segment is a VIN, looked up with ilike on vehicles
+Deno.test("the VIN route resolves through the indexed lookup, and only GET and OPTIONS are served", WIRE, async () => {
+  // the existing route: the last path segment is a VIN, resolved by find_vehicle_by_vin (an ilike took wildcards)
   let r = await call(new Request("https://fn.test/api-v1-vehicle-auction/1HGCM82633A004352", { headers: withKey }), { vehicles: [] });
   same(r.res.status, 404);
   assert(String(r.body.error).startsWith("Vehicle not found for VIN"));
-  same(r.seen.find((s) => s.path === "/rest/v1/vehicles")!.params.vin, "ilike.1HGCM82633A004352");
+  same(r.seen.find((s) => s.path === "/rest/v1/rpc/find_vehicle_by_vin")!.body, { p_vin: "1HGCM82633A004352" });
+  assert(!r.seen.some((s) => s.path === "/rest/v1/vehicles"), "a miss reads no car");
   assert(!r.seen.some((s) => s.path.endsWith("live_lot_temperature_at")));
 
   r = await call(new Request(forecastUrl(`lot=${LOT_ID}&bid=1`), { method: "POST", headers: withKey, body: "{}" }));
