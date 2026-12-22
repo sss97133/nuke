@@ -40,7 +40,7 @@ import { checkedIdentity, CURRENT_STATUS, ForcedVehicleMissing, forcedVehicleId,
 import { lotEventDate } from "./eventDate.ts";
 import { originImageUrl } from "./imageUrl.ts";
 import { saveGallery } from "./gallery.ts";
-import { docketLotNumber, docketStatus, episodeSoldAt, episodeStatus, statesResult } from "./episode.ts";
+import { auctionReading, docketLotNumber, docketStatus, episodeSoldAt, episodeStatus, statesResult } from "./episode.ts";
 import { patchForLiveRow } from "../_shared/vehicleEventWrite.ts";
 import {
   applyBarrettJacksonVehicleFacets,
@@ -965,7 +965,7 @@ async function saveVehicle(
   supabase: SupabaseClient,
   vehicle: BJVehicle,
   forceVehicleId?: string,
-): Promise<{ vehicleId: string; isNew: boolean; fieldsUpdated: string[]; qualityScore: number }> {
+): Promise<{ vehicleId: string; isNew: boolean; fieldsUpdated: string[]; qualityScore: number; auctionFailed: boolean }> {
   // Ensure deterministic facet extraction has run on the vehicle before identity check & write
   applyBarrettJacksonVehicleFacets(vehicle);
 
@@ -1139,9 +1139,10 @@ async function saveVehicle(
     (e) => console.warn(`[BJ] Image save failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`),
   );
 
-  // Create vehicle_event record (non-fatal)
+  // The source episode owns the preview. Report failed writes even when vehicle data landed.
+  let auctionFailed = false;
   try {
-    const { data: liveRow } = await supabase
+    const { data: liveRow, error: episodeError } = await supabase
       .from("vehicle_events")
       .select("id, metadata, sold_at, ended_at")
       .eq("vehicle_id", vehicleId)
@@ -1151,6 +1152,7 @@ async function saveVehicle(
       .order("created_at", { ascending: true })
       .limit(1)
       .maybeSingle();
+    if (episodeError) throw new Error("Cannot establish a vehicle episode for this lot");
     const existingListing = liveRow as { id: string; metadata: Record<string, unknown> | null; sold_at: string | null; ended_at: string | null } | null;
 
     const episode = {
@@ -1184,46 +1186,51 @@ async function saveVehicle(
       mustWrite('vehicle_events update', await (supabase.from("vehicle_events") as any).update(patch).eq("id", existingListing.id));
     }
   } catch (e) {
+    auctionFailed = true;
     console.warn(`[BJ] External listing insert failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  // Create auction event (non-fatal)
+  // A docket entry already has an episode. Only a house result needs a result row.
+  const reading = auctionReading(vehicle.status, vehicle.sale_price, vehicle.event_date);
+  if (!reading) return { vehicleId, isNew, fieldsUpdated, qualityScore: gate.score, auctionFailed };
   try {
     // The docket's event date (cited from the lot page) is the sale date. Without it the row's
     // auction_end_date was left null and later filled with the ingest date, so 13.7k Barrett-Jackson
     // sales read as 2026 in comps (fixed 2026-10-22, backup public.bak_r5_bj_sale_dates).
-    const auctionEndDate = episodeSoldAt(vehicle.status, vehicle.event_date);
-    const { data: existingEvent } = await supabase
+    const { data: existingEvent, error: lookupError } = await supabase
       .from("auction_events")
-      .select("id, auction_end_date")
+      .select("id, outcome, auction_end_date")
       .eq("vehicle_id", vehicleId)
       .eq("source", "barrett-jackson")
       // Match on the canonical URL: an exact source_url match missed www./non-www. spellings of the
       // same lot and inserted ~10.4k twin rows (marked duplicate_of in 20261028120900, 2026-10-25).
       .eq("canonical_listing_url", canonicalListingUrl(vehicle.url))
       .is("duplicate_of", null)
-      .limit(1)
       .maybeSingle();
+    if (lookupError) throw new Error("Cannot establish a unique auction for this lot");
 
     if (!existingEvent) {
       mustWrite('auction_events insert', await supabase.from("auction_events").insert({
         vehicle_id: vehicleId,
         source: "barrett-jackson",
         source_url: canonicalListingUrl(vehicle.url),
-        outcome: vehicle.status?.toLowerCase() === "sold" ? "sold" : "listed",
-        winning_bid: vehicle.sale_price || null,
-        lot_number: vehicle.lot_number || null,
-        auction_end_date: auctionEndDate,
+        ...reading,
+        lot_number: docketLotNumber(vehicle.lot_number),
       }));
-    } else if (auctionEndDate && (existingEvent as { auction_end_date: string | null }).auction_end_date?.slice(0, 10) !== auctionEndDate.slice(0, 10)) {
-      softWrite('auction_events end date', await supabase.from("auction_events")
-        .update({ auction_end_date: auctionEndDate }).eq("id", (existingEvent as { id: string }).id));
+    } else if (existingEvent.outcome !== reading.outcome) {
+      // A disagreement belongs in review. Never replace another result in place.
+      throw new Error("The new auction result differs from the retained one");
+    } else if (existingEvent.outcome === "sold" && reading.auction_end_date &&
+        existingEvent.auction_end_date?.slice(0, 10) !== reading.auction_end_date.slice(0, 10)) {
+      mustWrite('auction_events end date', await supabase.from("auction_events")
+        .update({ auction_end_date: reading.auction_end_date }).eq("id", existingEvent.id).eq("outcome", "sold"));
     }
   } catch (e) {
-    console.warn(`[BJ] Auction event insert failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
+    auctionFailed = true;
+    console.warn(`[BJ] Auction event write failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  return { vehicleId, isNew, fieldsUpdated, qualityScore: gate.score };
+  return { vehicleId, isNew, fieldsUpdated, qualityScore: gate.score, auctionFailed };
 }
 
 /** Same normalization as SQL public.canonical_listing_url(): lowercase, https, no www., no query/fragment, no trailing slash. */
@@ -1557,7 +1564,7 @@ Deno.serve(async (req) => {
       if (!st) return okJson({ success: true, message: "no active docket rows" });
       const row = st as { slug: string; mode: DocketMode; next_page: number; page_count: number | null; total: number | null; cycles: number };
       const res = { slug: row.slug, mode: row.mode, pages: [] as { page: number; status: number | null; lots: number }[],
-        created: 0, updated: 0, sold: 0, not_sold: 0, upcoming: 0, withdrawn: 0, rejected: 0, refused: 0, failed: 0,
+        created: 0, updated: 0, sold: 0, not_sold: 0, upcoming: 0, withdrawn: 0, auction_failed: 0, rejected: 0, refused: 0, failed: 0,
         total: row.total, page_count: row.page_count, next_page: row.next_page, cycle_done: false, stopped: null as string | null, errors: [] as string[] };
       let page = row.next_page || 1;
       for (let i = 0; i < pages; i++) {
@@ -1579,6 +1586,7 @@ Deno.serve(async (req) => {
           try {
             const out = await saveVehicle(supabase, v);
             if (out.isNew) res.created++; else res.updated++;
+            if (out.auctionFailed) res.auction_failed++;
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             if (e instanceof IdentityRefused || e instanceof InactiveVehicle) res.refused++;
@@ -1599,7 +1607,7 @@ Deno.serve(async (req) => {
         // A finished event's results are read twice (late corrections), then the row retires.
         ...(finishedResults && row.cycles + 1 >= 2 ? { active: false } : {}),
       }).eq("slug", row.slug).eq("mode", row.mode));
-      return okJson({ success: !res.stopped, ...res });
+      return okJson({ success: !res.stopped && res.auction_failed === 0, ...res });
     }
 
     if (action === "stats") {
