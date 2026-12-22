@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { supabase, getCurrentUserId } from '../../lib/supabase';
+import { readVehicleDescription } from '../../lib/vehicleDescriptions';
 import {
   HeaderSearchCohortShortcuts,
   HeaderSearchFacetPills,
@@ -625,12 +626,12 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
         try {
           const { data: vehicle } = await supabase
             .from('vehicles')
-            .select('id, year, make, model, status, description')
+            .select('id, year, make, model, status')
             .eq('id', vehicleId)
             .single();
 
           if (vehicle) {
-            setCurrentVehicleData(vehicle);
+            setCurrentVehicleData({ ...vehicle, description: await readVehicleDescription(vehicleId) });
           }
         } catch (error) {
           // Failed to load vehicle data for critique - ignore

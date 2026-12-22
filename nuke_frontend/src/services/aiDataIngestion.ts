@@ -6,6 +6,7 @@
  */
 
 import { supabase } from '../lib/supabase';
+import { readVehicleDescription } from '../lib/vehicleDescriptions';
 import vinDecoderService from './vinDecoder';
 // listingURLParser no longer used — URL extraction now routes through ingest edge function
 
@@ -272,7 +273,7 @@ class AIDataIngestionService {
       if (result.vehicle_id) {
         const { data: vehicle } = await supabase
           .from('vehicles')
-          .select('vin, year, make, model, trim, mileage, asking_price, exterior_color, transmission, drivetrain, engine, location, description, primary_image_url')
+          .select('vin, year, make, model, trim, mileage, asking_price, exterior_color, transmission, drivetrain, engine, location, primary_image_url')
           .eq('id', result.vehicle_id)
           .single();
 
@@ -290,7 +291,7 @@ class AIDataIngestionService {
             drivetrain: vehicle.drivetrain || undefined,
             engine: vehicle.engine || undefined,
             location: vehicle.location || undefined,
-            description: vehicle.description || undefined,
+            description: (await readVehicleDescription(result.vehicle_id)) || undefined,
             images: vehicle.primary_image_url ? [vehicle.primary_image_url] : undefined,
           };
         }

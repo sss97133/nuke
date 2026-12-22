@@ -5,6 +5,7 @@
 
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import { readVehicleDescription } from '../../lib/vehicleDescriptions';
 import { useAuth } from '../../hooks/useAuth';
 import { useNavigate } from 'react-router-dom';
 import '../../styles/unified-design-system.css';
@@ -90,7 +91,6 @@ export default function CreateAuctionListing() {
           transmission,
           drivetrain,
           body_style,
-          description,
           highlights,
           equipment,
           modifications,
@@ -112,7 +112,7 @@ export default function CreateAuctionListing() {
       // Call AI to generate description
       const { data, error } = await supabase.functions.invoke('generate-auction-description', {
         body: {
-          vehicle,
+          vehicle: { ...vehicle, description: await readVehicleDescription(selectedVehicleId) },
           include_timeline: true,
           style: saleType === 'live_auction' ? 'concise' : 'detailed'
         }

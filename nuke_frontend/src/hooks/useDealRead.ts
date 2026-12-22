@@ -14,6 +14,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { readVehicleDescriptions } from '../lib/vehicleDescriptions';
 import {
   buildCompSet, type BatListingRow, type CompSet, type VehicleCompRow,
 } from '../lib/dealRead/batComps';
@@ -236,14 +237,7 @@ async function fetchWriteUps(ids: string[]): Promise<Map<string, WriteUp>> {
   const withRaw = new Set(raw.filter(r => r.field_value && r.field_value.trim()).map(r => r.vehicle_id));
   const missing = ids.filter(id => !withRaw.has(id));
   const summaries = new Map<string, string | null>();
-  for (let i = 0; i < missing.length; i += 100) {
-    const { data, error } = await supabase
-      .from('vehicles')
-      .select('id,description')
-      .in('id', missing.slice(i, i + 100));
-    if (error) throw error;
-    for (const row of (data ?? []) as Array<{ id: string; description: string | null }>) summaries.set(row.id, row.description);
-  }
+  for (const [id, row] of await readVehicleDescriptions(missing)) summaries.set(id, row.description);
   return pickWriteUps(ids, raw, summaries);
 }
 
