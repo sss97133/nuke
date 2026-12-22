@@ -36,7 +36,7 @@ import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.t
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
-import { checkedIdentity, ForcedVehicleMissing, forcedVehicleId, resolveVehicleTarget } from "./vehicleTarget.ts";
+import { checkedIdentity, CURRENT_STATUS, ForcedVehicleMissing, forcedVehicleId, InactiveVehicle, type Lifecycle, resolveVehicleTarget, updateCurrentVehicle } from "./vehicleTarget.ts";
 import { lotEventDate } from "./eventDate.ts";
 import { originImageUrl } from "./imageUrl.ts";
 import { saveGallery } from "./gallery.ts";
@@ -988,9 +988,12 @@ async function saveVehicle(
 
   // Identity guard: the lot must be the same car as the vehicle it resolved to (a VIN or URL match is not enough: the
   // docket car overwrote a BaT sport truck's year, make, model, VIN, URL and photos, 2026-10-15). Fill-only below.
-  type Existing = { year: number | null; make: string | null; model: string | null; vin: string | null; sale_price: number | null };
+  type Existing = Lifecycle & Record<string, unknown> & {
+    year: number | null; make: string | null; model: string | null; vin: string | null; sale_price: number | null; sale_date: string | null;
+  };
   const existingIdentity = existingId ? checkedIdentity(target, await supabase.from("vehicles")
-    .select("year,make,model,vin,sale_price").eq("id", existingId).maybeSingle<Existing>()) : null;
+    .select("year,make,model,vin,sale_price,sale_date,mileage,color,description,transmission,body_style,engine_type,interior_color,series,trim,listing_title,status,deleted_at,merged_into_vehicle_id")
+    .eq("id", existingId).maybeSingle<Existing>()) : null;
   if (existingId && existingIdentity) {
     const conflict = identityConflict(existingIdentity, { year: vehicle.year, make: vehicle.make, model: vehicle.model, vin: vehicle.vin });
     if (conflict) throw new IdentityRefused(existingId, vehicle.url, conflict);
@@ -1070,45 +1073,24 @@ async function saveVehicle(
   const fieldsUpdated: string[] = [];
 
   if (existingId) {
-    // Track which fields we're adding
-    const { data: existing } = await supabase
-      .from("vehicles")
-      .select("vin,mileage,color,description,transmission,body_style,engine_type,sale_price,sale_date,interior_color,series,trim,listing_title")
-      .eq("id", existingId)
-      .maybeSingle();
-
-    if (existing) {
-      const trackFields = [
-        "vin", "mileage", "color", "description", "transmission",
-        "body_style", "engine_type", "sale_price", "interior_color",
-        "series", "trim", "listing_title",
-      ];
-      for (const f of trackFields) {
-        if (!(existing as any)[f] && cleanData[f]) fieldsUpdated.push(f);
-      }
+    if (!existingIdentity) throw new Error("Missing vehicle identity");
+    const trackFields = [
+      "vin", "mileage", "color", "description", "transmission",
+      "body_style", "engine_type", "sale_price", "interior_color",
+      "series", "trim", "listing_title",
+    ];
+    for (const f of trackFields) {
+      if (!existingIdentity[f] && cleanData[f]) fieldsUpdated.push(f);
     }
 
-    // Strip identity/source fields that should only be set on insert
+    // One checked read supplies the identity, existing price, date and field inventory.
     const { discovery_url: _du, discovery_source: _ds, source: _src, listing_source: _ls, ...updateAll } = cleanData;
-    // Identity fields are fill-only on a vehicle that already has them.
-    // sale_price is fill-only too: a docket price must not replace the price a vehicle already carries.
-    const updateData = existingIdentity ? fillOnlyIdentity(updateAll, existingIdentity) : updateAll;
-    if (existingIdentity?.sale_price != null) delete (updateData as Record<string, unknown>).sale_price;
-    if ((existing as { sale_date?: string | null } | null)?.sale_date != null) delete (updateData as Record<string, unknown>).sale_date;
-
-    const { error: updateErr } = await supabase.from("vehicles").update(updateData).eq("id", existingId);
-    if (updateErr) {
-      // VIN unique constraint: another vehicle already has this VIN. Retry without VIN.
-      // The VIN guard trigger says "VIN or chassis identifier ... already exists on vehicle ..." (not always 23505).
-      if ((updateErr.code === "23505" && updateErr.message?.includes("vin")) || /VIN or chassis identifier .* already exists/i.test(updateErr.message ?? "")) {
-        console.warn(`[BJ] VIN conflict for ${existingId} (vin=${cleanData.vin}), retrying without VIN`);
-        const { vin: _skipVin, ...dataWithoutVin } = updateData;
-        const { error: retryErr } = await supabase.from("vehicles").update(dataWithoutVin).eq("id", existingId);
-        if (retryErr) throw new Error(`Vehicle update failed: ${retryErr.message}`);
-      } else {
-        throw new Error(`Vehicle update failed: ${updateErr.message}`);
-      }
-    }
+    const updateData = fillOnlyIdentity(updateAll, existingIdentity);
+    if (existingIdentity.sale_price != null) delete updateData.sale_price;
+    if (existingIdentity.sale_date != null) delete updateData.sale_date;
+    await updateCurrentVehicle(existingId, updateData, (data) => supabase.from("vehicles").update(data)
+      .eq("id", existingId).is("deleted_at", null).is("merged_into_vehicle_id", null)
+      .or(CURRENT_STATUS).select("id").maybeSingle<{ id: string }>());
     vehicleId = existingId;
   } else {
     const { data: inserted, error: insertErr } = await supabase
@@ -1318,6 +1300,10 @@ Deno.serve(async (req) => {
         saved = await saveVehicle(supabase, vehicle, forcedVehicleId(body));
       } catch (e) {
         if (e instanceof IdentityRefused) return okJson({ success: false, refused: "different_car", revision: e.revision }, 409);
+        if (e instanceof InactiveVehicle) return okJson({
+          success: false, refused: "inactive_vehicle",
+          revision: { ...REVISION_DIFFERENT_CAR, vehicle_id: e.vehicleId, incoming_url: vehicle.url, detail: e.message },
+        }, 409);
         if (e instanceof ForcedVehicleMissing) return okJson({ success: false, error: "forced_vehicle_missing", vehicle_id: e.vehicleId }, 404);
         throw e;
       }
@@ -1424,7 +1410,7 @@ Deno.serve(async (req) => {
           await new Promise((r) => setTimeout(r, 1000));
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
-          const isRefused = err instanceof IdentityRefused;
+          const isRefused = err instanceof IdentityRefused || err instanceof InactiveVehicle;
           const isRejected = msg.includes("Quality gate rejected");
           const isRemoved = msg === "PAGE_NOT_FOUND";
 
@@ -1438,7 +1424,7 @@ Deno.serve(async (req) => {
           softWrite('import_queue update', await supabase
             .from("import_queue")
             .update({
-              // A different-car refusal is a revision item (identity_match / different_car / relink), not a failure to retry.
+              // Preserve the matched id for review. A retired target also needs a relink.
               status: isRemoved ? "skipped" : isRefused ? "pending_review" : "failed",
               error_message: (isRemoved ? "Page removed/404" : isRefused ? `identity_match: ${msg}; next action: relink vehicle ${(err as IdentityRefused).vehicleId}` : msg).slice(0, 500),
             })
@@ -1463,6 +1449,7 @@ Deno.serve(async (req) => {
         .from("vehicles")
         .select("id, discovery_url")
         .eq("discovery_source", "barrett-jackson")
+        .is("deleted_at", null).is("merged_into_vehicle_id", null).or(CURRENT_STATUS)
         .or("description.is.null,sale_price.is.null")
         .not("discovery_url", "is", null)
         .gte("year", 1885)
@@ -1594,7 +1581,7 @@ Deno.serve(async (req) => {
             if (out.isNew) res.created++; else res.updated++;
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            if (e instanceof IdentityRefused) res.refused++;
+            if (e instanceof IdentityRefused || e instanceof InactiveVehicle) res.refused++;
             else if (msg.includes("Quality gate rejected")) res.rejected++;
             else res.failed++;
             if (res.errors.length < 6) res.errors.push(`${url.slice(-70)}: ${msg.slice(0, 140)}`);

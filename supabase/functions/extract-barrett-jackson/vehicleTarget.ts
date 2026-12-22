@@ -64,11 +64,49 @@ export async function resolveVehicleTarget(
   return pickVehicleTarget({ vin: matched.data?.id });
 }
 
-export function checkedIdentity<T>(target: VehicleTarget, result: { data: T | null; error: unknown }): T {
+// A match on a retired vehicle requires a new identity decision. Never fall
+// through to creation or assume its merge destination owns this auction.
+export class InactiveVehicle extends Error {
+  constructor(public vehicleId: string) {
+    super("identity refused: vehicle retired or no longer current");
+  }
+}
+
+export type Lifecycle = { status: string | null; deleted_at: string | null; merged_into_vehicle_id: string | null };
+export const CURRENT_STATUS = "status.is.null,status.not.in.(deleted,merged)";
+
+type Patch = (data: Record<string, unknown>) => PromiseLike<{
+  data: { id: string } | null;
+  error: { code: string; message: string } | null;
+}>;
+
+export async function updateCurrentVehicle(id: string, values: Record<string, unknown>, patch: Patch) {
+  // A merge between the read and PATCH must stop the rest of the landing,
+  // including when the VIN constraint requires a second PATCH.
+  let result = await patch(values);
+  const err = result.error;
+  if (err && ((err.code === "23505" && err.message?.includes("vin")) ||
+      /VIN or chassis identifier .* already exists/i.test(err.message ?? ""))) {
+    const { vin: _skipVin, ...withoutVin } = values;
+    result = await patch(withoutVin);
+  }
+  if (result.error) throw new Error(`Vehicle update failed: ${result.error.message}`);
+  if (!result.data) throw new InactiveVehicle(id);
+  if (result.data.id !== id) throw new Error("Vehicle update returned an unexpected id");
+}
+
+export function checkedIdentity<T extends Lifecycle>(target: VehicleTarget, result: { data: T | null; error: unknown }): T {
   if (result.error) throw new Error("Vehicle identity lookup unavailable");
   if (result.data == null) {
     if (target.kind === "forced") throw new ForcedVehicleMissing(target.id);
     throw new Error("Matched vehicle no longer available");
   }
-  return result.data;
+  const row = result.data;
+  if (target.kind === "new" || row.deleted_at === undefined || row.merged_into_vehicle_id === undefined || row.status === undefined) {
+    throw new Error("Vehicle lifecycle unavailable");
+  }
+  if (row.deleted_at !== null || row.merged_into_vehicle_id !== null || row.status === "merged" || row.status === "deleted") {
+    throw new InactiveVehicle(target.id);
+  }
+  return row;
 }
