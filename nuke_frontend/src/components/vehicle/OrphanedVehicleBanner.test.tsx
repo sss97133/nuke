@@ -37,6 +37,21 @@ function deferred() {
 }
 
 describe('OrphanedVehicleBanner image check', () => {
+  it('keeps chassis contribution available except for a sourced donor-only note', async () => {
+    const vehicle = pendingVehicle('concept');
+    fixture.images = [{ id: 'one' }];
+    const show = (donorOnly: boolean) => act(async () => root.render(
+      <OrphanedVehicleBanner vehicle={vehicle} session={null} permissions={{}}
+        chassisNote={<span>Listing testimony</span>} donorOnly={donorOnly} />,
+    ));
+    await show(true);
+    expect(container.textContent).toContain('Listing testimony');
+    expect(container.textContent).not.toMatch(/Missing VIN|Add VIN/);
+    await show(false);
+    expect(container.textContent).toContain('Add VIN');
+    await render(vehicle);
+    expect(container.textContent).toContain('Missing VIN');
+  });
   it('asks nothing when no banner shows', async () => {
     await render({ id: 'v1', vin: '1GCEK14K8EJ123456', uploaded_by: 'u1', status: 'active' });
     expect(container.textContent).toBe('');

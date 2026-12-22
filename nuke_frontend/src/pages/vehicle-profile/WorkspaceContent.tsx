@@ -460,7 +460,7 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
 
           {/* Reference Library — component handles its own CollapsibleWidget + null guard */}
           <React.Suspense fallback={null}>
-            <VehicleReferenceLibrary vehicleId={vehicle.id} userId={session?.user?.id} year={vehicle.year} make={vehicle.make} series={(vehicle as any).series} model={vehicle.model} bodyStyle={(vehicle as any).body_style} refreshKey={referenceLibraryRefreshKey} onUploadComplete={() => { reloadVehicle(); onSetReferenceLibraryRefreshKey((v) => v + 1); }} />
+            <VehicleReferenceLibrary key={`${vehicle.id}:${vehicle.year ?? 'unknown'}`} vehicleId={vehicle.id} userId={session?.user?.id} year={vehicle.year} make={vehicle.make} series={(vehicle as any).series} model={vehicle.model} bodyStyle={(vehicle as any).body_style} refreshKey={referenceLibraryRefreshKey} onUploadComplete={() => { reloadVehicle(); onSetReferenceLibraryRefreshKey((v) => v + 1); }} />
           </React.Suspense>
 
           {/* Data Sources — only render if sources exist */}
