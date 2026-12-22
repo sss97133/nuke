@@ -9,6 +9,7 @@ export type ArchivedGallery = {
   html_sha256: string;
   byUrl: Map<string, { category: string; photo_id: string | number | null }>;
   preview: boolean;
+  domAnchors?: Set<string>;
 };
 
 function lotId(url: string | null): string | null {
@@ -71,10 +72,15 @@ export async function saveCabGallery(
     landed = attributed.size;
     if (verifyOnly) return { inserted, landed, error: null };
     if (archive) {
-      // Only extend the proven, formerly capped gallery. Never fill a hole
-      // inside its first 300 or recreate a previously withdrawn association.
-      if (gallery.size <= 300 || [...gallery.keys()].slice(0, 300).some(key => !attributed.has(key)) ||
-        landed + missing.size !== gallery.size || images.some(url => !archive.byUrl.has(url))) {
+      // The legacy API stopped at 300. A DOM preview with repeated
+      // numbered slots instead requires every one of its nine anchors.
+      // Never recreate a previously withdrawn or misattributed link.
+      const prefix = archive.domAnchors;
+      const verified = prefix
+        ? prefix.size === 9 && !!claimed && claimed > gallery.size && gallery.size > 9 &&
+          [...prefix].every(key => attributed.has(key))
+        : gallery.size > 300 && [...gallery.keys()].slice(0, 300).every(key => attributed.has(key));
+      if (!verified || landed + missing.size !== gallery.size || images.some(url => !archive.byUrl.has(url))) {
         throw new Error("Unproven archive gallery prefix or conflicting image attribution");
       }
       if (archive.preview) return { inserted, landed, error: null };
@@ -95,7 +101,7 @@ export async function saveCabGallery(
         ai_scan_metadata: {
           image_intake: {
             version: 1,
-            producer: archive ? "ingest-observation:cab_archived_gallery_v1" : "extract-cars-and-bids-core",
+            producer: archive && !archive.domAnchors ? "ingest-observation:cab_archived_gallery_v1" : "extract-cars-and-bids-core",
             mode: "source_link_only",
             analysis_requested: false,
             reason: "external_link_analysis_requires_explicit_request",

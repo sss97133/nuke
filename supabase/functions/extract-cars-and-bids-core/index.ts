@@ -1169,7 +1169,7 @@ Deno.serve(async (req) => {
       const handles = new Map<string, string | null>();
       if (depth.seller) handles.set(depth.seller.name, depth.seller.profileUrl);
       if (depth.buyer) handles.set(depth.buyer.name, depth.buyer.profileUrl);
-      for (const c of depth.comments) if (!handles.has(c.author)) handles.set(c.author, c.profileUrl);
+      for (const c of depth.comments) if (c.author !== "Unknown" && !handles.has(c.author)) handles.set(c.author, c.profileUrl);
       if (handles.size > 0) {
         const nowIso = new Date().toISOString();
         const rows = [...handles].map(([handle, profile]) => ({

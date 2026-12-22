@@ -41,6 +41,7 @@ export function balanced(html: string, start: number): string | null {
 export interface CabSection { key: string; heading: string; text: string }
 export interface CabComment {
   id: string; author: string; profileUrl: string | null; role: string | null; postedAt: string | null;
+  mediaUrls?: string[];
   text: string; likes: number; replyTo: string | null; bidAmount: number | null; isSeller: boolean; edited: boolean;
 }
 export interface CabDepth {
@@ -95,7 +96,7 @@ export function cabOtherLotPhotoKeys(html: string, lotId: string | null): Set<st
 }
 
 /** The photos inside the gallery element (div.gallery-preview), minus any card for another lot. */
-function galleryUrls(html: string, foreign: Set<string>): string[] {
+function galleryUrls(html: string, foreign: Set<string>, repeated?: { anchors: Set<string>; slots: number }): string[] {
   const gAt = html.search(/<div class="gallery-preview\b[^"]*"/);
   const block = gAt >= 0 ? balanced(html, gAt) : null;
   if (!block) return [];
@@ -121,11 +122,25 @@ function galleryUrls(html: string, foreign: Set<string>): string[] {
     const images = photosIn(balanced(strip, thumb.index!) ?? "");
     if (images.length !== 1) return preview;
     const key = cabPhotoKey(images[0]);
-    if (!key.includes("/photos/") || keys.has(key)) return preview;
+    // A duplicated slot is not another image. Only the exact same
+    // rendition may repeat, never a conflicting URL for the same key.
+    if (!key.includes("/photos/") || (keys.has(key) && !album.includes(images[0]))) return preview;
     keys.add(key);
     album.push(images[0]);
   }
   if (album.length !== count || !preview.every(u => keys.has(cabPhotoKey(u)))) return preview;
+
+  if (keys.size < album.length) {
+    // All numbered slots must be present. Require nine independent
+    // preview anchors and a single gallery, with no cross-lot keys.
+    if (thumbnails.length !== 9 || new Set(thumbnails.map(cabPhotoKey)).size !== 9 ||
+        album.some(u => foreign.has(cabPhotoKey(u)))) return preview;
+    if (repeated) {
+      repeated.anchors = new Set(thumbnails.map(cabPhotoKey));
+      repeated.slots = album.length;
+    }
+    return [...new Set(album)];
+  }
 
   // A single photo may also occur in another lot's card. Exclude that
   // photo, even if it is in the preview. Require the complete nine-frame
@@ -136,6 +151,15 @@ function galleryUrls(html: string, foreign: Set<string>): string[] {
   if (album.length - unshared.length !== 1 || thumbnails.length !== 9 ||
       anchors.size !== 9 || !thumbnails.every(u => keys.has(cabPhotoKey(u)))) return preview;
   return unshared;
+}
+
+// Do not use the set-based expansion outside the numbered strip to
+// justify an archive repair. Count positions and distinct images separately.
+export function repeatedSlotAlbum(html: string, lot: string) {
+  const receipt = { anchors: new Set<string>(), slots: 0 };
+  const photos = galleryUrls(html, cabOtherLotPhotoKeys(html, lot), receipt);
+  return receipt.slots > photos.length && photos.length > receipt.anchors.size
+    ? { ...receipt, photos } : null;
 }
 
 /** Every page photo of this lot: the gallery's, plus any other render of them or photo sharing their set id. Without a gallery, none. */
@@ -268,6 +292,25 @@ function matchingReserveStats(html: string, commentsAt: number, band: string): n
   return price?.[1] === amount && Number.isSafeInteger(value) ? value : null;
 }
 
+// Bind attachments to the native comment, the numbered buttons and
+// the exact case-sensitive lot. Neither avatars nor other sales qualify.
+function commentMedia(row: string, lot: string | null): string[] {
+  if (!lot || !/^[a-zA-Z0-9]{8}$/.test(lot)) return [];
+  const block = balanced(row, row.indexOf('<div class="attachments">'));
+  if (!block) return [];
+  const images: string[] = [];
+  for (const button of block.matchAll(/<button\b[^>]*\baria-label="View image (\d+)"[^>]*>/g)) {
+    const content = balanced(block, button.index!) ?? "";
+    const urls = [...content.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)];
+    const url = decode(urls[0]?.[1] ?? "");
+    if (Number(button[1]) !== images.length + 1 || urls.length !== 1 ||
+        !/^https:\/\/media\.carsandbids\.com\/cdn-cgi\/image\/[a-zA-Z0-9=,.-]+\/[a-f0-9]+\/attachments\/[a-zA-Z0-9_-]+\.(?:jpe?g|png|webp)(?:\?t=\d+)?$/i.test(url) ||
+        !url.includes("/attachments/" + lot + "-")) return [];
+    images.push(url);
+  }
+  return [...new Set(images)];
+}
+
 export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | null = null): CabDepth {
   // Sections
   const sections: CabSection[] = [];
@@ -290,7 +333,8 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
   // The earlier renderer supplied the same native data-id without the optional DOM anchor.
   const starts = [...stream.matchAll(/<li data-id="([^"]+)"(?: id="comment-[^"]+")? class="(?:comment|bid)\b[^"]*">/g)];
   starts.forEach((m, i) => {
-    const chunk = stream.slice(m.index!, i + 1 < starts.length ? starts[i + 1].index! : m.index! + 20000);
+    const bounded = balanced(stream, m.index!);
+    const chunk = bounded ?? stream.slice(m.index!, i + 1 < starts.length ? starts[i + 1].index! : m.index! + 20000);
     const author = chunk.match(/class="user" href="([^"]*)">([^<]*)</);
     const timeLabel = chunk.match(/class="time"[^>]*title="([^"]+)"/)?.[1] ?? "";
     const tag = chunk.match(/<span class="cnb-[a-z]+-tag\s*">([^<]*)</)?.[1] ?? null;
@@ -300,10 +344,21 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
     const reply = chunk.match(/data-username="([^"]*)"/);
     const likes = num(chunk.match(/btn-upvote[^>]*>[\s\S]*?<\/svg>\s*(\d+)\s*<\/button>/)?.[1]);
     const text = msg ? textOf(msg.replace(/<button[\s\S]*?<\/button>/gi, "")) : bid ? `Bid $${bid[1]}` : "";
-    if (!author || !text) return;
+    const postedAt = easternToIso(decode(timeLabel));
+    const mediaUrls = bounded && author && !bid && postedAt ? commentMedia(bounded, lotId) : [];
+    // A removed account can still have an explicit amount or readable
+    // text. Keep the native ID and clock, never create a placeholder actor.
+    const head = bounded?.split('<div class="content">', 1)[0] ?? "";
+    const removed = !author && postedAt && head.includes('<div class="username">') &&
+      head.includes('<span class="user">[removed]</span>') && !head.includes('<a class="user"') &&
+      head.includes('class="time"') && !chunk.includes("<li") && !chunk.includes('class="flagged-comment"') &&
+      (!m[0].includes(' id="') || m[0].includes(' id="comment-' + m[1] + '"')) &&
+      (bid ? m[0].includes('class="bid') && num(bid[1]) : m[0].includes('class="comment') && msg);
+    if ((!author && !removed) || (!text && !mediaUrls.length)) return;
     comments.push({
-      id: m[1], author: decode(author[2]).trim(),
-      profileUrl: author[1] || null, role: tag ? decode(tag).trim() : null, postedAt: easternToIso(decode(timeLabel)),
+      id: m[1], author: author ? decode(author[2]).trim() : "Unknown",
+      profileUrl: author?.[1] || null, role: tag ? decode(tag).trim() : null, postedAt,
+      ...(mediaUrls.length && { mediaUrls }),
       text, likes: likes ?? 0, replyTo: reply ? decode(reply[1]) : null, bidAmount: bid ? num(bid[1]) : null,
       isSeller: /^seller$/i.test(tag ?? ""), edited: /\bedited\b/i.test(chunk.slice(0, 2500)),
     });
