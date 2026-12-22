@@ -730,9 +730,9 @@ const DayCard: React.FC<Props> = ({ session, detail, isLoading, onExpand, vehicl
               )}
 
               {/* Empty state */}
-              {activeDetail.photos.length === 0 && activeDetail.receipts.length === 0 && activeDetail.component_events.length === 0 && activeDetail.line_items.length === 0 && (
-                <div style={{ fontSize: '8px', color: 'var(--vp-pencil)', fontFamily: 'var(--vp-font-sans)' }}>
-                  No detailed records for this day
+              {!activeDetail.work_session && !narrative && activeDetail.photos.length === 0 && activeDetail.receipts.length === 0 && activeDetail.component_events.length === 0 && activeDetail.line_items.length === 0 && (
+                <div style={{ fontSize: 'var(--text-caption)', color: 'var(--text-secondary)', fontFamily: 'var(--font-family)' }}>
+                  No work details recorded for this day
                 </div>
               )}
             </>
