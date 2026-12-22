@@ -1,4 +1,4 @@
-import { inspectRepeatThread, proveCabRepeat, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
+import { inspectRepeatThread, proveCabRepeat, proveCabSeed, retainCabSeed, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
 import { sellerTypeRow } from "../_shared/sellerType.ts";
 import type { CabDepth } from "./cabPage.ts";
 
@@ -239,4 +239,110 @@ Deno.test("an earlier pinned unsold lot cannot turn a later unsold BaT appearanc
   await refuses(proveCabRepeat(db({ vehicle_events: [{ ...e, ended_at: closed }],
     auction_events: [{ ...a, auction_end_date: closed }] }), input));
   await refuses(proveCabRepeat(db({ vehicle_events: [e, event] }), input));
+});
+
+const seed = () => {
+  const x = { ...capture(), eventId: "seed" };
+  x.depth.buyer = { name: "winner", profileUrl: null };
+  x.depth.comments.push({ ...x.depth.comments[0], id: "early", bidAmount: 12000 });
+  x.depth.bidCount = 2;
+  const title = "1993 Ford Ranger XLT";
+  const v = { id: x.vehicleId, year: x.year, make: x.make, model: x.model, listing_title: title,
+    listing_url: url, discovery_source: "carsandbids", is_public: true, status: "active", listing_kind: "vehicle",
+    high_bid: 12000, auction_end_date: "2026-07-05T19:19:00Z", sale_status: "not_sold", auction_status: "ended" };
+  const e = { id: x.eventId, vehicle_id: v.id, source_platform: "cars_and_bids", source_url: url, source_listing_id: lot,
+    event_type: "auction", event_status: "active", metadata: { title }, extraction_source: "extract-cars-and-bids-core",
+    extractor_version: "cab-core-backfill:1.0", extraction_method: "vehicles_backfill", current_price: "12000" };
+  const tables = { vehicles: [v], vehicle_events: [e], auction_events: [] };
+  return { x, v, e, tables };
+};
+
+Deno.test("backfill close needs its exact open event, native page, prior bid and independently confirmed hammer", async () => {
+  const { x, tables } = seed();
+  const proof = await proveCabSeed(reader(tables), x);
+  if (proof.vin !== vin || proof.eventId !== "seed" || proof.high !== 12000 || proof.existingReceipt) throw Error("wrong seed");
+  const short = { ...x, snapshot: { ...x.snapshot, html: html.replace(vin, "AB-1234567") } };
+  if ((await proveCabSeed(reader(tables), short)).vin) throw Error("chassis label promoted");
+  x.depth.buyer = null;
+  await refuses(proveCabSeed(reader(tables), x));
+  x.depth.outcome = "reserve_not_met";
+  x.depth.postAuctionSale = { kind: "post_auction_sale", price: 22000, occurred_at: null };
+  await proveCabSeed(reader(tables), x);
+  for (const edit of [{ digest: "99".repeat(32) }, { expectedSnapshot: "other" }, { eventId: "other" },
+    { lot: lot.toLowerCase() }, { make: "Not Ford" }, { vin: vin.replace("T", "A") },
+    { snapshot: { ...x.snapshot, html: html.replace("<h1>1993", "<h1>1994") } },
+    { snapshot: { ...x.snapshot, html: html + "<dt>VIN</dt><dd>" + vin + "</dd>" } },
+    { snapshot: { ...x.snapshot, fetched_at: "2026-07-05T19:21:10Z" } }]) {
+    await refuses(proveCabSeed(reader(tables), { ...x, ...edit }));
+  }
+  for (const change of [{ bidCount: 3 }, { amount: 22000 }, { outcome: "cancelled" as const },
+    { comments: [x.depth.comments[0], x.depth.comments[0]] }]) {
+    await refuses(proveCabSeed(reader(tables), { ...x, depth: { ...x.depth, ...change } }));
+  }
+});
+
+Deno.test("ambiguous, owned, settled, stale or competing backfill records fail closed", async () => {
+  const { x, v, e, tables } = seed();
+  for (const patch of [{ vin }, { listing_url: old }, { sale_price: 12000 }, { high_bid: 11000 }, { uploaded_by: "user" },
+    { owner_id: "user" }, { sale_status: "sold" }, { discovery_url: old }, { is_public: false }, { auction_outcome: "sold" },
+    { image_count: 7 }, { auction_end_date: closed }, { model: "Ranger" }, { merged_into_vehicle_id: "other" }]) {
+    await refuses(proveCabSeed(reader({ ...tables, vehicles: [{ ...v, ...patch }] }), x));
+  }
+  for (const patch of [{ event_status: "sold" }, { current_price: "10000" }, { source_listing_id: "other" },
+    { source_url: old }, { extractor_version: "new" }, { final_price: 9000 }, { price_basis_conflict: true }]) {
+    await refuses(proveCabSeed(reader({ ...tables, vehicle_events: [{ ...e, ...patch }] }), x));
+  }
+  const obs = { id: "prior", vehicle_id: v.id, observed_at: fetched, source_url: url, source_identifier: lot,
+    kind: "listing", extraction_method: "dom_parse" };
+  const prior = await proveCabSeed(reader({ ...tables, vehicle_observations: [obs] }), x);
+  if (prior.existingReceipt !== obs.id) throw Error("wrong receipt");
+  const conflicts: Tables[] = [{ vehicles: [v, { ...v, id: "other", listing_url: url + "/" }] },
+    { vehicle_events: [e, { ...e, id: "other", vehicle_id: "other" }] },
+    { auction_events: [{ vehicle_id: "other", source_url: url }] }, { vehicle_user_permissions: [{ vehicle_id: v.id, is_active: true }] },
+    { record_quarantine: [{ tbl: "vehicle_events", row_id: e.id }] }, { vehicle_observations: [{ ...obs, is_superseded: true }] }];
+  for (const changes of conflicts) await refuses(proveCabSeed(reader({ ...tables, ...changes }), x));
+  await refuses(proveCabSeed(reader(tables, "vehicles"), x));
+});
+
+Deno.test("resume a pinned backfill after clock, event, or auction only through the preserved original episode", async () => {
+  const { x, e, tables, v } = seed();
+  const proof = await proveCabSeed(reader(tables), x);
+  const observation = { id: "receipt", vehicle_id: v.id, observed_at: fetched, source_url: url, source_identifier: lot,
+    kind: "listing", extraction_method: "dom_parse" };
+  const mid = { ...e, id: "replacement", ended_at: x.depth.endedAt,
+    metadata: { ...e.metadata, clock_locked_by_supersession: { fields: ["ended_at"], superseded_row_id: "history" } } };
+  const rows: Tables = { ...tables, vehicle_observations: [observation] };
+  const db = { from: (table: string) => reader(rows).from(table), rpc: (writer: string, arg: any) => {
+    if (writer !== "supersede_vehicle_event_episode" || arg.p_event_id !== e.id ||
+        arg.p_corrections.ended_at.expected !== null || arg.p_corrections.ended_at.value !== mid.ended_at ||
+        arg.p_source.observation_id !== observation.id) throw Error("wrong supersession");
+    rows.vehicle_events = [mid];
+    rows.superseded_rows = [{ id: "history", source_table: "vehicle_events", row_id: e.id, row_data: e,
+      source: { ...arg.p_source, writer, replacement_event_id: mid.id } }];
+    return { data: { status: "superseded", replacement_event_id: mid.id, superseded_row_id: "history" } };
+  } };
+  const pinned = await retainCabSeed(db, proof, observation.id);
+  if (!pinned.replaced || pinned.closed || pinned.eventId !== mid.id) throw Error("wrong intermediate episode");
+  const noWrite = { ...db, rpc: () => { throw Error("repeated supersession"); } };
+  rows.vehicles = [{ ...v, image_count: 7 }];
+  await retainCabSeed(noWrite, await proveCabSeed(db, x), observation.id);
+  await refuses(retainCabSeed(noWrite, pinned, "foreign"));
+  const projected = { ...mid, event_status: "sold", sold_at: mid.ended_at, current_price: 19000, final_price: 19000,
+    extraction_source: "carsandbids_snapshot", bid_count: 2, metadata: { ...mid.metadata, auction_observation_id: observation.id,
+      seed_snapshot_id: x.snapshot.id, html_sha256: digest } };
+  rows.vehicle_events = [projected];
+  if (!(await proveCabSeed(db, x)).closed) throw Error("missing projected episode");
+  const written = { id: "auction", vehicle_id: v.id, source_url: url, source_listing_id: lot, source: "cars_and_bids",
+    outcome: "sold", auction_end_date: mid.ended_at, total_bids: 2, high_bid: 19000, winning_bid: 19000,
+    raw_data: { seed_event_id: mid.id, seed_snapshot_id: x.snapshot.id } };
+  rows.auction_events = [written];
+  if ((await proveCabSeed(db, x)).auctionId !== written.id) throw Error("missing auction");
+  const history = rows.superseded_rows[0];
+  const invalid: Tables[] = [{ superseded_rows: [] }, { superseded_rows: [{ ...history, restored_at: "today" }] },
+    { superseded_rows: [{ ...history, row_data: { ...e, current_price: 13000 } }] },
+    { vehicle_events: [{ ...projected, current_price: 20000 }] }, { vehicle_observations: [] },
+    { auction_events: [{ ...written, raw_data: {} }] }, { auction_events: [{ ...written, total_bids: 4 }] }];
+  for (const change of invalid) {
+    await refuses(proveCabSeed(reader({ ...rows, ...change }), x));
+  }
 });

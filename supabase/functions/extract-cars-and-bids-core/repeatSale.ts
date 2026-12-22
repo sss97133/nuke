@@ -201,6 +201,176 @@ function laterUnsold(v: any, e: any, a: any, day: string) {
     sameClock(e.ended_at, a.auction_end_date) && e.ended_at.slice(0, 10) > day && Date.parse(e.ended_at) < Date.now();
 }
 
+function lotUrls(url: string) {
+  return [url, url.toLowerCase()].flatMap(u => [u, u.replace("://", "://www.")])
+    .flatMap(u => [u, u + "/"]);
+}
+
+async function checkCustody(db: DB, vehicleId: string, ids: string[]) {
+  await Promise.all([
+    absent(db.from("record_quarantine").select("row_id").in("tbl", ["vehicles", "vehicle_events", "auction_events"])
+      .in("row_id", ids).is("released_at", null), "quarantine"),
+    absent(db.from("vehicle_user_permissions").select("vehicle_id").eq("vehicle_id", vehicleId).eq("is_active", true), "permission"),
+    absent(db.from("ownership_verifications").select("vehicle_id").eq("vehicle_id", vehicleId), "verification"),
+    absent(db.from("organization_vehicles").select("vehicle_id").eq("vehicle_id", vehicleId)
+      .or("linked_by_user_id.not.is.null,user_confirmed.eq.true"), "organization claim"),
+    absent(db.from("deal_jackets").select("vehicle_id").eq("vehicle_id", vehicleId), "deal"),
+    absent(db.from("vehicle_contributors").select("vehicle_id").eq("vehicle_id", vehicleId), "contributor"),
+  ]);
+}
+
+// A discovery backfill can already own this exact lot before the full
+// extractor has seen its page. This is a close of the original event, not
+// a second auction on a matching VIN. Never use a 23505 as identity proof.
+export async function proveCabSeed(db: DB, x: Omit<RepeatInput, "sellerType" | "vin"> & {
+  eventId: string; vin?: string | null;
+}) {
+  const { vehicleId, eventId, url, lot, year, make, model, snapshot: s, depth: d } = x;
+  const title = [year, make, model].join(" ");
+  const headings = [...s.html.matchAll(/<h1\b[^>]*>([^<]+)<\/h1>/gi)];
+  const labels = [...s.html.matchAll(/<dt>VIN<\/dt>\s*<dd[^>]*>\s*([A-Z0-9-]+)\s*<\/dd>/gi)];
+  const printed = labels[0]?.[1];
+  // Short and hyphenated chassis labels stay on the page. A fallback
+  // match in a comment must never supply a VIN to a blank profile.
+  const vin = printed && /^[A-HJ-NPR-Z0-9]{17}$/.test(printed) ? printed : null;
+  if (!s.id || s.id !== x.expectedSnapshot || !/^[a-f0-9]{64}$/.test(x.digest) || s.html_sha256 !== x.digest ||
+      s.platform !== "carsandbids" || s.fetch_method !== "firecrawl" || s.http_status !== 200 ||
+      s.listing_url.replace(/\/$/, "") !== url || url.split("/")[4] !== lot ||
+      !/^https:\/\/carsandbids\.com\/auctions\/[A-Za-z0-9]{8}\/[a-zA-Z0-9-]+$/.test(url) ||
+      !s.html.includes('href="' + url + '#" class="auctions-toggle ') ||
+      !year || !make || !model || headings.length !== 1 || textOf(headings[0][1]) !== title ||
+      labels.length !== 1 || [...s.html.matchAll(/<dt>VIN<\/dt>/gi)].length !== 1 ||
+      (vin ? x.vin !== vin : !/^(?=.*[0-9])[A-Z0-9-]{5,16}$/.test(printed))) {
+    throw new CabMatchConflict("Unverified C&B backfill page");
+  }
+  const bids = d.comments.filter(c => c.bidAmount != null);
+  const close = Date.parse(d.endedAt ?? "");
+  if (!(Math.min(Date.now(), Date.parse(s.fetched_at)) > close + 3600000) ||
+      !(d.outcome === "sold" ? d.buyer && !d.postAuctionSale : d.outcome === "reserve_not_met" && !d.buyer) ||
+      !d.seller?.name || d.seller.profileUrl !== "https://carsandbids.com/user/" + encodeURIComponent(d.seller.name) ||
+      !d.amount || d.amount <= 0 || !bids.length || bids.length !== d.bidCount ||
+      bids.some(b => !b.id || !b.postedAt || !(Date.parse(b.postedAt) <= close + 60000)) ||
+      new Set(d.comments.map(c => c.id)).size !== d.comments.length ||
+      Math.max(...bids.map(b => b.bidAmount!)) !== d.amount) {
+    throw new CabMatchConflict("Incomplete C&B backfill close");
+  }
+  const variants = lotUrls(url);
+  const keys = [lot, lot.toLowerCase()];
+  const [v, current, receipt, auction] = await Promise.all([
+    unique(db.from("vehicles")
+      .select("id,vin,year,make,model,listing_title,listing_url,discovery_url,discovery_source,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,owner_id,user_id,created_by_user_id,owner_shop_id,uploaded_by,ownership_verified,auction_end_date,high_bid,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status,reserve_status,import_metadata,image_count")
+      .in("listing_url", variants).is("deleted_at", null), "backfill vehicle"),
+    unique(db.from("vehicle_events")
+      .select("id,vehicle_id,source_listing_id,source_url,source_platform,event_type,event_status,metadata,extraction_source,extractor_version,extraction_method,current_price,bid_count,final_price,ended_at,sold_at,duplicate_of_event_id,merged_from_vehicle_id,identity_check,sale_truth_role,source_suspect,price_basis_conflict")
+      .eq("vehicle_id", vehicleId), "backfill event"),
+    unique(db.from("vehicle_observations")
+      .select("id,vehicle_id,source_identifier,source_url,is_superseded,extraction_method,observed_at,kind")
+      .eq("vehicle_id", vehicleId), "backfill observation", true),
+    unique(db.from("auction_events")
+      .select("id,vehicle_id,source,source_url,source_listing_id,outcome,auction_end_date,high_bid,winning_bid,total_bids,raw_data,duplicate_of,merged_from_vehicle_id")
+      .eq("vehicle_id", vehicleId), "backfill auction", true),
+  ]);
+  const replaced = current.id !== eventId;
+  const closed = replaced && current.event_status === d.outcome;
+  let e = current;
+  if (replaced) {
+    // Resume only from the actual retirement receipt, never from a
+    // lookalike row, a restored episode, or a marker in metadata alone.
+    const history = await unique(db.from("superseded_rows").select("id,row_data,source")
+      .eq("source_table", "vehicle_events").eq("row_id", eventId).is("restored_at", null), "backfill history");
+    const link = history.source;
+    const lock = current.metadata?.clock_locked_by_supersession;
+    if (!receipt || link?.writer !== "supersede_vehicle_event_episode" ||
+        link.basis !== "cab_retained_seed_close_v1" || link.ref !== url || link.replacement_event_id !== current.id ||
+        link.observation_id !== receipt.id || link.snapshot_id !== s.id || link.html_sha256 !== x.digest ||
+        lock?.superseded_row_id !== history.id || lock.fields?.length !== 1 || lock.fields[0] !== "ended_at" ||
+        !sameClock(current.ended_at, d.endedAt!) || current.vehicle_id !== v.id || current.source_url !== url ||
+        current.source_platform !== "cars_and_bids" || current.source_listing_id !== lot ||
+        current.event_type !== "auction" || current.duplicate_of_event_id || current.merged_from_vehicle_id ||
+        current.source_suspect?.length || current.price_basis_conflict || current.identity_check === "mismatch" ||
+        current.sale_truth_role === "duplicate") throw new CabMatchConflict("Conflicting C&B backfill history");
+    e = history.row_data;
+    if (closed) {
+      if (current.metadata?.auction_observation_id !== receipt.id || current.metadata?.seed_snapshot_id !== s.id ||
+          current.metadata?.html_sha256 !== x.digest || current.extraction_source !== "carsandbids_snapshot" ||
+          Number(current.current_price) !== d.amount || current.bid_count !== d.bidCount ||
+          (d.outcome === "sold" ? Number(current.final_price) !== d.amount || !sameClock(current.sold_at, d.endedAt!)
+            : current.final_price != null || current.sold_at)) {
+        throw new CabMatchConflict("Changed C&B backfill result");
+      }
+    } else if (current.event_status !== "active" || current.final_price != null || current.sold_at ||
+        current.extractor_version !== e.extractor_version || Number(current.current_price) !== Number(e.current_price)) {
+      throw new CabMatchConflict("Changed C&B intermediate event");
+    }
+  }
+  if (auction && (!closed || auction.source !== "cars_and_bids" || auction.source_listing_id !== lot ||
+      auction.vehicle_id !== v.id || auction.source_url !== url || auction.duplicate_of || auction.merged_from_vehicle_id ||
+      auction.raw_data?.seed_event_id !== current.id || auction.raw_data?.seed_snapshot_id !== s.id ||
+      auction.outcome !== d.outcome || !sameClock(auction.auction_end_date, d.endedAt!) ||
+      auction.total_bids !== d.bidCount || Number(auction.high_bid) !== d.amount ||
+      (d.outcome === "sold" ? Number(auction.winning_bid) !== d.amount : auction.winning_bid != null))) {
+    throw new CabMatchConflict("Changed C&B backfill auction");
+  }
+  // sync-live-auctions may mark an elapsed timer not_sold. Only accept
+  // that status when the old price really appears in this same bid ledger
+  // and neither a settled vehicle amount nor a closed episode exists.
+  if (v.id !== vehicleId || v.listing_url !== url || v.discovery_url != null || v.discovery_source !== "carsandbids" ||
+      v.vin != null || v.year !== year || v.make !== make || v.model !== model || (v.listing_title && v.listing_title !== title) ||
+      v.status !== "active" || !v.is_public || v.listing_kind !== "vehicle" || v.deleted_at || v.merged_into_vehicle_id ||
+      v.owner_id || v.user_id || v.uploaded_by || v.created_by_user_id || v.owner_shop_id || v.ownership_verified ||
+      (!replaced && v.image_count) || v.import_metadata || v.sale_price != null || v.sold_price != null || v.winning_bid != null ||
+      v.sale_date || v.auction_outcome || v.reserve_status || v.auction_status !== "ended" ||
+      !["ended", "not_sold"].includes(v.sale_status) || !(Math.abs(Date.parse(v.auction_end_date) - close) <= 30 * 60000) ||
+      !bids.some(b => b.bidAmount === Number(v.high_bid))) {
+    throw new CabMatchConflict("Held C&B backfill vehicle");
+  }
+  if (e.id !== eventId || e.vehicle_id !== v.id || e.source_listing_id !== lot || e.source_url !== url ||
+      e.source_platform !== "cars_and_bids" || e.event_type !== "auction" || e.event_status !== "active" ||
+      e.metadata?.title !== title || e.extraction_source !== "extract-cars-and-bids-core" ||
+      e.extractor_version !== "cab-core-backfill:1.0" || e.extraction_method !== "vehicles_backfill" ||
+      Number(e.current_price) !== Number(v.high_bid) || e.final_price != null || e.ended_at || e.sold_at ||
+      e.duplicate_of_event_id || e.merged_from_vehicle_id || e.identity_check === "mismatch" ||
+      e.sale_truth_role === "duplicate" || e.source_suspect?.length || e.price_basis_conflict ||
+      (receipt && (receipt.vehicle_id !== v.id || receipt.kind !== "listing" || receipt.source_identifier !== lot || receipt.source_url !== url ||
+        receipt.is_superseded || receipt.extraction_method !== "dom_parse" || !sameClock(receipt.observed_at, s.fetched_at)))) {
+    throw new CabMatchConflict("Held C&B backfill event");
+  }
+  await Promise.all([
+    onlyClaim(db.from("vehicle_events").select("id").in("source_url", variants), current.id, "event URL"),
+    onlyClaim(db.from("vehicle_events").select("id").in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"])
+      .in("source_listing_id", keys), current.id, "event ID"),
+    onlyClaim(db.from("vehicle_observations").select("id").eq("kind", "listing").in("source_identifier", keys), receipt?.id, "observation"),
+    onlyClaim(db.from("auction_events").select("id").in("source_url", variants), auction?.id, "auction URL"),
+    checkCustody(db, v.id, [v.id, e.id, current.id, auction?.id].filter(Boolean)),
+  ]);
+  return { input: x, eventId: current.id as string, replaced, closed, auctionId: auction?.id as string | undefined,
+    retainedMetadata: current.metadata, vin, high: v.high_bid, saleStatus: v.sale_status, timer: v.auction_end_date,
+    previousMetadata: e.metadata, existingReceipt: receipt?.id as string | undefined };
+}
+
+export async function retainCabSeed(db: DB & { rpc: any }, seed: Awaited<ReturnType<typeof proveCabSeed>>, observationId: string) {
+  if (seed.replaced) {
+    if (seed.existingReceipt !== observationId) throw new CabMatchConflict("Changed C&B backfill observation");
+    return seed;
+  }
+  const x = seed.input;
+  const { data, error } = await db.rpc("supersede_vehicle_event_episode", {
+    p_event_id: x.eventId,
+    p_corrections: { ended_at: { expected: null, value: x.depth.endedAt, precision: "minute" } },
+    p_source: { type: "listing_page", ref: x.url, snapshot_id: x.snapshot.id, html_sha256: x.digest,
+      observation_id: observationId, basis: "cab_retained_seed_close_v1", asserted_by: "extract-cars-and-bids-core" },
+    p_reason: "The native ended page and bid ledger supply the missing end time on this exact open backfill event.",
+  });
+  if (error || data?.status !== "superseded" || !data.replacement_event_id || !data.superseded_row_id) {
+    throw Error("Missing C&B backfill supersession receipt");
+  }
+  const saved = await proveCabSeed(db, x);
+  if (!saved.replaced || saved.eventId !== data.replacement_event_id || saved.existingReceipt !== observationId) {
+    throw new CabMatchConflict("Missing C&B backfill before-image");
+  }
+  return saved;
+}
+
 // Narrow admission for one established native lot on one unclaimed chassis.
 // More complex histories remain held. All lookups are read-only and bounded.
 export async function proveCabRepeat(db: DB, input: RepeatInput) {
@@ -249,22 +419,14 @@ export async function proveCabRepeat(db: DB, input: RepeatInput) {
   }
 
   const keys = [lot, lot.toLowerCase()];
-  const variants = [url, url.toLowerCase()].flatMap(u => [u, u.replace("://", "://www.")])
-    .flatMap(u => [u, u + "/"]);
+  const variants = lotUrls(url);
   await Promise.all([
     absent(db.from("vehicles").select("id").in("listing_url", variants).is("deleted_at", null), "listing URL"),
     onlyClaim(db.from("vehicle_events").select("id").in("source_url", variants), event?.id, "event URL"),
     onlyClaim(db.from("vehicle_events").select("id").in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"])
       .in("source_listing_id", keys), event?.id, "event ID"),
     onlyClaim(db.from("auction_events").select("id").in("source_url", variants), auction?.id, "auction URL"),
-    absent(db.from("record_quarantine").select("row_id").in("tbl", ["vehicles", "vehicle_events", "auction_events"])
-      .in("row_id", [v.id, e.id, a.id, event?.id, auction?.id].filter(Boolean)).is("released_at", null), "quarantine"),
-    absent(db.from("vehicle_user_permissions").select("vehicle_id").eq("vehicle_id", v.id).eq("is_active", true), "permission"),
-    absent(db.from("ownership_verifications").select("vehicle_id").eq("vehicle_id", v.id), "verification"),
-    absent(db.from("organization_vehicles").select("vehicle_id").eq("vehicle_id", v.id)
-      .or("linked_by_user_id.not.is.null,user_confirmed.eq.true"), "organization claim"),
-    absent(db.from("deal_jackets").select("vehicle_id").eq("vehicle_id", v.id), "deal"),
-    absent(db.from("vehicle_contributors").select("vehicle_id").eq("vehicle_id", v.id), "contributor"),
+    checkCustody(db, v.id, [v.id, e.id, a.id, event?.id, auction?.id].filter(Boolean)),
   ]);
   const receipt = await unique(db.from("vehicle_observations")
     .select("id,vehicle_id,source_identifier,source_url,is_superseded,extraction_method,observed_at")
