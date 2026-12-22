@@ -198,6 +198,31 @@ const SECTION_HEADINGS: Record<string, string> = {
   ownership_history: "Ownership History", seller_notes: "Seller Notes",
 };
 
+// A collapsed discussion can omit the site's closing comment. In that case
+// require the main ended bar and the lot's own closed stats to agree. A bid
+// label, a sidebar price or a later agreement cannot establish a reserve miss.
+function matchingReserveStats(html: string, commentsAt: number, band: string): number | null {
+  if (commentsAt < 0 || cabNoReserveBadge(html)) return null;
+  const before = html.slice(0, commentsAt);
+  const marker = '<div id="auction-jump"></div>';
+  const anchor = before.indexOf(marker);
+  if (anchor < 0 || anchor !== before.lastIndexOf(marker)) return null;
+  const firstBar = before.indexOf('<ul class="bid-stats">');
+  if (firstBar < 0 || firstBar >= anchor ||
+      !/<div class="bid-bar\s+ended"><div class="bar-bg\s*">$/.test(before.slice(0, firstBar))) return null;
+  const amount = band.match(/^<li class="ended"><span class="tag d-none">Auction Ended<\/span><span class="value">Bid to <span class="bid-value">\$([1-9]\d{0,2}(?:,\d{3})*)<\/span><\/span><\/li>/)?.[1];
+  if (!amount) return null;
+  const stats = before.slice(anchor + marker.length, anchor + 1500);
+  const title = stats.match(/^<div class="cnb-details-stats\s+ended"><h3>Closed Auction Stats<\/h3><div class="stats-wrap"><h4 class="details-subheading">[^<]*<span[^>]*>Reserve<\/span><\/h4>/);
+  if (!title) return null;
+  const panel = stats.slice(title[0].length);
+  const bidder = panel.match(/^<div class="stats-meta"><div class="current-bid ended(?:\s[^"]*)?"><div class="d-flex bidder\s*"><h4>Reserve not met, bid to<\/h4><\/div>/);
+  if (!bidder) return null;
+  const price = panel.slice(bidder[0].length).match(/^<span class="bid-value"><span class="dollar">\$<\/span>([\d,]+)<\/span><\/div><ul class="stats">/);
+  const value = num(amount);
+  return price?.[1] === amount && Number.isSafeInteger(value) ? value : null;
+}
+
 export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | null = null): CabDepth {
   // Sections
   const sections: CabSection[] = [];
@@ -258,7 +283,9 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
   // The auction site's close notice can survive a later change to "Sold After".
   // A member's comment, an unrelated price or "Bid to" alone proves no reserve result.
   const notices = [...stream.matchAll(/<li data-id="[^"]+" class="system-comment"><div class="content"><div class="message"><p>Reserve not met, bid to \$([\d,]+)<\/p>/gi)];
-  const reserveBid = notices.length === 1 ? num(notices[0][1]) : null;
+  const reserveBid = notices.length === 1 ? num(notices[0][1]) :
+    ended && !postAuctionSale && /Bid to/i.test(bandText) && !stream.includes('class="system-comment"')
+      ? matchingReserveStats(html, cAt, band) : null;
   const reserveClose = ended && reserveBid != null && reserveBid > 0 &&
     (postAuctionSale != null || (/Bid to/i.test(bandText) && displayed === reserveBid)) &&
     !comments.some(c => c.bidAmount != null && c.bidAmount > reserveBid);
