@@ -1,3 +1,4 @@
+import { readCabApiFrame } from "./cabApiFrame.ts";
 import { legacyCabCommentId } from "../_shared/batAuctionRecord.ts";
 import { cabThreadReceipt } from "./cabThread.ts";
 import { textOf, type CabDepth } from "./cabPage.ts";
@@ -47,6 +48,7 @@ interface RepeatInput {
     fetched_at: string; html: string; html_sha256: string;
   };
   pinnedUnsold?: boolean;
+  priorPin?: { id: string; digest: string };
   expectedSnapshot: string;
   digest: string;
 }
@@ -77,8 +79,12 @@ function checkPage(input: RepeatInput) {
   const declared = fields.get("seller type");
   if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin) || fields.get("vin") !== vin ||
       !make || fold(make) !== fold(fields.get("make")) || !baseModel || !headline ||
-      !startsWithModel(headline, year + " " + fold(make) + " " + baseModel) ||
-      !startsWithModel(fold(model) ?? "", baseModel) ||
+      (input.priorPin
+        ? depth.outcome !== "sold" || input.pinnedUnsold || !model ||
+          (s.html.match(/<h1\b/gi)?.length !== 1) ||
+          s.html.match(/<h1\b[^>]*>([^<]+)<\/h1>/i)?.[1]?.trim() !== [year, make, model].join(" ")
+        : !startsWithModel(headline, year + " " + fold(make) + " " + baseModel) ||
+          !startsWithModel(fold(model) ?? "", baseModel)) ||
       !(declared === "Private Party" && sellerType === "private" || declared === "Dealer" && sellerType === "dealer") ||
       !depth.seller?.name || depth.seller.profileUrl !== "https://carsandbids.com/user/" + encodeURIComponent(depth.seller.name)) {
     throw new CabMatchConflict("Unproven C&B repeat identity or seller");
@@ -103,14 +109,32 @@ async function absent(query: any, label: string) {
   if (await unique(query, label, true)) throw new CabMatchConflict("Held C&B " + label);
 }
 
-// Only the earlier sale and, on retry, this exact attempted sale may exist.
-// A third row, a competing owner or a case-folded alias always remains held.
-async function episodes(query: any, url: string) {
-  const { data, error } = await query.limit(3);
+// A second independent archive can account for one previously marked
+// duplicate of the prior sale. It must reference the actual primary,
+// not merely have the same price, vehicle or location.
+function shadowOfPrior(d: any, p: any) {
+  return p?.source_platform === "cars_and_bids" && p?.event_status === "sold" &&
+    p.id && d.id && d.id !== p.id && d.duplicate_of_event_id === p.id && d.sale_truth_role === "duplicate" &&
+    d.vehicle_id === p.vehicle_id && d.source_platform === p.source_platform &&
+    d.source_url === p.source_url && d.source_listing_id == null &&
+    d.event_type === "auction" && d.event_status === "sold" &&
+    d.final_price === p.final_price && d.current_price == null &&
+    d.ended_at == null && Date.parse(d.sold_at) === Math.floor(Date.parse(p.ended_at) / 60000) * 60000 &&
+    !d.merged_from_vehicle_id && !d.source_suspect?.length && !d.price_basis_conflict && d.identity_check !== "mismatch";
+}
+
+async function episodes(query: any, url: string, corroborated = false) {
+  // Read one beyond the maximum admissible size, including on retry.
+  const { data, error } = await query.limit(corroborated ? 4 : 3);
   if (error || !Array.isArray(data)) throw Error("Cannot check C&B repeat episodes");
   const earlier = data.filter(x => x.source_url !== url);
-  if (data.length > 2 || earlier.length !== 1) throw new CabMatchConflict("Ambiguous C&B repeat episodes");
-  return { earlier: earlier[0], current: data.find(x => x.source_url === url) };
+  const primary = earlier.filter(x => !x.duplicate_of_event_id);
+  const shadows = earlier.filter(x => x.duplicate_of_event_id);
+  if (primary.length !== 1 || data.length - earlier.length > 1 || shadows.length > 1 ||
+      (shadows.length && (!corroborated || !shadowOfPrior(shadows[0], primary[0])))) {
+    throw new CabMatchConflict("Ambiguous C&B repeat episodes");
+  }
+  return { earlier: primary[0], current: data.find(x => x.source_url === url), shadowId: shadows[0]?.id };
 }
 
 async function onlyClaim(query: any, expected: string | undefined, label: string) {
@@ -371,6 +395,37 @@ export async function retainCabSeed(db: DB & { rpc: any }, seed: Awaited<ReturnT
   return saved;
 }
 
+// C&B's specification can include a generation omitted from both headlines,
+// or omit the trim both headlines show. Require exact agreement for each
+// field across the two captures, not a looser alias or prefix match.
+async function priorSale(db: DB, x: RepeatInput, v: any, e: any, a: any, shadowId: string | undefined) {
+  const pin = x.priorPin!;
+  const s = await unique(db.from("listing_page_snapshots")
+    .select("id,listing_url,metadata,html,html_sha256,fetched_at")
+    .eq("id", pin.id).eq("success", true).eq("http_status", 200).eq("platform", "carsandbids")
+    .eq("fetch_method", "cab_v2_api"), "prior archive");
+  const { id, url, sha, d } = await readCabApiFrame(s)
+    .catch(() => { throw new CabMatchConflict("Unverified C&B prior archive"); });
+  const title = [x.year, x.make, x.model].join(" ");
+  const close = d?.stats?.auction_end;
+  if (s.id !== pin.id || s.id === x.expectedSnapshot || sha !== pin.digest ||
+      e.source_platform !== "cars_and_bids" || id !== e.source_listing_id ||
+      url !== e.source_url || url !== a.source_url || url !== v.listing_url ||
+      (v.discovery_url != null && v.discovery_url !== url && v.discovery_url !== url.toLowerCase()) ||
+      d?.id !== id || d?.auction_id !== id || d?.status !== "sold" ||
+      d?.listing?.vin !== x.vin || d.listing.year !== x.year || d.listing.make !== x.make ||
+      d.listing.model !== v.model || d.listing.title !== title || v.listing_title?.split(" — ")[0] !== title ||
+      v.created_by_user_id || v.owner_shop_id || e.price_basis_conflict || a.price_basis_conflict ||
+      !(Date.parse(s.fetched_at) > Date.parse(close)) || !(Date.parse(s.fetched_at) < Date.parse(x.depth.endedAt!)) ||
+      ![v.auction_end_date, e.ended_at, e.sold_at, a.auction_end_date].every(t => sameClock(t, close)) ||
+      [e.current_price, a.high_bid, d.stats?.sale_amount, d.stats?.current_bid?.amount].some(n => n !== v.sale_price) ||
+      (v.high_bid != null && v.high_bid !== v.sale_price)) {
+    throw new CabMatchConflict("Conflicting C&B prior archive");
+  }
+  return { snapshot_id: s.id, html_sha256: sha, event_id: e.id, auction_id: a.id, listing_id: id,
+    ...(shadowId && { duplicate_event_id: shadowId }) };
+}
+
 // Narrow admission for one established native lot on one unclaimed chassis.
 // More complex histories remain held. All lookups are read-only and bounded.
 export async function proveCabRepeat(db: DB, input: RepeatInput) {
@@ -378,11 +433,11 @@ export async function proveCabRepeat(db: DB, input: RepeatInput) {
   const { baseModel, declared, day, unsold, headline } = checkPage(input);
   const [v, events, auctions] = await Promise.all([
     unique(db.from("vehicles")
-      .select("id,vin,year,make,model,listing_url,discovery_url,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,owner_id,user_id,uploaded_by,ownership_verified,auction_end_date,high_bid,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status")
+      .select("id,vin,year,make,model,listing_title,listing_url,discovery_url,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,owner_id,user_id,created_by_user_id,owner_shop_id,uploaded_by,ownership_verified,auction_end_date,high_bid,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status")
       .in("vin", [vin, vin.toLowerCase()]).is("deleted_at", null), "repeat vehicle"),
     episodes(db.from("vehicle_events")
       .select("id,metadata,extraction_method,extraction_source,extractor_version,bid_count,comment_count,seller_identifier,seller_external_identity_id,vehicle_id,source_listing_id,source_url,source_platform,event_type,event_status,current_price,price_basis_conflict,final_price,ended_at,sold_at,duplicate_of_event_id,merged_from_vehicle_id,identity_check,sale_truth_role,source_suspect")
-      .eq("vehicle_id", vehicleId), url),
+      .eq("vehicle_id", vehicleId), url, !!input.priorPin),
     episodes(db.from("auction_events")
       .select("id,raw_data,high_bid,price_basis_conflict,total_bids,seller_name,seller_type,vehicle_id,source_listing_id,source_url,source,outcome,winning_bid,auction_end_date,duplicate_of,merged_from_vehicle_id")
       .eq("vehicle_id", vehicleId), url),
@@ -408,7 +463,8 @@ export async function proveCabRepeat(db: DB, input: RepeatInput) {
           fold(e.source_listing_id) === fold(lot)
         : !prior.startsWith("https://bringatrailer.com/listing/")) ||
       a.source !== e.source_platform || a.source_listing_id !== e.source_listing_id ||
-      [v.listing_url, v.discovery_url, a.source_url].some(u => fold(u) !== prior) ||
+      [v.listing_url, a.source_url].some(u => fold(u) !== prior) ||
+      ((!input.priorPin || v.discovery_url != null) && fold(v.discovery_url) !== prior) ||
       (v.auction_outcome && v.auction_outcome !== "sold") || (v.auction_status && v.auction_status !== "sold") ||
       v.sale_status !== "sold" || e.event_type !== "auction" || e.event_status !== "sold" || a.outcome !== "sold" ||
       !(v.sale_price > 0) || a.winning_bid !== v.sale_price || e.final_price !== v.sale_price ||
@@ -418,6 +474,13 @@ export async function proveCabRepeat(db: DB, input: RepeatInput) {
     throw new CabMatchConflict("Unproven prior C&B sale");
   }
 
+  const anchor = input.priorPin ? await priorSale(db, input, v, e, a, events.shadowId) : undefined;
+  const stamped = event?.metadata?.repeat_anchor;
+  if (event && ((!!anchor !== !!stamped) || (anchor &&
+      (Object.keys(stamped).length !== Object.keys(anchor).length ||
+        Object.entries(anchor).some(([k, value]) => stamped[k] !== value))))) {
+    throw new CabMatchConflict("Changed C&B repeat anchor");
+  }
   const keys = [lot, lot.toLowerCase()];
   const variants = lotUrls(url);
   await Promise.all([
@@ -426,7 +489,7 @@ export async function proveCabRepeat(db: DB, input: RepeatInput) {
     onlyClaim(db.from("vehicle_events").select("id").in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"])
       .in("source_listing_id", keys), event?.id, "event ID"),
     onlyClaim(db.from("auction_events").select("id").in("source_url", variants), auction?.id, "auction URL"),
-    checkCustody(db, v.id, [v.id, e.id, a.id, event?.id, auction?.id].filter(Boolean)),
+    checkCustody(db, v.id, [v.id, e.id, a.id, events.shadowId, event?.id, auction?.id].filter(Boolean)),
   ]);
   const receipt = await unique(db.from("vehicle_observations")
     .select("id,vehicle_id,source_identifier,source_url,is_superseded,extraction_method,observed_at")
@@ -437,7 +500,7 @@ export async function proveCabRepeat(db: DB, input: RepeatInput) {
     throw new CabMatchConflict("Conflicting C&B repeat observation");
   }
   verifyContinuation(input, receipt, event, auction);
-  return { declared, existingReceipt: receipt?.id as string | undefined,
+  return { declared, anchor, existingReceipt: receipt?.id as string | undefined,
     eventId: event?.id as string | undefined, auctionId: auction?.id as string | undefined,
     sellerId: event?.seller_external_identity_id as string | undefined };
 }

@@ -157,6 +157,21 @@ Deno.test("a resumed sale requires its exact retained observation, seller, event
   if (first.eventId !== "new" || first.auctionId || first.existingReceipt !== "obs") throw Error("wrong event checkpoint");
   const second = await proveCabRepeat(reader({ ...tables, auction_events: [auction, currentLot] }), x);
   if (second.auctionId !== "newLot" || second.sellerId !== "seller") throw Error("wrong lot checkpoint");
+
+  // An exact retry keeps both source captures, even when the first event
+  // has an explicitly attributed duplicate. Do not silently drop either.
+  const paired = await anchoredFixture();
+  const earlier = { ...paired.tables, vehicle_events: [paired.primary, paired.duplicate] };
+  const { anchor } = await proveCabRepeat(reader(earlier), paired.input);
+  const resumed = (receipt: unknown) => reader({ ...earlier, vehicle_observations: [observation],
+    vehicle_events: [...earlier.vehicle_events, { ...current, metadata: { ...metadata, repeat_anchor: receipt } }],
+    auction_events: [paired.sale, currentLot] });
+  const retained = await proveCabRepeat(resumed(anchor), paired.input);
+  if (retained.auctionId !== "newLot" || retained.anchor?.duplicate_event_id !== "shadow") throw Error("missing original anchor");
+  await refuses(proveCabRepeat(resumed(undefined), paired.input));
+  await refuses(proveCabRepeat(resumed({ ...anchor, snapshot_id: "elsewhere" }), paired.input));
+  await refuses(proveCabRepeat(resumed({ ...anchor, event_id: "another" }), paired.input));
+
   const sameCapture = "2026-07-08T07:23:00.001234-04:00";
   const exact = { ...x, snapshot: { ...x.snapshot, fetched_at: "2026-07-08T11:23:00.001234+00:00" } };
   const equivalent = {
@@ -345,4 +360,74 @@ Deno.test("resume a pinned backfill after clock, event, or auction only through 
   for (const change of invalid) {
     await refuses(proveCabSeed(reader({ ...rows, ...change }), x));
   }
+});
+
+// A retained second source may explain an apparent title/spec mismatch.
+// The stored primary sale and both native VIN specifications must agree.
+async function anchoredFixture(change: Record<string, unknown> = {}) {
+  const title = "1993 Ford Ranger XLT";
+  const listing = { year: 1993, make: "Ford", model: "T6 Ranger", vin, title };
+  const id = prior.source_listing_id;
+  const detail = { id, auction_id: id, status: "sold", listing,
+    stats: { auction_end: closed, sale_amount: 16000, current_bid: { amount: 16000 } }, ...change };
+  const frame = '<!-- cab-v2-api-json:' + id + ' class="bid-bar ended" -->\n<script id="cab-v2-json" type="application/json">' +
+    JSON.stringify({ detail }) + "</script>";
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(frame)));
+  const sha = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  const first = { id: "anchor", listing_url: old, metadata: { auction_id: id, extractor: "cab-api-sync:v2" },
+    html: frame, html_sha256: sha, platform: "carsandbids", fetch_method: "cab_v2_api", http_status: 200,
+    fetched_at: "2025-01-03T11:00:00Z", success: true };
+  const input = { ...capture(), priorPin: { id: first.id, digest: sha },
+    snapshot: { ...capture().snapshot, html: html.replace(">Ranger<", ">T6 Ranger<") } };
+  const primary = { ...event, current_price: 16000, sold_at: closed };
+  const car = { ...owner, model: listing.model, listing_title: title + " — 4x4", auction_end_date: closed, discovery_url: null };
+  const sale = { ...auction, high_bid: 16000 };
+  const duplicate = { ...event, id: "shadow", duplicate_of_event_id: primary.id,
+    sale_truth_role: "duplicate", ended_at: null, sold_at: "2024-01-02T18:12:00Z", source_listing_id: null };
+  const tables = { vehicles: [car], vehicle_events: [primary], auction_events: [sale], listing_page_snapshots: [first] };
+  return { input, tables, first, car, primary, duplicate, sale, listing, detail };
+}
+
+Deno.test("matching pairs of exact auction titles and specifications can account for a generation omitted by the seller", async () => {
+  const { input, tables, first, listing, car, detail } = await anchoredFixture();
+  const proof = await proveCabRepeat(reader(tables), input);
+  if (proof.anchor?.snapshot_id !== first.id || proof.anchor.html_sha256 !== first.html_sha256 ||
+      proof.anchor.event_id !== event.id || proof.anchor.auction_id !== auction.id) throw Error("missing paired intake receipt");
+  await refuses(proveCabRepeat(reader(tables), { ...input, priorPin: undefined }));
+  await refuses(proveCabRepeat(reader(tables), { ...input, pinnedUnsold: true }));
+  await refuses(proveCabRepeat(reader(tables), { ...input, priorPin: { ...input.priorPin, digest } }));
+  for (const html of [input.snapshot.html + "<h1>Another listing</h1>",
+    input.snapshot.html.replace("Ranger XLT", "Ranger XL"), input.snapshot.html.replace("T6 Ranger", "Ranger")]) {
+    await refuses(proveCabRepeat(reader(tables), { ...input, snapshot: { ...input.snapshot, html } }));
+  }
+  for (const bad of [{ html: first.html + " " }, { success: false }, { listing_url: old.toLowerCase() }, { metadata: null },
+    { fetched_at: fetched }, { fetched_at: closed }, { fetch_method: "firecrawl" }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, listing_page_snapshots: [{ ...first, ...bad }] }), input));
+  }
+  for (const bad of [{ discovery_url: url }, { owner_shop_id: "protected" }, { listing_title: "1993 Ford Ranger" },
+    { auction_end_date: fetched }, { high_bid: 5 }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, vehicles: [{ ...car, ...bad }] }), input));
+  }
+  for (const bad of [{ id: lot }, { auction_id: lot }, { status: "reserve_not_met" }, { stats: { ...detail.stats, sale_amount: 7 } },
+    { stats: { ...detail.stats, auction_end: closed.replace("34Z", "34.000001Z") } },
+    { stats: { ...detail.stats, current_bid: { amount: 7 } } },
+    ...[{ model: "Ranger" }, { vin: vin.toLowerCase() }, { title: "1993 Ford Ranger" }, { year: 1992 }, { make: "Other" }]
+      .map(change => ({ listing: { ...listing, ...change } }))]) {
+    const badPair = await anchoredFixture(bad);
+    await refuses(proveCabRepeat(reader(badPair.tables), badPair.input));
+  }
+});
+
+Deno.test("only the attributed minute-resolution duplicate of the corroborated primary can be set aside", async () => {
+  const { input, tables, duplicate, primary } = await anchoredFixture();
+  const rows = { ...tables, vehicle_events: [duplicate, primary] };
+  const proof = await proveCabRepeat(reader(rows), input);
+  if (proof.anchor?.duplicate_event_id !== duplicate.id) throw Error("missing duplicate receipt");
+  for (const bad of [{ source_url: "another" }, { source_listing_id: "another" }, { sale_truth_role: "primary" },
+    { duplicate_of_event_id: null }, { duplicate_of_event_id: "another" }, { sold_at: closed }, { final_price: 100 },
+    { source_suspect: ["amount"] }, { identity_check: "mismatch" }, { price_basis_conflict: true }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, vehicle_events: [{ ...duplicate, ...bad }, primary] }), input));
+  }
+  await refuses(proveCabRepeat(reader({ ...rows, vehicle_events: [...rows.vehicle_events, { ...duplicate, id: "third" }] }), input));
+  await refuses(proveCabRepeat(reader({ ...rows, record_quarantine: [{ tbl: "vehicle_events", row_id: duplicate.id }] }), input));
 });
