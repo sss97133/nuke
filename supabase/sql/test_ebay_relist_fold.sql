@@ -28,13 +28,13 @@ END $$;
 
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year int, make text, model text, trim text, vin text, mileage int, color text,
   interior_color text, transmission text, body_style text, user_id uuid, owner_id uuid, uploaded_by uuid,
-  status text DEFAULT 'discovered', deleted_at timestamptz, merged_into_vehicle_id uuid);
-CREATE TABLE public.vehicle_events (id bigserial PRIMARY KEY, vehicle_id uuid, source_platform text, source_listing_id text, metadata jsonb);
-CREATE TABLE public.vehicle_images (id bigserial PRIMARY KEY, vehicle_id uuid, image_url text, is_superseded boolean);
-CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid, user_id uuid, role text, is_active boolean);
-CREATE TABLE public.vehicle_observations (id bigserial PRIMARY KEY, vehicle_id uuid, kind text, observed_at timestamptz DEFAULT now(),
+  status text DEFAULT 'discovered', deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles(id));
+CREATE TABLE public.vehicle_events (id bigserial PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), source_platform text, source_listing_id text, metadata jsonb);
+CREATE TABLE public.vehicle_images (id bigserial PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), image_url text, is_superseded boolean);
+CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid REFERENCES public.vehicles(id), user_id uuid, role text, is_active boolean);
+CREATE TABLE public.vehicle_observations (id bigserial PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), kind text, observed_at timestamptz DEFAULT now(),
   source_identifier text, extraction_method text, content_text text, structured_data jsonb, is_superseded boolean DEFAULT false);
-CREATE TABLE public.merge_proposals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_a_id uuid NOT NULL, vehicle_b_id uuid NOT NULL,
+CREATE TABLE public.merge_proposals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_a_id uuid NOT NULL REFERENCES public.vehicles(id), vehicle_b_id uuid NOT NULL REFERENCES public.vehicles(id),
   detection_source text NOT NULL, ai_decision text NOT NULL CHECK (ai_decision IN ('MERGE', 'SKIP', 'REVIEW')), ai_confidence numeric,
   ai_reasoning text, preferred_primary text CHECK (preferred_primary IN ('A', 'B')), evidence jsonb,
   status text DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'executed', 'unmerged')), created_at timestamptz DEFAULT now(),
@@ -44,10 +44,10 @@ CREATE TABLE public.merge_proposals (id uuid PRIMARY KEY DEFAULT gen_random_uuid
   UNIQUE (vehicle_a_id, vehicle_b_id));
 CREATE FUNCTION public.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'merge_proposals is append-only here'; END $$;
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON public.merge_proposals FOR EACH ROW EXECUTE FUNCTION public.refuse_change();
-CREATE TABLE public.vehicle_merge_proposals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), primary_vehicle_id uuid, duplicate_vehicle_id uuid,
+CREATE TABLE public.vehicle_merge_proposals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), primary_vehicle_id uuid REFERENCES public.vehicles(id), duplicate_vehicle_id uuid REFERENCES public.vehicles(id),
   match_type text, confidence_score int, match_reasoning jsonb, ai_summary text, recommendation_reason text, status text, detected_by text,
   UNIQUE (primary_vehicle_id, duplicate_vehicle_id));
-CREATE TABLE public.import_queue (id uuid PRIMARY KEY, vehicle_id uuid, status text, next_action text, outcome text, outcome_at timestamptz,
+CREATE TABLE public.import_queue (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), status text, next_action text, outcome text, outcome_at timestamptz,
   outcome_detail jsonb, revision_source text, revision_reason text, revision_detail jsonb, next_attempt_at timestamptz, locked_by text,
   locked_at timestamptz, created_at timestamptz DEFAULT now(), updated_at timestamptz);
 

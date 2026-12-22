@@ -1,3 +1,4 @@
+-- guardrail-allow(testimony-write): record_ebay_relist_reading: appends one merge_proposals row per pair with the reader's decision; propose_listing_vin_merge can only file REVIEW/pending/unverified and a proposal is never updated in place, so the reading is its own row. It never updates or deletes a proposal, and never merges.
 -- fold_ebay_relists: a car relisted on eBay under a new item number is folded into the record that holds its VIN.
 --
 -- WHY. The eBay bulk walk lands a listing from its search summary, which carries no VIN; getItem reads the VIN later. When a
