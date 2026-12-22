@@ -182,6 +182,37 @@ Deno.test("adjacent hidden label, closing bid and later agreement keep distinct 
   eq(read(end("Sold for")+notice), ["sold",8100,null]);
 });
 
+Deno.test("the closed lot's own matching stats prove a reserve miss when discussion is truncated", () => {
+  const title = '<h1>Example</h1><h2>Coupe</h2>';
+  const bar = '<div class="bid-bar  ended"><div class="bar-bg "><ul class="bid-stats"><li class="ended">' +
+    '<span class="tag d-none">Auction Ended</span><span class="value">Bid to <span class="bid-value">$15,100</span></span></li></ul></div></div>';
+  const panel = '<div id="auction-jump"></div><div class="cnb-details-stats  ended"><h3>Closed Auction Stats</h3>' +
+    '<div class="stats-wrap"><h4 class="details-subheading">Example · <span title="Reserve auctions">Reserve</span></h4>' +
+    '<div class="stats-meta"><div class="current-bid ended d-flex flex-column flex-shrink-1 ">' +
+    '<div class="d-flex bidder "><h4>Reserve not met, bid to</h4></div>' +
+    '<span class="bid-value"><span class="dollar">$</span>15,100</span></div><ul class="stats"></ul></div></div></div>';
+  const comments = '<div class="cnb-details-comments comments">';
+  const read = (html: string) => {
+    const d = parseCabDepth(html, new Date("2026-12-22"), "KPy1pEvV");
+    return [d.outcome, d.amount, d.postAuctionSale?.price ?? null];
+  };
+  const full = title + bar + panel + comments;
+  eq(read(full), ["reserve_not_met",15100,null]);
+  for (const html of [
+    title + bar + comments, title + bar + comments + panel, title + bar + panel + panel + comments,
+    title + bar + panel.replace("15,100","15,101") + comments,
+    title + bar + panel.replace('<div class="stats-meta">', '<div class="stats-meta">Other</div><div class="stats-meta">') + comments,
+    full.replace("current-bid ended", "current-bid endedElsewhere"),
+    full.replace("Closed Auction Stats","Another Auction"), full.replace("current-bid ended","current-bid"),
+    full.replace("Reserve not met, bid to","Current Bid"), full.replace(">Reserve<",">No Reserve<"),
+    full.replace('class="bid-bar  ended"', 'class="bid-bar mini ended"'),
+    full.replace("<h2>",'<h2><span class="cnb-nr-tag">No Reserve</span>'),
+    full + '<li data-id="9999" class="system-comment"><div class="content"><div class="message"><p>Reserve not met, bid to $9,900</p></div></div></li>',
+  ]) eq(read(html), ["ended",15100,null]);
+  eq(read(full.replace("Bid to","Sold After for")), ["ended",null,15100]);
+  eq(read(full.replace("Bid to","Sold for")), ["sold",15100,null]);
+});
+
 Deno.test("no reserve comes only from this car's heading badge", () => {
   const tag = '<span title="No reserve auctions" class="cnb-nr-tag ">No Reserve</span>';
   const title = "<h1>Audi S5</h1>";
