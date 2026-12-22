@@ -256,17 +256,61 @@ export async function proveCabSeed(db: DB, x: Omit<RepeatInput, "sellerType" | "
   }
   const variants = lotUrls(url);
   const keys = [lot, lot.toLowerCase()];
-  const [v, e, receipt] = await Promise.all([
+  const [v, current, receipt, auction] = await Promise.all([
     unique(db.from("vehicles")
       .select("id,vin,year,make,model,listing_title,listing_url,discovery_url,discovery_source,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,owner_id,user_id,created_by_user_id,owner_shop_id,uploaded_by,ownership_verified,auction_end_date,high_bid,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status,reserve_status,import_metadata,image_count")
       .in("listing_url", variants).is("deleted_at", null), "backfill vehicle"),
     unique(db.from("vehicle_events")
-      .select("id,vehicle_id,source_listing_id,source_url,source_platform,event_type,event_status,metadata,extraction_source,extractor_version,extraction_method,current_price,final_price,ended_at,sold_at,duplicate_of_event_id,merged_from_vehicle_id,identity_check,sale_truth_role,source_suspect,price_basis_conflict")
+      .select("id,vehicle_id,source_listing_id,source_url,source_platform,event_type,event_status,metadata,extraction_source,extractor_version,extraction_method,current_price,bid_count,final_price,ended_at,sold_at,duplicate_of_event_id,merged_from_vehicle_id,identity_check,sale_truth_role,source_suspect,price_basis_conflict")
       .eq("vehicle_id", vehicleId), "backfill event"),
     unique(db.from("vehicle_observations")
       .select("id,vehicle_id,source_identifier,source_url,is_superseded,extraction_method,observed_at,kind")
       .eq("vehicle_id", vehicleId), "backfill observation", true),
+    unique(db.from("auction_events")
+      .select("id,vehicle_id,source,source_url,source_listing_id,outcome,auction_end_date,high_bid,winning_bid,total_bids,raw_data,duplicate_of,merged_from_vehicle_id")
+      .eq("vehicle_id", vehicleId), "backfill auction", true),
   ]);
+  const replaced = current.id !== eventId;
+  const closed = replaced && current.event_status === d.outcome;
+  let e = current;
+  if (replaced) {
+    // Resume only from the actual retirement receipt, never from a
+    // lookalike row, a restored episode, or a marker in metadata alone.
+    const history = await unique(db.from("superseded_rows").select("id,row_data,source")
+      .eq("source_table", "vehicle_events").eq("row_id", eventId).is("restored_at", null), "backfill history");
+    const link = history.source;
+    const lock = current.metadata?.clock_locked_by_supersession;
+    if (!receipt || link?.writer !== "supersede_vehicle_event_episode" ||
+        link.basis !== "cab_retained_seed_close_v1" || link.ref !== url || link.replacement_event_id !== current.id ||
+        link.observation_id !== receipt.id || link.snapshot_id !== s.id || link.html_sha256 !== x.digest ||
+        lock?.superseded_row_id !== history.id || lock.fields?.length !== 1 || lock.fields[0] !== "ended_at" ||
+        !sameClock(current.ended_at, d.endedAt!) || current.vehicle_id !== v.id || current.source_url !== url ||
+        current.source_platform !== "cars_and_bids" || current.source_listing_id !== lot ||
+        current.event_type !== "auction" || current.duplicate_of_event_id || current.merged_from_vehicle_id ||
+        current.source_suspect?.length || current.price_basis_conflict || current.identity_check === "mismatch" ||
+        current.sale_truth_role === "duplicate") throw new CabMatchConflict("Conflicting C&B backfill history");
+    e = history.row_data;
+    if (closed) {
+      if (current.metadata?.auction_observation_id !== receipt.id || current.metadata?.seed_snapshot_id !== s.id ||
+          current.metadata?.html_sha256 !== x.digest || current.extraction_source !== "carsandbids_snapshot" ||
+          Number(current.current_price) !== d.amount || current.bid_count !== d.bidCount ||
+          (d.outcome === "sold" ? Number(current.final_price) !== d.amount || !sameClock(current.sold_at, d.endedAt!)
+            : current.final_price != null || current.sold_at)) {
+        throw new CabMatchConflict("Changed C&B backfill result");
+      }
+    } else if (current.event_status !== "active" || current.final_price != null || current.sold_at ||
+        current.extractor_version !== e.extractor_version || Number(current.current_price) !== Number(e.current_price)) {
+      throw new CabMatchConflict("Changed C&B intermediate event");
+    }
+  }
+  if (auction && (!closed || auction.source !== "cars_and_bids" || auction.source_listing_id !== lot ||
+      auction.vehicle_id !== v.id || auction.source_url !== url || auction.duplicate_of || auction.merged_from_vehicle_id ||
+      auction.raw_data?.seed_event_id !== current.id || auction.raw_data?.seed_snapshot_id !== s.id ||
+      auction.outcome !== d.outcome || !sameClock(auction.auction_end_date, d.endedAt!) ||
+      auction.total_bids !== d.bidCount || Number(auction.high_bid) !== d.amount ||
+      (d.outcome === "sold" ? Number(auction.winning_bid) !== d.amount : auction.winning_bid != null))) {
+    throw new CabMatchConflict("Changed C&B backfill auction");
+  }
   // sync-live-auctions may mark an elapsed timer not_sold. Only accept
   // that status when the old price really appears in this same bid ledger
   // and neither a settled vehicle amount nor a closed episode exists.
@@ -274,7 +318,7 @@ export async function proveCabSeed(db: DB, x: Omit<RepeatInput, "sellerType" | "
       v.vin != null || v.year !== year || v.make !== make || v.model !== model || (v.listing_title && v.listing_title !== title) ||
       v.status !== "active" || !v.is_public || v.listing_kind !== "vehicle" || v.deleted_at || v.merged_into_vehicle_id ||
       v.owner_id || v.user_id || v.uploaded_by || v.created_by_user_id || v.owner_shop_id || v.ownership_verified ||
-      v.image_count || v.import_metadata || v.sale_price != null || v.sold_price != null || v.winning_bid != null ||
+      (!replaced && v.image_count) || v.import_metadata || v.sale_price != null || v.sold_price != null || v.winning_bid != null ||
       v.sale_date || v.auction_outcome || v.reserve_status || v.auction_status !== "ended" ||
       !["ended", "not_sold"].includes(v.sale_status) || !(Math.abs(Date.parse(v.auction_end_date) - close) <= 30 * 60000) ||
       !bids.some(b => b.bidAmount === Number(v.high_bid))) {
@@ -292,16 +336,39 @@ export async function proveCabSeed(db: DB, x: Omit<RepeatInput, "sellerType" | "
     throw new CabMatchConflict("Held C&B backfill event");
   }
   await Promise.all([
-    onlyClaim(db.from("vehicle_events").select("id").in("source_url", variants), eventId, "event URL"),
+    onlyClaim(db.from("vehicle_events").select("id").in("source_url", variants), current.id, "event URL"),
     onlyClaim(db.from("vehicle_events").select("id").in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"])
-      .in("source_listing_id", keys), eventId, "event ID"),
+      .in("source_listing_id", keys), current.id, "event ID"),
     onlyClaim(db.from("vehicle_observations").select("id").eq("kind", "listing").in("source_identifier", keys), receipt?.id, "observation"),
-    absent(db.from("auction_events").select("id").eq("vehicle_id", v.id), "existing auction"),
-    absent(db.from("auction_events").select("id").in("source_url", variants), "auction URL"),
-    checkCustody(db, v.id, [v.id, e.id]),
+    onlyClaim(db.from("auction_events").select("id").in("source_url", variants), auction?.id, "auction URL"),
+    checkCustody(db, v.id, [v.id, e.id, current.id, auction?.id].filter(Boolean)),
   ]);
-  return { eventId, vin, high: v.high_bid, saleStatus: v.sale_status, timer: v.auction_end_date,
+  return { input: x, eventId: current.id as string, replaced, closed, auctionId: auction?.id as string | undefined,
+    retainedMetadata: current.metadata, vin, high: v.high_bid, saleStatus: v.sale_status, timer: v.auction_end_date,
     previousMetadata: e.metadata, existingReceipt: receipt?.id as string | undefined };
+}
+
+export async function retainCabSeed(db: DB & { rpc: any }, seed: Awaited<ReturnType<typeof proveCabSeed>>, observationId: string) {
+  if (seed.replaced) {
+    if (seed.existingReceipt !== observationId) throw new CabMatchConflict("Changed C&B backfill observation");
+    return seed;
+  }
+  const x = seed.input;
+  const { data, error } = await db.rpc("supersede_vehicle_event_episode", {
+    p_event_id: x.eventId,
+    p_corrections: { ended_at: { expected: null, value: x.depth.endedAt, precision: "minute" } },
+    p_source: { type: "listing_page", ref: x.url, snapshot_id: x.snapshot.id, html_sha256: x.digest,
+      observation_id: observationId, basis: "cab_retained_seed_close_v1", asserted_by: "extract-cars-and-bids-core" },
+    p_reason: "The native ended page and bid ledger supply the missing end time on this exact open backfill event.",
+  });
+  if (error || data?.status !== "superseded" || !data.replacement_event_id || !data.superseded_row_id) {
+    throw Error("Missing C&B backfill supersession receipt");
+  }
+  const saved = await proveCabSeed(db, x);
+  if (!saved.replaced || saved.eventId !== data.replacement_event_id || saved.existingReceipt !== observationId) {
+    throw new CabMatchConflict("Missing C&B backfill before-image");
+  }
+  return saved;
 }
 
 // Narrow admission for one established native lot on one unclaimed chassis.

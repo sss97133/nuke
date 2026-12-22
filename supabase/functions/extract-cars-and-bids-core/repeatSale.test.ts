@@ -1,4 +1,4 @@
-import { inspectRepeatThread, proveCabRepeat, proveCabSeed, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
+import { inspectRepeatThread, proveCabRepeat, proveCabSeed, retainCabSeed, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
 import { sellerTypeRow } from "../_shared/sellerType.ts";
 import type { CabDepth } from "./cabPage.ts";
 
@@ -302,4 +302,47 @@ Deno.test("ambiguous, owned, settled, stale or competing backfill records fail c
     { record_quarantine: [{ tbl: "vehicle_events", row_id: e.id }] }, { vehicle_observations: [{ ...obs, is_superseded: true }] }];
   for (const changes of conflicts) await refuses(proveCabSeed(reader({ ...tables, ...changes }), x));
   await refuses(proveCabSeed(reader(tables, "vehicles"), x));
+});
+
+Deno.test("resume a pinned backfill after clock, event, or auction only through the preserved original episode", async () => {
+  const { x, e, tables, v } = seed();
+  const proof = await proveCabSeed(reader(tables), x);
+  const observation = { id: "receipt", vehicle_id: v.id, observed_at: fetched, source_url: url, source_identifier: lot,
+    kind: "listing", extraction_method: "dom_parse" };
+  const mid = { ...e, id: "replacement", ended_at: x.depth.endedAt,
+    metadata: { ...e.metadata, clock_locked_by_supersession: { fields: ["ended_at"], superseded_row_id: "history" } } };
+  const rows: Tables = { ...tables, vehicle_observations: [observation] };
+  const db = { from: (table: string) => reader(rows).from(table), rpc: (writer: string, arg: any) => {
+    if (writer !== "supersede_vehicle_event_episode" || arg.p_event_id !== e.id ||
+        arg.p_corrections.ended_at.expected !== null || arg.p_corrections.ended_at.value !== mid.ended_at ||
+        arg.p_source.observation_id !== observation.id) throw Error("wrong supersession");
+    rows.vehicle_events = [mid];
+    rows.superseded_rows = [{ id: "history", source_table: "vehicle_events", row_id: e.id, row_data: e,
+      source: { ...arg.p_source, writer, replacement_event_id: mid.id } }];
+    return { data: { status: "superseded", replacement_event_id: mid.id, superseded_row_id: "history" } };
+  } };
+  const pinned = await retainCabSeed(db, proof, observation.id);
+  if (!pinned.replaced || pinned.closed || pinned.eventId !== mid.id) throw Error("wrong intermediate episode");
+  const noWrite = { ...db, rpc: () => { throw Error("repeated supersession"); } };
+  rows.vehicles = [{ ...v, image_count: 7 }];
+  await retainCabSeed(noWrite, await proveCabSeed(db, x), observation.id);
+  await refuses(retainCabSeed(noWrite, pinned, "foreign"));
+  const projected = { ...mid, event_status: "sold", sold_at: mid.ended_at, current_price: 19000, final_price: 19000,
+    extraction_source: "carsandbids_snapshot", bid_count: 2, metadata: { ...mid.metadata, auction_observation_id: observation.id,
+      seed_snapshot_id: x.snapshot.id, html_sha256: digest } };
+  rows.vehicle_events = [projected];
+  if (!(await proveCabSeed(db, x)).closed) throw Error("missing projected episode");
+  const written = { id: "auction", vehicle_id: v.id, source_url: url, source_listing_id: lot, source: "cars_and_bids",
+    outcome: "sold", auction_end_date: mid.ended_at, total_bids: 2, high_bid: 19000, winning_bid: 19000,
+    raw_data: { seed_event_id: mid.id, seed_snapshot_id: x.snapshot.id } };
+  rows.auction_events = [written];
+  if ((await proveCabSeed(db, x)).auctionId !== written.id) throw Error("missing auction");
+  const history = rows.superseded_rows[0];
+  const invalid: Tables[] = [{ superseded_rows: [] }, { superseded_rows: [{ ...history, restored_at: "today" }] },
+    { superseded_rows: [{ ...history, row_data: { ...e, current_price: 13000 } }] },
+    { vehicle_events: [{ ...projected, current_price: 20000 }] }, { vehicle_observations: [] },
+    { auction_events: [{ ...written, raw_data: {} }] }, { auction_events: [{ ...written, total_bids: 4 }] }];
+  for (const change of invalid) {
+    await refuses(proveCabSeed(reader({ ...rows, ...change }), x));
+  }
 });
