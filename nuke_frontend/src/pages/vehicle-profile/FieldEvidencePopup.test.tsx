@@ -26,6 +26,29 @@ beforeEach(() => {
     { id: 'local-observation', value: 'SOURCE-VIN', confidence: 0.6, source_url: 'https://example.com/listing', source_slug: 'listing-source', observed_at: '2026-10-03T12:00:00Z' },
   ] } };
 });
+it('opens one listing statement on a blank VIN and rechecks the vehicle and read scope', () => {
+  const url = 'https://carsandbids.com/auctions/3xYp1AxQ/1972-example-coupe';
+  const car = { id: 'local-vehicle', year: 1972, listing_kind: 'vehicle', is_public: true,
+    vin: null, listing_url: url, discovery_url: url } as import('./types').Vehicle;
+  const data = fixture.provenance.data = { field: 'vin', vehicle_id: car.id, value: null, evidence: [], observations: [],
+    coverage: { contract: 'field_provenance_aggregate_cap_v1', status: 'complete_current_reader' },
+    identifier_consensus: { kind: 'vin', method: 'identifier_consensus_v1', status: 'weak', canonical_value: null,
+      shared_with_vehicles: 1, values: [{ value: 'CZ572081', value_norm: 'CZ572081', citations: 1, independent_sources: 1,
+        images: 0, evidence_mix: { listing_text: 1 }, text_sources: ['carsandbids'], current_chassis_listing: url, rule_flags: ['no_rule'] }] } };
+  const show = (value = '') => renderToStaticMarkup(<FieldEvidencePopup vehicleId={car.id} field="vin" label="VIN"
+    value={value} listingSubject={car} presentation="citations" />);
+  const html = show();
+  expect(html).toContain('CZ572081');
+  expect(html).toContain('Same number on 1 other record');
+  expect(html).toContain(url);
+  expect(html).not.toContain('no supporting citation');
+  expect(show('existing')).not.toContain('CZ572081');
+  data.vehicle_id = 'stale';
+  expect(show()).not.toContain('CZ572081');
+  fixture.provenance.data = { ...data, vehicle_id: car.id, withheld: true };
+  expect(show()).not.toContain('CZ572081');
+});
+
 it('opens a cited object and quotation immediately without claim drawers or scores', () => {
   fixture.inventory.data.images = [{ id: 'cited-image', image_url: 'https://example.test/physical.jpg' }];
   const row = { id: 'reading', source_image_id: 'cited-image', field_value: 'Stamped text', source_type: 'ai_visual',

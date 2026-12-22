@@ -34,6 +34,15 @@ export interface ImageObservation {
   is_inferred: boolean | null;
 }
 export interface FieldProvenance {
+  identifier_consensus?: {
+    kind: string; method: string; status: string; canonical_value: string | null;
+    citation_summary: string | null; shared_with_vehicles: number;
+    values: {
+      value: string; value_norm: string; independent_sources: number; citations: number; images: number;
+      evidence_mix: Record<string, number>; text_sources: string[] | null; rule_flags: string[] | null;
+      current_chassis_listing?: string;
+    }[];
+  } | null;
   field: string;
   vehicle_id?: string;
   value: string | null;

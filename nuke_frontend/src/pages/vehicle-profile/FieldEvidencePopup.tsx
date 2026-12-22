@@ -26,6 +26,7 @@ import type { EvidenceImage } from './hooks/useVehicleImageEvidence';
 import type { FeedVehicle } from '../../feed/types/feed';
 import { VEHICLE_POPUP_COLUMNS } from '../../components/popups/vehiclePopupColumns';
 import type { Vehicle } from './types';
+import { ListingChassis, listingChassis } from './ListingChassis';
 import './vehicle-evidence.css';
 
 const VehiclePopup = React.lazy(() => import('../../components/popups/VehiclePopup').then(module => ({ default: module.VehiclePopup })));
@@ -45,6 +46,7 @@ interface FieldEvidencePopupProps {
   vinDecode?: Record<string, any> | null;
   context?: ProfileFieldContext;
   presentation?: 'citations';
+  listingSubject?: Vehicle;
 }
 
 /** The selected attribute remains framed by this vehicle; peer matches never replace its evidence. */
@@ -170,7 +172,7 @@ function sourceLabel(sourceType: string): string {
 }
 
 const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
-  field, label, value, vehicleId, evidence, vinDecode, context, presentation,
+  field, label, value, vehicleId, evidence, vinDecode, context, presentation, listingSubject,
 }) => {
   const { closeTop } = usePopup();
   const inventory = useVehicleImageEvidence(vehicleId, context ? field : undefined, field);
@@ -223,6 +225,8 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
   // The value's first click shows the cited object and original quotation.
   // System copies and unrelated area photographs are not additional support.
   if (presentation === 'citations') {
+    const chassis = field === 'vin' && !value && listingSubject?.id === vehicleId && !provenance.error
+      ? listingChassis(listingSubject, provenance.data) : null;
     const correction = provenance.data?.current_correction;
     const readings = claimGroup?.sources.filter(source => source.source_type !== 'system_update') || [];
     const directValueImages = heroFacetImages(facetCited, inventory.data?.citations || []);
@@ -235,6 +239,10 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
     const witnesses = rows.filter(image => imageIds.has(image.id));
     const reports = groupRepeatedReports(provenanceCoverageUnavailable(provenance.data) ? [] : provenance.data?.observations || []);
     return <div className="field-citations" aria-label={`${label} sources`}>
+      {chassis && <article className="field-citations__report">
+        <ListingChassis claim={chassis} />
+        <p>One auction listing reports this number. It does not establish the vehicle’s identity.</p>
+      </article>}
       {correction && <CorrectionReceipt key={`${vehicleId}:${correction.correction_id}`} vehicleId={vehicleId} citation={correction} />}
       {(imagesLoading || claims.loading) && <p role="status">Reading sources…</p>}
       {(imageReadFailed || claims.error) && <p role="status">Some source evidence could not be read.
@@ -294,7 +302,7 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
           </div>
         </article>;
       })}
-      {!correction && !imagesLoading && !claims.loading && !imageReadFailed && !claims.error && witnesses.length === 0 && imageIds.size === 0 && reports.length === 0 &&
+      {!chassis && !correction && !imagesLoading && !claims.loading && !imageReadFailed && !claims.error && witnesses.length === 0 && imageIds.size === 0 && reports.length === 0 &&
         <p>{value ? `“${value}” has no supporting citation in this field’s reader.` : 'This field’s reader has no supporting citation.'}</p>}
       {(field === 'trim' || field === 'engine_type' || field === 'engine_size') && witnesses.length > 0 &&
         <p className="field-citations__note">Lettering identifies what is written on the part. Factory trim and engine specification need their own evidence.</p>}

@@ -22,6 +22,7 @@ import { currentBidEvidenceAmount, endedBidEvidence, isEndedBatBid } from './auc
 import { useProfileRead } from './profileDocument';
 import { ItemList, Row, Rows, valueText } from '../../kit';
 import { priceEvidenceDay } from './priceEvidenceDay';
+import { ListingChassis, listingChassis, type ChassisClaim } from './ListingChassis';
 import type { FacetItem, TokenItems } from '../../kit/types';
 import { FIELD_TOKEN } from './hooks/facetImageCitations';
 
@@ -77,9 +78,10 @@ function PhysicalRecordedValue({ vehicleId, field, label, fallback, fallbackNote
 /** Read every stored field first, then admitted claims from the same owner.
  * A slow or failed source read must not hide the structured stored record. */
 export const StructuredProfileData: React.FC<{ vehicleId: string; isReplica?: boolean | null; canReview?: boolean;
+  chassis?: ChassisClaim | null;
   onInspect?: (field: string, label: string, value: string) => void;
   /** The header's token line items (masthead.token_items), passed from the page's one profile read. */
-  tokenItems?: TokenItems | null }> = ({ vehicleId, isReplica, onInspect, canReview = false, tokenItems = null }) => {
+  tokenItems?: TokenItems | null }> = ({ vehicleId, chassis, isReplica, onInspect, canReview = false, tokenItems = null }) => {
   const [read, setRead] = useState<StructuredRead>(
     { id: vehicleId, status: 'loading', claims: [] });
   const generation = React.useRef(0);
@@ -210,6 +212,8 @@ export const StructuredProfileData: React.FC<{ vehicleId: string; isReplica?: bo
                 onClick={() => onInspect?.(key, STRUCTURED_RECORD_LABELS[key], a.value === null ? '' : `${String(a.value)}${a.unit ? ` ${a.unit}` : ''}`)}>
                 {a.value_status === 'unrecorded' ? 'Inspect evidence' : typeof a.value === 'string' && !a.value.trim() ? 'Inspect evidence' : `${String(a.value)}${a.unit ? ` ${a.unit}` : ''}`}
               </button>}
+                {key === 'vin' && a.value_status === 'unrecorded' && a.value === null &&
+                  chassis?.vehicleId === vehicleId && <ListingChassis claim={chassis} />}
                 {derived?.map(b => <div key={b.property_key} className="vp-structured-record__note">
                   {b.property_key.replaceAll('_', ' ')}: {String(b.value)}{b.unit ? ` ${b.unit}` : ''}
                   {b.record_columns_disagree && ' · Conflicting record values'}
@@ -834,9 +838,11 @@ const VehicleDossierPanel: React.FC = () => {
 
       {/* Info Panel */}
       <div className="vp-dossier-panel">
-        <StructuredProfileData vehicleId={vehicle.id} canReview={!!session?.user} isReplica={vehicle.is_replica} tokenItems={tokenItems} onInspect={(field, label, value) => openPopup(
+        <StructuredProfileData vehicleId={vehicle.id} chassis={vinRead.error ? null : listingChassis(vehicle, vinRead.data)}
+          canReview={!!session?.user} isReplica={vehicle.is_replica} tokenItems={tokenItems} onInspect={(field, label, value) => openPopup(
           <React.Suspense fallback={<p role="status">Reading source…</p>}>
-            <FieldEvidencePopup vehicleId={vehicle.id} field={field} label={label} value={value} presentation="citations" />
+            <FieldEvidencePopup vehicleId={vehicle.id} field={field} label={label} value={value}
+              listingSubject={field === 'vin' ? vehicle : undefined} presentation="citations" />
           </React.Suspense>, label, Math.min(720, window.innerWidth - 24), false,
         )} />
 

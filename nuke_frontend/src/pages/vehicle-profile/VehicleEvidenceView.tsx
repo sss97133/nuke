@@ -9,6 +9,7 @@ import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import './vehicle-evidence.css';
 import { imageCaptureTime } from './auctionSequence';
 import { day } from '../../kit';
+import { ListingChassis, useListingChassis } from './ListingChassis';
 const ObservationTimeline = React.lazy(() => import('./ObservationTimeline'));
 
 const FIELDS = [
@@ -25,6 +26,7 @@ function date(value: string | null | undefined) {
 
 const VehicleEvidenceView: React.FC = () => {
   const { vehicle, leadImageUrl, observationCount } = useVehicleProfile();
+  const chassis = useListingChassis(vehicle);
   const inventory = useVehicleImageEvidence(vehicle?.id);
   const [field, setField] = useState<(typeof FIELDS)[number]['field']>('interior_color');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -33,6 +35,7 @@ const VehicleEvidenceView: React.FC = () => {
   const provenance = useFieldProvenance(vehicle?.id || '', field);
   if (!vehicle) return null;
   const images = inventory.data?.images.filter(image => image.vehicle_id === vehicle.id) || [];
+  const imageCount = inventory.data?.total ?? images.length;
   const withoutCompletion = images.filter(image => !hasImageAnalysis(image));
   const zoned = images.filter(hasImageZone).length;
   const captureDated = images.filter(imageCaptureTime).length;
@@ -66,7 +69,19 @@ const VehicleEvidenceView: React.FC = () => {
       </div>
       <header className="ev-heading">
         <div><div className="ev-label">{vehicle.year} · {vehicle.make}</div><h1>{vehicle.model}{vehicle.body_style ? <span> / {vehicle.body_style}</span> : null}</h1></div>
-        <div className="ev-identity"><span className="ev-label">VEHICLE IDENTITY</span><span>{vehicle.vin || 'VIN unknown'}</span>{inventory.data && <div className="ev-record-counts"><button type="button" onClick={() => document.querySelector('.ev-library')?.scrollIntoView({ block: 'start' })}>{inventory.data.total ?? images.length} images</button><button type="button" onClick={() => document.querySelector('.ev-coverage')?.scrollIntoView({ block: 'center' })}>Image evidence</button><button type="button" onClick={() => { setShowHistory(true); document.querySelector('.ev-history')?.scrollIntoView({ block: 'start' }); }}>{observationCount} observations</button></div>}</div>
+        <div className="ev-identity">
+          <span className="ev-label">VEHICLE IDENTITY</span>
+          {chassis ? <ListingChassis claim={chassis} /> : <span>{vehicle.vin || 'VIN unknown'}</span>}
+          {inventory.data && <div className="ev-record-counts">
+            <button type="button" onClick={() => document.querySelector('.ev-library')?.scrollIntoView({ block: 'start' })}>
+              {imageCount} {imageCount === 1 ? 'image' : 'images'}
+            </button>
+            <button type="button" onClick={() => document.querySelector('.ev-coverage')?.scrollIntoView({ block: 'center' })}>Image evidence</button>
+            <button type="button" onClick={() => { setShowHistory(true); document.querySelector('.ev-history')?.scrollIntoView({ block: 'start' }); }}>
+              {observationCount} {observationCount === 1 ? 'observation' : 'observations'}
+            </button>
+          </div>}
+        </div>
       </header>
       <div className="ev-main-grid">
         <section className="ev-image-section" aria-label="Vehicle images">
