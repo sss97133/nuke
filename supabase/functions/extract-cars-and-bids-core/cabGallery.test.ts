@@ -1,6 +1,6 @@
 import { replayCabGallery } from "../ingest-observation/cabArchiveGallery.ts";
 import { saveCabGallery } from "./cabGallery.ts";
-import { parseCabDepth } from "./cabPage.ts";
+import { cabPhotoKey, parseCabDepth, repeatedSlotAlbum } from "./cabPage.ts";
 
 const listing = "https://carsandbids.com/auctions/AbCd1234/1999-car";
 const earlier = "https://carsandbids.com/auctions/abcd1234/earlier-car";
@@ -222,4 +222,35 @@ Deno.test("after a repeat event exists a changed gallery is read only", async ()
   equal(await saveCabGallery(db, "vehicle", listing, [image(1), image(2)], 2, undefined, true),
     { inserted: 0, landed: 1, error: null });
   equal(batches, []);
+});
+
+Deno.test("duplicate slots preserve the ordered distinct album with all nine anchors and no cross-lot or withdrawn link", async () => {
+  const tag = (n: number) => '<img src="' + image(n, 100) + '">';
+  const numbers = [1,2,3,4,5,6,7,8,9,10,7,11,8];
+  const preview = '<div class="gallery-preview">' + numbers.slice(0, 9).map(tag).join("") + '</div>All Photos (13)';
+  const strip = '<div class="gallery-thumbs">' + numbers.map((n, i) =>
+    '<button aria-label="View image ' + (i+1) + '">' + tag(n) + '</button>').join("") + '</div>';
+  const album = repeatedSlotAlbum(preview + strip, "AbCd1234")!;
+  equal([album.slots, album.photos.length, album.anchors.size], [13, 11, 9]);
+  for (const bad of [preview.replace(tag(1), tag(2)) + strip, preview + strip.replace("image 11", "image 9"),
+    preview + strip.replace(tag(7), tag(7).replace("width=100", "width=200")),
+    preview + strip + '<a href="https://carsandbids.com/auctions/elsewhere/1990-car">' + tag(8) + '</a>']) {
+    equal(repeatedSlotAlbum(bad, "AbCd1234"), null);
+  }
+  const { db, rows, add } = store();
+  const proof = { source_observation_id: "obs", snapshot_id: "page", html_sha256: "a".repeat(64), preview: false,
+    domAnchors: album.anchors, byUrl: new Map(album.photos.map(u => [u, { category: "gallery", photo_id: null }])) };
+  const save = () => saveCabGallery(db, "vehicle", listing, album.photos, album.slots, proof);
+  for (let n = 1; n <= 8; n++) add(image(n), listing);
+  equal(Boolean((await save()).error), true);
+  add(image(9), listing);
+  proof.preview = true;
+  equal(await save(), { inserted: 0, landed: 9, error: null });
+  proof.preview = false;
+  equal(await save(), { inserted: 2, landed: 11, error: null });
+  equal(await save(), { inserted: 0, landed: 11, error: null });
+  equal([rows.length, rows[10].exif_data.snapshot_id, cabPhotoKey(rows[10].image_url)], [11, "page", cabPhotoKey(image(11))]);
+  rows[9].is_superseded = true;
+  equal(Boolean((await save()).error), true);
+  equal(rows.length, 11);
 });

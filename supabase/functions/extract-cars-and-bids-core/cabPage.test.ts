@@ -261,3 +261,32 @@ Deno.test("live and empty subject bars ignore an ended recommendation", () => {
     eq([d.outcome, d.amount], ["active", amount]);
   }
 });
+
+Deno.test("a removed account cannot borrow the next user's identity or another row's bid", () => {
+  const bid = '<li data-id="row" id="comment-row" class="bid "><div class="username">' +
+    '<span class="user">[removed]</span><span class="time" title="February 11, 2020 @ 1:55 PM"></span></div>' +
+    '<div class="content"><dl class="placed-bid "><dd class="bid-value">$5,765</dd></dl></div></li>';
+  const following = '<li data-id="hidden" class="flagged-comment"><a class="user" href="/user/next">next</a></li>';
+  const read = (s: string) => parseCabDepth(s + following, new Date("2020-02-13")).comments;
+  const [b] = read(bid);
+  eq([b.author, b.profileUrl, b.id, b.bidAmount, b.postedAt], ["Unknown", null, "row", 5765, "2020-02-11T18:55:00.000Z"]);
+  for (const bad of [bid.replace("comment-row", "comment-else"), bid.replace("[removed]", "anonymous"),
+    bid.replace("1:55 PM", ""), bid.replace("username", "content"), bid.replace('class="bid "', 'class="comment "')]) {
+    eq(read(bad), []);
+  }
+  const msg = bid.replace('class="bid "', 'class="comment "').replace(/<dl.*<\/dl>/, '<div class="message">Readable</div>');
+  eq(read(msg).map(x => [x.text, x.author, x.bidAmount]), [["Readable", "Unknown", null]]);
+});
+
+Deno.test("photo-only replies bind the actual attachments to one native row and lot", () => {
+  const link = M + "/width=180,quality=70/123abc/attachments/AbCd1234-item.jpeg?t=1";
+  const media = '<div class="attachments"><button aria-label="View image 1"><div><img src="' + link + '"></div></button></div>';
+  const header = '<li data-id="r1" class="comment "><a class="user" href="/user/seller">seller</a>' +
+    '<span class="time" title="February 11, 2020 @ 1:55 PM"></span><div class="message"><ul><li></li></ul></div>';
+  const read = (s: string) => parseCabDepth(header + s + '</li>', new Date("2020-02-13"), "AbCd1234").comments;
+  eq(read(media).map(c => [c.id, c.author, c.text, c.mediaUrls]), [["r1", "seller", "", [link]]]);
+  for (const bad of [media.replace("AbCd1234", "abcd1234"), media.replace("attachments/", "photos/"),
+    media.replace("View image 1", "View image 3"), media.replace(".com/", ".com.example/"), "</li>" + media]) {
+    eq(read(bad), []);
+  }
+});
