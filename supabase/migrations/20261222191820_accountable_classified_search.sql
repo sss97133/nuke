@@ -97,7 +97,8 @@ AS $fn$
       AND (p_year_min IS NULL OR s.year >= p_year_min)
       AND (p_year_max IS NULL OR s.year <= p_year_max)
       AND (nullif(btrim(p_query),'') IS NULL OR strpos(s.search_text, lower(btrim(p_query))) > 0)
-      AND (NOT (coalesce(p_require_running, false) OR coalesce(p_require_driving, false)) OR s.runs_and_drives)
+      -- The older folded flag misses literal phrases such as "running and driving".
+      AND (s.discovery_source IN ('facebook_marketplace','craigslist') OR NOT coalesce(p_require_running, false) OR s.runs_and_drives)
       AND (NOT coalesce(p_exclude_needs_work, false) OR NOT (s.needs_work OR s.parts_or_bait))
       AND (nullif(btrim(p_state), '') IS NULL OR upper(s.state) = upper(btrim(p_state)))
       AND (NOT coalesce(p_photos_only, false) OR s.has_photos AND nullif(btrim(s.primary_image_url), '') IS NOT NULL)
@@ -151,18 +152,24 @@ AS $fn$
       LIMIT 1
     ) v ON true
     WHERE s.classified
+      AND (NOT (coalesce(p_require_running, false) OR coalesce(p_require_driving, false))
+        OR concat_ws(' ',v.listing_title, left(v.description, 20000)) ~* '\y(runs|running|drives|starts)\y')
   ),
   -- Reuse the condition reader, and return bounded, literal phrases from
   -- seller text. A request to trade for a daily driver is not such evidence.
   interpreted AS MATERIALIZED (
     SELECT ep.vehicle_id, ep.listing_event_id, ep.listing_status, ep.last_recorded_at,
       ep.page_id, coalesce(ep.post_id,ep.page_id) AS native_id,
-      public.running_condition_match(ep.headline, true) AS title_match,
+      CASE WHEN ep.headline IS NOT NULL THEN public.running_condition_match(ep.headline, true) END AS title_match,
       public.running_condition_match(left(ep.description, 20000), false) AS body_match,
-      substring(ad.words FROM '(?i)\y(runs (?:good|strong|perfect(?:ly)?|excellent)|drives good|starts and drives)\y') AS extra,
+      substring(ep.headline FROM '(?i)\y(runs (?:good|strong|perfect(?:ly)?|excellent)|drives good|starts and drives|running & driving)\y') AS extra_title,
+      substring(left(ep.description, 20000) FROM '(?i)\y(runs (?:good|strong|perfect(?:ly)?|excellent)|drives good|starts and drives|running & driving)\y') AS extra_body,
       substring(ad.words FROM '(?i)\y((?:starts, )?runs,? (?:and|&) drives|running (?:and|&) driving|starts and drives|drives (?:good|great|well|excellent)|i drive (?:it|this|her)(?: to work| daily| every day)?|driven daily|gets driven (?:almost )?daily)\y') AS driving,
       substring(ad.words FROM '(?i)\y(price (?:is )?firm|firm (?:on price|price)|or best offer|o\.?b\.?o|open to offers|no offers|no haggle|(?:not |non[- ]?)?negotiable)\y') AS terms,
-      substring(ad.words FROM '(?i)\y((?:needs?|will need) (?:some |a |new |front |rear |a new )?(?:tires?|brakes?|brake (?:adjustment|work|pads)|master cylinder|clutch|transmission|engine|motor|battery|work|tlc|towed|to be towed)|(?:must|should) be (?:towed|trailered)|(?:bad|worn|slipping) (?:clutch|transmission)|hard to put in gear|clutch is worn|project (?:truck|car|vehicle)|(?:not |isn[''’]?t )road[ -]?worthy|prone to stalling|overheats|no brakes|parts only|for parts|non[ -]?running|does not (?:drive|run|start))\y') AS repair,
+      -- Strip the negation with the verb so a later positive "needs" still wins.
+      substring(regexp_replace(ad.words,
+        '\y(?:do(?:es)?n[''’]?t|does not|do not|will not|won[''’]?t|no longer|never) (?:currently )?needs?\y',
+        '', 'gi') FROM '(?i)\y((?:needs?|will need) (?:some |a |new |front |rear |a new )?(?:tires?|brakes?|brake (?:adjustment|work|pads)|master cylinder|clutch|transmission|engine|motor|battery|work|tlc|towed|to be towed)|(?:must|should) be (?:towed|trailered)|(?:bad|worn|slipping) (?:clutch|transmission)|hard to put in gear|clutch is worn|project (?:truck|car|vehicle)|(?:not |isn[''’]?t )road[ -]?worthy|prone to stalling|overheats|no brakes|parts only|for parts|non[ -]?running|does not (?:drive|run|start))\y') AS repair,
       substring(ad.words FROM '(?i)\y((?:body|interior|paint) (?:is )?rough|has (?:some )?rust|rust (?:on|in) (?:the )?(?:body|frame|floor|rockers?|fenders?)|no title|salvage title|rebuilt title|bill of sale only|needs paint)\y') AS caution,
       ad.words ~* '\y((?:do(?:es)?n[''’]?t|does not|won[''’]?t|will not|cannot|can[''’]?t|no longer|not|never) (?:currently |yet )?(?:run|runs|drive|drives|start|running|driving|(?:a )?turn[ -]?key|road[ -]?(?:ready|worthy))|(?:won[''’]?t|doesn[''’]?t|does not) (?:shift|move)|(?:trade (?:for|toward)|looking for|want(?:ed)?|seek(?:ing)?) [^.?!]{0,80}(?:runs|drives|running and driving)|(?:used to|last time) (?:runs|drives)|(?:runs|drives) (?:and|&) (?:drives|runs) (?:poorly|bad(?:ly)?|terribly)|(?:must|needs? to|has to|should) be (?:towed|trailered)|yard truck)\y'
         AS contradicted
@@ -179,8 +186,9 @@ AS $fn$
       CASE WHEN NOT i.contradicted
         AND coalesce(i.title_match[1], 'running') = 'running'
         AND coalesce(i.body_match[1], 'running') = 'running'
-        THEN coalesce(i.title_match[2], i.body_match[2], i.extra) END AS claim,
-      CASE WHEN i.title_match[2] IS NOT NULL THEN 'vehicles.listing_title' ELSE 'vehicles.description' END AS cited_from
+        THEN coalesce(i.title_match[2], i.body_match[2], i.extra_title, i.extra_body) END AS claim,
+      CASE WHEN i.title_match[2] IS NOT NULL OR (i.body_match[2] IS NULL AND i.extra_title IS NOT NULL)
+        THEN 'vehicles.listing_title' ELSE 'vehicles.description' END AS cited_from
     FROM interpreted i
   ),
   candidates AS MATERIALIZED (

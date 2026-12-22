@@ -16,11 +16,11 @@ CREATE TABLE scenarios AS
          ELSE 'https://local.craigslist.org/cto/d/heading/'||(8123450+i)||'.html' END AS url,
     CASE WHEN i IN (2,3) THEN '9123456' ELSE (8123450+i)::text END AS native,
     CASE WHEN i IN (2,3) THEN 5500 ELSE 6500 END AS ask, false AS changed
-  FROM generate_series(1,24) AS g(i);
+  FROM generate_series(1,28) AS g(i);
 
 -- Model feed inputs with read-only projections of a single synthetic scenario
 -- table. The test only toggles the fixture timestamp boundary.
-CREATE VIEW vehicles AS SELECT car AS id, NULL::text AS listing_title, NULL::text AS title,
+CREATE VIEW vehicles AS SELECT car AS id, CASE WHEN i=26 THEN 'Runs strong' END AS listing_title, NULL::text AS title,
     CASE i WHEN 1 THEN 'Runs well. I drive it to work. Interior is rough. Open to offers.'
       WHEN 4 THEN 'Not a turn-key car. Will need to be towed.'
       WHEN 5 THEN 'I will trade for a daily driver.'
@@ -32,6 +32,10 @@ CREATE VIEW vehicles AS SELECT car AS id, NULL::text AS listing_title, NULL::tex
       WHEN 21 THEN 'Looking for a car that runs and drives.'
       WHEN 22 THEN 'Runs and drives but it won’t shift.'
       WHEN 23 THEN 'Runs and drives. This is a project car.'
+      WHEN 25 THEN 'Running and driving.'
+      WHEN 26 THEN 'Daily driver.'
+      WHEN 27 THEN 'Runs and drives. Does not need work. Doesn''t need tires.'
+      WHEN 28 THEN 'Runs and drives. Does not need brakes but needs a clutch.'
       ELSE 'Runs and drives. Price firm.' END AS description,
   CASE WHEN changed AND i=18 THEN now() END AS description_generated_at,
   NULL::float8 AS gps_latitude, NULL::float8 AS gps_longitude,
@@ -41,7 +45,7 @@ CREATE VIEW vehicles AS SELECT car AS id, NULL::text AS listing_title, NULL::tex
   NULL::uuid AS merged_into_vehicle_id, CASE WHEN changed AND i=17 THEN 'non_vehicle_item' END AS listing_kind,
   true AS is_for_sale, ask::numeric AS asking_price FROM scenarios;
 
-CREATE VIEW vehicle_valuation_feed AS SELECT car AS vehicle_id,1989 AS year,'Ford'::text AS make,'Test 4x4'::text AS model,
+CREATE VIEW vehicle_valuation_feed AS SELECT car AS vehicle_id,CASE WHEN i>=25 THEN 1999 ELSE 1989 END AS year,'Ford'::text AS make,'Test 4x4'::text AS model,
   NULL::text AS "trim", NULL::int AS mileage, ask::numeric AS display_price, ask::numeric AS asking_price,
   true AS is_for_sale, NULL::text AS sale_status, source AS discovery_source, NULL::text AS city,
   CASE WHEN i=1 THEN 'MO' ELSE 'AZ' END AS state, NULL::text AS listing_location,
@@ -73,7 +77,7 @@ CREATE FUNCTION marketplace_listing_posted_at(jsonb) RETURNS timestamptz LANGUAG
 -- Minimal existing classifier contract. The phrase is verbatim, NULL for an unknown.
 CREATE FUNCTION running_condition_match(t text, p_title boolean) RETURNS text[] LANGUAGE sql AS $$
   SELECT CASE WHEN t ~* 'project car' THEN ARRAY['project','project car']
-    WHEN t ~* 'runs and drives|runs well' THEN ARRAY['running',substring(t FROM '(?i)(runs and drives|runs well)')]
+    WHEN t ~* 'runs and drives|running and driving|runs well' THEN ARRAY['running',substring(t FROM '(?i)(runs and drives|running and driving|runs well)')]
     ELSE ARRAY[NULL::text,NULL::text] END
 $$;
 CREATE FUNCTION canonical_listing_url(u text) RETURNS text LANGUAGE sql AS $$
@@ -105,19 +109,30 @@ BEGIN
     OR r.concern_phrase IS DISTINCT FROM 'Interior is rough' OR r.negotiation_phrase IS DISTINCT FROM 'Open to offers'
     OR r.listing_event_id IS DISTINCT FROM md5('event1')::uuid OR r.native_listing_id IS DISTINCT FROM '8123451'
     THEN RAISE EXCEPTION 'wrong provenance or page %', r; END IF;
-  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,NULL,NULL,NULL,true,true,1,1,
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,1960,1991,NULL,true,true,1,1,
     NULL,'newest',false,NULL,true);
   IF r.vehicle_id<>md5('car2')::uuid OR r.total_count<>2 OR r.running_phrase IS DISTINCT FROM 'Runs and drives'
     OR r.negotiation_phrase IS DISTINCT FROM 'Price firm' THEN RAISE EXCEPTION 'duplicate source identity or offset %', r; END IF;
-  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,NULL,NULL,NULL,true,true,30,0,
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,1960,1991,NULL,true,true,30,0,
     'mo','rank',true,now()-interval '2 hours',true);
   IF r.total_count<>1 OR r.vehicle_id<>md5('car1')::uuid THEN RAISE EXCEPTION 'place/posted/photos filters %', r; END IF;
-  SELECT count(*) INTO n FROM public.search_vehicles_in_band(5000,7000,NULL,NULL,NULL,NULL,true,true,30,0,
+  SELECT count(*) INTO n FROM public.search_vehicles_in_band(5000,7000,NULL,1960,1991,NULL,true,true,30,0,
     'AZ','lowest',true,now()-interval '1 day',false);
   IF n<>0 THEN RAISE EXCEPTION 'a first-seen clock or missing image qualified'; END IF;
-  SELECT count(*) INTO n FROM public.search_vehicles_in_band(5000,7000,ARRAY['craigslist'],NULL,NULL,NULL,true,false,30,0,
+  SELECT count(*) INTO n FROM public.search_vehicles_in_band(5000,7000,ARRAY['craigslist'],1960,1991,NULL,true,false,30,0,
     NULL,'rank',false,NULL,true) WHERE needs_work AND concern_phrase='Needs front tires';
   IF n<>1 THEN RAISE EXCEPTION 'a relaxed repair filter must retain the seller caveat'; END IF;
+  SELECT count(*) INTO n FROM public.search_vehicles_in_band(5000,7000,NULL,1999,1999,NULL,true,true,30,0,
+    NULL,'rank',false,NULL,true) WHERE (running_phrase='Running and driving' OR vehicle_id=md5('car27')::uuid)
+    AND NOT needs_work AND concern_phrase IS NULL AND total_count=2;
+  IF n<>2 THEN RAISE EXCEPTION 'a missed folded phrase or negated repairs dropped a driving ad'; END IF;
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,1999,1999,NULL,true,true,30,0,
+    NULL,'rank',false,NULL,false) WHERE vehicle_id=md5('car26')::uuid;
+  IF r.running_phrase IS DISTINCT FROM 'Runs strong' OR r.condition_field IS DISTINCT FROM 'vehicles.listing_title'
+    THEN RAISE EXCEPTION 'lost the source of the fallback phrase %',r; END IF;
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,1999,1999,NULL,true,false,30,0,
+    NULL,'rank',false,NULL,true) WHERE vehicle_id=md5('car28')::uuid;
+  IF r.concern_phrase IS DISTINCT FROM 'needs a clutch' THEN RAISE EXCEPTION 'missing subsequent repair %',r; END IF;
 END $$;
 RESET ROLE;
 
