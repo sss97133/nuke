@@ -41,8 +41,8 @@ INSERT INTO public.lot_class_builder_rule VALUES ('Singer', 'porsche', 'singer',
   '\m(reimagined( by)? singer|singer reimagined|by singer|singer dls|singer vehicle design)\M',
   '(modified by singer vehicle design|by singer vehicle design|reimagined by singer|singer reimagined)',
   '(by-singer|singer-dls|porsche-singer|singer-vehicle-design)', 'test');
-CREATE TABLE public.auction_events (vehicle_id uuid, source_url text, outcome text, auction_end_date timestamptz);
-CREATE TABLE public.vehicle_events (vehicle_id uuid, source_url text, event_status text, sold_at timestamptz, ended_at timestamptz);
+CREATE TABLE public.auction_events (vehicle_id uuid REFERENCES public.vehicles(id), source_url text, outcome text, auction_end_date timestamptz);
+CREATE TABLE public.vehicle_events (vehicle_id uuid REFERENCES public.vehicles(id), source_url text, event_status text, sold_at timestamptz, ended_at timestamptz);
 CREATE TABLE public.listing_page_snapshots (listing_url text, html text, fetched_at timestamptz);
 
 INSERT INTO public.vehicles VALUES (pg_temp.uid(1),'Porsche'), (pg_temp.uid(2),'Porsche'), (pg_temp.uid(3),'Porsche'),
