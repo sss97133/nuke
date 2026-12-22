@@ -180,20 +180,20 @@ Install for Claude Code, Cursor and Claude Desktop: [`supabase/functions/mcp-con
 <summary>Daily measurements</summary>
 
 <!-- stats:start -->
-Measured 2026-12-20 06:32 UTC from the live database by [`scripts/data/readme-stats.mjs`](scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](.github/workflows/update-stats.yml). Rows are planner estimates to three figures; rates are block samples with their n. Read-only. Nothing here is typed by hand.
+Measured 2026-12-22 06:34 UTC from the live database by [`scripts/data/readme-stats.mjs`](scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](.github/workflows/update-stats.yml). Rows are planner estimates to three figures; rates are block samples with their n. Read-only. Nothing here is typed by hand.
 
 | | Rows | Coverage (sampled) |
 |---|---|---|
-| Auction comments (the auction log) | 25.5M | 95% author keyed to an identity · 8.2% sentiment-scored (n=50,699) |
+| Auction comments (the auction log) | 25.5M | 95% author keyed to an identity · 8.5% sentiment-scored (n=50,300) |
 | Bids | 5.33M |  |
-| Observations (the fact log) | 16.9M |  |
-| Images | 70.6M | 0.6% zone-classified · 0.4% vision-analyzed · 8.7% AI-processed (n=70,715) |
-| Vehicles | 1.69M | 45% active · 29% with a VIN · 80% public (n=33,570) |
+| Observations (the fact log) | 17.3M |  |
+| Images | 71.6M | 0.6% zone-classified · 0.4% vision-analyzed · 8.5% AI-processed (n=70,546) |
+| Vehicles | 1.70M | 45% active · 29% with a VIN · 81% public (n=33,941) |
 | Listings (BaT) | 176K |  |
 | External identities | 1.01M |  |
 | Organizations | 5.77K |  |
 
-The database describing itself (`v_schema_atlas`, `v_job_health`): 2,111 tables (1,330 non-empty) · 7,100 of 45,389 columns described (16%) · 616 non-empty tables with no foreign key in or out · 5 tables with an undeclared writer in the last 30 days · 238 scheduled jobs active, 5 with a failure in the last 24 h · Postgres 17.6.
+The database describing itself (`v_schema_atlas`, `v_job_health`): 2,136 tables (1,341 non-empty) · 7,138 of 45,647 columns described (16%) · 618 non-empty tables with no foreign key in or out · 5 tables with an undeclared writer in the last 30 days · 253 scheduled jobs active, 51 with a failure in the last 24 h · Postgres 17.6.
 
 The stack registry (`v_stacks`): 66 stacks registered, 65 at status measured · 3 at coverage 0.9 or above · mean coverage 0.15. Coverage is the share of a stack's needs present in the live schema; partial needs do not count.
 
@@ -208,20 +208,20 @@ Owner-run views in `public` that anon or authenticated can write through, past r
 <summary>Intake and processing rates</summary>
 
 <!-- intake:start -->
-Measured 2026-12-20 06:33 UTC from the live database by [`scripts/data/readme-stats.mjs`](scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](.github/workflows/update-stats.yml). Rows landed per complete UTC day at each layer. Landed counts are exact; columns marked ≈ scale up a page sample whose n is in the header. Read-only. Nothing here is typed by hand.
+Measured 2026-12-22 06:35 UTC from the live database by [`scripts/data/readme-stats.mjs`](scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](.github/workflows/update-stats.yml). Rows landed per complete UTC day at each layer. Landed counts are exact; columns marked ≈ scale up a page sample whose n is in the header. Read-only. Nothing here is typed by hand.
 
-| Day (UTC) | Comments landed | Comments sentiment-scored ≈ (1% page sample, n=254,288) | Vehicles landed (BaT / Craigslist) | Images landed | Images vision-analyzed ≈ (0.1% page sample, n=70,007) | BaT lots read by the live pull (latest read per lot, so older days undercount) |
+| Day (UTC) | Comments landed | Comments sentiment-scored ≈ (1% page sample, n=260,533) | Vehicles landed (BaT / Craigslist) | Images landed | Images vision-analyzed ≈ (0.1% page sample, n=71,645) | BaT lots read by the live pull (latest read per lot, so older days undercount) |
 |---|---:|---:|---:|---:|---:|---:|
-| 2026-12-19 | 8,118 | 0 sampled | 7,630 (79 / 2,346) | 144,579 | 0 sampled | 494 |
+| 2026-12-21 | 9,437 | 0 sampled | 6,997 (65 / 1,974) | 141,690 | 0 sampled | 414 |
+| 2026-12-20 | 5,986 | 0 sampled | 6,589 (19 / 2,378) | 128,983 | 0 sampled | 71 |
+| 2026-12-19 | 8,118 | 0 sampled | 7,630 (79 / 2,346) | 144,579 | 0 sampled | 106 |
 | 2026-12-18 | 12,385 | 0 sampled | 7,842 (136 / 2,477) | 155,849 | 0 sampled | 191 |
 | 2026-12-17 | 13,218 | 0 sampled | 8,128 (166 / 2,552) | 162,936 | 0 sampled | 203 |
 | 2026-12-16 | 14,463 | 0 sampled | 9,896 (203 / 2,264) | 199,149 | 0 sampled | 228 |
 | 2026-12-15 | 10,424 | 0 sampled | 8,484 (195 / 2,140) | 162,607 | 0 sampled | 176 |
-| 2026-12-14 | 10,060 | 0 sampled | 8,346 (135 / 2,697) | 146,244 | 0 sampled | 146 |
-| 2026-12-13 | 22,649 | 0 sampled | 12,838 (79 / 2,316) | 217,027 | 0 sampled | 57 |
 
-- **Live pull at measurement:** 0 of 1,002 live BaT lots are more than 2 h past their next scheduled read, and 0 live lots have never been read (`monitored_auctions.next_poll_at`, `last_synced_at`).
-- **Source coverage:** 194,229 of 980,759 known listing targets extracted (20%), across 18 sources (`source_target_coverage`).
+- **Live pull at measurement:** 0 of 882 live BaT lots are more than 2 h past their next scheduled read, and 0 live lots have never been read (`monitored_auctions.next_poll_at`, `last_synced_at`).
+- **Source coverage:** 199,483 of 980,770 known listing targets extracted (20%), across 18 sources (`source_target_coverage`).
 - **Clocks:** comments `auction_comments.created_at`, sentiment `auction_comments.analyzed_at`, vehicles `vehicles.created_at` split by `canonical_platform`, images `vehicle_images.created_at`, vision `vehicle_images.vision_analyzed_at`, live-pull reads `monitored_auctions.last_synced_at`, which keeps only each lot's latest read.
 - **Sampled zeros:** `tablesample system` keeps whole pages at random, so a day's rows reach the sample 95% of the time only when they span at least 299 comment pages or 2,995 image pages. "0 sampled" rules out steady processing, not a small run.
 <!-- intake:end -->
