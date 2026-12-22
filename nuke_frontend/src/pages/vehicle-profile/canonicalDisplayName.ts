@@ -1,3 +1,4 @@
+import { COLORS_LOWER, MAKES_LOWER } from '../../lib/search/dictionaries';
 import { getVehicleIdentityTokens, sanitizeIdentityToken, type VehicleIdentitySource, type VehicleIdentityToken } from '../../utils/vehicleIdentity';
 import { cleanListingishTitle, escapeRegExp } from './vehicleHeaderUtils';
 
@@ -145,6 +146,29 @@ export function preferSpecificModel(model: string, normalized: string): string {
   return recorded;
 }
 
+// A paint name can precede both the mileage and the year. Only remove the
+// lead when the remainder starts with this record's year, make and model.
+function identityTitle(title: string, year: number | null, make: string, model: string): string {
+  if (!year || !make || !model) return title;
+  const paint = title.match(/^Individual (?:[A-Za-z]+ ){0,2}([A-Za-z]+), (?=\d{1,3}(?:k|,\d{3})[- ]miles? )/i);
+  if (!paint || !COLORS_LOWER.has(paint[1].toLowerCase()) ||
+      /\b(replica|recreation|tribute|clone|style)\b/i.test(paint[0])) return title;
+  const remainder = cleanSourceTitle(title.slice(paint[0].length));
+  const recorded = norm(`${year} ${make} ${model}`);
+  return (norm(remainder) + ' ').startsWith(recorded + ' ') ? remainder : title;
+}
+
+// A badge can be recorded as the make and also start a trim. Require
+// the entire title to agree before separating "Ford Mustang Shelby GT/SC"
+// into its three actions. A marque such as Lincoln Continental stays intact.
+function splitBadgedTrim(title: string, year: number | null, make: string, model: string, trim: string) {
+  if (!year || !make || !model || !norm(trim).startsWith(norm(make) + ' ')) return null;
+  const suffix = new RegExp(`^${year} (.+?) (${escapeRegExp(model)}) ${escapeRegExp(trim)}$`, 'i');
+  const match = stripTransmissionTail(title).match(suffix);
+  if (!match || !MAKES_LOWER.has(norm(match[1])) || norm(match[1]) === norm(make)) return null;
+  return { year: String(year), make: match[1], model: match[2] };
+}
+
 function splitYearMakeModel(fullName: string, recordedMake: string | null, year?: number | null): { year: string | null; make: string; model: string } {
   const cleaned = cleanListingishTitle(fullName, year ?? null, null);
   const yearMatch = fullName.trim().match(/^(19|20)\d{2}\b/);
@@ -204,7 +228,8 @@ export function canonicalDisplayParts(identity: VehicleIdentitySource, listing?:
   const year = Number.isFinite(yearNum as number) ? yearNum as number : null;
   const recordedMake = String(identity.make ?? '').trim();
   const recordedModel = preferSpecificModel(String(identity.model ?? ''), String(identity.normalized_model ?? ''));
-  const titles = uniq([listing?.listingTitle, listing?.batListingTitle].map(cleanSourceTitle));
+  const titles = uniq([listing?.listingTitle, listing?.batListingTitle].map(cleanSourceTitle))
+    .map(title => identity.is_replica ? title : identityTitle(title, year, recordedMake, recordedModel));
   const lead = listingLeadName(listing?.description);
   const titleText = titles.join(' ');
   const descriptionText = String(listing?.description ?? '');
@@ -215,13 +240,14 @@ export function canonicalDisplayParts(identity: VehicleIdentitySource, listing?:
 
   const preferredName = titles[0] || lead || (year && recordedMake && recordedModel ? `${year} ${recordedMake} ${recordedModel}` : recordedModel);
   const corrected = applyPreferredTokens(preferredName, mark, style);
-  const split = splitYearMakeModel(corrected, recordedMake, year);
+  const trim = String(identity.trim ?? '').trim();
+  const split = splitBadgedTrim(corrected, year, recordedMake, recordedModel, trim)
+    ?? splitYearMakeModel(corrected, recordedMake, year);
   const model = split.model || recordedModel;
   const make = split.make || recordedMake;
   const yearToken = split.year || (year != null ? String(year) : null);
 
   const series = String(identity.series ?? '').trim();
-  const trim = String(identity.trim ?? '').trim();
   const next: VehicleIdentitySource = {
     ...identity,
     year: yearToken ?? identity.year,
