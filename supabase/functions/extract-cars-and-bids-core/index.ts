@@ -32,6 +32,7 @@ import { recoverThread, type ThreadWriter } from "./retainedDiscussion.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEvent, auctionId } from "./targets.ts";
 import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
+import { cabPrototype } from "./cabPrototype.ts";
 import { cabMultiWordMake, cleanCabText, extractCabFacets } from "./cabFacets.ts";
 import { mileageFromCabTitle } from "./titleMileage.ts";
 import { cabHighlightsTitle } from "./highlightsTitle.ts";
@@ -801,8 +802,11 @@ Deno.serve(async (req) => {
       if (named) Object.assign(extracted, named);
     }
 
-    // Still no year/make? Return error
-    if (!extracted.year || !extracted.make) {
+    // Only the service-pinned close of a matching blank seed may keep
+    // a manufacturer prototype's year unknown. Never use its donor year.
+    const prototype = seeded && extracted.year === null ? cabPrototype(html, depth) : null;
+    if (prototype) extracted.title = prototype.title;
+    if ((!extracted.year && !prototype) || !extracted.make) {
       // Log failure to scraping_health
       await logScrapingHealth({
         supabase,
@@ -991,6 +995,13 @@ Deno.serve(async (req) => {
         year: extracted.year, make: extracted.make, model: extracted.model, vin: vehicleData.vin,
         depth, snapshot: cachedSnapshot, expectedSnapshot: body.retained_snapshot_id, digest: body.seed_pin.html_sha256,
       });
+      if (seed.prototype) {
+        if (vehicleData.year != null || vehicleData.make !== seed.prototype.make ||
+            vehicleData.model !== seed.prototype.model || vehicleData.listing_title !== seed.prototype.title) {
+          throw new CabMatchConflict("Changed C&B prototype identity");
+        }
+        vehicleData.import_metadata.manufacturer_prototype = seed.prototype;
+      }
       if (!seed.vin) {
         delete vehicleData.vin;
         extracted.vin = null;
@@ -1068,7 +1079,7 @@ Deno.serve(async (req) => {
       // A fresh fetch may have been archived but cannot serve as its own
       // receipt. Only the exact retained post-close page may add a new lot.
       if (!vehicleId || !fromCache || !cachedSnapshot || body.retained_only !== true ||
-          body.require_ended !== true || !body.retained_snapshot_id || !extracted.vin ||
+          body.require_ended !== true || !body.retained_snapshot_id || !extracted.vin || !extracted.year ||
           !extracted.lotNumber || !extracted.make || !extracted.model || vehicleData.vin !== extracted.vin ||
           (!pinnedUnsold && vehicleData.sale_price !== depth.amount) || vehicleData.auction_end_date !== depth.endedAt) {
         throw new CabMatchConflict("C&B VIN-only match needs a verified retained close");
@@ -1122,8 +1133,10 @@ Deno.serve(async (req) => {
       // in the native bid ledger and the event's backfill receipt only.
       if (seed && isSold) patch.high_bid = null;
       const update = supabase.from("vehicles").update(patch).eq("id", vehicleId);
-      const applySeed = seed ? update.eq("listing_url", listingUrlCanonical).is("discovery_url", null).is("vin", null)
-          .eq("year", extracted.year).eq("make", extracted.make).eq("model", extracted.model)
+      const seedUpdate = seed && (seed.prototype
+        ? update.is("year", null).is("make", null).is("model", null).eq("listing_title", seed.prototype.title)
+        : update.eq("year", extracted.year).eq("make", extracted.make).eq("model", extracted.model));
+      const applySeed = seed && seedUpdate ? seedUpdate.eq("listing_url", listingUrlCanonical).is("discovery_url", null).is("vin", null)
           .eq("status", "active").eq("listing_kind", "vehicle").eq("is_public", true)
           .eq("auction_end_date", seed.timer).eq("auction_status", "ended").eq("sale_status", seed.saleStatus)
           .eq("high_bid", seed.high).is("owner_id", null).is("user_id", null).is("uploaded_by", null)

@@ -281,6 +281,38 @@ Deno.test("backfill close needs its exact open event, native page, prior bid and
   }
 });
 
+Deno.test("a yearless manufacturer concept closes only on its blank named seed and retains donor evidence separately", async () => {
+  const { x, v, e } = seed();
+  const title = "Ford Ranger Roadster Concept";
+  const page = html.replace("1993 Ford Ranger XLT", title) + "<dt>Title Status</dt><dd>Bill of Sale</dd>";
+  const sections = [
+    { key: "ownership_history", heading: "Ownership History", text: "Built using a 1993 Ford Ranger donor vehicle." },
+    { key: "highlights", heading: "Highlights", text: "This is a non-registerable manufacturer prototype." },
+    { key: "seller_notes", heading: "Seller Notes", text: "A manufacturer concept prototype sold strictly on a Bill of Sale." },
+  ];
+  const input = { ...x, year: null, model: "Ranger", snapshot: { ...x.snapshot, html: page }, depth: { ...x.depth, sections } };
+  const blank = { ...v, listing_title: title, year: null, make: null, model: null };
+  const original = { ...e, metadata: { title } };
+  const tables = { vehicles: [blank], vehicle_events: [original], auction_events: [] };
+  const saved = await proveCabSeed(reader(tables), input);
+  if (saved.vin !== null || saved.prototype?.listing_vin !== vin || saved.prototype.donor_year !== 1993 ||
+      saved.input.year !== null) throw Error("missing donor distinction");
+  for (const change of [{ year: 1993 }, { model: "Ranger" }, { make: "Ford" }, { vin }, { listing_title: "" }]) {
+    await refuses(proveCabSeed(reader({ ...tables, vehicles: [{ ...blank, ...change }] }), input));
+  }
+  for (const changed of [page.replace("Bill of Sale", "Clean"), page.replace("Roadster Concept", "XLT"),
+    page.replace(">Ford<", ">Jeep<"), page.replace("Ranger</a>", "Other</a>"), page.replace(vin, "123456"),
+    page + "<dt>Year</dt><dd>1993</dd>", page + "<h1>Another listing</h1>"]) {
+    await refuses(proveCabSeed(reader(tables), { ...input, snapshot: { ...input.snapshot, html: changed } }));
+  }
+  for (const changed of [sections.slice(1), sections.slice(0, 2), [sections[0], sections[2]],
+    [...sections, sections[0]], [{ ...sections[0], text: "Built using a 1994 Ford Bronco donor vehicle" }, ...sections.slice(1)]]) {
+    await refuses(proveCabSeed(reader(tables), { ...input, depth: { ...input.depth, sections: changed } }));
+  }
+  await refuses(proveCabSeed(reader(tables), { ...input, year: 1993 }));
+  await refuses(proveCabSeed(reader({ ...tables, vehicle_events: [e] }), input));
+});
+
 Deno.test("ambiguous, owned, settled, stale or competing backfill records fail closed", async () => {
   const { x, v, e, tables } = seed();
   for (const patch of [{ vin }, { listing_url: old }, { sale_price: 12000 }, { high_bid: 11000 }, { uploaded_by: "user" },

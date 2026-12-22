@@ -1,6 +1,7 @@
 import { legacyCabCommentId } from "../_shared/batAuctionRecord.ts";
 import { cabThreadReceipt } from "./cabThread.ts";
 import { textOf, type CabDepth } from "./cabPage.ts";
+import { cabPrototype } from "./cabPrototype.ts";
 import type { LotSignalRow } from "../_shared/sellerType.ts";
 
 type DB = { from(table: string): any };
@@ -222,11 +223,12 @@ async function checkCustody(db: DB, vehicleId: string, ids: string[]) {
 // A discovery backfill can already own this exact lot before the full
 // extractor has seen its page. This is a close of the original event, not
 // a second auction on a matching VIN. Never use a 23505 as identity proof.
-export async function proveCabSeed(db: DB, x: Omit<RepeatInput, "sellerType" | "vin"> & {
-  eventId: string; vin?: string | null;
+export async function proveCabSeed(db: DB, x: Omit<RepeatInput, "sellerType" | "vin" | "year"> & {
+  eventId: string; vin?: string | null; year: number | null;
 }) {
   const { vehicleId, eventId, url, lot, year, make, model, snapshot: s, depth: d } = x;
-  const title = [year, make, model].join(" ");
+  const prototype = year === null ? cabPrototype(s.html, d) : null;
+  const title = prototype?.title ?? [year, make, model].join(" ");
   const headings = [...s.html.matchAll(/<h1\b[^>]*>([^<]+)<\/h1>/gi)];
   const labels = [...s.html.matchAll(/<dt>VIN<\/dt>\s*<dd[^>]*>\s*([A-Z0-9-]+)\s*<\/dd>/gi)];
   const printed = labels[0]?.[1];
@@ -238,7 +240,8 @@ export async function proveCabSeed(db: DB, x: Omit<RepeatInput, "sellerType" | "
       s.listing_url.replace(/\/$/, "") !== url || url.split("/")[4] !== lot ||
       !/^https:\/\/carsandbids\.com\/auctions\/[A-Za-z0-9]{8}\/[a-zA-Z0-9-]+$/.test(url) ||
       !s.html.includes('href="' + url + '#" class="auctions-toggle ') ||
-      !year || !make || !model || headings.length !== 1 || textOf(headings[0][1]) !== title ||
+      (!year && !prototype) || !make || !model || headings.length !== 1 || textOf(headings[0][1]) !== title ||
+      (prototype && (prototype.make !== make || prototype.model !== model || prototype.listing_vin !== vin)) ||
       labels.length !== 1 || [...s.html.matchAll(/<dt>VIN<\/dt>/gi)].length !== 1 ||
       (vin ? x.vin !== vin : !/^(?=.*[0-9])[A-Z0-9-]{5,16}$/.test(printed))) {
     throw new CabMatchConflict("Unverified C&B backfill page");
@@ -315,7 +318,9 @@ export async function proveCabSeed(db: DB, x: Omit<RepeatInput, "sellerType" | "
   // that status when the old price really appears in this same bid ledger
   // and neither a settled vehicle amount nor a closed episode exists.
   if (v.id !== vehicleId || v.listing_url !== url || v.discovery_url != null || v.discovery_source !== "carsandbids" ||
-      v.vin != null || v.year !== year || v.make !== make || v.model !== model || (v.listing_title && v.listing_title !== title) ||
+      v.vin != null || v.year !== year || (prototype
+        ? v.make != null || v.model != null || v.listing_title !== title
+        : v.make !== make || v.model !== model || (v.listing_title && v.listing_title !== title)) ||
       v.status !== "active" || !v.is_public || v.listing_kind !== "vehicle" || v.deleted_at || v.merged_into_vehicle_id ||
       v.owner_id || v.user_id || v.uploaded_by || v.created_by_user_id || v.owner_shop_id || v.ownership_verified ||
       (!replaced && v.image_count) || v.import_metadata || v.sale_price != null || v.sold_price != null || v.winning_bid != null ||
@@ -344,7 +349,7 @@ export async function proveCabSeed(db: DB, x: Omit<RepeatInput, "sellerType" | "
     checkCustody(db, v.id, [v.id, e.id, current.id, auction?.id].filter(Boolean)),
   ]);
   return { input: x, eventId: current.id as string, replaced, closed, auctionId: auction?.id as string | undefined,
-    retainedMetadata: current.metadata, vin, high: v.high_bid, saleStatus: v.sale_status, timer: v.auction_end_date,
+    retainedMetadata: current.metadata, prototype, vin: prototype ? null : vin, high: v.high_bid, saleStatus: v.sale_status, timer: v.auction_end_date,
     previousMetadata: e.metadata, existingReceipt: receipt?.id as string | undefined };
 }
 
