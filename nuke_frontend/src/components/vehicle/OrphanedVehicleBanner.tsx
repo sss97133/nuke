@@ -6,6 +6,7 @@ interface OrphanedVehicleBannerProps {
   vehicle: any;
   session: any;
   permissions: any;
+  chassisNote?: React.ReactNode;
   onDismiss?: () => void;
 }
 
@@ -13,6 +14,7 @@ const VehicleNotice: React.FC<OrphanedVehicleBannerProps> = ({
   vehicle,
   session,
   permissions,
+  chassisNote,
   onDismiss
 }) => {
   const navigate = useNavigate();
@@ -97,15 +99,16 @@ const VehicleNotice: React.FC<OrphanedVehicleBannerProps> = ({
   };
 
   const issues: string[] = [];
-  if (!hasVIN) issues.push('Missing VIN');
+  if (!hasVIN && !chassisNote) issues.push('Missing VIN');
   if (imageStatus === 'empty') issues.push('No images visible');
-  if (!vehicle?.uploaded_by && !vehicle?.origin_organization_id) issues.push('No owner or organization');
+  if (!vehicle?.uploaded_by && !vehicle?.origin_organization_id) issues.push('No uploader or organization listed');
 
   return (
-    <div className="vp-attention-banner">
-      <span className="vp-attention-banner__icon" aria-hidden="true">&#9650;</span>
+    <div className={chassisNote ? 'vp-attention-banner vp-attention-banner--chassis' : 'vp-attention-banner'}>
+      {!chassisNote && <span className="vp-attention-banner__icon" aria-hidden="true">&#9650;</span>}
       <div>
-        <span>{issues.join(' \u00B7 ')}</span>
+        {chassisNote}
+        {issues.length > 0 && <span>{issues.join(' \u00B7 ')}</span>}
         {imageStatus === 'pending' && <div role="status">Checking images…</div>}
         {imageStatus === 'unavailable' && <div role="status">Image status unavailable. Missing images have not been established.</div>}
       </div>
