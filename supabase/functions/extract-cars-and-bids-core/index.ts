@@ -32,7 +32,7 @@ import { recoverThread, type ThreadWriter } from "./retainedDiscussion.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEvent, auctionId } from "./targets.ts";
 import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
-import { cleanCabText, extractCabFacets } from "./cabFacets.ts";
+import { cabMultiWordMake, cleanCabText, extractCabFacets } from "./cabFacets.ts";
 import { mileageFromCabTitle } from "./titleMileage.ts";
 import { cabHighlightsTitle } from "./highlightsTitle.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
@@ -248,6 +248,13 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
       }
     }
     console.log(`✅ C&B [dt/dd]: mileage=${result.mileage}, vin=${result.vin}, engine=${result.engine}, trans=${result.transmission}, drivetrain=${result.drivetrain}, titleStatus=${result.titleStatus}`);
+
+    // Keep the full label in the make before normalization and observation.
+    const identity = cabMultiWordMake(html, result);
+    if (identity) {
+      result.make = identity.make;
+      result.model = identity.model;
+    }
 
     // Update title with corrected make/model from dt/dd
     if (result.year && result.make && result.model && !result.title) {
