@@ -160,3 +160,5 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'PASS: BaT specification citations survive a public sale result with the same evidence gates' AS result;
+
+\ir fixtures/cab_reviewed_field_readings.sql
