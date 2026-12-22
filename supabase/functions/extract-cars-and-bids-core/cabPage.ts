@@ -52,7 +52,7 @@ export interface CabDepth {
   currentBidder: string | null;
   endedAt: string | null;
   endedPhrase: string | null;
-  outcome: "sold" | "reserve_not_met" | "ended" | "active";
+  outcome: "sold" | "reserve_not_met" | "ended" | "active" | "cancelled" | "unknown";
   postAuctionSale: { kind: "post_auction_sale"; price: number | null; occurred_at: null } | null;
   amount: number | null;
   bidCount: number | null;
@@ -198,11 +198,28 @@ const SECTION_HEADINGS: Record<string, string> = {
   ownership_history: "Ownership History", seller_notes: "Seller Notes",
 };
 
-// A collapsed discussion can omit the site's closing comment. In that case
-// require the main ended bar and the lot's own closed stats to agree. A bid
-// label, a sidebar price or a later agreement cannot establish a reserve miss.
-function matchingReserveStats(html: string, commentsAt: number, band: string): number | null {
-  if (commentsAt < 0 || cabNoReserveBadge(html)) return null;
+// Recommendation cards use the same bid-stats and bid-value classes as the
+// subject. Only the lot's full bar can price it. Some older captures have
+// one bare list with no bar wrapper. Never fall through to a mini card.
+function lotStats(html: string, commentsAt: number) {
+  const top = commentsAt < 0 ? html : html.slice(0, commentsAt);
+  const marker = '<ul class="bid-stats">';
+  const start = top.indexOf(marker);
+  if (start < 0) return null;
+  const prefix = top.slice(0, start);
+  const wrapper = prefix.match(/<div class="bid-bar(?:\s+([^"]*))?">\s*(?:<div class="bar-bg\s*">\s*)?$/);
+  if (wrapper) {
+    if (/\bmini\b/.test(wrapper[1] ?? "")) return null;
+  } else if (/\bclass=["'][^"']*\bbid-bar\b/.test(top) || top.lastIndexOf(marker) !== start) return null;
+  const end = top.indexOf("</ul>", start);
+  if (end < 0) return null;
+  const band = top.slice(start + marker.length, end);
+  if (band.includes("<ul")) return null;
+  return { band, ended: /\bended\b/.test(wrapper?.[1] ?? "") || /<li class="ended"/.test(band) };
+}
+
+function closedStats(html: string, commentsAt: number): string | null {
+  if (commentsAt < 0) return null;
   const before = html.slice(0, commentsAt);
   const marker = '<div id="auction-jump"></div>';
   const anchor = before.indexOf(marker);
@@ -210,9 +227,37 @@ function matchingReserveStats(html: string, commentsAt: number, band: string): n
   const firstBar = before.indexOf('<ul class="bid-stats">');
   if (firstBar < 0 || firstBar >= anchor ||
       !/<div class="bid-bar\s+ended"><div class="bar-bg\s*">$/.test(before.slice(0, firstBar))) return null;
+  return before.slice(anchor + marker.length, anchor + 1500);
+}
+
+// A closed bar and the lot's separate closed panel must agree. Neither the
+// day shown on a cancelled listing nor earlier bids establish a closing price.
+function cancelledBar(band: string): boolean {
+  const title = '<li class="ended"><span class="tag d-none">Auction Ended</span>' +
+    '<span class="value">Auction Canceled</span></li>';
+  return band.startsWith(title) &&
+    /^<li class="time"><span class="value"><span class="time-ended">\d{1,2}\/\d{1,2}\/\d{2}<\/span><\/span><\/li>$/.test(band.slice(title.length));
+}
+
+function cancelledPanel(html: string, commentsAt: number): boolean {
+  const stats = closedStats(html, commentsAt);
+  const heading = stats?.match(/^<div class="cnb-details-stats\s+ended"><h3>Closed Auction Stats<\/h3><div class="stats-wrap"><h4 class="details-subheading">[^<]*(?:<span[^>]*>[^<]*<\/span>)?<\/h4>/);
+  if (!stats || !heading) return false;
+  return stats.slice(heading[0].length).startsWith(
+    '<div class="stats-meta"><div class="current-bid ended d-flex flex-column flex-shrink-1 cancelled">' +
+    '<div class="bid-value">Canceled</div></div><ul class="stats">',
+  );
+}
+
+// A collapsed discussion can omit the site's closing comment. In that case
+// require the main ended bar and the lot's own closed stats to agree. A bid
+// label, a sidebar price or a later agreement cannot establish a reserve miss.
+function matchingReserveStats(html: string, commentsAt: number, band: string): number | null {
+  if (cabNoReserveBadge(html)) return null;
+  const stats = closedStats(html, commentsAt);
+  if (!stats) return null;
   const amount = band.match(/^<li class="ended"><span class="tag d-none">Auction Ended<\/span><span class="value">Bid to <span class="bid-value">\$([1-9]\d{0,2}(?:,\d{3})*)<\/span><\/span><\/li>/)?.[1];
   if (!amount) return null;
-  const stats = before.slice(anchor + marker.length, anchor + 1500);
   const title = stats.match(/^<div class="cnb-details-stats\s+ended"><h3>Closed Auction Stats<\/h3><div class="stats-wrap"><h4 class="details-subheading">[^<]*<span[^>]*>Reserve<\/span><\/h4>/);
   if (!title) return null;
   const panel = stats.slice(title[0].length);
@@ -272,13 +317,16 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
   const buyerName = html.match(/<h4>Sold to<\/h4><div class="username">[\s\S]*?<a title="([^"]+)" class="usericon" href="([^"]*)"/);
 
   // Outcome and price from the stats band
-  const band = html.match(/<ul class="bid-stats">([\s\S]*?)<\/ul>/)?.[1] ?? "";
+  const stats = lotStats(html, cAt);
+  const band = stats?.band ?? "";
   const bandText = textOf(band.replace(/<\/span>/g, "</span> ")).replace(/\s+/g, " ");
-  const ended = /class="bid-bar\s+ended/.test(html) || /<li class="ended"/.test(band);
+  const ended = !!stats?.ended;
+  const panelCancelled = html.includes('class="bid-value">Canceled') && cancelledPanel(html, cAt);
+  const cancellation = panelCancelled || /\bAuction Cancell?ed\b/i.test(bandText);
   const displayed = num(band.match(/class="bid-value">\$?([\d,]+)/)?.[1]);
   // "Sold After for" describes a later agreement. Its price is neither
   // the last bid nor the hammer, and the auction clock cannot date it.
-  const postAuctionSale: CabDepth["postAuctionSale"] = ended && /\bSold\s+After\b/i.test(bandText)
+  const postAuctionSale: CabDepth["postAuctionSale"] = ended && !cancellation && /\bSold\s+After\b/i.test(bandText)
     ? { kind: "post_auction_sale", price: displayed, occurred_at: null } : null;
   // The auction site's close notice can survive a later change to "Sold After".
   // A member's comment, an unrelated price or "Bid to" alone proves no reserve result.
@@ -289,10 +337,12 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
   const reserveClose = ended && reserveBid != null && reserveBid > 0 &&
     (postAuctionSale != null || (/Bid to/i.test(bandText) && displayed === reserveBid)) &&
     !comments.some(c => c.bidAmount != null && c.bidAmount > reserveBid);
-  const amount = postAuctionSale ? (reserveClose ? reserveBid : null) : displayed;
-  const outcome: CabDepth["outcome"] = !ended ? "active" : reserveClose ? "reserve_not_met" :
+  const amount = cancellation ? null : postAuctionSale ? (reserveClose ? reserveBid : null) : displayed;
+  const outcome: CabDepth["outcome"] = !stats ? "unknown" :
+    cancellation ? (panelCancelled && cancelledBar(band) ? "cancelled" : "unknown") :
+    !ended ? "active" : reserveClose ? "reserve_not_met" :
     postAuctionSale ? "ended" : /Sold\s+for/i.test(bandText) ? "sold" : /reserve not met/i.test(bandText) ? "reserve_not_met" : "ended";
-  const phrase = html.match(/class="end-time">([^<]*)</)?.[1] ?? null;
+  const phrase = cancellation ? null : html.match(/class="end-time">([^<]*)</)?.[1] ?? null;
   const shortDate = band.match(/class="time-ended">([^<]*)</)?.[1] ?? null;
 
   // Gallery photos: only the gallery block (avatars and the cards for other lots are elsewhere on the page)
@@ -310,7 +360,7 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
     sections, fullDescription, comments,
     seller: sd ? { name: decode(sd[2]).trim(), profileUrl: sd[1] } : null,
     buyer: outcome === "sold" && buyerName ? { name: decode(buyerName[1]).trim(), profileUrl: buyerName[2] || null } : null,
-    currentBidder: cur ? decode(cur[1]).trim() : null,
+    currentBidder: !cancellation && cur ? decode(cur[1]).trim() : null,
     endedAt: phrase ? parseEnd(decode(phrase), shortDate, fetchedAt) : null,
     endedPhrase: phrase ? decode(phrase).trim() : null,
     outcome, amount, postAuctionSale,

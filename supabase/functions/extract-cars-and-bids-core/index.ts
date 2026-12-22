@@ -275,18 +275,8 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
     }
 
     // 5. Auction stats
-    // Bid value: class="bid-value">$52,000
-    if (!result.currentBid) {
-      const bidValMatch = html.match(/class=["'][^"']*bid-value[^"']*["'][^>]*>\s*\$?([\d,]+)/i);
-      if (bidValMatch) {
-        const b = parseInt(bidValMatch[1].replace(/,/g, ''), 10);
-        if (b > 0) result.currentBid = b;
-      }
-    }
-
-    // Bid count
-    const bidCountMatch = html.match(/num-bids[\s\S]{0,300}?class=["'][^"']*value[^"']*["'][^>]*>\s*(\d+)/i);
-    if (bidCountMatch) result.bidCount = parseInt(bidCountMatch[1], 10) || null;
+    // The full page also contains prices and bid counts for other cars.
+    // Read the subject's price, bid count and outcome together in parseCabDepth.
 
     // Comment count
     const commentCountMatch = html.match(/num-comments[\s\S]{0,300}?class=["'][^"']*value[^"']*["'][^>]*>\s*(\d+)/i);
@@ -308,18 +298,6 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
         const d = new Date(endDateMatch[1]);
         if (!isNaN(d.getTime())) result.endDate = d.toISOString();
       } catch { /* ignore */ }
-    }
-
-    // Auction status
-    // C&B: "Auction Ended" = sold (unless "Reserve Not Met" also present)
-    if (!result.auctionStatus) {
-      if (/reserve\s+not\s+met/i.test(html)) {
-        result.auctionStatus = 'reserve_not_met';
-      } else if (/auction\s+ended/i.test(html) || /sold\s+for\s+\$/i.test(html)) {
-        result.auctionStatus = 'sold';
-      } else {
-        result.auctionStatus = 'active';
-      }
     }
 
     // 6. Detail sections — all known C&B section types
@@ -748,8 +726,8 @@ Deno.serve(async (req) => {
     // Depth pass over the same retained capture: full description, comment/bid stream, seller/buyer, end moment, outcome, gallery.
     const depth = parseCabDepth(html, cachedSnapshot?.fetched_at ? new Date(cachedSnapshot.fetched_at) : new Date(), extracted.lotNumber);
     if (depth.seller) { extracted.sellerName = depth.seller.name; extracted.sellerProfileUrl = depth.seller.profileUrl; }
-    if (depth.endedAt) extracted.endDate = depth.endedAt;
-    if (body.require_ended && !["sold", "reserve_not_met", "ended"].includes(depth.outcome)) {
+    if (depth.endedAt || depth.outcome !== "active") extracted.endDate = depth.endedAt;
+    if (depth.outcome === "unknown" || (body.require_ended && depth.outcome === "active")) {
       return new Response(JSON.stringify({ success: false, error: "no_ended_outcome", snapshot_id: newSnapshotId }), {
         status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -758,10 +736,9 @@ Deno.serve(async (req) => {
     // The full page also advertises other no-reserve cars. The result on
     // this lot overrides any incidental no-reserve text elsewhere.
     if (depth.outcome === "reserve_not_met") extracted.noReserve = false;
-    if (depth.postAuctionSale) extracted.currentBid = depth.amount;
-    else if (depth.amount) extracted.currentBid = depth.amount;
+    extracted.currentBid = depth.amount;
     const laterSale = depth.postAuctionSale ? { post_auction_sale: depth.postAuctionSale } : {};
-    if (depth.bidCount != null) extracted.bidCount = depth.bidCount;
+    extracted.bidCount = depth.bidCount;
     if (depth.commentCount != null) extracted.commentCount = depth.commentCount;
     if (depth.viewCount != null) extracted.viewCount = depth.viewCount;
     if (depth.watchingCount != null) extracted.watchingCount = depth.watchingCount;
@@ -853,6 +830,7 @@ Deno.serve(async (req) => {
     const parsedLoc = parseLocation(extracted.location);
     const isSold = extracted.auctionStatus === 'sold';
     const isEndedUnsold = extracted.auctionStatus === 'reserve_not_met';
+    const cancelled = depth.outcome === 'cancelled';
     const saleDateIso = isSold && extracted.endDate ? extracted.endDate.slice(0, 10) : null;
 
     // Prepare vehicle data (use actual column names from vehicles table)
@@ -900,9 +878,10 @@ Deno.serve(async (req) => {
       sale_date: saleDateIso,
       auction_end_date: extracted.endDate,
       // Sale rule (lock 1, 2026-09-27): the status travels with the price (nulls are stripped below).
-      sale_status: isSold ? 'sold' : (isEndedUnsold ? 'not_sold' : (extracted.auctionStatus === 'active' ? 'auction_live' : null)),
+      sale_status: isSold ? 'sold' : isEndedUnsold ? 'not_sold' : cancelled ? 'ended' :
+        depth.outcome === 'active' ? 'auction_live' : null,
       auction_outcome: isSold ? 'sold' : (isEndedUnsold ? 'reserve_not_met' : null),
-      auction_status: isSold ? 'sold' : (isEndedUnsold || depth.outcome === 'ended' ? 'ended' : (extracted.auctionStatus === 'active' ? 'active' : null)),
+      auction_status: isSold ? 'sold' : (depth.outcome === 'active' ? 'active' : 'ended'),
       reserve_status: extracted.noReserve ? 'no_reserve' : (isSold ? 'reserve_met' : (isEndedUnsold ? 'reserve_not_met' : null)),
       bid_count: extracted.bidCount,
       listing_url: listingUrlCanonical,
@@ -979,6 +958,11 @@ Deno.serve(async (req) => {
 
     const { vehicleId: matchedId, vinOnly } = await resolveCabMatch(supabase, listingUrlCanonical, extracted.vin, providedVehicleId);
     let vehicleId = matchedId;
+    // A previous sale or bid on an existing vehicle needs a cited correction.
+    // The standard patch strips nulls and cannot retract the earlier amount.
+    if (cancelled && vehicleId) {
+      throw new CabMatchConflict("C&B cancellation requires review of prior auction evidence");
+    }
     if (pin && (!vinOnly || pin.vehicle_id !== vehicleId)) {
       throw new CabMatchConflict("Changed C&B repeat owner or capture");
     }
@@ -1325,7 +1309,7 @@ Deno.serve(async (req) => {
         source_listing_id: extracted.lotNumber,
         lot_number: extracted.lotNumber,
         auction_end_date: extracted.endDate,
-        outcome: depth.outcome === "sold" ? "sold" : depth.outcome === "reserve_not_met" ? "reserve_not_met" : depth.outcome === "ended" ? "pending" : "live",
+        outcome: depth.outcome === "active" ? "live" : depth.outcome === "ended" ? "pending" : depth.outcome,
         reserve_disclosed: extracted.noReserve ? true : null,
         high_bid: extracted.currentBid,
         winning_bid: depth.outcome === "sold" ? extracted.currentBid : null,
