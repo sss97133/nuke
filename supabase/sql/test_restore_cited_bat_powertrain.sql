@@ -50,7 +50,8 @@ SELECT id, lot, true AS is_public, 'active'::text AS status, 'vehicle'::text AS 
          WHEN '224053' THEN 'svc manual, etc.' ELSE '4-Speed Manual' END AS transmission,
        NULL::text AS transmission_source, NULL::text AS transmission_model, NULL::text AS transmission_code
 FROM cases;
-CREATE TABLE public.vehicle_contributors(vehicle_id uuid);
+ALTER TABLE public.vehicles ADD PRIMARY KEY (id);
+CREATE TABLE public.vehicle_contributors(vehicle_id uuid NOT NULL REFERENCES public.vehicles(id));
 CREATE VIEW public.listing_page_snapshots AS
 SELECT snapshot AS id, url AS listing_url, captured AS fetched_at, 'bat'::text AS platform, true AS success,
        200 AS http_status, CASE WHEN fault = 'changed bytes' THEN 'changed' ELSE capture END AS html_sha256,
@@ -122,6 +123,10 @@ UPDATE public.vehicles SET user_id=NULL, owner_id=id;
 \ir ../migrations/20261222042120_restore_cited_bat_powertrain.sql
 SELECT pg_temp.ok('never modify an owned vehicle', NOT EXISTS (SELECT FROM public.profile_fix_log));
 UPDATE public.vehicles SET owner_id=NULL;
+INSERT INTO public.vehicle_contributors SELECT id FROM cases;
+\ir ../migrations/20261222042120_restore_cited_bat_powertrain.sql
+SELECT pg_temp.ok('contributors protect imported records too', NOT EXISTS (SELECT FROM public.profile_fix_log));
+DELETE FROM public.vehicle_contributors;
 
 \ir ../migrations/20261222042120_restore_cited_bat_powertrain.sql
 \ir ../migrations/20261222042120_restore_cited_bat_powertrain.sql
