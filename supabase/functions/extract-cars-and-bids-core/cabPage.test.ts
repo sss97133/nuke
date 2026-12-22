@@ -198,6 +198,7 @@ Deno.test("the closed lot's own matching stats prove a reserve miss when discuss
   };
   const full = title + bar + panel + comments;
   eq(read(full), ["reserve_not_met",15100,null]);
+  eq(read(full.replace('class="bid-bar  ended"', 'class="bid-bar mini ended"')), ["unknown",null,null]);
   for (const html of [
     title + bar + comments, title + bar + comments + panel, title + bar + panel + panel + comments,
     title + bar + panel.replace("15,100","15,101") + comments,
@@ -205,7 +206,6 @@ Deno.test("the closed lot's own matching stats prove a reserve miss when discuss
     full.replace("current-bid ended", "current-bid endedElsewhere"),
     full.replace("Closed Auction Stats","Another Auction"), full.replace("current-bid ended","current-bid"),
     full.replace("Reserve not met, bid to","Current Bid"), full.replace(">Reserve<",">No Reserve<"),
-    full.replace('class="bid-bar  ended"', 'class="bid-bar mini ended"'),
     full.replace("<h2>",'<h2><span class="cnb-nr-tag">No Reserve</span>'),
     full + '<li data-id="9999" class="system-comment"><div class="content"><div class="message"><p>Reserve not met, bid to $9,900</p></div></div></li>',
   ]) eq(read(html), ["ended",15100,null]);
@@ -221,4 +221,43 @@ Deno.test("no reserve comes only from this car's heading badge", () => {
   eq(cabNoReserveBadge(title + '<div class="gallery-preview"><h2>' + tag + "</h2>"), false);
   eq(cabNoReserveBadge(title + "<h2>No reserve</h2>"), false);
   eq(cabNoReserveBadge("<h2>" + tag + "</h2>"), false);
+});
+
+Deno.test("cancelled lots don't inherit the sale or bid on the next recommendation", () => {
+  const title = '<div class="bid-bar  ended"><div class="bar-bg "><ul class="bid-stats">' +
+    '<li class="ended"><span class="tag d-none">Auction Ended</span><span class="value">Auction Canceled</span></li>' +
+    '<li class="time"><span class="value"><span class="time-ended">11/6/26</span></span></li></ul></div></div>';
+  const panel = '<div id="auction-jump"></div><div class="cnb-details-stats  ended"><h3>Closed Auction Stats</h3>' +
+    '<div class="stats-wrap"><h4 class="details-subheading">Coupe · <span title="Reserve auctions">Reserve</span></h4>' +
+    '<div class="stats-meta"><div class="current-bid ended d-flex flex-column flex-shrink-1 cancelled">' +
+    '<div class="bid-value">Canceled</div></div><ul class="stats"></ul></div></div></div>';
+  const related = '<div class="bid-bar mini ended sold "><div class="bar-bg"><ul class="bid-stats">' +
+    '<li class="ended"><span class="value">Sold for <span class="bid-value">$30,000</span></span></li></ul></div></div>';
+  const comments = '<div class="cnb-details-comments comments">';
+  const read = (html: string) => {
+    const d = parseCabDepth(html, new Date("2026-12-22"), "3xYp1AxQ");
+    return [d.outcome, d.amount, d.endedAt, d.buyer, d.currentBidder, d.postAuctionSale];
+  };
+  const full = title + related + panel + comments;
+  for (const html of [full, full.replace("Sold for", "Bid"), title + panel + comments]) {
+    eq(read(html), ["cancelled", null, null, null, null, null]);
+  }
+  for (const html of [
+    related, related + panel + comments, title + related + comments, title + related + comments + panel,
+    full.replace("Closed Auction Stats", "Other"), full.replace(">Canceled<", ">Bid<"),
+    full.replace('class="bid-bar  ended"', 'class="bid-bar mini ended"'), full.replace(panel, panel + panel),
+    full.replace("Auction Canceled", 'Sold for <span class="bid-value">$21,000</span>'),
+    comments + title + panel, full.replace("</ul>", ""),
+  ]) eq(read(html), ["unknown", null, null, null, null, null]);
+});
+
+Deno.test("live and empty subject bars ignore an ended recommendation", () => {
+  const mini = '<div class="bid-bar mini ended"><ul class="bid-stats"><li class="ended">Sold for ' +
+    '<span class="bid-value">$33,000</span></li></ul></div>';
+  for (const amount of [null, 2450]) {
+    const lot = '<div class="bid-bar active"><ul class="bid-stats">' +
+      (amount ? '<li><span class="bid-value">$2,450</span></li>' : '<li>No bids</li>') + '</ul></div>';
+    const d = parseCabDepth(lot + mini, new Date("2026-12-22"), "3xYp1AxQ");
+    eq([d.outcome, d.amount], ["active", amount]);
+  }
 });
