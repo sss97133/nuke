@@ -112,7 +112,7 @@ RESET lock_timeout;
 
 CREATE FUNCTION pg_temp.v(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 -- Pair k: holder v(k) with the VIN, listed v(100+k) without it, queue row v(200+k). Four photos each, all shared.
-CREATE TEMP TABLE pair AS SELECT k, 'TESTVNMBR' || lpad(k::text, 8, '0') AS vin FROM generate_series(1, 13) k;
+CREATE TEMP TABLE pair AS SELECT k, 'TESTVNMBR' || lpad(k::text, 8, '0') AS vin FROM generate_series(1, 14) k;
 INSERT INTO vehicles (id, year, make, model, vin) SELECT pg_temp.v(k), 2004, 'Ford', 'Mustang', vin FROM pair;
 INSERT INTO vehicles (id, year, make, model) SELECT pg_temp.v(100 + k), 2004, 'FORD', 'Mustang GT' FROM pair;
 INSERT INTO vehicle_events (vehicle_id, source_platform, source_listing_id, metadata)
@@ -136,12 +136,13 @@ UPDATE vehicles SET year = 2005 WHERE id = pg_temp.v(110);                      
 UPDATE vehicles SET make = 'Edsel' WHERE id IN (pg_temp.v(11), pg_temp.v(111));                                         -- 11 merge refused
 UPDATE vehicles SET status = 'merged', merged_into_vehicle_id = pg_temp.v(12), deleted_at = now() WHERE id = pg_temp.v(112);  -- 12 merged already
 UPDATE import_queue SET revision_detail = jsonb_build_object('holders', jsonb_build_array(pg_temp.v(13), pg_temp.v(1))) WHERE id = pg_temp.v(213);
+UPDATE import_queue SET revision_detail = '{"holders":"not a list"}' WHERE id = pg_temp.v(214);                         -- 14 malformed holders
 
 CREATE TEMP TABLE out AS SELECT ebay_relist_read_batch(50) AS j;
 SELECT pg_temp.ok('batch hands out the six same_car pairs', (SELECT array_agg(right(x ->> 'queue_id', 3)::int ORDER BY x ->> 'queue_id')
   FROM out, jsonb_array_elements(j -> 'pairs') x) = ARRAY[201, 202, 203, 208, 209, 211]);
 SELECT pg_temp.ok('the others are counted by reason', (SELECT j -> 'undecided' FROM out) =
-  '{"photos":1,"owned":1,"vin_not_equal_17":1,"proposed_elsewhere":1,"year":1,"no_single_holder":1}');
+  '{"photos":1,"owned":1,"vin_not_equal_17":1,"proposed_elsewhere":1,"year":1,"no_single_holder":2}');
 SELECT pg_temp.ok('a listing merged earlier closes its row', (SELECT j ->> 'already_merged' FROM out) = '1'
   AND (SELECT status = 'resolved' AND outcome = 'duplicate_of' FROM import_queue WHERE id = pg_temp.v(212)));
 SELECT pg_temp.ok('reading files nothing', (SELECT count(*) FROM merge_proposals) = 1 AND (SELECT count(*) FROM vehicle_merge_proposals) = 0);

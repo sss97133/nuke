@@ -59,8 +59,11 @@ async function reader() {
     count('unanswered', pairs.length - answers.length);
     for (const a of answers) {
       if (!apply || a.decision !== 'MERGE') console.log(a.queue_id, a.decision, a.confidence, a.reasoning);
-      count(apply ? await rpc('record_ebay_relist_reading', { p_queue_id: a.queue_id, p_decision: a.decision,
-        p_confidence: a.confidence, p_reasoning: a.reasoning, p_reader: model }) : `would file ${a.decision}`);
+      // One refused answer does not end the run; its pair comes back after the lease.
+      try {
+        count(apply ? await rpc('record_ebay_relist_reading', { p_queue_id: a.queue_id, p_decision: a.decision,
+          p_confidence: a.confidence, p_reasoning: a.reasoning, p_reader: model }) : `would file ${a.decision}`);
+      } catch (e) { count('refused'); console.error(a.queue_id, e.message); }
     }
     console.log(JSON.stringify(tally));
   }

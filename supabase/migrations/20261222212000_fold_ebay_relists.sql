@@ -117,7 +117,7 @@ BEGIN
        AND NOT coalesce(i.revision_detail, '{}') ? 'relist_proposal_id'
      ORDER BY i.created_at LIMIT p_limit FOR UPDATE SKIP LOCKED
   LOOP
-    v_holder := CASE WHEN jsonb_array_length(coalesce(q.revision_detail -> 'holders', '[]')) = 1 THEN (q.revision_detail -> 'holders' ->> 0)::uuid END;
+    v_holder := substring(q.revision_detail ->> 'holders' FROM '^\["([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"\]$')::uuid;   -- null unless exactly one uuid
     IF EXISTS (SELECT 1 FROM vehicles WHERE id = q.vehicle_id AND merged_into_vehicle_id = v_holder AND status = 'merged') THEN
       PERFORM resolve_revision_item(q.id, 'duplicate_of', jsonb_build_object('vehicle_id', v_holder, 'by', 'ebay_relist_read_batch'));
       v_done := v_done + 1; CONTINUE;
@@ -151,11 +151,10 @@ BEGIN
      OR length(btrim(coalesce(p_reasoning, ''))) < 10 OR coalesce(p_reader, '') !~ '^claude-[a-z0-9.-]+$' THEN
     RAISE EXCEPTION 'a reading needs MERGE, SKIP or REVIEW, a confidence from 0 to 1, its reasoning and the model that read it' USING ERRCODE = '22023';
   END IF;
-  SELECT i.id, i.vehicle_id AS listed, (i.revision_detail -> 'holders' ->> 0)::uuid AS holder INTO q FROM import_queue i
+  SELECT i.id, i.vehicle_id AS listed, substring(i.revision_detail ->> 'holders' FROM '^\["([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"\]$')::uuid AS holder INTO q FROM import_queue i
    WHERE i.id = p_queue_id AND i.status = 'revision' AND i.next_action = 'relink' AND i.outcome IS NULL
-     AND i.revision_source = 'extract-ebay-motors' AND i.revision_reason = 'duplicate_key'
-     AND jsonb_array_length(i.revision_detail -> 'holders') = 1 FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'queue row % is not an open eBay relist', p_queue_id USING ERRCODE = '22023'; END IF;
+     AND i.revision_source = 'extract-ebay-motors' AND i.revision_reason = 'duplicate_key' FOR UPDATE;
+  IF NOT FOUND OR q.holder IS NULL THEN RAISE EXCEPTION 'queue row % is not an open eBay relist', p_queue_id USING ERRCODE = '22023'; END IF;
   v := ebay_relist_verdict(q.listed, q.holder);
   IF v ->> 'class' <> 'same_car' THEN
     PERFORM release_revision_item(q.id, 'relink', interval '30 days', jsonb_build_object('relist_verdict', v));
