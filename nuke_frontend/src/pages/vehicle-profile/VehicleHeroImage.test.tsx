@@ -148,6 +148,25 @@ it('photo-read-status qualifies a failed current screened image without dropping
   expect(photoView()).toEqual(fallbackView('PHOTO UNAVAILABLE')); expectBadgeFacts(); expect(fixture.leadImageUrl).toBe(chosen);
   expect(host!.querySelectorAll('img')).toHaveLength(0); expect(fixture.photoOpens).toEqual([]);
 });
+it('preloads the smaller BaT cover but opens the screened original', async () => {
+  const source = 'https://bringatrailer.com/wp-content/uploads/2026/01/synthetic.jpg';
+  await client(source);
+  expect(actualImage().src).toBe(source + '?w=1200');
+  expect(actualImage().getAttribute('loading')).toBe('eager');
+  expect(document.head.querySelector<HTMLLinkElement>('link[rel="preload"]')?.href).toBe(actualImage().src);
+  await act(async () => actualImage().dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  expect(fixture.photoOpens).toEqual([source]);
+});
+it('retries the same original once if its display size fails and never picks an unscreened alternative', async () => {
+  const source = 'https://bringatrailer.com/wp-content/uploads/2026/01/synthetic.jpeg';
+  await client(source);
+  await imageEvent('error');
+  expect(actualImage()?.src).toBe(source);
+  await imageEvent('error');
+  expect(photoView()).toEqual(fallbackView('PHOTO UNAVAILABLE'));
+  await client(replacement);
+  expect(actualImage().src).toBe(replacement);
+});
 it('photo-read-status preserves loaded chosen rendering, current desktop open callback and fit toggle', async () => {
   await client(chosen); await imageEvent('load'); expect(photoView()).toEqual(chosenView(chosen)); expect(fixture.depth).toEqual([]);
   expect(actualImage().style.objectFit).toBe('contain');

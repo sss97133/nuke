@@ -55,7 +55,6 @@ vi.mock('../image/ImageLightbox', () => ({ default: ({ imageId, title, onNext, o
   <div data-testid="lightbox">{imageId}</div><span data-testid="lightbox-title">{title}</span>
   <button data-testid="lightbox-next" onClick={onNext}>Next</button><button data-testid="lightbox-prev" onClick={onPrev}>Previous</button>
 </> }));
-vi.mock('./SensitiveImageOverlay', () => ({ SensitiveImageOverlay: ({ imageUrl }: any) => <img src={imageUrl} alt="Vehicle image" /> }));
 vi.mock('../onboarding/OnboardingSlideshow', () => ({ OnboardingSlideshow: () => null }));
 
 import ImageGallery from './ImageGallery';
@@ -123,6 +122,24 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
       ',quality=80/hash/photos/' + ['Key', 'Key', 'key', 'Key/edit/1'][i] + '.jpg?t=' + i,
   }));
   const renders = () => [...container.querySelectorAll('img[src*="media.carsandbids.com"]')];
+
+  it.each(['GRID', 'SOURCE'])('defers offscreen photos, retries only the same source and opens the retained ID in %s', async galleryView => {
+    fixture.rows = photos(4);
+    await mount({ galleryView });
+    const images = galleryPhotos();
+    expect(images).toHaveLength(4);
+    expect(images.map(image => image.getAttribute('loading'))).toEqual(Array(4).fill('lazy'));
+    const first = images[0] as HTMLImageElement;
+    const original = fixture.rows[0].image_url;
+    expect(first.src).toBe(original + '?w=600');
+    await act(async () => first.dispatchEvent(new Event('error')));
+    expect(first.src).toBe(original);
+    await act(async () => first.dispatchEvent(new Event('error')));
+    expect(container.textContent).toContain('IMAGE UNAVAILABLE');
+    expect(images[1].getAttribute('src')).toBe(fixture.rows[1].image_url + '?w=600');
+    await act(async () => (images[1] as HTMLImageElement).click());
+    expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(fixture.rows[1].id);
+  });
 
   it('shows one full render per exact path for the same lot, keeps edits and case, reports one source link', async () => {
     fixture.rows = auctionPhotos();

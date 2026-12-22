@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { getLightboxImageUrl, optimizeImageUrl } from './imageOptimizer';
+import { getBatPhotoPreviewUrl, getLightboxImageUrl, optimizeImageUrl } from './imageOptimizer';
+
+describe('gallery previews', () => {
+  const original = 'https://bringatrailer.com/wp-content/uploads/2025/10/car%20one.JPEG';
+  it('uses the existing width variants for the same upload', () => {
+    expect(getBatPhotoPreviewUrl(original, 'medium')).toBe(original + '?w=600');
+    expect(getBatPhotoPreviewUrl(original, 'large')).toBe(original + '?w=1200');
+  });
+  it.each([
+    original + '?w=300', original + '?signature=keep', original + '#crop', original + '.svg',
+    original.replace('bringatrailer.com', 'bringatrailer.com.untrusted.test'),
+    original.replace('uploads', 'private'), original.replace('https:', 'http:'),
+    'https://synthetic.supabase.co/storage/v1/object/public/photos/a.jpg', '',
+  ])('does not rewrite %s', url => {
+    expect(getBatPhotoPreviewUrl(url, 'medium')).toBeNull();
+  });
+});
 
 describe('lightbox capture display', () => {
   it.each(['HEIC', 'heif'])('renders a public %s capture without cropping either dimension', extension => {

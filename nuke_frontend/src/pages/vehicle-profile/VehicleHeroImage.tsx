@@ -6,7 +6,7 @@ import { useIsMobile } from '../../hooks/useIsMobile';
 import { BadgePortal } from '../../components/badges/BadgePortal';
 import { openVehiclePhoto, openVehiclePhotoByUrl } from './VehiclePhotoLightbox';
 import { useVehicleImageEvidence, relatedFieldImages, heroFacetImages } from './hooks/useVehicleImageEvidence';
-import { getLightboxImageUrl } from '../../lib/imageOptimizer';
+import { getBatPhotoPreviewUrl, getLightboxImageUrl } from '../../lib/imageOptimizer';
 
 interface VehicleHeroImageProps {
   overlayNode?: React.ReactNode;
@@ -83,22 +83,22 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
     return out;
   }, [leadImageUrl]);
   const src = candidates.find((u) => !failedUrls.has(u)) || '';
+  // Keep the screened source for the viewer. A failed preview can fall back to
+  // that same photograph before the existing unavailable state takes over.
+  const preview = getBatPhotoPreviewUrl(src, 'large');
+  const batPreview = preview && !failedUrls.has(preview) ? preview : null;
   const handleHeroError = useCallback(() => {
     if (!src) return;
     setFailedUrls((prev) => {
       const next = new Set(prev);
-      next.add(src);
+      next.add(batPreview || src);
       return next;
     });
     setFullLoaded(false);
-  }, [src]);
+  }, [batPreview, src]);
   useEffect(() => { setFullLoaded(false); setThumbFailed(false); }, [src]);
 
   // Build srcset + heroSrc unconditionally (no-photo branch ignores them).
-  // Skip Supabase render endpoint for hero — it strips EXIF orientation,
-  // causing landscape photos to display as portrait. Browsers handle EXIF
-  // orientation natively (image-orientation: from-image is default in all
-  // modern browsers). Use original URL for correct orientation.
   const imgUrl = src;
   const srcset420 = getSupabaseRenderUrl(imgUrl, 420);
   const srcset840 = getSupabaseRenderUrl(imgUrl, 840);
@@ -106,7 +106,7 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
   const srcSetAttr = (srcset420 && srcset840 && srcset1260)
     ? `${srcset420} 420w, ${srcset840} 840w, ${srcset1260} 1260w`
     : undefined;
-  const heroSrc = srcset840 || imgUrl;
+  const heroSrc = srcset840 || batPreview || imgUrl;
   // Thumbnail-then-full: a ~2KB 64px render paints near-instantly underneath
   // the full-size image, so the hero is never a black box while the real
   // frame decodes.
