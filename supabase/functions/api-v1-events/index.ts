@@ -28,6 +28,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { vehicleReader } from "../_shared/vehicleReader.ts";
 
 const RESPONSE_HEADERS = {
   ...corsHeaders,
@@ -201,7 +202,10 @@ async function handleGet(req: Request, supabase: any, auth: any): Promise<Respon
   const { data: vehicle, error: vinErr } = await supabase
     .from("vehicles").select("id").eq("vin", vin).limit(1).maybeSingle();
   if (vinErr) return jsonResponse({ error: "Vehicle lookup failed", details: vinErr.message }, 500);
-  if (!vehicle) return jsonResponse({ error: "vehicle_not_found", vin }, 404, auth.headers || {});
+  // A person issues their own key any events scope (api-keys-manage/scopeValidation.ts), so the scope says what the key
+  // is for and never which cars its person may see.
+  const reader = vehicle ? await vehicleReader(supabase, auth, vehicle.id) : null;
+  if (!vehicle || !reader) return jsonResponse({ error: "vehicle_not_found", vin }, 404, auth.headers || {});
 
   // Query events written through /v1/events (filtered by source_slug)
   const sourceSlugs = ["shop", "agent-submission"];
@@ -212,9 +216,9 @@ async function handleGet(req: Request, supabase: any, auth: any): Promise<Respon
     return jsonResponse({ vehicle_id: vehicle.id, vin, events: [], count: 0 }, 200, auth.headers || {});
   }
 
-  let q = supabase
+  let q = reader.db
     .from("vehicle_observations")
-    .select("id, kind, observed_at, ingested_at, content_text, structured_data, confidence_score, is_superseded, superseded_by, superseded_at")
+    .select(`id, kind, observed_at, ingested_at, ${reader.tied ? "content_text" : "content_text:text_for_viewer"}, structured_data, confidence_score, is_superseded, superseded_by, superseded_at`)
     .eq("vehicle_id", vehicle.id)
     .in("source_id", sourceIds)
     .order("observed_at", { ascending: false })
@@ -490,7 +494,9 @@ Deno.serve(reportUsage(async (req) => {
     console.error("[api-v1-events] VIN lookup error:", vinErr.message);
     return jsonResponse({ error: "Vehicle lookup failed", details: vinErr.message }, 500);
   }
-  if (!vehicle) {
+  // Scopes are self-issued: a car this person may not see answers as one Nuke does not hold.
+  const reader = vehicle ? await vehicleReader(supabase, auth, vehicle.id) : null;
+  if (!vehicle || !reader) {
     return jsonResponse(
       {
         error: "vehicle_not_found",
@@ -637,13 +643,11 @@ Deno.serve(reportUsage(async (req) => {
         "[api-v1-events] correction_of target belongs to a different vehicle; ignoring",
       );
     } else {
-      // Authorization: caller must own the prior row OR be service-role OR
-      // hold events:write:all. Otherwise we refuse the supersession.
+      // Authorization: the caller wrote the prior row, or is tied to the car (the service role always is).
+      // events:write:all is self-issued, so it does not decide this.
       const callerOwns =
         prior.submitted_by_user_id && prior.submitted_by_user_id === auth.userId;
-      const hasGlobalWrite =
-        auth.scopes?.includes("events:write:all") || auth.isServiceRole;
-      if (callerOwns || hasGlobalWrite) {
+      if (callerOwns || reader.tied) {
         await supabase
           .from("vehicle_observations")
           .update({

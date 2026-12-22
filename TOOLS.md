@@ -423,6 +423,7 @@ Agent: → UPDATE location_zone = 'dash' in manifest
 | **Get build dossier (Proof-of-Ownership + Build-History)** | `api-v1-vehicle-history/{vin\|uuid}?view=dossier` | Returns `nuke.dossier/v1`: identity, ownership signals, documented build summary (days/hours/est-labor/photos), valuation, dated timeline. Every number carries source+method. Builder: `_shared/dossier.ts`. CLI: `npm run dossier:build -- --vehicle-id <id>` (renders printable HTML). MCP tool: `dossier`. |
 | Get auction data | `api-v1-vehicle-auction` | Auction-specific fields |
 | Get observations for a vehicle | `api-v1-observations` | All source observations |
+| **Decide whether an API caller may read one car, and with which client** | `_shared/vehicleReader.ts` → `vehicleReader(service, auth, vehicleId)` | Use in every endpoint that reads a car with the service key. Null = answer as not found; `tied` false = publishable-key client, so row policies and masked text apply. |
 
 ---
 
