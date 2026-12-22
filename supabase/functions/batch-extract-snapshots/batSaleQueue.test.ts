@@ -8,12 +8,15 @@ const input = { mode: "source_sale_qualification", use_source_queue: true,
   qualification_version: "v1", dry_run: false, batch_size: 40 };
 async function run(body: Record<string, unknown>, work: unknown, options: {
   legacy?: boolean; completionRejected?: boolean; badAck?: boolean; aborted?: boolean;
-  completionThrows?: boolean; rejectFirst?: boolean; onAdmit?: () => Promise<void>;
+  completionThrows?: boolean; rejectFirst?: boolean; onAdmit?: (snapshotId: string) => Promise<void>;
+  rejectTail?: boolean; readFailed?: boolean; rejectSecond?: boolean;
 } = {}) {
   const calls: { name: string; args: any }[] = [], selectors: any[] = [];
   const db = { rpc(name: string, args: any) {
     calls.push({ name, args });return { abortSignal() {
      if(name === "finish_bat_sale_snapshot" && options.completionThrows)return Promise.reject(new Error("offline finish unavailable"));
+     if (options.rejectTail && args.p_reason === "batch_budget_deferred") return Promise.resolve({ data: true, error: "timeout" });
+     if (options.rejectSecond && args.p_id === uuid(1)) return Promise.resolve({ data: false, error: null });
      return Promise.resolve({
       data: name === "claim_bat_sale_snapshots" ? work : !options.completionRejected && !(options.rejectFirst && args.p_id === uuid(0)), error: null,
     }); } };
@@ -24,7 +27,10 @@ async function run(body: Record<string, unknown>, work: unknown, options: {
   const canonical = { request, admit: async (req: Request) => {
     assert(req.headers.get("authorization") === "Bearer service-test");
     const selector = await req.json();selectors.push(selector);
-    await options.onAdmit?.();
+    await options.onAdmit?.(selector.snapshot_id);
+    if (options.readFailed) return Response.json({
+      reason: selector.snapshot_id === uuid(100) ? "snapshot_read_failed" : "current_sourced_sale_unknown",
+    }, { status: 422 });
     return Response.json({ success: true, dry_run: false, model_calls: 0, writes: 1,
       observation_id: options.badAck ? "bad" : uuid(999), receipt: {
         method: "protected_archived_sale_observation_v1", snapshot_id: selector.snapshot_id,
@@ -76,16 +82,58 @@ Deno.test("canonical120 overlaps exactly two records and settles120 ordered prot
   assert(r.status===200 && r.body.stored===120 && r.body.writes===120 && r.calls.length===121);
   assert(r.body.completion_failures===0 && r.body.results.every((v:any,i:number)=>v.id===uuid(i)));
 });
-Deno.test("failed completion stops new records while the other admitted result is still verified", async()=>{
+Deno.test("failed completion stops new admissions, verifies the other result and refunds only unstarted leases", async()=>{
   const r=await run({...input,batch_size:120},rows(120),{rejectFirst:true});
-  assert(r.status===503 && r.selectors.length===2 && r.calls.length===3);
+  assert(r.status===503 && !r.body.success && r.selectors.length===2 && r.calls.length===121);
   assert(r.body.completion_failures===1 && r.body.writes_reported===2 && r.body.writes===1 && r.body.stored===1);
   assert(r.body.results[0].status==='completion_unverified' && r.body.results[1].status==='done');
+  assert(r.body.retries === 118 && r.body.unattempted_finishes === 0);
+  assert(r.calls.slice(3).every(({name, args}, i) => name === "finish_bat_sale_snapshot"
+    && args.p_id === uuid(i + 2) && args.p_worker === r.calls[0].args.p_worker
+    && args.p_status === "retry" && args.p_observation === null && args.p_reason === "batch_budget_deferred"));
+  assert(r.body.results.every((v: any, i: number) => v.id === uuid(i)));
+});
+Deno.test("snapshot read failure and unverified refusal leave only the untouched tail eligible for refund", async () => {
+  const r = await run({ ...input, batch_size: 120 }, rows(120), { readFailed: true, rejectSecond: true,
+    onAdmit: async id => { if (id === uuid(100)) await new Promise(resolve => setTimeout(resolve, 0)); } });
+  assert(r.status === 503 && r.selectors.length === 2 && r.body.completion_failures === 1);
+  assert(r.body.stored === 0 && r.body.refused === 0 && r.body.writes_reported === 0 && r.body.writes === 0);
+  assert(r.body.retries === 119 && r.body.results[0].reason === "snapshot_read_failed");
+  assert(r.body.results[1].status === "completion_unverified");
+  assert(r.body.results.slice(2).every((v: any) => v.status === "retry" && v.reason === "batch_budget_deferred"));
+});
+Deno.test("a third admission already in flight when the second finish fails cannot be refunded", async () => {
+  const r = await run(input, rows(20), { rejectSecond: true });
+  assert(r.selectors.length === 3 && r.body.stored === 2 && r.body.retries === 17);
+  assert(r.body.results[2].status === "done" && r.body.results[3].reason === "batch_budget_deferred");
+  assert(new Set(r.calls.slice(1).map(c => c.args.p_id)).size === 20 && r.calls.length === 21);
+});
+Deno.test("refund stops after a single miss, including a transport error with data=true", async () => {
+  const r = await run(input, rows(20), { rejectFirst: true, rejectTail: true });
+  assert(r.status === 503 && r.calls.length === 4 && r.selectors.length === 2);
+  assert(r.body.completion_failures === 2 && r.body.unattempted_finishes === 17 && r.body.retries === 0);
+  assert(r.body.results[2].status === "completion_unverified" && r.body.results[2].id === uuid(2));
+  const aborted = await run(input, rows(20), { aborted: true, rejectFirst: true });
+  assert(aborted.calls.length === 3 && aborted.selectors.length === 0 && aborted.body.unattempted_finishes === 18);
+});
+Deno.test("no refund requests after the completion budget or for an invalid lease id", async () => {
+  const invalid = rows(20);
+  invalid[2].id = "invalid";
+  const r = await run(input, invalid, { rejectFirst: true });
+  assert(r.calls.length === 3 && r.body.unattempted_finishes === 18);
+  const original = Date.now;
+  let time = 0;
+  Date.now = () => time;
+  try {
+    const late = await run(input, rows(20), { rejectFirst: true, onAdmit: async () => { time = 55000; } });
+    assert(late.calls.length === 3 && late.body.completion_failures === 1 && late.body.unattempted_finishes === 18);
+  } finally { Date.now = original; }
 });
 Deno.test("thrown finish requests are settled and never escape or become verified writes",async()=>{
   const r=await run(input,rows(20),{completionThrows:true});
   assert(r.status===503 && r.selectors.length===2 && r.body.completion_failures===2);
   assert(r.body.writes===0 && r.body.writes_reported===2);
+  assert(r.calls.length === 3 && r.body.unattempted_finishes === 18);
 });
 Deno.test("cancelled canonical request preserves unstarted budget deferrals without source reads", async () => {
   const r = await run(input, rows(40), { aborted: true });

@@ -16,7 +16,7 @@ export async function drainBatSaleQueue(supabase: any, body: any,
   canonical?: CanonicalAdmission,
 ): Promise<Response> {
   // Two canonical records share the existing finite budget without nested Edge
-  // calls. The legacy outer worker stays sequential with its20-call ceiling.
+  // calls. The legacy outer worker stays sequential with its 20-call ceiling.
   const limit = body.batch_size === undefined ? 20 : body.batch_size, ceiling = canonical ? 120 : 20;
   const allowed = new Set(["mode", "use_source_queue", "dry_run", "batch_size", "platform", "qualification_version"]);
   if (body.mode !== "source_sale_qualification" || body.use_source_queue !== true
@@ -32,7 +32,7 @@ export async function drainBatSaleQueue(supabase: any, body: any,
     success: true, mode: "source_sale_qualification", use_source_queue: true, dry_run: false,
     status: "skipped", reason: "retained_drain_busy", claimed: 0, stored: 0, refused: 0,
     retries: 0, completion_failures: 0, writes_reported: 0, writes: 0, model_calls: 0,
-    record_concurrency: 0, duration_ms: 0, results: [],
+    record_concurrency: 0, unattempted_finishes: 0, duration_ms: 0, results: [],
   }));
 }
 
@@ -49,6 +49,18 @@ async function drainSaleBatch(supabase: any, limit: number, canonical?: Canonica
   let stored = 0, refused = 0, retries = 0, writes = 0, verifiedWrites = 0, completionFailures = 0;
   const results: Record<string, unknown>[] = [];
   let next = 0;
+  const remaining = () => 55000 - (Date.now() - started);
+  // CAS and typed result validation live in PostgreSQL. HTTP 200 is insufficient.
+  async function finish(id: string, status: string, reason: string, observationId: string | null) {
+    try {
+      const ack = await supabase.rpc("finish_bat_sale_snapshot", {
+        p_id: id, p_worker: worker, p_status: status, p_observation: observationId,
+        p_reason: reason || null,
+      }).abortSignal(AbortSignal.timeout(Math.max(1, Math.min(5000, remaining()))));
+      return !ack.error && ack.data === true;
+    } catch { return false; }
+  }
+  let deferralFailed = false;
   async function lane() {
    while (next < items.length && completionFailures === 0) {
     const index = next++, item = items[index];
@@ -88,17 +100,9 @@ async function drainSaleBatch(supabase: any, limit: number, canonical?: Canonica
         } else reason = "intake_http_or_receipt_failed";
       } catch { reason = "intake_request_failed"; }
     }
-    // CAS and typed result validation live in PostgreSQL. An HTTP200 is insufficient.
     writes += recordWrites;
-    let completed: unknown, completionError: unknown;
-    try {
-      const ack = await supabase.rpc("finish_bat_sale_snapshot", {
-        p_id: item.id, p_worker: worker, p_status: status, p_observation: observationId,
-        p_reason: reason || null,
-      }).abortSignal(AbortSignal.timeout(Math.max(1, Math.min(5000, 55000 - (Date.now() - started)))));
-      completed = ack.data; completionError = ack.error;
-    } catch { completionError = true; }
-    if (completionError || completed !== true) {
+    if (!await finish(item.id, status, reason, observationId)) {
+      if (unstarted) deferralFailed = true;
       completionFailures++; results[index] = { id: item.id, status: "completion_unverified" }; break;
     }
     if (status === "done") { stored++; verifiedWrites += recordWrites; }
@@ -111,8 +115,24 @@ async function drainSaleBatch(supabase: any, limit: number, canonical?: Canonica
   // already-written testimony is reported even when one CAS acknowledgement fails.
   const recordConcurrency = canonical ? 2 : 1;
   await Promise.all(Array.from({ length: recordConcurrency }, () => lane()));
+  // An isolated missed acknowledgement used to strand up to 118 never-started
+  // leases. Only the untouched tail can refund its attempts. Never resubmit a
+  // finish, open a source or keep calling an unresponsive completion service.
+  if (canonical && completionFailures === 1 && !deferralFailed && stored + refused + retries > 0) {
+    while (next < items.length && remaining() > 0 && UUID.test(items[next]?.id)) {
+      const index = next++, id = items[index].id, reason = "batch_budget_deferred";
+      if (!await finish(id, "retry", reason, null)) {
+        completionFailures++;
+        results[index] = { id, status: "completion_unverified", reason };
+        break;
+      }
+      retries++;
+      results[index] = { id, status: "retry", reason };
+    }
+  }
   return json({ success: completionFailures === 0, mode: "source_sale_qualification", use_source_queue: true,
     dry_run: false, claimed: items.length, stored, refused, retries, completion_failures: completionFailures,
+    unattempted_finishes: items.length - next,
     writes_reported: writes, writes: verifiedWrites, model_calls: 0, record_concurrency: recordConcurrency,
     duration_ms: Date.now() - started, results }, completionFailures ? 503 : 200);
 }
