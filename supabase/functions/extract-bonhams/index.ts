@@ -1383,7 +1383,7 @@ async function saveVehicle(
     return m ? (m[2] === "0" ? `${m[1]}/0/${m[3] ?? ""}` : `${m[1]}/${m[2]}`) : null; // lot 0 is the preview number: the slug names the lot
   };
   const guardTarget = async (id: string): Promise<{ refused: string | null; update: Record<string, any> }> => {
-    const { data: row } = await supabase.from("vehicles").select(`${EXISTING_COLUMNS},discovery_url`).eq("id", id).maybeSingle();
+    const { data: row } = await supabase.from("vehicles").select(EXISTING_COLUMNS).eq("id", id).maybeSingle();
     if (!row) return { refused: null, update: vehicleData };
     const same = lotKey(row.discovery_url) !== null && lotKey(row.discovery_url) === lotKey(extracted.url);
     if (same) return { refused: null, update: updateFields(vehicleData, row, true) };
