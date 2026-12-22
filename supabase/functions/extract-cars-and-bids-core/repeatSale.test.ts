@@ -1,3 +1,4 @@
+import { sha256Hex } from "../_shared/batAuctionRecord.ts";
 import { inspectRepeatThread, proveCabRepeat, proveCabSeed, retainCabSeed, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
 import { sellerTypeRow } from "../_shared/sellerType.ts";
 import type { CabDepth } from "./cabPage.ts";
@@ -462,4 +463,123 @@ Deno.test("only the attributed minute-resolution duplicate of the corroborated p
   }
   await refuses(proveCabRepeat(reader({ ...rows, vehicle_events: [...rows.vehicle_events, { ...duplicate, id: "third" }] }), input));
   await refuses(proveCabRepeat(reader({ ...rows, record_quarantine: [{ tbl: "vehicle_events", row_id: duplicate.id }] }), input));
+});
+
+async function directCounterpart(sold = false) {
+  const title = "1993 Ford Ranger XLT";
+  const bat = "https://bringatrailer.com/listing/1993-ford-ranger";
+  const stamp = Date.parse(closed) / 1000;
+  const time = new Date((stamp + Number(sold)) * 1000).toISOString();
+  const result = sold ? "Sold for $16,000 to one" : "Reserve not met, bid to $16,000";
+  const comments = JSON.stringify({ comments: [{ type: "bat-bid", bidAmount: 16000, timestamp: stamp - 5 },
+    { type: "bat-bid-reserve", content: result, timestamp: stamp + 1 }] });
+  const firstHtml = '<link rel="canonical" href="' + bat + '/" /><link rel="shortlink" href="https://bringatrailer.com/?p=112">' +
+    '<h1 class="post-title listing-post-title">' + title + '</h1><h1 class="modal-title">Confirm your bid</h1>' +
+    '<div class="listing-available-info"><span data-listing-currently="112"></span><span class="date-localize" data-timestamp="' + stamp + '"></span></div>' +
+    '<div class="essentials"><strong>Listing Details</strong><ul><li>Chassis: <a>' + vin +
+    '</a></li></ul><div><strong>Lot</strong> #421</div></div><script>' + comments + '</script>';
+  const hash = await sha256Hex(firstHtml);
+  const x = { ...capture(), counterpartPin: { id: "another", digest: hash }, sellerType: "dealer",
+    snapshot: { ...capture().snapshot, html: html.replace(">Ranger<", ">T6 Ranger<").replace("Private Party", "Dealer ($160 Dealer Fee)") } };
+  const page = { id: "another", html: firstHtml, html_sha256: hash, platform: "bat", fetch_method: "direct", http_status: 200,
+    listing_url: bat + "/", success: true, fetched_at: "2024-01-03T02:11:44Z",
+    metadata: { mode: "free", extractor: "extract-auction-comments", vehicle_id: owner.id, auction_event_id: auction.id } };
+  const v = { ...owner, model: "Ranger XLT", listing_title: title, listing_url: bat, discovery_url: bat,
+    high_bid: 16000, auction_end_date: sold ? "2024-01-02" : "2024-01-03",
+    sale_price: sold ? 16000 : null, sale_date: sold ? "2024-01-02" : null,
+    auction_status: sold ? null : "ended", auction_outcome: sold ? "sold" : "reserve_not_met", sale_status: sold ? "sold" : "ended" };
+  const e = { ...event, current_price: 16000, source_platform: "bat", source_listing_id: bat.slice(8), source_url: bat,
+    event_status: sold ? "sold" : "ended", sale_outcome: sold ? "sold" : "bid_to", bid_count: 1, ended_at: time,
+    sold_at: sold ? time : null, final_price: sold ? 16000 : null };
+  const a = { ...auction, source: "bat", source_url: bat, lot_number: "421", source_listing_id: "421", auction_end_date: time,
+    outcome: sold ? "sold" : "reserve_not_met", total_bids: 1, high_bid: 16000, winning_bid: sold ? 16000 : null };
+  return { x, page, v, e, a, tables: { listing_page_snapshots: [page], vehicles: [v], vehicle_events: [e], auction_events: [a] } };
+}
+
+Deno.test("accept separate native IDs only with both pinned pages and both matching outcomes", async () => {
+  for (const sold of [false, true]) {
+    const { x, tables, page, v, e, a } = await directCounterpart(sold);
+    const checked = await proveCabRepeat(reader(tables), x);
+    if (checked.anchor?.listing_id !== a.source_listing_id || checked.anchor.event_id !== e.id ||
+      checked.anchor.snapshot_id !== page.id || checked.declared !== "Dealer ($160 Dealer Fee)" ||
+      checked.counterpartGallery !== null) throw Error("missing cross-venue evidence");
+    await refuses(proveCabRepeat(reader(tables), { ...x, counterpartPin: undefined }));
+    await refuses(proveCabRepeat(reader(tables), { ...x, priorPin: x.counterpartPin }));
+    for (const change of [{ model: "other" }, { listing_title: "other" }, { created_by_user_id: "user" },
+      { auction_end_date: "2024-01-05" }, { sale_price: 5500 }, { high_bid: 15500 }]) {
+      await refuses(proveCabRepeat(reader({ ...tables, vehicles: [{ ...v, ...change }] }), x));
+    }
+    for (const change of [{ source_url: "other" }, { identity_check: "mismatch" }, { bid_count: 2 },
+      { ended_at: closed.replace("34Z", "34.000001Z") }, { currency_code: "CAD" }, { metadata: { withdrawn_at: closed } }]) {
+      await refuses(proveCabRepeat(reader({ ...tables, vehicle_events: [{ ...e, ...change }] }), x));
+    }
+    for (const change of [{ source_listing_id: "other" }, { lot_number: "420" }, { total_bids: 2 },
+      { price_basis_conflict: true }, { winning_bid: 5500 }, { raw_data: { post_auction_sale: {} } }]) {
+      await refuses(proveCabRepeat(reader({ ...tables, auction_events: [{ ...a, ...change }] }), x));
+    }
+    for (const change of [{ html: page.html + " " }, { success: false }, { listing_url: "elsewhere" },
+      { fetched_at: fetched }, { fetch_method: "cache" }, { metadata: { ...page.metadata, vehicle_id: "different" } },
+      { metadata: { ...page.metadata, vehicle_matched: "false" } }, { metadata: { ...page.metadata, vehicle_matched: false } }, { metadata: { ...page.metadata, auction_event_id: "zz" } }]) {
+      await refuses(proveCabRepeat(reader({ ...tables, listing_page_snapshots: [{ ...page, ...change }] }), x));
+    }
+    for (const body of [page.html.replace(vin, "TESTABCD223456789"), page.html.replace("1993 Ford", "1994 Ford"),
+      page.html.replace("#421", "#420"), page.html.replace("canonical", "alternate"), page.html.replace("$16,000", "$16,001"),
+      page.html.replace("date-localize", "placeholder"), page.html.replace("bat-bid-reserve", "unrelated")]) {
+      const hash = await sha256Hex(body);
+      await refuses(proveCabRepeat(reader({ ...tables, listing_page_snapshots: [{ ...page, html: body, html_sha256: hash }] }),
+        { ...x, counterpartPin: { ...x.counterpartPin, digest: hash } }));
+    }
+    for (const body of [x.snapshot.html.replace("T6 Ranger", "T6 Bronco"), x.snapshot.html.replace("$160", "$-1"),
+      x.snapshot.html.replace(vin, vin.toLowerCase()), x.snapshot.html.replace("XLT", "XLS")]) {
+      await refuses(proveCabRepeat(reader(tables), { ...x, snapshot: { ...x.snapshot, html: body } }));
+    }
+  }
+});
+
+Deno.test("a supported transmission suffix can be reconciled, an arbitrary extra title cannot", async () => {
+  const { x, page, tables, v } = await directCounterpart(true);
+  const name = "22k-Mile " + v.listing_title + " 6-Speed";
+  const vehicle = { ...v, model: "Ranger XLT 6-Speed", listing_title: name };
+  const body = page.html.replace(v.listing_title, name);
+  const hash = await sha256Hex(body);
+  const db = reader({ ...tables, vehicles: [vehicle], listing_page_snapshots: [{ ...page, html: body, html_sha256: hash }] });
+  const input = { ...x, counterpartPin: { ...x.counterpartPin, digest: hash } };
+  await refuses(proveCabRepeat(db, input));
+  for (const speed of [5, 6]) {
+    const req = proveCabRepeat(db, { ...input, snapshot: { ...x.snapshot,
+      html: x.snapshot.html + "<dt>Transmission</dt><dd>Manual (" + speed + "-Speed)</dd>" } });
+    if (speed === 5) await refuses(req); else await req;
+  }
+});
+
+Deno.test("an earlier sale remains distinct from the later reserve miss on the same VIN", async () => {
+  const at = "2026-07-07T18:14:00Z";
+  const body = html.replaceAll(url, old) + '<dd class="seller"><a class="user" href="https://carsandbids.com/user/sam">sam</a></dd>' +
+    '<div class="auction-bidbar"><div class="bid-bar ended"><ul class="bid-stats"><li>Reserve not met, bid to <span class="bid-value">$9,000</span></li>' +
+    '<li class="num-bids"><span class="value">1</span></li><li class="time-ended">7/7/26</li></ul></div></div>' +
+    '<p class="end-time">Ended July 7th at 2:14 PM EDT</p><div class="gallery-preview">' +
+    '<img src="https://media.carsandbids.com/cdn-cgi/image/width=542,quality=70/h/photos/a/b.jpg?t=1"></div>All Photos (1)';
+  const hash = await sha256Hex(body);
+  const x = { ...capture(), counterpartPin: { id: "later", digest: hash } };
+  const page = { id: "later", listing_url: old + "/", metadata: {}, fetch_method: "firecrawl", platform: "carsandbids",
+    success: true, http_status: 200, fetched_at: fetched, html: body, html_sha256: hash };
+  const v = { ...owner, model: x.model, listing_title: "1993 Ford Ranger XLT", sale_status: "not_sold",
+    high_bid: 9000, sale_date: null, sale_price: null, auction_status: "ended", auction_outcome: "reserve_not_met", auction_end_date: at };
+  const e = { ...event, ended_at: at, event_status: "ended", current_price: 9000, bid_count: 1, final_price: null,
+    seller_identifier: "sam", extraction_source: "carsandbids_snapshot", extraction_method: "dom_parse",
+    extractor_version: "extract-cars-and-bids-core:3" };
+  const a = { ...auction, lot_number: prior.source_listing_id, outcome: "reserve_not_met", high_bid: 9000, winning_bid: null,
+    total_bids: 1, seller_name: "sam", auction_end_date: at };
+  const tables = { vehicles: [v], vehicle_events: [e], auction_events: [a], listing_page_snapshots: [page] };
+  const proof = await proveCabRepeat(reader(tables), x);
+  if (proof.anchor?.snapshot_id !== "later" || proof.counterpartGallery?.photos.length !== 1) throw Error("missing later sale evidence");
+  for (const patch of [{ seller_identifier: "other" }, { event_status: "sold" }, { ended_at: closed }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, vehicle_events: [{ ...e, ...patch }] }), x));
+  }
+  for (const other of [body.replace(vin, "unknown"), body.replace("Reserve not met, bid to", "Sold for"),
+    body.replace("$9,000", "$9,100"), body.replace("All Photos (1)", "All Photos (2)")]) {
+    const sha = await sha256Hex(other);
+    await refuses(proveCabRepeat(reader({ ...tables, listing_page_snapshots: [{ ...page, html_sha256: sha, html: other }] }),
+      { ...x, counterpartPin: { id: page.id, digest: sha } }));
+  }
 });

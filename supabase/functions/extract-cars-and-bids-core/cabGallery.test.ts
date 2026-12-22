@@ -254,3 +254,57 @@ Deno.test("duplicate slots preserve the ordered distinct album with all nine anc
   equal(Boolean((await save()).error), true);
   equal(rows.length, 11);
 });
+
+const admitted = { eligible: true, is_duplicate: false, is_superseded: false, is_approved: true, redaction_level: "none" };
+Deno.test("two verified galleries can share an image but each keeps its source and order", async () => {
+  const { db, rows, add, batches } = store();
+  add(image(2), earlier, admitted);
+  const old = structuredClone(rows[0]);
+  const photos = [image(1), image(2)];
+  const counterpart = { url: earlier, photos: [image(2), image(3)] };
+  const check = await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true, { counterpart });
+  equal(check.shared, [{ image_id: old.id, url: image(2), sequence: 2, counterpart_sequence: 1 }]);
+  equal(batches, []);
+  const pinned = { counterpart, expected: check.shared };
+  const saved = await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, false, pinned);
+  equal(saved, { inserted: 1, landed: 2, error: null });
+  equal(rows[0], old);
+  equal(rows[1].image_url, image(1));
+  equal(rows[1].listing, listing);
+  equal(batches, [1]);
+  Object.assign(rows[1], admitted);
+  const replay = await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true, pinned);
+  equal([replay.inserted, replay.landed, replay.shared, replay.error], [0, 2, check.shared, null]);
+  equal(batches, [1]);
+  // One gallery alone still cannot claim the other's photo.
+  equal((await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true)).landed, 1);
+});
+
+Deno.test("refuse missing, withdrawn, foreign, ambiguous or changed photo references before a new link", async () => {
+  const photos = [image(1), image(2)];
+  const counterpart = { url: earlier, photos: [image(2)] };
+  for (const change of [{ eligible: false }, { is_superseded: true }, { superseded_by: "other" },
+    { is_duplicate: true }, { is_approved: false }, { redaction_level: "hidden" }, { image_url: image(2, 542) },
+    { listing }, { imported: "other" }, { discovery: "other" }, { listing: null, discovery: null }]) {
+    const { db, batches, add } = store();
+    add(image(2), earlier, { ...admitted, ...change });
+    const check = await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true, { counterpart });
+    if (!check.error) throw Error("unsafe overlap");
+    equal(batches, []);
+  }
+  const { db, rows, add, batches } = store();
+  if (!(await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true, { counterpart })).error) throw Error("missing image");
+  add(image(2), earlier, admitted);
+  const check = await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true, { counterpart });
+  if (!check.shared?.length) throw Error("test evidence");
+  const pinned = { counterpart, expected: check.shared };
+  for (const invalid of [{ counterpart: null }, { counterpart: { url: listing, photos } },
+    { counterpart: { url: earlier, photos: [image(3)] } }, { counterpart, expected: [] }]) {
+    if (!(await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, false, invalid)).error) throw Error("unverified write");
+  }
+  rows[0].id = 2;
+  if (!(await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, false, pinned)).error) throw Error("stale receipt");
+  add(image(2), earlier, admitted);
+  if (!(await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true, pinned)).error) throw Error("ambiguous image");
+  equal(batches, []);
+});
