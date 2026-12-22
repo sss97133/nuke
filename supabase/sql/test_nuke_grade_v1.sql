@@ -19,7 +19,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authen
 -- The columns the collector reads, with their live types (read 2026-12-22).
 CREATE TYPE public.source_category AS ENUM ('auction', 'marketplace', 'registry', 'owner', 'internal');
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year integer, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles (id));
-CREATE TABLE public.field_evidence_source_type_map (raw_source_type text, observation_source_slug text, method text);
+CREATE TABLE public.field_evidence_source_type_map (raw_source_type text, observation_source_slug text, method text, basis text NOT NULL);
 CREATE TABLE public.field_evidence (id uuid DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), field_name text, proposed_value text,
   source_type text, status text, created_at timestamptz DEFAULT now());
 CREATE TABLE public.vehicle_vin_evidence (id bigint GENERATED ALWAYS AS IDENTITY, vehicle_id uuid REFERENCES public.vehicles (id), vin_value text, source_url text, retired_at timestamptz);
@@ -47,6 +47,7 @@ INSERT INTO public.observation_sources VALUES ('20000000-0000-0000-0000-00000000
 INSERT INTO public.field_evidence (vehicle_id, field_name, proposed_value, source_type, status)
   VALUES ('10000000-0000-0000-0000-000000000001', 'vin', 'FIXTURE00001', 'fixture_listing', 'pending');
 
+\ir ../migrations/20261215204500_reference_citations.sql
 \ir ../migrations/20261222133000_nuke_grade_v1.sql
 
 -- 1. Installed and off.
@@ -57,6 +58,11 @@ DO $$ BEGIN
   PERFORM public.nuke_vehicle_grade_refresh('10000000-0000-0000-0000-000000000001');
   ASSERT (SELECT count(*) FROM public.nuke_vehicle_grades) = 0, 'a refresh with no active formula writes nothing';
   ASSERT public.nuke_vehicle_grade_read('10000000-0000-0000-0000-000000000001') ->> 'ungraded_reason' = 'no_active_formula', 'reader is off';
+END $$;
+
+SELECT table_name, problem FROM public.reference_table_registry_violations();
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM public.reference_table_registry_violations() WHERE table_name LIKE 'nuke%'), 'the rule table is registered with its citation column';
 END $$;
 
 -- 2. API roles reach the reader only.

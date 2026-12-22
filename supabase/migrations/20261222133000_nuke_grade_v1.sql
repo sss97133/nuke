@@ -6,6 +6,7 @@
 --   nuke_grade_gap_kinds, nuke_grade_backfill_requests and six functions. Reads vehicles, field_evidence,
 --   field_evidence_source_type_map, vehicle_vin_evidence, vehicle_observations, observation_sources, auction_events,
 --   auction_event_duplicate_mark, vehicle_listing_documents, vehicle_documents, vehicle_images. Writes to none of them.
+--   Registers nuke_grade_scrutiny_rules in reference_table_registry (one row).
 --   Leaves vehicle_grades, compute_vehicle_grade, persist_vehicle_grade and vehicles.quality_grade untouched.
 -- No trigger on any existing table and no cron job here: a queue worker comes in its own migration with a budget.
 -- The formula is inserted as 'draft'; the reader returns ungraded ('no_active_formula') until Skylar activates it.
@@ -483,6 +484,9 @@ insert into public.nuke_grade_scrutiny_rules (formula_version, kind_key, counts,
   ('nuke_grade/v1-draft', 'concours_appearance', true, 1.0, 'no evidence store yet', null, 'HANDOFF.md principle 7.'),
   ('nuke_grade/v1-draft', 'museum_appearance', true, 1.0, 'no evidence store yet', null, 'HANDOFF.md principle 7.'),
   ('nuke_grade/v1-draft', 'registry_entry', true, 1.0, 'no evidence store yet', null, 'HANDOFF.md principle 7.');
+
+-- Rule 3 (20261215204500_reference_citations.sql): a rule table cites its sources; basis is the citation column.
+select public.register_reference_table('nuke_grade_scrutiny_rules', 'enforced', 'policy', 'basis');
 
 insert into public.nuke_grade_gap_kinds (gap_kind, component, detects, fix, scores_meanwhile) values
   ('lot_closed_unpriced', 'scrutiny', 'a closed public lot with no hammer, winning or high bid held',
