@@ -72,4 +72,19 @@ SELECT public.t_assert(has_function_privilege('service_role', 'public.correct_ve
 SELECT public.t_assert(NOT has_function_privilege('anon', 'public.correct_vehicle_text_field(uuid,text,text,text,jsonb,text)', 'EXECUTE'), 'anon may not execute');
 SELECT public.t_assert(NOT has_function_privilege('authenticated', 'public.correct_vehicle_text_field(uuid,text,text,text,jsonb,text)', 'EXECUTE'), 'authenticated may not execute');
 SELECT public.t_assert(position('engine_type' in obj_description('public.correct_vehicle_text_field(uuid,text,text,text,jsonb,text)'::regprocedure, 'pg_proc')) > 0, 'the comment names the new fields');
+-- engine_size and engine_displacement are correctable since 20261222234500, which patches the field list in place; a replay changes nothing.
+ALTER TABLE public.vehicles ADD COLUMN engine_size text, ADD COLUMN engine_displacement text;
+\ir ../migrations/20261222234500_correct_vehicle_engine_size.sql
+\ir ../migrations/20261222234500_correct_vehicle_engine_size.sql
+UPDATE public.vehicles SET engine_size = '5.0L, 18,060 Miles', engine_displacement = '325';
+DO $$
+DECLARE r jsonb; src CONSTANT jsonb := '{"type":"listing","ref":"https://example.com/lots/1","title":"lot highlights","asserted_by":"contract"}';
+BEGIN
+  r := public.correct_vehicle_text_field('10000000-0000-0000-0000-000000000001', 'engine_size', '5.0L, 18,060 Miles', '5.0L', src, 'the column held the whole highlights line');
+  PERFORM public.t_assert(r->>'status' = 'corrected' AND r->>'now' = '5.0L', format('engine_size corrected; got %s', r));
+  r := public.correct_vehicle_text_field('10000000-0000-0000-0000-000000000001', 'engine_displacement', '325', '2.5L', src, 'the column held the model number');
+  PERFORM public.t_assert(r->>'status' = 'corrected' AND r->>'now' = '2.5L', format('engine_displacement corrected; got %s', r));
+  PERFORM public.t_assert((SELECT count(*) FROM public.superseded_rows WHERE row_data->>'value' IN ('5.0L, 18,060 Miles', '325')) = 2, 'both replaced values are kept');
+END $$;
+
 SELECT 'correct_vehicle_text_field contract: PASS' AS result;

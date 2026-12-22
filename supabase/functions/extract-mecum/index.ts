@@ -38,6 +38,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { postFromFlight } from "./rscPost.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import { extractStructuredLotFacets, indexLot, parseSaleFacet, priorSaleFacet, saleDay, summarizePriorSale, termName, type IndexLot } from "./indexLot.ts";
+import { lotSpecs } from "./highlights.ts";
 import { fillOnlyIdentity, landedStatus, vinConflictHolder } from "./identityFill.ts";
 import { readSale, salesInWindow } from "./saleRoster.ts";
 import { mecumLotKey, mecumUrlSpellings } from "./lotUrl.ts";
@@ -306,6 +307,7 @@ interface MecumVehicle {
   vin: string | null;
   engine: string | null;
   engine_configuration: string | null;
+  lot_series?: string | null; // the comma-separated highlights line, as printed
   transmission: string | null;
   exterior_color: string | null;
   interior_color: string | null;
@@ -500,6 +502,7 @@ function parseNextData(html: string, url: string, flightPost: any = null): Mecum
     trim: null,
     vin: post.vinSerial || null,
     engine: post.lotSeries || post.engineConfiguration || null, // lotSeries contains engine/features like "348 CI, Air Ride"
+    lot_series: post.lotSeries || null,
     engine_configuration: typeof post.engineConfiguration === "string" && post.engineConfiguration.trim() ? post.engineConfiguration.trim() : null,
     transmission: post.transmission || null,
     exterior_color: post.color || null,
@@ -1037,6 +1040,11 @@ async function saveVehicle(
     if (byVin?.id) existingId = byVin.id;
   }
 
+  // lotSeries is a list of selling points; only what it states as an engine goes in the engine columns.
+  const fromSeries = !!vehicle.lot_series && vehicle.engine === vehicle.lot_series;
+  const specs = lotSpecs(vehicle.lot_series, vehicle.engine_configuration, vehicle.transmission);
+  const engine = fromSeries ? specs.engine : vehicle.engine || vehicle.engine_configuration;
+
   const rawData: Record<string, unknown> = {
     year: vehicle.year,
     make: vehicle.make,
@@ -1044,9 +1052,9 @@ async function saveVehicle(
     series: vehicle.series,
     trim: vehicle.trim,
     vin: realVin(vehicle.vin) ? vehicle.vin : null,
-    engine_type: vehicle.engine || vehicle.engine_configuration,
-    engine_size: vehicle.engine || vehicle.engine_configuration,
-    transmission: vehicle.transmission,
+    engine_type: engine,
+    engine_size: engine,
+    transmission: specs.transmission,
     color: vehicle.exterior_color,
     interior_color: vehicle.interior_color,
     body_style: vehicle.body_style,
@@ -1187,6 +1195,9 @@ async function saveVehicle(
     for (const [k, v] of Object.entries(cleanData)) {
       if (v != null && !skipKeys.has(k)) obsFields[k] = v;
     }
+    // Filled only where the vehicle has none, so they go through the writer and not the update above.
+    if (specs.displacement) obsFields.engine_displacement = specs.displacement;
+    if (specs.horsepower) obsFields.horsepower = specs.horsepower;
     writeObservation(supabase, { writer: "extract-mecum",
       vehicleId,
       source: { platform: "mecum", url: vehicle.url || "", trustScore: 0.8 },
@@ -1464,9 +1475,12 @@ Deno.serve(async (req) => {
           body_style: l.body_style,
           color: l.exterior_color,
           interior_color: l.interior_color,
-          transmission: l.transmission,
-          engine_type: l.engine,
-          engine_size: l.engine,
+          transmission: l.specs.transmission,
+          engine_type: l.specs.engine,
+          engine_size: l.specs.engine,
+          engine_displacement: l.specs.displacement,
+          horsepower: l.specs.horsepower,
+          mileage: l.specs.mileage,
           description: l.description,
           primary_image_url: l.image_urls[0] ?? null,
           sale_price: l.result === "sold" ? l.price : null,
@@ -1619,9 +1633,13 @@ Deno.serve(async (req) => {
             body_style: l.body_style,
             color: l.exterior_color,
             interior_color: l.interior_color,
-            transmission: l.transmission,
-            engine_type: l.engine,
-            engine_size: l.engine,
+            transmission: l.specs.transmission,
+            engine_type: l.specs.engine,
+            engine_size: l.specs.engine,
+            engine_displacement: l.specs.displacement,
+            horsepower: l.specs.horsepower,
+            // An odometer reading belongs to its sale; this row is dated to the pull, so an old sale's reading stays off it.
+            mileage: l.sale_ends_on && Date.parse(pulledIso) - Date.parse(l.sale_ends_on) > 30 * 86400_000 ? null : l.specs.mileage,
             description: l.description,
             lot_number: l.lot_number,
             run_day: l.run_day,
