@@ -3,6 +3,12 @@
 \set ON_ERROR_STOP on
 SET timezone = 'UTC';
 \ir test_cab_control_miss_revision.sql
+-- The guarded revision fixture supplies anon and authenticated only.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN
+    CREATE ROLE service_role NOLOGIN;
+  END IF;
+END $$;
 \ir ../migrations/20261222031620_claim_cab_control_retry.sql
 \ir ../migrations/20261222031620_claim_cab_control_retry.sql
 
