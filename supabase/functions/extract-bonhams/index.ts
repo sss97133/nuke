@@ -1408,7 +1408,10 @@ async function saveVehicle(
         const g1 = await guardTarget(other);
         if (g1.refused) return await refuse(other, g1.refused);
         targetId = other; action = "linked_by_vin"; error = null;
-      } else { ({ error } = await supabase.from("vehicles").update({ ...g0.update, vin: null }).eq("id", targetId)); }
+      } else {
+        delete g0.update.vin; // the lot's short chassis belongs to another car too; the VIN already on this car stays
+        ({ error } = await supabase.from("vehicles").update(g0.update).eq("id", targetId));
+      }
     }
     if (error) throw new Error(`Vehicle update failed: ${error.message}`);
     console.log(`[Bonhams] ${action} vehicle: ${targetId}`);
