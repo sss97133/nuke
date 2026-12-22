@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects, assertThrows } from "jsr:@std/assert@1";
-import { checkedIdentity, forcedVehicleId, ForcedVehicleMissing, pickVehicleTarget, resolveVehicleTarget } from "./vehicleTarget.ts";
+import { checkedIdentity, forcedVehicleId, ForcedVehicleMissing, InactiveVehicle, pickVehicleTarget, resolveVehicleTarget, updateCurrentVehicle } from "./vehicleTarget.ts";
 
 const A = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const B = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -53,6 +53,46 @@ Deno.test("a selected vehicle requires a readable identity before any lot or pho
   assertThrows(() => checkedIdentity(forced, { data: null, error: null }), ForcedVehicleMissing);
   assertThrows(() => checkedIdentity(found, { data: null, error: null }), Error, "no longer available");
   assertThrows(() => checkedIdentity(forced, { data: null, error: "read failed" }), Error, "lookup unavailable");
-  const row = { year: 1978, make: "Ford", sale_price: 13000 };
+  const row = { year: 1978, make: "Ford", sale_price: 13000, status: "active", deleted_at: null, merged_into_vehicle_id: null };
   assertEquals(checkedIdentity(found, { data: row, error: null }), row);
+});
+
+Deno.test("a retired match is refused even when the caller pinned a real id", () => {
+  const missing = { status: "active" } as Parameters<typeof checkedIdentity>[1]["data"];
+  assertThrows(() => checkedIdentity(pickVehicleTarget({ forced: A }), { data: missing, error: null }), Error, "lifecycle unavailable");
+  for (const t of [pickVehicleTarget({ forced: A }), pickVehicleTarget({ queue: A }), pickVehicleTarget({ vin: A })]) {
+    const current = { year: 1968, status: null, deleted_at: null, merged_into_vehicle_id: null };
+    for (const change of [{ status: "merged" }, { status: "deleted" }, { deleted_at: "2026-10-17" }, { merged_into_vehicle_id: B }]) {
+      const error = assertThrows(() => checkedIdentity(t, { data: { ...current, ...change }, error: null }), InactiveVehicle);
+      assertEquals(error.vehicleId, A);
+    }
+    assertEquals(checkedIdentity(t, { data: current, error: null }), current);
+    const live = { ...current, status: "discovered", is_public: false };
+    assertEquals(checkedIdentity(t, { data: live, error: null }), live);
+  }
+});
+
+Deno.test("the update and its VIN retry must both match a current row and return its id", async () => {
+  const patches: Record<string, unknown>[] = [];
+  let replies: { data: { id: string } | null; error: { code: string; message: string } | null }[] = [];
+  const patch = (v: Record<string, unknown>) => {
+    patches.push(v);
+    return Promise.resolve(replies.shift()!);
+  };
+  const change = { vin: "EXAMPLE", color: "red" };
+  const lost = { data: null, error: null }, ok = { data: { id: A }, error: null };
+  const conflict = { data: null, error: { code: "23505", message: "duplicate vin" } };
+  replies = [ok];
+  await updateCurrentVehicle(A, change, patch);
+  replies = [lost];
+  await assertRejects(() => updateCurrentVehicle(A, change, patch), InactiveVehicle);
+  replies = [conflict, lost];
+  await assertRejects(() => updateCurrentVehicle(A, change, patch), InactiveVehicle);
+  replies = [conflict, ok];
+  await updateCurrentVehicle(A, change, patch);
+  replies = [{ data: { id: B }, error: null }];
+  await assertRejects(() => updateCurrentVehicle(A, change, patch), Error, "unexpected");
+  replies = [{ data: null, error: { code: "57014", message: "cancelled" } }];
+  await assertRejects(() => updateCurrentVehicle(A, change, patch), Error, "cancelled");
+  assertEquals(patches, [change, change, change, { color: "red" }, change, { color: "red" }, change, change]);
 });
