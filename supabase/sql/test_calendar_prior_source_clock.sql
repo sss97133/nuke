@@ -503,3 +503,4 @@ END $$;
 
 -- Exercise the price and status correction against this same episode writer.
 \ir fixtures/cab_cancelled_episode.sql
+\ir fixtures/cab_cancelled_price_repair.sql
