@@ -63,7 +63,7 @@ CREATE VIEW vehicle_events AS SELECT episode AS id, car AS vehicle_id, source AS
   'listing'::text AS event_type, CASE WHEN changed AND i=12 THEN 'ended' ELSE 'active' END AS event_status,
   NULL::jsonb AS metadata FROM scenarios;
 CREATE VIEW classified_asks_live AS SELECT car AS vehicle_id, episode AS event_id, source AS source_platform,
-  ask::numeric AS current_price,now()-interval '1 minute'*i AS witnessed_at,
+  ask::numeric AS current_price,'2026-12-01 10:00+00'::timestamptz-interval '1 minute'*i AS witnessed_at,
   CASE WHEN changed AND i=19 THEN now() ELSE now()+interval '1 day' END AS live_until FROM scenarios;
 CREATE VIEW marketplace_listings AS
   SELECT car AS vehicle_id, NULL::text AS title, NULL::text AS description, NULL::text AS url,
@@ -96,10 +96,37 @@ UPDATE scenarios SET changed=true;
 
 \ir ../migrations/20261222191820_accountable_classified_search.sql
 
+-- Before changing the plan, keep the exact saved and direct results as anon.
+SET ROLE anon;
+CREATE TEMP TABLE saved_before AS SELECT * FROM public.run_saved_vehicle_search('cheap-running-5k-7k',100,0);
+CREATE TEMP TABLE any_year_before AS SELECT * FROM public.search_vehicles_in_band(
+    5000,7000,ARRAY['craigslist','facebook_marketplace'],NULL,NULL,NULL,true,true,80,0,NULL,'rank',false,NULL,false);
+RESET ROLE;
+
+\ir ../migrations/20261222203328_plan_classified_search_by_filter.sql
+-- Even a caller otherwise using generic plans should see the identical
+-- results across changes of scope. The local mode must leave with the reader.
+SET plan_cache_mode = force_generic_plan;
+
 SET ROLE anon;
 DO $$
 DECLARE r record; n int;
 BEGIN
+  IF EXISTS (
+    (SELECT * FROM saved_before EXCEPT ALL SELECT * FROM public.run_saved_vehicle_search('cheap-running-5k-7k',100,0))
+    UNION ALL
+    (SELECT * FROM public.run_saved_vehicle_search('cheap-running-5k-7k',100,0) EXCEPT ALL SELECT * FROM saved_before)
+  ) THEN RAISE EXCEPTION 'saved result changed'; END IF;
+  FOR i IN 1..7 LOOP
+    IF EXISTS (
+      WITH live AS MATERIALIZED (SELECT * FROM public.search_vehicles_in_band(
+          5000,7000,ARRAY['craigslist','facebook_marketplace'],NULL,NULL,NULL,true,true,80,0,NULL,'rank',false,NULL,false))
+      (SELECT * FROM any_year_before EXCEPT ALL SELECT * FROM live)
+      UNION ALL
+      (SELECT * FROM live EXCEPT ALL SELECT * FROM any_year_before)
+    ) THEN RAISE EXCEPTION 'all-years result changed'; END IF;
+  END LOOP;
+  IF current_setting('plan_cache_mode') <> 'force_generic_plan' THEN RAISE EXCEPTION 'leaked planner setting'; END IF;
   SELECT count(*) INTO n FROM public.run_saved_vehicle_search('cheap-running-5k-7k',100,0);
   IF n <> 3 THEN RAISE EXCEPTION 'expected two driving ads and one engine-only claim, got %', n; END IF;
   SELECT * INTO STRICT r FROM public.search_vehicles_in_band(5000,7000,NULL,1960,1991,'Ford',true,true,1,0,
@@ -136,6 +163,11 @@ BEGIN
 END $$;
 RESET ROLE;
 
+RESET plan_cache_mode;
+\ir ../rollbacks/20261222203328_plan_classified_search_by_filter_down.sql
+SET ROLE anon;
+SELECT vehicle_id FROM public.run_saved_vehicle_search('cheap-running-5k-7k',1,0);
+RESET ROLE;
 \ir ../rollbacks/20261222191820_accountable_classified_search_down.sql
 SET ROLE anon;
 SELECT vehicle_id FROM public.run_saved_vehicle_search('cheap-running-5k-7k',1,0);
