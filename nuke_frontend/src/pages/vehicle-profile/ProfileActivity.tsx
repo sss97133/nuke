@@ -4,8 +4,9 @@ import type { AuctionPulse } from './types';
 import type { TimelineReadState } from './loadVehicleData';
 import { isAuctionPresentation, hasFreshAuctionFeed, AUCTION_FEED_FRESH_MS } from './buildAuctionPulse';
 import type { ContributionDay } from './useContributionDays';
+import { auctionDiscussionUrl } from './auctionDiscussion';
 
-type ActivityEvent = { id?: string; vehicle_id?: string; event_date?: string; event_type?: string; title?: string; is_superseded?: boolean; metadata?: { status?: string } };
+type ActivityEvent = { id?: string; vehicle_id?: string; event_date?: string; event_type?: string; title?: string; is_superseded?: boolean; metadata?: { status?: string }; auctionUrl?: string | null };
 const MEANINGFUL = /^(work|maintenance|repair|restoration|photo|image|document|sale|auction|bid|comment|purchase|ownership|transfer|inspection|mileage|service|communication)/;
 
 /** The contribution days the timeline bar shows (photos filed, work, paper) as activity: a day of photos is activity
@@ -33,9 +34,11 @@ export function selectProfileActivity(vehicleId: string, events: ActivityEvent[]
   const sourceAt = pulse?.source_observed_at;
   const sourceTime = sourceAt ? Date.parse(sourceAt) : NaN;
   const live = !!pulse && isAuctionPresentation(pulse) && hasFreshAuctionFeed(pulse.listing_status, pulse.end_date, sourceAt, now);
+  const auctionUrl = auctionDiscussionUrl(pulse?.listing_url);
   const auctionEvents: ActivityEvent[] = pulse ? [
-    { event_date: pulse.last_bid_at ?? undefined, event_type: 'bid', title: 'Recorded auction bid' },
-    { event_date: pulse.last_comment_at ?? undefined, event_type: 'comment', title: 'Recorded auction comment' },
+    { event_date: pulse.last_bid_at ?? undefined, event_type: 'bid', title: 'Recorded auction bid', auctionUrl },
+    // The discussion also includes seller replies and platform result notices.
+    { event_date: pulse.last_comment_at ?? undefined, event_type: 'comment', title: 'Recorded auction post', auctionUrl },
   ] : [];
   const latest = [...events, ...auctionEvents, ...contributionActivity(vehicleId, days)].filter(event => (!event.vehicle_id || event.vehicle_id === vehicleId) && !event.is_superseded
     && MEANINGFUL.test(event.event_type ?? '') && !['planned', 'cancelled', 'failed'].includes(event.metadata?.status ?? '')
@@ -68,7 +71,13 @@ export default function ProfileActivity({ vehicleId, events, pulse, days, readSt
   const activity = useMemo(() => selectProfileActivity(vehicleId, events, pulse, now, days ?? []), [vehicleId, events, pulse, now, days]);
   const at = activity.latest?.event_date;
   const incomplete = readState && Object.values(readState).some(state => state !== 'ready');
-  const label = activity.live ? 'Live' : at ? `Active ${elapsedActivity(at, now)}` : incomplete ? 'Activity unavailable' : 'Activity undated';
+  const auction = auctionDiscussionUrl(activity.latest?.auctionUrl);
+  const kind = activity.latest?.event_type;
+  const action = kind === 'bid' ? 'Bid' : kind === 'comment' ? (auction ? 'Auction post' : 'Comment') : 'Active';
+  const label = activity.live ? 'Live' : at ? `${action} ${elapsedActivity(at, now)}` : incomplete ? 'Activity unavailable' : 'Activity undated';
+  const utc = at && new Date(at).toISOString();
+  const day = utc?.slice(0, 10);
+  const search = auction ? '?auction=' + encodeURIComponent(auction) : '';
   const age = at ? Math.max(0, now - Date.parse(at)) : 0;
   const tone = activity.live ? 'live' : age >= 30 * 86400000 ? 'older' : 'recorded';
   return <>
@@ -81,8 +90,8 @@ export default function ProfileActivity({ vehicleId, events, pulse, days, readSt
           <p>Recorded close: <time dateTime={pulse?.end_date ?? undefined}>{pulse?.end_date}</time></p>
           {pulse?.listing_url && /^https:\/\//i.test(pulse.listing_url) && <a href={pulse.listing_url} target="_blank" rel="noreferrer">Open auction source ↗</a>}</>
         : activity.latest ? <><h3>{activity.latest.title || activity.latest.event_type?.replace(/_/g, ' ') || 'Recorded activity'}</h3>
-          <p><time dateTime={at}>{at?.slice(0, 10)}</time> · {activity.latest.event_type?.replace(/_/g, ' ')}</p>
-          <a href={`/vehicle/${vehicleId}/day/${at?.slice(0, 10)}`} onClick={onClose}>View this day’s evidence →</a>
+          <p><time dateTime={at}>{day}{auction && utc && ` · ${utc.slice(11, 19)} UTC`}</time></p>
+          <a href={`/vehicle/${vehicleId}/day/${day}${search}`} onClick={onClose}>View this day’s evidence →</a>
         </> : <p>No dated activity is available in the visible records.</p>}
         {incomplete && !activity.live && <p>Some activity reads are pending or unavailable. The visible record may not be the latest activity.</p>}
       </div>

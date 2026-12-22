@@ -11,10 +11,13 @@
  * timeline cell → day route → individual event → ground-truth artifact.
  */
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import type { DailyReceipt, DaySessionInfo } from './hooks/useBuildLog';
 import DayCard from './DayCard';
+import DayAuction from './DayAuction';
+import { auctionDiscussionUrl } from './auctionDiscussion';
+import { canonicalVehicleTitle } from './canonicalDisplayName';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { publicObservationData, publicObservationArtifact, OBSERVATION_PRIVACY_NOTICE } from './observationPrivacy';
 
@@ -24,6 +27,11 @@ interface DayPageVehicle {
   make: string | null;
   model: string | null;
   trim: string | null;
+  listing_url: string | null;
+  is_public: boolean;
+  listing_kind: string | null;
+  merged_into_vehicle_id: string | null;
+  deleted_at: string | null;
 }
 
 interface DayObservation {
@@ -59,6 +67,7 @@ const formatDateLong = (iso: string): string => {
 
 const DayPage: React.FC = () => {
   const { vehicleId, date } = useParams<{ vehicleId: string; date: string }>();
+  const [params] = useSearchParams();
   const [vehicle, setVehicle] = useState<DayPageVehicle | null>(null);
   const [detailRow, setDetail] = useState<DailyReceipt | null>(null);
   const [observationRows, setObservations] = useState<DayObservation[]>([]);
@@ -102,7 +111,7 @@ const DayPage: React.FC = () => {
       try {
         const vehRes = await supabase
           .from('vehicles')
-          .select('id, year, make, model, trim')
+          .select('id, year, make, model, trim, listing_url, is_public, listing_kind, merged_into_vehicle_id, deleted_at')
           .eq('id', vehicleId)
           .abortSignal(controller.signal)
           .maybeSingle();
@@ -196,9 +205,12 @@ const DayPage: React.FC = () => {
     status: sessionInfo?.status || 'complete',
   };
 
-  const vehLabel = vehicle?.id === vehicleId
-    ? `${vehicle.year ?? ''} ${vehicle.make ?? ''} ${vehicle.model ?? ''} ${vehicle.trim ?? ''}`.replace(/\s+/g, ' ').trim()
-    : 'Vehicle';
+  const vehLabel = vehicle?.id === vehicleId ? canonicalVehicleTitle(vehicle) : 'Vehicle';
+  const listing = auctionDiscussionUrl(vehicle?.listing_url);
+  const requested = params.has('auction');
+  const auction = requested ? auctionDiscussionUrl(params.get('auction')) : listing;
+  const publicVehicle = current && !error && vehicle?.id === vehicleId && vehicle.is_public === true
+    && vehicle.deleted_at === null && vehicle.merged_into_vehicle_id === null && vehicle.listing_kind !== 'non_vehicle_item';
 
   return (
     <div
@@ -206,53 +218,43 @@ const DayPage: React.FC = () => {
         maxWidth: 1100,
         margin: '0 auto',
         padding: '16px 12px 48px',
-        fontFamily: 'Arial, sans-serif',
+        fontFamily: 'var(--font-family)',
         color: 'var(--text, #1a1a1a)',
       }}
     >
       {/* Breadcrumb */}
       <nav
         aria-label="breadcrumb"
-        style={{
-          fontSize: 8,
-          letterSpacing: '0.08em',
-          textTransform: 'uppercase',
-          color: 'var(--text-secondary, #666)',
-          marginBottom: 12,
-          fontWeight: 700,
-        }}
+        style={{ fontSize: 'var(--text-callout)', marginBottom: 8 }}
       >
-        <Link to={`/vehicle/${vehicleId}`} style={{ color: 'inherit', textDecoration: 'none' }}>
-          {vehLabel || 'Vehicle'}
+        <Link to={`/vehicle/${vehicleId}`} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: 'var(--link)', overflowWrap: 'anywhere' }}>
+          ← {vehLabel || 'Vehicle'}
         </Link>
-        <span style={{ margin: '0 6px' }}>/</span>
-        <span>Day</span>
-        <span style={{ margin: '0 6px' }}>/</span>
-        <span style={{ color: 'var(--text, #1a1a1a)' }}>{date}</span>
       </nav>
 
       <h1
         style={{
-          fontSize: 14,
+          fontSize: 'var(--text-title)',
           fontWeight: 700,
-          letterSpacing: '0.04em',
-          textTransform: 'uppercase',
-          margin: '0 0 4px',
-          fontFamily: 'Arial, sans-serif',
+          textWrap: 'balance',
+          lineHeight: 1.15,
+          margin: '0 0 8px',
+          fontFamily: 'var(--font-family)',
         }}
       >
         {formatDateLong(date)}
       </h1>
       <div
         style={{
-          fontSize: 9,
+          fontSize: 'var(--text-caption)',
+          lineHeight: 1.5,
           color: 'var(--text-secondary, #666)',
           marginBottom: 16,
-          fontFamily: 'Courier New, monospace',
+          fontVariantNumeric: 'tabular-nums',
         }}
       >
-        UTC observation day · {date}
-        {detail && <> · {detail.photo_count} PHOTOS · {detail.parts_count} PART ITEMS · {detail.component_events?.length ?? 0} EVENTS · {detail.line_items?.length ?? 0} LINE ITEMS</>}
+        UTC day · {date}
+        {detail && <> · {detail.photo_count} PHOTOS · {detail.parts_count} PART ITEMS · {detail.component_events?.length ?? 0} COMPONENT EVENTS · {detail.line_items?.length ?? 0} LINE ITEMS</>}
         {current && !error && !observationsError && <> · {observations.length} OBSERVATIONS RETURNED{observations.length === 500 ? ' · READ LIMIT 500; MORE MAY EXIST' : ''}</>}
       </div>
 
@@ -268,6 +270,9 @@ const DayPage: React.FC = () => {
 
       {current && !error && detailError && <p role="alert" style={{ fontSize: 10 }}>Build-log details unavailable. Try again.</p>}
       {current && !error && observationsError && <p role="alert" style={{ fontSize: 10 }}>Observations unavailable. Try again.</p>}
+
+      {publicVehicle && auction && <DayAuction key={JSON.stringify([subject, auction, listing])}
+        vehicleId={vehicleId} date={date} url={auction} requested={requested} />}
 
       {!loading && current && !error && !detailError && !detail && (
         <div style={{ fontSize: 10, color: 'var(--text-secondary)', padding: 12, border: '2px solid var(--text-disabled, #ccc)' }}>
