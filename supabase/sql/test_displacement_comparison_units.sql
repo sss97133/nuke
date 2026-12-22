@@ -15,6 +15,7 @@ BEGIN
     ('2,4-Litre', '2.4'), ('4 1/2-Litre', NULL), ('4 1/2 Litre', NULL),
     ('429ci', '7.0'), ('366 cid', '6.0'), ('350-ci V8', '5.7'), ('427/425 HP V8', '7.0'), ('350', '5.7'), ('5.7', '5.7'),
     ('1,323 Miles, 350 CI V-8, 4-Speed', '5.7'), ('350 V8, 41 Miles', '5.7'),
+    ('327/365 HP, Unrestored with 14,000 Miles', '5.4'), ('429/340 HP, 1 of 1,870 Produced', '7.0'), ('5.4/550 HP, 6-Speed, 3,439 Miles', NULL),
     ('10,994 Miles, No. 179 of 213 for the U.S. Market', NULL), ('3,896 Miles', NULL),
     ('1 of an Estimated 2,900 Produced', NULL), ('50 BHP At 1,500 RPM', NULL), ('V8', NULL), ('', NULL)
   ) t(v, want) LOOP

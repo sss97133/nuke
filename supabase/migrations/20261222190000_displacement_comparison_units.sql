@@ -38,7 +38,7 @@ $old$;
         WHEN u ~ '[0-9]{3,5}[\s-]*(cc|ccm|cm3)\y' THEN substring(u FROM '([0-9]{3,5})[\s-]*(?:cc|ccm|cm3)\y')::numeric / 1000
         WHEN u ~ '(^|[^0-9.])[1-9][0-9]{2}[\s-]*(ci|cid|cui|cubic)\y'
           THEN substring(u FROM '(?:^|[^0-9.])([1-9][0-9]{2})[\s-]*(?:ci|cid|cui|cubic)\y')::numeric * 0.016387064
-        WHEN u ~ '\y(miles?|produced|built)\y' AND u !~ '\yv.?(6|8|10|12)\y' THEN NULL
+        WHEN u ~ '\y(miles?|produced|built)\y' AND u !~ '\yv.?(6|8|10|12)\y|(^|[^0-9.])[1-9][0-9]{2}/[0-9]{3}\y' THEN NULL
         WHEN u ~ '(^|[^0-9.])[1-9][0-9]{2}($|[^0-9])'
           THEN substring(u FROM '(?:^|[^0-9.])([1-9][0-9]{2})(?:$|[^0-9])')::numeric * 0.016387064
         WHEN u ~ '^[0-9]{1,2}(\.[0-9]+)?$' THEN u::numeric
