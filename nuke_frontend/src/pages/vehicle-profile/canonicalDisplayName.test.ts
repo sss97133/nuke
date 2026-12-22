@@ -1,11 +1,53 @@
 import { describe, expect, it } from 'vitest';
+import { getVehicleTitle } from '../../hooks/vehicleTitle';
 import {
+  canonicalIdentityTokens,
   canonicalVehicleTitle,
   cleanSourceTitle,
   displayPriceLabel,
   listingLeadName,
   preferSpecificModel,
 } from './canonicalDisplayName';
+
+describe('source title boundaries', () => {
+  const shelby = { year: 2007, make: 'Shelby', model: 'Mustang', normalized_model: 'Mustang', trim: 'Shelby GT/SC' };
+  const listing = { listingTitle: '21k-Mile 2007 Ford Mustang Shelby GT/SC', bodyStyle: 'Coupe',
+    description: 'This 2007 Ford Mustang Shelby GT coupe is #4,354 of approximately 5,800 examples built for the model year.' };
+  const m3 = { year: 2012, make: 'BMW', model: 'm3 coupe', normalized_model: 'M3' };
+  const title = 'Individual Fire Orange, 19k-Mile 2012 BMW M3 Coupe Competition Package';
+
+  it('keeps the name once and gives the make, model and full badged trim separate actions', () => {
+    const { primary, differentiators } = canonicalIdentityTokens(shelby, listing);
+    expect(primary).toEqual([{ kind: 'year', value: '2007' }, { kind: 'make', value: 'Ford' }, { kind: 'model', value: 'Mustang' }]);
+    expect(differentiators).toEqual([{ kind: 'trim', value: 'Shelby GT/SC' }]);
+    expect(canonicalVehicleTitle(shelby, listing)).toBe('2007 Ford Mustang Shelby GT/SC');
+    expect(getVehicleTitle({ ...shelby, listing_title: listing.listingTitle })).toBe('2007 Ford Mustang Shelby GT/SC');
+    expect(shelby.make).toBe('Shelby');
+  });
+
+  it('requires an exact known manufacturer, model, year and badged trim', () => {
+    const base = '2007 Ford Mustang Shelby GT/SC';
+    for (const value of ['2007 Tribute Ford Mustang Shelby GT/SC', '2007 Ford Mustang II Shelby GT/SC',
+      '2008 Ford Mustang Shelby GT/SC', '2007 Ford Mustang Shelby GT/SC Clone']) {
+      const { primary } = canonicalIdentityTokens(shelby, { listingTitle: value });
+      expect(primary.find(t => t.kind === 'make')?.value).not.toBe('Ford');
+    }
+    expect(canonicalVehicleTitle({ ...shelby, is_replica: true }, { listingTitle: base })).toBe(base + '-Style');
+    expect(canonicalVehicleTitle({ year: 1965, make: 'Shelby', model: 'Cobra' },
+      { listingTitle: '1965 Shelby Cobra 427' })).toBe('1965 Shelby Cobra 427');
+  });
+
+  it('removes a paint and mileage lead only when identity agrees, retaining the specific model', () => {
+    const tokens = canonicalIdentityTokens(m3, { listingTitle: title });
+    expect(tokens.primary.map(t => t.value)).toEqual(['2012', 'BMW', 'M3 Coupe Competition Package']);
+    expect(getVehicleTitle({ ...m3, listing_title: title })).toBe('2012 BMW M3 Coupe Competition Package');
+    for (const variant of [title.replace('2012', '2011'), title.replace('M3', 'M30'),
+      title.replace('Individual Fire', 'Tribute'), title.replace('Fire', 'Replica'), title.replace('Orange', 'Edition')]) {
+      expect(canonicalVehicleTitle(m3, { listingTitle: variant })).toContain(variant.split(',')[0]);
+    }
+    expect(canonicalVehicleTitle({ ...m3, is_replica: true }, { listingTitle: title })).toContain('Individual Fire Orange');
+  });
+});
 
 const porsche911t = {
   year: 1970, make: 'Porsche', model: '911T Targa 5-Speed', normalized_model: '911', series: null, trim: null,
