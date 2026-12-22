@@ -11,7 +11,7 @@ const listing = 'https://carsandbids.com/auctions/3xYp1AxQ/1972-example-coupe';
 const car = { id: 'one', year: 1972, vin: null, is_public: true, listing_kind: 'vehicle',
   deleted_at: null, merged_into_vehicle_id: null, listing_url: listing, discovery_url: listing + '/' };
 const value = { value: 'CZ572081', value_norm: 'CZ572081', independent_sources: 1, citations: 1, images: 0,
-  text_sources: ['carsandbids'], evidence_mix: { listing_text: 1 }, rule_flags: ['no_rule'] };
+  text_sources: ['carsandbids'], current_chassis_listing: listing, evidence_mix: { listing_text: 1 }, rule_flags: ['no_rule'] };
 const consensus = { method: 'identifier_consensus_v1', kind: 'vin', status: 'weak', canonical_value: null,
   values: [value], shared_with_vehicles: 0, citation_summary: '1 source: carsandbids text' };
 const report: FieldProvenance = {
@@ -68,6 +68,8 @@ describe('a single listed chassis', () => {
     ]) expect(listingChassis(car, { ...report, identifier_consensus: { ...consensus, ...change } })).toBeNull();
     for (const change of [
       { citations: 2 }, { images: 1 }, { independent_sources: 2 }, { text_sources: ['other'] },
+      { current_chassis_listing: undefined }, { current_chassis_listing: listing.toLowerCase() },
+      { current_chassis_listing: listing.replace('3xYp1AxQ', '3xYp1AxR') },
       { value: 'X', value_norm: 'X' }, { value: '000000', value_norm: '000000' }, { value_norm: 'CHANGED' },
       { evidence_mix: { photo_text: 1 } }, { rule_flags: null }, { rule_flags: ['unfamiliar'] },
     ]) expect(listingChassis(car, { ...report, identifier_consensus: { ...consensus, values: [{ ...value, ...change }] } })).toBeNull();

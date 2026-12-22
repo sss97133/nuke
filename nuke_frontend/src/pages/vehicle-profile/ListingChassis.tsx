@@ -37,6 +37,7 @@ export function listingChassis(v: Subject | null | undefined, report: FieldProve
   const claim = c.values[0];
   if (!claim || typeof claim.value !== 'string' || claim.value !== claim.value_norm
     || !/^[A-Z0-9]{5,10}$/.test(claim.value) || !/\d/.test(claim.value) || /^0+$|X{5}/.test(claim.value)
+    || claim.current_chassis_listing !== listing
     || claim.independent_sources !== 1 || claim.citations !== 1 || claim.images !== 0
     || claim.evidence_mix?.listing_text !== 1 || Object.keys(claim.evidence_mix).length !== 1
     || !Array.isArray(claim.text_sources) || claim.text_sources.length !== 1 || claim.text_sources[0] !== 'carsandbids'

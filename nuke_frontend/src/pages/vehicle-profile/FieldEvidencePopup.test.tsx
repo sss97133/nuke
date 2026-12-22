@@ -34,7 +34,7 @@ it('opens one listing statement on a blank VIN and rechecks the vehicle and read
     coverage: { contract: 'field_provenance_aggregate_cap_v1', status: 'complete_current_reader' },
     identifier_consensus: { kind: 'vin', method: 'identifier_consensus_v1', status: 'weak', canonical_value: null,
       shared_with_vehicles: 1, values: [{ value: 'CZ572081', value_norm: 'CZ572081', citations: 1, independent_sources: 1,
-        images: 0, evidence_mix: { listing_text: 1 }, text_sources: ['carsandbids'], rule_flags: ['no_rule'] }] } };
+        images: 0, evidence_mix: { listing_text: 1 }, text_sources: ['carsandbids'], current_chassis_listing: url, rule_flags: ['no_rule'] }] } };
   const show = (value = '') => renderToStaticMarkup(<FieldEvidencePopup vehicleId={car.id} field="vin" label="VIN"
     value={value} listingSubject={car} presentation="citations" />);
   const html = show();

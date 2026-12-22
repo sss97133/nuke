@@ -40,6 +40,7 @@ export interface FieldProvenance {
     values: {
       value: string; value_norm: string; independent_sources: number; citations: number; images: number;
       evidence_mix: Record<string, number>; text_sources: string[] | null; rule_flags: string[] | null;
+      current_chassis_listing?: string;
     }[];
   } | null;
   field: string;
