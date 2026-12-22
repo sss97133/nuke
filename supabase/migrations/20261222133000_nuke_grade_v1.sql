@@ -13,6 +13,12 @@
 -- Gaps (Skylar 2026-12-20: "grading is a flower of an underlying system ... if the underlying shows its incomplete
 --   but available then that read is trigger to ... fix"): every grade read lists the evidence it found incomplete
 --   but fillable, and a refresh files each one as a typed backfill request. A later budgeted worker claims them.
+-- Before activation, fix these in nuke_grade_evidence (review of PR 5291; each changes scores, none matters while off):
+--   (a) vehicle_vin_evidence origins are URL hosts, field_evidence origins are source slugs: one listing can count twice;
+--   (b) a lot with one cross-vehicle mark and one unmarked copy is read as uncontested;
+--   (c) placeholder values such as UNKNOWN pass nuke_grade_identity_ok and count as an identity value;
+--   (d) imported gallery photos carry the importer's user_id and merge with that user's own captures;
+--   (e) observation URLs are compared without dropping query strings, so a confirmed lot can read as untied.
 -- Revert: drop the six nuke_grade_* / nuke_vehicle_grade_* functions, then the six tables. Nothing else reads them.
 
 set lock_timeout = '5s';
@@ -316,11 +322,11 @@ begin
                 left join public.vehicle_images vi on vi.id = d.image_id where d.vehicle_id = vid and d.revoked_at is null)
                + (select count(distinct vd.uploaded_by) from public.vehicle_documents vd where vd.vehicle_id = vid),
     'private_count', (select count(*) from public.vehicle_documents vd where vd.vehicle_id = vid and vd.privacy_level = 'private'),
-    -- public cites only; private documents are counted, never linked
+    -- cites name public documents only; the rest count toward the score and are never linked
     'cites', coalesce((select jsonb_agg('vehicle_listing_documents:' || d.id) from public.vehicle_listing_documents d
                        where d.vehicle_id = vid and d.revoked_at is null), '[]')
                || coalesce((select jsonb_agg('vehicle_documents:' || vd.id) from public.vehicle_documents vd
-                            where vd.vehicle_id = vid and coalesce(vd.privacy_level, '') <> 'private'), '[]'))
+                            where vd.vehicle_id = vid and vd.privacy_level = 'public'), '[]'))
   into docs;
 
   select jsonb_build_object('origins', coalesce(jsonb_agg(jsonb_build_object('key', okey, 'n', n, 'attributed', attributed)), '[]'))
@@ -410,7 +416,8 @@ begin
   from jsonb_array_elements(r -> 'gaps') x
   join public.nuke_grade_gap_kinds k on k.gap_kind = x ->> 'gap_kind' and k.active
   on conflict (gap_kind, subject_table, subject_id) do update
-    set last_seen_at = now(),
+    set vehicle_id = excluded.vehicle_id,  -- a merge can move the subject to another vehicle
+        last_seen_at = now(),
         status = case when b.status = 'filled' then 'open' else b.status end,
         resolved_at = case when b.status = 'filled' then null else b.resolved_at end;
 
@@ -424,9 +431,11 @@ end $$;
 
 -- 9. Reader the app calls. Reads the stored value of the active formula; never computes on the phone's request.
 --    Public reader rule (.claude/rules/db-safety.md): the live vehicle must be is_public = true and deleted_at is null.
+--    Documents and photos score on rows a visitor may not see, so the reader leaves out how many documents are held or
+--    private, and gives photo origins as a count, not as uploader ids.
 create function public.nuke_vehicle_grade_read(p_vehicle_id uuid)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
-declare vid uuid := p_vehicle_id; nxt uuid; visible boolean; hops int := 0; fv text; g public.nuke_vehicle_grades;
+declare vid uuid := p_vehicle_id; nxt uuid; visible boolean; hops int := 0; fv text; g public.nuke_vehicle_grades; comps jsonb;
 begin
   loop
     select v.merged_into_vehicle_id, (v.is_public = true and v.deleted_at is null) into nxt, visible
@@ -445,9 +454,11 @@ begin
   if g.vehicle_id is null then
     return jsonb_build_object('vehicle_id', vid, 'formula_version', fv, 'status', 'ungraded', 'ungraded_reason', 'not_computed');
   end if;
+  comps := g.components #- '{documents,private_count}' #- '{documents,held}' #- '{documents,origins}';
+  comps := jsonb_set(comps, '{photos,origins}', to_jsonb(jsonb_array_length(coalesce(comps #> '{photos,origins}', '[]'))));
   return jsonb_build_object('vehicle_id', vid, 'formula_version', fv, 'status', g.status, 'grade', g.grade,
                             'grade_label', g.grade_label, 'ungraded_reason', g.ungraded_reason,
-                            'evidence_as_of', g.evidence_as_of, 'computed_at', g.computed_at, 'components', g.components,
+                            'evidence_as_of', g.evidence_as_of, 'computed_at', g.computed_at, 'components', comps,
                             'open_backfill_requests', (select count(*) from public.nuke_grade_backfill_requests b
                                                        where b.vehicle_id = vid and b.status in ('open', 'claimed')));
 end $$;

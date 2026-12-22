@@ -43,6 +43,12 @@ INSERT INTO public.vehicles VALUES
   ('10000000-0000-0000-0000-000000000002', 1970, false, NULL, NULL),
   ('10000000-0000-0000-0000-000000000003', 1970, true, now(), NULL),
   ('10000000-0000-0000-0000-000000000004', 1970, true, now(), '10000000-0000-0000-0000-000000000001');
+INSERT INTO public.vehicle_documents VALUES
+  ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'private', now()),
+  ('30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'organization', now()),
+  ('30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'public', now());
+INSERT INTO public.vehicle_images (vehicle_id, user_id, source) VALUES
+  ('10000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'fixture_capture');
 INSERT INTO public.observation_sources VALUES ('20000000-0000-0000-0000-000000000001', 'fixture-auction', 'auction');
 INSERT INTO public.field_evidence (vehicle_id, field_name, proposed_value, source_type, status)
   VALUES ('10000000-0000-0000-0000-000000000001', 'vin', 'FIXTURE00001', 'fixture_listing', 'pending');
@@ -112,5 +118,22 @@ DO $$ BEGIN
   ASSERT public.nuke_vehicle_grade_read('10000000-0000-0000-0000-000000000002') ->> 'ungraded_reason' = 'not_public', 'private car is hidden';
   ASSERT public.nuke_vehicle_grade_read('10000000-0000-0000-0000-000000000003') ->> 'ungraded_reason' = 'not_public', 'deleted car is hidden';
 END $$;
+DO $$ DECLARE r jsonb := public.nuke_vehicle_grade_read('10000000-0000-0000-0000-000000000001'); BEGIN
+  ASSERT NOT (r #> '{components,documents}') ?| ARRAY['private_count', 'held', 'origins'], 'document counts stay private';
+  ASSERT r #> '{components,documents,cites}' = '["vehicle_documents:30000000-0000-0000-0000-000000000003"]', 'only the public document is cited';
+  ASSERT r #> '{components,photos,origins}' = '1' AND r::text NOT LIKE '%40000000-0000%', 'photo origins are a count, with no uploader id';
+END $$;
 RESET ROLE;
+
+-- 5. A backfill request follows its subject when a merge moves it to another vehicle.
+INSERT INTO public.vehicles VALUES ('10000000-0000-0000-0000-000000000005', 1970, true, NULL, NULL);
+INSERT INTO public.auction_events (id, vehicle_id, source, source_url, outcome, auction_end_date)
+  VALUES ('50000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'fixture', 'https://example.com/lot/2', 'sold', now());
+SELECT public.nuke_vehicle_grade_refresh('10000000-0000-0000-0000-000000000002');
+UPDATE public.auction_events SET vehicle_id = '10000000-0000-0000-0000-000000000005' WHERE id = '50000000-0000-0000-0000-000000000001';
+SELECT public.nuke_vehicle_grade_refresh('10000000-0000-0000-0000-000000000005');
+DO $$ BEGIN
+  ASSERT (SELECT bool_and(vehicle_id = '10000000-0000-0000-0000-000000000005') AND count(*) > 0 FROM public.nuke_grade_backfill_requests
+           WHERE subject_id = '50000000-0000-0000-0000-000000000001'), 'the request moved with its lot';
+END $$;
 \echo nuke_grade_v1 contract passed
