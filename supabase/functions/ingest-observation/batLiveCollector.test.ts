@@ -75,6 +75,13 @@ function nativeFixture() {
       source_id: state.sourceId, vehicle_id: vehicle, external_auction_url: fixture.source_url, stream_state: {} }]);
     if (url.pathname === "/rest/v1/vehicles") return Response.json(state.deleted ? [] : [{ id: vehicle,
       listing_url: state.url, origin_metadata: { source: "bat_auctions_page", external_id: String(state.postId) } }]);
+    if (url.pathname === "/rest/v1/rpc/bat_live_admission_bindings") {
+      assert.equal(method, "POST");
+      assert.deepEqual(JSON.parse(String(init?.body)), { p_monitor_ids: [monitor] });
+      return Response.json(state.empty ? [] : [{ id: monitor, is_bat: state.sourceId === source,
+        vehicle_id: vehicle, external_auction_url: fixture.source_url, listing_url: state.deleted ? null : state.url,
+        origin_source: state.deleted ? null : "bat_auctions_page", external_id: state.deleted ? null : String(state.postId) }]);
+    }
     assert.equal(url.pathname, "/rest/v1/rpc/ingest_bat_live_events");
     assert.equal(method, "POST");
     rpcs.push(JSON.parse(String(init?.body))); afterRpc?.();
@@ -170,6 +177,10 @@ Deno.test("one accepted canonical HTTP launch processes over sixty coverage batc
     assert.equal(coverage.at(-1).connected, false); assert.ok(f.pings >= 110);
     assert.ok(f.sourceReads <= 4, "existing45-second recovery is not expanded");
     assert.ok(f.rpcs.some(r => r.p_frames.length > 0));
+    assert.equal(f.requests.filter(r => r.path === "/rest/v1/rpc/bat_live_admission_bindings").length, f.rpcs.length);
+    for (const table of ["monitored_auctions", "live_auction_sources", "vehicles"]) {
+      assert.equal(f.requests.filter(r => r.path === "/rest/v1/" + table).length, 1, "only the initial selection reads " + table);
+    }
     assert.ok(f.requests.every(r => !r.path.startsWith("/functions/v1/")));
     assert.ok(f.rpcs.every(r => r.p_frames.length <= 50 && r.p_heartbeats.length <= 200));
   } finally { f.restore(); }
@@ -187,7 +198,7 @@ Deno.test("canonical local batches revalidate deletion, source, post and URL aft
     try {
       assert.equal((await f.request()).status, 202); await Promise.all(f.tasks);
       assert.equal(f.rpcs.length, 1, `${mutation}: a prior valid target cannot authorize another batch`);
-      assert.ok(f.requests.filter(r => r.path === "/rest/v1/monitored_auctions").length > 2);
+      assert.ok(f.requests.filter(r => r.path === "/rest/v1/rpc/bat_live_admission_bindings").length > 2);
     } finally { f.restore(); }
   });
 });
@@ -259,6 +270,13 @@ Deno.test({
         }
         if (url.pathname === "/rest/v1/vehicles") return Response.json(await sql(`SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM
           (SELECT id,listing_url,origin_metadata FROM vehicles WHERE id IN (${ids(url.searchParams.get("id"))}) AND deleted_at IS NULL) t`));
+        if (url.pathname === "/rest/v1/rpc/bat_live_admission_bindings") {
+          const body = JSON.parse(String(init?.body));
+          return Response.json(await sql(`BEGIN; SET LOCAL ROLE service_role;
+            SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM public.bat_live_admission_bindings(
+              ARRAY(SELECT jsonb_array_elements_text(:'monitors'::jsonb)::uuid)) t; COMMIT;`,
+            { monitors: body.p_monitor_ids }));
+        }
         assert.equal(url.pathname, "/rest/v1/rpc/ingest_bat_live_events");
         const body = JSON.parse(String(init?.body));
         const result = await sql("BEGIN; SET LOCAL ROLE service_role; SELECT ingest_bat_live_events(:'frames'::jsonb,:'hearts'::jsonb); COMMIT;",

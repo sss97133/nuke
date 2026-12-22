@@ -81,6 +81,7 @@ INSERT INTO cron.job_run_details VALUES(510,'succeeded',now(),'ok');
 \ir ../migrations/20261004182500_bat_public_live_event_intake.sql
 \ir ../migrations/20261004205500_bat_clock_retired_recovery.sql
 \ir ../migrations/20261014060000_bat_live_fold_relisted_lot.sql
+\ir ../migrations/20261222055730_bat_live_admission_bindings.sql
 GRANT USAGE ON SCHEMA public,net,cron TO service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public,net,cron TO service_role;
 GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public,net TO service_role;
