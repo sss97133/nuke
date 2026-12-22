@@ -5,6 +5,7 @@ import {
   NEWEST,
   OPEN_SORT,
   READY_SORT,
+  VIEW_ALL,
 } from "./cabControls.ts";
 
 function eq(actual: unknown, want: unknown) {
@@ -60,6 +61,7 @@ Deno.test("only activate a visible, unambiguous discussion or gallery control", 
     eq(exercise(program, selector, label, { closest: () => ({}) }), 0);
     eq(exercise(program, selector, label, { disabled: true }), 0);
     eq(exercise(program, selector, label, { getClientRects: () => [] }), 0);
+    eq(exercise(program, selector, label, { checkVisibility: () => false }), 0);
   }
   eq(exercise(OPEN_SORT, cases[0][1], "Newest"), 0);
   eq(
@@ -138,6 +140,7 @@ Deno.test("late discussion mounts only after the auction scrolls into view", asy
     },
   };
   const thread = {
+    getClientRects: () => [1],
     scrollIntoView: ({ block }: { block: string }) =>
       seen.push("thread:" + block),
   };
@@ -210,6 +213,70 @@ Deno.test("late discussion mounts only after the auction scrolls into view", asy
   eq(seen.filter((x) => x === "open").length, 1);
 });
 
+Deno.test("ended listings use only the visible public view-all button when the sort is hidden", async () => {
+  const run = new Function("document", "setTimeout", "return " + READY_SORT);
+  const selector = ".cnb-details-comments > ul.thread > li.see-more > button.btn-block";
+  async function visit(
+    changes = {},
+    copies = 1,
+    label = "Most Upvoted",
+    threadHidden = false,
+  ) {
+    const clicks: string[] = [];
+    const thread = {
+      scrollIntoView() {},
+      getClientRects: () => threadHidden ? [] : [1],
+    };
+    const toggle = {
+      textContent: label,
+      getClientRects: () => [],
+      getAttribute: () => "false",
+      closest: () => null,
+      click: () => clicks.push("toggle"),
+    };
+    const button = {
+      type: "submit",
+      tagName: "BUTTON",
+      innerText: "View all comments",
+      hasAttribute: () => false,
+      getClientRects: () => threadHidden ? [] : [1],
+      closest: () => null,
+      click: () => clicks.push("all"),
+      ...changes,
+    };
+    const doc = {
+      querySelector: () => thread,
+      querySelectorAll: (s: string) => {
+        if (s === selector) return Array(copies).fill(button);
+        eq(s, ".cnb-details-comments button.dropdown-toggle");
+        return [toggle];
+      },
+    };
+    const state = await run(doc, (done: () => void) => done());
+    return [state, ...clicks].join(":");
+  }
+  eq(VIEW_ALL.includes(selector), true);
+  eq(await visit(), "view_all_clicked:all");
+  eq(await visit({}, 1, "Most Upvoted", true), "thread_hidden");
+  eq(await visit({}, 1, "Newest"), "selected");
+  eq(await visit({}, 1, "Bid History"), "hidden");
+  eq(await visit({}, 0), "hidden");
+  eq(await visit({}, 2), "hidden");
+  for (const changes of [
+    { form: {} },
+    { hasAttribute: (k: string) => k === "type" },
+    { hasAttribute: (k: string) => k === "formaction" },
+    { hasAttribute: (k: string) => k === "form" },
+    { closest: () => ({}) },
+    { innerText: "Submit comment" },
+    { innerText: "Place Bid" },
+    { checkVisibility: () => false },
+    { tagName: "A" },
+    { getClientRects: () => [] },
+    { disabled: true },
+  ]) eq(await visit(changes), "hidden");
+});
+
 Deno.test("only known sort states enter the batch receipt", () => {
   const receipt = (...values: unknown[]) =>
     discussionControlReceipt(
@@ -225,6 +292,8 @@ Deno.test("only known sort states enter the batch receipt", () => {
   eq(receipt("selected"), "selected");
   eq(receipt("closed", null), "closed");
   eq(receipt("no_discussion", false), "no_discussion");
+  eq(receipt("thread_hidden", false), "thread_hidden");
+  eq(receipt("view_all_clicked", false), "view_all_clicked");
   eq(receipt("attributes_changed", false), "attributes_changed");
   eq(receipt("source content", true), "unreported");
   eq(receipt({}), "unreported");

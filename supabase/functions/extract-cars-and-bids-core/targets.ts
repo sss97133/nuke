@@ -27,7 +27,9 @@ export const LOAD_MORE_COMMENTS = `(async () => {
     const count = () => thread.querySelectorAll("li[data-id]").length;
     while (pages < 12 && Date.now() < until) {
       const button = thread.querySelector("li.load-more > button");
-      if (!button || button.disabled || !button.getClientRects().length ||
+      if (!button || button.disabled || button.form || !button.getClientRects().length ||
+          button.closest('a,form,[aria-disabled="true"],[aria-hidden="true"],[hidden],[inert]') ||
+          button.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false ||
           button.textContent.trim().toLowerCase() !== "load more comments") break;
       const before = count();
       button.click();
@@ -186,6 +188,10 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
   const delayMs = Math.max(Math.floor(Number(body.delay_ms)) || 2000, 2000);
   const maxTotal = Math.min(scheduled ? 20000 : Infinity, Math.max(Math.floor(Number(body.max_total)) || 5000, 1));
   const budgetMs = 110_000;
+  // The scheduled pg_net request expires at 120 s. A provider call alone
+  // can take 45 s, followed by canonical intake, receipt and cool-down.
+  // Stop before claiming another lot. Preserve the active lot's full checks.
+  const lastStartMs = scheduled ? 60_000 : budgetMs;
   const started = Date.now();
 
   const { count: tried, error: countError } = await supabase.from("import_queue").select("id", { count: "exact", head: true }).eq("extractor_version", TARGETS_TAG);
@@ -253,7 +259,7 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
   let claimed = 0;
   for (const t of picked) {
     if (claimed >= batchSize) break;
-    if (Date.now() - started > budgetMs) { results.stopped = "time_budget"; break; }
+    if (Date.now() - started >= lastStartMs) { results.stopped = "time_budget"; break; }
     const { data: row, error: claimErr } = await supabase.from("import_queue").insert({
       listing_url: t.listing_url, status: "processing", extractor_version: TARGETS_TAG,
       raw_data: { target_id: t.id }, locked_at: new Date().toISOString(), source_id: CAB_SOURCE_ID,

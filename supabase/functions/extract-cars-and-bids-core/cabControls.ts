@@ -9,7 +9,8 @@ function optionalClick(selector: string, label: string, guard: string) {
     if (matches.length !== 1) return false;
     const el = matches[0];
     if (el.disabled || el.closest('a,form,[aria-disabled="true"],[aria-hidden="true"],[hidden],[inert]') ||
-        !el.getClientRects().length || !(new RegExp(${
+        !el.getClientRects().length || el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false ||
+        !(new RegExp(${
     JSON.stringify(label)
   }, "i")).test((el.innerText ?? el.textContent).trim().replace(/\\s+/g," ")) ||
         !(${guard})) return false;
@@ -27,6 +28,14 @@ export const NEWEST = optionalClick(
   ".cnb-details-comments button[data-ga=newest]",
   "^Newest$",
   'el.type === "button" && !el.classList.contains("selected")',
+);
+// Ended auctions also offer a read-only expansion outside the dropdown.
+// The source omits type on this button. Require a standalone button with
+// no form owner, action or submit attribute, inside the actual thread.
+export const VIEW_ALL = optionalClick(
+  ".cnb-details-comments > ul.thread > li.see-more > button.btn-block",
+  "^View all comments$",
+  'el.tagName === "BUTTON" && !el.form && !el.hasAttribute("form") && !el.hasAttribute("formaction") && (!el.hasAttribute("type") || el.type === "button")',
 );
 export const ALL_PHOTOS = optionalClick(
   ".gallery-preview .all",
@@ -62,6 +71,15 @@ export const READY_SORT = `(async () => {
       const label = (toggle.innerText ?? toggle.textContent).trim().replace(/\\s+/g," ");
       if (label.toLowerCase() === "newest") return "selected";
       if (toggle.getAttribute("aria-expanded") === "true") return "open";
+      if (!toggle.getClientRects().length && thread && !clicks && tick >= 5 &&
+          /^Most Upvoted$/i.test(label) && !toggle.disabled &&
+          !toggle.closest('a,form,[aria-disabled="true"],[aria-hidden="true"],[hidden],[inert]')) {
+        if (${VIEW_ALL}) return "view_all_clicked";
+        if (!thread.getClientRects().length) {
+          state = "thread_hidden";
+          continue;
+        }
+      }
       state = !toggle.getClientRects().length ? "hidden"
         : toggle.disabled ? "disabled"
         : toggle.closest('a,form,[aria-disabled="true"],[aria-hidden="true"],[hidden],[inert]') ? "blocked"
@@ -95,6 +113,8 @@ export function discussionControlReceipt(raw: unknown) {
       "no_listing",
       "no_discussion",
       "hidden",
+      "thread_hidden",
+      "view_all_clicked",
       "disabled",
       "blocked",
       "label_changed",

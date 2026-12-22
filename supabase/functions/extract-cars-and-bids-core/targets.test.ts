@@ -101,6 +101,33 @@ Deno.test("scheduled requests respect the floor, distinguish contention, and ref
   } finally { globalThis.fetch = old; }
 });
 
+Deno.test("schedule leaves time for capture and admission before claiming another lot", async () => {
+  const clock = Date.now, old = globalThis.fetch;
+  let t = 0, claims = 0;
+  const db = {
+    from: () => ({
+      select: () => ({ eq: async () => ({ count: 10 }) }),
+      insert: () => ({ select: () => ({ single: async () => {
+        claims++;
+        t += 60_000;
+        return { error: { code: "23505", message: "import_queue_listing_url_key" } };
+      } }) }),
+    }),
+    rpc: async () => ({ data: [1, 2].map(id => ({ id, listing_url: "https://carsandbids.com/auctions/A" + id + "/coupe" })) }),
+  };
+  Date.now = () => t;
+  globalThis.fetch = async (input) => {
+    eq(String(input), "https://api.firecrawl.dev/v2/team/credit-usage");
+    return Response.json({ success: true, data: { remainingCredits: 300 } });
+  };
+  try {
+    const result = await batchFromTargets(db, "", "", "", { action: "batch_all_ended" });
+    eq(result.stopped, "time_budget");
+    eq(claims, 1);
+    eq("credits" in result && result.credits, 0);
+  } finally { Date.now = clock; globalThis.fetch = old; }
+});
+
 const repeatUrl = "https://carsandbids.com/auctions/AbCd1234/1993-ford-ranger";
 const pin = { snapshot_id: "00000000-0000-0000-0000-000000000001", vehicle_id: "00000000-0000-0000-0000-000000000002",
   // SHA-256 of the fixture bytes "abc".

@@ -14,6 +14,8 @@ async function visit(options: {
   ticks?: number;
   label?: string;
   disabled?: boolean;
+  inForm?: boolean;
+  invisible?: boolean;
   hidden?: boolean;
   noThread?: boolean;
 } = {}) {
@@ -21,6 +23,9 @@ async function visit(options: {
   const button = {
     textContent: options.label ?? " Load More Comments ",
     disabled: options.disabled,
+    form: options.inForm ? {} : null,
+    closest: () => null,
+    checkVisibility: () => !options.invisible,
     getClientRects: () => options.hidden ? [] : [1],
     click() {
       clicks++;
@@ -62,6 +67,8 @@ Deno.test("C&B ignores other, hidden or disabled controls", async () => {
   assertEquals(await visit({ label: "Submit bid" }), 0);
   assertEquals(await visit({ hidden: true }), 0);
   assertEquals(await visit({ disabled: true }), 0);
+  assertEquals(await visit({ inForm: true }), 0);
+  assertEquals(await visit({ invisible: true }), 0);
 });
 
 Deno.test("C&B stops on stalled pages, time budget or page cap", async () => {
