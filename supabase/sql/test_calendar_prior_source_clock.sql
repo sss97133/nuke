@@ -365,6 +365,7 @@ CREATE TABLE public.bat_bids(id uuid PRIMARY KEY,bat_listing_id uuid);
 CREATE TABLE public.hammer_predictions(id uuid PRIMARY KEY,external_listing_id uuid);
 CREATE TABLE public.auction_events(id uuid PRIMARY KEY,vehicle_id uuid,source_url text);
 CREATE TABLE public.listing_page_snapshots(id uuid PRIMARY KEY,listing_url text,http_status integer);
+\ir ../migrations/20261016250000_supersede_vehicle_event_episode_conceptcarz_floor2.sql
 \ir ../migrations/20261025141000_supersede_repoint.sql
 INSERT INTO public.organizations VALUES ('07fbc081-986c-43bc-ab9d-df24c24e513b','McCormick''s Auto Auctions',true,true);
 INSERT INTO public.observation_sources VALUES ('006f01c3-e5fb-44f5-ab40-e55b0654de1c','mccormicks','block_house');
@@ -499,3 +500,6 @@ DO $$ DECLARE payload jsonb; cid uuid; result jsonb; proof jsonb; old_clock time
     RAISE EXCEPTION 'Changed run day not corrected with retained before-image: %',result;
   END IF;
 END $$;
+
+-- Exercise the price and status correction against this same episode writer.
+\ir fixtures/cab_cancelled_episode.sql
