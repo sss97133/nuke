@@ -40,8 +40,9 @@ export function episodeSoldAt(status: string | null | undefined, eventDate: stri
 /** Same docket statement in the auction ledger. A price can win only a sold lot. */
 export function auctionReading(status: string | null, price: number | null, eventDate: string | null) {
   const state = episodeStatus(status);
-  // A page with no result and no preview marker says nothing about the auction outcome.
-  if (state === 'ended') return null;
+  // The pending presentation already has a vehicle_events episode. Only a source result
+  // earns an auction_events result, so the first real result never overwrites a preview.
+  if (state === 'pending' || state === 'ended') return null;
   const amount = price != null && Number.isFinite(price) && price > 0 ? price : null;
   return {
     outcome: state === 'unsold' ? 'no_sale' : state,

@@ -1139,9 +1139,10 @@ async function saveVehicle(
     (e) => console.warn(`[BJ] Image save failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`),
   );
 
-  // Create vehicle_event record (non-fatal)
+  // The source episode owns the preview. Report failed writes even when vehicle data landed.
+  let auctionFailed = false;
   try {
-    const { data: liveRow } = await supabase
+    const { data: liveRow, error: episodeError } = await supabase
       .from("vehicle_events")
       .select("id, metadata, sold_at, ended_at")
       .eq("vehicle_id", vehicleId)
@@ -1151,6 +1152,7 @@ async function saveVehicle(
       .order("created_at", { ascending: true })
       .limit(1)
       .maybeSingle();
+    if (episodeError) throw new Error("Cannot establish a vehicle episode for this lot");
     const existingListing = liveRow as { id: string; metadata: Record<string, unknown> | null; sold_at: string | null; ended_at: string | null } | null;
 
     const episode = {
@@ -1184,11 +1186,11 @@ async function saveVehicle(
       mustWrite('vehicle_events update', await (supabase.from("vehicle_events") as any).update(patch).eq("id", existingListing.id));
     }
   } catch (e) {
+    auctionFailed = true;
     console.warn(`[BJ] External listing insert failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  // Keep the vehicle result, but count a refused auction separately in the docket receipt.
-  let auctionFailed = false;
+  // A docket entry already has an episode. Only a house result needs a result row.
   const reading = auctionReading(vehicle.status, vehicle.sale_price, vehicle.event_date);
   if (!reading) return { vehicleId, isNew, fieldsUpdated, qualityScore: gate.score, auctionFailed };
   try {
@@ -1197,7 +1199,7 @@ async function saveVehicle(
     // sales read as 2026 in comps (fixed 2026-10-22, backup public.bak_r5_bj_sale_dates).
     const { data: existingEvent, error: lookupError } = await supabase
       .from("auction_events")
-      .select("id, outcome, auction_end_date, lot_number")
+      .select("id, outcome, auction_end_date")
       .eq("vehicle_id", vehicleId)
       .eq("source", "barrett-jackson")
       // Match on the canonical URL: an exact source_url match missed www./non-www. spellings of the
@@ -1215,20 +1217,9 @@ async function saveVehicle(
         ...reading,
         lot_number: docketLotNumber(vehicle.lot_number),
       }));
-    } else if (existingEvent.outcome === "pending" && reading.outcome !== "pending") {
-      // Only a blank preview of this very lot may advance. Leave any competing evidence for review.
-      const lot = docketLotNumber(vehicle.lot_number);
-      if (existingEvent.lot_number && lot && existingEvent.lot_number !== lot) {
-        throw new Error("The returned lot number differs from the preview");
-      }
-      const close = supabase.from("auction_events")
-        .update({ ...reading, lot_number: lot ?? existingEvent.lot_number })
-        .eq("id", existingEvent.id).eq("vehicle_id", vehicleId).eq("source", "barrett-jackson")
-        .eq("canonical_listing_url", canonicalListingUrl(vehicle.url)).eq("outcome", "pending")
-        .is("duplicate_of", null).is("winning_bid", null).is("high_bid", null).is("auction_end_date", null);
-      const sameLot = existingEvent.lot_number == null
-        ? close.is("lot_number", null) : close.eq("lot_number", existingEvent.lot_number);
-      mustWrite("auction_events result", await sameLot.select("id").single());
+    } else if (existingEvent.outcome !== reading.outcome) {
+      // A disagreement belongs in review. Never replace another result in place.
+      throw new Error("The new auction result differs from the retained one");
     } else if (existingEvent.outcome === "sold" && reading.auction_end_date &&
         existingEvent.auction_end_date?.slice(0, 10) !== reading.auction_end_date.slice(0, 10)) {
       mustWrite('auction_events end date', await supabase.from("auction_events")

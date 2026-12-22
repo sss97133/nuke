@@ -44,9 +44,8 @@ Deno.test('a post-sale read updates the preview episode: sold, lot 487, price; t
 });
 
 Deno.test('a preview never carries a winning bid, high bid or sale date, even with a price placeholder', () => {
-  equal(auctionReading('Upcoming', 55000, '2027-01-21'), {
-    outcome: 'pending', winning_bid: null, high_bid: null, auction_end_date: null,
-  });
+  equal(episodeStatus('Upcoming'), 'pending');
+  equal(auctionReading('Upcoming', 55000, '2027-01-21'), null);
   equal(auctionReading('Withdrawn', 55000, '2026-04-16'), {
     outcome: 'cancelled', winning_bid: null, high_bid: null, auction_end_date: null,
   });
