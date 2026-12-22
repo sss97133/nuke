@@ -12,6 +12,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { readVehicleDescription } from '../lib/vehicleDescriptions';
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -118,13 +119,13 @@ export default function VehiclePortfolio() {
     if (!vehicleId) return;
     setLoading(true);
 
-    const [vRes, imgRes, docRes] = await Promise.all([
+    const [vRes, imgRes, docRes, description] = await Promise.all([
       supabase
         .from('vehicles')
         .select(
           'id, year, make, model, trim, vin, mileage, color, interior_color, ' +
           'engine_type, engine_liters, transmission_type, drivetrain, ' +
-          'modifications, highlights, description, previous_owners, ' +
+          'modifications, highlights, previous_owners, ' +
           'condition_rating, sale_price, bat_buyer'
         )
         .eq('id', vehicleId)
@@ -147,9 +148,11 @@ export default function VehiclePortfolio() {
         .eq('vehicle_id', vehicleId)
         .not('privacy_level', 'eq', 'private')
         .order('created_at', { ascending: false }),
+
+      readVehicleDescription(vehicleId),
     ]);
 
-    if (vRes.data) setVehicle(vRes.data as Vehicle);
+    if (vRes.data) setVehicle({ ...(vRes.data as unknown as Omit<Vehicle, 'description'>), description });
     if (imgRes.data) {
       setImages(imgRes.data as VehicleImage[]);
       setHasMore((imgRes.data?.length ?? 0) >= PAGE_SIZE);

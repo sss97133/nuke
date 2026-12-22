@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { readVehicleDescriptions } from '../../lib/vehicleDescriptions';
 import { FaviconIcon } from '../common/FaviconIcon';
 import { listingDescriptionsFromSpecs, listingDescriptionText, type ListingDescription } from './listingDescriptions';
 import { CollapsibleWidget } from '../ui/CollapsibleWidget';
@@ -141,18 +142,19 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
     setHistory(undefined);
     setDescription(initialDescription || '');
     const load = async () => {
-      const [{ data }, reports] = await Promise.all([
-        supabase.from('vehicles').select('description, description_source, description_generated_at')
-          .eq('id', vehicleId).single(),
+      const [descriptions, reports] = await Promise.all([
+        // A failed summary read must not hide the seller reports beside it.
+        readVehicleDescriptions([vehicleId]).catch(() => null),
         supabase.rpc('get_vehicle_specs', { p_vehicle_id: vehicleId }),
       ]);
       if (!active) return;
+      const data = descriptions?.get(vehicleId);
       if (data) {
         setDescription(data.description || '');
         setIsAIGenerated(data.description_source === 'ai_generated');
         setGeneratedAt(data.description_generated_at);
         // Manual summaries do not inherit a mutable listing URL as their citation.
-        setSourceInfo({ source: data.description_source, date: data.description_generated_at });
+        setSourceInfo({ source: data.description_source ?? undefined, date: data.description_generated_at ?? undefined });
       }
       setHistory({ vehicle: vehicleId, entries: reports.error ? [] : listingDescriptionsFromSpecs(reports.data) });
     };
@@ -216,8 +218,7 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
         if (onUpdate) onUpdate(next);
       }
       // Refresh the generated summary without changing source testimony.
-      const { data: refreshed } = await supabase.from('vehicles')
-        .select('description, description_source, description_generated_at').eq('id', vehicleId).single();
+      const refreshed = (await readVehicleDescriptions([vehicleId])).get(vehicleId);
       if (refreshed) {
         setDescription(refreshed.description || '');
         setIsAIGenerated(refreshed.description_source === 'ai_generated');

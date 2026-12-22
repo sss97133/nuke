@@ -5,7 +5,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const fixture=vi.hoisted(()=>({ rpc:vi.fn(),from:vi.fn(),invoke:vi.fn(),single:vi.fn(),update:vi.fn() }));
-vi.mock('../../lib/supabase',()=>({supabase:{rpc:fixture.rpc,from:fixture.from,functions:{invoke:fixture.invoke}}}));
+// The summary comes from vehicle_descriptions_read (fixture.single); every other call goes to fixture.rpc.
+vi.mock('../../lib/supabase',()=>({supabase:{rpc:async(name:string,args:any)=>{
+ if(name!=='vehicle_descriptions_read')return fixture.rpc(name,args);
+ const {data,error}=await fixture.single();
+ return {data:data?[{vehicle_id:args.p_vehicle_ids[0],...data}]:data,error};
+},from:fixture.from,functions:{invoke:fixture.invoke}}}));
 vi.mock('../ui/CollapsibleWidget',()=>({CollapsibleWidget:({children,title,action}:any)=><section><h2>{title}</h2>{action}{children}</section>}));
 import VehicleDescriptionCard from './VehicleDescriptionCard';
 import { listingDescriptionsFromSpecs, listingDescriptionText } from './listingDescriptions';
@@ -30,6 +35,11 @@ async function render(editable=false,hash=''){
   <VehicleDescriptionCard vehicleId={id} isEditable={editable}/>
  </MemoryRouter>));
 }
+
+it('keeps the seller report when the summary cannot be read',async()=>{
+ fixture.single.mockResolvedValue({data:null,error:{message:'denied'}});await render();
+ expect(container.textContent).toContain(text);
+});
 
 it('opens and focuses only the cited listing when the vehicle has multiple reports',async()=>{
  const previous={...entry,source_observation_id:'00000000-0000-4000-8000-000000000003',text:'Earlier listing. '.repeat(15)};

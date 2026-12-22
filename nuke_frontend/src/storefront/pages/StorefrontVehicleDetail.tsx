@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { readVehicleDescription } from '../../lib/vehicleDescriptions';
 import { VehicleInquiryModal } from '../../components/organization/VehicleInquiryModal';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import type { StorefrontOrg } from '../StorefrontApp';
@@ -68,13 +69,13 @@ export default function StorefrontVehicleDetail({ organization }: Props) {
       }
 
       // Fetch vehicle detail
-      const { data } = await supabase
+      const [{ data }, description] = await Promise.all([supabase
         .from('vehicles')
-        .select('id, year, make, model, trim, series, body_style, vin, image_url, primary_image_url, sale_price, asking_price, current_value, mileage, transmission, engine, drivetrain, exterior_color, interior_color, description, condition_rating, location')
+        .select('id, year, make, model, trim, series, body_style, vin, image_url, primary_image_url, sale_price, asking_price, current_value, mileage, transmission, engine, drivetrain, exterior_color, interior_color, condition_rating, location')
         .eq('id', vehicleId)
-        .maybeSingle();
+        .maybeSingle(), readVehicleDescription(vehicleId)]);
 
-      if (data) setVehicle(data);
+      if (data) setVehicle({ ...data, description });
 
       // Fetch images
       const { data: imgs } = await supabase
