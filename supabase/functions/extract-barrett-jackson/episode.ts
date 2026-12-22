@@ -36,3 +36,17 @@ export function episodeSoldAt(status: string | null | undefined, eventDate: stri
   if (episodeStatus(status) !== 'sold' || !eventDate || isNaN(Date.parse(eventDate))) return null;
   return new Date(eventDate).toISOString();
 }
+
+/** Same docket statement in the auction ledger. A price can win only a sold lot. */
+export function auctionReading(status: string | null, price: number | null, eventDate: string | null) {
+  const state = episodeStatus(status);
+  // A page with no result and no preview marker says nothing about the auction outcome.
+  if (state === 'ended') return null;
+  const amount = price != null && Number.isFinite(price) && price > 0 ? price : null;
+  return {
+    outcome: state === 'unsold' ? 'no_sale' : state,
+    winning_bid: state === 'sold' ? amount : null,
+    high_bid: state === 'unsold' ? amount : null,
+    auction_end_date: episodeSoldAt(status, eventDate),
+  };
+}

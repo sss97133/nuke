@@ -1,5 +1,5 @@
 // Run: deno test supabase/functions/extract-barrett-jackson/
-import { docketLotNumber, docketStatus, episodeSoldAt, episodeStatus, statesResult } from './episode.ts';
+import { auctionReading, docketLotNumber, docketStatus, episodeSoldAt, episodeStatus, statesResult } from './episode.ts';
 import { patchForLiveRow } from '../_shared/vehicleEventWrite.ts';
 
 function equal(actual: unknown, expected: unknown, what = '') {
@@ -41,4 +41,27 @@ Deno.test('a post-sale read updates the preview episode: sold, lot 487, price; t
   };
   const { patch } = patchForLiveRow(live, row);
   equal([patch.event_status, patch.final_price, (patch.metadata as any).lot_number, 'sold_at' in patch], ['sold', 71500, '487', false]);
+});
+
+Deno.test('a preview never carries a winning bid, high bid or sale date, even with a price placeholder', () => {
+  equal(auctionReading('Upcoming', 55000, '2027-01-21'), {
+    outcome: 'pending', winning_bid: null, high_bid: null, auction_end_date: null,
+  });
+  equal(auctionReading('Withdrawn', 55000, '2026-04-16'), {
+    outcome: 'cancelled', winning_bid: null, high_bid: null, auction_end_date: null,
+  });
+  equal(auctionReading('Listed', 55000, '2026-04-16'), null);
+  equal(auctionReading(null, null, null), null);
+});
+
+Deno.test('sold and no sale retain distinct clocks and price roles in auction_events', () => {
+  equal(auctionReading('Not Sold', 12500, '2026-04-16'), {
+    outcome: 'no_sale', winning_bid: null, high_bid: 12500, auction_end_date: null,
+  });
+  equal(auctionReading('SOLD', 12650, '2026-04-16'), {
+    outcome: 'sold', winning_bid: 12650, high_bid: null, auction_end_date: '2026-04-16T00:00:00.000Z',
+  });
+  equal(auctionReading('Sold', 0, 'not a date'), {
+    outcome: 'sold', winning_bid: null, high_bid: null, auction_end_date: null,
+  });
 });
