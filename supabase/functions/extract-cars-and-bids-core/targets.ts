@@ -11,7 +11,7 @@ import { firecrawlScrape, firecrawlRemainingCredits } from "../_shared/firecrawl
 import { sha256Hex } from "../_shared/batAuctionRecord.ts";
 import { softWrite } from "../_shared/writeResult.ts";
 import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revisionWorker.ts";
-import { ALL_PHOTOS, captureFailure, NEWEST, OPEN_SORT } from "./cabControls.ts";
+import { ALL_PHOTOS, captureFailure, discussionControlReceipt, NEWEST, READY_SORT } from "./cabControls.ts";
 
 export const TARGETS_TAG = "carsandbids-targets:1";
 const CAB_SOURCE_ID = "960d1c7f-f711-4f95-9eb5-8e57833f7e0a"; // scrape_sources "Cars and Bids"; claim_revision_items matches on its name
@@ -40,7 +40,8 @@ export const LOAD_MORE_COMMENTS = `(async () => {
     return pages;
   })()`;
 const DEEP_ACTIONS = [
-  { type: "executeJavascript", script: OPEN_SORT }, { type: "wait", milliseconds: 500 },
+  { type: "wait", milliseconds: 2000 },
+  { type: "executeJavascript", script: READY_SORT }, { type: "wait", milliseconds: 500 },
   { type: "executeJavascript", script: NEWEST }, { type: "wait", milliseconds: 2500 },
   { type: "executeJavascript", script: LOAD_MORE_COMMENTS },
   { type: "executeJavascript", script: ALL_PHOTOS }, { type: "wait", milliseconds: 2500 },
@@ -246,7 +247,8 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
     }
   }
 
-  const results = { candidates: picked.length, duplicate_claims: 0, landed: 0, failed: 0, credits: 0, cache_hits: 0, stopped: null as string | null, errors: [] as string[] };
+  const discussion_controls: Record<string, number> = {};
+  const results = { candidates: picked.length, duplicate_claims: 0, landed: 0, failed: 0, credits: 0, cache_hits: 0, discussion_controls, stopped: null as string | null, errors: [] as string[] };
   let streak = 0;
   let claimed = 0;
   for (const t of picked) {
@@ -284,6 +286,8 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
           { apiKey: firecrawlApiKey, freshV2: true, timeoutMs: 45_000, maxAttempts: 1 },
         );
         results.credits += Number(fc.raw?.data?.metadata?.creditsUsed ?? (fc.attempts ? 1 : 0));
+        const control = discussionControlReceipt(fc.raw);
+        discussion_controls[control] = (discussion_controls[control] ?? 0) + 1;
         failure = captureFailure(fc);
         if (failure?.status) { await finish("skipped", failure.error); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: { http: failure.status } }); streak = 0; await sleep(delayMs); continue; }
         if (failure) throw new Error(failure.error);

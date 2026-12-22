@@ -1,8 +1,10 @@
 import {
   ALL_PHOTOS,
   captureFailure,
+  discussionControlReceipt,
   NEWEST,
   OPEN_SORT,
+  READY_SORT,
 } from "./cabControls.ts";
 
 function eq(actual: unknown, want: unknown) {
@@ -77,6 +79,76 @@ Deno.test("only activate a visible, unambiguous discussion or gallery control", 
     1,
   );
   eq(exercise(ALL_PHOTOS, cases[2][1], "All Photos", { tagName: "A" }), 0);
+});
+
+Deno.test("the sort menu opens after the discussion mounts and handlers are connected", async () => {
+  const selector = ".cnb-details-comments button.dropdown-toggle";
+  const run = new Function("document", "setTimeout", "return " + READY_SORT);
+  async function simulate(
+    mount: number,
+    ready: number,
+    label = "Most Upvoted",
+    copies = 1,
+  ) {
+    let ticks = 0, clicks = 0, expanded = false;
+    const toggle = {
+      textContent: label,
+      type: "button",
+      closest: () => null,
+      getClientRects: () => [1],
+      getAttribute: (name: string) =>
+        name === "aria-haspopup" ? "true" : String(expanded),
+      click: () => {
+        clicks++;
+        if (ticks >= ready) expanded = true;
+      },
+    };
+    const doc = {
+      querySelectorAll: (s: string) => {
+        eq(s, selector);
+        return ticks >= mount ? Array(copies).fill(toggle) : [];
+      },
+    };
+    const result = await run(doc, (done: () => void, ms: number) => {
+      eq(ms, 200);
+      ticks++;
+      done();
+    });
+    if (ticks > 20) throw Error("sort wait exceeded four seconds");
+    return [result, clicks].join(":");
+  }
+  eq(await simulate(3, 3), "open:1");
+  eq(await simulate(0, 4), "open:2");
+  eq(await simulate(0, 100), "closed:2");
+  eq(await simulate(100, 100), "unavailable:0");
+  eq(await simulate(0, 0, "Most Upvoted", 2), "ambiguous:0");
+  eq(await simulate(0, 0, "Newest"), "selected:0");
+  eq(await simulate(0, 0, "Place Bid"), "unavailable:0");
+});
+
+Deno.test("only known sort states enter the batch receipt", () => {
+  const receipt = (...values: unknown[]) =>
+    discussionControlReceipt(
+      {
+        data: {
+          actions: { javascriptReturns: values.map((value) => ({ value })) },
+        },
+      },
+    );
+  eq(receipt("open", true), "open_clicked");
+  eq(receipt("open", false), "open");
+  eq(receipt("open", "true"), "open");
+  eq(receipt("selected"), "selected");
+  eq(receipt("closed", null), "closed");
+  eq(receipt("source content", true), "unreported");
+  eq(receipt({}), "unreported");
+  eq(discussionControlReceipt(null), "unreported");
+  eq(
+    discussionControlReceipt({
+      data: { actions: { javascriptReturns: "untrusted" } },
+    }),
+    "unreported",
+  );
 });
 
 function response(html: string, statusCode = 200) {

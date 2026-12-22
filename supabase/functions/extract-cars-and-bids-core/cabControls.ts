@@ -34,6 +34,44 @@ export const ALL_PHOTOS = optionalClick(
   'el.tagName === "DIV" || (el.tagName === "BUTTON" && el.type === "button")',
 );
 
+// The discussion is not always mounted when the provider begins its actions.
+// Do not click until the live toggle exists. Wait for the menu to actually
+// open, even when the first click happened before its handler was attached.
+export const READY_SORT = `(async () => {
+    const selector = ".cnb-details-comments button.dropdown-toggle";
+    let clicks = 0;
+    for (let tick = 0; tick < 21; tick++) {
+      if (tick) await new Promise(done => setTimeout(done, 200));
+      const matches = document.querySelectorAll(selector);
+      if (matches.length > 1) return "ambiguous";
+      const toggle = matches[0];
+      if (!toggle) continue;
+      if (toggle.textContent.trim().toLowerCase() === "newest") return "selected";
+      if (toggle.getAttribute("aria-expanded") === "true") return "open";
+      if (clicks < 2 && tick % 5 === 0 && tick < 20 && ${OPEN_SORT}) clicks++;
+    }
+    return clicks ? "closed" : "unavailable";
+  })()`;
+
+// Only fixed status names and booleans enter the scheduled batch receipt.
+// Selecting a control does not establish coverage. The parser still checks
+// the number of source entries against the rows actually landed.
+export function discussionControlReceipt(raw: unknown) {
+  const values = (raw as {
+    data?: { actions?: { javascriptReturns?: { value?: unknown }[] } };
+  } | null)
+    ?.data?.actions?.javascriptReturns;
+  if (!Array.isArray(values)) return "unreported";
+  const sort = values[0]?.value;
+  if (
+    typeof sort !== "string" ||
+    !["open", "selected", "unavailable", "closed", "ambiguous"].includes(sort)
+  ) {
+    return "unreported";
+  }
+  return values[1]?.value === true ? sort + "_clicked" : sort;
+}
+
 type Capture = Pick<
   FirecrawlScrapeResult,
   "httpStatus" | "error" | "data" | "blocked"
