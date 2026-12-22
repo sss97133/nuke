@@ -24,7 +24,7 @@ WITH reviewed(lot,vehicle,auction,event_id,observation,snapshot,sha,chassis,yr,m
 SELECT x.*,'https://carsandbids.com/auctions/'||lot||'/example' AS url,
        '2026-12-19 10:10:00+00'::timestamptz AS captured,'ok'::text AS fault FROM reviewed x;
 
-CREATE TABLE fixture_vehicles AS
+CREATE TABLE public.vehicles AS
 SELECT vehicle id,url listing_url,url||'/' discovery_url,yr AS year,marque make,model,'CAR' canonical_vehicle_type,
        'active' status,true is_public,'vehicle' listing_kind,NULL::uuid merged_into_vehicle_id,NULL::timestamptz deleted_at,
        NULL::text vin,NULL::text vin_source,NULL::uuid vin_source_image_id,NULL::uuid user_id,NULL::uuid owner_id,
@@ -32,7 +32,9 @@ SELECT vehicle id,url listing_url,url||'/' discovery_url,yr AS year,marque make,
        'not_sold' sale_status,'reserve_not_met' auction_outcome,24000 high_bid,NULL::numeric sale_price,
        'COUPE' canonical_body_style,NULL::text numbers_state,NULL::boolean is_replica
   FROM fixture;
-CREATE VIEW public.vehicles AS SELECT * FROM fixture_vehicles;
+ALTER TABLE public.vehicles ADD PRIMARY KEY(id);
+CREATE VIEW fixture_vehicles AS SELECT * FROM public.vehicles;
+CREATE TABLE public.vehicle_images(id uuid PRIMARY KEY);
 CREATE TABLE public.auction_events AS
 SELECT auction id,vehicle vehicle_id,url source_url,lot source_listing_id,'cars_and_bids' AS source,
        captured+interval '8 seconds' scraped_at,NULL::uuid duplicate_of,NULL::uuid merged_from_vehicle_id FROM fixture;
@@ -52,16 +54,16 @@ SELECT snapshot id,url||'/' listing_url,captured fetched_at,true success,200 htt
        'carsandbids' platform,'firecrawl' fetch_method,sha html_sha256,
        '<h1>'||yr||' '||marque||' '||model||'</h1><dl><dt>VIN</dt><dd>'||chassis||'</dd></dl>' AS html
   FROM fixture;
-CREATE TABLE public.vehicle_vin_evidence(vehicle_id uuid);
-CREATE TABLE public.field_evidence(vehicle_id uuid,field_name text);
+CREATE TABLE public.vehicle_vin_evidence(vehicle_id uuid REFERENCES public.vehicles(id));
+CREATE TABLE public.field_evidence(vehicle_id uuid REFERENCES public.vehicles(id),field_name text);
 CREATE TABLE public.superseded_rows(source_table text,row_id uuid,row_data jsonb);
-CREATE TABLE public.vehicle_ownerships(vehicle_id uuid);
-CREATE TABLE public.ownership_verifications(vehicle_id uuid);
-CREATE TABLE public.vehicle_user_permissions(vehicle_id uuid);
-CREATE TABLE public.vehicle_documents(vehicle_id uuid);
+CREATE TABLE public.vehicle_ownerships(vehicle_id uuid REFERENCES public.vehicles(id));
+CREATE TABLE public.ownership_verifications(vehicle_id uuid REFERENCES public.vehicles(id));
+CREATE TABLE public.vehicle_user_permissions(vehicle_id uuid REFERENCES public.vehicles(id));
+CREATE TABLE public.vehicle_documents(vehicle_id uuid REFERENCES public.vehicles(id));
 CREATE TABLE public.vehicle_identifiers(
-  vehicle_id uuid,kind text,value text,value_norm text GENERATED ALWAYS AS (upper(value)) STORED,
-  source_url text,source_kind text,rule_status text,quote text,extractor text,run_id uuid,source_image_id uuid,
+  vehicle_id uuid REFERENCES public.vehicles(id),kind text,value text,value_norm text GENERATED ALWAYS AS (upper(value)) STORED,
+  source_url text,source_kind text,rule_status text,quote text,extractor text,run_id uuid,source_image_id uuid REFERENCES public.vehicle_images(id),
   superseded_at timestamptz,confidence numeric
 );
 
