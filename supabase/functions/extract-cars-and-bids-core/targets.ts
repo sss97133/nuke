@@ -20,13 +20,17 @@ const SITEMAP = "https://carsandbids.com/cab-sitemap/auctions.xml";
 // Run in the source browser before opening the gallery. If the control is absent
 // or stalls, keep what loaded. The parser still checks each count for revision.
 export const LOAD_MORE_COMMENTS = `(async () => {
-    const thread = document.querySelector(".cnb-details-comments");
-    if (!thread) return 0;
+    const thread = () => document.querySelector(".cnb-details-comments");
     let pages = 0;
     const until = Date.now() + 8500;
-    const count = () => thread.querySelectorAll("li[data-id]").length;
+    const count = () => thread()?.querySelectorAll("li[data-id]").length ?? 0;
+    const loading = () => thread()?.querySelector('li.loading-more [role="status"]')?.getClientRects().length;
+    const pause = () => new Promise(done => setTimeout(done, Math.min(180, Math.max(0, until - Date.now()))));
     while (pages < 12 && Date.now() < until) {
-      const button = thread.querySelector("li.load-more > button");
+      // Newest can show the first 20 entries and a spinner in place of
+      // the button. Opening photos at that point freezes a partial thread.
+      if (loading()) { await pause(); continue; }
+      const button = thread()?.querySelector("li.load-more > button");
       if (!button || button.disabled || button.form || !button.getClientRects().length ||
           button.closest('a,form,[aria-disabled="true"],[aria-hidden="true"],[hidden],[inert]') ||
           button.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false ||
@@ -35,8 +39,8 @@ export const LOAD_MORE_COMMENTS = `(async () => {
       button.click();
       pages++;
       const deadline = Math.min(until, Date.now() + 2400);
-      do { await new Promise(done => setTimeout(done, 180)); }
-      while (count() <= before && Date.now() < deadline);
+      do { await pause(); }
+      while (count() <= before && Date.now() < until && (Date.now() < deadline || loading()));
       if (count() <= before) break;
     }
     return pages;
