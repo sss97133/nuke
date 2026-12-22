@@ -5,7 +5,10 @@ BEGIN;
 SET LOCAL statement_timeout='10s';
 SET LOCAL lock_timeout='1s';
 SET LOCAL timezone='UTC';
-DO $repair$
+-- Each statement sees at most four reviewed lots in deterministic order.
+-- Keep one transaction for all receipts, including on any timeout.
+CREATE FUNCTION pg_temp.check_retained_revision_page(first_item integer)
+RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $repair$
 DECLARE
   r record;
   why text;
@@ -97,7 +100,7 @@ BEGIN
            q.revision_detail, q.error_message, q.processed_at, q.updated_at, q.next_action,
            q.revision_detail->'cab_control_retry_receipt_v1' first_receipt, q.revision_detail->'repeat_pin' pin,
            review.*
-    FROM reviewed review
+    FROM (SELECT * FROM reviewed ORDER BY lot COLLATE "C" LIMIT 4 OFFSET first_item) review
     JOIN public.import_queue q ON split_part(q.listing_url,'/',5)=review.lot
     JOIN public.source_targets t ON t.id=CASE WHEN q.raw_data->>'target_id' ~ '^[0-9]{1,18}$'
             THEN (q.raw_data->>'target_id')::bigint END
@@ -195,9 +198,14 @@ BEGIN
       WHERE z.vehicle_id=b.car AND z.auction_event_id=b.auction AND z.superseded_by IS NULL
     ) linked
     CROSS JOIN LATERAL (
-      SELECT count(DISTINCT i.image_url) photos_here FROM public.vehicle_images i
+      -- Never rescan this gallery once per shared position. An ineligible
+      -- duplicate still rules out a claim that its only link is on the other page.
+      SELECT count(DISTINCT i.image_url) FILTER (WHERE public.vehicle_image_gallery_eligible(i)
+                 AND i.superseded_by IS NULL) photos_here,
+        coalesce(array_agg(i.image_url) FILTER (WHERE b.shared>0 AND i.image_url IS NOT NULL),
+                 ARRAY[]::text[]) seen
+      FROM public.vehicle_images i
       WHERE i.vehicle_id=b.car AND i.exif_data->>'source_url'=b.listing_url
-        AND public.vehicle_image_gallery_eligible(i) AND i.superseded_by IS NULL
     ) direct
     -- On a relist, each photo might already belong to a different dated
     -- gallery of this same car. Only count the exact double-page witness.
@@ -217,8 +225,7 @@ BEGIN
       WHERE b.shared>0 AND b.overlap_receipt->>'method'='cab_gallery_appearances_v1'
         AND b.overlap_receipt->>'snapshot_id'=b.snap::text AND (b.overlap_receipt->'counterpart')-'url'=b.anchor
         AND pos.sequence ~ '^[1-9][0-9]{0,4}$' AND pos.counterpart_sequence ~ '^[1-9][0-9]{0,4}$'
-        AND NOT EXISTS (SELECT FROM public.vehicle_images j WHERE j.vehicle_id=b.car
-              AND j.image_url=i.image_url AND j.exif_data->>'source_url'=b.listing_url)
+        AND i.image_url<>ALL(direct.seen)
     ) shared
   ), checked AS (
     SELECT m.* FROM measured m
@@ -275,7 +282,28 @@ BEGIN
       held:=held+1;
     END IF;
   END LOOP;
-  RAISE NOTICE 'Cars & Bids retained receipts, % whole and % with explicit gaps',whole,held;
+  RAISE NOTICE 'Cars & Bids from offset %, % whole and % with explicit gaps',first_item,whole,held;
 END
 $repair$;
+
+-- Limit the input before matching queue rows. Skipping a lease, resolving
+-- a record or finding changed evidence never moves the next page.
+SELECT pg_temp.check_retained_revision_page(0);
+SELECT pg_temp.check_retained_revision_page(4);
+SELECT pg_temp.check_retained_revision_page(8);
+SELECT pg_temp.check_retained_revision_page(12);
+SELECT pg_temp.check_retained_revision_page(16);
+SELECT pg_temp.check_retained_revision_page(20);
+SELECT pg_temp.check_retained_revision_page(24);
+SELECT pg_temp.check_retained_revision_page(28);
+SELECT pg_temp.check_retained_revision_page(32);
+SELECT pg_temp.check_retained_revision_page(36);
+SELECT pg_temp.check_retained_revision_page(40);
+SELECT pg_temp.check_retained_revision_page(44);
+SELECT pg_temp.check_retained_revision_page(48);
+SELECT pg_temp.check_retained_revision_page(52);
+SELECT pg_temp.check_retained_revision_page(56);
+SELECT pg_temp.check_retained_revision_page(60);
+SELECT pg_temp.check_retained_revision_page(64);
+DROP FUNCTION pg_temp.check_retained_revision_page(integer);
 COMMIT;
