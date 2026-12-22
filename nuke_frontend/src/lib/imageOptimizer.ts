@@ -99,6 +99,12 @@ export function optimizeImageUrl(url: string | null | undefined, size: ImageSize
   }
 }
 
+/** Only size unmodified public BaT uploads. Preserve existing variants and signed URLs. */
+export function getBatPhotoPreviewUrl(url: string, size: 'medium' | 'large'): string | null {
+  if (!/^https:\/\/bringatrailer\.com\/wp-content\/uploads\/\d{4}\/\d{2}\/[^/?#\\]+\.jpe?g$/i.test(url)) return null;
+  return optimizeImageUrl(url, size);
+}
+
 /**
  * Get optimized URL for grid/card display (small)
  */

@@ -33,8 +33,10 @@ interface FetchVehicleImagesOptions {
    * in-flight dedupe key; every coalesced caller receives the same coverage.
    */
   onLoadCoverage?: (coverage: { loaded: number; total: number }) => void;
-  /** 'newest': taken_at newest first (undated after), then created_at newest first. Default: primary, position, created. */
-  order?: 'gallery' | 'newest';
+  /** 'newest' uses capture date, undated last. 'primary-newest' places the cover first. */
+  order?: 'gallery' | 'newest' | 'primary-newest';
+  /** A reopened viewer must not join an unfinished read from its previous lifetime. */
+  fresh?: boolean;
   /** Skip this many rows of the ordered set, so a caller can read one page at a time (the garage card reel). */
   offset?: number;
   /** Only rows the photo reading placed at this view (ai_detected_angle), e.g. 'exterior_side'. */
@@ -70,7 +72,8 @@ export async function fetchVehicleImages<T = any>(
 
   const key = `${vehicleId}|${selectClause}|${options.includeMismatchFilter ? 1 : 0}|${options.maxRows ?? 0}|${options.timeoutMs ?? 0}`
     + `|${options.order ?? 'gallery'}|${options.offset ?? 0}|${options.angle ?? ''}|${options.count === false ? 0 : 1}`;
-  const result = await coalesceImages(supabase, key, (assertCurrent, publish) =>
+  const scopedRead = options.fresh ? createViewerScopedInflight<ImageRead<T>, ImageRead<T>>() : coalesceImages;
+  const result = await scopedRead(supabase, key, (assertCurrent, publish) =>
     fetchVehicleImagesUncached<T>(vehicleId, selectClause, options, assertCurrent, publish), options.onFirstPage);
   options.onLoadCoverage?.(result.coverage);
   return result.rows;
@@ -101,6 +104,7 @@ async function fetchVehicleImagesUncached<T = any>(
   const columns = scan && scan.readings.length > 0 ? scan.page : viewerColumns;
   const fetchPage = async (from: number, withCount: boolean, signal: AbortSignal) => {
     const result = await fetchPageRows(from, withCount).abortSignal(signal);
+    if (!result.error && !signal.aborted && !Array.isArray(result.data)) throw new Error('Invalid image page.');
     if (result.error || !scan || scan.readings.length === 0) return result;
     if (signal.aborted) return result;
     assertCurrent();
@@ -124,7 +128,8 @@ async function fetchVehicleImagesUncached<T = any>(
       .not('is_superseded', 'is', true)
       .not('image_url', 'is', null);
     if (options.angle) query = query.eq('ai_detected_angle', options.angle);
-    query = options.order === 'newest'
+    if (options.order === 'primary-newest') query = query.order('is_primary', { ascending: false });
+    query = options.order === 'newest' || options.order === 'primary-newest'
       ? query.order('taken_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id', { ascending: true })
       : query.order('is_primary', { ascending: false }).order('position', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true });
     query = query.range(base + from, base + from + pageSize - 1);
