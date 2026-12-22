@@ -16,6 +16,30 @@ function lotId(url: string | null): string | null {
   return url?.match(/^https?:\/\/(?:www\.)?carsandbids\.com\/auctions\/([A-Za-z0-9]+)(?:[/?#]|$)/i)?.[1] ?? null;
 }
 
+export type SharedPhoto = { image_id: string; url: string; sequence: number; counterpart_sequence: number };
+export type PinnedGallery = {
+  counterpart: { url: string; photos: string[] } | null;
+  expected?: SharedPhoto[];
+};
+
+// Matching two positions is meaningful only when both retained pages
+// name that exact same normalized source URL and it still belongs to
+// the same car. A related ad, alternate render or duplicate row cannot
+// account for a missing photo. Preserve the existing photo's attribution.
+function recordAppearance(
+  row: any, url: string, other: PinnedGallery["counterpart"],
+  current: Map<string, number>, shared: SharedPhoto[], owner: string,
+) {
+  const pos = current.get(url);
+  if (!pos || row.image_url !== url || row.is_superseded || row.superseded_by || row.is_duplicate ||
+      row.eligible !== true || row.is_approved !== true || row.redaction_level !== "none" ||
+      row.imported !== "cars_and_bids" || row.listing !== row.discovery || !row.id) throw Error("Unverified retained C&B photo");
+  const index = other?.photos.indexOf(url) ?? -1;
+  if (index < 0 && row.listing === owner) return;
+  if (!other || row.listing !== other.url || index < 0) throw Error("Conflicting retained C&B gallery attribution");
+  shared.push({ image_id: row.id, url, sequence: pos, counterpart_sequence: index + 1 });
+}
+
 // A listing is one sighting of a vehicle. Its gallery cannot retire any earlier
 // sighting, even a smaller render or a photo missing from this capture.
 export async function saveCabGallery(
@@ -26,6 +50,7 @@ export async function saveCabGallery(
   claimed: number | null,
   archive?: ArchivedGallery,
   verifyOnly = false,
+  pinned?: PinnedGallery,
 ) {
   let inserted = 0;
   let landed = 0;
@@ -42,13 +67,23 @@ export async function saveCabGallery(
     // Only keys in this gallery need to be retained in memory. An existing
     // render prevents a duplicate, even if superseded. Only active rows with
     // unambiguous attribution to this exact case-sensitive lot count as landed.
+    const shared: SharedPhoto[] = [];
+    const sequence = new Map<string, number>();
+    if (pinned) {
+      if (archive || gallery.size !== images.length || claimed !== gallery.size || !claimed ||
+          (!verifyOnly && !pinned.expected) || pinned.counterpart?.url === listingUrl) {
+        throw Error("Unproven retained C&B gallery");
+      }
+      images.forEach((url, i) => sequence.set(url, i + 1));
+    }
     const missing = new Map(gallery);
     const attributed = new Set<string>();
     let cursor: string | null = null;
     let position = 0;
     for (;;) {
       let query = db.from("vehicle_images")
-        .select("id,image_url,is_superseded,superseded_by,position,display_order,imported:exif_data->>imported_from,listing:exif_data->>source_url,discovery:exif_data->>discovery_url")
+        .select("id,image_url,is_superseded,superseded_by,position,display_order,imported:exif_data->>imported_from,listing:exif_data->>source_url,discovery:exif_data->>discovery_url" +
+          (pinned ? ",eligible:vehicle_image_gallery_eligible,is_duplicate,is_approved,redaction_level" : ""))
         .eq("vehicle_id", vehicleId).order("id").limit(500);
       if (cursor) query = query.gt("id", cursor);
       const { data, error } = await query;
@@ -59,6 +94,11 @@ export async function saveCabGallery(
         if (!row.image_url || !/^https:\/\/media\.carsandbids\.com\//i.test(row.image_url)) continue;
         const key = cabPhotoKey(row.image_url);
         if (!gallery.has(key)) continue;
+        if (pinned) {
+          if (!missing.has(key)) throw Error("Ambiguous retained C&B image key");
+          recordAppearance(row, gallery.get(key)!, pinned.counterpart, sequence, shared, listingUrl);
+          attributed.add(key);
+        }
         missing.delete(key);
         const sources = [row.listing, row.discovery].filter(Boolean);
         if (!row.is_superseded && !row.superseded_by && row.imported === "cars_and_bids" && sources.length &&
@@ -70,6 +110,15 @@ export async function saveCabGallery(
       if (data.length < 500) break;
     }
     landed = attributed.size;
+    if (pinned) {
+      shared.sort((a, b) => a.sequence - b.sequence);
+      const overlap = pinned.counterpart?.photos.filter(url => sequence.has(url)) ?? [];
+      if (overlap.length !== shared.length || new Set(overlap).size !== overlap.length ||
+          (pinned.expected && JSON.stringify(pinned.expected) !== JSON.stringify(shared))) {
+        throw Error("Unverified overlap between retained C&B galleries");
+      }
+      if (verifyOnly) return { inserted, landed, shared, error: null };
+    }
     if (verifyOnly) return { inserted, landed, error: null };
     if (archive) {
       // The legacy API stopped at 300. A DOM preview with repeated

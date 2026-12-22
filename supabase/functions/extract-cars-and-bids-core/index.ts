@@ -37,7 +37,7 @@ import { cabMultiWordMake, cleanCabText, extractCabFacets } from "./cabFacets.ts
 import { mileageFromCabTitle } from "./titleMileage.ts";
 import { cabHighlightsTitle } from "./highlightsTitle.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
-import { saveCabGallery } from "./cabGallery.ts";
+import { type PinnedGallery, saveCabGallery } from "./cabGallery.ts";
 import { cabThreadReceipt } from "./cabThread.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from "../_shared/identityMatch.ts";
 import { buildCabAuctionCommentRows, legacyCabCommentId, linkAuctionCommentIdentities } from "../_shared/batAuctionRecord.ts";
@@ -609,9 +609,12 @@ Deno.serve(async (req) => {
 
     const pin = body?.repeat_pin;
     const pinnedPrior = pin?.prior_snapshot_id !== undefined || pin?.prior_html_sha256 !== undefined;
-    if (pinnedPrior && !await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
+    const counterpart = pin?.counterpart_snapshot_id !== undefined || pin?.counterpart_html_sha256 !== undefined;
+    if ((pinnedPrior || counterpart) && !await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
     if (pin !== undefined && (!pin || body.retained_only !== true || body.require_ended !== true || body.recapture ||
         !pin.snapshot_id || pin.snapshot_id !== body.retained_snapshot_id || !pin.vehicle_id ||
+        (counterpart && (pinnedPrior || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(pin.counterpart_snapshot_id) ||
+          !/^[a-f0-9]{64}$/.test(pin.counterpart_html_sha256))) ||
         (pinnedPrior && (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(pin.prior_snapshot_id) ||
           !/^[a-f0-9]{64}$/.test(pin.prior_html_sha256))) ||
         !/^[a-f0-9]{64}$/.test(pin.html_sha256))) throw new CabMatchConflict("Invalid C&B repeat pin");
@@ -1056,6 +1059,7 @@ Deno.serve(async (req) => {
     const fillOnly = <T extends Record<string, unknown>>(row: T, id: string | null, known: ExistingIdentity | null) => (id && known ? fillOnlyIdentity(row, known) : row);
 
     let observationReceipt: Awaited<ReturnType<typeof loadCabObservation>> | null = null;
+    let pairedPhotos: PinnedGallery | undefined;
     let repeat: Awaited<ReturnType<typeof proveCabRepeat>> | null = null;
     if (seed) {
       // Prove the existing observation writer read back the exact page
@@ -1092,9 +1096,29 @@ Deno.serve(async (req) => {
       repeat = await proveCabRepeat(supabase, {
         vehicleId, url: listingUrlCanonical, lot: extracted.lotNumber, vin: extracted.vin,
         year: extracted.year, make: extracted.make, model: extracted.model, sellerType: extracted.sellerId,
+        counterpartPin: counterpart ? { id: pin.counterpart_snapshot_id, digest: pin.counterpart_html_sha256 } : undefined,
         priorPin: pinnedPrior ? { id: pin.prior_snapshot_id, digest: pin.prior_html_sha256 } : undefined,
         depth, pinnedUnsold, snapshot: cachedSnapshot, expectedSnapshot: body.retained_snapshot_id, digest,
       });
+      // Prove both photo sets before the first receipt. Keep each shared
+      // appearance on this observation without attributing another image row.
+      if (counterpart) {
+        if (repeat.counterpartGallery === undefined || !repeat.anchor ||
+            JSON.stringify(extracted.images) !== JSON.stringify(depth.photos)) {
+          throw new CabMatchConflict("Unproven C&B counterpart gallery");
+        }
+        const check = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, depth.photos,
+          depth.photoCountClaimed, undefined, true, { counterpart: repeat.counterpartGallery });
+        if (check.error || !check.shared || (repeat.eventId && check.landed !== depth.photoCountClaimed)) {
+          throw new CabMatchConflict("Unverified C&B counterpart gallery inventory");
+        }
+        pairedPhotos = { counterpart: repeat.counterpartGallery, expected: check.shared };
+        if (check.shared.length) vehicleData.import_metadata.shared_gallery = {
+          method: "cab_gallery_appearances_v1", snapshot_id: cachedSnapshot.id,
+          counterpart: { ...repeat.anchor, url: repeat.counterpartGallery!.url },
+          images: check.shared,
+        };
+      }
       // Keep the content hash stable across replays and preserve all
       // testimony on the observation, including the later price and URL.
       vehicleData.listing_location_observed_at = cachedSnapshot.fetched_at;
@@ -1223,7 +1247,7 @@ Deno.serve(async (req) => {
     let photosLanded = 0;
     let imageInsertError: string | null = null;
     if (vehicleId && extracted.images.length > 0) {
-      const gallery = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, extracted.images, depth.photoCountClaimed, undefined, !!repeat?.eventId);
+      const gallery = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, extracted.images, depth.photoCountClaimed, undefined, !!repeat?.eventId, pairedPhotos);
       imagesInserted = gallery.inserted;
       // An Open Graph fallback is a cover only. It cannot verify the gallery.
       photosLanded = depth.photos.length ? gallery.landed : 0;
