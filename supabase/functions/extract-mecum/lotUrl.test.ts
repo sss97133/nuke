@@ -24,5 +24,5 @@ Deno.test("spellings never reach another lot", () => {
 
 Deno.test("a mixed-case lot path also asks for its lowercased spelling", () => {
   const spellings = mecumUrlSpellings("https://www.mecum.com/lots/FL15-204118/1969-chevrolet-camaro/");
-  if (!spellings.includes("https://www.mecum.com/lots/fl15-204118/1969-chevrolet-camaro")) throw new Error(spellings.join("\n"));
+  if (!spellings.some((s) => s === "https://www.mecum.com/lots/fl15-204118/1969-chevrolet-camaro")) throw new Error(spellings.join("\n"));
 });
