@@ -32,6 +32,7 @@ import { isPublicMarketSource } from './src/lib/publicMarketSources';
 import { parseEvidence } from './src/pages/aboutEvidence';
 import { buildCompareFace } from './src/lib/compareFaces';
 import { buildVehicleReport } from './src/lib/vehicleReport';
+import { publicVehicleRow } from './src/lib/redactContact';
 
 export const config = {
   matcher: ['/', '/market', '/journal', '/llms.txt', '/vehicle/:path*', '/api/v1/vehicle/:path*',
@@ -100,7 +101,7 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
     if (!resp.ok) return { ok: false, status: resp.status };
     const rows = await resp.json();
     if (!Array.isArray(rows)) return { ok: false, status: null };
-    return { ok: true, value: rows[0] ?? null };
+    return { ok: true, value: rows[0] ? publicVehicleRow(rows[0]) : null };
   } catch {
     return { ok: false, status: null };
   }
