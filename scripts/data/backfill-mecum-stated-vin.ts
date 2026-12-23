@@ -35,6 +35,9 @@ let at = 0;
 try { at = JSON.parse(await Deno.readTextFile(stateFile)).at; } catch (e) { if (!(e instanceof Deno.errors.NotFound)) throw e; }
 const total: Record<string, number> = {};
 const add = (k: string, n = 1) => { total[k] = (total[k] ?? 0) + n; };
+// Two names of one maker: the page prints the badge, the vehicle row our canonical make.
+const MAKER: Record<string, string> = { datsun: "nissan", "american motors": "amc" };
+const maker = (m: string) => MAKER[m.trim().toLowerCase()] ?? m;
 const term = (post: Row, k: string): string | null => post?.[k]?.edges?.[0]?.node?.name ?? null;
 
 /** The lot object of either page generation, the same two places parseNextData reads. */
@@ -58,7 +61,7 @@ async function land(c: Row, car: Row, s: Row) {
   const vin = s.vin.toUpperCase().replace(/\s+/g, "");
   if (!s.year || !s.make || !car.year || !car.make) return "identity_unknown";
   if (!sameIdentityValue("year", car.year, s.year)) return "year_differs";
-  if (!sameIdentityValue("make", car.make, s.make)) return "make_differs";
+  if (!sameIdentityValue("make", maker(car.make), maker(s.make))) return "make_differs";
   const other = await read<Row[]>("vin holder", () => db.from("vehicles").select("id,make").eq("vin", vin).neq("id", c.id).neq("status", "merged").limit(5));
   // Short serials repeat across makes (the unique index is vin + make); a full VIN names one car.
   const held = other.some((o) => vin.length >= 11 || sameIdentityValue("make", o.make ?? "", car.make));
