@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest';
 import { PopupStackProvider } from '../../components/popups/PopupStack';
 import VehicleDossierPanel from './VehicleDossierPanel';
 
-const state = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), route: '', read: undefined as unknown }));
+const state = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), route: '', liveUrl: '', read: undefined as unknown }));
 vi.mock('../../lib/supabase', () => ({
   supabase: {
     rpc: state.rpc,
@@ -18,7 +18,8 @@ vi.mock('../../lib/supabase', () => ({
 vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({
   vehicleId: state.route || fact.vehicle_id,
   vehicle: { id: fact.vehicle_id, year: 1973, make: 'Pontiac', model: 'Firebird' },
-  auctionPulse: { current_bid: fact.price_amount, listing_url: fact.source_url, currency_code: 'CAD' },
+  auctionPulse: state.liveUrl ? { platform: 'bat', listing_status: 'active', listing_url: state.liveUrl, current_bid: 33500 }
+    : { current_bid: fact.price_amount, listing_url: fact.source_url, currency_code: 'CAD' },
 }) }));
 vi.mock('./profileDocument', () => ({ useProfileRead: () => ({ data: state.read }) }));
 vi.mock('./hooks/useFieldEvidence', () => ({ useFieldEvidence: () => ({ evidence: {
@@ -184,7 +185,14 @@ it('removes the stale bid from the dossier and retains only a cited prior sale w
     state.read = undefined;
     await render();
     expect(host.textContent).toContain('CURRENT BID');
+    state.liveUrl = url + '/';
+    await render();
+    expect(host.textContent).not.toMatch(/29,500|CURRENT BID|33,500/);
+    state.liveUrl = url + '-4';
+    await render();
+    expect(host.textContent).toContain('CURRENT BID');
   } finally {
+    state.liveUrl = '';
     state.read = undefined;
     await act(async () => root.unmount());
     client.clear();

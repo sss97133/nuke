@@ -145,8 +145,8 @@ if (mode === 'read') {
     const r = await rpc(SET.fold, { p_execute: apply, p_max: opt('size', 10), ...cursor() });
     if (walked) after = r.last;
     count('merged', r.merged.length); count('skipped', r.skipped.length);
-    for (const m of r.merged) console.log('merged', m.listed, '->', m.holder, m.vehicle_merge_proposal_id);
-    for (const s of r.skipped) console.log('skipped', s.listed, s.why);
+    for (const m of r.merged) console.log('merged', m.listed ?? m.live, '->', m.holder, m.vehicle_merge_proposal_id);
+    for (const s of r.skipped) console.log('skipped', s.listed ?? s.live, s.why);
     if (!apply) { console.log('approved and due:', r.approved_seen); break; }
     if (!r.approved_seen) break;
   }

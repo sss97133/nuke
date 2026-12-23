@@ -17,7 +17,7 @@ import type { Claim, ListingState } from '../../kit';
 import type { FacetItem } from '../../kit/types';
 import { supabase } from '../../lib/supabase';
 import { useVehicleProfile } from './VehicleProfileContext';
-import { isAuctionPresentation } from './buildAuctionPulse';
+import { hasLiveAuction } from './buildAuctionPulse';
 import { useProfileDocument } from './profileDocument';
 import { displayPriceLabel, type ListingDisplayContext } from './canonicalDisplayName';
 import ProfileFinancials from './ProfileFinancials';
@@ -33,6 +33,9 @@ import { formatCurrencyAmount } from '../../utils/currency';
 function headerAmount(price: Claim<number>): string {
   const value = Number(price.value);
   if (price.unit === '') return value.toLocaleString('en-US');
+  if (price.unit === 'GBP' || price.unit === 'EUR') {
+    return formatCurrencyAmount(value, { currency: price.unit, maximumFractionDigits: 2 });
+  }
   // The standard USD measure rounds to whole dollars. Preserve the seller's cents.
   if (price.unit === 'USD' && price.source.kind === 'listing' && price.source.method === 'ask' && !Number.isInteger(value)) {
     return formatCurrencyAmount(value, { currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -204,7 +207,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const isPublicViewer = useIsPublicViewer();
   const { vehicle, auctionPulse, auctionCurrency, galleryFilter, setGalleryFilter, timelineEvents, timelineReadState } = useVehicleProfile();
   const contributionDays = useContributionDays(vehicle?.id);
-  const hasLiveStack = isAuctionPresentation(auctionPulse) && !!auctionPulse?.listing_url && ['active', 'live'].includes(auctionPulse.listing_status);
+  const hasLiveStack = hasLiveAuction(auctionPulse);
   const listing = useMemo<ListingDisplayContext | undefined>(() => vehicle ? {
     listingTitle: vehicle.listing_title,
     batListingTitle: vehicle.bat_listing_title,
@@ -469,7 +472,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const result = close ?? paired;
   const closedPrice = result && priceProjection && <ClaimView linkedRecordingOnly role="measure" label={result.sold ? 'Sold' : 'High bid'}
     claim={{ ...priceProjection.claim, priceEvent: result.priceEvent }} format={() => priceProjection.priceText}
-    extra={<Text role="caption">{paired ? 'Cars & Bids' : 'Bring a Trailer'} · {result.sold ? 'Sold' : 'Reserve not met'} · USD</Text>} />;
+    extra={<Text role="caption">{paired ? 'Cars & Bids' : 'Bring a Trailer'} · {result.sold ? 'Sold' : 'Reserve not met'} · {close?.currency ?? 'USD'}</Text>} />;
   const market = (reduced = false) => priceOwnedByLiveStack && auctionPulse ? <React.Suspense fallback={null}><ExternalAuctionSummary
         currentBid={auctionPulse.current_bid} currencyCode={auctionCurrency} endDate={auctionPulse.end_date} listingStatus={auctionPulse.listing_status}
         sourceObservedAt={auctionPulse.source_observed_at}

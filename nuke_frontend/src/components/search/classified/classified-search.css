@@ -62,6 +62,7 @@
   position:absolute; right:10px; bottom:10px; backdrop-filter:blur(8px);
 }
 .cb-search .cb-pager { padding:0; gap:0; }
+.cb-search .cb-pager span { min-width:5em; text-align:center; font-variant-numeric:tabular-nums; }
 .cb-search .cb-pager button { color:white; border-radius:50%; }
 .cb-search :is(.cb-pager button,.cb-photo-label):not(:disabled):hover { background:rgb(16 18 24 / 88%); }
 .cb-card-copy { padding:14px 16px 8px; }
