@@ -131,13 +131,17 @@ struct ArchiveMatches: View {
                         }
                         ForEach(readings,id:\.self) { item in
                             Divider()
-                            let source = rows.contains { $0.reading == item && $0.printed } ? "Printed text" :
+                            let source = item.transcribed ? "Scan transcription" :
+                                rows.contains { $0.reading == item && $0.printed } ? "Printed text" :
                                 (item.excerpt.isEmpty ? "Index only" : "Garment credit")
                             Eyebrow(item.role.rawValue + " · " + source)
                             if !item.excerpt.isEmpty {
                                 Text(item.excerpt).textSelection(.enabled).accessibilityIdentifier("archive.excerpt")
                             }
                             Text(item.reason).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        if let url = MagazineService.pageRenderURL(slug:hit.issue.slug,page:hit.page,width:1600) {
+                            ScanTextCheck(url:url,term:term)
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(Edition.margin)
                 }

@@ -36,6 +36,14 @@ These two tools summarize **already public** text, credits and index records loc
 
 Run `testSharedNameKeepsContext` for the Chloé article and bag credit. The standalone checks also cover a Greek god, an unrelated organization, a page mixing two meanings, different covers, ambiguous aliases and mismatched page IDs.
 
+## Checking words missing from the archive
+
+A reader can open the information button under a match and choose **Read text from scan**. The app downloads that public JPEG and uses Apple Vision locally. It shows matching lines and can include the preceding line when a maker is alone beneath it in the same column. A small or slanted label can be misread. The text is temporary and cannot influence counts, assignments or access.
+
+For a reviewed correction, compare the original scan with the extracted text. Keep short, contiguous excerpts from each column as distinct entries in `Resources/GuideFolio/ScanCaptions.json`. Store the source page ID and its published `vphash` from `mag_brand_page_facts`. Keep all observations for that image together. Never store an inferred category or a replacement for the source row. An index match must agree on the exact name, page and image fingerprint before the missing words can be used. A live text match takes precedence. The same context checks run on the transcribed words for every applicable name. A partial transcription cannot assign an advertising label.
+
+For example, one page puts a Ralph Lauren watch above an Hermès stool. The captions are separate. A broad category of watches on the Hermès tag cannot establish the watch’s maker. `testMissingCaptionScan` checks a different page with adjacent earrings and ring credits. The standalone checks also exercise a second maker on the same scan, a changed image, a changed page, a missing maker and a newer text match.
+
 ## Reading the result
 
 - A page match can be a mention, address, advertisement, fashion credit or image tag. Count an interior page once per canonical issue and number. Keep distinct covers. Mark failed or capped searches as partial.

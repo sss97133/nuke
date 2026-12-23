@@ -1519,6 +1519,38 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["All matches"].exists)
     }
 
+    func testMissingCaptionScan() {
+        tap("Search the island")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:4))
+        field.tap()
+        field.typeText("Hermes")
+        XCTAssertTrue(app.buttons["archive.filter"].firstMatch.waitForExistence(timeout:17))
+        tap("Riviera")
+        let why = app.buttons["archive.why.lofficiel-riviera-02.62"].firstMatch
+        for _ in 0..<7 where !why.isHittable {
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.54))
+                .press(forDuration:0.04,thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.2)),
+                       withVelocity:.slow,thenHoldForDuration:0.08)
+        }
+        XCTAssertTrue(why.isHittable)
+        why.tap()
+        let text = app.staticTexts["archive.excerpt"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout:5))
+        XCTAssertTrue(text.label.contains("Boucles d’oreilles HERMÈS"))
+        capture("Reviewed caption outside archive text")
+        tap("scan.check")
+        let machine = app.staticTexts["scan.text"].firstMatch
+        XCTAssertTrue(machine.waitForExistence(timeout:20))
+        XCTAssertTrue(machine.label.localizedStandardContains("Hermes"))
+        app.swipeUp()
+        capture("Automatic text on the same scan")
+        tap("Done")
+        tap("archive.page.lofficiel-riviera-02.62")
+        XCTAssertTrue(app.staticTexts["p. 62"].firstMatch.waitForExistence(timeout:6))
+        tap("reader.close")
+    }
+
     func testSharedNameKeepsContext() {
         tap("Search the island")
         let field = app.searchFields.firstMatch

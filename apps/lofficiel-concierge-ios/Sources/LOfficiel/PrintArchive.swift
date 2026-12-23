@@ -81,7 +81,7 @@ extension MagazineService {
             .init(name:"publication_id", value:ids), .init(name:"extracted_text", value:match),
             .init(name:"order", value:"publication_id,page_number"), limit])
         async let tags = try? restGET("mag_brand_page_facts", timeout:8, query:[
-            .init(name:"select", value:"slug,page_number,page_id,brand,is_ad"),
+            .init(name:"select", value:"slug,page_number,page_id,vphash,brand,is_ad"),
             .init(name:"slug", value:slugs), .init(name:"brand", value:match),
             .init(name:"order", value:"slug,page_number,brand"), limit])
         async let pieces = try? restGET("garments", timeout:8, query:[
@@ -91,6 +91,18 @@ extension MagazineService {
         let results = await (text,tags,pieces)
         try Task.checkCancellation()
         return collect(shelf:books, text:results.0, tags:results.1, pieces:results.2,name:name)
+    }
+
+    /// Short transcriptions checked against the public scan. They never
+    /// create a page hit or inherit a page-wide advertising classification.
+    private struct ScanCaption: Decodable {
+        let pageID, vphash: String
+        let lines: [String]
+        static let published: [Self] = {
+            guard let url = Bundle.main.url(forResource:"ScanCaptions",withExtension:"json",subdirectory:"GuideFolio"),
+                  let bytes = try? Data(contentsOf:url) else { return [] }
+            return (try? JSONDecoder().decode([Self].self,from:bytes)) ?? []
+        }()
     }
 
     private struct FilePage {
@@ -105,8 +117,8 @@ extension MagazineService {
                                  caption:garments.first?["category"] as? String)
             guard let name else { return hit }
             let printID = printRow?["id"] as? String
-            let tags = index.filter { name.forms.contains(normalized($0["brand"] as? String)) &&
-                printID != nil && $0["page_id"] as? String == printID }
+            let exact = index.filter { name.forms.contains(normalized($0["brand"] as? String)) }
+            let tags = exact.filter { printID != nil && $0["page_id"] as? String == printID }
             let owned = garments.filter { name.forms.contains(normalized($0["brand_name"] as? String)) }
             var neighbors = index.compactMap { row -> String? in
                 guard let printID, row["page_id"] as? String == printID else { return nil }
@@ -126,7 +138,26 @@ extension MagazineService {
             var readings = name.readings(body,pageType:pageType,related:neighbors,
                                          people:titles("people"),places:titles("places"),
                                          supported:active || !tags.isEmpty || !owned.isEmpty)
-            let printed = !readings.isEmpty
+            // Recover missing words only from the same indexed file and scan.
+            // A new extraction, different image or conflicting witness wins.
+            if printRow == nil, !exact.isEmpty {
+                let sources = ScanCaption.published.filter { source in
+                    !source.pageID.isEmpty && !source.vphash.isEmpty && exact.allSatisfy {
+                        ($0["page_id"] as? String) == source.pageID && ($0["vphash"] as? String) == source.vphash
+                    }
+                }
+                if sources.count == 1, let caption = sources.first {
+                    for line in caption.lines {
+                        readings += name.readings(line,supported:true).map { use in
+                            var reading = use
+                            reading.transcribed = true
+                            return reading
+                        }
+                    }
+                }
+                if !readings.isEmpty { hit = Appearance(issue:issue,page:page,inPrint:true,indexed:true,caption:hit.caption) }
+            }
+            let printedCount = readings.count
             // A garment is a separate witness. Never substitute its words
             // for a competing occurrence in the actual page text.
             if body.isEmpty {
@@ -146,7 +177,7 @@ extension MagazineService {
             for (offset,reading) in readings.enumerated() {
                 hit.placements.insert(.init(issue:issue,brand:name.key,
                     ad:linked && flags.count == 1 ? (flags.first ?? nil) : nil,reading:reading,
-                    printed:printed,linkedIndex:linked,occurrence:offset))
+                    printed:offset < printedCount,linkedIndex:linked,occurrence:offset))
             }
             return hit
         }

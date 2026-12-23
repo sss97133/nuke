@@ -1,4 +1,6 @@
-// swiftc Sources/LOfficiel/{Config,MagazineService,PrintArchive,PrintContext,PrintWardrobe,ArchiveResearch}.swift Checks/PrintChecks.swift -o /tmp/PrintChecks
+// From the app directory, make the app resources available to Bundle.main.
+// d=$(mktemp -d) && ln -s "$PWD/Resources/GuideFolio" "$d/GuideFolio"
+// swiftc Sources/LOfficiel/{Config,MagazineService,PrintArchive,PrintContext,PrintWardrobe,ArchiveResearch}.swift Checks/PrintChecks.swift -o "$d/PrintChecks" && "$d/PrintChecks"
 import Foundation
 
 @main struct PrintChecks {
@@ -120,6 +122,22 @@ import Foundation
             "places":[["name":"Saint-Laurent-du-Var"]],"brands":[["name":"SAINT LAURENT"]]]],
             tags:[],pieces:[],name:M.PrintName("YSL"))
         precondition(typed.pages.first?.roles == [.other,.piece])
+        let pageID = "ea1f3da1-c1c1-4bde-9d0e-72c2b88abca2"
+        let fingerprint = "b3b3c9e8c718f8c0"
+        func scan(_ id:String,_ hash:String,_ text:[[String:Any]] = [],maker:String = "Hermes") -> M.Appearance {
+            M.collect(shelf:books,text:text,tags:[["slug":"a","page_number":3,"page_id":id,
+                "vphash":hash,"brand":maker,"is_ad":true]],pieces:[],name:M.PrintName(maker)).pages[0]
+        }
+        let label = scan(pageID,fingerprint)
+        precondition(label.primaryRole == .piece && label.placements.first?.reading.transcribed == true)
+        precondition(label.placements.first?.reading.excerpt == "stool HERMÈS")
+        precondition(label.placements.first?.ad == nil && label.placements.first?.linkedIndex == false)
+        precondition(scan(pageID,fingerprint,maker:"Frederic Malle").primaryRole == .piece)
+        precondition(scan(pageID,fingerprint,maker:"Unknown").primaryRole == .review)
+        precondition(scan("new",fingerprint).primaryRole == .review)
+        precondition(scan(pageID,"changed").primaryRole == .review)
+        precondition(scan(pageID,fingerprint,[["publication_id":"a","page_number":3,"id":pageID,
+            "extracted_text":"Next to Hermès."]]).primaryRole == .retail)
         let orphan = M.collect(shelf:books,text:[],tags:[],pieces:[
             ["publication_id":"b","page_number":"3","brand_name":"Hermes","category":"dress","product_name":"Robe en soie",
              "credit":"Robe en soie, HERMÈS."],

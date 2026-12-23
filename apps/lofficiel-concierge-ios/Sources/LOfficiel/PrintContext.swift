@@ -62,6 +62,7 @@ extension MagazineService {
             let role: Role
             let reason: String
             let excerpt: String
+            var transcribed = false
         }
 
         /// One decision per occurrence, even when two meanings share a page.
@@ -83,11 +84,13 @@ extension MagazineService {
                     let gap = text[words[boundary-1].endIndex..<words[boundary].startIndex]
                     return gap.contains(where:{ ".!?;•".contains($0) })
                 }
-                while lo > 0 && i-lo < 12 && !stop(lo) { lo -= 1 }
+                while lo > 0 && i-lo < 28 && !stop(lo) { lo -= 1 }
                 while hi < tokens.count && hi-end < 12 && !stop(hi) { hi += 1 }
                 let left = Array(tokens[lo..<i])
                 let right = Array(tokens[end..<hi])
-                let excerpt = String(text[words[lo].startIndex..<words[hi-1].endIndex].prefix(240))
+                let list = left.contains("clients") && (left.contains("include") || left.contains("including"))
+                let start = list ? lo : max(i-12,lo)
+                let excerpt = String(text[words[start].startIndex..<words[hi-1].endIndex].prefix(320))
                     .split(whereSeparator:\.isWhitespace).joined(separator:" ")
                 let prefix = text[words[lo].startIndex..<words[i].startIndex]
                 // Product names often appear in quotes between the type and maker.
@@ -98,7 +101,8 @@ extension MagazineService {
                 let rightGap = end < hi ? text[words[end-1].endIndex..<words[end].startIndex] : ""
                 let (role,why) = classify(left,right,phrase,neighbors,persons,locations,pageType,supported,
                                          garmentWords:garmentWords,joined:rightGap.allSatisfy { $0 == " " })
-                decisions.append(.init(role:role,reason:why,excerpt:excerpt))
+                let note = list && role == .review ? "The name appears in a client list. The relationship needs separate evidence." : why
+                decisions.append(.init(role:role,reason:note,excerpt:excerpt))
                 i = end
             }
             return decisions
@@ -176,10 +180,10 @@ extension MagazineService {
                 "lunettes","sunglasses","foulard","scarf","chapeau","hat","visiere","casquette","carre","gants","gloves",
                 "bagues","bague","ring","collier","necklace","boucles","bracelet","pendant","broche","bijoux",
                 "jewelry","bracelets","bangles","chaine","earrings","montre","watch","parfum","fragrance","rouge","lipstick","maquillage","mascara",
-                "serviette","towel","notebook","carnet","raquettes","assiette","assiettes","bridge","perfume","beachwear"]
+                "stool","table","chair","tabouret","chaise","serviette","towel","notebook","carnet","raquettes","assiette","assiettes","bridge","perfume","beachwear"]
             let links:Set<String> = ["by","par","de","d","en","in","leather","cotton","silk","cuir","soie","laine",
                 "coton","lin","metal","maille","or","argent","vermeil","longue","a","pain","et","and","plage",
-                "soleil","tissu","stretch","ajouree","ajoure","une","piece","facon","cordage","ancre","cm","twill","jersey","polyamide","elasthanne","imprimee","mousseline","compensees","raphia"]
+                "oreilles","oreille","soleil","tissu","stretch","ajouree","ajoure","une","piece","facon","cordage","ancre","cm","twill","jersey","polyamide","elasthanne","imprimee","mousseline","compensees","raphia"]
             let adjacent = garmentWords.suffix(12).reversed().drop(while:{ links.contains($0) || Int($0) != nil }).first
             let following = right.dropFirst().joined(separator:" ") + " "
             let anotherMaker = neighbors.contains { !$0.isEmpty && following.hasPrefix($0 + " ") }
