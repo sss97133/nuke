@@ -108,8 +108,8 @@ struct RunwayComparison: View {
                 Button(action:onRead) {
                     photo(MagazineService.pageURL(slug:issue.slug,page:page))
                 }.buttonStyle(.plain).accessibilityLabel("Photograph · p. \(page)").accessibilityIdentifier("piece.photograph")
-                Link(destination:reference.source) { photo(reference.image) }
-                    .accessibilityLabel("See the runway source")
+                Link(destination:reference.image) { photo(reference.image) }
+                    .accessibilityLabel("Enlarge the runway photograph")
             }
             Link(destination:reference.source) {
                 Label(reference.credit,systemImage:"arrow.up.right").font(.footnote)
