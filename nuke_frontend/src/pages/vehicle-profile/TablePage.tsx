@@ -160,16 +160,16 @@ const TablePage: React.FC = () => {
           .eq('id', vehicleId)
           .maybeSingle(),
         supabase
-          .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text:text_for_viewer, confidence, confidence_score, structured_data')
+          .from('vehicle_observations_read')
+          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'work_record')
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text:text_for_viewer, confidence, confidence_score, structured_data')
+          .from('vehicle_observations_read')
+          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'specification')
@@ -177,16 +177,16 @@ const TablePage: React.FC = () => {
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text:text_for_viewer, confidence, confidence_score, structured_data')
+          .from('vehicle_observations_read')
+          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'condition')
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text:text_for_viewer, confidence, confidence_score, structured_data')
+          .from('vehicle_observations_read')
+          .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'comment')

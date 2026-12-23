@@ -10,9 +10,9 @@ function inside(code: string, from: number): string {
   }
   return code.slice(from);
 }
-/** `*`, or the stored column under its own name; `content_text:text_for_viewer` is the masked read. */
+/** `*`, the stored column, or a computed column over the whole row: read text from `vehicle_observations_read` instead. */
 const rawText = (columns: string) =>
-  /(^|[\s,'"`(])\*/.test(columns) || /(?<![\w:])content_text(?!\w|\s*:\s*text_for_viewer)/.test(columns);
+  /(^|[\s,'"`(])\*/.test(columns) || /(?<!\w)(content_text|text_for_viewer)(?!\w)/.test(columns);
 
 function rawReads(code: string): number {
   let raw = 0;
@@ -40,8 +40,10 @@ it('the scan sees a bare column, a star, a named list and an embed', () => {
   expect(rawReads(`${from}.select(ELSEWHERE)`)).toBe(1);
   expect(rawReads('.select(`role, observation:vehicle_observations!observation_id( id, content_text )`)')).toBe(1);
   expect(rawReads('.select(`role, vehicle_observations(*)`)')).toBe(1);
-  expect(rawReads(`${from}.select('id, content_text:text_for_viewer, kind')`)).toBe(0);
-  expect(rawReads('.select(`o:vehicle_observations!inner( id, content_text:text_for_viewer )`)')).toBe(0);
+  expect(rawReads(`${from}.select('id, content_text:text_for_viewer, kind')`)).toBe(1);
+  expect(rawReads(`${from}.select('id, structured_data, kind')`)).toBe(0);
+  expect(rawReads(".from('vehicle_observations_read').select('id, content_text, kind')")).toBe(0);
+  expect(rawReads('.select(`o:vehicle_observations_read!inner( id, content_text )`)')).toBe(0);
 });
 
 it('no browser code reads stored observation text', () => {
