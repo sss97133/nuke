@@ -1,4 +1,4 @@
-import { drainRetainedListingProperties, RETAINED_LISTING_DRAIN_MODE, RetainedBatchLookups } from "./retainedListingDrain.ts";
+import { drainRetainedListingProperties, RETAINED_LISTING_DRAIN_MODE, RETAINED_LISTING_DRAIN_ROUNDS, RetainedBatchLookups } from "./retainedListingDrain.ts";
 const assert = (ok: unknown) => { if (!ok) throw new Error("assertion failed"); };
 const source = "11111111-1111-4111-8111-111111111111", interior = "514cacd3-82b4-4330-b3df-e292612ee718";
 const rows = (n: number) => Array.from({ length: n }, (_, i) => ({
@@ -8,16 +8,25 @@ const rows = (n: number) => Array.from({ length: n }, (_, i) => ({
 const request = (signal?: AbortSignal) => new Request("https://db.test/functions/v1/ingest-observation", {
   method: "POST", headers: { Authorization: "Bearer test-key" }, signal,
 });
-async function run(input: Record<string, unknown>, claimed: unknown, scenario = "new", signal?: AbortSignal) {
+/** later: what the second and following claims return (default: nothing left). */
+async function run(input: Record<string, unknown>, claimed: unknown, scenario = "new", signal?: AbortSignal, later: unknown[] = []) {
   const calls: { name: string; args: any }[] = [], selectors: any[] = [];
+  let claims = 0;
   const db = { rpc(name: string, args: any) {
     calls.push({ name, args });
     return { abortSignal() {
-      if (name === "finish_retained_listing_property" && scenario === "completion_throw") throw Error("private RPC detail");
-      return Promise.resolve(name === "claim_retained_listing_properties"
-      ? { data: claimed, error: scenario === "claim_error" ? {} : null }
-      : { data: !(["bad_custody","retry_refused"].includes(scenario) && args.p_status === "done") && scenario !== "retry_refused",
-        error: scenario === "completion_error" && args.p_status === "done" ? { message: "private RPC error" } : null }); } };
+      if (name === "claim_retained_listing_properties") {
+        const data = claims++ === 0 ? claimed : later.shift() ?? [];
+        return Promise.resolve({ data, error: scenario === "claim_error" || data === "error" ? {} : null });
+      }
+      assert(name === "finish_retained_listing_properties" && args.p_items.length >= 1 && args.p_items.length <= 20);
+      if (scenario === "completion_throw") throw Error("private RPC detail");
+      if (scenario === "completion_error" && args.p_items[0].status === "done") {
+        return Promise.resolve({ data: null, error: { message: "private RPC error" } });
+      }
+      return Promise.resolve({ error: null, data: args.p_items.map((item: any, i: number) =>
+        scenario === "item_error" && i === 1 && item.status === "done" ? null
+          : !(["bad_custody","retry_refused"].includes(scenario) && item.status === "done") && scenario !== "retry_refused") }); } };
   } };
   const response = await drainRetainedListingProperties(request(signal), input, db, async req => {
     assert(req.headers.get("authorization") === "Bearer test-key");
@@ -63,7 +72,8 @@ Deno.test("drain dispatches only the exact registered VIN label key",async()=>{
 });
 Deno.test("sixty claims use exact existing selectors and require verified completion", async () => {
   const r = await run(input, rows(60));assert(r.body.writes === 60 && r.body.stored === 60 && r.body.retries === 0);
-  assert(r.calls.length === 61 && r.selectors.length === 60);
+  assert(r.calls.length === 1 + 3 && r.selectors.length === 60);
+  assert(new Set(r.calls.slice(1).flatMap(c => c.args.p_items.map((i: any) => i.source))).size === 60);
   assert(r.body.model_calls === 0 && r.body.provider_calls === 0);
   r.selectors.forEach((s, i) => assert(JSON.stringify(s) === JSON.stringify({
     mode: rows(60)[i].mode, source_observation_id: rows(60)[i].source_observation_id })));
@@ -74,7 +84,7 @@ Deno.test("duplicate acknowledges custody without counting new writes", async ()
 Deno.test("120 claims retain exact selectors, verified custody and zero inference", async () => {
   const r = await run({ ...input, batch_size: 120 }, rows(120));
   assert(r.body.claimed === 120 && r.body.stored === 120 && r.body.writes === 120);
-  assert(r.calls.length === 121 && r.selectors.length === 120 && r.body.completion_failures === 0);
+  assert(r.calls.length === 1 + 6 + 1 && r.selectors.length === 120 && r.body.completion_failures === 0);
   assert(r.body.model_calls === 0 && r.body.provider_calls === 0);
   r.selectors.forEach((s, i) => assert(JSON.stringify(s) === JSON.stringify({
     mode: rows(120)[i].mode, source_observation_id: rows(120)[i].source_observation_id })));
@@ -85,10 +95,12 @@ Deno.test("admissions overlap by at most two and completion stays source-bound",
   const work = rows(12);
   const db = { rpc(name: string, args: any) { return { abortSignal() {
     if (name === "claim_retained_listing_properties") return Promise.resolve({ data: work, error: null });
-    assert(admitted.has(args.p_source) && !finished.has(args.p_source));
-    assert(args.p_status === "done" && args.p_result === args.p_source);
-    finished.add(args.p_source);
-    return Promise.resolve({ data: true, error: null });
+    for (const item of args.p_items) {
+      assert(admitted.has(item.source) && !finished.has(item.source));
+      assert(item.status === "done" && item.result === item.source);
+      finished.add(item.source);
+    }
+    return Promise.resolve({ data: args.p_items.map(() => true), error: null });
   } }; } };
   const response = await drainRetainedListingProperties(request(), input, db, async req => {
     const selector = await req.json();
@@ -107,8 +119,54 @@ Deno.test("120-cap drain still defers unstarted records at the existing35s bound
   try {
     const r = await run({ ...input, batch_size: 120 }, rows(120));
     assert(r.body.stored > 0 && r.body.deferred > 0 && r.body.stored + r.body.deferred === 120);
-    assert(r.body.completion_failures === 0 && r.calls.length === 121);
+    assert(r.body.completion_failures === 0 && r.calls.length === 1 + 6);
   } finally { Date.now = original; }
+});
+const others = (n: number) => rows(n).map(row => ({ ...row, source_observation_id: row.source_observation_id.replace("-8111-", "-9111-") }));
+const full = { ...input, batch_size: 120 };
+Deno.test("a clean full scheduled batch takes one more claim, and never a third", async () => {
+  assert(RETAINED_LISTING_DRAIN_ROUNDS === 2);
+  const r = await run(full, rows(120), "new", undefined, [others(120), rows(120)]);
+  assert(r.body.success && r.body.rounds === 2 && r.body.claimed === 240 && r.body.writes === 240);
+  const claims = r.calls.filter(c => c.name === "claim_retained_listing_properties");
+  assert(claims.length === 2 && claims.every(c => c.args.p_limit === 120 && c.args.p_worker === claims[0].args.p_worker));
+  // The first claim is completed before the second is taken, so at most 120 leases are ever held.
+  assert(r.calls.findIndex((c, i) => i > 0 && c.name === claims[1].name) === 7 && r.calls.length === 2 + 12);
+});
+Deno.test("no second claim after a short batch, a smaller requested batch, or any failure", async () => {
+  for (const [body, work, scenario] of [[full, rows(119), "new"], [input, rows(60), "new"],
+    [full, rows(120), "error"], [full, rows(120), "bad_custody"], [full, rows(120), "completion_error"]] as const) {
+    const r = await run(body, work, scenario, undefined, [others(120)]);
+    assert(r.body.rounds === 1 && r.calls.filter(c => c.name === "claim_retained_listing_properties").length === 1);
+  }
+});
+Deno.test("no second claim when a round as long as the first would pass the 35s boundary", async () => {
+  const original = Date.now;let elapsed = 0;
+  Date.now = () => elapsed;
+  let claims = 0;
+  const db = { rpc: (name: string, args: any) => ({ abortSignal: () => {
+    if (name === "claim_retained_listing_properties") { claims++;return Promise.resolve({ data: rows(120), error: null }); }
+    return Promise.resolve({ data: args.p_items.map(() => true), error: null });
+  } }) };
+  try {
+    const response = await drainRetainedListingProperties(request(), full, db, async () => {
+      elapsed += 150;
+      return Response.json({ success: true, observation_id: source, duplicate: false });
+    });
+    assert((await response.json()).stored === 120 && elapsed === 18000 && claims === 1);
+  } finally { Date.now = original; }
+});
+Deno.test("a failed or repeated second claim keeps the first round's counts and is not healthy", async () => {
+  for (const [second, error] of [["error", "listing_work_unavailable"], [rows(120), "invalid_claimed_listing_work"]]) {
+    const r = await run(full, rows(120), "new", undefined, [second]);
+    assert(r.body.success === false && r.body.error === error && r.body.writes === 120 && r.selectors.length === 120);
+  }
+});
+Deno.test("one errored completion in a batch retries only that item", async () => {
+  const r = await run(input, rows(3), "item_error");
+  assert(r.body.stored === 2 && r.body.retries === 1 && r.body.completion_failures === 1 && r.body.failure_stages.completion_rpc === 1);
+  assert(r.calls.length === 3 && r.calls[2].args.p_items.length === 1 &&
+    r.calls[2].args.p_items[0].source === r.calls[1].args.p_items[1].source);
 });
 Deno.test("malformed, duplicate, overclaimed and wrong-property server work is refused", async () => {
   for (const work of [rows(61), [rows(1)[0], rows(1)[0]], [{ ...rows(1)[0], mode: "invented" }],
@@ -117,15 +175,15 @@ Deno.test("malformed, duplicate, overclaimed and wrong-property server work is r
   }
 });
 Deno.test("canonical refusal and transient errors retain distinct work states and sanitized output", async () => {
-  const refusal = await run(input, rows(1), "refused");assert(refusal.body.refused === 1 && refusal.calls[1].args.p_status === "refused");
+  const refusal = await run(input, rows(1), "refused");assert(refusal.body.refused === 1 && refusal.calls[1].args.p_items[0].status === "refused");
   for (const scenario of ["error", "throw"]) {
     const r = await run(input, rows(1), scenario);assert(r.body.retries === 1 && r.body.writes === 0);
-    assert(r.calls[1].args.p_status === "retry" && !JSON.stringify(r.body).includes("private"));
+    assert(r.calls[1].args.p_items[0].status === "retry" && !JSON.stringify(r.body).includes("private"));
   }
 });
 Deno.test("false persisted-result CAS cannot count writes or done", async () => {
   const r = await run(input, rows(1), "bad_custody");assert(r.body.stored === 0 && r.body.writes === 0 && r.body.completion_failures === 1);
-  assert(r.body.retries === 1 && r.calls[2].args.p_status === "retry" && r.calls[2].args.p_result === null);
+  assert(r.body.retries === 1 && r.calls[2].args.p_items[0].status === "retry" && r.calls[2].args.p_items[0].result === null);
 });
 Deno.test("failure feedback distinguishes admission from persisted custody without exposing source details or changing retry states", async () => {
   for (const [scenario,stage] of [["error","admission_http"],["throw","admission_exception"],
@@ -135,9 +193,9 @@ Deno.test("failure feedback distinguishes admission from persisted custody witho
     const r=await run(input,rows(1),scenario);
     assert(r.body.stored===0 && r.body.writes===0 && r.body.failure_stages[stage]===1);
     assert(!JSON.stringify(r.body).includes("private") && r.body.model_calls===0 && r.body.provider_calls===0);
-    if (stage.startsWith("admission")) assert(r.calls[1].args.p_status==="retry" && r.body.retries===1);
+    if (stage.startsWith("admission")) assert(r.calls[1].args.p_items[0].status==="retry" && r.body.retries===1);
     else if (scenario!=="completion_throw") {
-      assert(r.calls[1].args.p_status==="done" && r.calls[2].args.p_status==="retry" && r.calls[2].args.p_result===null);
+      assert(r.calls[1].args.p_items[0].status==="done" && r.calls[2].args.p_items[0].status==="retry" && r.calls[2].args.p_items[0].result===null);
       assert(r.body.retries===(scenario==="retry_refused"?0:1));
     }
     assert(r.body.failure_stages.completion_retry===(scenario==="retry_refused"?1:0));

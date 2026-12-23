@@ -36,16 +36,15 @@ async function run(scenario = "new", token = "test-key") {
     if (url.pathname.endsWith("/auth/v1/user")) return respond({id:VID,role:"authenticated",app_metadata:{},user_metadata:{}});
     assert(url.pathname.startsWith("/rest/v1/"));
     if (url.pathname.endsWith("claim_retained_listing_properties")) return respond(rows);
-    if (url.pathname.endsWith("finish_retained_listing_property")) {
-      if (payload.p_status !== "done") return respond(true);
-      const o = [...persisted.values()].find(o => o.id === payload.p_result);
-      assert(o && o.source_observation_id === payload.p_source && o.property_id === payload.p_property);
+    if (url.pathname.endsWith("finish_retained_listing_properties")) return respond(payload.p_items.map((item: any) => {
+      if (item.status !== "done") return true;
+      const o = [...persisted.values()].find(o => o.id === item.result);
+      assert(o && o.source_observation_id === item.source && o.property_id === item.property);
       assert(o.vehicle_id === VID && o.source_id === sourceId && o.observed_at === "2026-09-01T00:00:00.123456Z");
       assert(o.structured_data.factory_configuration_status === "unknown" && o.structured_data.independent_source === false);
       assert(o.agent_cost_cents === 0 && o.agent_model === null && o.confidence_score <= .6);
-      if (scenario === "insert_custody") return respond(false);
-      return respond(true);
-    }
+      return scenario !== "insert_custody";
+    }));
     if (url.pathname.endsWith("observation_sources")) return respond([{id:sourceId,slug:mc?"mccormicks":"bat",base_trust_score:.85,supported_observations:["specification","listing"]}]);
     if (url.pathname.endsWith("vehicles")) return respond([{id:VID,is_public:scenario !== "private",deleted_at:null,listing_kind:"vehicle"}]);
     if (url.pathname.endsWith("observation_properties")) {
@@ -54,6 +53,8 @@ async function run(scenario = "new", token = "test-key") {
     }
     if (url.pathname.endsWith("vehicle_observations")) {
       if (method === "POST") {
+        assert(url.searchParams.get("select") === "id"); // Only the key comes back from a drain insert.
+        if (persisted.has(payload.content_hash)) return respond({code:"23505",message:"duplicate key value violates unique constraint"},409);
         writes++;const row = {...payload,id:`77777777-7777-4777-8777-${String(writes).padStart(12,"0")}`};
         if (scenario !== "insert_missing") persisted.set(payload.content_hash,row);
         if (scenario === "insert_rejected") return respond({code:"23514",message:"rejected"},400);
@@ -117,6 +118,9 @@ Deno.test("scheduled sixty-property drain uses real canonical selector/SDK/hash 
     completed: r.body.stored + r.replay.stored, new_claims: r.writes, replay_duplicates: r.replay.duplicates,
     input_lookups: r.body.input_lookups, replay_input_lookups: r.replay.input_lookups }));
   assert(parentReads === 60); // 30 distinct captures in each independent drain.
+  // API requests: hash reads only for the 60 replayed claims, and 3 batched completions per drain.
+  assert(r.calls.filter(c => c.method === "GET" && c.path.endsWith("vehicle_observations") && !c.parentRead).length === 60);
+  assert(r.calls.filter(c => c.path.endsWith("finish_retained_listing_properties")).length === 6);
   for (const batch of [r.body, r.replay]) {
     assert(batch.input_lookups.reads_started === 32); // Parent, public vehicle and registered source reads only.
     assert(batch.input_lookups.in_flight_shares > 0);
@@ -134,7 +138,7 @@ Deno.test("a lost listing insert acknowledgement requires a single exact receipt
   assert(r.writes === 2 && r.persisted.size === 2 && r.recoveryReads === 2);
   assert(r.body.stored === 2 && r.body.recovered_after_timeout === 2 && r.body.retries === 0);
   assert(r.body.duplicates === 0 && r.body.writes === 0 && r.body.model_calls === 0);
-  assert(r.calls.filter(c=>c.path.endsWith("finish_retained_listing_property")).length === 2);
+  assert(r.calls.filter(c=>c.path.endsWith("finish_retained_listing_properties")).length === 1); // Both items in one call.
   for (const scenario of ["insert_rejected","insert_missing","insert_unavailable","insert_ambiguous","insert_custody"]) {
     const r = await run(scenario);
     assert(r.writes === 2 && r.recoveryReads === (scenario === "insert_rejected" ? 0 : scenario === "insert_missing" ? 4 : 2));
@@ -148,7 +152,7 @@ Deno.test("an empty receipt immediately after timeout allows one delayed read, n
   assert(r.writes === 2 && r.persisted.size === 2 && r.recoveryReads === 4);
   assert(r.body.stored === 2 && r.body.recovered_after_timeout === 2 && r.body.recovered_after_delay === 2);
   assert(r.body.duplicates === 0 && r.body.writes === 0 && r.body.retries === 0);
-  assert(r.calls.filter(c=>c.path.endsWith("finish_retained_listing_property")).length === 2);
+  assert(r.calls.filter(c=>c.path.endsWith("finish_retained_listing_properties")).length === 1); // Both items in one call.
   for (const scenario of ["insert_late_ambiguous","insert_late_cancel"]) {
     const r = await run(scenario);
     assert(r.writes === 2 && r.recoveryReads === (scenario === "insert_late_cancel" ? 2 : 4));
