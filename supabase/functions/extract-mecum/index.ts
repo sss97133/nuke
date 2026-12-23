@@ -42,6 +42,7 @@ import { lotSpecs } from "./highlights.ts";
 import { fillOnlyIdentity, landedStatus, vinConflictHolder } from "./identityFill.ts";
 import { readSale, salesInWindow } from "./saleRoster.ts";
 import { mecumLotKey, mecumUrlSpellings } from "./lotUrl.ts";
+import { realVin } from "./statedVin.ts";
 import { patchForLiveRow, vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-mecum");
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
@@ -992,15 +993,6 @@ async function writeMecumEpisode(supabase: any, vehicleId: string, vehicle: Mecu
   }
 }
 
-/** A VIN or serial as the source states it, or null for a placeholder (measured 2026-10-15: "BLLFSALE" is on a Scat Cat and a
- *  Sayers and Scovill hearse, two different vehicles). */
-function realVin(vin: string | null): string | null {
-  const v = (vin ?? "").trim();
-  if (v.length < 5) return null;
-  if (/^(bll?f?sale|bill\s*of\s*sale|none|n\/?a|no\s*vin|tbd|unknown|not\s*available|see\s*title)$/i.test(v)) return null;
-  return v;
-}
-
 // ─── Save vehicle ───────────────────────────────────────────────────────
 
 async function saveVehicle(
@@ -1051,7 +1043,7 @@ async function saveVehicle(
     model: vehicle.model,
     series: vehicle.series,
     trim: vehicle.trim,
-    vin: realVin(vehicle.vin) ? vehicle.vin : null,
+    vin: realVin(vehicle.vin),
     engine_type: engine,
     engine_size: engine,
     transmission: specs.transmission,
