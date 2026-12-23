@@ -148,6 +148,7 @@ Deno.test("a VIN printed under the dealer label is read only when the VIN field 
   assertEquals(at([]).obsFields.vin, "WP0ZZZ91ZDS100001");
   assertEquals(at([{ name: "VIN", value: "WP0ZZZ91ZDS199999" }]).vin.vin, "WP0ZZZ91ZDS199999");
 });
+<<<<<<< HEAD
 
 Deno.test("a pre-1981 chassis number under the dealer label is read; a short, placeholder, cut or modern-year one is not", () => {
   const says = (v: string) => `Vehicle Original VIN : ${v}\nVehicle Description`;
@@ -164,3 +165,5 @@ Deno.test("a pre-1981 chassis number under the dealer label is read; a short, pl
   assertEquals([at("1973").vin.vin, at("1973").obsFields.vin], ["9113101234", "9113101234"]);
   assertEquals(at("1995").vin.vin, null);
 });
+=======
+>>>>>>> origin/main

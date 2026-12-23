@@ -87,7 +87,7 @@ function Results({saved}: {saved: Preset}) {
       </div>
     </div>
     {error ? <div role="alert" className="cb-notice">{error} <button onClick={() => set(reset)}>Reset filters</button></div>
-      : page.isPending ? <div className="cb-loading" role="status">Checking prices and seller descriptions…</div>
+      : page.isPending ? <div className="cb-loading" role="status">Checking prices and listing details…</div>
       : page.isError && !rows.length ? <div className="cb-notice" role="alert">Couldn’t verify these listings. <button onClick={() => void page.refetch()}>Retry</button></div>
       : !total ? <div className="cb-notice" role="status"><h2>No matching listings</h2>
           <p>Try a wider price range, more years or a different condition.</p>
@@ -96,7 +96,7 @@ function Results({saved}: {saved: Preset}) {
           <summary><strong aria-live="polite">{total.toLocaleString('en-US')} {total === 1 ? 'listing' : 'listings'}</strong>
             <span>How these qualify <ChevronDown size={14} /></span></summary>
           <p>Each asking price matches an active ad in Nuke’s latest records. The same ad counts once. One vehicle may have several ads.
-            {c.condition !== 'any' && ' Quoted words come from the seller. Confirm condition and availability with them.'}
+            {c.condition !== 'any' && ' Quotes come from the recorded title or ad text. Confirm condition and availability with the seller.'}
             {c.excludeWork && ' The repair filter catches common phrases and can miss problems.'}</p>
           <p>Posted is the seller’s listing date when recorded. Seen is Nuke’s latest recorded sighting.
             {map && ' Map positions are approximate. Only loaded listings appear on the map.'}</p>
