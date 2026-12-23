@@ -13,6 +13,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { requireOwnerOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { normalizeVin } from "../_shared/normalizeVehicle.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -349,7 +350,7 @@ async function autoLinkVehicle(imageId: string, vehicleData: any, extraction: an
   const year = vehicleData.year;
   const make = (vehicleData.make || "").trim();
   const model = (vehicleData.model || "").trim();
-  const vin = (vehicleData.vin || "").replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+  const vin = normalizeVin(vehicleData.vin) ?? "";
 
   // 1. VIN match
   if (vin && vin.length >= 11) {
@@ -425,8 +426,9 @@ async function enrichVehicle(vehicleId: string, extraction: any) {
   const acq = extraction.acquisition || {};
   const profit = extraction.profit || {};
 
-  if (vehicle.vin && vehicle.vin.length >= 11) {
-    updates.vin = vehicle.vin;
+  const vin = normalizeVin(vehicle.vin);
+  if (vin && vin.length >= 11) {
+    updates.vin = vin;
     updates.vin_source = "deal_jacket";
   }
   if (vehicle.odometer) updates.mileage = vehicle.odometer;
