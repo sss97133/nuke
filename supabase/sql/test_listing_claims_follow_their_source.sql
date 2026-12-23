@@ -20,6 +20,19 @@ END $$;
 CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
  IF condition IS NOT TRUE THEN RAISE EXCEPTION 'Contract failed: %', label; END IF; RAISE NOTICE 'PASS %', label; END $$;
 
+-- guardrail-allow(center-key-fk): vehicles: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): vehicle_images: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): vehicle_observations: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): retained_listing_property_work: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): auction_events: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): auction_comments: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): observation_discoveries: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): vehicle_events: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): timeline_events: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): bat_listings: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): comment_discoveries: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): description_discoveries: disposable stub in an empty test database, only the columns the merge and the fold touch
+-- guardrail-allow(center-key-fk): vehicle_merge_proposals: disposable stub in an empty test database, only the columns the merge and the fold touch
 -- platform stubs
 CREATE SCHEMA auth; CREATE SCHEMA cron;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'service_role'::text $$;
