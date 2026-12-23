@@ -8,7 +8,7 @@ import { publicIdentity, publicMakeLabel } from '../../../lib/publicCopy';
 import { cleanDisplayModel, normalizeSupabaseStorageUrl, resolveVehicleImageUrl } from '../../../lib/feedImageUtils';
 import { fetchVehicleImages } from '../../../lib/fetchVehicleImages';
 import { SaleEvidence } from './SaleEvidence';
-import { isPosted, mileageLabel, price, priceConflict, sourcePage, timeLabel, type Listing } from './criteria';
+import { isPosted, mileageLabel, odometerNotes, price, priceConflict, sourcePage, timeLabel, type Listing } from './criteria';
 
 const safePhoto = (url: string | null) => url && /^https:\/\/[a-z0-9.-]+\//i.test(url) ? url : null;
 
@@ -92,7 +92,10 @@ export function ListingCard({ row, saved, first }: {row: Listing; saved?:boolean
   const place = [row.city,row.state].filter(Boolean).join(', ');
   const conflict = priceConflict(row);
   const claims = [...new Set([row.running_phrase,row.driving_phrase].filter(Boolean))];
+  const meter = odometerNotes(row);
+  const miles = mileageLabel(row.mileage,row.year,row.concern_phrase,row.odometer_phrases);
   const issues = [...new Set([row.concern_phrase && '“' + row.concern_phrase + '”',
+    ...meter.map(phrase => '“' + phrase + '”'),
     row.title_issue && !/title|bill of sale/i.test(row.concern_phrase ?? '') && 'Check title',
     row.needs_tires && !/tire/i.test(row.concern_phrase ?? '') && 'Check tires',
     row.parts_or_bait && 'Possible parts ad', row.needs_work && !row.concern_phrase && 'Work mentioned',
@@ -110,7 +113,7 @@ export function ListingCard({ row, saved, first }: {row: Listing; saved?:boolean
           <strong>{price(row.display_price)}</strong><span>{conflict ? 'Ad price' : 'Asking'}</span>
         </a>
       </div>
-      <div className="cb-place">{[place, mileageLabel(row.mileage,row.year,row.concern_phrase)].filter(Boolean).join(' · ')}</div>
+      <div className="cb-place">{[place, miles && miles + ' listed'].filter(Boolean).join(' · ')}</div>
       <div className="cb-quote">
         {claims.length > 0 && <p><span>Seller</span> {claims.map(c => '“' + c + '”').join(' · ')}</p>}
         {issues.length > 0 && <p className="cb-concern"><span>Check</span> {issues.join(' · ')}</p>}

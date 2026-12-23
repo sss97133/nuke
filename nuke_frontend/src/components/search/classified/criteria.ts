@@ -18,6 +18,7 @@ export interface Listing {
   listing_started_at: string | null; listing_clock_source: string; display_price: number; asking_price: number;
   price_source: string; last_recorded_at: string; native_listing_id: string; listing_event_id: string; listing_status: string;
   running_phrase: string | null; condition_field: string | null; driving_phrase: string | null;
+  odometer_phrases?: string[] | null;
   concern_phrase: string | null; negotiation_phrase: string | null; total_count: number;
   needs_work: boolean; parts_or_bait: boolean; title_issue: boolean; needs_tires: boolean;
 }
@@ -139,9 +140,18 @@ export function priceConflict({negotiation_phrase, display_price}: Pick<Listing,
   return !!dollars && Number(dollars.replaceAll(',', '')) !== display_price;
 }
 
-export function mileageLabel(value: number | null, year: number | null, concern?: string | null) {
-  // The actual reading and its qualification appear together in the quote.
-  if (/rolled over/i.test(concern ?? '')) return '';
+export function odometerNotes(row: Pick<Listing,'odometer_phrases'|'concern_phrase'>): string[] {
+  const notes = row.odometer_phrases ?? [];
+  const condition = row.concern_phrase?.toLowerCase();
+  // One ad can have a checkbox and the same warning in the seller's prose.
+  return notes.filter(phrase => phrase.toLowerCase() !== condition &&
+    !(phrase.toLowerCase() === 'odometer rolled over' && condition?.includes('(rolled over)')));
+}
+
+export function mileageLabel(value: number | null, year: number | null, concern?: string | null,
+  notes?: string[] | null) {
+  // The reading cannot stand alone when the seller qualifies it.
+  if (notes?.length || /rolled over/i.test(concern ?? '')) return '';
   if (!value || value < 1 || value >= 2000000 || !Number.isInteger(value) ||
       [11111,12345,99999,111111,123456,999999,1010101,1234567].includes(value) ||
       (value <= 1000 && year && year < new Date().getFullYear() - 2)) return '';
