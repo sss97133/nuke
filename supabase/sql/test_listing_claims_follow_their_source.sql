@@ -240,3 +240,23 @@ SELECT pg_temp.ok('closed to anon and authenticated', NOT EXISTS (SELECT 1 FROM 
  OR has_function_privilege(r,'public.fold_held_vin_pairs(boolean,integer,uuid)','EXECUTE')));
 SELECT pg_temp.ok('every superseded claim names a successor with the same value', NOT EXISTS (SELECT 1 FROM vehicle_observations o LEFT JOIN vehicle_observations n ON n.id=o.superseded_by
  WHERE o.extraction_method='retained_listing_property_projection_v1' AND o.is_superseded AND n.structured_data IS DISTINCT FROM o.structured_data));
+
+-- 7. the tick waits out a burst, pauses under lasting load, and never starves a new merge (20261223160000)
+\ir ../migrations/20261223160000_follow_tick_waits_out_the_burst.sql
+SELECT pg_temp.ok('a quiet database is not busy', NOT retained_listing_follow_busy());
+CREATE TEMP TABLE burst AS SELECT clock_timestamp() + interval '700 ms' AS until;
+CREATE OR REPLACE FUNCTION public.retained_listing_follow_busy() RETURNS boolean LANGUAGE sql VOLATILE AS 'SELECT clock_timestamp() < (SELECT until FROM pg_temp.burst)';
+UPDATE retained_listing_follow_queue SET done_at=NULL, queued_at=now() WHERE vehicle_id=pg_temp.v(2);
+UPDATE burst SET until=clock_timestamp()+interval '700 ms';
+SELECT pg_temp.ok('a short burst is waited out', (SELECT NOT r ? 'paused' AND (r->>'vehicles')::int>=1 AND NOT (r->>'overdue')::boolean FROM (SELECT retained_listing_follow_tick() r) x));
+UPDATE retained_listing_follow_queue SET done_at=NULL, queued_at=now(), backfill=false WHERE vehicle_id=pg_temp.v(2);
+UPDATE burst SET until='infinity';
+SELECT pg_temp.ok('lasting load pauses the run', retained_listing_follow_tick()->>'paused'='load');
+SELECT pg_temp.ok('and leaves the row waiting', (SELECT done_at IS NULL FROM retained_listing_follow_queue WHERE vehicle_id=pg_temp.v(2)));
+UPDATE retained_listing_follow_queue SET queued_at=now()-interval '2 hours', backfill=true WHERE vehicle_id=pg_temp.v(2);
+SELECT pg_temp.ok('an old backfill row still yields to load', retained_listing_follow_tick()->>'paused'='load');
+UPDATE retained_listing_follow_queue SET backfill=false WHERE vehicle_id=pg_temp.v(2);
+SELECT pg_temp.ok('a new merge an hour old is served under load', (SELECT (r->>'overdue')::boolean AND (r->>'vehicles')::int>=1 AND (r->>'ms')::numeric<1500 FROM (SELECT retained_listing_follow_tick() r) x));
+SELECT pg_temp.ok('and it leaves the queue', (SELECT done_at IS NOT NULL FROM retained_listing_follow_queue WHERE vehicle_id=pg_temp.v(2)));
+SELECT pg_temp.ok('the busy check is closed to anon and authenticated', NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon','authenticated']) r
+ WHERE has_function_privilege(r,'public.retained_listing_follow_busy()','EXECUTE') OR has_function_privilege(r,'public.retained_listing_follow_tick(integer)','EXECUTE')));
