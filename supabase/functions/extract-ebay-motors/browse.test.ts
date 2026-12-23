@@ -148,3 +148,19 @@ Deno.test("a VIN printed under the dealer label is read only when the VIN field 
   assertEquals(at([]).obsFields.vin, "WP0ZZZ91ZDS100001");
   assertEquals(at([{ name: "VIN", value: "WP0ZZZ91ZDS199999" }]).vin.vin, "WP0ZZZ91ZDS199999");
 });
+
+Deno.test("a pre-1981 chassis number under the dealer label is read; a short, placeholder, cut or modern-year one is not", () => {
+  const says = (v: string) => `Vehicle Original VIN : ${v}\nVehicle Description`;
+  assertEquals(labelledVin(says("9113101234"), 1973), { vin: "9113101234", modern: false });
+  assertEquals(labelledVin(says("113012X10000427"), 1972).vin, "113012X10000427");
+  assertEquals(labelledVin(says("9113101234"), 1995).vin, null);
+  assertEquals(labelledVin(says("9113101234"), null).vin, null);
+  assertEquals(labelledVin(says("12345"), 1965).vin, null);
+  assertEquals(labelledVin(says("XXXXXXXXXX"), 1965).vin, null);
+  assertEquals(labelledVin(says("9113101-234"), 1973).vin, null);
+  assertEquals(labelledVin("Vehicle Original VIN : 9113101234. Clean title", 1973).vin, "9113101234");
+  assertEquals(labelledVin(says("9113101234") + "\n" + says("9113105678"), 1973).vin, null);
+  const at = (year: string) => toLanding({ ...item, description: says("9113101234"), localizedAspects: [{ name: "Year", value: year }] } as any, (h) => h)!;
+  assertEquals([at("1973").vin.vin, at("1973").obsFields.vin], ["9113101234", "9113101234"]);
+  assertEquals(at("1995").vin.vin, null);
+});
