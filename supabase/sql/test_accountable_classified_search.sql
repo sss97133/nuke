@@ -15,13 +15,13 @@ CREATE TABLE scenarios AS
          WHEN i = 1 THEN 'https://www.craigslist.org/view/d/heading/ABcdEf123'
          ELSE 'https://local.craigslist.org/cto/d/heading/'||(8123450+i)||'.html' END AS url,
     CASE WHEN i IN (2,3) THEN '9123456' ELSE (8123450+i)::text END AS native,
-    CASE WHEN i IN (2,3) THEN 5500 ELSE 6500 END AS ask, false AS changed
+    CASE WHEN i IN (2,3) THEN 5500 ELSE 6500 END AS ask, false AS changed, NULL::text AS wording
   FROM generate_series(1,28) AS g(i);
 
 -- Model feed inputs with read-only projections of a single synthetic scenario
 -- table. The test only toggles the fixture timestamp boundary.
 CREATE VIEW vehicles AS SELECT car AS id, CASE WHEN i=26 THEN 'Runs strong' END AS listing_title, NULL::text AS title,
-    CASE i WHEN 1 THEN 'Runs well. I drive it to work. Interior is rough. Open to offers.'
+    coalesce(wording, CASE i WHEN 1 THEN 'Runs well. I drive it to work. Interior is rough. Open to offers.'
       WHEN 4 THEN 'Not a turn-key car. Will need to be towed.'
       WHEN 5 THEN 'I will trade for a daily driver.'
       WHEN 6 THEN 'Runs and drives, not road worthy. Yard truck.'
@@ -36,7 +36,7 @@ CREATE VIEW vehicles AS SELECT car AS id, CASE WHEN i=26 THEN 'Runs strong' END 
       WHEN 26 THEN 'Daily driver.'
       WHEN 27 THEN 'Runs and drives. Does not need work. Doesn''t need tires.'
       WHEN 28 THEN 'Runs and drives. Does not need brakes but needs a clutch.'
-      ELSE 'Runs and drives. Price firm.' END AS description,
+      ELSE 'Runs and drives. Price firm.' END) AS description,
   CASE WHEN changed AND i=18 THEN now() END AS description_generated_at,
   NULL::float8 AS gps_latitude, NULL::float8 AS gps_longitude,
   CASE WHEN i<>9 THEN now()-interval '1 hour' * i END AS listing_posted_at,
@@ -104,6 +104,8 @@ CREATE TEMP TABLE any_year_before AS SELECT * FROM public.search_vehicles_in_ban
 RESET ROLE;
 
 \ir ../migrations/20261222203328_plan_classified_search_by_filter.sql
+\ir ../migrations/20261223025051_classified_repair_evidence.sql
+\ir ../migrations/20261223025051_classified_repair_evidence.sql
 -- Even a caller otherwise using generic plans should see the identical
 -- results across changes of scope. The local mode must leave with the reader.
 SET plan_cache_mode = force_generic_plan;
@@ -163,7 +165,224 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- Keep the materialized feed fixed. Exercise the public reader as anon
+-- against the current seller text with repairs hidden and with them shown.
+DO $$
+DECLARE example record; result record; included boolean;
+BEGIN
+  FOR example IN SELECT * FROM (VALUES
+    ('No rust on frame or floors.', NULL, false),
+    ('No visible rust on the rockers. No oil leak.', NULL, false),
+    ('Without rust on the body.', NULL, false),
+    ('No signs of rust on the frame.', NULL, false),
+    ('No prior evidence of body rust in the floor.', NULL, false),
+    ('No title issues. Not a salvage title.', NULL, false),
+    ('No brakes needed. All new brakes.', NULL, false),
+    ('No longer needs work. Brand new tires.', NULL, false),
+    ('Does not need new tires.', NULL, false),
+    ('Doesn’t need a jump.', NULL, false),
+    ('Doesn’t have a fluid leak.', NULL, false),
+    ('Does not have an oil leak.', NULL, false),
+    ('No oil or transmission leaks.', NULL, false),
+    ('No longer leaks oil.', NULL, false),
+    ('Oil leak was fixed.', NULL, false),
+    ('The transmission leak has already been repaired.', NULL, false),
+    ('Fixed the oil leak.', NULL, false),
+    ('Transmission leak resolved.', NULL, false),
+    ('Not a project truck. Not for parts.', NULL, false),
+    ('Needs blinker fluid changed.', NULL, false),
+    ('No longer overheats.', NULL, false),
+    ('No longer needs paint.', NULL, false),
+    ('New brakes, battery, engine work and tires.', NULL, false),
+    ('Needs paint.', 'Needs paint', false),
+    ('The body and interior is rough.', 'body and interior is rough', false),
+    ('No rust on frame but has rust on the body.', 'has rust on the body', false),
+    ('Has rust on the body but not on the frame.', 'Has rust on the body', false),
+    ('No title.', 'No title', false),
+    ('Salvage title.', 'Salvage title', false),
+    ('No oil leak but needs a clutch.', 'needs a clutch', true),
+    ('I haven''t fixed the oil leak.', 'oil leak', true),
+    ('The oil leak was not fixed.', 'oil leak', true),
+    ('Oil leak fixed. Exhaust manifold leak.', 'Exhaust manifold leak', true),
+    ('Not a project truck but needs brakes.', 'needs brakes', true),
+    ('Rear brakes need attention. Exhaust needs repair.', 'Rear brakes need attention', true),
+    ('No longer needs work on tires, brake lights need fixing.', 'brake lights need fixing', true),
+    ('Rear brakes need attention.', 'Rear brakes need attention', true),
+    ('Exhaust needs repair or replacement.', 'Exhaust needs repair or replacement', true),
+    ('Windshield Frame will need to be replaced.', 'Windshield Frame will need to be replaced', true),
+    ('Frame will need to be replaced.', 'Frame will need to be replaced', true),
+    ('Transfer case needs to be replaced.', 'Transfer case needs to be replaced', true),
+    ('Needs minor engine work.', 'Needs minor engine work', true),
+    ('Needs- Emissions work.', 'Needs- Emissions work', true),
+    ('Needs: New battery.', 'Needs: New battery', true),
+    ('Needs a jump.', 'Needs a jump', true),
+    ('Need some new tires.', 'Need some new tires', true),
+    ('Needs heater core replaced.', 'Needs heater core replaced', true),
+    ('Needs a new bed.', 'Needs a new bed', true),
+    ('Needs a bed.', 'Needs a bed', true),
+    ('Needs electrical and cosmetic work.', 'Needs electrical and cosmetic work', true),
+    ('Needs step wells and floor patches.', 'Needs step wells and floor patches', true),
+    ('Needs new dash gauges wired in.', 'Needs new dash gauges wired in', true),
+    ('Needs a few small repairs.', 'Needs a few small repairs', true),
+    ('Fluid leak.', 'Fluid leak', true),
+    ('Transmission leak.', 'Transmission leak', true),
+    ('Leaks a bit of fluids.', 'Leaks a bit of fluids', true),
+    ('Core is leaking.', 'Core is leaking', true),
+    ('Needs struts.', 'Needs struts', true),
+    ('Brake lights need fixing.', 'Brake lights need fixing', true),
+    ('No brakes.', 'No brakes', true),
+    ('Brakes are a little bit soft.', 'Brakes are a little bit soft', true),
+    ('Valve cover gasket leaks.', 'Valve cover gasket leaks', true),
+    ('Leaks a little oil.', 'Leaks a little oil', true),
+    ('Brakes are older and need replaced.', 'Brakes are older and need replaced', true),
+    ('Seems to lose fuel pressure.', 'Seems to lose fuel pressure', true),
+    ('Fails emissions.', 'Fails emissions', true),
+    ('Speedometer just went out.', 'Speedometer just went out', true),
+    ('Odometer stopped working.', 'Odometer stopped working', true),
+    ('Running and driving project.', 'Running and driving project', true),
+    ('Running project.', 'Running project', true),
+    ('Front Gas Tank Not Working.', 'Front Gas Tank Not Working', true),
+    ('Valve cover gasket seeps oil.', 'Valve cover gasket seeps oil', true),
+    ('Does not leak oil.', NULL, false),
+    ('Doesn’t leak fluids.', NULL, false),
+    ('No longer fails emissions.', NULL, false),
+    ('Fixed the valve cover gasket leak.', NULL, false),
+    ('No rear differential leak.', NULL, false),
+    ('Gasket is no longer leaking.', NULL, false),
+    ('Front brakes no longer need attention.', NULL, false),
+    ('Has rust-free fenders.', NULL, false),
+    ('Had an oil leak fixed but still needs tires.', 'needs tires', true),
+    ('No oil leaks or rust on frame.', NULL, false),
+    ('No rust on frame or oil leaks.', NULL, false),
+    ('No rust on frame. Transmission leak.', 'Transmission leak', true),
+    ('No coolant leaks. Has rust in the floor.', 'Has rust in the floor', false),
+    ('No brake issues. Travel ready.', NULL, false),
+    ('Needs no repairs.', NULL, false),
+    ('I just removed the intake manifold.', 'just removed the intake manifold', true),
+    ('Just removed the intake manifold and reinstalled it.', NULL, false),
+    ('Seatbelt isn''t working right now.', 'Seatbelt isn''t working right now', true),
+    ('No cracked windshield.', NULL, false),
+    ('Replaced the cracked windshield.', NULL, false),
+    ('No power steering issues.', NULL, false),
+    ('No smoke at start up.', NULL, false),
+    ('Mileage has not rolled over.', NULL, false),
+    ('Windshield is cracked.', 'Windshield is cracked', true),
+    ('Cracked windshield.', 'Cracked windshield', true),
+    ('Wipers need re-installation.', 'Wipers need re-installation', true),
+    ('Leaf spring is broken.', 'Leaf spring is broken', true),
+    ('Odometer shows 12,345 miles (rolled over).', 'Odometer shows 12,345 miles (rolled over)', false),
+    ('Tires are old but in good shape.', 'Tires are old but in good shape', false),
+    ('No power steering.', 'No power steering', false),
+    ('Slight idle sway.', 'Slight idle sway', false),
+    ('Age-related cosmetic wear.', 'Age-related cosmetic wear', false),
+    ('Some rust spots.', 'Some rust spots', false),
+    ('After sitting does smoke at start up and clears out.', 'After sitting does smoke at start up and clears out', false),
+    ('Not currently registered.', 'Not currently registered', false),
+    ('Very little rust.', 'Very little rust', false),
+    ('No cosmetic damage.', NULL, false),
+    ('No power steering leaks.', NULL, false),
+    ('Normal cosmetic wear for the age.', 'Normal cosmetic wear', false),
+    ('Some rust but does smoke at start up and clears out.', 'does smoke at start up and clears out', false),
+    ('Very little rust. Some rust on the fenders.', 'rust on the fenders', false),
+    ('No rust on frame. Normal cosmetic wear.', 'Normal cosmetic wear', false),
+    ('The cracked windshield was replaced.', NULL, false),
+    ('The cracked windshield has already been replaced.', NULL, false),
+    ('Cracked windshield now repaired.', NULL, false),
+    ('I had the cracked windshield fixed.', NULL, false),
+    ('The cracked windshield was not replaced.', 'cracked windshield', true),
+    ('I haven''t replaced the cracked windshield.', 'cracked windshield', true),
+    ('Cracked windshield replaced. Still needs tires.', 'needs tires', true),
+    ('The cracked windshield was replaced but there is an oil leak.', 'oil leak', true),
+    ('It isn''t a project truck.', NULL, false)
+  ) AS sample(ad, quote, repair) LOOP
+    UPDATE scenarios SET wording = 'Runs and drives. ' || example.ad WHERE i=25;
+    SET LOCAL ROLE anon;
+    SELECT * INTO STRICT result FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,true,false,30,0,NULL,'rank',false,NULL,true)
+      WHERE vehicle_id=md5('car25')::uuid;
+    IF result.needs_work IS DISTINCT FROM example.repair OR result.concern_phrase IS DISTINCT FROM example.quote
+      OR strpos(example.ad, result.concern_phrase)=0 OR result.driving_phrase IS DISTINCT FROM 'Runs and drives'
+      OR result.asking_price IS DISTINCT FROM 6500 THEN
+      RAISE EXCEPTION 'Unexpected interpretation of % with quote % and work flag %',
+        example.ad, result.concern_phrase, result.needs_work;
+    END IF;
+    SELECT EXISTS (SELECT FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,true,true,30,0,NULL,'rank',false,NULL,true)
+      WHERE vehicle_id=md5('car25')::uuid) INTO included;
+    IF included=example.repair THEN RAISE EXCEPTION 'Wrong repair filter result on %', example.ad; END IF;
+    RESET ROLE;
+  END LOOP;
+  UPDATE scenarios SET wording = 'Runs well. I drive it to work every once in a while.' WHERE i=25;
+  SET LOCAL ROLE anon;
+  SELECT * INTO STRICT result FROM public.search_vehicles_in_band(
+    5000,7000,NULL,1999,1999,NULL,true,true,30,0,NULL,'rank',false,NULL,true)
+    WHERE vehicle_id=md5('car25')::uuid;
+  IF result.driving_phrase IS DISTINCT FROM 'I drive it to work every once in a while' THEN
+    RAISE EXCEPTION 'Lost the driving frequency';
+  END IF;
+  RESET ROLE;
+  -- A dollar amount in the prose is neither an automatic discount nor
+  -- grounds to replace the exact price on the current listing.
+  FOR example IN SELECT * FROM (VALUES
+    ('$6500 OBO. Asking Price: $8,000 OBO.', 'Asking Price: $8,000 OBO'),
+    ('Two-door $8,500 FIRM. Asking $8,500.', '$8,500 FIRM'),
+    ('$6,200 or best reasonable offer', '$6,200 or best reasonable offer'),
+    ('Asking $6,500.00. Price firm.', 'Price firm'),
+    ('Asking $6500.00 OBO', 'OBO'),
+    ('Asking $7000.00', 'Asking $7000.00'),
+    ('Asking $100,000', 'Asking $100,000'),
+    ('Was asking $8,500 FIRM. Now asking $6,500.', NULL),
+    ('Not asking $8,900 OBO.', NULL),
+    ('Asking $1,000 deposit.', NULL),
+    ('Priced at $1,200 down.', NULL),
+    ('$7,000 with a plow.', NULL),
+    ('$2,000 invested last week.', NULL),
+    ('Original price $9,000. Open to offers.', 'Open to offers'),
+    ('Asking $6,500.75.', NULL),
+    ('Asking $. Need help selling.', NULL),
+    ('Asking $9,90. Price firm.', 'Price firm'),
+    ('Price is $8,400 firm. Needs paint.', 'Price is $8,400 firm')
+  ) AS prices(ad, quote) LOOP
+    UPDATE scenarios SET wording = 'Runs and drives. ' || example.ad WHERE i=25;
+    SET LOCAL ROLE anon;
+    SELECT * INTO STRICT result FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,true,true,30,0,NULL,'rank',false,NULL,true)
+      WHERE vehicle_id=md5('car25')::uuid;
+    IF result.negotiation_phrase IS DISTINCT FROM example.quote OR result.asking_price <> 6500
+      OR result.display_price <> 6500 OR result.price_source <> 'asking_price' THEN
+      RAISE EXCEPTION 'Lost the listing price or terms for % with %', example.ad, result.negotiation_phrase;
+    END IF;
+    RESET ROLE;
+  END LOOP;
+  -- Denying that the vehicle runs does not deny that it is a project.
+  FOR example IN SELECT * FROM (VALUES
+    ('Isn''t running project truck'), ('Isn’t currently running project vehicle'),
+    ('Not running project truck'), ('No longer running project truck')
+  ) AS negative(ad) LOOP
+    UPDATE scenarios SET wording = 'Runs and drives. ' || example.ad || '.' WHERE i=25;
+    SET LOCAL ROLE anon;
+    SELECT * INTO STRICT result FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,false,false,30,0,NULL,'rank',false,NULL,false)
+      WHERE vehicle_id=md5('car25')::uuid;
+    IF result.needs_work IS DISTINCT FROM true OR result.concern_phrase IS DISTINCT FROM example.ad
+      OR result.running_phrase IS NOT NULL OR result.driving_phrase IS NOT NULL THEN
+      RAISE EXCEPTION 'Lost the negation or project in %', example.ad;
+    END IF;
+    IF EXISTS (SELECT FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,false,true,30,0,NULL,'rank',false,NULL,false)
+      WHERE vehicle_id=md5('car25')::uuid) OR EXISTS (SELECT FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,true,false,30,0,NULL,'rank',false,NULL,true)
+      WHERE vehicle_id=md5('car25')::uuid) THEN
+      RAISE EXCEPTION 'Negative project passed the repair or driving filter';
+    END IF;
+    RESET ROLE;
+  END LOOP;
+  UPDATE scenarios SET wording = NULL WHERE i=25;
+END $$;
+
 RESET plan_cache_mode;
+\ir ../rollbacks/20261223025051_classified_repair_evidence_down.sql
+\ir ../rollbacks/20261223025051_classified_repair_evidence_down.sql
 \ir ../rollbacks/20261222203328_plan_classified_search_by_filter_down.sql
 SET ROLE anon;
 SELECT vehicle_id FROM public.run_saved_vehicle_search('cheap-running-5k-7k',1,0);
