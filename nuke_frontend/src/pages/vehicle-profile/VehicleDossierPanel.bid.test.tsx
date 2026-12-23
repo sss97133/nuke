@@ -182,6 +182,17 @@ it('removes the stale bid from the dossier and retains only a cited prior sale w
     await render();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(host.textContent).not.toContain('19,200');
+    const current = header.header_form.items[0];
+    const foreign = { ...header, price: { ...header.price, unit: 'EUR' }, header_form: { ...header.header_form,
+      evidence: { ...header.header_form.evidence, binding: 'bat_relisted_native_bid_v1', comment_id: '979779' },
+      items: [{ ...current, value: { ...current.value, currency: 'EUR' } }], prior_sale: old } };
+    state.read = { ...doc, sections: [foreign] };
+    await render();
+    expect(host.textContent).not.toMatch(/CURRENT BID|29,500|€19,200|32,513/);
+    const previous = host.querySelector<HTMLElement>('[aria-label^="PRIOR SALE:"]')!;
+    expect(previous.textContent).toContain('$19,200 · May 1, 2022');
+    await act(async () => previous.click());
+    expect(document.querySelector('[role="dialog"] a')?.getAttribute('href')).toBe(earlier);
     state.read = undefined;
     await render();
     expect(host.textContent).toContain('CURRENT BID');

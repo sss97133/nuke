@@ -483,7 +483,12 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const bidThenSale = close?.history;
   const closedPrice = result && priceProjection && <ClaimView linkedRecordingOnly role="measure" label={result.sold ? 'Sold' : 'High bid'}
     claim={{ ...priceProjection.claim, priceEvent: result.priceEvent }} format={() => priceProjection.priceText}
-    extra={<Text role="caption">{paired ? 'Cars & Bids' : 'Bring a Trailer'} · {result.sold ? 'Sold' : 'Reserve not met'} · {close?.currency ?? 'USD'}</Text>} />;
+    extra={<>
+      <Text role="caption">{paired ? 'Cars & Bids' : 'Bring a Trailer'} · {result.sold ? 'Sold' : 'Reserve not met'} · {close?.currency ?? 'USD'}</Text>
+      {close?.bidReport && <a className="k-body k-claim__link" href={close.bidReport} target="_blank" rel="noopener noreferrer">
+        Read the auction result ↗
+      </a>}
+    </>} />;
   const market = (reduced = false) => priceOwnedByLiveStack && auctionPulse ? <React.Suspense fallback={null}><ExternalAuctionSummary
         currentBid={auctionPulse.current_bid} currencyCode={auctionCurrency} endDate={auctionPulse.end_date} listingStatus={auctionPulse.listing_status}
         sourceObservedAt={auctionPulse.source_observed_at}

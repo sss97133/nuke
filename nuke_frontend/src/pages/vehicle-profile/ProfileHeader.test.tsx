@@ -439,6 +439,68 @@ it.each([
   expect(host.querySelector('.vp-header-result')).toBeNull();
 });
 
+it.each([
+  ['EUR', '€24,000', true], ['GBP', '£24,000', false],
+] as const)('shows the relisted bid in %s with the original close announcement', async (currency, text, isTracker) => {
+  const url = 'https://bringatrailer.com/listing/1966-example-77';
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  const tracker = 'b0b14222-7d82-4a46-9eb3-4629c8b88111';
+  const at = '2026-09-22T01:14:00+00:00';
+  priceSource(isTracker ? tracker : car, url);
+  fixture.vehicle.listing_url = isTracker ? url : url + '-earlier';
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a price');
+  const native = { reported: 'reserve_not_met', result_kind: 'reserve_not_met', on: '2026-09-21', at, amount: 24000, currency };
+  const evidence = { binding: 'bat_relisted_native_bid_v1', comment_id: '989994', source_url: url, source_listing_id: '112230',
+    vehicle_id: car, tracker_id: tracker, observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88113',
+    auction_event_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88114', source_checked_at: '2026-09-22T01:14:03.234Z' };
+  const form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only', evidence,
+    appearance_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88112',
+    items: [{ key: 'auction_state', origin: 'bat_public_live_v1', status: 'source_reported',
+      value: native, action: { kind: 'source_listing', url } }],
+  };
+  head.priceLabel = 'High bid';
+  head.price.source = { kind: 'listing', method: 'bid', url, label: 'Bring a Trailer' };
+  head.price.observed_at = at;
+  head.price.unit = currency;
+  head.header_form = form;
+  fixture.pulse = { platform: 'bat', listing_url: url + '/', listing_status: 'active', event_type: 'auction', current_bid: 23900 };
+  await render();
+  expect(host.querySelector('[data-live-bid]')).toBeNull();
+  expect(host.textContent).toContain('Reserve not met · Sep 21, 2026');
+  expect(host.textContent).not.toContain('$24,000');
+  expect(host.textContent?.includes('Vehicle history')).toBe(isTracker);
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')?.getAttribute('aria-label')).toContain('High bid ' + text);
+  await openPrice();
+  expect(document.body.textContent).toContain('Reserve not met · ' + currency);
+  const links = Array.from(document.body.querySelectorAll('a.k-claim__link'), a => a.getAttribute('href'));
+  expect(links).toEqual([url, url + '/#comment-989994']);
+  await openPrice();
+  for (const patch of [{ binding: undefined }, { tracker_id: undefined }, { tracker_id: car }, { comment_id: undefined },
+    { comment_id: '9?other' }, { comment_id: '9'.repeat(20) }, { binding: 'bat_direct_terminal_v1' }]) {
+    head.header_form = { ...form, evidence: { ...evidence, ...patch } };
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+  head.header_form = form;
+  for (const other of ['USD', 'CAD']) {
+    head.header_form = { ...form, items: [{ ...form.items[0], value: { ...native, currency: other } }] };
+    head.price.unit = other;
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+  head.price.unit = currency;
+  native.reported = native.result_kind = 'sold';
+  head.header_form = form;
+  head.price.source.method = 'sold';
+  head.priceLabel = 'Last recorded sale';
+  await render();
+  expect(host.querySelector('.vp-header-result')).toBeNull();
+});
+
 it('shows only the cited closing price on the tracker, keeps an unrelated live lot and rejects a conflicting result', async () => {
   const url = 'https://bringatrailer.com/listing/1966-example-77';
   const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
