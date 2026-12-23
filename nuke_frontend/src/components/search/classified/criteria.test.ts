@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  type Listing, type Preset, criteria, validation, runningCars, asParams, price, mileageLabel,
+  type Listing, type Preset, criteria, validation, runningCars, asParams, price, priceConflict, mileageLabel,
   distinctPages, queryFor, admitted, isPosted, sourcePage, timeLabel,
 } from './criteria';
 
@@ -64,5 +64,14 @@ describe('classified vehicle search',()=>{
     expect(price(9750)).toBe('$9,750');
     for (const m of [null,0,99999,9999999,1010101,123456]) expect(mileageLabel(m,1960)).toBe('');
     expect(mileageLabel(79069,1989)).toBe('79,069 mi');
+    expect(mileageLabel(18884,1977,'Odometer shows 18,884 miles (rolled over)')).toBe('');
+  });
+  it('distinguishes a second asking price from ordinary negotiation terms',()=>{
+    for (const negotiation_phrase of ['Asking Price: $8,000 OBO','$8500 firm','$ 5,900 or best offer']) {
+      expect(priceConflict({...example,negotiation_phrase})).toBe(true);
+    }
+    for (const negotiation_phrase of [null,'Price firm','Open to offers','Asking $6,500 OBO']) {
+      expect(priceConflict({...example,negotiation_phrase})).toBe(false);
+    }
   });
 });

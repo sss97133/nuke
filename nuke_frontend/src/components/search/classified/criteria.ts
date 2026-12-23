@@ -132,7 +132,16 @@ export function distinctPages(pages: Listing[][]) {
 }
 // Same common odometer placeholders as pricing_deal_gate and pricing_v3.
 // Withhold pattern values from the card. The listing stays available.
-export function mileageLabel(value: number | null, year: number | null) {
+// An explicit, different dollar ask comes from the seller's words. Keep
+// the current listing price attached to the original seller link.
+export function priceConflict({negotiation_phrase, display_price}: Pick<Listing,'negotiation_phrase'|'display_price'>) {
+  const dollars = negotiation_phrase?.match(/\$ *([0-9,]+)/)?.[1];
+  return !!dollars && Number(dollars.replaceAll(',', '')) !== display_price;
+}
+
+export function mileageLabel(value: number | null, year: number | null, concern?: string | null) {
+  // The actual reading and its qualification appear together in the quote.
+  if (/rolled over/i.test(concern ?? '')) return '';
   if (!value || value < 1 || value >= 2000000 || !Number.isInteger(value) ||
       [11111,12345,99999,111111,123456,999999,1010101,1234567].includes(value) ||
       (value <= 1000 && year && year < new Date().getFullYear() - 2)) return '';

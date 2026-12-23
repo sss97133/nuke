@@ -9,7 +9,7 @@ DO $patch$
 DECLARE
   target regprocedure := 'public.search_vehicles_in_band(numeric, numeric, text[], integer, integer, text, boolean, boolean, integer, integer, text, text, boolean, timestamptz, boolean)'::regprocedure;
   initial constant text := '516ca07eb33c90f0788cef54a59cab36';
-  expected constant text := '04eb74dbcfec9d0e87e8549ebb4150f6';
+  expected constant text := '20ff7f43059382fbafddc5dfb39e0c75';
   original text;
   replacement text;
   previous_acl aclitem[];
@@ -27,8 +27,25 @@ BEGIN
 
   -- Leave seller identity, contradictory driving evidence, ordering and
   -- prices intact. Both sides of the edit are pinned to the entire body.
-  replacement := left(original, strpos(original, '      -- Strip the negation') - 1)
-    || $phrases$      -- Preserve a literal, bounded quote. A specific unresolved repair can
+  replacement := left(original, strpos(original, ' AS driving,') + length(' AS driving,'))
+    || $phrases$      -- A listing can have a different explicit asking price in the prose.
+      -- Keep the exact conflicting term. Never substitute it for the live ask
+      -- or infer another price from a service bill, a deposit or an option.
+      coalesce(CASE WHEN strpos(reported.words, '$') > 0 THEN (
+        SELECT hit.parts[1]
+        FROM regexp_matches(reported.words,
+          '(?i)((?:\y(?:asking(?: price)?|priced at|price is) *:? *'
+          '[$] *(?:[0-9]{1,3}(?:,[0-9]{3}){1,2}|[0-9]{3,8})(?:[.]00)?'
+          '(?: +(?:firm|o[.]?b[.]?o|or best (?:reasonable )?offer))?|'
+          '[$] *(?:[0-9]{1,3}(?:,[0-9]{3}){1,2}|[0-9]{3,8})(?:[.]00)?'
+          ' +(?:firm|o[.]?b[.]?o|or best (?:reasonable )?offer)))'
+          '\y(?![,.][0-9]| +(?:deposit|down|per month)\y)', 'g')
+          WITH ORDINALITY AS hit(parts, n)
+        WHERE replace(substring(hit.parts[1] FROM '[$] *([0-9,]+)'), ',', '')::numeric <> ep.ad_ask
+        ORDER BY hit.n LIMIT 1
+      ) END,
+        substring(reported.words FROM '(?i)\y(price (?:is )?firm|firm (?:on price|price)|or best offer|o\.?b\.?o|open to offers|no offers|no haggle|(?:not |non[- ]?)?negotiable)\y')) AS terms,
+      -- Preserve a literal, bounded quote. A specific unresolved repair can
       -- exclude an ad. A cosmetic or title warning alone stays on the card.
       substring(reported.words FROM '(?i)\y('
         '(?:needs?|will need)(?: *[:-] *| +)'
@@ -85,6 +102,8 @@ $phrases$
       -- Mask just the denied or completed item, never a whole sentence.
       -- The separator keeps text on opposite sides from forming a quote.
       SELECT regexp_replace(ad.words, '(?i)\y(?:'
+        '(?:was|previously|originally|not) (?:(?:asking(?: price)?|priced at|price is) *:? *)?'
+        '[$] *[0-9][0-9,.]{1,14}(?: +(?:firm|o[.]?b[.]?o|or best (?:reasonable )?offer))?|'
         '(?:do(?:es)?n[''’]?t|does not|do not|will not|won[''’]?t|no longer|never|not|no)'
         ' (?:(?:currently|really|even) )?(?:needs?|overheats?|leaks?|fails? emissions|lose fuel pressure)|'
         'not (?:a )?(?:bad|slipping|worn) (?:clutch|transmission)|'
@@ -110,6 +129,9 @@ $phrases$
     ) reported
 $mask$
     || substring(original FROM strpos(original, '    WHERE ep.page_id IS NOT NULL'));
+  replacement := replace(replacement,
+    '      v.listing_title AS headline,',
+    '      s.display_price AS ad_ask, v.listing_title AS headline,');
   -- Retain the frequency attached to a first-person driving claim.
   replacement := replace(replacement, '(?: to work| daily| every day)?',
     '(?: to work)?(?: daily| every day| occasionally| every once in a while)?');

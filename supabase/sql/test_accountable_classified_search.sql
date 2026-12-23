@@ -312,6 +312,39 @@ BEGIN
     RAISE EXCEPTION 'Lost the driving frequency';
   END IF;
   RESET ROLE;
+  -- A dollar amount in the prose is neither an automatic discount nor
+  -- grounds to replace the exact price on the current listing.
+  FOR example IN SELECT * FROM (VALUES
+    ('$6500 OBO. Asking Price: $8,000 OBO.', 'Asking Price: $8,000 OBO'),
+    ('Two-door $8,500 FIRM. Asking $8,500.', '$8,500 FIRM'),
+    ('$6,200 or best reasonable offer', '$6,200 or best reasonable offer'),
+    ('Asking $6,500.00. Price firm.', 'Price firm'),
+    ('Asking $6500.00 OBO', 'OBO'),
+    ('Asking $7000.00', 'Asking $7000.00'),
+    ('Asking $100,000', 'Asking $100,000'),
+    ('Was asking $8,500 FIRM. Now asking $6,500.', NULL),
+    ('Not asking $8,900 OBO.', NULL),
+    ('Asking $1,000 deposit.', NULL),
+    ('Priced at $1,200 down.', NULL),
+    ('$7,000 with a plow.', NULL),
+    ('$2,000 invested last week.', NULL),
+    ('Original price $9,000. Open to offers.', 'Open to offers'),
+    ('Asking $6,500.75.', NULL),
+    ('Asking $. Need help selling.', NULL),
+    ('Asking $9,90. Price firm.', 'Price firm'),
+    ('Price is $8,400 firm. Needs paint.', 'Price is $8,400 firm')
+  ) AS prices(ad, quote) LOOP
+    UPDATE scenarios SET wording = 'Runs and drives. ' || example.ad WHERE i=25;
+    SET LOCAL ROLE anon;
+    SELECT * INTO STRICT result FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,true,true,30,0,NULL,'rank',false,NULL,true)
+      WHERE vehicle_id=md5('car25')::uuid;
+    IF result.negotiation_phrase IS DISTINCT FROM example.quote OR result.asking_price <> 6500
+      OR result.display_price <> 6500 OR result.price_source <> 'asking_price' THEN
+      RAISE EXCEPTION 'Lost the listing price or terms for % with %', example.ad, result.negotiation_phrase;
+    END IF;
+    RESET ROLE;
+  END LOOP;
   UPDATE scenarios SET wording = NULL WHERE i=25;
 END $$;
 

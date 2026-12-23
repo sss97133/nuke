@@ -8,7 +8,7 @@ import { publicIdentity, publicMakeLabel } from '../../../lib/publicCopy';
 import { cleanDisplayModel, normalizeSupabaseStorageUrl, resolveVehicleImageUrl } from '../../../lib/feedImageUtils';
 import { fetchVehicleImages } from '../../../lib/fetchVehicleImages';
 import { SaleEvidence } from './SaleEvidence';
-import { isPosted, mileageLabel, price, sourcePage, timeLabel, type Listing } from './criteria';
+import { isPosted, mileageLabel, price, priceConflict, sourcePage, timeLabel, type Listing } from './criteria';
 
 const safePhoto = (url: string | null) => url && /^https:\/\/[a-z0-9.-]+\//i.test(url) ? url : null;
 
@@ -90,6 +90,7 @@ export function ListingCard({ row, saved, first }: {row: Listing; saved?:boolean
   const posted = isPosted(row) && timeLabel(row.listing_started_at);
   const seen = timeLabel(row.last_recorded_at);
   const place = [row.city,row.state].filter(Boolean).join(', ');
+  const conflict = priceConflict(row);
   const claims = [...new Set([row.running_phrase,row.driving_phrase].filter(Boolean))];
   const issues = [...new Set([row.concern_phrase && '“' + row.concern_phrase + '”',
     row.title_issue && !/title|bill of sale/i.test(row.concern_phrase ?? '') && 'Check title',
@@ -105,15 +106,17 @@ export function ListingCard({ row, saved, first }: {row: Listing; saved?:boolean
           <VehicleIdentity vehicleId={row.vehicle_id} year={row.year} make={publicMakeLabel(row.make)}
             model={model} variants={row.trim ? [{kind:'trim',value:row.trim}] : []} compact />
         </Link>
-        <a className="cb-ask" href={listing} target="_blank" rel="noreferrer" aria-label={'Asking ' + price(row.display_price) + ' on ' + source}>
-          <strong>{price(row.display_price)}</strong><span>Asking</span>
+        <a className="cb-ask" href={listing} target="_blank" rel="noreferrer" aria-label={(conflict ? 'Listed at ' : 'Asking ') + price(row.display_price) + ' on ' + source}>
+          <strong>{price(row.display_price)}</strong><span>{conflict ? 'Ad price' : 'Asking'}</span>
         </a>
       </div>
-      <div className="cb-place">{[place, mileageLabel(row.mileage,row.year)].filter(Boolean).join(' · ')}</div>
+      <div className="cb-place">{[place, mileageLabel(row.mileage,row.year,row.concern_phrase)].filter(Boolean).join(' · ')}</div>
       <div className="cb-quote">
         {claims.length > 0 && <p><span>Seller</span> {claims.map(c => '“' + c + '”').join(' · ')}</p>}
         {issues.length > 0 && <p className="cb-concern"><span>Check</span> {issues.join(' · ')}</p>}
-        {row.negotiation_phrase && <p><span>Terms</span> “{row.negotiation_phrase}”</p>}
+        {row.negotiation_phrase && <p className={conflict ? 'cb-concern' : undefined}>
+          <span>{conflict ? 'Check price' : 'Terms'}</span> “{row.negotiation_phrase}”
+        </p>}
       </div>
       <SaleEvidence row={row}/>
       <div className="cb-links">
