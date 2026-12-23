@@ -45,7 +45,6 @@ export interface DealSubject {
   color: string | null;
   body_style: string | null;
   title_status: string | null;
-  description: string | null;
   created_at: string | null;
   updated_at: string | null;
   primary_image_url: string | null;
@@ -77,7 +76,7 @@ export interface CohortBounds {
 const SUBJECT_COLUMNS = [
   'id', 'year', 'make', 'model', 'trim', 'asking_price', 'price', 'sale_price', 'sale_status',
   'listing_url', 'listing_source', 'source', 'location', 'city', 'state', 'mileage', 'transmission',
-  'engine_type', 'engine_size', 'color', 'body_style', 'title_status', 'description', 'created_at',
+  'engine_type', 'engine_size', 'color', 'body_style', 'title_status', 'created_at',
   'updated_at', 'primary_image_url', 'status',
 ].join(',');
 
