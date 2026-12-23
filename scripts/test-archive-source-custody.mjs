@@ -106,6 +106,7 @@ const sources = new Map([
   ['guard',compile('../supabase/functions/_shared/writeGuard.ts')],
   ['keys',compile('../supabase/functions/_shared/supabaseKeys.ts')],
   ['vinHolder',compile('../supabase/functions/_shared/vinHolder.ts')],
+  ['urlVehicle',compile('../supabase/functions/ingest-observation/urlVehicle.ts')],
   ['revision',compile('../supabase/functions/_shared/revision.ts')],
 ]);
 
@@ -278,6 +279,7 @@ function fixture(options = {}) {
         if(specifier==='../_shared/writeGuard.ts')return load('guard');
         if(specifier==='./supabaseKeys.ts'||specifier==='../_shared/supabaseKeys.ts')return load('keys');
         if(specifier==='../_shared/vinHolder.ts')return load('vinHolder');
+        if(specifier==='./urlVehicle.ts')return load('urlVehicle');
         if(specifier==='./revision.ts')return load('revision');
         if(specifier==='./batSaleQueue.ts')return load('batSaleQueue');
         if(specifier==='./aiGate.ts')return load('aiGate');

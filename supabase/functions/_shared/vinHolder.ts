@@ -94,6 +94,52 @@ export async function liveTarget(db: Db, foundId: string | null, vin?: string | 
   return h.kind === 'live' ? { id: h.id, deleted: null } : { id: null, deleted };
 }
 
+/**
+ * The vehicle whose discovery_url is one of the lot's URLs, deleted rows included: vehicles_discovery_url_unique counts
+ * them, so a lookup that skips them answers "new lot" and the insert then fails on every read. A live row wins, oldest first.
+ */
+export async function findUrlHolder(db: Db, urls: string[]): Promise<VehicleState> {
+  const keys = [...new Set(urls.filter(Boolean))];
+  if (!keys.length) return { kind: 'none' };
+  try {
+    const { data, error } = await db.from('vehicles').select(COLUMNS).in('discovery_url', keys).order('created_at', { ascending: true }).limit(10);
+    if (error) return { kind: 'error', message: text(error) };
+    const rows: Row[] = data ?? [];
+    const live = rows.find((r) => !isMerged(r) && !isDeleted(r));
+    if (live) return { kind: 'live', id: live.id };
+    for (const r of rows.filter(isMerged)) {
+      const k = await keeperOf(db, r.id);
+      if (k.kind !== 'deleted') return k;
+    }
+    return rows.length ? { kind: 'deleted', id: rows[0].id } : { kind: 'none' };
+  } catch (e) {
+    return { kind: 'error', message: text(e) };
+  }
+}
+
+/**
+ * liveTarget for a writer with several ways to know the lot's vehicle: the first live one of `found` (a forced id, the queue
+ * row, a URL match), else the holder of its discovery_url, else the live holder of its VIN. `deleted` as in liveTarget.
+ */
+export async function lotTarget(db: Db, lot: { found: (string | null | undefined)[]; urls: string[]; vin?: string | null }): Promise<{ id: string | null; deleted: string | null }> {
+  let deleted: string | null = null;
+  for (const id of new Set(lot.found.filter((v): v is string => !!v))) {
+    const s = await vehicleState(db, id);
+    if (s.kind === 'error') throw new Error(`vehicle check failed: ${s.message}`);
+    if (s.kind === 'live') return { id: s.id, deleted: null };
+    if (s.kind === 'deleted') deleted ??= s.id;
+  }
+  const byUrl = await findUrlHolder(db, lot.urls);
+  if (byUrl.kind === 'error') throw new Error(`url lookup failed: ${byUrl.message}`);
+  if (byUrl.kind === 'live') return { id: byUrl.id, deleted: null };
+  if (byUrl.kind === 'deleted') deleted ??= byUrl.id;
+  const byVin = await liveTarget(db, null, lot.vin);
+  return byVin.id ? byVin : { id: null, deleted };
+}
+
+/** The refusal every caller throws or returns after reportDeletedTarget. */
+export const deletedTargetMessage = (url: string) => `identity refused: the vehicle of lot ${url} is deleted`;
+
 /** The vehicle an enforce_vin_uniqueness error names ("VIN or chassis identifier X already exists on vehicle <id>"). */
 export function vinClashHolder(message: string | null | undefined): string | null {
   return message?.match(/VIN .*already exists on vehicle ([0-9a-f-]{36})/i)?.[1] ?? null;
@@ -110,6 +156,33 @@ export async function deletedVinHolder(db: Db, error: { message?: string } | nul
   if (!vin || !/vehicles_vin_unique/i.test(error?.message ?? '')) return null;
   const h = await findVinHolder(db, vin);
   return h.kind === 'deleted' ? h.id : null;
+}
+
+/**
+ * A vehicles insert or update that may carry a VIN. When a deleted vehicle has the number, the same row is written once
+ * more without it and `heldBy` names that vehicle; every other error comes back as it was.
+ */
+// deno-lint-ignore no-explicit-any
+export async function writeWithoutHeldVin<R extends { error: { message?: string } | null; data?: any }>(
+  db: Db, row: Record<string, unknown>, write: (row: Record<string, unknown>) => PromiseLike<R>,
+): Promise<{ result: R; heldBy: string | null }> {
+  const result = await write(row);
+  const heldBy = result.error && typeof row.vin === 'string' && row.vin ? await deletedVinHolder(db, result.error, row.vin) : null;
+  if (!heldBy) return { result, heldBy: null };
+  const { vin: _held, ...rest } = row;
+  return { result: await write(rest), heldBy };
+}
+
+/**
+ * The other vehicle that keeps this VIN off `vehicleId`'s column, as enforce_vin_uniqueness counts it: any row whose status is
+ * not merged, deleted ones and rows without a status included. A live one is named first. Throws on a failed read.
+ */
+export async function vinBlocker(db: Db, vehicleId: string, vin: string): Promise<{ id: string; deleted: boolean } | null> {
+  const { data, error } = await db.from('vehicles').select(COLUMNS).eq('vin', vin).neq('id', vehicleId).limit(25);
+  if (error) throw new Error(`vin lookup failed: ${text(error)}`);
+  const rows = ((data ?? []) as Row[]).filter((r) => r.status !== 'merged');
+  const row = rows.find((r) => !isDeleted(r)) ?? rows[0];
+  return row ? { id: row.id, deleted: isDeleted(row) } : null;
 }
 
 /** writeObservation options for a withheld VIN: kept as testimony and as evidence on this car, never written to its column. */

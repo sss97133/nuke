@@ -50,6 +50,7 @@ async function call(name: string, path: string, isPublic: boolean, init: Request
         return rows({ id: CAR, vin: VIN, year: 2003, make: "Honda", model: "Accord", description: SECRET, is_public: isPublic, deleted_at: null, merged_into_vehicle_id: null, owner_id: OTHER, user_id: null, uploaded_by: null, created_by_user_id: null });
       case "/rest/v1/analysis_signals": return rows({ id: SIGNAL, vehicle_id: CAR, headline: SECRET });
       case "/rest/v1/observation_sources": return rows({ id: SIGNAL, slug: "shop" });
+      case "/rest/v1/vehicle_observations_read": return rows({ id: SIGNAL, kind: "comment", content_text: "masked", structured_data: { note: RAW } });
       case "/rest/v1/vehicle_observations": return rows({ id: SIGNAL, kind: "comment", content_text: SECRET, structured_data: { note: RAW } });
       default: return json(one ? null : []);
     }
@@ -103,11 +104,11 @@ Deno.test("an events write to a stranger's private car lands nothing", WIRE, asy
 Deno.test("a public car's observations are read with the publishable key and the masked text", WIRE, async () => {
   for (const [name, path] of [["vehicle-history", `/${VIN}`], ["observations", `?vehicle_id=${CAR}`], ["events", `?vin=${VIN}`], ["vin-lookup", `/${VIN}`]]) {
     const r = await call(name, path, true);
-    const reads = r.seen.filter((s) => s.path === "/rest/v1/vehicle_observations");
+    const reads = r.seen.filter((s) => /^\/rest\/v1\/vehicle_observations(_read)?$/.test(s.path));
     if (r.status !== 200 || !reads.length) throw new Error(`${name}: ${r.status} ${r.text.slice(0, 200)}`);
     for (const s of reads) {
       if (s.key !== PUBLIC) throw new Error(`${name} read observations with the service key`);
-      if (/content_text/.test(s.select) && !/content_text:text_for_viewer/.test(s.select)) throw new Error(`${name} asked for raw text`);
+      if (/content_text/.test(s.select) && s.path !== "/rest/v1/vehicle_observations_read") throw new Error(`${name} asked for raw text`);
     }
   }
 });

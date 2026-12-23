@@ -1,5 +1,6 @@
 import { assertEquals, assertRejects, assertThrows } from "jsr:@std/assert@1";
-import { checkedIdentity, forcedVehicleId, ForcedVehicleMissing, InactiveVehicle, pickVehicleTarget, resolveVehicleTarget, updateCurrentVehicle } from "./vehicleTarget.ts";
+import { fakeVehicleDb } from "../_shared/fakeVehicleDb.ts";
+import { checkedIdentity, forcedVehicleId, ForcedVehicleMissing, InactiveVehicle, liveVehicleTarget, pickVehicleTarget, resolveVehicleTarget, updateCurrentVehicle } from "./vehicleTarget.ts";
 
 const A = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const B = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -13,6 +14,19 @@ Deno.test("a forced vehicle id never yields a new vehicle", () => {
     const t = pickVehicleTarget({ forced: A, ...others });
     assertEquals(t.kind, "forced");
   }
+});
+
+Deno.test("a merged target answers with its keeper; a deleted one gives way to a live car only when the caller did not name it", async () => {
+  const lot = { url: "https://example.com/lot", urls: ["https://example.com/lot"], vin: "1ABCD12E3FG100001" };
+  const gone = { id: A, status: "inactive", deleted_at: "2026-03-10T00:00:00Z" };
+  const merged = fakeVehicleDb([{ id: A, status: "merged", merged_into_vehicle_id: B }, { id: B, status: "active" }], { terminals: { [A]: B } });
+  for (const kind of ["found", "forced"] as const) assertEquals(await liveVehicleTarget(merged.client, { kind, id: A }, lot), { kind, id: B });
+  const held = fakeVehicleDb([gone, { id: B, status: null, vin: lot.vin }]);
+  assertEquals(await liveVehicleTarget(held.client, { kind: "found", id: A }, lot), { kind: "found", id: B });
+  assertEquals(held.revisions(), []);
+  await assertRejects(() => liveVehicleTarget(held.client, { kind: "forced", id: A }, lot), InactiveVehicle);
+  assertEquals(held.revisions().map((r) => [r.p_vehicle_id, r.p_detail.reason]), [[A, "lot_on_deleted_vehicle"]]);
+  await assertRejects(() => liveVehicleTarget(fakeVehicleDb([gone], { failRead: "timeout" }).client, { kind: "found", id: A }, lot), Error, "unavailable");
 });
 
 Deno.test("without a forced id: queue, then URL, then VIN, else new", () => {
@@ -89,7 +103,7 @@ Deno.test("the update and its VIN retry must both match a current row and return
   replies = [conflict, lost];
   await assertRejects(() => updateCurrentVehicle(A, change, patch), InactiveVehicle);
   replies = [conflict, ok];
-  await updateCurrentVehicle(A, change, patch);
+  assertEquals(await updateCurrentVehicle(A, change, patch), conflict.error);
   replies = [{ data: { id: B }, error: null }];
   await assertRejects(() => updateCurrentVehicle(A, change, patch), Error, "unexpected");
   replies = [{ data: null, error: { code: "57014", message: "cancelled" } }];

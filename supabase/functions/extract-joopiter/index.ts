@@ -27,6 +27,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
 import { projectSecretKey } from '../_shared/supabaseKeys.ts';
+import { deletedTargetMessage, findVinHolder, heldVinObservation, lotTarget, reportDeletedTarget, reportHeldVin, writeWithoutHeldVin } from '../_shared/vinHolder.ts';
 import { archiveFetch } from '../_shared/archiveFetch.ts';
 import { normalizeListingUrlKey } from '../_shared/listingUrl.ts';
 import { resolveExistingVehicleId, discoveryUrlIlikePattern } from '../_shared/resolveVehicleForListing.ts';
@@ -115,7 +116,7 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-async function landLot(sb: Sb, lot: JoopiterLot, o: { runId: string; auctionName: string | null; dryRun: boolean; now: Date; snapshotId: string | null; consignorId: string | null; obsRegistered: boolean }): Promise<LandResult> {
+export async function landLot(sb: Sb, lot: JoopiterLot, o: { runId: string; auctionName: string | null; dryRun: boolean; now: Date; snapshotId: string | null; consignorId: string | null; obsRegistered: boolean }): Promise<LandResult> {
   const base = { url: lot.url, lot: `${lot.lotNumber ?? '?'} ${lot.name}` };
   const phase = lotPhase(lot, o.now);
   if (!phase) return { ...base, phase, action: 'skipped', note: 'page states neither a status nor clocks' };
@@ -125,32 +126,47 @@ async function landLot(sb: Sb, lot: JoopiterLot, o: { runId: string; auctionName
   const cols = vehicleColumnsFor(lot, phase, o.runId);
 
   // 1. the vehicle this lot already is (its own event / discovery_url), 2. the car by VIN, 3. a new vehicle.
-  let { vehicleId } = await resolveExistingVehicleId(sb, { url: lot.url, platform: PLATFORM, discoveryUrlIlikePattern: discoveryUrlIlikePattern(lot.url) });
+  // Each is checked for a deleted or merged row: a merged one answers with its live keeper, a deleted one is never written to.
+  const found = (await resolveExistingVehicleId(sb, { url: lot.url, platform: PLATFORM, discoveryUrlIlikePattern: discoveryUrlIlikePattern(lot.url) })).vehicleId;
+  const own = await lotTarget(sb, { found: [found], urls: [lot.url] });
+  let vehicleId = own.id;
   let how = vehicleId ? 'listing' : '';
   if (!vehicleId && lot.vin) {
-    const { data, error } = await sb.from('vehicles').select('id,year,make,model,vin,status,deleted_at').eq('vin', lot.vin).is('deleted_at', null).neq('status', 'merged').limit(2);
-    if (error) throw new Error(`vin lookup failed: ${error.message}`);
-    const rows = (data ?? []) as { id: string; year: number | null; make: string | null; model: string | null; vin: string | null }[];
-    if (rows.length > 1) return { ...base, phase, action: 'skipped', note: `VIN ${lot.vin} held by ${rows.length} vehicles; not choosing between them` };
-    if (rows.length === 1) {
-      const conflict = identityConflict(rows[0], { year: lot.year, make: lot.make, model: lot.model, vin: lot.vin });
+    const holder = await findVinHolder(sb, lot.vin);
+    if (holder.kind === 'error') throw new Error(`vin lookup failed: ${holder.message}`);
+    if (holder.kind === 'ambiguous') return { ...base, phase, action: 'skipped', note: `VIN ${lot.vin} held by ${holder.ids.length} vehicles; not choosing between them` };
+    if (holder.kind === 'live') {
+      const { data: row, error } = await sb.from('vehicles').select('id,year,make,model,vin').eq('id', holder.id).maybeSingle();
+      if (error || !row) throw new Error(`vin lookup failed: ${error?.message ?? 'holder missing'}`);
+      const conflict = identityConflict(row as { year: number | null; make: string | null; model: string | null; vin: string | null }, { year: lot.year, make: lot.make, model: lot.model, vin: lot.vin });
       if (conflict) {
-        if (!o.dryRun) await recordRevision(sb, { url: lot.url, missing: ['identity_match'], reason: 'bad_data', next_action: 'relink', raised_by: WRITER, vehicle_id: rows[0].id, detail: { reason: 'different_car', detail: conflict } });
-        return { ...base, phase, action: 'refused', vehicle_id: rows[0].id, note: `identity conflict with the vehicle holding this VIN: ${conflict}` };
+        if (!o.dryRun) await recordRevision(sb, { url: lot.url, missing: ['identity_match'], reason: 'bad_data', next_action: 'relink', raised_by: WRITER, vehicle_id: holder.id, detail: { reason: 'different_car', detail: conflict } });
+        return { ...base, phase, action: 'refused', vehicle_id: holder.id, note: `identity conflict with the vehicle holding this VIN: ${conflict}` };
       }
-      vehicleId = rows[0].id; how = 'vin';
+      vehicleId = holder.id; how = 'vin';
     }
+  }
+  if (!vehicleId && own.deleted) {
+    if (!o.dryRun) await reportDeletedTarget(sb, { url: lot.url, raised_by: WRITER, vehicle_id: own.deleted });
+    return { ...base, phase, action: 'refused', vehicle_id: own.deleted, note: deletedTargetMessage(lot.url) };
   }
 
   if (o.dryRun) return { ...base, phase, action: vehicleId ? `would_attach_by_${how}` : 'would_insert_vehicle', vehicle_id: vehicleId, images_added: lot.images.length };
 
   let isNew = false;
+  let heldBy: string | null = null; // the deleted vehicle that has this lot's VIN
   let fill: { columns: string[]; values: Record<string, unknown> } | null = null;
   let saleStatus: { from: string | null; to: string } | null = null;
   if (vehicleId) {
     // An existing vehicle (this lot's earlier landing, or another source's): only its empty columns are filled.
-    const { data: ex, error } = await sb.from('vehicles').select(['id', 'sale_status', 'discovery_url', 'listing_url', ...FILLABLE_COLUMNS].join(',')).eq('id', vehicleId).maybeSingle();
+    const { data: ex, error } = await sb.from('vehicles').select(['id', 'vin', 'sale_status', 'discovery_url', 'listing_url', ...FILLABLE_COLUMNS].join(',')).eq('id', vehicleId).maybeSingle();
     if (error || !ex) throw new Error(`vehicle read failed for ${vehicleId}: ${error?.message ?? 'missing'}`);
+    // The fill never carries a VIN, but the observation below would: a number a deleted vehicle has stays out of it.
+    if (lot.vin && !(ex as { vin?: string | null }).vin) {
+      const holder = await findVinHolder(sb, lot.vin);
+      if (holder.kind === 'error') throw new Error(`vin lookup failed: ${holder.message}`);
+      if (holder.kind === 'deleted') heldBy = holder.id;
+    }
     const { patch, columns } = fillOnly(ex as Record<string, unknown>, cols);
     if (columns.length) {
       mustWrite('vehicles fill', await sb.from('vehicles').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', vehicleId));
@@ -158,18 +174,20 @@ async function landLot(sb: Sb, lot: JoopiterLot, o: { runId: string; auctionName
     }
     // sale_status follows this lot's outcome, but only on the vehicle that IS this lot (its own listing/discovery url). A car another
     // source holds (Foreman's Diablo, Mecum's) keeps that source's status: this sale is one more event on it, not its status.
-    const own = [ex.discovery_url, ex.listing_url].some((u) => typeof u === 'string' && normalizeListingUrlKey(u) === key);
+    const isThisLot = [ex.discovery_url, ex.listing_url].some((u) => typeof u === 'string' && normalizeListingUrlKey(u) === key);
     const want = cols.sale_status as string | null;
     const have = (ex as Record<string, unknown>).sale_status as string | null;
-    if (own && want && want !== have) {
+    if (isThisLot && want && want !== have) {
       mustWrite('vehicles sale_status', await sb.from('vehicles').update({ sale_status: want, updated_at: new Date().toISOString() }).eq('id', vehicleId));
       saleStatus = { from: have ?? null, to: want };
     }
   } else {
-    const ins = await sb.from('vehicles').insert(cols).select('id').maybeSingle();
+    const { result: ins, heldBy: dead } = await writeWithoutHeldVin(sb, cols, (values) => sb.from('vehicles').insert(values).select('id').maybeSingle());
+    heldBy = dead;
     if (ins.error || !ins.data) throw new Error(`vehicle insert failed: ${ins.error?.message ?? 'no row'}`);
     vehicleId = (ins.data as { id: string }).id; isNew = true;
   }
+  if (heldBy && lot.vin) await reportHeldVin(sb, { url: lot.url, raised_by: WRITER, vin: lot.vin, heldBy, vehicle_id: vehicleId });
 
   // The episode row. A re-run of a known lot updates it in place (outcome, prices, bids, extraction_run_id, updated_at); what it replaced is kept in
   // metadata.update_prior so that run can be reverted, and metadata.created_run_id names the run that inserted the row (extraction_run_id advances).
@@ -226,6 +244,7 @@ async function landLot(sb: Sb, lot: JoopiterLot, o: { runId: string; auctionName
     await writeObservation(sb, { writer: "extract-joopiter",
       vehicleId, source: { platform: PLATFORM, url: lot.url, trustScore: 0.8 }, fields, observationKind: phase === 'sold' ? 'sale_result' : 'listing',
       extractionMethod: 'next_flight_parse', sourceSnapshotId: o.snapshotId ?? undefined,
+      ...heldVinObservation(heldBy ? lot.vin : null),
     }).catch((e: unknown) => console.warn(`[joopiter] observation write failed for ${vehicleId}: ${e instanceof Error ? e.message : e}`));
   }
   return { ...base, phase, action: isNew ? 'inserted_vehicle' : `attached_by_${how}`, vehicle_id: vehicleId, vehicle_is_new: isNew, images_added: added, filled: fill?.columns, note: `event ${ev.action}` };

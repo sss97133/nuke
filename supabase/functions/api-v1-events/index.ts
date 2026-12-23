@@ -217,8 +217,8 @@ async function handleGet(req: Request, supabase: any, auth: any): Promise<Respon
   }
 
   let q = reader.db
-    .from("vehicle_observations")
-    .select(`id, kind, observed_at, ingested_at, ${reader.tied ? "content_text" : "content_text:text_for_viewer"}, structured_data, confidence_score, is_superseded, superseded_by, superseded_at`)
+    .from(reader.tied ? "vehicle_observations" : "vehicle_observations_read")
+    .select(`id, kind, observed_at, ingested_at, content_text, structured_data, confidence_score, is_superseded, superseded_by, superseded_at`)
     .eq("vehicle_id", vehicle.id)
     .in("source_id", sourceIds)
     .order("observed_at", { ascending: false })

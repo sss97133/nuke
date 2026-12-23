@@ -34,6 +34,7 @@
 import { normalizeDrivetrain, normalizeTransmission } from "../_shared/normalizeVehicle.ts";
 import { pickCapture, type CraigslistCapture } from "../_shared/craigslistAttributes.ts";
 import type { ObservationInput, WriteResult } from "../_shared/observationWriter.ts";
+import { reportHeldVin, vinBlocker } from "../_shared/vinHolder.ts";
 import { vehicleEventWriterFor, type VehicleEventWriteResult } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("ingest:craigslist-capture");
 import { recordSellerTypes } from "../_shared/sellerType.ts";
@@ -250,17 +251,6 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-/** Who else holds this VIN. Exact match (the column's index); null when nobody does, undefined when the lookup failed. */
-async function otherHolder(supabase: any, vehicleId: string, vin: string): Promise<string | null | undefined> {
-  try {
-    const { data, error } = await supabase.from("vehicles").select("id").eq("vin", vin).neq("id", vehicleId).limit(1);
-    if (error) return undefined;
-    return data && data.length > 0 ? String(data[0].id) : null;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Write the listing observation for a vehicle that now exists. Never throws and is bounded in time: the poller
  * calls ingest one URL at a time inside a 150 s ceiling. The outcome is returned (and kept on the queue ledger),
@@ -291,7 +281,13 @@ export async function landCraigslistCapture(
     let vinWritable = false;
     let heldBy: string | null | undefined = null;
     if (a.vin) {
-      heldBy = await otherHolder(deps.supabase, vehicleId, a.vin);
+      // Whoever else holds the number: null when nobody does, undefined when the lookup failed.
+      const holder = await vinBlocker(deps.supabase, vehicleId, a.vin).catch(() => undefined);
+      heldBy = holder ? holder.id : holder;
+      if (holder?.deleted) {
+        await withTimeout(reportHeldVin(deps.supabase, { url: listingUrl, raised_by: "ingest", vin: a.vin, heldBy: holder.id, vehicle_id: vehicleId }), 2000)
+          .catch((e) => landing.errors.push(`held vin report: ${e instanceof Error ? e.message : String(e)}`));
+      }
       vinWritable = heldBy === null;
       landing.vin = heldBy === null ? "not_written" : heldBy === undefined ? "unchecked" : "held_elsewhere";
     } else if (a.vin_raw) {

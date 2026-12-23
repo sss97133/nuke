@@ -31,6 +31,7 @@ import { loadCabObservation } from "./cabObservation.ts";
 import { isServiceCaller, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { recoverThread, type ThreadWriter } from "./retainedDiscussion.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { deletedTargetMessage, reportDeletedTarget, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEvent, auctionId } from "./targets.ts";
 import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
 import { cabPrototype } from "./cabPrototype.ts";
@@ -991,7 +992,12 @@ Deno.serve(async (req) => {
       vehicleData.quality_issues = gateResult.issues;
     }
 
-    const { vehicleId: matchedId, vinOnly } = await resolveCabMatch(supabase, listingUrlCanonical, extracted.vin, providedVehicleId);
+    const { vehicleId: matchedId, vinOnly, deleted } = await resolveCabMatch(supabase, listingUrlCanonical, extracted.vin, providedVehicleId);
+    if (deleted) {
+      await reportDeletedTarget(supabase, { url: listingUrlCanonical, raised_by: "extract-cars-and-bids-core", vehicle_id: deleted });
+      throw new CabMatchConflict(deletedTargetMessage(listingUrlCanonical));
+    }
+    let vinHeldBy: string | null = null; // the deleted vehicle that has this lot's VIN: the lot lands without the column
     let vehicleId = matchedId;
     let seed: Awaited<ReturnType<typeof proveCabSeed>> | null = null;
     if (seeded) {
@@ -1175,7 +1181,8 @@ Deno.serve(async (req) => {
       // high_bid on an open seed was a running bid. On sale it survives
       // in the native bid ledger and the event's backfill receipt only.
       if (seed && isSold) patch.high_bid = null;
-      const update = supabase.from("vehicles").update(patch).eq("id", vehicleId);
+      const write = (row: Record<string, unknown>) => supabase.from("vehicles").update(row).eq("id", vehicleId);
+      const update = write(patch); // sent only when awaited
       const seedUpdate = seed && (seed.prototype
         ? update.is("year", null).is("make", null).is("model", null).eq("listing_title", seed.prototype.title)
         : update.eq("year", extracted.year).eq("make", extracted.make).eq("model", extracted.model));
@@ -1191,7 +1198,7 @@ Deno.serve(async (req) => {
         ? await update.eq("vin", extracted.vin).is("sale_price", null).is("sale_date", null)
           .is("sold_price", null).is("winning_bid", null).is("auction_outcome", null)
           .is("deleted_at", null).is("merged_into_vehicle_id", null).eq("is_public", true).select("id").single()
-        : await update;
+        : await writeWithoutHeldVin(supabase, patch, write).then((w) => { vinHeldBy = w.heldBy; return w.result; });
       if (updateError && (pinClose || seed)) throw new Error("Pinned vehicle update failed: " + updateError.message);
       if (seed && (!updated || updated.id !== vehicleId)) throw new CabMatchConflict("C&B backfill vehicle changed");
 
@@ -1204,11 +1211,9 @@ Deno.serve(async (req) => {
       await projectVehicle(vehicleId);
     } else if (!vehicleId) {
       // Insert new
-      const { data: insertedVehicle, error: insertError } = await supabase
-        .from("vehicles")
-        .insert(vehicleData)
-        .select("id")
-        .maybeSingle();
+      const { result: { data: insertedVehicle, error: insertError }, heldBy } = await writeWithoutHeldVin(supabase, vehicleData,
+        (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
+      vinHeldBy = heldBy;
 
       if (insertError) {
         // A competing insert must restart resolution. A bare URL retry
@@ -1222,6 +1227,10 @@ Deno.serve(async (req) => {
       }
     }
 
+    if (vehicleId && vinHeldBy) {
+      await reportHeldVin(supabase, { url: listingUrlCanonical, raised_by: "extract-cars-and-bids-core", vin: String(vehicleData.vin), heldBy: vinHeldBy, vehicle_id: vehicleId });
+    }
+
     // A load succeeds only after the existing writer and its persisted receipt succeed.
     if (vehicleId && !observationReceipt) {
       observationReceipt = await loadCabObservation(supabase, {
@@ -1231,6 +1240,7 @@ Deno.serve(async (req) => {
         keepVehicleUrls: pinClose,
         capturedAt: fromCache ? (cachedSnapshot?.fetched_at ?? "") : new Date().toISOString(),
         vehicleData,
+        heldVin: vinHeldBy ? String(vehicleData.vin) : null,
       });
     }
 

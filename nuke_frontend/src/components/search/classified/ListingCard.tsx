@@ -7,6 +7,7 @@ import { displayToken } from '../../../lib/cohortReport';
 import { publicIdentity, publicMakeLabel } from '../../../lib/publicCopy';
 import { cleanDisplayModel, normalizeSupabaseStorageUrl, resolveVehicleImageUrl } from '../../../lib/feedImageUtils';
 import { fetchVehicleImages } from '../../../lib/fetchVehicleImages';
+import { states } from '../../map/listingQuery';
 import { SaleEvidence } from './SaleEvidence';
 import { isPosted, mileageLabel, odometerNotes, price, priceConflict, sourcePage, timeLabel, type Listing } from './criteria';
 
@@ -102,6 +103,27 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
   </div>;
 }
 
+// An ad can give a city and state with no matched place. Keep that evidence
+// on the card only. Do not feed free text to the map, state filter or URL.
+function cardPlace(row: Listing) {
+  const place = [row.city, row.state].filter(Boolean).join(', ');
+  if (place) return place;
+  if (typeof row.listing_location !== 'string') return '';
+  const area = /^([\p{L}][\p{L}\p{M} .’'-]{0,46}\p{L}), *([A-Z]{2})$/u.exec(row.listing_location.trim());
+  if (!area || !states.some(state => state.code === area[2])) return '';
+  return 'Listing area · ' + area[1] + ', ' + area[2];
+}
+
+// condition_field describes the running phrase. A separate driving phrase
+// may have come from a different part of the ad.
+function claimLabel(row: Listing) {
+  if (row.condition_field === 'vehicle_observations.content_text') return 'Seller';
+  if (!row.running_phrase || (row.driving_phrase && row.driving_phrase !== row.running_phrase)) return 'Listing';
+  if (row.condition_field === 'vehicles.listing_title') return 'Listing title';
+  if (row.condition_field === 'vehicles.description') return 'Description';
+  return 'Listing';
+}
+
 export function ListingCard({ row, saved, first }: {row: Listing; saved?:boolean; first:boolean}) {
   const model = displayToken(cleanDisplayModel(row.model) || row.model || '');
   const title = publicIdentity({...row,model});
@@ -109,7 +131,7 @@ export function ListingCard({ row, saved, first }: {row: Listing; saved?:boolean
   const source = row.discovery_source === 'craigslist' ? 'Craigslist' : 'Facebook Marketplace';
   const posted = isPosted(row) && timeLabel(row.listing_started_at);
   const seen = timeLabel(row.last_recorded_at);
-  const place = [row.city,row.state].filter(Boolean).join(', ');
+  const place = cardPlace(row);
   const conflict = priceConflict(row);
   const claims = [...new Set([row.running_phrase,row.driving_phrase].filter(Boolean))];
   const meter = odometerNotes(row);
@@ -135,7 +157,7 @@ export function ListingCard({ row, saved, first }: {row: Listing; saved?:boolean
       </div>
       <div className="cb-place">{[place, miles && miles + ' listed'].filter(Boolean).join(' · ')}</div>
       <div className="cb-quote">
-        {claims.length > 0 && <p><span>Seller</span> {claims.map(c => '“' + c + '”').join(' · ')}</p>}
+        {claims.length > 0 && <p><span>{claimLabel(row)}</span> {claims.map(c => '“' + c + '”').join(' · ')}</p>}
         {issues.length > 0 && <p className="cb-concern"><span>Check</span> {issues.join(' · ')}</p>}
         {row.negotiation_phrase && <p className={conflict ? 'cb-concern' : undefined}>
           <span>{conflict ? 'Check price' : 'Terms'}</span> “{row.negotiation_phrase}”
