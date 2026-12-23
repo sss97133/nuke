@@ -256,7 +256,7 @@ SELECT pg_temp.ok('and leaves the row waiting', (SELECT done_at IS NULL FROM ret
 UPDATE retained_listing_follow_queue SET queued_at=now()-interval '2 hours', backfill=true WHERE vehicle_id=pg_temp.v(2);
 SELECT pg_temp.ok('an old backfill row still yields to load', retained_listing_follow_tick()->>'paused'='load');
 UPDATE retained_listing_follow_queue SET backfill=false WHERE vehicle_id=pg_temp.v(2);
-SELECT pg_temp.ok('a new merge an hour old is served under load', (SELECT (r->>'overdue')::boolean AND (r->>'vehicles')::int>=1 AND (r->>'ms')::numeric<1500 FROM (SELECT retained_listing_follow_tick() r) x)
- AND (SELECT done_at IS NOT NULL FROM retained_listing_follow_queue WHERE vehicle_id=pg_temp.v(2)));
+SELECT pg_temp.ok('a new merge an hour old is served under load', (SELECT (r->>'overdue')::boolean AND (r->>'vehicles')::int>=1 AND (r->>'ms')::numeric<1500 FROM (SELECT retained_listing_follow_tick() r) x));
+SELECT pg_temp.ok('and it leaves the queue', (SELECT done_at IS NOT NULL FROM retained_listing_follow_queue WHERE vehicle_id=pg_temp.v(2)));
 SELECT pg_temp.ok('the busy check is closed to anon and authenticated', NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon','authenticated']) r
  WHERE has_function_privilege(r,'public.retained_listing_follow_busy()','EXECUTE') OR has_function_privilege(r,'public.retained_listing_follow_tick(integer)','EXECUTE')));
