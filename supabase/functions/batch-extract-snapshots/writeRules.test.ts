@@ -1,5 +1,5 @@
 // Run: deno test supabase/functions/batch-extract-snapshots/writeRules.test.ts
-import { admitSnapshotObservation, isUniqueViolation, salePriceWritable } from './writeRules.ts';
+import { admitSnapshotObservation, isUniqueViolation, keepHeldVin, salePriceWritable } from './writeRules.ts';
 
 function equal(actual: unknown, expected: unknown, what = '') {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -143,4 +143,23 @@ Deno.test('refused admission and an unknown capture clock stop before a successf
   try { await admitSnapshotObservation(db, { ...captureInput, snapshot: { ...captureInput.snapshot, fetched_at: '' } }); }
   catch { /* missing clocks must never become the time of parsing */ }
   equal(db.calls.length, 0);
+});
+
+Deno.test('a VIN another vehicle holds lands as pending evidence on the vehicle whose page states it', async () => {
+  const calls: any[] = [];
+  const db = (reply: any) => ({ from: (table: string) => ({ upsert: (rows: any, opts: any) => {
+    calls.push({ table, rows, opts });
+    return { select: () => Promise.resolve(reply) };
+  } }) });
+  const input = { vehicleId: 'v1', platform: 'classiccars', vin: 'WDB1240921F341594', url: 'https://classiccars.com/listings/view/1', method: 'snapshot_regex_parse' };
+  equal(await keepHeldVin(db({ data: [{ id: 'e1' }], error: null }), input), 1);
+  const [{ table, rows, opts }] = calls;
+  equal([table, rows.length, opts.ignoreDuplicates], ['field_evidence', 1, true]);
+  const { vehicle_id, field_name, proposed_value, source_confidence, status, supporting_signals } = rows[0];
+  equal({ vehicle_id, field_name, proposed_value, source_confidence, status, url: supporting_signals[0].url },
+    { vehicle_id: 'v1', field_name: 'vin', proposed_value: input.vin, source_confidence: 60, status: 'pending', url: input.url });
+  equal(await keepHeldVin(db({ data: [], error: null }), input), 0, 'replay');
+  let threw = false;
+  try { await keepHeldVin(db({ data: null, error: { message: 'x' } }), input); } catch { threw = true; }
+  equal(threw, true);
 });
