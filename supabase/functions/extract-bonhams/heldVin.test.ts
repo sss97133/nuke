@@ -23,7 +23,7 @@ for (const fast of [true, false]) {
   const opts = { fast, method: 'test' };
 
   Deno.test({ name: `${mode}: the lot stays on its live car, the VIN is withheld and filed`, sanitizeOps: false, sanitizeResources: false, fn: async () => {
-    const db = fakeVehicleDb([liveCar(), deadCar()], { events: [episode(LIVE), episode(DEAD)] });
+    const db = fakeVehicleDb([liveCar(), deadCar()], { events: [episode(DEAD), episode(LIVE)] });
     const r = await saveVehicle(db.client, lot(), undefined, opts);
     await new Promise((ok) => setTimeout(ok, 20));
     assertEquals([r.vehicleId, r.action], [LIVE, 'updated']);
