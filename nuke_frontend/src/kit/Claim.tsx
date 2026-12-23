@@ -94,7 +94,7 @@ function formatTimestamp(seconds?: number | null): string | null {
 }
 
 /** The evidence behind a claim: when it was observed, who said it, how far it is trusted, where to read it. */
-export function SourceView({ claim }: { claim: Claim }) {
+export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linkedRecordingOnly?: boolean }) {
   const [videoOpen, setVideoOpen] = useState(false);
   const url = claim.source.url && /^https?:\/\//i.test(claim.source.url) ? claim.source.url : null;
   const sourceName = claim.source.label ?? SOURCE_KIND_LABEL[claim.source.kind];
@@ -121,7 +121,7 @@ export function SourceView({ claim }: { claim: Claim }) {
     ? claim.source.video.url
     : null;
   // Neither an asking price nor a later reported agreement establishes a recorded sale.
-  const showRecording = claim.source.method !== 'ask' && !reportedAgreement && (highBid
+  const showRecording = claim.source.method !== 'ask' && !reportedAgreement && (highBid || linkedRecordingOnly
     ? !!directVideoUrl
     : !!claim.source.video || (!!logoUrl && (claim.source.method === 'sold' || claim.unit === 'USD')));
   const fallbackSearchQuery =
@@ -293,12 +293,14 @@ type ClaimViewProps = {
   label?: string;
   role?: Role;
   format?: (value: Claim['value']) => string;
+  /** A closed result without a recording should only offer the verified source. */
+  linkedRecordingOnly?: boolean;
   /** Rendered under the source, for a drill the caller owns (a stack link, a note). */
   extra?: React.ReactNode;
 };
 
 /** A fact on the page. Its value is a button into its evidence; it cannot render without a source. */
-export function ClaimView({ claim, label, role = 'measure', format, extra }: ClaimViewProps) {
+export function ClaimView({ claim, label, role = 'measure', format, extra, linkedRecordingOnly }: ClaimViewProps) {
   const [open, setOpen] = useState(false);
   const boundary = useRef<HTMLSpanElement>(null);
   const text = format ? format(claim.value) : String(claim.value);
@@ -309,7 +311,7 @@ export function ClaimView({ claim, label, role = 'measure', format, extra }: Cla
       <Text role={role}>{text}</Text>
     </button>
     <HeaderPopover open={open} title="Source" width={300} align="right" dismissBoundaryRef={boundary} onClose={() => setOpen(false)}>
-      <SourceView claim={claim} />
+      <SourceView claim={claim} linkedRecordingOnly={linkedRecordingOnly} />
       {extra}
     </HeaderPopover>
   </span>;

@@ -66,3 +66,65 @@ export function relistedResult(
   if (form.prior_sale !== undefined && (!prior || sold || vehicle.id !== car)) return null;
   return { car, url, on, at: new Date(close).toISOString(), sold, prior, priceEvent: { kind: method, on } };
 }
+
+const cabUrl = /^https:\/\/carsandbids\.com\/auctions\/([a-zA-Z0-9]{8})\/[a-zA-Z0-9-]+$/;
+const ebayUrl = /^https:\/\/www\.ebay\.com\/itm\/([0-9]{12})$/;
+
+function reported(item: unknown, key: string, origin: string, urlPattern: RegExp, zone: string) {
+  if (!record(item) || item.key !== key || item.origin !== origin || item.status !== 'source_reported' ||
+      !record(item.action) || item.action.kind !== 'source_listing' || !record(item.value) ||
+      typeof item.action.url !== 'string' || !urlPattern.test(item.action.url)) return null;
+  const { amount, currency, reported: result, at, on } = item.value;
+  const time = clock(at);
+  if (!usd(amount) || currency !== 'USD' || typeof on !== 'string' || !Number.isFinite(time) ||
+      new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(time) !== on) return null;
+  return { amount, result, at, on, time, url: item.action.url };
+}
+
+// Keep the C&B result on the car it names. Each additional price has
+// its own source action. The date on an ask is when the ad was read.
+export function pairedResult(
+  read: ProfileRead | ProfileDocument | undefined | null,
+  vehicle: Pick<Vehicle, 'id' | 'listing_url'> | null | undefined,
+) {
+  if (!read || !vehicle || read.vehicle_id !== vehicle.id || !uuid(vehicle.id)) return null;
+  const headers = read.sections.filter(section => section.kind === 'masthead');
+  if (headers.length !== 1) return null;
+  const { header_form: form, price, listing } = headers[0];
+  if (!price || listing || price.reported_agreement || price.qualification || !record(form) ||
+      form.version !== 'auction_header_v1' || form.form !== 'auction_result_context' || form.price_scope !== 'appearance_only' ||
+      !uuid(form.appearance_id) || !record(form.evidence) || form.evidence.vehicle_id !== vehicle.id ||
+      !uuid(form.evidence.observation_id) || !uuid(form.evidence.auction_event_id) ||
+      !Array.isArray(form.items) || form.items.length < 2 || form.items.length > 3) return null;
+  const [state, ...additional]: unknown[] = form.items;
+  const close = reported(state, 'auction_state', 'carsandbids_snapshot', cabUrl, 'America/New_York');
+  const seen = clock(form.evidence.source_checked_at);
+  const readAt = clock(read.read_at);
+  if (!close || !record(state) || !record(state.value) || state.value.result_kind !== close.result ||
+      (close.result !== 'sold' && close.result !== 'reserve_not_met') || !(close.time < seen && seen <= readAt) ||
+      form.evidence.source_url !== close.url || form.evidence.source_listing_id !== cabUrl.exec(close.url)?.[1]) return null;
+
+  const sold = close.result === 'sold';
+  const kind: 'bid' | 'sold' = sold ? 'sold' : 'bid';
+  if ((sold && additional.length !== 1) || price.value !== close.amount || price.unit !== 'USD' ||
+      price.source?.kind !== 'listing' || price.source.url !== close.url || price.source.method !== kind ||
+      price.source.label !== 'Cars & Bids' || price.observed_at !== close.at) return null;
+
+  const ids = new Set([form.appearance_id]);
+  const history: { url: string; on: string; amount: number }[] = [];
+  let previous = Infinity;
+  for (const item of additional) {
+    if (!record(item) || !uuid(item.appearance_id) || ids.has(item.appearance_id)) return null;
+    const link = sold
+      ? reported(item, 'earlier_bid', 'cars_and_bids', cabUrl, 'America/New_York')
+      : reported(item, 'observed_ask', 'ebay_motors', ebayUrl, 'UTC');
+    if (!link || link.time > readAt || link.time >= previous || history.some(h => h.url === link.url)) return null;
+    if (sold ? link.result !== 'reserve_not_met' || link.time >= close.time ||
+        cabUrl.exec(link.url)?.[1] === form.evidence.source_listing_id : link.result !== 'buy_it_now') return null;
+    ids.add(item.appearance_id);
+    previous = link.time;
+    history.push({ url: link.url, on: link.on, amount: link.amount });
+  }
+  if (!history.some(h => (sold ? h.url : h.url.replace('https://www.ebay.com/', 'https://ebay.com/')) === vehicle.listing_url)) return null;
+  return { sold, url: close.url, on: close.on, priceEvent: { kind, on: close.on }, history };
+}

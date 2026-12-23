@@ -108,6 +108,83 @@ const auction = (source_url = 'https://bringatrailer.com/listing/x', extra = {})
   lot_number: 'EXACT-LOT', auction_end_date: '2025-02-03T04:05:06Z', broadcast_video_url: 'https://www.youtube.com/watch?v=exact_video',
   broadcast_timestamp_start: 125, broadcast_timestamp_end: 180, ...extra });
 
+it.each([true, false])('keeps a C&B result separate from the other dated prices (sold %s)', async sold => {
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  const url = 'https://carsandbids.com/auctions/3BCdEFgH/1966-example';
+  const prior = 'https://carsandbids.com/auctions/2xCdEFgH/1966-example';
+  const current = 'https://www.ebay.com/itm/999999999997';
+  const first = 'https://www.ebay.com/itm/999999999996';
+  const at = '2026-09-22T01:14:00+00:00';
+  priceSource(car, url);
+  fixture.vehicle.listing_url = sold ? prior : first.replace('www.', '');
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a price');
+  const reported = sold ? 'sold' : 'reserve_not_met';
+  const state = { key: 'auction_state', origin: 'carsandbids_snapshot', status: 'source_reported',
+    value: { reported, result_kind: reported, at, on: '2026-09-21', amount: 24000, currency: 'USD' },
+    action: { kind: 'source_listing', url } };
+  const entry = (link: string, amount: number, on: string, appearance_id: string) => ({
+    key: sold ? 'earlier_bid' : 'observed_ask', origin: sold ? 'cars_and_bids' : 'ebay_motors', status: 'source_reported',
+    appearance_id, action: { kind: 'source_listing', url: link },
+    value: { reported: sold ? 'reserve_not_met' : 'buy_it_now', at: on + 'T20:00:00Z', on, amount, currency: 'USD' },
+  });
+  const a = entry(sold ? prior : first, sold ? 16500 : 38000, '2026-07-14', '12341234-0000-4000-8000-000000000001');
+  const b = entry(current, 34000, '2026-10-12', '12341234-0000-4000-8000-000000000002');
+  const form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only',
+    appearance_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88112',
+    evidence: { source_url: url, source_listing_id: '3BCdEFgH', vehicle_id: car,
+      observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88113', auction_event_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88114',
+      source_checked_at: '2026-10-12T23:11:03.234Z' },
+    items: sold ? [state, a] : [state, b, a],
+  };
+  head.header_form = form;
+  head.priceLabel = sold ? 'Last recorded sale' : 'High bid';
+  head.price.source = { kind: 'listing', method: sold ? 'sold' : 'bid', url, label: 'Cars & Bids' };
+  head.price.observed_at = at;
+  await render();
+  expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
+  expect(host.textContent).toContain((sold ? 'Sold' : 'Reserve not met') + ' · Sep 21, 2026');
+  const trigger = host.querySelector<HTMLButtonElement>('.vp-header-result button')!;
+  expect(trigger.textContent).toBe(sold ? 'Earlier bid' : '2 eBay asks');
+  await act(async () => trigger.click());
+  const links = Array.from(document.body.querySelectorAll('.vp-header-history'));
+  expect(links.map(l => l.getAttribute('href'))).toEqual(sold ? [prior] : [current, first]);
+  expect(links[0].textContent).toContain(sold ? 'High bid $16,500' : 'Asked $34,000');
+  expect(links[0].textContent).toContain(sold ? 'Jul 14, 2026' : 'Oct 12, 2026');
+  await act(async () => trigger.click());
+  await openPrice();
+  expect(document.body.textContent).toContain('Cars & Bids · ' + (sold ? 'Sold' : 'Reserve not met') + ' · USD');
+  expect(document.body.textContent).not.toContain('Watch sale moment');
+  await openPrice();
+  if (!sold) {
+    head.header_form = { ...form, items: [state, a] };
+    await render();
+    expect(host.querySelector('.vp-header-result button')?.textContent).toBe('1 eBay ask');
+  }
+  for (const change of [
+    { ...form, evidence: { ...form.evidence, source_checked_at: '2031-02-04T11:19:00Z' } },
+    { ...form, evidence: { ...form.evidence, vehicle_id: form.appearance_id } },
+    { ...form, items: [state, a, a] }, { ...form, items: [state, a, b] },
+    { ...form, items: [state, { ...a, action: { ...a.action, url: 'https://example.test/other' } }] },
+    { ...form, items: [state, { ...a, value: { ...a.value, on: '2025-01-03' } }] },
+    { ...form, items: [state, { ...a, value: { ...a.value, amount: -3200 } }] },
+    { ...form, items: [{ ...state, value: { ...state.value, amount: 23 } }, a] },
+    { ...form, items: [{ ...state, value: { ...state.value, on: '2026-09-22' } }, a] },
+  ]) {
+    head.header_form = change;
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+  head.header_form = form;
+  fixture.pulse = { platform: 'bat', listing_url: 'https://bringatrailer.com/listing/other', listing_status: 'active', event_type: 'auction', current_bid: 19000 };
+  await render();
+  expect(host.querySelector('.vp-header-result')).toBeNull();
+  expect(host.querySelector('[data-live-bid]')?.getAttribute('data-live-bid')).toBe('19000');
+});
+
 it('shows only the cited closing price on the tracker, keeps an unrelated live lot and rejects a conflicting result', async () => {
   const url = 'https://bringatrailer.com/listing/1966-example-77';
   const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
