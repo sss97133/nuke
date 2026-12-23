@@ -1,7 +1,8 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_market_sources_lots -f this-file.sql
 -- A source's open lots count from auction_events when no monitor is running for it; a running monitor still wins.
 \ir test_market_sources_anon_public.sql
-CREATE TABLE IF NOT EXISTS public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid);
+CREATE TABLE IF NOT EXISTS public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  vehicle_id uuid REFERENCES public.vehicles(id));
 ALTER TABLE public.auction_events ADD COLUMN IF NOT EXISTS source text, ADD COLUMN IF NOT EXISTS source_url text,
   ADD COLUMN IF NOT EXISTS source_listing_id text, ADD COLUMN IF NOT EXISTS outcome text,
   ADD COLUMN IF NOT EXISTS auction_end_date timestamptz, ADD COLUMN IF NOT EXISTS duplicate_of uuid,
