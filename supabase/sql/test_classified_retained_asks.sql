@@ -62,6 +62,9 @@ CREATE TEMP TABLE prior_readers AS SELECT p.oid, to_jsonb(p)-'prosrc' settings
 FROM pg_proc p WHERE oid IN ('vehicle_profile_read(uuid)'::regprocedure,'vehicle_price_facts(uuid[])'::regprocedure);
 \ir ../migrations/20261223102932_classified_retained_asks.sql
 \ir ../migrations/20261223102932_classified_retained_asks.sql
+CREATE TEMP TABLE pre_currency AS SELECT pg_get_functiondef('public.vehicle_profile_read(uuid)'::regprocedure) def;
+\ir ../migrations/20261223120238_classified_quote_currency.sql
+\ir ../migrations/20261223120238_classified_quote_currency.sql
 DO $$ BEGIN
   ASSERT (SELECT count(*)=2 FROM prior_readers r JOIN pg_proc p ON p.oid=r.oid
           WHERE to_jsonb(p)-'prosrc'=r.settings);
@@ -105,6 +108,20 @@ DECLARE
   h jsonb;
   f record;
   patch jsonb;
+  native jsonb := prior||jsonb_build_object('extraction_metadata',jsonb_build_object('raw',
+    jsonb_build_object('post_id','8012345678','asking_price',6500,'source_capture',
+      jsonb_build_object('observed_at',a,'snapshot_id',md5('initial')::uuid))));
+  usd jsonb := prior||jsonb_build_object('id',md5('unit')::uuid,'extraction_method','craigslist_offer_currency_v1',
+    'source_snapshot_id',md5('initial')::uuid,'citation_excerpt','"priceCurrency":"USD"',
+    'structured_data','{"price_currency":"USD","source_claims_only":true}'::jsonb,
+    'extraction_metadata',jsonb_build_object('raw',jsonb_build_object('post_id','8012345678',
+      'field','Product.offers.priceCurrency','price_observation_id',original,'price',6500,
+      'source_capture',jsonb_build_object('observed_at','2026-02-01T10:00:00.000000Z',
+        'snapshot_id',md5('initial')::uuid,'html_sha256',repeat('1',64)))));
+  late_usd jsonb := usd||jsonb_build_object('id',md5('unit2')::uuid,'observed_at',b,'ingested_at',now(),
+    'source_snapshot_id',cap->'snapshot_id','extraction_metadata',jsonb_build_object('raw',
+       jsonb_build_object('post_id','8012345678','price',5500,'price_observation_id',later->'id',
+         'field','Product.offers.priceCurrency','source_capture',cap||'{"observed_at":"2026-02-12T10:00:00.500000Z"}'::jsonb)));
 BEGIN
   PERFORM set_config('test.offers',jsonb_build_array(live)::text,false);
   PERFORM set_config('test.classified',doc::text,false);
@@ -114,6 +131,31 @@ BEGIN
   h := vehicle_profile_read(car)#>'{sections,0}';
   ASSERT h#>>'{header_form,status}'='seen' AND h#>>'{price,source,id}'=original::text
     AND h#>>'{price,source,url}'=link, 'active receipt';
+  ASSERT h#>>'{price,unit}'='' AND h->>'priceLabel'='Asking · currency unrecorded';
+  PERFORM set_config('test.classified',jsonb_set(doc,'{observations}',jsonb_build_array(native,usd))::text,false);
+  h := vehicle_profile_read(car)#>'{sections,0}';
+  ASSERT h#>>'{price,unit}'='USD' AND h->>'priceLabel'='Asking' AND h#>>'{price,value}'='6500'
+    AND h#>>'{price,source,id}'=original::text AND h#>>'{header_form,reports,0,unit_observation_id}'=usd->>'id'
+    AND jsonb_array_length(h#>'{header_form,reports}')=1, 'a unit is not another quote';
+  FOR patch IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
+    usd||'{"is_superseded":true}'::jsonb, usd||'{"source_identifier":"0000000"}'::jsonb,
+    usd||'{"source_url":"https://example.org/other"}'::jsonb,usd||'{"citation_excerpt":"$6,500"}'::jsonb,
+    usd||jsonb_build_object('source_id',md5('another')::uuid),usd||jsonb_build_object('vehicle_id',md5('other')::uuid),
+    usd||jsonb_build_object('source_snapshot_id',cap->'snapshot_id'),usd||jsonb_build_object('observed_at',b),
+    usd||'{"subject_type":"user"}'::jsonb,usd||'{"extraction_method":"other"}'::jsonb,
+    jsonb_set(usd,'{structured_data,price_currency}','"CAD"'),jsonb_set(usd,'{structured_data,private}','true'),
+    jsonb_set(usd,'{extraction_metadata,raw,price}','5500'),
+    jsonb_set(usd,'{extraction_metadata,raw,source_capture,observed_at}','"bad"'),
+    jsonb_set(usd,'{extraction_metadata,raw,source_capture,html_sha256}','"short"'),
+    jsonb_set(usd,'{extraction_metadata,raw,price_observation_id}',later->'id'))) LOOP
+    PERFORM set_config('test.classified',jsonb_set(doc,'{observations}',jsonb_build_array(native,patch))::text,false);
+    h := vehicle_profile_read(car)#>'{sections,0}';
+    ASSERT h#>>'{price,unit}'='' AND h#>>'{price,value}'='6500' AND h#>'{header_form,reports,0,unit}' IS NULL,
+      'ambiguous, unrelated or withdrawn unit';
+  END LOOP;
+  PERFORM set_config('test.classified',jsonb_set(doc,'{observations}',
+    jsonb_build_array(native,usd,usd||jsonb_build_object('id',md5('duplicate')::uuid)))::text,false);
+  ASSERT vehicle_profile_read(car)#>>'{sections,0,price,unit}'='';
   PERFORM set_config('test.classified',jsonb_set(doc,'{observations}',jsonb_build_array(prior,later))::text,false);
   SELECT * INTO STRICT f FROM vehicle_price_facts(ARRAY[car]);
   ASSERT f.price_kind='ask' AND f.price_amount=6500 AND f.ask_as_of='2026-01-30T10:00:00Z'::timestamptz,
@@ -138,6 +180,19 @@ BEGIN
     AND h#>>'{price,source,id}'=later->>'id' AND h#>>'{price,source,url}'=link
     AND h#>>'{price,qualification,role}'='Last observed ask' AND h#>>'{price,value}'='5500'
     AND h->>'priceLabel'='Last ask · currency unrecorded', 'same removal, new citation';
+  PERFORM set_config('test.classified',jsonb_set(doc,'{observations}',jsonb_build_array(native,later,late_usd))::text,false);
+  h := vehicle_profile_read(car)#>'{sections,0}';
+  ASSERT h->>'priceLabel'='Last ask' AND h#>>'{price,unit}'='USD' AND h#>>'{price,value}'='5500'
+    AND h#>>'{header_form,status}'='removed' AND h#>>'{header_form,reports,0,unit}'='USD'
+    AND h#>'{header_form,reports,1,unit}' IS NULL, 'never borrow a unit across dates';
+  ASSERT (SELECT NOT price_live AND price_kind IS NULL AND ask_amount=5500 FROM vehicle_price_facts(ARRAY[car]));
+  PERFORM set_config('test.classified',jsonb_set(doc,'{observations}',jsonb_build_array(native,later,usd))::text,false);
+  h := vehicle_profile_read(car)#>'{sections,0}';
+  ASSERT h#>>'{price,unit}'='' AND h#>>'{header_form,reports,1,unit}'='USD'
+    AND h#>'{header_form,reports,0,unit}' IS NULL;
+  PERFORM set_config('test.classified',jsonb_set(doc,'{observations}',jsonb_build_array(native,later,
+    jsonb_set(late_usd,'{extraction_metadata,raw,source_capture,html_sha256}',to_jsonb(repeat('5',64)))))::text,false);
+  ASSERT vehicle_profile_read(car)#>>'{sections,0,price,unit}'='', 'different capture hash';
   PERFORM set_config('test.classified',jsonb_set(doc,'{vehicle,nuke_estimate}','17000')::text,false);
   SELECT * INTO STRICT f FROM vehicle_price_facts(ARRAY[car]);
   ASSERT f.price_kind='estimate' AND f.price_amount=17000 AND f.outcome='ended' AND f.ask_amount=5500;
@@ -184,4 +239,9 @@ BEGIN
   ASSERT NOT EXISTS (SELECT FROM vehicle_price_facts(ARRAY[car]));
 END $test$;
 RESET ROLE;
+\ir ../rollbacks/20261223120238_classified_quote_currency_down.sql
+\ir ../rollbacks/20261223120238_classified_quote_currency_down.sql
+DO $$ BEGIN
+  ASSERT pg_get_functiondef('public.vehicle_profile_read(uuid)'::regprocedure)=(SELECT def FROM pre_currency);
+END $$;
 SELECT 'same post, page quote, removal, supersession, live read and unrelated sale controls passed' AS result;

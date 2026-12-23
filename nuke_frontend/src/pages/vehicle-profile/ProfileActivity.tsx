@@ -50,20 +50,21 @@ export function selectProfileActivity(vehicleId: string, events: ActivityEvent[]
 
 type Offer = NonNullable<ReturnType<typeof classifiedAsk>>;
 
-/** Show the observed prices with the ad they came from. The currency field
- * for these listings is empty, so never add a dollar sign here. */
+/** Each price has its own currency evidence, even within a single listing. */
 export function ClassifiedEvidence({ offer, link = false }: { offer: Offer; link?: boolean }) {
   const local = (at: string) => new Date(at).toLocaleString('en-US', {
     month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
   });
+  const units = offer.reports.filter(r => r.unitObservation).length;
   return <section className="vp-ask-history" aria-label="Craigslist price history">
     <strong>Craigslist · {offer.post}</strong>
     <p>{offer.removed ? 'The ad was gone when checked on' : 'Ad seen on'} <time dateTime={offer.checked}>{local(offer.checked)}</time>.
       {offer.removed && ' Sale outcome unknown.'}</p>
-    <p>Asking prices when observed · Currency unrecorded</p>
+    <p>Asking prices when observed · {units === 0 ? 'Currency unrecorded'
+      : units === offer.reports.length ? 'USD' : '$ marks USD. Other amounts have no recorded currency.'}</p>
     <ol>{offer.reports.map(r => <li key={r.id}>
       <time dateTime={r.at}>{local(r.at)}</time>
-      <strong>{r.amount.toLocaleString('en-US')}</strong>
+      <strong>{r.unitObservation && '$'}{r.amount.toLocaleString('en-US')}</strong>
     </li>)}</ol>
     {link && <a className="vp-header-history" href={offer.url} target="_blank" rel="noopener noreferrer">
       {offer.removed ? 'Original link · removed' : 'View on Craigslist'} ↗
