@@ -62,14 +62,16 @@ async function land(c: Row, car: Row, s: Row) {
   if (!s.year || !s.make || !car.year || !car.make) return "identity_unknown";
   if (!sameIdentityValue("year", car.year, s.year)) return "year_differs";
   if (!sameIdentityValue("make", maker(car.make), maker(s.make))) return "make_differs";
-  const other = await read<Row[]>("vin holder", () => db.from("vehicles").select("id,make").eq("vin", vin).neq("id", c.id).neq("status", "merged").limit(5));
+  const other = await read<Row[]>("vin holder", () => db.from("vehicles").select("id,make")
+    .in("vin", [...new Set([vin, s.vin.trim(), vin.replace(/[^A-Z0-9]/g, "")])]).neq("id", c.id)
+    .or("status.is.null,status.neq.merged").limit(5));
   // Short serials repeat across makes (the unique index is vin + make); a full VIN names one car.
   const held = other.some((o) => vin.length >= 11 || sameIdentityValue("make", o.make ?? "", car.make));
   if (apply) {
     const r = await writeObservation(db, {
       writer: "backfill-mecum-stated-vin", vehicleId: c.id, fields: held ? {} : { vin }, ...(held ? { evidenceOnly: { vin } } : {}),
       observationKind: "specification", extractionMethod: "mecum_stated_vin_v1", observedAt: c.fetched_at, sourceSnapshotId: c.snap,
-      source: { platform: "mecum", url: c.url, trustScore: 0.9, sourceIdentifier: `stated-vin:${mecumLotKey(c.url)}` },
+      source: { platform: "mecum", url: c.url, trustScore: 0.8, sourceIdentifier: `stated-vin:${mecumLotKey(c.url)}` },
       citationExcerpt: `VIN / Serial: ${s.vin}`, rawData: { vin_as_printed: s.vin, title: s.title, ...(held ? { vin, vin_held_by: other[0].id } : {}) },
     });
     if (r.errors.length) throw new Error(r.errors[0]);
