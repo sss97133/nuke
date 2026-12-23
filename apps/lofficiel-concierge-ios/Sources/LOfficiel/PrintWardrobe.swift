@@ -204,7 +204,10 @@ extension MagazineService.PageEntities {
                 }
             }
             let line = exact.count == 1 ? exact[0].trimmingCharacters(in:.whitespacesAndNewlines) : nil
-            var target = line == nil ? nil : MagazineService.PrintDirection.target(name,text:text,page:page)
+            // The direction can name a piece in a list without establishing
+            // its maker. Preserve that placement as an annotation only.
+            let named = item.split(separator:" ").count >= 2
+            var target = (line != nil || named) ? MagazineService.PrintDirection.target(name,text:text,page:page) : nil
             if target == nil, let brand, line != nil, lines.count == 1 {
                 target = MagazineService.PrintDirection.target(brand,text:text,page:page)
             }

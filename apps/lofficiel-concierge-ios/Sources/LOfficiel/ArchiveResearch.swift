@@ -58,7 +58,11 @@ struct ArchiveResearch {
                 guard !hits.isEmpty else { continue }
                 tally.pages += 1
                 issues.insert(page.issue.storyCanon)
-                if page.inPrint { tally.printed += 1 }
+                // An interior page may have been collapsed from several
+                // cover files. Count text only from an authorized copy.
+                if wholeHouse ? page.inPrint : !page.printedFiles.isDisjoint(with:files) {
+                    tally.printed += 1
+                }
                 let marks = Set(hits.map(\.ad))
                 if marks == [true] { tally.ad += 1 }
                 else if marks == [false] { tally.editorial += 1 }

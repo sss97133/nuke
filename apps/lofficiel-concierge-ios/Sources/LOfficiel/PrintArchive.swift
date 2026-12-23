@@ -17,6 +17,7 @@ extension MagazineService {
         var indexed: Bool
         let caption: String?
         var placements: Set<Placement> = []
+        var printedFiles: Set<String> = []
         var id: String { "\(issue.slug).\(page)" }
         var source: String {
             if inPrint { return "In print" }
@@ -105,6 +106,7 @@ extension MagazineService {
                 return $0.id < $1.id
             }.first
             hit?.placements = Set(group.flatMap(\.placements))
+            hit?.printedFiles = Set(group.filter(\.inPrint).map(\.issue.id))
             hit?.indexed = group.contains(where: \.indexed)
             return hit
         }.sorted {

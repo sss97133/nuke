@@ -58,6 +58,9 @@ import Foundation
         let publisher = run([role("one","magazine.publisher.placement.read")])
         precondition(publisher[.coverage] == nil && publisher[.placement]?.editorial == 1 && publisher[.placement]?.ad == 0)
         precondition(run([allowed])[.placement] == nil && run([]).isEmpty)
+        let scoped = run([role("one","magazine.publisher.coverage.read")])
+        precondition(scoped[.coverage]?.pages == 1 && scoped[.coverage]?.printed == 0)
+        precondition(reports[.coverage]?.printed == 1)
     }
 
     static func wardrobe() {
@@ -110,6 +113,10 @@ import Foundation
         precondition(mixed.wardrobe.map(\.imageOnly) == [true,false,false])
         precondition(mixed.wardrobe[0].citation == nil && mixed.wardrobe[0].targetPage == nil)
 
+        var listed = M.PageEntities(printText:"Opposite page — Woven belt, leather bag HOUSE.")
+        listed.readWardrobe(["garments_visible":[["garment":"Woven belt","brand":"House"]]],page:8)
+        let facing = M.look(at:nil,page:9,pages:[8:listed,9:.init()],vision:nil)
+        precondition(facing.pieces.first?.imageOnly == true && facing.pieces.first?.targetPage == 9)
         var selected = matched[0]
         selected.recordID = "credit"
         var enriched = selected
