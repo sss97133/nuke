@@ -1193,6 +1193,7 @@
 .vehicle-profile-page .external-auction-summary strong { font-size: var(--text-body); font-variant-numeric: tabular-nums; }
 .vehicle-profile-page .external-auction-summary > .external-auction-summary__source { font-size: var(--text-caption, 12px); }
 .vehicle-profile-page .vp-header-listing { margin: 2px 0 0; color: var(--text-secondary); }
+.vehicle-profile-page .vp-header-result { display: flex; flex-wrap: wrap; column-gap: var(--space-3); }
 .vehicle-profile-page .vp-header-listing a { color: inherit; text-decoration: none; }
 .vehicle-profile-page .vp-header-listing a.vp-header-listing__mark { min-height: 44px; color: var(--link); }
 .vehicle-profile-page .vp-header-listing__mark { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }

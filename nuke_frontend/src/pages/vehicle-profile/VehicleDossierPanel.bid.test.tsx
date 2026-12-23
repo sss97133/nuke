@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest';
 import { PopupStackProvider } from '../../components/popups/PopupStack';
 import VehicleDossierPanel from './VehicleDossierPanel';
 
-const state = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), route: '' }));
+const state = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), route: '', read: undefined as unknown }));
 vi.mock('../../lib/supabase', () => ({
   supabase: {
     rpc: state.rpc,
@@ -20,7 +20,7 @@ vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({
   vehicle: { id: fact.vehicle_id, year: 1973, make: 'Pontiac', model: 'Firebird' },
   auctionPulse: { current_bid: fact.price_amount, listing_url: fact.source_url, currency_code: 'CAD' },
 }) }));
-vi.mock('./profileDocument', () => ({ useProfileRead: () => ({}) }));
+vi.mock('./profileDocument', () => ({ useProfileRead: () => ({ data: state.read }) }));
 vi.mock('./hooks/useFieldEvidence', () => ({ useFieldEvidence: () => ({ evidence: {
   sale_price: { sources: [{ source_type: 'user_input', field_value: '90000' }], primary: { field_value: '90000' } },
 } }) }));
@@ -125,6 +125,67 @@ it('cites the ended bid, clears stale proof on mismatch, failure or switch and s
     expect(host.textContent).not.toContain('32,513');
     expect(state.rpc.mock.calls.filter(([name]) => name === 'ended_bid_currency')).toHaveLength(2);
   } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('removes the stale bid from the dossier and retains only a cited prior sale while its source is current', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const url = fact.source_url;
+  const earlier = 'https://pcarmarket.com/auction/1973-example';
+  const instant = proof.ended_at;
+  const header = {
+    kind: 'masthead',
+    price: { source: { kind: 'listing', method: 'bid', url, label: 'Bring a Trailer' }, unit: 'USD',
+      observed_at: instant, value: fact.price_amount },
+    header_form: { version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only',
+      appearance_id: '059af6aa-6515-4a46-9eb3-4629c8b88110',
+      evidence: { vehicle_id: fact.vehicle_id, tracker_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88111',
+        source_checked_at: proof.observed_at, source_url: url, source_listing_id: '34751',
+        observation_id: '059af6aa-0000-4a46-9eb3-4629c8b88111', auction_event_id: proof.auction_event_id },
+      items: [{ key: 'auction_state', origin: 'bat_public_live_v1', status: 'source_reported',
+        value: { reported: 'reserve_not_met', result_kind: 'reserve_not_met', on: fact.bid_on,
+          at: instant, currency: 'USD', amount: fact.price_amount }, action: { kind: 'source_listing', url } }],
+    },
+  };
+  const doc = { vehicle_id: fact.vehicle_id, read_at: '2026-12-10T00:00:00Z' };
+  const old = { unit: 'USD', value: 19200, observed_at: '2022-05-01T00:00:00+00:00',
+    source: { kind: 'listing', method: 'sold', url: earlier } };
+  const render = () => act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter>
+    <PopupStackProvider><VehicleDossierPanel /></PopupStackProvider>
+  </MemoryRouter></QueryClientProvider>));
+  state.route = '';
+  state.rpc.mockClear().mockImplementation((name: string) => {
+    if (name === 'vehicle_price_facts') return Promise.resolve({ data: [{ ...fact, price_live: true, price_amount: 29500 }] });
+    return { abortSignal: () => Promise.resolve({ data: [] }) };
+  });
+  try {
+    state.read = { ...doc, sections: [header] };
+    await render();
+    await vi.waitFor(() => expect(client.getQueryState(['vehicle-price-facts', fact.vehicle_id])?.status).toBe('success'));
+    await render();
+    expect(host.textContent).not.toMatch(/29,500|CURRENT BID|32,513|HIGH BID|SALE PRICE/);
+    const withPrior = (prior_sale: unknown) => ({ ...doc, sections: [{ ...header, header_form: { ...header.header_form, prior_sale } }] });
+    state.read = withPrior(old);
+    await render();
+    const sale = host.querySelector<HTMLElement>('[aria-label^="PRIOR SALE:"]')!;
+    expect(sale.textContent).toContain('$19,200 · May 1, 2022');
+    await act(async () => sale.click());
+    expect(document.querySelector('[role="dialog"] a')?.getAttribute('href')).toBe(earlier);
+    state.read = withPrior({ ...old, source: { ...old.source, url: 'javascript:void(0)' } });
+    await render();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.textContent).not.toContain('19,200');
+    state.read = undefined;
+    await render();
+    expect(host.textContent).toContain('CURRENT BID');
+  } finally {
+    state.read = undefined;
     await act(async () => root.unmount());
     client.clear();
     vi.unstubAllGlobals();

@@ -6,12 +6,15 @@ import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { decodeVin } from "../_shared/vin-decoder.ts";
 import { vinMakeConflict } from "./vinGate.ts";
 import { insertMissingVehicleImages } from "../_shared/vehicleImageWrite.ts";
+import { landStatedFields } from "../_shared/mccormickStated.ts";
+import type { ObservationInput, WriteResult } from "../_shared/observationWriter.ts";
 import type { ArchiveFetchOptions, ArchiveFetchResult } from "../_shared/archiveFetch.ts";
 
 interface Dependencies {
   supabase: any;
   archiveFetch: (url: string, options: ArchiveFetchOptions) => Promise<ArchiveFetchResult>;
   matchVehicle: (data: any) => Promise<{ vehicleId: string; isNew: boolean }>;
+  writeObservation: (supabase: any, input: ObservationInput) => Promise<WriteResult>;
 }
 
 /** One publisher record, separately retained archive result and public detail witnesses. */
@@ -168,6 +171,8 @@ export async function ingestMcCormick(url: string, deps: Dependencies) {
       if (write.error) throw new Error("mccormicks_images_write_failed");
     }
   }
+  // Interior colour, a pre-1981 chassis number and a mileage whose unit the text supplies, now that the car is known.
+  if (vehicleId) await landStatedFields(deps.supabase, vehicleId, documents.map(doc => doc.lot), { writer: "ingest", write: deps.writeObservation });
   const imageUrls = [...new Set(documents.flatMap(doc => doc.lot.image_urls))];
   let imageCount = 0;
   if (vehicleId && imageUrls.length) {

@@ -965,7 +965,7 @@ async function tryAutoEnrich(url: string, platform: string, ccPin?: CcSnapshotPi
 
   if (platform === "mccormicks") {
     try {
-      const data = await ingestMcCormick(url, { supabase: supabaseAdmin, archiveFetch,
+      const data = await ingestMcCormick(url, { supabase: supabaseAdmin, archiveFetch, writeObservation,
         matchVehicle: (fields) => matchOrCreateVehicle(fields, "mccormicks") });
       return { ok: true, data: { ...data, vehicle_id: data.vehicle_id ?? undefined } };
     } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
