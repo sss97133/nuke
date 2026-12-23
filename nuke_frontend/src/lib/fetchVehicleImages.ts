@@ -34,7 +34,9 @@ interface FetchVehicleImagesOptions {
    */
   onLoadCoverage?: (coverage: { loaded: number; total: number }) => void;
   /** 'newest' uses capture date, undated last. 'primary-newest' places the cover first. */
-  order?: 'gallery' | 'newest' | 'primary-newest';
+  order?: 'gallery' | 'newest' | 'primary-newest' | 'oldest';
+  /** A sequence needs every page. Allow a preview, but reject an unknown total or a missing page. */
+  requireComplete?: boolean;
   /** A reopened viewer must not join an unfinished read from its previous lifetime. */
   fresh?: boolean;
   /** Skip this many rows of the ordered set, so a caller can read one page at a time (the garage card reel). */
@@ -71,7 +73,7 @@ export async function fetchVehicleImages<T = any>(
   if (!vehicleId) return [];
 
   const key = `${vehicleId}|${selectClause}|${options.includeMismatchFilter ? 1 : 0}|${options.maxRows ?? 0}|${options.timeoutMs ?? 0}`
-    + `|${options.order ?? 'gallery'}|${options.offset ?? 0}|${options.angle ?? ''}|${options.count === false ? 0 : 1}`;
+    + `|${options.order ?? 'gallery'}|${options.offset ?? 0}|${options.angle ?? ''}|${options.count === false ? 0 : 1}|${options.requireComplete ? 1 : 0}`;
   const scopedRead = options.fresh ? createViewerScopedInflight<ImageRead<T>, ImageRead<T>>() : coalesceImages;
   const result = await scopedRead(supabase, key, (assertCurrent, publish) =>
     fetchVehicleImagesUncached<T>(vehicleId, selectClause, options, assertCurrent, publish), options.onFirstPage);
@@ -87,6 +89,7 @@ async function fetchVehicleImagesUncached<T = any>(
   publish: (page: ImageRead<T>) => void,
 ): Promise<ImageRead<T>> {
   const { maxRows, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
+  if (options.requireComplete && options.count === false) throw new Error('A complete sequence needs an exact count.');
   const base = Math.max(0, Math.floor(options.offset ?? 0));
   const deadline = Date.now() + Math.max(1000, timeoutMs);
   // A caller that wants only the first N rows (the hero resolver) asks for no more than that.
@@ -129,9 +132,17 @@ async function fetchVehicleImagesUncached<T = any>(
       .not('image_url', 'is', null);
     if (options.angle) query = query.eq('ai_detected_angle', options.angle);
     if (options.order === 'primary-newest') query = query.order('is_primary', { ascending: false });
-    query = options.order === 'newest' || options.order === 'primary-newest'
-      ? query.order('taken_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id', { ascending: true })
-      : query.order('is_primary', { ascending: false }).order('position', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true });
+    if (options.order === 'oldest') {
+      // Keep each undated import batch in listing order. The tie breakers
+      // stabilize page boundaries and never supply a missing capture time.
+      query = query.order('taken_at', { ascending: true, nullsFirst: false })
+        .order('created_at', { ascending: true, nullsFirst: false })
+        .order('position', { ascending: true, nullsFirst: false }).order('id', { ascending: true });
+    } else if (options.order === 'newest' || options.order === 'primary-newest') {
+      query = query.order('taken_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id', { ascending: true });
+    } else {
+      query = query.order('is_primary', { ascending: false }).order('position', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true });
+    }
     query = query.range(base + from, base + from + pageSize - 1);
     return options.includeMismatchFilter
       ? query.or('image_vehicle_match_status.is.null,image_vehicle_match_status.not.in.("mismatch","unrelated")')
@@ -164,13 +175,20 @@ async function fetchVehicleImagesUncached<T = any>(
   const first = await fetchPageBounded(0, true);
   if (first.timedOut) throw new Error('The image read timed out before its first page.');
   const rows: T[] = [...(first.data || [])];
+  if (options.requireComplete && (first.count == null || !Number.isSafeInteger(first.count) || first.count < 0)) {
+    throw new Error('The image total is unavailable.');
+  }
   // The exact count is of the whole ordered set; what is left from the offset is what this read can still collect.
   const total = typeof first.count === 'number' ? Math.max(0, first.count - base) : rows.length;
   // The row cap is server configuration. If it gave fewer rows than asked while more exist, page by what it gives
   // instead of mistaking the short page for the last one.
   if (rows.length > 0 && rows.length < pageSize && total > rows.length) pageSize = rows.length;
+  if (options.requireComplete && rows.length && rows.length < total && !scan?.readings.length) {
+    publish({ rows: rows.slice(), coverage: { loaded: rows.length, total } });
+  }
   const settle = (collected: T[]) => {
     assertCurrent();
+    if (options.requireComplete && collected.length !== total) throw new Error('The image sequence is incomplete.');
     return { rows: collected, coverage: { loaded: collected.length, total: Math.max(total, collected.length) } };
   };
 
