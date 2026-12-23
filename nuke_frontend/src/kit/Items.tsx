@@ -3,7 +3,7 @@ import type { FacetItem, FacetItemSource } from './types';
 import { Text } from './Text';
 import { Rows } from './Section';
 import { day } from './format';
-import { resolveSourceLogo } from './Claim';
+import { resolveSourceLogo } from './sourceLogo';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
 
 /**
