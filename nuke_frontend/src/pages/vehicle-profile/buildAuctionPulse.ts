@@ -1,3 +1,5 @@
+import type { AuctionPulse } from './types';
+
 /**
  * Build a stable "auction pulse" for the header from external listing rows.
  * Merges duplicate rows that share the same listing_url (from multiple import pipelines)
@@ -78,6 +80,11 @@ export function isAuctionPresentation(row: any): boolean {
         && /^\/auction\/[A-Za-z0-9]+\/item\/[A-Za-z0-9]+\/?$/.test(url.pathname))
       || (platform === 'hemmings' && host === 'hemmings.com' && /^\/auctions?\//.test(url.pathname));
   } catch { return false; }
+}
+
+/** The same price is never owned by both the live header and the dossier. */
+export function hasLiveAuction(pulse: AuctionPulse | null | undefined): boolean {
+  return !!pulse?.listing_url && isAuctionPresentation(pulse) && ['active', 'live'].includes(pulse.listing_status);
 }
 
 // A successful empty/disqualified read clears a prior pulse. A failed read
