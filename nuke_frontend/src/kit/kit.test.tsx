@@ -75,7 +75,58 @@ describe('ClaimView', () => {
     expect(document.body.querySelector('img.k-claim__logo')?.getAttribute('src')).toBe('/source-logos/bat.png');
   });
 
-  it('shows the auction PNG logo, lot number, and opens the sale moment video popup when clicked', () => {
+  it.each(['https://www.youtube.com/results?search_query=demo', 'https://youtu.be/short', null])(
+    'keeps a search distinct from a linked recording with %s', url => {
+      render(<ClaimView claim={{ value: 30000, unit: 'USD', observed_at: '2024-01-03', trust: 0.9,
+        source: { kind: 'listing', method: 'sold', label: 'Mecum', url: 'https://mecum.com/lots/120/lot',
+          video: { url, searchQuery: 'Mecum Lot 12 & Roadster', startSeconds: 30 } } }} />);
+      act(() => (host.querySelector('button.k-claim__value') as HTMLButtonElement).click());
+      expect(document.querySelector('.k-claim__play-btn')).toBeNull();
+      expect(document.querySelector('.k-claim__search')?.getAttribute('href'))
+        .toBe('https://www.youtube.com/results?search_query=Mecum%20Lot%2012%20%26%20Roadster');
+      expect(document.querySelector('.k-claim__link')?.getAttribute('href')).toBe('https://mecum.com/lots/120/lot');
+    },
+  );
+
+  it('does not turn a dollar amount and source logo into a recording or a search', () => {
+    render(<ClaimView claim={{ value: 30000, unit: 'USD', observed_at: null, trust: 0.9,
+      source: { kind: 'listing', label: 'Mecum', url: 'https://mecum.com/lots/120/car' } }} />);
+    act(() => (host.querySelector('button.k-claim__value') as HTMLButtonElement).click());
+    expect(document.querySelector('.k-claim__play-btn, .k-claim__search')).toBeNull();
+    expect(document.querySelector('.k-claim__logo')).not.toBeNull();
+  });
+
+  it('links an untimed broadcast without promising a timestamp', async () => {
+    render(<ClaimView claim={{ value: 30000, unit: 'USD', observed_at: null, trust: 0.9,
+      source: { kind: 'listing', method: 'sold', video: { url: 'https://youtu.be/CurrentVid1' } } }} />);
+    act(() => (host.querySelector('button.k-claim__value') as HTMLButtonElement).click());
+    expect(document.querySelector('.k-claim__play-btn')?.textContent).toContain('Watch broadcast');
+    expect(document.body.textContent).not.toContain('sale moment');
+    await act(async () => (document.querySelector('.k-claim__play-btn') as HTMLButtonElement).click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(document.querySelector('.k-video-modal__source a')?.getAttribute('href')).toBe('https://www.youtube.com/watch?v=CurrentVid1');
+  });
+
+  it.each([
+    ['https://youtu.be/CurrentVid1?t=2m3s', null, '123'],
+    ['https://youtu.be/CurrentVid1?t=123s', null, '123'],
+    ['https://www.youtube.com/watch?v=CurrentVid1#t=123', 123, '123'],
+    ['https://www.youtube.com/watch?v=CurrentVid1&start=123', 80, null],
+    ['https://www.youtube.com/watch?v=CurrentVid1&t=123s&t=80s', null, null],
+  ] as const)('checks the recording time in %s', async (url, startSeconds, at) => {
+    render(<ClaimView claim={{ value: 30000, unit: 'USD', observed_at: null, trust: 0.9,
+      source: { kind: 'listing', method: 'sold', video: { url, startSeconds } } }} />);
+    act(() => (host.querySelector('button.k-claim__value') as HTMLButtonElement).click());
+    const play = document.querySelector<HTMLButtonElement>('.k-claim__play-btn');
+    if (!at) { expect(play).toBeNull(); return; }
+    expect(play?.textContent).toContain('2:03');
+    await act(async () => play!.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(document.querySelector('iframe')?.getAttribute('src')).toContain('start=' + at);
+    expect(document.querySelector('.k-video-modal__source a')?.getAttribute('href')).toContain('&t=' + at + 's');
+  });
+
+  it('shows the auction PNG logo, lot number, and opens the sale moment video popup when clicked', async () => {
     render(<ClaimView label="Last recorded sale" role="measure" format={v => '$' + Number(v).toLocaleString('en-US')}
       claim={{
         value: 242000,
@@ -105,7 +156,8 @@ describe('ClaimView', () => {
     const playBtn = document.body.querySelector('button.k-claim__play-btn') as HTMLButtonElement;
     expect(playBtn).not.toBeNull();
     expect(playBtn.textContent).toContain('Watch sale moment (3:05)');
-    act(() => playBtn.click());
+    await act(async () => playBtn.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
     const iframe = document.body.querySelector('iframe.k-video-modal__iframe') as HTMLIFrameElement;
     expect(iframe).not.toBeNull();
     expect(iframe.getAttribute('src')).toContain('https://www.youtube.com/embed/dQw4w9WgXcQ');

@@ -868,7 +868,10 @@ it('enriches price claim popover with source-bound inline Mecum lot provenance w
   act(() => (host.querySelector('.k-masthead__result button.k-claim__value') as HTMLButtonElement).click());
   expect(document.body.textContent).toContain('Lot F130');
   expect(document.body.textContent).toContain('Indy 2019');
-  expect(document.body.textContent).toContain('Watch sale moment');
+  expect(document.querySelector('.k-claim__play-btn')).toBeNull();
+  const search = document.querySelector<HTMLAnchorElement>('.k-claim__search');
+  expect(search?.textContent).toContain('Search YouTube');
+  expect(new URL(search!.href).searchParams.get('search_query')).toContain('Indy 2019 Lot F130');
 });
 
 it('measures the masthead when its async document arrives and keeps the sticky stack current', async () => {

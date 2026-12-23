@@ -101,6 +101,7 @@ type SaleLotProvenance = {
   videoUrl?: string | null;
   startSeconds?: number | null;
   endSeconds?: number | null;
+  lotPresentation?: boolean;
 };
 
 type LotProvenanceRead = {
@@ -339,7 +340,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     ]);
     const presentations = boundLots.length === 1 && !presentationRes?.error
       ? pickLotPresentations(presentationRes?.data as any[] | null, vehicleId, boundLots[0], episodeKeys) : [];
-    candidates.push(...presentations.map(presentation => ({ lotNumber: boundLots[0], ...presentation })));
+    candidates.push(...presentations.map(presentation => ({ lotNumber: boundLots[0], ...presentation, lotPresentation: true })));
     setLotRead({ vehicleId, lotKey: targetLotKey, readAt, status: failed ? 'failed' : candidates.length ? 'matched' : 'unmatched', candidates });
       } catch {
         if (!cancelled) setLotRead({ vehicleId, lotKey: targetLotKey, readAt, status: 'failed', candidates: [] });
@@ -377,9 +378,9 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     const recording = !lotConflict && !clipConflict ? { url: urls[0] ?? null, startSeconds: starts[0] ?? null, endSeconds: ends[0] ?? null }
       : { url: null, startSeconds: null, endSeconds: null };
     const priceText = headerAmount(base);
-    const sourceLabel = base.source.label ?? 'Auction';
+    const sourceLabel = base.source.label === 'Barrettjackson' ? publicSourceName(base.source.label, fallbackUrl) : base.source.label;
     const searchQuery = [
-      sourceLabel,
+      sourceLabel ?? 'Auction',
       auctionName,
       lotNumber ? `Lot ${lotNumber}` : null,
       title,
@@ -391,11 +392,13 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       ...base,
       source: {
         ...base.source,
+        label: sourceLabel,
         url: fallbackUrl,
         lotNumber,
         auctionName,
         video: base.source.video ?? {
           ...recording,
+          lotPresentation: !!recording.url && clips.some(c => c.lotPresentation),
           lotNumber,
           auctionName,
           title,
