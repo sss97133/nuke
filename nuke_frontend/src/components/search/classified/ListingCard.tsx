@@ -22,6 +22,9 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
   const cover = safePhoto(normalizeSupabaseStorageUrl(row.primary_image_url));
   const [pictures,setPictures] = useState<string[]>(cover ? [cover] : []);
   const container = useRef<HTMLDivElement>(null);
+  // Some phone browsers request every cover even with loading="lazy".
+  // Keep the 4:3 link in place but attach its photo only as it approaches.
+  const [near, setNear] = useState(first);
   const [shown,setShown] = useState('');
   const [at,setAt] = useState(0);
   const [status,setStatus] = useState<'idle'|'busy'|'ready'|'error'>('idle');
@@ -47,21 +50,30 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
     finally { inFlight.current = false; }
   },[row.vehicle_id, cover]);
   useEffect(() => {
-    if (cover || !container.current || status !== 'idle') return;
-    if (typeof IntersectionObserver !== 'function') { void more(0); return; }
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) { observer.disconnect(); void more(0); }
-    }, {rootMargin:'180px'});
+    if (!container.current || status !== 'idle' || (cover && (first || near))) return;
+    const prepare = () => {
+      if (cover) setNear(true);
+      else void more(0);
+    };
+    if (typeof IntersectionObserver !== 'function') { prepare(); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        prepare();
+      }
+    }, {rootMargin:cover ? '420px 0px' : '180px'});
     observer.observe(container.current);
     return () => observer.disconnect();
-  }, [cover,more,status]);
+  }, [cover,first,more,near,status]);
   function move(delta: -1 | 1) {
     if (status === 'busy') return;
     if (pictures.length < 2) { if (status !== 'ready') void more(delta); return; }
     setAt(i => (i + delta + pictures.length) % pictures.length);
   }
 
+  const reveal = first || near || !!shown || status !== 'idle';
   return <div ref={container} className={'cb-media' + (!current ? ' cb-no-cover' : '')}
+    onFocusCapture={() => setNear(true)}
     onTouchStart={e => { touch.current = e.touches.length === 1 ? {x:e.touches[0].clientX,y:e.touches[0].clientY} : null; }}
     onTouchEnd={e => {
       const start = touch.current; touch.current = null;
@@ -70,9 +82,10 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
       if (Math.abs(dx) > 48 && Math.abs(dx) > 2 * Math.abs(dy)) move(dx > 0 ? -1 : 1);
     }}>
     <Link className="cb-open-photo" to={'/vehicle/' + row.vehicle_id} aria-label={'Open ' + title}>
-      {current && shown && current !== shown && <img className="cb-last" src={shown} alt="" aria-hidden referrerPolicy="no-referrer"/>}
-      {current ? <img key={current} src={current} alt={title} decoding="async" referrerPolicy="no-referrer"
-        loading={first || at>0 || !!shown ? 'eager' : 'lazy'} onLoad={() => setShown(current)} onError={() => {
+      {current && shown && current !== shown && <img className="cb-last" width={1200} height={900} src={shown} alt="" aria-hidden referrerPolicy="no-referrer"/>}
+      {current ? reveal && <img key={current} width={1200} height={900} alt={title} decoding="async" referrerPolicy="no-referrer"
+        {...(first ? { fetchpriority:'high' } : {})}
+        loading={first || at>0 || !!shown ? 'eager' : 'lazy'} src={current} onLoad={() => setShown(current)} onError={() => {
           failed.current.add(current);
           setPictures(p => p.filter(s => s !== current)); setAt(0);
           if (status === 'idle') void more(0);

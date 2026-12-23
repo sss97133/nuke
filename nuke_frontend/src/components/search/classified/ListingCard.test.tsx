@@ -44,6 +44,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
@@ -104,5 +105,83 @@ describe('browsing a classified gallery', () => {
     expect(document.querySelector('.cb-pager')).toBeNull();
     expect(document.querySelector('.cb-photo-label')?.getAttribute('href')).toBe('/vehicle/vehicle');
     expect(control('View gallery')).toBeNull();
+  });
+});
+
+describe('opening a classified search', () => {
+  function observe() {
+    const disconnect = vi.fn();
+    const seen = vi.fn();
+    let notify: (visible: boolean) => void = () => { throw Error('missing observer'); };
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        notify = visible => callback([{isIntersecting:visible}]);
+      }
+      observe = seen;
+      disconnect = disconnect;
+    });
+    return {enter: (visible:boolean) => act(async () => notify(visible)), seen, disconnect};
+  }
+  const later = async (row = listing) => {
+    await act(async () => root.render(<MemoryRouter><ListingCard row={row} first={false}/></MemoryRouter>));
+  };
+
+  it('paints the first cover immediately without a gallery request', async () => {
+    const io = observe();
+    await mount();
+    expect(image().src).toBe(pic(1));
+    expect(image().getAttribute('fetchpriority')).toBe('high');
+    expect(image().getAttribute('loading')).toBe('eager');
+    expect(io.seen).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('keeps the card link before loading a distant photo, then keeps the original image', async () => {
+    const io = observe();
+    await later();
+    expect(io.seen).toHaveBeenCalledWith(document.querySelector('.cb-media'));
+    expect(document.querySelector('.cb-open-photo')?.getAttribute('href')).toBe('/vehicle/vehicle');
+    expect(document.querySelector('.cb-empty-photo')).toBeNull();
+    await io.enter(false);
+    expect(image()).toBeNull();
+    await io.enter(true);
+    expect(image().src).toBe(pic(1));
+    expect(image().hasAttribute('fetchpriority')).toBe(false);
+    expect(io.disconnect).toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('lets a keyboard user reach the photo before an observer callback', async () => {
+    observe();
+    await later();
+    await act(async () => document.querySelector<HTMLElement>('.cb-open-photo')!.focus());
+    expect(image().src).toBe(pic(1));
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('handles a swipe before an observer callback', async () => {
+    observe();
+    read.mockResolvedValue(album(3));
+    await later();
+    await swipe(250,110);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(image().src).toBe(pic(2));
+  });
+
+  it('only looks up a missing cover on approach', async () => {
+    const io = observe();
+    read.mockResolvedValue(album(2));
+    await later({...listing,primary_image_url:null});
+    expect(read).not.toHaveBeenCalled();
+    await io.enter(true);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(image().src).toBe(pic(1));
+  });
+
+  it('uses the browser fallback when visibility events are unavailable', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    await later();
+    expect(image().src).toBe(pic(1));
+    expect(read).not.toHaveBeenCalled();
   });
 });
