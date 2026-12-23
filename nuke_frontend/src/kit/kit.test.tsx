@@ -96,13 +96,14 @@ describe('ClaimView', () => {
     expect(document.querySelector('.k-claim__logo')).not.toBeNull();
   });
 
-  it('links an untimed broadcast without promising a timestamp', () => {
+  it('links an untimed broadcast without promising a timestamp', async () => {
     render(<ClaimView claim={{ value: 30000, unit: 'USD', observed_at: null, trust: 0.9,
       source: { kind: 'listing', method: 'sold', video: { url: 'https://youtu.be/CurrentVid1' } } }} />);
     act(() => (host.querySelector('button.k-claim__value') as HTMLButtonElement).click());
     expect(document.querySelector('.k-claim__play-btn')?.textContent).toContain('Watch broadcast');
     expect(document.body.textContent).not.toContain('sale moment');
-    act(() => (document.querySelector('.k-claim__play-btn') as HTMLButtonElement).click());
+    await act(async () => (document.querySelector('.k-claim__play-btn') as HTMLButtonElement).click());
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(document.querySelector('.k-video-modal__source a')?.getAttribute('href')).toBe('https://www.youtube.com/watch?v=CurrentVid1');
   });
 
@@ -112,19 +113,20 @@ describe('ClaimView', () => {
     ['https://www.youtube.com/watch?v=CurrentVid1#t=123', 123, '123'],
     ['https://www.youtube.com/watch?v=CurrentVid1&start=123', 80, null],
     ['https://www.youtube.com/watch?v=CurrentVid1&t=123s&t=80s', null, null],
-  ] as const)('checks the recording time in %s', (url, startSeconds, at) => {
+  ] as const)('checks the recording time in %s', async (url, startSeconds, at) => {
     render(<ClaimView claim={{ value: 30000, unit: 'USD', observed_at: null, trust: 0.9,
       source: { kind: 'listing', method: 'sold', video: { url, startSeconds } } }} />);
     act(() => (host.querySelector('button.k-claim__value') as HTMLButtonElement).click());
     const play = document.querySelector<HTMLButtonElement>('.k-claim__play-btn');
     if (!at) { expect(play).toBeNull(); return; }
     expect(play?.textContent).toContain('2:03');
-    act(() => play!.click());
+    await act(async () => play!.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(document.querySelector('iframe')?.getAttribute('src')).toContain('start=' + at);
     expect(document.querySelector('.k-video-modal__source a')?.getAttribute('href')).toContain('&t=' + at + 's');
   });
 
-  it('shows the auction PNG logo, lot number, and opens the sale moment video popup when clicked', () => {
+  it('shows the auction PNG logo, lot number, and opens the sale moment video popup when clicked', async () => {
     render(<ClaimView label="Last recorded sale" role="measure" format={v => '$' + Number(v).toLocaleString('en-US')}
       claim={{
         value: 242000,
@@ -154,7 +156,8 @@ describe('ClaimView', () => {
     const playBtn = document.body.querySelector('button.k-claim__play-btn') as HTMLButtonElement;
     expect(playBtn).not.toBeNull();
     expect(playBtn.textContent).toContain('Watch sale moment (3:05)');
-    act(() => playBtn.click());
+    await act(async () => playBtn.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
     const iframe = document.body.querySelector('iframe.k-video-modal__iframe') as HTMLIFrameElement;
     expect(iframe).not.toBeNull();
     expect(iframe.getAttribute('src')).toContain('https://www.youtube.com/embed/dQw4w9WgXcQ');

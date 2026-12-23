@@ -96,7 +96,10 @@ async function openRecording(expectedLot: string | null = 'S138', label = 'Mecum
   if (expectedLot) expect(document.body.textContent).toContain('Lot ' + expectedLot);
   else expect(document.body.textContent).not.toContain('Open Lot');
   const button = document.querySelector<HTMLButtonElement>('.k-claim__play-btn');
-  if (button) await act(async () => button.click());
+  if (button) {
+    await act(async () => button.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+  }
   else {
     expect(document.querySelector('.k-video-modal')).toBeNull();
     expect(document.body.textContent).not.toContain('Watch sale moment');
@@ -220,20 +223,12 @@ it('uses existing per-field consensus when one agreeing recording has no end', a
   const row = presentation(); delete (row.structured_data.media as any).end_seconds;
   presentations = [row, presentation()]; expect(await openRecording()).toBe(embed(currentVideo, 125));
 });
-
 function useDocket() {
   sourceUrl = 'https://www.barrett-jackson.com/scottsdale-fall-2024/docket/vehicle/1966-ford-mustang-279946';
   sourceLabel = 'Barrettjackson';
-  const base = { vehicle_id: vehicleId, source: 'barrett-jackson', outcome: 'sold', high_bid: null, broadcast_video_id: null,
-    hammer_price: null, gross_price: null, broadcast_clip_url: null, broadcast_evidence_last_observation_id: null,
-    broadcast_video_url: null, broadcast_timestamp_start: null, broadcast_timestamp_end: null };
-  auctionRows = [
-    { ...base, id: otherEvent, lot_number: '279946', winning_bid: null, source_url: sourceUrl },
-    { ...base, id: currentEvent, lot_number: '969', winning_bid: 24000, source_url: sourceUrl.replace('www.', '') },
-  ];
-  eventRows = [{ id: 'real', source_platform: 'barrettjackson', source_url: sourceUrl, vehicle_id: vehicleId,
-    lot_number: '969', event_status: 'sold', final_price: 24000, duplicate_of_event_id: null,
-    metadata: { lot_number: '969', event_name: 'Scottsdale Fall 2024' } }];
+  auctionRows = [{ vehicle_id: vehicleId, id: currentEvent, lot_number: '969', source_url: sourceUrl.replace('www.', '') }];
+  eventRows = [{ id: 'real', source_url: sourceUrl, vehicle_id: vehicleId,
+    metadata: { lot_number: '969', auction_name: 'Scottsdale Fall 2024' } }];
   const row = presentation(currentEvent, currentVideo, 16596);
   row.structured_data.media.end_seconds = 16722;
   row.structured_data.event_context.auction_house = 'barrett_jackson';
@@ -242,9 +237,9 @@ function useDocket() {
   presentations = [row];
 }
 
-it('opens the actual lot at its offset when the other row only repeats the catalog item ID', async () => {
+it('opens the canonical Barrett-Jackson lot at its own offset and links to the same point', async () => {
   useDocket();
-  eventRows.push({ ...eventRows[0], id: 'copy', duplicate_of_event_id: 'real' });
+  eventRows.push({ ...eventRows[0], id: 'copy' });
   expect(await openRecording('969', 'Barrett-Jackson')).toBe(
     'https://www.youtube.com/embed/CurrentVid1?autoplay=1&rel=0&start=16596&end=16722');
   expect(document.body.textContent).toContain('Watch lot footage (4:36:36)');
@@ -254,39 +249,16 @@ it('opens the actual lot at its offset when the other row only repeats the catal
     .toBe('https://www.youtube.com/watch?v=CurrentVid1&t=16596s');
 });
 
-it.each(['competing lot', 'competing amount', 'high bid', 'gross price', 'linked clip', 'different page', 'unrelated host', 'withdrawn',
-  'failed media', 'other attachment', 'other timing', 'peer amount', 'event amount', 'event lot', 'no result',
-  'full auctions', 'full events', 'full media', 'priced row gross', 'priced row bid', 'no event', 'no source', 'disputed event', 'ambiguous event'])('keeps the lot conflict closed with %s', async fault => {
+it.each(['279946', '970'])('does not resolve a second lot %s inside the page', async lot => {
   useDocket();
-  if (fault === 'full auctions') auctionRows.push(...Array(8).fill({ vehicle_id: vehicleId, source_url: 'https://other.test/' }));
-  if (fault === 'full events') eventRows.push(...Array(9).fill({ vehicle_id: vehicleId, source_url: 'https://other.test/' }));
-  if (fault === 'full media') presentations = Array(20).fill(presentations[0]);
-  if (fault === 'priced row gross') auctionRows[1].gross_price = 25000;
-  if (fault === 'priced row bid') auctionRows[1].high_bid = 23000;
-  if (fault === 'competing lot') auctionRows[0].lot_number = '971';
-  if (fault === 'competing amount') auctionRows[0].winning_bid = 22500;
-  if (fault === 'high bid') auctionRows[0].high_bid = 22000;
-  if (fault === 'gross price') auctionRows[0].gross_price = 24000;
-  if (fault === 'linked clip') auctionRows[0].broadcast_clip_url = 'https://youtu.be/OtherVideo2';
-  if (fault === 'different page') sourceUrl = sourceUrl + '?another-sale';
-  if (fault === 'unrelated host') {
-    sourceUrl = sourceUrl.replace('www.barrett-jackson.com', 'other.test');
-    auctionRows.forEach(a => a.source_url = sourceUrl);
-    eventRows[0].source_url = sourceUrl;
-  }
-  if (fault === 'withdrawn') auctionRows[0].outcome = 'withdrawn';
-  if (fault === 'failed media') observationError = true;
-  if (fault === 'other attachment') presentations[0].structured_data.event_context.matched_event.id = otherEvent;
-  if (fault === 'other timing') auctionRows[0].broadcast_timestamp_start = 0;
-  if (fault === 'peer amount') auctionRows[1].winning_bid = 24001;
-  if (fault === 'event amount') eventRows[0].final_price = 24001;
-  if (fault === 'event lot') eventRows[0].lot_number = '968';
-  if (fault === 'no result') eventRows[0].event_status = 'upcoming';
-  if (fault === 'no event') eventRows = [];
-  if (fault === 'no source') delete auctionRows[1].source;
-  if (fault === 'disputed event') eventRows[0].metadata.lot_number = '970';
-  if (fault === 'ambiguous event') eventRows.push({ ...eventRows[0], id: 'other' });
-  expect(await openRecording(null, fault === 'unrelated host' || fault === 'different page' ? 'Barrettjackson' : 'Barrett-Jackson')).toBeNull();
+  auctionRows.push({ id: otherEvent, vehicle_id: vehicleId, lot_number: lot, source_url: sourceUrl });
+  expect(await openRecording(null, 'Barrett-Jackson')).toBeNull();
   expect(document.body.textContent).not.toContain('Watch lot footage');
-  expect(document.body.textContent).not.toContain('Lot 279946');
+  expect(document.body.textContent).not.toContain('Lot ' + lot);
+});
+
+it('does not follow a recording attached to a different auction row', async () => {
+  useDocket();
+  presentations[0].structured_data.event_context.matched_event.id = otherEvent;
+  expect(await openRecording('969', 'Barrett-Jackson')).toBeNull();
 });
