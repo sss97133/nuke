@@ -63,6 +63,7 @@ const sources = new Map([
   ['deletedMembers',compile('../supabase/functions/extract-ebay-motors/deletedMembers.ts')],
   ['classicCarsPage',compile('../supabase/functions/extract-classiccars/extract.ts')],
   ['odometer',compile('../supabase/functions/_shared/odometer.ts')],
+  ['paddedSerial',compile('../supabase/functions/_shared/paddedSerial.ts')],
   ['intake',compile('../supabase/functions/ingest-observation/index.ts')],
   ['wireResistanceReference',compile('../supabase/functions/ingest-observation/wireResistanceReference.ts')],
   ['financialEvidence',compile('../supabase/functions/ingest-observation/financialEvidence.ts')],
@@ -287,6 +288,7 @@ function fixture(options = {}) {
         if(specifier==='./writeRules.ts')return load('writeRules');
         if(specifier==='./snapshotCompare.ts')return load('snapshotCompare');
         if(specifier==='../_shared/odometer.ts')return load('odometer');
+        if(specifier==='../_shared/paddedSerial.ts')return load('paddedSerial');
         if(specifier==='./classicCars.ts')return load('classicCars');
         if(specifier==='../extract-ebay-motors/deletedMembers.ts')return load('deletedMembers');
         if(specifier==='../extract-classiccars/extract.ts')return load('classicCarsPage');
