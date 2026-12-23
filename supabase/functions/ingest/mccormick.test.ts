@@ -78,7 +78,7 @@ async function catalogWorld(mode: 'complete' | 'absent' | 'disagree' | 'index_mi
     };
     q.maybeSingle = async () => result(); q.then = (resolve: any, reject: any) => Promise.resolve(result()).then(resolve, reject); return q;
   }, functions: { invoke(_name: string, { body }: any) { const n = payloads.push(body) - 1; return Promise.resolve({ data: { success: true, observation_id: `obs-${n}` } }); } } };
-  const result = await ingestMcCormick(url, { supabase: db,
+  const result = await ingestMcCormick(url, { writeObservation: async () => { throw new Error("no stated field was expected on this lot"); }, supabase: db,
     archiveFetch: async sourceUrl => { const p = pages[sourceUrl]; return { html: p.body, markdown: null, source: 'cache', cached: false, snapshotId: p.id, url: sourceUrl, platform: 'mccormicks', statusCode: 200, error: null, costCents: 0 }; },
     matchVehicle: async data => { candidate = data; return { vehicleId: 'vehicle', isNew: true }; } });
   return { result, payloads, candidate, images: [...held.values()] };
@@ -156,6 +156,7 @@ async function world(failure?: "source" | "archive" | "admission" | "readback" |
     functions: { invoke(_name: string, input: any) { calls++; payload = input.body; return Promise.resolve({ data: failure === "admission" ? { success: false } : { success: true, observation_id: "observation" } }); } },
   };
   const run = () => ingestMcCormick(url, {
+    writeObservation: async () => { throw new Error("no stated field was expected on this lot"); },
     supabase: db,
     archiveFetch: async (fetchUrl, options) => {
       eq(fetchUrl, url);
@@ -249,7 +250,7 @@ async function archiveWorld(mode: "complete" | "missing" | "disagreement" | "amb
     },
     functions:{invoke(_name:string,{body}:any){const n=payloads.push(body)-1;return Promise.resolve({data:{success:true,observation_id:`obs-${n}`}});}},
   };
-  const result=await ingestMcCormick(archiveUrl,{
+  const result=await ingestMcCormick(archiveUrl,{writeObservation: async () => { throw new Error("no stated field was expected on this lot"); }, 
     supabase:db,
     archiveFetch:async(fetchUrl)=>{
       const doc=fetchUrl===archiveUrl?docs.archive:docs.detail;
