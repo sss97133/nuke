@@ -8,6 +8,7 @@ vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: null, loading: fals
 vi.mock('../hooks/useVehiclesDashboard', () => ({ useVehiclesDashboard: () => ({}) }));
 vi.mock('../components/onboarding/OnboardingSlideshow', () => ({ OnboardingSlideshow: () => null }));
 vi.mock('./market/MarketFinds', () => ({ default: () => <section aria-label="Market finds" /> }));
+vi.mock('./market/MarketDay', () => ({ default: () => <section aria-label="Today's market" /> }));
 vi.mock('./market/MarketInventory', () => ({ default: () => {
   if (fixture.pendingPanel === 'market') throw fixture.pending;
   return <div role="region" aria-label="Market screen" />;

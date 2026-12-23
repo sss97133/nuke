@@ -65,7 +65,8 @@ import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChass
 import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
-import { resolveBatVehicleIdentity } from "./vehicleIdentity.ts";
+import { liveBatVehicle, resolveBatVehicleIdentity } from "./vehicleIdentity.ts";
+import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { auctionClose, planEndRows, writtenBeforeItsEnd, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
 import { recordListingDescription } from "./descriptionObservation.ts";
 import { loadDescriptionInput, descriptionInputFingerprint, descriptionPreview } from "../discover-description-data/descriptionInput.ts";
@@ -1481,21 +1482,27 @@ Deno.serve(async (req) => {
     // reads idx_vehicles_vin_norm_trim. The column filter stays as a loud fallback only.
     // Only the region this lookup always trusted (11-17 characters of the VIN alphabet) may pick a vehicle: a 5-10
     // character chassis is shared between makes, and resolving by it would fold two cars into one row.
+    let byVinOnly = false;
     if (!vehicleId && isIdentityGradeVin(essentials.vin)) {
       const { data: byVin, error: byVinErr } = await supabase.rpc("find_vehicle_by_vin", { p_vin: essentials.vin });
       if (!byVinErr && byVin) {
         vehicleId = String(byVin);
       } else if (byVinErr) {
         console.warn(`find_vehicle_by_vin unavailable (${byVinErr.message}); falling back to the column filter (slow)`);
-        const { data } = await supabase
-          .from("vehicles")
-          .select("id")
-          .eq("vin", essentials.vin)
-          .limit(1)
-          .maybeSingle();
-        if (data?.id) vehicleId = String(data.id);
+        const holder = await findVinHolder(supabase, essentials.vin);
+        if (holder.kind === "error") throw new Error(`vin lookup failed: ${holder.message}`);
+        if (holder.kind === "live") vehicleId = holder.id;
       }
+      byVinOnly = !!vehicleId;
     }
+
+    // The URL lookups above also read deleted and merged rows (vehicles_discovery_url_unique counts them).
+    const liveId = await liveBatVehicle(supabase, {
+      foundId: vehicleId, byVinOnly, urls: urlCandidates, url: listingUrlCanonical, vin: isIdentityGradeVin(essentials.vin) ? essentials.vin : null,
+    });
+    if (liveId !== vehicleId) existing = null;
+    vehicleId = liveId;
+    let vinHeldBy: string | null = null; // the deleted vehicle that has this lot's VIN: the lot lands without the column
 
     const identityResolution = await resolveBatVehicleIdentity(supabase, {
       vehicleId, vin: essentials.vin, sourceUrl: listingUrlCanonical, comments: rawComments,
@@ -1607,7 +1614,9 @@ Deno.serve(async (req) => {
       // Apply cleaned data from quality gate (strips HTML, nulls polluted fields, normalizes make)
       Object.assign(insertPayload, gateResult.cleaned);
 
-      const { data: inserted, error } = await supabase.from("vehicles").insert(insertPayload).select("id").maybeSingle();
+      const { result: { data: inserted, error }, heldBy } = await writeWithoutHeldVin(supabase, insertPayload,
+        (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
+      vinHeldBy = heldBy;
       if (error) throw new Error(`vehicles insert failed: ${error?.message || error}`);
       if (!inserted?.id) throw new Error("vehicles insert succeeded but no ID returned");
       vehicleId = String(inserted.id);
@@ -1615,6 +1624,7 @@ Deno.serve(async (req) => {
       if (essentials.vin && !isIdentityGradeVin(essentials.vin)) {
         // a unique conflict here only means another row of the same make already holds this chassis; the lot stays VIN-less
         const { error: chassisErr } = await supabase.from("vehicles").update({ vin: essentials.vin }).eq("id", vehicleId);
+        vinHeldBy = await deletedVinHolder(supabase, chassisErr, essentials.vin);
         if (chassisErr) console.warn(`chassis ${essentials.vin} not landed on ${vehicleId}: ${chassisErr.message || chassisErr}`);
       }
     } else {
@@ -2133,6 +2143,7 @@ Deno.serve(async (req) => {
         for (let pass = 0; current && pass < 3; pass++) {
           const fields = uniqueConflictFields(current, updatePayload).filter(f => !dropped.includes(f));
           if (!fields.length) break;
+          if (fields.includes("vin")) vinHeldBy ??= await deletedVinHolder(supabase, current, essentials.vin);
           for (const f of fields) { delete updatePayload[f]; dropped.push(f); }
           console.warn(`Unique conflict for vehicle ${vehicleId}. Retrying update without: ${dropped.join(", ")}`);
           const { error: retryErr } = await supabase.from("vehicles").update(updatePayload).eq("id", vehicleId);
@@ -2153,6 +2164,9 @@ Deno.serve(async (req) => {
       updatedIds.push(vehicleId);
     }
 
+    if (vehicleId && vinHeldBy && essentials.vin) {
+      await reportHeldVin(supabase, { url: listingUrlCanonical, raised_by: "extract-bat-core", vin: essentials.vin, heldBy: vinHeldBy, vehicle_id: vehicleId });
+    }
     mark("vehicle_write");
     // v4: a VIN that failed its check digit is kept as a receipt on the vehicle, never as the vehicle's VIN
     if (vehicleId && vinRejected) {
@@ -2193,6 +2207,7 @@ Deno.serve(async (req) => {
         fields: obsFields,
         observationKind: essentials.sale_price ? "sale_result" : "listing",
         extractionMethod: "html_match",
+        ...heldVinObservation(vinHeldBy ? essentials.vin : null),
       }).catch((e: any) => console.warn(`[BAT] observationWriter error for ${vehicleId}: ${e?.message}`));
     }
 

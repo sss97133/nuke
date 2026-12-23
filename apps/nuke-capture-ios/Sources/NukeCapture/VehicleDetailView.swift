@@ -3740,58 +3740,60 @@ struct FieldProvenance: Decodable {
         let source_slug: String?
         let trust: Double?
         let source_url: String?
+        var capture_group: CaptureGroup? = nil
+
+        func recordURL(vehicleId: String) -> URL? {
+            guard let car = UUID(uuidString: vehicleId) else { return nil }
+            return URL(string: "https://nuke.ag/vehicle/\(car.uuidString.lowercased())/observation/\(id.uuidString.lowercased())")
+        }
+    }
+
+    struct CaptureGroup: Decodable, Hashable {
+        let id: UUID
+        let captured_at: String
+        let record_count: Int
     }
 
     struct GroupedObservation: Identifiable, Equatable {
-        let observation: Observation
-        let repeatCount: Int
-        let firstObservedAt: String?
-        let latestObservedAt: String?
+        var observation: Observation
+        var records: [Observation]
+        var repeatCount: Int { records.count }
+        var firstObservedAt: String? { records.compactMap(\.observed_at).min() }
+        var latestObservedAt: String? { records.compactMap(\.observed_at).max() }
         var id: UUID { observation.id }
+        var capturedAt: Date? {
+            guard let capture = observation.capture_group, records.count > 1,
+                  records.count == capture.record_count else { return nil }
+            return try? Date(capture.captured_at, strategy: .iso8601)
+        }
     }
 
-    /// Mirrors `groupRepeatedReports` in `nuke_frontend/src/pages/vehicle-profile/useFieldProvenance.ts` (#1469):
-    /// collapses repeated captures of the same listing claim into one row with a repeat count.
+    /// The field reader supplies the shared page and its clock. Keep older
+    /// repeated claims together without inferring a capture from their dates.
     static func groupRepeatedObservations(_ rows: [Observation]) -> [GroupedObservation] {
+        enum Key: Hashable {
+            case capture(CaptureGroup)
+            case claim([String])
+            case record(UUID)
+        }
         var groups: [GroupedObservation] = []
-        var byKey: [String: Int] = [:]
+        var byKey: [Key: Int] = [:]
         for row in rows {
-            let key = [
-                row.kind,
-                row.source_slug,
-                row.source_url,
-                row.value,
-                row.content,
-                row.extraction_method
-            ]
-            .map { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-            .joined(separator: "\u{001F}")
-
-            if let idx = byKey[key] {
-                let prev = groups[idx]
-                let obsAt = row.observed_at
-                let firstAt: String? = {
-                    guard let a = prev.firstObservedAt, let b = obsAt else { return prev.firstObservedAt ?? obsAt }
-                    return b < a ? b : a
-                }()
-                let latestAt: String? = {
-                    guard let a = prev.latestObservedAt, let b = obsAt else { return prev.latestObservedAt ?? obsAt }
-                    return b > a ? b : a
-                }()
-                groups[idx] = GroupedObservation(
-                    observation: prev.observation,
-                    repeatCount: prev.repeatCount + 1,
-                    firstObservedAt: firstAt,
-                    latestObservedAt: latestAt
-                )
+            let key: Key
+            if let capture = row.capture_group {
+                key = .capture(capture)
+            } else if let url = NukeDisplay.text(row.source_url) {
+                key = .claim([row.kind, row.source_slug, url, row.value, row.content, row.extraction_method]
+                    .map { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines) })
+            } else {
+                key = .record(row.id)
+            }
+            if let index = byKey[key] {
+                groups[index].records.append(row)
+                if row.id == row.capture_group?.id { groups[index].observation = row }
             } else {
                 byKey[key] = groups.count
-                groups.append(GroupedObservation(
-                    observation: row,
-                    repeatCount: 1,
-                    firstObservedAt: row.observed_at,
-                    latestObservedAt: row.observed_at
-                ))
+                groups.append(GroupedObservation(observation: row, records: [row]))
             }
         }
         return groups

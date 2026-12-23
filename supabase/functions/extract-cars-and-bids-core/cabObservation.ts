@@ -1,4 +1,5 @@
 import { writeObservation, type ObservationInput } from "../_shared/observationWriter.ts";
+import { heldVinObservation } from "../_shared/vinHolder.ts";
 
 const TEXT_FIELDS = new Set([
   "description", "import_metadata", "highlights", "equipment", "modifications", "known_flaws", "recent_service_history",
@@ -18,6 +19,8 @@ export interface CabObservation {
   // A later auction on an existing chassis contributes no vehicle projection.
   repeatCaptureDigest?: string;
   existingReceipt?: string;
+  // The stated VIN when a deleted vehicle has it: kept as testimony and evidence, never written to the vehicle's column.
+  heldVin?: string | null;
 }
 
 /** Use the existing writer, then verify its persisted receipt before reporting a load. */
@@ -39,7 +42,9 @@ export async function loadCabObservation(supabase: any, capture: CabObservation,
     },
     // The shared writer can fill empty columns in parallel with the receipt
     // insert. Only the guarded vehicle update may project a pinned result.
+    ...heldVinObservation(capture.heldVin),
     ...(capture.repeatCaptureDigest ? { testimonyOnly: Object.keys(fields) } : capture.keepVehicleUrls ? { testimonyOnly: [
+      ...(capture.heldVin ? ["vin"] : []),
       "listing_url", "discovery_url", "sale_price", "sold_price", "winning_bid", "high_bid",
       "sale_date", "auction_end_date", "sale_status", "auction_outcome", "auction_status", "reserve_status", "bid_count",
     ] } : {}),

@@ -15,6 +15,7 @@
  * Base confidence is LOW (0.6) due to source quality issues.
  */
 
+import { vinModelYear } from "./vinYear.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
 import { firecrawlScrape } from '../_shared/firecrawl.ts';
@@ -231,7 +232,7 @@ function shouldSkipListing(extracted: Partial<EbayExtracted>): SkipReason {
 
   // 5. VIN doesn't match year/make/model
   if (extracted.vin && extracted.year && extracted.make) {
-    const vinYear = decodeVinYear(extracted.vin);
+    const vinYear = vinModelYear(extracted.vin, extracted.year);
     if (vinYear && Math.abs(vinYear - extracted.year) > 1) {
       // Allow 1 year difference for model year vs calendar year
       return {
@@ -278,24 +279,6 @@ function shouldSkipListing(extracted: Partial<EbayExtracted>): SkipReason {
 // ============================================================================
 // VIN UTILITIES
 // ============================================================================
-
-function decodeVinYear(vin: string): number | null {
-  if (!vin || vin.length < 10) return null;
-
-  // 10th character is year code
-  const yearChar = vin.charAt(9).toUpperCase();
-  const yearCodes: Record<string, number> = {
-    'A': 2010, 'B': 2011, 'C': 2012, 'D': 2013, 'E': 2014,
-    'F': 2015, 'G': 2016, 'H': 2017, 'J': 2018, 'K': 2019,
-    'L': 2020, 'M': 2021, 'N': 2022, 'P': 2023, 'R': 2024,
-    'S': 2025, 'T': 2026,
-    // 1980-2000 cycle
-    'Y': 2000, '1': 2001, '2': 2002, '3': 2003, '4': 2004,
-    '5': 2005, '6': 2006, '7': 2007, '8': 2008, '9': 2009,
-  };
-
-  return yearCodes[yearChar] || null;
-}
 
 function extractVin(text: string): string | null {
   for (const pattern of VIN_PATTERNS) {

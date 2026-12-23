@@ -55,9 +55,10 @@ function reader(changes: Tables = {}, fail = "") {
       order() { return q; },
       range(start: number, end: number) { return { data: found.slice(start, end + 1).map(project) }; },
       limit(size: number) { return { data: found.slice(0, size).map(project), error: fail === name ? { message: "offline" } : null }; },
+      maybeSingle() { return { data: found.map(project)[0] ?? null, error: fail === name ? { message: "offline" } : null }; },
     };
     return q;
-  } };
+  }, rpc: (_fn: string, args: { p_vehicle_id: string }) => ({ data: args.p_vehicle_id === "alias" ? "owner" : null, error: null }) };
 }
 async function refuses(promise: Promise<unknown>) {
   try { await promise; } catch (e) { if (e instanceof Error && e.message.includes("C&B")) return; throw e; }
@@ -76,6 +77,17 @@ Deno.test("VIN alone takes the guarded path even with an explicit parent; a matc
   await refuses(resolveCabMatch(reader({ vehicles: [owner, { ...owner, id: "second" }] }), url, vin, null));
   await refuses(resolveCabMatch(reader({ vehicles: [owner, { id: "shell", discovery_url: url }] }), url, vin, null));
   await refuses(resolveCabMatch(reader({}, "vehicles"), url, vin, null));
+});
+
+Deno.test("a merged vehicle answers with its keeper; a deleted one is never the match, and is named when nothing live has the lot", async () => {
+  const same = (a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(JSON.stringify(a)); };
+  const alias = { ...owner, id: "alias", status: "merged", merged_into_vehicle_id: "owner", vin: null, listing_url: url, discovery_url: url };
+  const gone = { ...owner, id: "gone", status: "inactive", deleted_at: closed, vin: null, listing_url: url, discovery_url: url };
+  same(await resolveCabMatch(reader({ vehicles: [owner, alias] }), url, vin, "alias"), { vehicleId: "owner", vinOnly: false, deleted: null });
+  same(await resolveCabMatch(reader({ vehicles: [owner, { ...alias, deleted_at: closed }] }), url, null, null), { vehicleId: "owner", vinOnly: false, deleted: null });
+  same(await resolveCabMatch(reader({ vehicles: [owner, gone] }), url, vin, "gone"), { vehicleId: "owner", vinOnly: true, deleted: null });
+  for (const supplied of [null, "gone"]) same(await resolveCabMatch(reader({ vehicles: [gone] }), url, vin, supplied), { vehicleId: null, vinOnly: false, deleted: "gone" });
+  same(await resolveCabMatch(reader({ vehicles: [{ ...gone, discovery_url: old, vin }] }), url, vin, null), { vehicleId: null, vinOnly: false, deleted: null });
 });
 
 Deno.test("a second sold lot needs a complete, verified post-close page and its declared seller", async () => {
