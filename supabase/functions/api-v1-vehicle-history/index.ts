@@ -97,10 +97,10 @@ Deno.serve(reportUsage(async (req) => {
     // exact for an ordinary car and the planner's figure for a very large one, and the answer says which kind it is.
     const countMode = reader.tied ? "exact" : "estimated";
     let query = reader.db
-      .from("vehicle_observations")
+      .from(reader.tied ? "vehicle_observations" : "vehicle_observations_read")
       .select(`
         id, vehicle_id, source_id, kind, observed_at,
-        structured_data, confidence, ${reader.tied ? "content_text" : "content_text:text_for_viewer"},
+        structured_data, confidence, content_text,
         source_url, ingested_at
       `, { count: countMode })
       .eq("vehicle_id", vehicle.id);

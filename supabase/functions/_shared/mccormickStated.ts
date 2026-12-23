@@ -4,6 +4,7 @@
  * vehicle is already known, so a short chassis number is only ever a value on it, never the reason it was chosen. */
 import type { McCormickLot } from "./mccormickParser.ts";
 import type { ObservationInput, WriteResult } from "./observationWriter.ts";
+import { reportHeldVin, vinBlocker } from "./vinHolder.ts";
 
 type StatedLot = Pick<McCormickLot, "source_id" | "source_url" | "year" | "vin" | "description" | "raw_fields" | "auction_dates_text">;
 export interface StatedFields { interior_color?: string; vin?: string; mileage?: number }
@@ -77,12 +78,12 @@ export async function landStatedFields(db: Db, vehicleId: string, lots: StatedLo
   const car = await db.from("vehicles").select("id,interior_color,vin,mileage").eq("id", vehicleId).maybeSingle();
   if (car.error || !car.data) throw new Error("mccormicks_stated_vehicle_read_failed");
   const blank = (k: string) => car.data[k] == null || String(car.data[k]).trim() === "";
-  let heldBy: string | null = null;
+  let heldBy: string | null = null, holderDeleted = false;
   const statedVin = fields.vin;
   if (statedVin && blank("vin")) {
-    const other = await db.from("vehicles").select("id").eq("vin", statedVin).neq("id", vehicleId).neq("status", "merged").limit(1);
-    if (other.error) throw new Error("mccormicks_stated_vin_lookup_failed");
-    heldBy = other.data?.[0]?.id ?? null;
+    const other = await vinBlocker(db, vehicleId, statedVin).catch(() => { throw new Error("mccormicks_stated_vin_lookup_failed"); });
+    heldBy = other?.id ?? null;
+    holderDeleted = other?.deleted ?? false;
     if (heldBy) delete fields.vin;
   }
   const names = Object.keys(fields);
@@ -102,5 +103,6 @@ export async function landStatedFields(db: Db, vehicleId: string, lots: StatedLo
     rawData: { stated: Object.fromEntries(cells), ...(heldBy ? { vin: statedVin, vin_held_by: heldBy } : {}) },
   } as ObservationInput);
   if (result.errors.length) throw new Error(`mccormicks_stated_write_failed: ${result.errors[0]}`);
+  if (heldBy && holderDeleted) await reportHeldVin(db, { url: lot.source_url, raised_by: opts.writer, vin: statedVin!, heldBy, vehicle_id: vehicleId });
   return { fields, vin_held_by: heldBy, result };
 }

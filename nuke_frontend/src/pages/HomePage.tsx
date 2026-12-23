@@ -19,6 +19,7 @@ import { Text } from '../kit';
 import { MakeIdentity } from '../components/common/MakeIdentity';
 import LoadingSkeleton from '../components/common/LoadingSkeleton';
 import FamilyMovers from './market/FamilyMovers';
+import MarketDay from './market/MarketDay';
 import { clearPaceSelection } from '../lib/search/marketPaceParams';
 import { inspectionParams, readInspection, type Inspection } from './market/paceSelection';
 import MarketLine, { isMarketRange, isShortRange, type MarketRange } from './market/MarketLine';
@@ -3057,6 +3058,9 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 
       {/* ─── MARKET LINE: the scope's sales pace, the range buttons zoom it (market_pace_series) ─── */}
       {!atMarketDoor && paceChart}
+
+      {/* ─── TODAY: good, bad or normal day, and the day as it goes by (market_day_read) ─── */}
+      {atMarketDoor && <MarketDay />}
 
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
       {!phoneList && !plainTiles && levelType === 'brands' && isLoading && !activeData && (

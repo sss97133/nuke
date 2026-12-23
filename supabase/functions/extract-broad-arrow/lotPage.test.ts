@@ -53,9 +53,10 @@ Deno.test("galleryImageId names the same photo across sizes and the older .webp 
   if (galleryImageId("https://www.broadarrowauctions.com/vehicles/am24_r123/%3CBase64-Image-Removed%3E") !== null) throw new Error("junk url");
 });
 
-Deno.test("isVinClash recognises the two refusals a held VIN produces, and nothing else", () => {
+Deno.test("isVinClash recognises the refusals a held VIN produces, and nothing else", () => {
   const seen = [
     'duplicate key value violates unique constraint "vehicles_vin_unique_short_v2"',
+    "VIN or chassis identifier WBAEJ13462AH61832 already exists on vehicle 6940c8a0-77f2-4acd-8305-f1182e44b8e4",
     "VIN WBAEJ13462AH61832 already exists on vehicle 6940c8a0-77f2-4acd-8305-f1182e44b8e4",
   ];
   for (const m of seen) if (!isVinClash(m)) throw new Error(`missed: ${m}`);

@@ -26,7 +26,7 @@ const sizeRank = (size: string) => (size === "1920x1440" ? 3 : size === "790x102
 
 /** A vehicles write refused because another vehicle already holds the VIN (the unique index, or the VIN trigger's message). */
 export function isVinClash(message: string | null | undefined): boolean {
-  return /vehicles_vin_unique|VIN \S+ already exists on vehicle|duplicate key value violates unique constraint "vehicles_vin/i.test(message ?? "");
+  return /vehicles_vin_unique|VIN (?:or chassis identifier )?\S+ already exists on vehicle|duplicate key value violates unique constraint "vehicles_vin/i.test(message ?? "");
 }
 
 /** The dealeraccelerate image id of a Broad Arrow photo URL (any size, with or without an extension), or null. */

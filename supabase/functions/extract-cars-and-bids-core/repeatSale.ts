@@ -5,6 +5,7 @@ import { legacyCabCommentId, readOwnAuctionEnd, sha256Hex, summarizeAuction, vin
 import { cabThreadReceipt } from "./cabThread.ts";
 import { balanced, parseCabDepth, textOf, type CabDepth } from "./cabPage.ts";
 import { cabPrototype } from "./cabPrototype.ts";
+import { findUrlHolder, findVinHolder, vehicleState } from "../_shared/vinHolder.ts";
 import type { LotSignalRow } from "../_shared/sellerType.ts";
 
 type DB = { from(table: string): any };
@@ -17,23 +18,54 @@ async function unique(query: any, label: string, optional = false) {
   return data[0];
 }
 
+/** The one vehicle the rows stand for: a merged row counts as its live keeper, a deleted one as nobody. */
+async function liveOwner(db: DB, query: any, label: string) {
+  const { data, error } = await query.limit(10);
+  if (error || !Array.isArray(data)) throw Error("Cannot check C&B " + label);
+  const rows: { id: string; row: any }[] = [];
+  for (const row of data) {
+    const state = row.status === "merged" || row.merged_into_vehicle_id ? await vehicleState(db, row.id) : { kind: "live" as const, id: row.id };
+    if (state.kind === "error") throw Error("Cannot check C&B " + label);
+    if (state.kind === "live") rows.push({ id: state.id, row });
+  }
+  if (new Set(rows.map((r) => r.id)).size > 1) throw new CabMatchConflict("Ambiguous C&B " + label);
+  return rows[0];
+}
+
 // A vehicle id is not a listing id. A VIN hit alone must never enter the
 // ordinary vehicle update, including on an unpinned scheduled revisit.
-export async function resolveCabMatch(db: DB, url: string, vin: string | null, provided: string | null) {
+// `deleted` is the lot's own vehicle (the supplied id, or the holder of its
+// discovery_url) when that one is deleted and no live vehicle was found: the
+// unique index on discovery_url counts the deleted row, so nothing can be inserted.
+export async function resolveCabMatch(db: DB, url: string, vin: string | null, supplied: string | null) {
   const path = url.replace(/^https?:\/\/[^/]+/, "");
+  const parent = supplied ? await vehicleState(db, supplied) : null;
+  if (parent?.kind === "error") throw Error("Cannot check C&B supplied owner");
+  const provided = parent?.kind === "live" ? parent.id : parent?.kind === "deleted" ? null : supplied;
   const [discovery, chassis] = await Promise.all([
-    unique(db.from("vehicles").select("id,discovery_url").ilike("discovery_url", "%" + path + "%")
-      .is("deleted_at", null), "discovery owner", true),
+    liveOwner(db, db.from("vehicles").select("id,discovery_url,status,merged_into_vehicle_id").ilike("discovery_url", "%" + path + "%")
+      .is("deleted_at", null), "discovery owner"),
     vin && vin.length >= 11
-      ? unique(db.from("vehicles").select("id,vin").in("vin", [vin, vin.toLowerCase()]).is("deleted_at", null), "VIN owner", true)
+      ? liveOwner(db, db.from("vehicles").select("id,vin,status,merged_into_vehicle_id").in("vin", [vin, vin.toLowerCase()]).is("deleted_at", null), "VIN owner")
       : undefined,
   ]);
-  if ((chassis && chassis.vin !== vin) || new Set([provided, discovery?.id, chassis?.id].filter(Boolean)).size > 1 ||
-      (discovery && discovery.discovery_url?.replace(/\/$/, "").toLowerCase() !== url.toLowerCase())) {
+  if ((chassis && chassis.row.vin !== vin) || new Set([provided, discovery?.id, chassis?.id].filter(Boolean)).size > 1 ||
+      (discovery && discovery.row.discovery_url?.replace(/\/$/, "").toLowerCase() !== url.toLowerCase())) {
     throw new CabMatchConflict("Conflicting C&B owner");
   }
   const vehicleId: string | null = discovery?.id ?? chassis?.id ?? provided;
-  return { vehicleId, vinOnly: Boolean(vehicleId && !discovery) };
+  if (vehicleId) return { vehicleId, vinOnly: !discovery, deleted: null };
+
+  // The reads above skip rows with deleted_at. Such a row can still hold the URL, or be a merged alias of a live car.
+  const byUrl = await findUrlHolder(db, [url, url.toLowerCase(), url + "/"]);
+  if (byUrl.kind === "error") throw Error("Cannot check C&B discovery owner");
+  if (byUrl.kind === "live") return { vehicleId: byUrl.id, vinOnly: false, deleted: null };
+  const byVin = vin && vin.length >= 11 ? await findVinHolder(db, vin) : null;
+  if (byVin?.kind === "error") throw Error("Cannot check C&B VIN owner");
+  if (byVin?.kind === "ambiguous") throw new CabMatchConflict("Ambiguous C&B VIN owner");
+  if (byVin?.kind === "live") return { vehicleId: byVin.id, vinOnly: true, deleted: null };
+  const deleted = byUrl.kind === "deleted" ? byUrl.id : parent?.kind === "deleted" ? parent.id : null;
+  return { vehicleId: null, vinOnly: false, deleted };
 }
 
 interface RepeatInput {

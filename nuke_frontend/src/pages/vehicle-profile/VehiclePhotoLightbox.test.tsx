@@ -5,6 +5,8 @@ import { createClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({ client: null as any, vehicleId: '' }));
+const viewer = vi.hoisted(() => ({ loading: false, user: null as { id: string } | null }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => viewer }));
 vi.mock('../../lib/supabase', () => ({ get supabase() { return fixture.client; } }));
 vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicleId: fixture.vehicleId,
   vehicle: { id: fixture.vehicleId, year: 1972, make: 'Synthetic', model: 'Coupe' } }) }));
@@ -16,13 +18,17 @@ let root: Root, host: HTMLDivElement, serial = 0, rows: Photo[], calls: URL[];
 let fallbackRows: (Photo & { vehicle_id: string })[], deniedFallback: boolean;
 let reply: ((url: URL) => Response | Promise<Response> | undefined) | null;
 let frames: { text: string | null; photoParam: string | null }[];
-const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+const json = (body: unknown, total = Array.isArray(body) ? body.length : null) => new Response(JSON.stringify(body), {
+  status: 200,
+  headers: { 'Content-Type': 'application/json', ...(total == null ? {} : { 'Content-Range': `0-0/${total}` }) },
+});
 const photo = (name: string, source: string | null = 'bat_import', taken_at: string | null = at): Photo => ({
   id: `synthetic-${serial}-${name}`, image_url: `https://images.test/${serial}-${name}.jpg`, source, taken_at,
 });
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubEnv('TZ', 'UTC'); expect(new Date('2026-09-12T00:00:00Z').getHours()).toBe(0);
+  viewer.user = null; viewer.loading = false;
   fixture.vehicleId = `00000000-0000-4000-8000-${String(++serial).padStart(12, '0')}`;
   window.history.replaceState({}, '', `/vehicle/${fixture.vehicleId}`);
   rows = [photo('native')]; calls = []; fallbackRows = []; deniedFallback = false; reply = null; frames = [];
@@ -33,7 +39,7 @@ beforeEach(() => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       expect(init?.method ?? 'GET').toBe('GET'); calls.push(url);
       // A read that returns ai_scan_metadata goes through the view that strips withheld paths for untied viewers.
-      expect(url.pathname).toBe((url.searchParams.get('select') ?? '').includes('ai_scan_metadata')
+      expect(url.pathname).toBe(!url.searchParams.has('id') || (url.searchParams.get('select') ?? '').includes('ai_scan_metadata')
         ? '/rest/v1/vehicle_images_public' : '/rest/v1/vehicle_images');
       const special = reply?.(url); if (special) return (await special).clone();
       const fields = url.searchParams.get('select')!;
@@ -46,7 +52,10 @@ beforeEach(() => {
           return json(selected.map(row => Object.fromEntries(fields.split(',').map(field => [field, row[field as keyof Photo]]))));
         }
         expect(Object.fromEntries(url.searchParams)).toEqual({ select: fields, vehicle_id: `eq.${fixture.vehicleId}`,
-          is_duplicate: 'not.is.true', image_url: 'not.is.null', order: 'taken_at.asc.nullslast', limit: '3000' });
+          is_duplicate: 'not.is.true', image_url: 'not.is.null', order: 'taken_at.asc.nullslast,created_at.asc.nullslast,position.asc.nullslast,id.asc',
+          vehicle_image_gallery_eligible: 'eq.true', is_document: 'not.is.true', is_superseded: 'not.is.true',
+          limit: '1000', offset: '0' });
+        expect(new Headers(init?.headers).get('Prefer')).toContain('count=exact');
         // Return the existing projection only: source_url is intentionally unavailable to the viewer.
         return json(rows.map(row => Object.fromEntries(fields.split(',').map(field => [field, row[field as keyof Photo]]))));
       }
@@ -251,4 +260,219 @@ it.each(['pending', 'unavailable'])('read-status preserves the exact raw-URL min
 it('read-status retains a fresh URL-open resolved to a known photo with exact two-request demand', async () => {
   rows = [photo('known-url', 'user_upload')]; await mount(); await act(async () => openVehiclePhotoByUrl(rows[0].image_url));
   expect(view()).toEqual(expectedView(rows[0], `TAKEN${clock}`, 'OWNER UPLOAD')); expect(calls).toHaveLength(2);
+});
+
+const offsetOf = (url: URL) => Number(url.searchParams.get('offset'));
+const pageReply = (data: Photo[], cap: number) => (url: URL) => {
+  if (!indexRead(url)) return;
+  const offset = offsetOf(url);
+  return json(data.slice(offset, offset + cap), data.length);
+};
+
+it('opens a later capture in its full gallery, moves across both REST boundaries and retains the day', async () => {
+  rows = Array.from({ length: 2157 }, (_, i) => photo(String(i).padStart(4, '0'), 'library_recovery', i < 2000 ? at : null));
+  reply = pageReply(rows, 1000);
+  await open(rows[1000].id);
+  expect(view().text).toContain('1001 / 2157');
+  expect(view().text).toContain(date + ' — 2000 PHOTOS');
+  expect(view().original).toBe(rows[1000].image_url);
+  expect(calls.filter(indexRead).map(offsetOf).sort((a,b) => a-b)).toEqual([0, 1000, 2000]);
+  expect(calls.some(fallbackRead)).toBe(false);
+  await click('Previous photo');
+  expect(view().photoParam).toBe(rows[999].id);
+  await click('Next photo');
+  expect(view().photoParam).toBe(rows[1000].id);
+  await click('Next photo');
+  expect(view().photoParam).toBe(rows[1001].id);
+  await act(async () => openVehiclePhotoByUrl(rows[1999].image_url));
+  expect(view().photoParam).toBe(rows[1999].id);
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+  expect(view().original).toBe(rows[2000].image_url);
+  expect(view().text).toContain('2001 / 2157');
+  expect(view().text).not.toContain('PART OF');
+  expect(calls.filter(indexRead)).toHaveLength(3);
+  expect(atomsFor(rows[1000].id)).toHaveLength(1);
+});
+
+it('does not present a pending first page as the last capture or day total', async () => {
+  const wait = deferred();
+  rows = [photo('a'), photo('b'), photo('c')];
+  reply = url => indexRead(url) ? offsetOf(url) ? wait.promise : json(rows.slice(0, 2), 3) : undefined;
+  await open(rows[1].id);
+  expect(view().original).toBe(rows[1].image_url);
+  expect(view().text).toContain('Reading more photos');
+  expect(view().text).not.toMatch(/2 \/ 2|PART OF/);
+  expect(atomsFor(rows[1].id)).toHaveLength(1);
+  await act(async () => wait.resolve(json([rows[2]])));
+  expect(view().text).toContain('2 / 3');
+  expect(view().text).toContain(date + ' — 3 PHOTOS');
+  await click('Next photo');
+  expect(view().original).toBe(rows[2].image_url);
+});
+
+it.each(['refused', 'overlap', 'short'])('keeps a cited photo but refuses to skip a %s page, then retries cleanly', async problem => {
+  rows = [photo('a'), photo('b'), photo('c'), photo('d'), photo('e')];
+  const target = rows[4];
+  fallbackRows = [{ ...target, vehicle_id: fixture.vehicleId }];
+  const page = pageReply(rows, 2);
+  reply = url => indexRead(url) && offsetOf(url) === 2 ?
+    problem === 'refused' ? unavailable() : problem === 'overlap' ? json([rows[1],rows[2]]) : json([]) : page(url);
+  await open(target.id);
+  expect(view().original).toBe(target.image_url);
+  expect(view().text).toContain('Photo sequence incomplete');
+  expect(view().text).not.toMatch(/\d+ \/ \d+|PART OF|synthetic-private/);
+  expect(dialog().querySelector('[aria-label="Previous photo"]')).toBeNull();
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+  expect(view().photoParam).toBe(target.id);
+  reply = page;
+  const retry = Array.from(dialog().querySelectorAll('button')).find(b => b.textContent === 'Retry');
+  expect(retry).toBeTruthy();
+  await act(async () => retry!.click());
+  expect(view().text).toContain('5 / 5');
+  await click('Previous photo');
+  expect(view().photoParam).toBe(rows[3].id);
+  expect(calls.filter(indexRead).filter(r => offsetOf(r) === 0)).toHaveLength(2);
+});
+
+it('does not insert an individually readable citation into the vehicle gallery or its cache', async () => {
+  const separate = photo('cited');
+  rows = [photo('a'), photo('b')];
+  fallbackRows = [{ ...separate, vehicle_id: fixture.vehicleId }];
+  await open(separate.id);
+  expect(view().original).toBe(separate.image_url);
+  expect(view().text).not.toMatch(/\d+ \/ \d+|PART OF/);
+  expect(dialog().querySelector('[aria-label="Next photo"]')).toBeNull();
+  await act(async () => openVehiclePhoto(rows[0].id));
+  expect(view().text).toContain('1 / 2');
+  await click('Next photo');
+  expect(view().photoParam).toBe(rows[1].id);
+  expect(calls.filter(indexRead)).toHaveLength(1);
+});
+
+it('swipes between adjacent captures without navigating on pinch, vertical motion or a cancelled drag', async () => {
+  rows = [photo('a'), photo('b'), photo('c')];
+  await open(rows[1].id);
+  const surface = dialog().querySelector('.vp-photo-stage')!;
+  const point = (clientX: number, clientY: number, identifier = 1) => ({ clientX, clientY, identifier });
+  const drag = async (x: number, y: number, mode: 'single' | 'pinch' | 'cancel' = 'single') => {
+    await act(async () => {
+      const touch = (type: string, touches: object[], changedTouches: object[] = []) =>
+        surface.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches, changedTouches }));
+      touch('touchstart', [point(180, 90)]);
+      if (mode === 'pinch') touch('touchstart', [point(180, 90), point(200, 125, 2)]);
+      if (mode === 'cancel') touch('touchcancel', []);
+      touch('touchend', [], [point(x, y)]);
+    });
+  };
+  await drag(90, 90, 'pinch');
+  await drag(90, 90, 'cancel');
+  await drag(120, 185);
+  await drag(146, 90);
+  expect(view().photoParam).toBe(rows[1].id);
+  await drag(98, 91);
+  expect(view().photoParam).toBe(rows[2].id);
+  await drag(98, 91);
+  expect(view().photoParam).toBe(rows[2].id);
+  await drag(257, 99);
+  expect(view().photoParam).toBe(rows[1].id);
+  expect(calls.filter(indexRead)).toHaveLength(1);
+});
+
+it('waits for the viewer and discards a pending page when the viewer changes', async () => {
+  const wait = deferred();
+  const old = photo('private-old', 'iphoto');
+  const current = { ...old, image_url: photo('visible-now').image_url, source: 'bat_import' };
+  let first = true;
+  reply = url => {
+    if (!indexRead(url)) return;
+    if (offsetOf(url)) return wait.promise;
+    if (first) { first = false; return json([old], 2); }
+    return json([current]);
+  };
+  viewer.loading = true;
+  await open(old.id);
+  expectReadStatus(pendingText);
+  expect(calls).toHaveLength(0);
+  viewer.loading = false;
+  viewer.user = { id: 'one-viewer' };
+  await mount();
+  expect(view().original).toBe(old.image_url);
+  expect(view().text).toContain('Reading more photos');
+  viewer.user = null;
+  await mount();
+  expect(view().original).toBe(current.image_url);
+  await act(async () => wait.resolve(json([photo('late')])));
+  expect(view().original).toBe(current.image_url);
+  expect(view().text).toContain('1 / 1');
+  expect(view().text).not.toContain('OWNER ARCHIVE');
+  expect(atomsFor(old.id)).toHaveLength(2);
+});
+
+it('steps past repeats of one listing URL but returns to the exact citation across pages', async () => {
+  const first = photo('one', 'bat_import', null);
+  const a = photo('two', 'bat_import', null);
+  const b = { ...a, id: photo('cited').id };
+  const last = photo('third', 'bat_import', null);
+  rows = [first, a, last, b];
+  reply = pageReply(rows, 2);
+  await open(b.id);
+  expect(view().text).toContain('2 / 3');
+  expect(view().text).toContain('2 records share this URL');
+  expect(view().text).not.toMatch(/TAKEN|IMPORT CLOCK/);
+  expect(view().photoParam).toBe(b.id);
+  expect(atomsFor(b.id)).toHaveLength(1);
+  expect(atomsFor(a.id)).toHaveLength(0);
+  await click('Next photo');
+  expect(view().photoParam).toBe(last.id);
+  expect(view().text).not.toContain('records share');
+  await click('Previous photo');
+  expect(view().photoParam).toBe(b.id);
+  await click('Previous photo');
+  expect(view().photoParam).toBe(first.id);
+  await click('Next photo');
+  expect(view().photoParam).toBe(b.id);
+  await open(a.id);
+  expect(view().photoParam).toBe(a.id);
+  expect(atomsFor(a.id)).toHaveLength(1);
+  expect(calls.filter(indexRead)).toHaveLength(2);
+});
+
+it('preserves differing source, stamp and query strings and never groups personal captures', async () => {
+  const a = photo('listing');
+  rows = [
+    a, { ...a, id: 'synthetic-query', image_url: a.image_url + '?crop=1' },
+    { ...a, id: 'synthetic-other', source: 'external_import' },
+    { ...a, id: 'synthetic-later', taken_at: '2026-09-12T10:26:00Z' },
+    { ...a, id: 'synthetic-phone1', source: 'capture_relay_ios' },
+    { ...a, id: 'synthetic-phone2', source: 'capture_relay_ios' },
+  ];
+  await open();
+  expect(view().text).toContain('1 / 6');
+  for (const row of rows.slice(1)) {
+    await click('Next photo');
+    expect(view().photoParam).toBe(row.id);
+    expect(view().text).not.toContain('records share');
+  }
+});
+
+it('lets a failed display image reload without a new index read or a change of citation', async () => {
+  rows.push(photo('second'));
+  await open();
+  const fail = async () => {
+    const full = dialog().querySelector<HTMLImageElement>('img:not([aria-hidden])')!;
+    await act(async () => { full.dispatchEvent(new Event('error')); });
+  };
+  await fail();
+  expect(dialog().querySelector('[role="status"]')?.textContent).toBe('Image didn’t load.');
+  expect(view()).toMatchObject({ photoParam: rows[0].id, original: rows[0].image_url });
+  const button = [...dialog().querySelectorAll('button')].find(b => b.textContent === 'Reload image')!;
+  await act(async () => button.click());
+  expect(dialog().querySelector('[role="status"]')).toBeNull();
+  expect(view().images).toContain(rows[0].image_url);
+  expect(calls).toHaveLength(2);
+  await fail();
+  await click('Next photo');
+  expect(dialog().querySelector('[role="status"]')).toBeNull();
+  expect(view()).toMatchObject({ photoParam: rows[1].id, original: rows[1].image_url });
+  expect(calls).toHaveLength(3);
 });

@@ -105,7 +105,7 @@ describe('observation image source withdrawal', () => {
       limit: async () => ({ data: [{ id: 'photo', kind: 'media', content_text: 'Attached photo description',
         structured_data: { image_id: attached }, observed_at: '2026-11-01T12:00:00Z' }], error: null }),
     };
-    mocks.from.mockImplementation(name => name === 'vehicle_observations' ? observations : imageQuery);
+    mocks.from.mockImplementation(name => name === 'vehicle_observations_read' ? observations : imageQuery);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const container = document.createElement('div');
     const root = createRoot(container);
