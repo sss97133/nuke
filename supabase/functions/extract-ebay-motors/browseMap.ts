@@ -147,6 +147,17 @@ export function vinOf(a: Record<string, string>): { vin: string | null; modern: 
 }
 
 /**
+ * The VIN one dealer template prints in the description ("Vehicle Original VIN : WP0..."), for a listing whose VIN field
+ * says nothing. Only that label counts, only a 17-character VIN, and only when the text gives exactly one: a loose VIN in
+ * prose can be a donor's or another car's. Measured 2026-12-23: 59 of 327 sampled listings with an empty VIN field had it.
+ */
+export function labelledVin(text: string): { vin: string | null; modern: boolean } {
+  const found = new Set([...text.matchAll(/\bVehicle Original VIN\s*:\s*([A-Z0-9]+)\b/gi)].map((m) => m[1].toUpperCase()));
+  const vin = found.size === 1 ? [...found][0] : "";
+  return VIN17.test(vin) ? vinOf({ vin }) : { vin: null, modern: false };
+}
+
+/**
  * The VIN a listing may join an existing vehicle by, or null. A seller-typed VIN picks a vehicle only when it is strong
  * for the car's era: a 17-character VIN (VIN alphabet; a North American one, or one on a pre-1980 car, must pass its
  * check digit), or for a car before 1981 a chassis number of 8 to 16 characters. eBay's VIN field pads old chassis
@@ -237,7 +248,8 @@ export function toLanding(item: EbayItem, htmlToText: (h: string) => string, sou
   const price = priceOf(item);
   const seller = classifySeller(item, description);
   const images = imagesOf(item);
-  const vin = vinOf(a);
+  const field = vinOf(a);
+  const vin = field.vin ? field : labelledVin(description);
   const mileage = mileageOf(a);
   const trim = a["trim"] ?? null;
   const color = a["exterior color"] ?? a["color"] ?? null;
