@@ -1,4 +1,5 @@
 -- guardrail-allow(testimony-write): follow_retained_listing_source: lands a derived listing claim again as a keyed successor on the vehicle its source now sits on, and supersedes the old row (is_superseded / superseded_by). No value is changed and nothing is deleted.
+-- guardrail-allow(testimony-write): fold_held_vin_pairs: unchanged from 20261223060000; it closes the approved pair's merge_proposals row after merge_into_primary has merged it. Restated here only to change which rows hold a pair.
 --
 -- A listing claim (vehicle_observations, extraction_method 'retained_listing_property_projection_v1') is read from one source row, named in
 -- source_observation_id. merge_into_primary moves the source row to the surviving vehicle, but it must leave the claim on the duplicate: the
