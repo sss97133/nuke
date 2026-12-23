@@ -1610,7 +1610,7 @@ private struct PieceDetail: View {
                 }.buttonStyle(.plain).accessibilityIdentifier("piece.brand")
             }
             if credit.brand == nil { Text(credit.creditName).font(Edition.title) }
-            if let detail = credit.detail { Text(detail).font(.body) }
+            if let detail = credit.choiceDetail { Text(detail).font(.body) }
             if let quote = credit.citation {
                 Text(quote).font(.subheadline).foregroundStyle(Color.roomInkSoft)
                     .accessibilityIdentifier("piece.credit")

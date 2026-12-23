@@ -64,9 +64,29 @@ extension MagazineService {
             }
             return items.sorted { score($0) > score($1) }
         }
+        if current.subjects.count == 1, let wearer = current.subjects.first, !current.credits.isEmpty {
+            result.pieces = resolvingDuplicates(in:result.pieces,page:page,wearer:wearer.index)
+        }
         result.pieces = ranked(result.pieces)
         result.other = ranked(result.other)
         return result
+    }
+
+    // Presentation only. Preserve both records in the source page. A caption
+    // such as “Bottes” can repeat a photo annotation such as “boots”. Do not
+    // use this equivalence to link a wearer, SKU or occurrence in another issue.
+    private static func resolvingDuplicates(in pieces:[GarmentCredit],page:Int,wearer:Int) -> [GarmentCredit] {
+        let local = pieces.filter { $0.printedPage == page }
+        let houses = Dictionary(grouping:local) { normalized($0.brand) }
+        var omit = Set<UUID>()
+        for (house,items) in houses where !house.isEmpty && items.count == 2 {
+            guard let printed = items.first(where:{ $0.recordID != nil && $0.citation != nil }),
+                  let photo = items.first(where:{ $0.recordID == nil && $0.subjectIndex == wearer }),
+                  photo.itemBox == nil, photo.reference == nil,
+                  let noun = printed.simpleNoun, noun == photo.simpleNoun else { continue }
+            omit.insert(photo.id)
+        }
+        return pieces.filter { !omit.contains($0.id) }
     }
 
     enum PrintDirection {
@@ -111,6 +131,34 @@ extension MagazineService.GarmentCredit {
         var copy = self
         copy.shop = current.shop
         return copy
+    }
+
+    /// Only bare nouns or a single colour on an unverified image label.
+    /// A named design or a material stays a separate choice.
+    fileprivate var simpleNoun: String? {
+        var words = MagazineService.normalized(product).split(separator:" ")
+        if imageOnly, words.count == 2, let colour = words.first,
+           ["black","white","blue","red","brown","green","yellow","pink","grey","gray"].contains(colour) {
+            words.removeFirst()
+        }
+        guard words.count == 1 else { return nil }
+        switch words.first {
+        case "dress","robe": return "dress"
+        case "boots","bottes": return "boots"
+        case "coat","manteau": return "coat"
+        case "gloves","gants": return "gloves"
+        case "skirt","jupe": return "skirt"
+        case "jacket","veste": return "jacket"
+        case "sandals","sandales": return "sandals"
+        case "shirt","chemise": return "shirt"
+        case "necklace","collier": return "necklace"
+        default: return nil
+        }
+    }
+
+    var choiceDetail: String? {
+        if recordID != nil, let noun = simpleNoun, brand != nil { return noun.capitalized }
+        return detail
     }
 
     fileprivate var strength: Int {

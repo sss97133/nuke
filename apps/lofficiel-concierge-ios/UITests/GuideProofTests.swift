@@ -1663,6 +1663,8 @@ final class GuideProofTests: XCTestCase {
             let first = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH 'look.piece.'")).firstMatch
             XCTAssertTrue(first.wait(for:\.isHittable,toEqual:true,timeout:10))
             XCTAssertEqual(first.identifier,"look.piece." + item)
+            XCTAssertFalse(app.buttons["look.piece.black dress"].firstMatch.exists)
+            XCTAssertFalse(app.buttons["look.piece.boots"].firstMatch.exists)
             capture("Selected " + item)
             if item == "necklace" {
                 first.tap()

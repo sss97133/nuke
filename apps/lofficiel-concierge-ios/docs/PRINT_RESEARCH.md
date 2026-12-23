@@ -31,6 +31,7 @@ These two tools summarize **already public** index records locally. Anyone with 
 - A page match can be a mention, address, advertisement, fashion credit or image tag. Count an interior page once per canonical issue and number. Keep distinct covers. Mark failed or capped searches as partial.
 - The research index covers a subset of print references. An advertisement marker is an index classification. It cannot establish payment.
 - An item box can prioritize a piece. When only a person box is available, the press location orders choices. A unique wearer can narrow them. Unknown or overlapping wearers leave page credits available without assigning them to the person.
+- Near the neck, prioritize a necklace over a broader garment when no item box resolves the press. On a single wearer, a simple translated name can repeat the sole printed piece from that house. Show the printed version once, retain both records, and keep ambiguous, named, boxed or separately referenced choices distinct. Whole-page text beside an annotation is context only.
 - Follow explicit page directions. Use the actual photograph for the comparison and saving. The credit button opens the original wording.
 - A repeat credit links the same maker and product description from the garment records in another issue. It cannot establish a shared physical sample. A named runway match needs both house and product in the citation. A visual match is scoped to one witness and labelled as such. Follow the source before making a stronger attribution.
 
