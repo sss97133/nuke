@@ -4,7 +4,7 @@
 // deno-lint-ignore-file no-explicit-any
 export interface Write { table: string; op: string; values: any; id?: string }
 
-export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: any[]; failRead?: string; terminals?: Record<string, string | null> } = {}) {
+export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: any[]; rows?: Record<string, any[]>; failRead?: string; terminals?: Record<string, string | null> } = {}) {
   const writes: Write[] = [], refused: Write[] = [];
   const rpcs: { fn: string; args: any }[] = [];
   const clash = (vin: unknown, self?: string) => {
@@ -15,7 +15,7 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
   };
   const urlClash = (url: unknown) => url && vehicles.some((v) => v.discovery_url === url)
     ? { code: '23505', message: 'duplicate key value violates unique constraint "vehicles_discovery_url_unique"' } : null;
-  const rowsOf = (table: string): any[] => table === 'vehicles' ? vehicles : table === 'vehicle_events' ? opts.events ?? [] : [];
+  const rowsOf = (table: string): any[] => table === 'vehicles' ? vehicles : table === 'vehicle_events' ? opts.events ?? [] : opts.rows?.[table] ?? [];
   const from = (table: string) => {
     let op = 'select', values: any = null;
     const tests: ((r: any) => boolean)[] = [];
@@ -59,6 +59,9 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
           else if (name === 'eq') tests.push((r) => r[a[0]] === a[1]);
           else if (name === 'in') tests.push((r) => a[1].includes(r[a[0]]));
           else if (name === 'is') tests.push((r) => (r[a[0]] ?? null) === a[1]);
+          // SQL's three-valued logic: a NULL column is neither equal nor unequal.
+          else if (name === 'neq') tests.push((r) => r[a[0]] != null && r[a[0]] !== a[1]);
+          else if (name === 'not' && a[1] === 'is' && a[2] === null) tests.push((r) => r[a[0]] != null);
           else if (name === 'ilike') tests.push(() => false);
           return b;
         };

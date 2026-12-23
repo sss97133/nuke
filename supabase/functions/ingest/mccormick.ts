@@ -13,7 +13,7 @@ import type { ArchiveFetchOptions, ArchiveFetchResult } from "../_shared/archive
 interface Dependencies {
   supabase: any;
   archiveFetch: (url: string, options: ArchiveFetchOptions) => Promise<ArchiveFetchResult>;
-  matchVehicle: (data: any) => Promise<{ vehicleId: string; isNew: boolean }>;
+  matchVehicle: (data: any) => Promise<{ vehicleId: string | null; isNew: boolean }>;
   writeObservation: (supabase: any, input: ObservationInput) => Promise<WriteResult>;
 }
 
@@ -111,7 +111,7 @@ export async function ingestMcCormick(url: string, deps: Dependencies) {
   if (vinConflict) gate.issues.push(`vin_make_mismatch: ${vinConflict.basis} indicates ${vinConflict.expected}, claimed ${vinConflict.claimed}`);
   let vehicleId: string | null = null;
   if (gate.pass && !vinConflict && gate.cleaned.year && gate.cleaned.make && gate.cleaned.model) {
-    const prior = await deps.supabase.from("vehicles").select("id").eq("listing_url", normalizeListingUrl(canonical)!.normalized).limit(2);
+    const prior = await deps.supabase.from("vehicles").select("id").eq("listing_url", normalizeListingUrl(canonical)!.normalized).is("deleted_at", null).limit(2);
     if (prior.error) throw new Error("mccormicks_identity_lookup_unavailable");
     let resolutionIssue = prior.data?.length > 1 ? "mccormicks_ambiguous_listing_identity" : null;
     if (gate.cleaned.vin) {
@@ -124,7 +124,8 @@ export async function ingestMcCormick(url: string, deps: Dependencies) {
       const live = rows.filter((v: any) => !v.deleted_at && !v.merged_into_vehicle_id && v.status !== "merged");
       const owners = new Set([...live.map((v: any) => v.id), ...rows.map((v: any) => v.merged_into_vehicle_id).filter(Boolean)]);
       if (rows.length >= 51 || owners.size > 1) resolutionIssue = "mccormicks_ambiguous_vin_identity";
-      else if (rows.length && !live.length) resolutionIssue = "mccormicks_inactive_vin_identity";
+      // Only plainly deleted rows hold the number: the lot takes its own car without it (matchVehicle). A merged one stays unresolved.
+      else if (rows.length && !live.length && !rows.every((v: any) => v.deleted_at && !v.merged_into_vehicle_id && v.status !== "merged")) resolutionIssue = "mccormicks_inactive_vin_identity";
       const existing = live[0];
       if (existing && ((existing.year && Number(existing.year) !== Number(gate.cleaned.year))
         || (existing.make && normalizeMake(existing.make) !== gate.cleaned.make))) resolutionIssue = "mccormicks_vin_identity_conflict";
@@ -136,6 +137,7 @@ export async function ingestMcCormick(url: string, deps: Dependencies) {
         imageUrl: catalogOnly ? null : lot.image_urls[0] ?? null,
         imageUrls: catalogOnly ? [] : lot.image_urls, bodyStyle: gate.cleaned.body_style });
       vehicleId = match.vehicleId;
+      if (!vehicleId) gate.issues.push("mccormicks_deleted_listing_identity");
     }
   }
   const observations: Array<{ observation_id: string; snapshot_id: string; source_url: string; duplicate: boolean }> = [];
