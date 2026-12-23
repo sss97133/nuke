@@ -23,9 +23,10 @@
 .market-day__line--up, .market-day__line--up_slight { stroke: var(--success); }
 .market-day__line--down, .market-day__line--down_slight { stroke: var(--error); }
 .market-day__lot { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.market-day__lot--sold { stroke: var(--success); }
-.market-day__lot--unsold { stroke: var(--error); }
-.market-day__lot--open { stroke: var(--border); }
+.market-day__lot--met { stroke: var(--success); }
+.market-day__lot--unmet { stroke: var(--error); }
+.market-day__lot--no_reserve { stroke: var(--text-disabled); }
+.market-day__lot--open, .market-day__lot--open_no_reserve { stroke: var(--border); }
 .market-day__now { stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .market-day__clocks { display: flex; justify-content: space-between; color: var(--text-secondary); }
 
