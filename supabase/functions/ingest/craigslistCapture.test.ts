@@ -57,6 +57,7 @@ const op = (call: Call, name: string) => call.ops.find((o) => o[0] === name)?.[1
 const selectOf = (call: Call) => String(op(call, "select")?.[0] ?? "");
 
 interface World {
+  existingEventSeen?: string;
   vinHolder?: string | null; // another vehicle that holds the VIN
   holderLookupFails?: boolean;
   row?: Record<string, unknown>; // the vehicle row as it stands
@@ -77,6 +78,10 @@ function world(w: World = {}) {
       case "vehicle_observations":
         if (c.ops.some((o) => o[0] === "insert")) return { data: { id: "observation-1" } };
         return { data: w.duplicateObservation ? { id: "observation-0" } : null };
+      case "vehicle_events":
+        if (!w.existingEventSeen) return {};
+        if (op(c, "update")) return { data: [{ id: "event-1" }] };
+        return { data: [{ id: "event-1", metadata: { source_observed_at: w.existingEventSeen } }] };
       case "vehicles":
         if (c.ops.some((o) => o[0] === "update")) return {};
         if (selectOf(c) === "id") return w.holderLookupFails ? { error: { message: "boom" } } : { data: w.vinHolder ? [{ id: w.vinHolder }] : [] };
@@ -315,6 +320,45 @@ Deno.test("a capture-qualified post lands an active listing episode and marks th
     && JSON.stringify(op(c, "update")?.[0]) === JSON.stringify({ is_for_sale: true }));
   equal(forSale.length, 1);
   assert(landing.for_sale === "set" || landing.for_sale === "already", "the landing reports the for-sale outcome");
+});
+
+Deno.test("a delayed re-read reaches the listing change cursor without changing the observation or post clocks", async () => {
+  const w = world({ existingEventSeen: "2026-01-03T19:00:00.000Z", row: { asking_price: 6500 } });
+  const capture = { ...classic(), asking_price: 5900, source_capture: {
+    snapshot_id: "33333333-3333-4333-8333-333333333333", observed_at: "2026-01-04T01:02:03.000Z",
+  } };
+  const started = Date.now();
+  const landing = await landCraigslistCapture(
+    { supabase: w.client, writeObservation },
+    { vehicleId: VEHICLE, listingUrl: URL1, capture, written: WRITTEN },
+  );
+  const events = writes(w.calls, "vehicle_events", "update");
+  equal([events.length, landing.listing_event?.action, landing.price], [1, "updated", "changed"]);
+  const row = op(events[0], "update")?.[0] as Record<string, any>;
+  const applied = Date.parse(row.updated_at);
+  assert(applied >= started && applied <= Date.now(), "the fold consumes the time of this write");
+  equal(row.event_status, undefined);
+  equal([row.current_price, row.metadata.snapshot_id, row.metadata.observation_id], [5900, capture.source_capture.snapshot_id, "observation-1"]);
+  equal([row.metadata.source_observed_at, row.metadata.listing_updated_at, row.metadata.listing_posted_at],
+    [capture.source_capture.observed_at, capture.updated_at, capture.posted_at]);
+});
+
+Deno.test("an older capture cannot roll back the current vehicle price or put the vehicle back on sale", async () => {
+  const w = world({ existingEventSeen: "2026-01-05T00:00:00.000Z", row: { asking_price: 5900 } });
+  const capture = { ...classic(), asking_price: 6500, source_capture: {
+    snapshot_id: "33333333-3333-4333-8333-333333333333", observed_at: "2026-01-04T01:02:03.000Z",
+  } };
+  const landing = await landCraigslistCapture(
+    { supabase: w.client, writeObservation },
+    { vehicleId: VEHICLE, listingUrl: URL1, capture, written: WRITTEN },
+  );
+  equal([landing.observation, landing.listing_event?.action], ["written", "skipped"]);
+  equal(writes(w.calls, "vehicle_events", "update").length, 0);
+  equal([landing.price, landing.for_sale], [undefined, undefined]);
+  for (const call of writes(w.calls, "vehicles", "update")) {
+    const row = op(call, "update")?.[0] as Record<string, unknown>;
+    assert(!("asking_price" in row || "price" in row || "is_for_sale" in row), "stale listing changed the current offer");
+  }
 });
 
 Deno.test("through the real observation writer: the VIN is on the observation, in the evidence, and filled on the vehicle with provenance", async () => {

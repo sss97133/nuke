@@ -352,6 +352,10 @@ export async function landCraigslistCapture(
           // here, because its ended_at clock is fill-only in the writer and its correction belongs to the
           // episode supersession path, not to a capture re-read.
           event_status: "active",
+          // The live board scans (updated_at, id). A delayed capture can land after
+          // its source time has passed the cursor. Keep both seller clocks and the
+          // actual observation time in metadata, and advance the write clock here.
+          updated_at: new Date().toISOString(),
           ...(capture.asking_price != null ? { current_price: capture.asking_price } : {}),
           metadata: {
             source: "ingest", observation_id: result.observationId,
@@ -368,7 +372,7 @@ export async function landCraigslistCapture(
         // that fix, or cleared since, stayed is_for_sale=false forever: on 2026-12-05, 21,219 craigslist
         // vehicles held asking_price > 0 with is_for_sale=false, and vehicle_valuation_feed stamped every
         // one deal_gate_reason='no_active_ask'. Mirror landClassifiedListing: set it when not already set.
-        if (landing.listing_event.action !== "error") {
+        if (landing.listing_event.action !== "error" && landing.listing_event.action !== "skipped") {
           try {
             const { data, error } = await deps.supabase.from("vehicles").update({ is_for_sale: true })
               .eq("id", vehicleId).not("is_for_sale", "is", true).select("id");
@@ -396,7 +400,10 @@ export async function landCraigslistCapture(
         landing.errors.push(`listing event: ${landing.listing_event.error}`);
       }
     }
-    if (result.observationId && capture.asking_price != null && capture.asking_price > 0) {
+    // A rejected or superseded read is still testimony. Never project its price
+    // over the offer that won the event writer's source-clock check.
+    const rejected = landing.listing_event?.action === "skipped" || landing.listing_event?.action === "error";
+    if (!rejected && result.observationId && capture.asking_price != null && capture.asking_price > 0) {
       landing.price = await withTimeout(landAskingPrice(deps.supabase, {
         vehicleId, listingUrl, price: capture.asking_price,
         observedAt: capture.source_capture?.observed_at ?? new Date().toISOString(),
