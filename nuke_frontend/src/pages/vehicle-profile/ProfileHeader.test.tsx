@@ -153,6 +153,47 @@ it.each([true, false])('opens the dated Craigslist reports and keeps the amount 
   expect(document.body.textContent).not.toContain('$4,000');
 });
 
+it.each([true, false])('shows USD only for a dated ask with its own unit receipt (removed %s)', async removed => {
+  const { car, head, form } = classifiedFixture(removed);
+  const proof = 'a0b14222-7d82-4a46-9eb3-4629c8b88121';
+  head.price!.unit = 'USD';
+  head.priceLabel = removed ? 'Last ask' : 'Asking';
+  Object.assign(form.reports[0], { unit: 'USD', unit_observation_id: proof });
+  const result = classifiedAsk(fixture.read, { id: car, listing_url: form.url });
+  expect(result?.reports.map(r => r.unitObservation)).toEqual([proof, null]);
+  expect(result?.removed).toBe(removed);
+  await render();
+  expect(host.querySelector('.vp-header-sticky')?.textContent).toContain('$4,000');
+  await openPrice();
+  const panel = document.body.querySelector('.vp-ask-history')!;
+  expect(Array.from(panel.querySelectorAll('li strong')).map(el => el.textContent)).toEqual(['$4,000', '6,500']);
+  expect(panel.textContent?.includes('Sale outcome unknown')).toBe(removed);
+  expect(panel.textContent).toContain('USD');
+});
+
+it('requires a separate currency receipt on each dollar amount, including in the headline', () => {
+  const { car, head, form } = classifiedFixture(false);
+  const subject = { id: car, listing_url: form.url };
+  const proof = 'a0b14222-7d82-4a46-9eb3-4629c8b88121';
+  const unit = { unit: 'USD', unit_observation_id: proof };
+  const [first, earlier] = form.reports;
+  head.header_form = { ...form, reports: [first, { ...earlier, ...unit }] };
+  expect(classifiedAsk(fixture.read, subject)?.reports.map(r => r.unitObservation)).toEqual([null, proof]);
+  head.price!.unit = 'USD';
+  head.priceLabel = 'Asking';
+  expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  for (const change of [{ unit: 'USD' }, { unit_observation_id: proof }, { ...unit, unit: 'CAD' },
+    { ...unit, unit_observation_id: earlier.id }, { ...unit, unit_observation_id: first.id }]) {
+    head.header_form = { ...form, reports: [{ ...first, ...change }, earlier] };
+    expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  }
+  head.header_form = { ...form, reports: [{ ...first, ...unit }, { ...earlier, ...unit }] };
+  expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  head.header_form = { ...form, reports: [{ ...first, ...unit }, earlier] };
+  head.priceLabel = 'Asking · currency unrecorded';
+  expect(classifiedAsk(fixture.read, subject)).toBeNull();
+});
+
 it('rejects a different subject, stale price, borrowed date, wrong report or ambiguous removal', () => {
   const { car, head, form } = classifiedFixture(true);
   const subject = { id: car, listing_url: form.url.replace('www.', '') };

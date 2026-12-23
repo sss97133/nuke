@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 const fixture=vi.hoisted(()=>({ rpc:vi.fn(),from:vi.fn(),invoke:vi.fn(),single:vi.fn(),update:vi.fn() }));
 // The summary comes from vehicle_descriptions_read (fixture.single); every other call goes to fixture.rpc.
 vi.mock('../../lib/supabase',()=>({supabase:{rpc:async(name:string,args:any)=>{
@@ -196,8 +196,8 @@ describe('Craigslist text attached to the observed ask', () => {
   const priorId = '00000000-0000-4000-8000-000000000003';
   const url = 'https://www.craigslist.org/view/d/heading/ABcdEf123';
   const offer = { removed: false, url, post: '8123456', checked: '2026-12-23T00:00:00+00:00', reports: [
-    { id: sourceId, at: '2026-12-22T08:13:00+00:00', amount: 4000 },
-    { id: priorId, at: '2026-12-12T08:13:00+00:00', amount: 6500 },
+    { id: sourceId, at: '2026-12-22T08:13:00+00:00', amount: 4000, unitObservation: null },
+    { id: priorId, at: '2026-12-12T08:13:00+00:00', amount: 6500, unitObservation: null },
   ] };
   const latest = { ...entry, source_url: url, recorded_observed_at: offer.reports[0].at, extraction_method: 'html_parse',
     source_text_field: 'content_text', text: 'Hardtop $4,000. ' + 'Recent repairs. '.repeat(8) + 'Asking $6,500.' };
@@ -227,6 +227,16 @@ describe('Craigslist text attached to the observed ask', () => {
     expect(all[3].textContent).toContain(summary);
     expect(fixture.rpc).toHaveBeenCalledTimes(1);
     expect(fixture.update).not.toHaveBeenCalled();
+  });
+  it('uses the unit of the matching text version without changing the quoted words', async () => {
+    const [current, previous] = offer.reports;
+    await render(false, '', { ...offer, reports: [
+      { ...current, unitObservation: '00000000-0000-4000-8000-000000000005' }, previous,
+    ] });
+    const all = container.querySelectorAll('.vp-listing-report');
+    expect(all[0].querySelector('summary')?.textContent).toContain('Ask $4,000');
+    expect(all[1].querySelector('summary')?.textContent).toContain('Ask 6,500');
+    expect(all[0].textContent).toContain(latest.text);
   });
   it('gives an explicit citation priority over the header price', async () => {
     await render(false, '#listing-' + priorId, offer);
