@@ -18,6 +18,33 @@ begin
   end if;
 end $guard$;
 
+
+-- The live resolver ranks all eligible reports but historically only carried
+-- the winner's key through computed. Reuse its exact population and ranking.
+-- Refuse a changed projection before touching any object. Preserve the existing
+-- function, grants, manual decisions, parent lock and idempotent replay.
+do $check_fold$
+declare
+  f text := pg_get_functiondef('public.detect_field_conflicts(uuid)'::regprocedure);
+  anchor text;
+begin
+  foreach anchor in array array[
+    'count(*) FILTER (WHERE r.field_value <> r.best_value)::integer AS conflicting,',
+    'supporting_count,conflicting_count,all_values,source_observation_id,as_of_at)',
+    'supporting, conflicting, all_values, id, v_as_of',
+    'conflicting_count = EXCLUDED.conflicting_count,',
+    'OR vehicle_field_consensus.all_values IS DISTINCT FROM EXCLUDED.all_values'
+  ] loop
+    if length(f) - length(replace(f,anchor,'')) <> length(anchor) then
+      raise exception 'Decision history requires the ranked listing fold, projection changed';
+    end if;
+  end loop;
+  if position('supporting_observation_ids' in f) > 0 then
+    raise exception 'Listing fold already supplies supporting keys, recheck decision history';
+  end if;
+end $check_fold$;
+
+
 insert into public.image_pipeline_stages
   (stage, producer, required_version, required, uses_model, description)
 values ('decision_checkpoint','capture_decision_checkpoint',1,false,false,
@@ -315,6 +342,13 @@ with receipts as materialized (
     reviews.review_ids,
     case when d.before_state->>'method' = 'unresolved' or d.after_state->>'method' = 'unresolved'
             then jsonb_build_object('status','missing_comparison')
+         when cardinality(reviews.review_ids)>0 and exists (
+           select from (values (d.before_state,false),(d.after_state,true)) state(s,is_new)
+           where coalesce((s->>'supporting')::int,0) + coalesce((s->>'conflicting')::int,0)
+             > (select count(distinct x.observation_id) from public.vehicle_decision_basis x
+                 where x.decision_id = d.decision_id
+                 and cardinality(case when state.is_new then x.new_roles else x.old_roles end)>0)
+         ) then jsonb_build_object('status','incomplete_basis')
          when reviews.n > 1 then jsonb_build_object('status','conflicting_reviews')
          else public.decision_loss_change(d.field_name,d.before_state->>'value',
                   d.after_state->>'value',reviews.answer) end as decision_value
@@ -365,6 +399,37 @@ grant execute on function public.image_decision_history(uuid), public.decision_l
   to service_role;
 comment on function public.image_decision_history(uuid) is
   'Private. Decision loss reduction vs later user verification, positive is better. Never sum over photos. List cost is not spend. No causal savings or payment inferred.';
+
+-- These typed vectors transport keys to the decision trigger. Its normalized
+-- basis holds the foreign keys. A legacy row is enriched on its next real
+-- change. Replaying an untouched row must not invent a decision at deployment.
+do $extend_fold$
+declare f text := pg_get_functiondef('public.detect_field_conflicts(uuid)'::regprocedure);
+begin
+  f := replace(f,'count(*) FILTER (WHERE r.field_value <> r.best_value)::integer AS conflicting,',
+    $projection$count(*) FILTER (WHERE r.field_value <> r.best_value)::integer AS conflicting,
+      array_agg(r.id order by r.id) filter (where r.field_value = r.best_value) as agreeing_ids,
+      coalesce(array_agg(r.id order by r.id) filter (where r.field_value <> r.best_value),'{}'::uuid[]) as dissenting_ids,$projection$);
+  f := replace(f,'supporting_count,conflicting_count,all_values,source_observation_id,as_of_at)',
+    'supporting_count,conflicting_count,all_values,source_observation_id,as_of_at,supporting_observation_ids,conflicting_observation_ids)');
+  f := replace(f,'supporting, conflicting, all_values, id, v_as_of',
+    'supporting, conflicting, all_values, id, v_as_of, agreeing_ids, dissenting_ids');
+  f := replace(f,'conflicting_count = EXCLUDED.conflicting_count,',
+    $projection$conflicting_count = EXCLUDED.conflicting_count,
+      supporting_observation_ids = EXCLUDED.supporting_observation_ids,
+      conflicting_observation_ids = EXCLUDED.conflicting_observation_ids,$projection$);
+  f := replace(f,'OR vehicle_field_consensus.all_values IS DISTINCT FROM EXCLUDED.all_values',
+    $projection$OR vehicle_field_consensus.all_values IS DISTINCT FROM EXCLUDED.all_values
+        OR (cardinality(vehicle_field_consensus.supporting_observation_ids) > 0 AND
+          (vehicle_field_consensus.supporting_observation_ids,vehicle_field_consensus.conflicting_observation_ids)
+          IS DISTINCT FROM (EXCLUDED.supporting_observation_ids,EXCLUDED.conflicting_observation_ids))$projection$);
+  execute f;
+end $extend_fold$;
+comment on column public.vehicle_field_consensus.supporting_observation_ids is
+  'Ranked reports agreeing with the winner, including the winner. Legacy rows may lack keys until the next material change. The decision basis retains typed edges.';
+comment on column public.vehicle_field_consensus.conflicting_observation_ids is
+  'Ranked reports disagreeing with the winner. Legacy rows may lack keys until the next material change. The decision basis retains typed edges.';
+
 
 -- Install last. The filing checkpoint precedes the a06/a07 landing triggers.
 create trigger capture_field_decision after insert or update or delete on public.vehicle_field_consensus
