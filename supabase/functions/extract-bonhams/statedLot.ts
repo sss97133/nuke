@@ -88,7 +88,7 @@ export async function landStatedCar(db: Db, vehicleId: string, lots: BonhamsLot[
   let heldBy: string | null = null;
   const vin = fields.vin;
   if (vin && blank("vin")) {
-    const other = await db.from("vehicles").select("id").eq("vin", vin).neq("id", vehicleId).neq("status", "merged").limit(1);
+    const other = await db.from("vehicles").select("id").eq("vin", vin).neq("id", vehicleId).or("status.is.null,status.neq.merged").limit(1);
     if (other.error) throw new Error("bonhams_stated_vin_lookup_failed");
     heldBy = other.data?.[0]?.id ?? null;
     if (heldBy) delete fields.vin;
