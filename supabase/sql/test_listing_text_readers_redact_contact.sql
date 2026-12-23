@@ -151,6 +151,9 @@ DO $$ DECLARE t text; BEGIN
       'VIN' || E'\n' || '702-555-0142', 'ask for chassis, 702-555-0142', 'clean title 702 555 0142', 'a@b.invalid', 'a.b+c@mail.b.invalid', 'VIN (702) 555-0142'] LOOP
     ASSERT public.text_redact_contact(t) LIKE '%[contact through Nuke]%' AND public.text_redact_contact(t) !~ '0142|@', 'contact masked: ' || t;
   END LOOP;
+  -- The shape the API endpoints send: one array for a whole page, holding objects, a null and an empty object.
+  ASSERT public.jsonb_redact_contact('[{"vin":"7025550148","note":"call 702-555-0142"},null,{}]')
+    = '[{"vin":"7025550148","note":"call [contact through Nuke]"},null,{}]', 'a page of captured data keeps its length, order and vins';
   ASSERT public.jsonb_redact_contact('{"vin":"7025550148","serial":7025550148,"tel_vin":"7025550142","u":"https://x.invalid/p@2x.jpg"}')
        = '{"vin":"7025550148","serial":7025550148,"tel_vin":"[contact through Nuke]","u":"https://x.invalid/p@2x.jpg"}', 'keys: identifiers kept, a contact key is not skipped';
 END $$;
