@@ -1304,8 +1304,8 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
         }
       }
 
-      // Try year/make/model fuzzy match (lower confidence)
-      if (!vehicleId && hints.year && hints.make) {
+      // Try year/make/model fuzzy match (lower confidence). Never when the VIN names a deleted vehicle: any other car is a guess.
+      if (!vehicleId && !deletedHolder && hints.year && hints.make) {
         const { data: fuzzyMatches } = await supabase
           .from("vehicles")
           .select("id")
@@ -1327,7 +1327,7 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
         }
       }
 
-      // A URL or fuzzy match may still land on the deleted holder: leave the observation unresolved and say who holds the VIN.
+      // A URL match may still land on the deleted holder: leave the observation unresolved and say who holds the VIN.
       if (deletedHolder && (!vehicleId || vehicleId === deletedHolder)) {
         vehicleId = undefined;
         vehicleMatchConfidence = 0;

@@ -148,13 +148,17 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
   if (vehicleId && strong && (opts.source ?? "ebay-browse-api") === "ebay-browse-api") {
     // A summary may already have linked the item before getItem reveals the seller's VIN.
     // Keep that link. A second live holder blocks derived fields even on observation replay.
-    const held = await supabase.from("vehicles").select("id").in("vin", strong.keys)
+    // A deleted holder is no rival: it only keeps the VIN off this vehicle's column, as on the capture that linked the item.
+    const held = await supabase.from("vehicles").select("id,status,deleted_at").in("vin", strong.keys)
       .or("status.is.null,status.neq.merged").limit(3);
     if (held.error || !Array.isArray(held.data)) {
       holdFields = true;
       rep.errors.push(`linked vin lookup ${landing.listingKey}: ${held.error?.message ?? "missing result"}`);
     } else {
-      otherHolders = held.data.map((r: { id: string }) => r.id).filter((id: string) => id !== vehicleId);
+      const others = held.data.filter((r: any) => r.id !== vehicleId);
+      const isDead = (r: any) => !!r.deleted_at || r.status === "deleted";
+      otherHolders = others.filter((r: any) => !isDead(r)).map((r: any) => r.id);
+      if (!otherHolders.length) deletedHolder = others.find(isDead)?.id ?? null;
       if (otherHolders.length) {
         holdFields = true;
         rep.linked_vin_conflicts = (rep.linked_vin_conflicts ?? 0) + 1;
