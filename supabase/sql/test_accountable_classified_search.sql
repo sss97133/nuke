@@ -16,7 +16,7 @@ CREATE TABLE scenarios AS
          ELSE 'https://local.craigslist.org/cto/d/heading/'||(8123450+i)||'.html' END AS url,
     CASE WHEN i IN (2,3) THEN '9123456' ELSE (8123450+i)::text END AS native,
     CASE WHEN i IN (2,3) THEN 5500 ELSE 6500 END AS ask, false AS changed, NULL::text AS wording,
-    NULL::text AS fault, NULL::text AS ad
+    NULL::text AS fault, NULL::text AS ad, NULL::int AS lagged
   FROM generate_series(1,28) AS g(i);
 
 -- Model feed inputs with read-only projections of a single synthetic scenario
@@ -44,11 +44,12 @@ CREATE VIEW vehicles AS SELECT car AS id, CASE WHEN i=26 THEN 'Runs strong' END 
   CASE WHEN changed AND i=24 THEN 'https://www.craigslist.org/view/d/other/ZZZ123' ELSE replace(url,'www.','') END AS listing_url,
   NOT(changed AND i=16) AS is_public, CASE WHEN changed AND i=15 THEN now() END AS deleted_at,
   NULL::uuid AS merged_into_vehicle_id, CASE WHEN changed AND i=17 THEN 'non_vehicle_item' END AS listing_kind,
-  true AS is_for_sale, ask::numeric AS asking_price FROM scenarios;
+  true AS is_for_sale, CASE WHEN fault='vehicle_sold' THEN 'sold' ELSE 'available' END AS sale_status,
+  CASE WHEN fault='vehicle_price' THEN 2500 ELSE ask END::numeric AS asking_price FROM scenarios;
 
 CREATE VIEW vehicle_valuation_feed AS SELECT car AS vehicle_id,CASE WHEN i>=25 THEN 1999 ELSE 1989 END AS year,'Ford'::text AS make,'Test 4x4'::text AS model,
-  NULL::text AS "trim", NULL::int AS mileage, ask::numeric AS display_price, ask::numeric AS asking_price,
-  true AS is_for_sale, NULL::text AS sale_status, source AS discovery_source, NULL::text AS city,
+  NULL::text AS "trim", NULL::int AS mileage, coalesce(lagged, ask)::numeric AS display_price, ask::numeric AS asking_price,
+  true AS is_for_sale, 'available'::text AS sale_status, source AS discovery_source, NULL::text AS city,
   CASE WHEN i=1 THEN 'MO' ELSE 'AZ' END AS state, NULL::text AS listing_location,
   CASE WHEN i NOT IN (2,3) THEN 'https://img.example/photo.jpg' END AS primary_image_url, i NOT IN (2,3) AS has_photos,
   NULL::numeric AS nuke_estimate, NULL::numeric AS deal_score, NULL::text AS deal_score_label, i::numeric AS feed_rank_score,
@@ -60,14 +61,14 @@ CREATE VIEW vehicle_place_search AS
 CREATE VIEW vehicle_events AS SELECT episode AS id, car AS vehicle_id, source AS source_platform, url AS source_url,
   native AS source_listing_id, now() AS started_at, CASE WHEN changed AND i=14 THEN now() END AS ended_at,
   CASE WHEN changed AND i=13 THEN now() END AS sold_at, now() AS created_at,
-  CASE WHEN changed AND i=20 THEN 9000 ELSE ask END::numeric AS current_price,
-  'listing'::text AS event_type, CASE WHEN changed AND i=12 THEN 'ended' ELSE 'active' END AS event_status,
+  CASE WHEN (changed AND i=20) OR fault='event_price' THEN 9000 ELSE ask END::numeric AS current_price,
+  'listing'::text AS event_type, CASE WHEN (changed AND i=12) OR fault='closed' THEN 'ended' ELSE 'active' END AS event_status,
   CASE WHEN fault IS NOT NULL THEN jsonb_build_object(
     'observation_id', CASE fault WHEN 'moved' THEN md5('wrong')::uuid::text WHEN 'bad_pointer' THEN 'bad'
                       WHEN 'lost' THEN NULL ELSE md5('report'||i)::uuid::text END,
     'snapshot_id', md5('new-snapshot')::uuid) END AS metadata FROM scenarios;
 CREATE VIEW classified_asks_live AS SELECT car AS vehicle_id, episode AS event_id, source AS source_platform,
-  ask::numeric AS current_price,CASE WHEN fault IS NOT NULL THEN now()-interval '1 minute'
+  CASE WHEN fault='board_price' THEN 2700 ELSE ask END::numeric AS current_price,CASE WHEN fault IS NOT NULL THEN now()-interval '1 minute'
     ELSE '2026-12-01 10:00+00'::timestamptz-interval '1 minute'*i END AS witnessed_at,
   CASE WHEN fault IS NOT NULL AND fault<>'lost' THEN md5('report'||i)::uuid END AS observation_id,
   CASE WHEN changed AND i=19 THEN now() ELSE now()+interval '1 day' END AS live_until FROM scenarios;
@@ -139,6 +140,8 @@ RESET ROLE;
 \ir ../migrations/20261223025051_classified_repair_evidence.sql
 \ir ../migrations/20261223034444_classified_current_seller_text.sql
 \ir ../migrations/20261223034444_classified_current_seller_text.sql
+\ir ../migrations/20261223045311_classified_price_snapshot.sql
+\ir ../migrations/20261223045311_classified_price_snapshot.sql
 -- Even a caller otherwise using generic plans should see the identical
 -- results across changes of scope. The local mode must leave with the reader.
 SET plan_cache_mode = force_generic_plan;
@@ -489,7 +492,70 @@ BEGIN
   UPDATE scenarios SET fault=NULL, wording=NULL, ad=NULL WHERE i=1;
 END $$;
 
+-- Simulate independent refreshes. The valuation fold sees the current ask
+-- before the clean-price snapshot catches up. Do not query the network.
+UPDATE scenarios SET ask=4000, lagged=6500, fault='current',
+  ad='Runs and drives. Asking $6,500.', wording='Runs and drives. Asking $8,500.' WHERE i=1;
+UPDATE scenarios SET ask=6500, lagged=4400, fault='current', ad='Runs and drives. Asking $6,500.' WHERE i=25;
+UPDATE scenarios SET ask=5200, lagged=7800, fault='current', ad='Runs and drives.' WHERE i=27;
+UPDATE scenarios SET ask=6200, lagged=5000, fault='current', ad='Runs and drives.' WHERE i=11;
+UPDATE scenarios SET lagged=4500 WHERE i IN (2,3);
+UPDATE scenarios SET lagged=3600, source='other' WHERE i=26;
+REFRESH MATERIALIZED VIEW public.mv_vehicle_search_feed;
+
+DO $$
+DECLARE r record; reason text;
+BEGIN
+  SET LOCAL ROLE anon;
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(
+    3500,4500,NULL,1989,1989,NULL,true,true,10,0,'MO','rank',false,NULL,true);
+  IF r.display_price IS DISTINCT FROM 4000 OR r.asking_price IS DISTINCT FROM 4000
+    OR r.negotiation_phrase IS DISTINCT FROM 'Asking $6,500'
+    OR r.condition_field IS DISTINCT FROM 'vehicle_observations.content_text'
+    OR r.price_source IS DISTINCT FROM 'asking_price' OR r.cohort_median_price IS DISTINCT FROM 4000
+    THEN RAISE EXCEPTION 'Lost the new offer or the old amount in the current ad %', r; END IF;
+  IF EXISTS (SELECT FROM public.run_saved_vehicle_search('cheap-running-5k-7k',100,0)
+             WHERE vehicle_id IN (md5('car1')::uuid, md5('car2')::uuid, md5('car3')::uuid, md5('car11')::uuid))
+    THEN RAISE EXCEPTION 'Prior price or unsupported replacement entered the saved search'; END IF;
+
+  -- Two prices cross opposite boundaries. Compute both page order and the
+  -- comparison across both records, even with one result per page.
+  FOR pos IN 0..1 LOOP
+    SELECT * INTO STRICT r FROM public.search_vehicles_in_band(
+      5000,7000,ARRAY['craigslist'],1999,1999,NULL,true,true,1,pos,NULL,'lowest',false,NULL,true);
+    IF r.display_price IS DISTINCT FROM (CASE WHEN pos=0 THEN 5200 ELSE 6500 END)
+       OR r.total_count IS DISTINCT FROM 2 OR r.cohort_n IS DISTINCT FROM 2
+       OR r.cohort_median_price IS DISTINCT FROM 5850 OR r.price_vs_cohort_median IS DISTINCT FROM r.display_price-5850
+       OR r.negotiation_phrase IS NOT NULL
+       THEN RAISE EXCEPTION 'Wrong price compared or sorted %', r; END IF;
+  END LOOP;
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(
+    3600,3600,ARRAY['other'],NULL,NULL,NULL,false,false,1,0,NULL,'rank',false,NULL,false);
+  IF r.display_price IS DISTINCT FROM 3600 OR r.asking_price IS DISTINCT FROM 6500
+    THEN RAISE EXCEPTION 'Changed another source'; END IF;
+  RESET ROLE;
+
+  -- Unfiltered browsing cannot pick a new price from an unverified capture.
+  FOREACH reason IN ARRAY ARRAY[NULL,'empty','lost','price','moved','post','private','withdrawn','board_price',
+                                 'vehicle_price','event_price','vehicle_sold','closed'] LOOP
+    UPDATE scenarios SET fault=reason, ad=CASE WHEN reason IS DISTINCT FROM 'empty' THEN 'Runs and drives.' END WHERE i=1;
+    SET LOCAL ROLE anon;
+    IF EXISTS (SELECT FROM public.search_vehicles_in_band(
+      NULL,NULL,NULL,1989,1989,NULL,false,false,20,0,'MO','rank',false,NULL,false))
+      THEN RAISE EXCEPTION 'Replaced display price on partial evidence %', reason; END IF;
+    RESET ROLE;
+  END LOOP;
+  UPDATE scenarios SET fault='current', ask=4100 WHERE i=1;
+  SET LOCAL ROLE anon;
+  IF EXISTS (SELECT FROM public.search_vehicles_in_band(
+    NULL,NULL,NULL,1989,1989,NULL,false,false,20,0,'MO','rank',false,NULL,false))
+    THEN RAISE EXCEPTION 'Stale ask qualified before the feed caught up'; END IF;
+  RESET ROLE;
+END $$;
+
 RESET plan_cache_mode;
+\ir ../rollbacks/20261223045311_classified_price_snapshot_down.sql
+\ir ../rollbacks/20261223045311_classified_price_snapshot_down.sql
 \ir ../rollbacks/20261223034444_classified_current_seller_text_down.sql
 \ir ../rollbacks/20261223034444_classified_current_seller_text_down.sql
 \ir ../rollbacks/20261223025051_classified_repair_evidence_down.sql
