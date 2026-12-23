@@ -25,13 +25,14 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { cleanVehicleFields, stripHtmlTags, containsHtml } from "../_shared/pollutionDetector.ts";
 import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { normalizeListingUrlKey } from "../_shared/listingUrl.ts";
-import { resolveExistingVehicleId, discoveryUrlIlikePattern, followMergeTerminal } from "../_shared/resolveVehicleForListing.ts";
+import { resolveExistingVehicleId, discoveryUrlIlikePattern } from "../_shared/resolveVehicleForListing.ts";
 import { writeObservation } from "../_shared/observationWriter.ts";
 import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
 import { chassisFromLotUrl, pickChassis } from "./lotPage.ts";
 import { identityConflict } from "../_shared/identityMatch.ts";
 import { EXISTING_COLUMNS, updateFields } from "./updateFields.ts";
 import { recordRevision } from "../_shared/revision.ts";
+import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin, vinClashHolder } from "../_shared/vinHolder.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import {
   bonhamsLotPageUrl, type LotPage, parseLotPage, type SellerAssessment, SELLER_ASSESSMENT_VERSION, sellerAssessmentConditionScore,
@@ -1278,7 +1279,7 @@ async function landLotPage(
 
 // ─── Save to database ───────────────────────────────────────────────────────
 
-async function saveVehicle(
+export async function saveVehicle(
   supabase: ReturnType<typeof createClient>,
   extracted: ExtractionResult,
   vehicleId?: string,
@@ -1348,36 +1349,24 @@ async function saveVehicle(
     }
   }
 
-  // Also check by VIN
+  // The lot's vehicle may be a merged-away duplicate (write to its keeper) or deleted (write nothing to it); without one, by VIN.
   // Fast path: a chassis number is not unique across makes, so only a full 17-character VIN may join two lots.
   const fullVin = [extracted.vin, extracted.chassis_number].find((v) => v && /^[A-HJ-NPR-Z0-9]{17}$/i.test(v)) ?? null;
-  const lookupVin = opts.fast ? fullVin : extracted.vin;
-  if (!targetId && lookupVin) {
-    try {
-      const { data: byVin } = await supabase
-        .from("vehicles")
-        .select("id")
-        .eq("vin", lookupVin.toUpperCase())
-        .limit(1)
-        .maybeSingle();
-      if (byVin?.id) targetId = byVin.id;
-    } catch (e: any) {
-      console.warn(`[Bonhams] VIN lookup failed (non-fatal): ${e.message}`);
-    }
+  const target = await liveTarget(supabase, targetId, opts.fast ? fullVin : extracted.vin);
+  targetId = target.id;
+  if (target.deleted) {
+    await reportDeletedTarget(supabase, { url: extracted.url, raised_by: "extract-bonhams", vehicle_id: target.deleted });
+    return { vehicleId: null, action: "refused", qualityScore: gateResult.score, issues: [`lot_on_deleted_vehicle: ${target.deleted}`] };
   }
-
-  // A VIN hit (or a caller's vehicleId) may name a merged-away duplicate: write to the vehicle it was merged into.
-  targetId = await followMergeTerminal(supabase, targetId);
 
   let action: string;
 
   // Fast path (Typesense lander): a VIN/chassis that another vehicle already holds is resolved, not thrown.
   // A full 17-character VIN names the same car, so the lot links to that vehicle; a short chassis number is not
   // unique across makes, so the lot keeps its own vehicle without the vin column (the chassis stays in origin_metadata).
-  const vinClash = (msg: string): string | null => {
-    const m = msg.match(/VIN .* already exists on vehicle ([0-9a-f-]{36})/i);
-    return opts.fast && m ? m[1] : null;
-  };
+  const vinClash = (msg: string): string | null => opts.fast ? vinClashHolder(msg) : null;
+  // In both paths, a VIN only a deleted vehicle holds never moves the lot there: the lot lands without the vin column.
+  let heldVin: { vin: string; heldBy: string } | null = null;
   action = "updated";
   // Identity guard: a lot may only update the vehicle it is (same sale and lot), or one whose identity does not contradict
   // it. A different car is refused before anything is written and raised as a revision item; on another lot's vehicle the
@@ -1406,6 +1395,12 @@ async function saveVehicle(
     // auction date would replace a sale another lot recorded. The vehicles_guard_sale_fields trigger enforces the same.
     if (extracted.auction_status !== "sold") { delete g0.update.sale_price; delete g0.update.sale_date; delete g0.update.sale_status; }
     let { error } = await supabase.from("vehicles").update(g0.update).eq("id", targetId);
+    const dead = error && g0.update.vin ? await deletedVinHolder(supabase, error, g0.update.vin) : null;
+    if (dead) {
+      heldVin = { vin: g0.update.vin, heldBy: dead };
+      delete g0.update.vin;
+      ({ error } = await supabase.from("vehicles").update(g0.update).eq("id", targetId));
+    }
     const other = error ? vinClash(error.message) : null;
     if (error && other) {
       if (fullVin) {
@@ -1420,7 +1415,13 @@ async function saveVehicle(
     if (error) throw new Error(`Vehicle update failed: ${error.message}`);
     console.log(`[Bonhams] ${action} vehicle: ${targetId}`);
   } else {
-    let ins = await supabase.from("vehicles").insert(opts.fast && extracted.non_vehicle_item ? { ...vehicleData, listing_kind: "non_vehicle_item" } : vehicleData).select("id").maybeSingle();
+    const row = opts.fast && extracted.non_vehicle_item ? { ...vehicleData, listing_kind: "non_vehicle_item" } : vehicleData;
+    let ins = await supabase.from("vehicles").insert(row).select("id").maybeSingle();
+    const dead = ins.error && vehicleData.vin ? await deletedVinHolder(supabase, ins.error, vehicleData.vin) : null;
+    if (dead) {
+      heldVin = { vin: vehicleData.vin, heldBy: dead };
+      ins = await supabase.from("vehicles").insert({ ...row, vin: null }).select("id").maybeSingle();
+    }
     const other = ins.error ? vinClash(ins.error.message) : null;
     if (ins.error && other) {
       if (fullVin) {
@@ -1441,6 +1442,8 @@ async function saveVehicle(
     return { vehicleId: null, action: "failed", qualityScore: gateResult.score, issues: ["no_vehicle_id"] };
   }
 
+  if (heldVin) await reportHeldVin(supabase, { url: extracted.url, raised_by: "extract-bonhams", ...heldVin, vehicle_id: targetId });
+
   // Fire-and-forget observation write
   {
     const obsFields: Record<string, any> = {};
@@ -1454,6 +1457,7 @@ async function saveVehicle(
       vehicleId: targetId,
       source: { platform: "bonhams", url: extracted.url, trustScore: 0.9, sourceIdentifier: extracted.event_key },
       fields: obsFields,
+      ...heldVinObservation(heldVin?.vin),
       observationKind: extracted.sale_price ? "sale_result" : "listing",
       extractionMethod: opts.method ?? "json_ld_parse",
       observedAt: opts.observedAt,

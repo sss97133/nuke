@@ -52,6 +52,9 @@ async function run(body: unknown, scenario: string, token = "test-key") {
       return response(scenario === "duplicate" || (scenario === "race" && observationReads === 2) ? [{ id: UUID }] : []);
     }
     if (url.pathname.endsWith("analysis-engine-coordinator")) return response({ success: true });
+    // One deleted vehicle holds the VIN; one other car shares the year and make.
+    if (scenario === "vin_on_deleted" && url.pathname.endsWith("/vehicles")) return response(url.searchParams.has("vin")
+      ? [{ id: "20000000-0000-0000-0000-000000000002", status: "inactive", deleted_at: "2026-03-10T00:00:00Z", merged_into_vehicle_id: null }] : [{ id: UUID }]);
     throw new Error(`unexpected request ${url.pathname}`);
   };
   try {
@@ -89,6 +92,14 @@ Deno.test("failed transactional dependency admission cannot report a successful 
   const r = await run({ ...input, defer_analysis: false }, "work_admission_failed");
   assert(r.status === 500 && r.data.success !== true && !r.data.observation_id);
   assert(!r.calls.some(call => call.path.endsWith("analysis-engine-coordinator")));
+});
+Deno.test("a VIN held only by a deleted vehicle leaves the observation unresolved, never on a car of the same year and make", async () => {
+  const { vehicle_id: _, ...hinted } = input;
+  const r = await run({ ...hinted, vehicle_hints: { vin: "1ABCD12E3FG100001", year: 1993, make: "Chevrolet" } }, "vin_on_deleted");
+  assert(r.status === 200, JSON.stringify(r.data));
+  const insert = r.calls.find(call => call.method === "POST" && call.path.endsWith("vehicle_observations"));
+  assert(insert && !insert.body?.vehicle_id, "no vehicle is guessed");
+  assert(JSON.stringify(insert!.body).includes("vin_held_by_deleted_vehicle"), JSON.stringify(insert!.body));
 });
 Deno.test("unknown property and unavailable registry never insert", async () => {
   for (const [scenario, status] of [["unknown_property", 400], ["registry_error", 503]] as const) {

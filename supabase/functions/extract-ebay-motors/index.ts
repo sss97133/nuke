@@ -25,6 +25,8 @@ import { ExtractionLogger, validateVin, parsePrice, parseMileage } from '../_sha
 import { writeObservation } from "../_shared/observationWriter.ts";
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { deletedVinHolder, heldVinObservation, reportHeldVin } from '../_shared/vinHolder.ts';
+import { pageVehicle } from './pageVehicle.ts';
 import { BROWSE_ACTIONS, handleBrowse } from './browseHandler.ts';
 import { handleParts } from './partsFinder.ts';
 import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
@@ -866,21 +868,10 @@ Deno.serve(async (req) => {
       healthLogger.logField('seller_username', extracted.seller_username, extracted.seller_username ? 0.9 : 0);
       healthLogger.logField('images', extracted.image_urls.length > 0 ? extracted.image_urls.length : null, 0.9);
 
-      // Check for existing vehicle by VIN
-      let existingVehicle: { id: string } | null = null;
-
-      if (extracted.vin && extracted.vin.length >= 11) {
-        const { data: vinMatch } = await supabase
-          .from('vehicles')
-          .select('id')
-          .eq('vin', extracted.vin)
-          .limit(1)
-          .maybeSingle();
-
-        if (vinMatch) {
-          existingVehicle = vinMatch;
-        }
-      }
+      // Check for existing vehicle by VIN, then by this listing's URL
+      const found = await pageVehicle(supabase, extracted.url, extracted.vin);
+      const existingVehicle: { id: string } | null = found.id ? { id: found.id } : null;
+      let heldVin = found.heldVin;
 
       if (existingVehicle) {
         // Update existing vehicle
@@ -907,14 +898,12 @@ Deno.serve(async (req) => {
         console.log(`Updated existing vehicle: ${vehicle_id}`);
       } else {
         // Create new vehicle
-        const { data: newVehicle, error: insertError } = await supabase
-          .from('vehicles')
-          .insert({
+        const row = {
             year: extracted.year,
             make: extracted.make,
             model: extracted.model,
             trim: extracted.trim,
-            vin: extracted.vin,
+            vin: heldVin ? null : extracted.vin,
             mileage: extracted.mileage,
             color: extracted.exterior_color,
             interior_color: extracted.interior_color,
@@ -930,9 +919,13 @@ Deno.serve(async (req) => {
             discovery_source: 'ebay-motors',
             is_public: true,
             status: 'active',
-          })
-          .select('id')
-          .maybeSingle();
+        };
+        let { data: newVehicle, error: insertError } = await supabase.from('vehicles').insert(row).select('id').maybeSingle();
+        const dead = insertError && row.vin ? await deletedVinHolder(supabase, insertError, extracted.vin) : null;
+        if (dead) {
+          heldVin = { vin: extracted.vin!, heldBy: dead };
+          ({ data: newVehicle, error: insertError } = await supabase.from('vehicles').insert({ ...row, vin: null }).select('id').maybeSingle());
+        }
 
         if (insertError) {
           throw new Error(`Failed to create vehicle: ${insertError.message}`);
@@ -941,6 +934,7 @@ Deno.serve(async (req) => {
         vehicle_id = newVehicle?.id;
         console.log(`Created new vehicle: ${vehicle_id}`);
       }
+      if (heldVin) await reportHeldVin(supabase, { url: extracted.url, raised_by: 'extract-ebay-motors', ...heldVin, vehicle_id: vehicle_id ?? null });
 
       // sentinel odometers (99999, 123456, ...) get a suspect status row next to the write (best-effort)
       if (vehicle_id && extracted.mileage) await flagPlaceholderMileage(supabase, vehicle_id, extracted.mileage, 'extract_ebay_motors', extracted.url || null);
@@ -965,6 +959,7 @@ Deno.serve(async (req) => {
           vehicleId: vehicle_id,
           source: { platform: "bat", url: extracted.url, trustScore: 0.6 },
           fields: obsFields,
+          ...heldVinObservation(heldVin?.vin),
           observationKind: "listing",
           extractionMethod: "firecrawl_json_ld_parse",
         }).catch((e: any) => console.warn(`[EBAY] observationWriter error for ${vehicle_id}: ${e?.message}`));
