@@ -46,6 +46,7 @@ DO $$ DECLARE r jsonb := public.t_all(); p text; q text; n int; BEGIN
     'every reader answers every persona as before, stored rows untouched';
   FOREACH p IN ARRAY ARRAY['anon', 'stranger'] LOOP
     ASSERT r #>> ARRAY[p, 'page', 'a1'] LIKE 'LS swap%[contact through Nuke]%Runs well.' AND (r #> ARRAY[p, 'page'])::text !~ '555-01|a@b', p || ': the page reader masks contact details';
+    ASSERT (r -> p)::text !~ '555-01|a@b', p || ': no reader returns a contact detail';
     ASSERT NOT (r #> ARRAY[p, 'page']) ? 'a2' AND NOT (r #> ARRAY[p, 'page']) ? 'a3', p || ': no private or deleted car';
   END LOOP;
   FOREACH p IN ARRAY ARRAY['owner', 'service'] LOOP
