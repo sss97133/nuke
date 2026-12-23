@@ -164,6 +164,19 @@ RESET ROLE;
 \ir ../migrations/20261223045311_classified_price_snapshot.sql
 \ir ../migrations/20261223055626_classified_odometer_qualification.sql
 \ir ../migrations/20261223055626_classified_odometer_qualification.sql
+\ir ../migrations/20261223113726_classified_quoted_band_index.sql
+\ir ../migrations/20261223113726_classified_quoted_band_index.sql
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_index
+    WHERE indexrelid = 'public.mv_vehicle_search_feed_quoted_band_idx'::regclass
+      AND indrelid = 'public.mv_vehicle_search_feed'::regclass AND indisvalid
+      AND indpred IS NULL AND indnkeyatts = 3
+      AND pg_get_indexdef(indexrelid, 1, true) LIKE '%craigslist%asking_price%display_price%'
+      AND pg_get_indexdef(indexrelid, 2, true) = 'year'
+      AND pg_get_indexdef(indexrelid, 3, true) = 'discovery_source')
+    THEN RAISE EXCEPTION 'Missing classified price lookup'; END IF;
+END $$;
 -- Even a caller otherwise using generic plans should see the identical
 -- results across changes of scope. The local mode must leave with the reader.
 SET plan_cache_mode = force_generic_plan;
@@ -580,7 +593,8 @@ UPDATE scenarios SET ask=5200, lagged=7800, fault='current', ad='Runs and drives
 UPDATE scenarios SET ask=6200, lagged=5000, fault='current', ad='Runs and drives.' WHERE i=11;
 UPDATE scenarios SET lagged=4500 WHERE i IN (2,3);
 UPDATE scenarios SET lagged=3600, source='other' WHERE i=26;
-REFRESH MATERIALIZED VIEW public.mv_vehicle_search_feed;
+-- Exercise the scheduled refresh mode with prices crossing both bounds.
+REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_vehicle_search_feed;
 
 DO $$
 DECLARE r record; reason text;
@@ -633,6 +647,14 @@ BEGIN
 END $$;
 
 RESET plan_cache_mode;
+\ir ../rollbacks/20261223113726_classified_quoted_band_index_down.sql
+\ir ../rollbacks/20261223113726_classified_quoted_band_index_down.sql
+DO $$
+BEGIN
+  IF to_regclass('public.mv_vehicle_search_feed_quoted_band_idx') IS NOT NULL
+    OR to_regclass('public.mv_vehicle_search_feed_band_idx') IS NULL
+    THEN RAISE EXCEPTION 'Incorrect band index rollback'; END IF;
+END $$;
 \ir ../rollbacks/20261223055626_classified_odometer_qualification_down.sql
 \ir ../rollbacks/20261223055626_classified_odometer_qualification_down.sql
 \ir ../rollbacks/20261223045311_classified_price_snapshot_down.sql
