@@ -7,6 +7,8 @@ import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { parseSsrPage, plausibleAuctionInstant } from "./ssrPage.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
+import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin } from '../_shared/vinHolder.ts';
+import { softWrite } from '../_shared/writeResult.ts';
 import { recordSellerTypes, sellerTypeRow } from '../_shared/sellerType.ts';
 import { parseLocation } from "../_shared/parseLocation.ts";
 import { batchFromTargets, discoverTargets, readEnded, revisePcm } from "./targets.ts";
@@ -873,14 +875,7 @@ Deno.serve(async (req: Request) => {
     // Step 3: Find existing vehicle
     let vehicleId: string | null = null;
     
-    if (listing.vin) {
-      const { data: existing } = await supabase
-        .from('vehicles')
-        .select('id')
-        .eq('vin', listing.vin.toUpperCase())
-        .maybeSingle();
-      if (existing) vehicleId = existing.id;
-    }
+    if (listing.vin) vehicleId = (await liveTarget(supabase, null, listing.vin)).id;
 
     if (!vehicleId) {
       const { data: existing, error: lookupErr } = await supabase
@@ -903,6 +898,16 @@ Deno.serve(async (req: Request) => {
       if (slugErr) console.warn(`[pcarmarket] slug lookup error: ${slugErr.message}`);
       if (existing) vehicleId = existing.id;
     }
+
+    // The URL may name a merged-away duplicate (write to its keeper) or a deleted row (write nothing to it).
+    const target = await liveTarget(supabase, vehicleId);
+    vehicleId = target.id;
+    if (target.deleted) {
+      await reportDeletedTarget(supabase, { url: listing.url, raised_by: 'import-pcarmarket-listing', vehicle_id: target.deleted });
+      return new Response(JSON.stringify({ success: false, refused: 'lot_on_deleted_vehicle', vehicle_id: target.deleted }),
+        { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    let heldVin: { vin: string; heldBy: string } | null = null;
 
     // Step 4: Create or update vehicle
     const norm = normalizeVehicleFields({
@@ -988,17 +993,26 @@ Deno.serve(async (req: Request) => {
     }
 
     if (vehicleId) {
-      await supabase
-        .from('vehicles')
-        .update(existingIdentity ? fillOnlyIdentity(vehicleData, existingIdentity) : vehicleData)
-        .eq('id', vehicleId);
+      const update: Record<string, unknown> = existingIdentity ? fillOnlyIdentity(vehicleData, existingIdentity) : { ...vehicleData };
+      const { error: updateError } = await supabase.from('vehicles').update(update).eq('id', vehicleId);
+      const dead = updateError && update.vin ? await deletedVinHolder(supabase, updateError, String(update.vin)) : null;
+      if (dead) {
+        heldVin = { vin: String(update.vin), heldBy: dead };
+        delete update.vin;
+        softWrite('vehicles update without the held vin', await supabase.from('vehicles').update(update).eq('id', vehicleId));
+      } else if (updateError) console.warn(`[pcarmarket] vehicle update error: ${updateError.message}`);
       console.log(`Updated existing vehicle: ${vehicleId}`);
     } else {
-      const { data: newVehicle, error: vehicleError } = await supabase
+      let { data: newVehicle, error: vehicleError } = await supabase
         .from('vehicles')
         .insert(vehicleData)
         .select('id')
         .maybeSingle();
+      const dead = vehicleError && vehicleData.vin ? await deletedVinHolder(supabase, vehicleError, vehicleData.vin) : null;
+      if (dead) {
+        heldVin = { vin: String(vehicleData.vin), heldBy: dead };
+        ({ data: newVehicle, error: vehicleError } = await supabase.from('vehicles').insert({ ...vehicleData, vin: null }).select('id').maybeSingle());
+      }
 
       if (vehicleError) {
         // Handle unique constraint violation by finding and updating the existing record
@@ -1032,6 +1046,8 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    if (heldVin) await reportHeldVin(supabase, { url: listing.url, raised_by: 'import-pcarmarket-listing', ...heldVin, vehicle_id: vehicleId });
+
     // Fire-and-forget observation write
     if (vehicleId) {
       const obsFields: Record<string, any> = {};
@@ -1046,6 +1062,7 @@ Deno.serve(async (req: Request) => {
         vehicleId,
         source: { platform: "pcarmarket", url: listing.url, trustScore: 0.8 },
         fields: obsFields,
+        ...heldVinObservation(heldVin?.vin),
         observationKind: "listing",
         extractionMethod: "dom_parse",
       }).catch((e: any) => console.warn(`[pcarmarket] observationWriter error for ${vehicleId}: ${e?.message}`));

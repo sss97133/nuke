@@ -50,6 +50,7 @@ import { RETAINED_LISTING_DRAIN_MODE, drainRetainedListingProperties, RetainedBa
 import { drainBatSaleQueue } from "../batch-extract-snapshots/batSaleQueue.ts";
 import { RETAINED_IDENTITY_MODE, retainedIdentitySelector, ingestRetainedIdentity, retainedIdentityStore, RetainedIdentityConflict } from "./retainedIdentity.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { findVinHolder } from "../_shared/vinHolder.ts";
 import { HISTORICAL_ASK_MODE, HISTORICAL_ASK_PROFILE } from "./historicalAsks.ts";
 import { HISTORICAL_ASK_METHOD, historicalAskStore, ingestHistoricalAsk, HistoricalAskRefusal } from "./historicalAskIntake.ts";
 import { REPORTED_LABOR_MODE, REPORTED_LABOR_METHOD, ingestReportedLabor, ReportedLaborRefusal } from "./reportedLaborHours.ts";
@@ -1214,6 +1215,7 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     let vehicleId = input.vehicle_id;
     let vehicleMatchConfidence = 1.0;
     let vehicleMatchSignals: Record<string, unknown> = {};
+    let deletedHolder: string | null = null;
 
     if (!vehicleId && input.vehicle_hints) {
       const hints = input.vehicle_hints;
@@ -1222,14 +1224,10 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       if (hints.vin) {
         const cleanVin = normalizeVin(hints.vin);
         if (cleanVin) {
-          const { data: vinMatch } = await supabase
-            .from("vehicles")
-            .select("id")
-            .eq("vin", cleanVin)
-            .maybeSingle();
-
-          if (vinMatch) {
-            vehicleId = vinMatch.id;
+          const holder = await findVinHolder(supabase, cleanVin);
+          if (holder.kind === "deleted") deletedHolder = holder.id; // never the car: the URL below may still name a live one
+          if (holder.kind === "live") {
+            vehicleId = holder.id;
             vehicleMatchConfidence = 0.99;
             vehicleMatchSignals = { vin_match: true, normalized_vin: cleanVin };
           }
@@ -1327,6 +1325,13 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
             hints
           };
         }
+      }
+
+      // A URL or fuzzy match may still land on the deleted holder: leave the observation unresolved and say who holds the VIN.
+      if (deletedHolder && (!vehicleId || vehicleId === deletedHolder)) {
+        vehicleId = undefined;
+        vehicleMatchConfidence = 0;
+        vehicleMatchSignals = { ...vehicleMatchSignals, reason: "vin_held_by_deleted_vehicle", vin_held_by_vehicle_id: deletedHolder };
       }
     }
 
