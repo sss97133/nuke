@@ -1,3 +1,6 @@
+import { useMemo } from 'react';
+import { useProfileRead, type ProfileRead } from '../profileDocument';
+import { classifiedAsk } from '../relistedResult';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../../lib/supabase';
 
@@ -29,6 +32,17 @@ const money = (x: unknown): number | null => {
   return x != null && Number.isFinite(n) && n > 0 ? n : null;
 };
 
+// The per-car profile can see a later removal than the batch price
+// projection. An old scalar cannot establish a second, current offer.
+export function priceForProfile(fact: PriceFacts | null, read: ProfileRead | null | undefined): PriceFacts | null {
+  if (!fact || fact.price_kind !== 'ask' || fact.platform !== 'craigslist' || !fact.vehicle_id) return fact;
+  const ad = classifiedAsk(read, { id: fact.vehicle_id, listing_url: fact.source_url });
+  if (!ad) return fact;
+  if (ad.removed || ad.reports[0].amount !== fact.price_amount) return null;
+  const at = ad.reports[0].at;
+  return { ...fact, price_as_of: at, ask_as_of: at };
+}
+
 export function useVehiclePriceFacts(vehicleId: string | undefined) {
   const { data, dataUpdatedAt, isLoading, isError } = useQuery({
     queryKey: ['vehicle-price-facts', vehicleId],
@@ -50,12 +64,20 @@ export function useVehiclePriceFacts(vehicleId: string | undefined) {
     staleTime: 60 * 1000,
   });
 
+  // Share the document already requested by the header. Keep other
+  // venues and auction readers independent of the classified evidence.
+  const key = data?.vehicle_id === vehicleId && data?.price_kind === 'ask' && data.platform === 'craigslist'
+    ? vehicleId : undefined;
+  const profile = useProfileRead(key);
+  const priceFacts = useMemo(() => priceForProfile(data ?? null, key ? profile.data : null), [data, key, profile.data]);
+  const pending = !!key && profile.isLoading;
+  const failed = isError || (!!key && profile.isError);
   return {
-    priceFacts: data ?? null,
+    priceFacts: pending || failed ? null : priceFacts,
     priceReadAt: dataUpdatedAt,
     // settled = answered or failed; until then a reader shows no price rather than a raw one
-    priceSettled: !!vehicleId && (!isLoading || isError),
-    priceFailed: isError,
+    priceSettled: !!vehicleId && !pending && (!isLoading || isError),
+    priceFailed: failed,
   };
 }
 
