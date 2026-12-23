@@ -61,7 +61,7 @@ export default function MarketDay() {
     d.noReserveSold > 0 ? `${d.noReserveSold} more sold at no reserve` : '',
     open > 0 ? `${open} still open` : '',
     closed + d.noReserveSold === 0 && first ? `first closes ${clock(first)}` : '',
-    d.houses.join(' and '),
+    d.houses.map((h) => `${h.label} ${h.lots}`).join(' · '),
   ].filter(Boolean).join(' · ');
   return (
     <section className={`market-day market-day--${closed ? d.state : 'early'}`} aria-label="Today's market">
