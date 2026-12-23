@@ -1,6 +1,6 @@
 """Role and state-transition tests over an actual loopback PostgREST server."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 import subprocess
@@ -118,6 +118,19 @@ def stock_checks():
     assert sql(f"select quantity from commerce.inventory where id='{sid}' and archived_at is not null")=='1'
     assert sql(f"select count(*) from commerce.inventory_events where inventory_id='{sid}'")=='1'
     rpc(collector,'revoke_access',p_permission_id=next_grant)
+    # A receiving shop can register an empty bin before the handover.
+    unit=uid(4,3)
+    outgoing=rpc(14,'grant_access',**issue(unit,shop))
+    incoming=rpc(14,'grant_access',**issue(unit,other))
+    first_id=create(clerk,'S03',**dict(slab,asset_id=unit,permission_id=outgoing))['id']
+    ready=create(other_manager,'S03',**dict(another,asset_id=unit,permission_id=incoming,quantity=0))['id']
+    blocked(other_manager,'PATCH',item(ready),dict(revision=2,quantity=1),(409,))
+    rpc(14,'revoke_access',p_permission_id=outgoing)
+    assert update(other_manager,ready,2,1)[0]['quantity']==1
+    assert sql(f"select quantity from commerce.inventory where id='{first_id}' and archived_at is not null")=='1'
+    assert [r['quantity'] for r in get(other_manager,'/inventory_events?inventory_id=eq.'+ready+'&order=revision')]==[0,1]
+    rpc(14,'revoke_access',p_permission_id=incoming)
+    ok("A pre-registered zero position accepted the slab after the previous permission ended. Its prior positive count remained historical.")
     proprietor=uid(4,4)
     personal=rpc(owner,'grant_access',**dict(issue(proprietor,shop),p_basis='personal'))
     own=dict(slab,asset_id=proprietor,permission_id=personal,basis='personal')
@@ -165,6 +178,18 @@ def shopify_checks():
     assert rpc(other_manager,'shopify_state',p_inventory_id=pack)==[]
     assert rpc(clerk,'shopify_state',p_inventory_id=pack)[0]['available']==7
     ok("Verified Shopify payload changed one mapped level. Replay, conflicting ID, unknown locations, stale, equal-clock conflict and oversold events did not alter it.")
+    def read_at(seq,location,qty,at,started=None):
+        return rpc(worker,'apply_shopify_level',**dict(level,p_delivery_id=uid(7,seq),
+          p_location_id=location,p_available=qty,p_observed_at='2026-12-01T'+at+'Z',
+          p_snapshot_started_at=started or datetime.now(timezone.utc).isoformat(),p_variant_id='6001'))['result']
+    early=datetime.now(timezone.utc).isoformat()
+    assert deliver(91,6,'09:00:03')['result']=='ambiguous'
+    assert read_at(92,8001,6,'09:00:03',early)=='superseded'
+    assert rpc(clerk,'shopify_state',p_inventory_id=pack)[0]['outcome']=='ambiguous'
+    assert read_at(93,8001,6,'09:00:03')=='applied'
+    assert get(clerk,item(pack))[0]['quantity']==6
+    assert deliver(94,7,'09:00:04')['result']=='applied'
+    ok("Only an Admin read started after a same-time conflict could resolve the conflicting Shopify-authoritative level.")
     huge=create(manager,'huge',quantity=1000000001)['id']
     blocked(manager,'POST','/shopify_links',binding(huge,'local',8002),(409,))
     exact_id='271878346596884015'
@@ -274,6 +299,12 @@ def shopify_checks():
         assert get(manager,'/shopify_operations?id=eq.'+attempt['operationId'])[0]['state']==outcome
         assert lease(1) is None
         rev+=2
+    assert deliver(95,7,'09:03:04','8002')['result']=='ambiguous'
+    assert read_at(96,8002,6,'09:03:04')=='disputed'
+    assert post(manager,resolve,dict(p_inventory_id=local,p_revision=rev,p_delivery_id=uid(7,96)))==rev+1
+    assert get(manager,item(local))[0]['quantity']==6 and state()['outcome']=='matched'
+    assert lease(1) is None
+    ok("A fresh Admin read at the same provider timestamp allowed explicit local reconciliation without an outgoing adjustment.")
     assert sql("select count(*) from pg_stat_activity where wait_event_type='Lock'")=='0'
     ok("Timeout, stale and rejected attempts each required a fresh observation. Recounts resumed and the original worker outcomes survived.")
 

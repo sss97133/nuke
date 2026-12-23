@@ -192,9 +192,11 @@ begin
  end if;
  seen:=commerce_private.latest_level(i.id);
  if p_observed_at<seen.observed_at then result_code:='superseded';
- elsif p_observed_at=seen.observed_at and (p_available<>seen.available or seen.result='ambiguous') then result_code:='ambiguous';
- elsif p_observed_at=seen.observed_at and
-   (p_snapshot_started_at is null or p_snapshot_started_at<=seen.received_at) then result_code:='superseded';
+ -- A webhook cannot order two different values from the same clock tick.
+ -- Only a new Admin read that began after the conflict can settle that tick.
+ elsif p_observed_at=seen.observed_at and p_snapshot_started_at<=seen.received_at then result_code:='superseded';
+ elsif p_observed_at=seen.observed_at and p_snapshot_started_at is null then
+   result_code:=case when p_available<>seen.available or seen.result='ambiguous' then 'ambiguous' else 'superseded' end;
  elsif p_available<0 then result_code:='oversold';
  elsif i.asset_id is not null and p_available>1 then result_code:='invalid_unit';
  elsif l.authority='local' then result_code:=case when i.quantity=p_available then 'matched' else 'disputed' end;

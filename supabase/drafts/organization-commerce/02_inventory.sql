@@ -119,9 +119,10 @@ begin
    end if;
    -- A new, independently authorized position can supersede an inaccessible
    -- consignment. Never retire someone else's still-valid allocation.
-   if tg_op='INSERT' and new.quantity>0 then
+   if new.quantity>0 and (tg_op='INSERT' or old.quantity=0) then
      update commerce.inventory prior set archived_at=clock_timestamp()
-      where prior.asset_id=new.asset_id and prior.archived_at is null and prior.permission_id is not null
+      where prior.asset_id=new.asset_id and prior.id<>new.id
+        and prior.archived_at is null and prior.permission_id is not null
         and not commerce_private.valid_permission(prior.permission_id,prior.organization_id,'inventory');
    end if;
  end if;
