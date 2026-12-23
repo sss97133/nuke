@@ -1,4 +1,4 @@
-import { COLORS_LOWER, MAKES_LOWER } from '../../lib/search/dictionaries';
+import { COLORS_LOWER, MAKES_LOWER, MAKE_ALIASES } from '../../lib/search/dictionaries';
 import { getVehicleIdentityTokens, sanitizeIdentityToken, type VehicleIdentitySource, type VehicleIdentityToken } from '../../utils/vehicleIdentity';
 import { cleanListingishTitle, escapeRegExp } from './vehicleHeaderUtils';
 
@@ -8,6 +8,7 @@ export type ListingDisplayContext = {
   batListingTitle?: string | null;
   description?: string | null;
   bodyStyle?: string | null;
+  color?: string | null;
   auctionOutcome?: string | null;
   reserveStatus?: string | null;
   saleStatus?: string | null;
@@ -146,16 +147,65 @@ export function preferSpecificModel(model: string, normalized: string): string {
   return recorded;
 }
 
-// A paint name can precede both the mileage and the year. Only remove the
-// lead when the remainder starts with this record's year, make and model.
-function identityTitle(title: string, year: number | null, make: string, model: string): string {
-  if (!year || !make || !model) return title;
-  const paint = title.match(/^Individual (?:[A-Za-z]+ ){0,2}([A-Za-z]+), (?=\d{1,3}(?:k|,\d{3})[- ]miles? )/i);
-  if (!paint || !COLORS_LOWER.has(paint[1].toLowerCase()) ||
-      /\b(replica|recreation|tribute|clone|style)\b/i.test(paint[0])) return title;
-  const remainder = cleanSourceTitle(title.slice(paint[0].length));
-  const recorded = norm(`${year} ${make} ${model}`);
-  return (norm(remainder) + ' ').startsWith(recorded + ' ') ? remainder : title;
+// An auction heading can describe ownership, mileage or a modification
+// before naming the car. These words belong to the listing, not the make.
+function listingQualifier(text: string): boolean {
+  if (!text || /\b(?:19|20)\d{2}\b/.test(text)) return false;
+  const distance = /^\d{1,3}(?:k|,\d{3})?[- ](?:mile|kilometer)s?$/i;
+  const owner = /^(?:(?:original|one)-owner|single-family-owned|\d{1,2}-years-(?:family-)?owned)$/i;
+  const equipment = /^(?:modified|customized|supercharged|turbocharged|euro|row)$/i;
+  const engine = /^(?:fuel-injected, )?(?:(?:twin-plug|stroker) )?[a-z0-9.]+(?: six pack)?[-–]powered$/i;
+  if (distance.test(text) || owner.test(text) || equipment.test(text) || engine.test(text)) return true;
+  const words = text.split(' ');
+  return words.length === 2 && (
+    (equipment.test(words[0].replace(/,$/, '')) && distance.test(words[1])) ||
+    (distance.test(words[0]) && equipment.test(words[1]))
+  );
+}
+
+function paintQualifier(lead: string, color?: string | null): boolean {
+  const paint = lead.match(/^Individual (?:[A-Za-z]+ ){0,2}([A-Za-z]+)(?:, \d{1,3}(?:k|,\d{3})[- ]miles?)?$/i);
+  if (paint && COLORS_LOWER.has(paint[1].toLowerCase())) return true;
+  return /^[a-z][a-z -]{2,36}$/i.test(lead) && norm(lead) === norm(color ?? '').replace(/^(?:pts|two-tone) /, '');
+}
+
+// A named builder or previous owner can also lead the title. Require
+// the description to start with this car and name that party separately.
+function attributedLead(lead: string, remaining: string, make: string, description?: string | null): boolean {
+  const who = lead.replace(/^ex[-–]/i, '');
+  if (!/^[A-Z][A-Za-z]+(?: [A-Z][A-Za-z]+){0,2}$/.test(who)) return false;
+  const opening = listingLeadName(description);
+  if (!opening || !(norm(remaining) + ' ').startsWith(norm(opening) + ' ')) return false;
+  // "This 1983 Land Rover" without a model could refer to a different car.
+  if (!norm(opening).startsWith(norm(remaining.slice(0, 4) + ' ' + make) + ' ')) return false;
+  const attribution = lead !== who
+    ? '(?:owned|acquired|purchased)'
+    : '(?:rebuilt|built|restored|build completed(?: in \\d{4})?)';
+  const phrase = new RegExp('\\b' + attribution + ' by ' + escapeRegExp(who) + '\\b', 'i');
+  return phrase.test((description ?? '').slice(0, 320));
+}
+
+// Split only at the recorded year followed by the make and the specific
+// model as whole words. Keep any more detailed variant and the source text.
+function identityTitle(title: string, year: number | null, make: string, model: string, listing?: ListingDisplayContext | null): string {
+  if (!year || !make || !model || /\b(replica|re-?creation|tribute|clone|style|kit|homage)\b/i.test(title)) return title;
+  const marker = ' ' + year + ' ';
+  const at = title.indexOf(marker);
+  if (at < 1) return title;
+  const lead = title.slice(0, at);
+  if (!listingQualifier(lead) && !paintQualifier(lead, listing?.color) &&
+      !attributedLead(lead, title.slice(at + 1), make, listing?.description)) return title;
+  const rest = title.slice(at + marker.length);
+  // Match a damaged recorded multiplication sign only against an explicit
+  // 4×4 in the title. Never supply drive information from punctuation alone.
+  const compared = /\b4×4\b/.test(rest) ? model.replace(/\b4'4\b/, '4×4') : model;
+  const agrees = (brand: string) => (norm(rest) + ' ').startsWith(norm(brand + ' ' + compared) + ' ');
+  if (agrees(make)) return title.slice(at + 1);
+  // A longer registered form such as International Harvester should not
+  // push part of the manufacturer's name into the Scout model control.
+  const alias = Object.keys(MAKE_ALIASES).find(name => name.startsWith(norm(make) + ' ') &&
+    norm(MAKE_ALIASES[name]) === norm(make) && agrees(name));
+  return alias ? year + ' ' + make + rest.slice(alias.length) : title;
 }
 
 // A badge can be recorded as the make and also start a trim. Require
@@ -219,6 +269,7 @@ export type CanonicalDisplayParts = {
   make: string;
   model: string;
   source: VehicleIdentitySource;
+  listedAs?: string;
 };
 
 /** One display name: the listing title, checked against the description, else the specific recorded model. */
@@ -228,8 +279,9 @@ export function canonicalDisplayParts(identity: VehicleIdentitySource, listing?:
   const year = Number.isFinite(yearNum as number) ? yearNum as number : null;
   const recordedMake = String(identity.make ?? '').trim();
   const recordedModel = preferSpecificModel(String(identity.model ?? ''), String(identity.normalized_model ?? ''));
-  const titles = uniq([listing?.listingTitle, listing?.batListingTitle].map(cleanSourceTitle))
-    .map(title => identity.is_replica ? title : identityTitle(title, year, recordedMake, recordedModel));
+  const sources = [listing?.listingTitle, listing?.batListingTitle];
+  const labels = uniq(sources.map(cleanSourceTitle));
+  const titles = labels.map(title => identity.is_replica ? title : identityTitle(title, year, recordedMake, recordedModel, listing));
   const lead = listingLeadName(listing?.description);
   const titleText = titles.join(' ');
   const descriptionText = String(listing?.description ?? '');
@@ -257,12 +309,17 @@ export function canonicalDisplayParts(identity: VehicleIdentitySource, listing?:
     series: series && sourceConflicts(series, model, style, mark) ? null : identity.series,
     trim: trim && sourceConflicts(trim, model, style, mark) ? null : identity.trim,
   };
-  return { year: yearToken, make, model, source: next };
+  let listedAs: string | undefined;
+  if (labels[0] !== titles[0]) {
+    const original = sources.find(s => cleanSourceTitle(s) === labels[0])?.trim();
+    listedAs = original && original.length <= 80 && original.endsWith(labels[0]) ? original : labels[0];
+  }
+  return { year: yearToken, make, model, source: next, listedAs };
 }
 
 export function canonicalIdentityTokens(identity: VehicleIdentitySource, listing?: ListingDisplayContext | null) {
   const parts = canonicalDisplayParts(identity, listing);
-  return getVehicleIdentityTokens(parts.source, { transmissionStrategy: 'never' });
+  return { ...getVehicleIdentityTokens(parts.source, { transmissionStrategy: 'never' }), listedAs: parts.listedAs };
 }
 
 export function canonicalVehicleTitle(identity: VehicleIdentitySource, listing?: ListingDisplayContext | null): string {

@@ -92,7 +92,7 @@ export function profileDocumentFrom(read: ProfileRead, priceOwnedByLiveStack: bo
         ...rest,
         year,
         make: tokens.primary.find(t => t.kind === 'make')?.value ?? rest.make ?? null,
-        identity: { primary: tokens.primary, differentiators },
+        identity: { primary: tokens.primary, differentiators, listedAs: tokens.listedAs },
         model: tokens.primary.find(t => t.kind === 'model')?.value ?? rest.model ?? null,
         transmissionModel: identity_source.transmission_model?.trim() || null,
         price: priceOwnedByLiveStack ? null : withPriceDay(rest),

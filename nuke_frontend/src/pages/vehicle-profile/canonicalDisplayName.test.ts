@@ -49,6 +49,118 @@ describe('source title boundaries', () => {
   });
 });
 
+describe('listing words before a matching identity', () => {
+  it.each([
+    ['Twin-Plug 3.8L-Powered', 1977, 'Porsche', '911S Coupe G50 by ROCS Auto'],
+    ['Original-Owner', 1995, 'Porsche', '911 Carrera Cabriolet'],
+    ['M42-Powered', 1994, 'BMW', '318i Touring Design Edition'],
+    ['24k-Kilometer', 2014, 'Toyota', 'FJ Cruiser Trail Teams Ultimate Edition'],
+    ['26-Years-Owned', 1991, 'Acura', 'NSX'],
+    ['Single-Family-Owned', 1986, 'Cadillac', 'Fleetwood Brougham'],
+    ['30-Years-Family-Owned', 1982, 'DeLorean', 'DMC-12 5-Speed Project'],
+    ['One-Owner', 2008, 'Alfa Romeo', '8C Competizione'],
+    ['318 Six Pack–Powered', 1968, 'Dodge', 'Coronet Coupe'],
+    ['Modified', 2007, 'BMW', '335i Sport Sedan'],
+    ['Supercharged, 48k-Mile', 1997, 'Jeep', 'Wrangler Sahara 4.0'],
+    ['727-Mile', 2016, 'Dodge', 'Challenger SRT Hellcat'],
+  ] as const)('keeps %s in the source, outside the make control', (lead, year, make, model) => {
+    const name = `${year} ${make} ${model}`;
+    const listingTitle = `${lead} ${name}`;
+    const identity = { year, make: make.toLowerCase(), model };
+    const tokens = canonicalIdentityTokens(identity, { listingTitle });
+    expect(tokens.primary.map(t => t.value)).toEqual([String(year), make, model]);
+    expect(tokens.listedAs).toBe(listingTitle);
+    expect(getVehicleTitle({ ...identity, listing_title: listingTitle })).toBe(name);
+  });
+
+  it('keeps the complete model even if only its start was recorded', () => {
+    const identity = { year: 2016, make: 'Dodge', model: 'Challenger' };
+    const listingTitle = '727-Mile 2016 Dodge Challenger SRT Hellcat';
+    expect(canonicalVehicleTitle(identity, { listingTitle })).toBe('2016 Dodge Challenger SRT Hellcat');
+    expect(canonicalVehicleTitle(identity, { batListingTitle: listingTitle })).toBe('2016 Dodge Challenger SRT Hellcat');
+  });
+
+  it.each([
+    ['Anthracite Metallic', 'PTS Anthracite Metallic'],
+    ['Ultraviolet', 'Ultraviolet'],
+    ['12k-Mile British Racing Green', 'Two-tone British Racing Green'],
+  ])('moves %s only when it matches the recorded paint', (lead, color) => {
+    const listingTitle = lead + ' 1983 Porsche 911SC Coupe';
+    const car = { year: 1983, make: 'Porsche', model: '911SC Coupe' };
+    const tokens = canonicalIdentityTokens(car, { listingTitle, color });
+    expect(tokens.primary.map(t => t.value)).toEqual(['1983', 'Porsche', '911SC Coupe']);
+    expect(tokens.listedAs).toBe(listingTitle);
+    expect(getVehicleTitle({ ...car, color, listing_title: listingTitle })).toBe('1983 Porsche 911SC Coupe');
+    expect(canonicalIdentityTokens(car, { listingTitle, color: 'Silver' }).listedAs).toBeUndefined();
+  });
+
+  it('matches a longer registered marque only with the same model', () => {
+    const listingTitle = 'Fuel-Injected, 350-Powered 1963 International Harvester Scout 80';
+    const car = { year: 1963, make: 'International', model: 'Scout 80' };
+    const tokens = canonicalIdentityTokens(car, { listingTitle });
+    expect(tokens.primary.map(t => t.value)).toEqual(['1963', 'International', 'Scout 80']);
+    expect(tokens.listedAs).toBe(listingTitle);
+    for (const other of [listingTitle.replace('Harvester', 'Motors'), listingTitle.replace('80', '800')]) {
+      expect(canonicalIdentityTokens(car, { listingTitle: other }).listedAs).toBeUndefined();
+    }
+  });
+
+  it('keeps a person or builder in the listing when the opening names the car separately', () => {
+    const car = { year: 1983, make: 'Land Rover', model: '110 V8 5-Speed' };
+    const listingTitle = 'Example Works 1983 Land Rover 110 V8 5-Speed';
+    const description = 'This 1983 Land Rover 110 was rebuilt by Example Works in 2021.';
+    const result = canonicalIdentityTokens(car, { listingTitle, description });
+    expect(result.primary.map(t => t.value)).toEqual(['1983', 'Land Rover', '110 V8']);
+    expect(result.listedAs).toBe(listingTitle);
+    expect(getVehicleTitle({ ...car, listing_title: listingTitle, description })).toBe('1983 Land Rover 110 V8');
+    const vehicle = { ...car, id: 'a', listing_title: listingTitle };
+    const read = { vehicle_id: 'a', description: { text: description } };
+    expect(getVehicleTitle(vehicle, read)).toBe('1983 Land Rover 110 V8');
+    expect(getVehicleTitle(vehicle, { ...read, vehicle_id: 'b' })).toBe(getVehicleTitle(vehicle));
+    for (const other of [undefined, 'Example Works', description.replace('1983', '1984'),
+      description.replace('110 ', ''), description.replace('rebuilt by', 'photographed by'),
+      description.replace('110', '1100'), description.replace('Works', 'Workshop')]) {
+      expect(canonicalIdentityTokens(car, { listingTitle, description: other }).listedAs).toBeUndefined();
+    }
+    const former = { listingTitle: 'Ex–Example Owner 1983 Land Rover 110 V8 5-Speed',
+      description: 'This 1983 Land Rover 110 is a two-door. It was acquired by Example Owner in 1990.' };
+    expect(canonicalIdentityTokens(car, former).listedAs).toBe(former.listingTitle);
+  });
+
+  it('matches a recorded 4 by 4 punctuation difference only when the listing spells it out', () => {
+    const car = { year: 1969, make: 'International', model: "Scout 800A 4'4 4-Speed" };
+    const listingTitle = '345ci-Powered 1969 International Harvester Scout 800A 4×4 4-Speed';
+    expect(canonicalVehicleTitle(car, { listingTitle })).toBe('1969 International Scout 800A 4×4');
+    expect(canonicalIdentityTokens(car, { listingTitle: listingTitle.replace('4×4', '4×2') }).listedAs).toBeUndefined();
+  });
+
+  it('does not silently replace a recorded manufacturer with a different one', () => {
+    const listingTitle = 'Original-Owner 2012 Ford Mustang SMS 302 White Label Coupe 6-Speed';
+    const identity = { year: 2012, make: 'Saleen', model: 'Mustang SMS 302 White Label Coupe 6-Speed' };
+    const result = canonicalIdentityTokens(identity, { listingTitle });
+    expect(result.primary.find(t => t.kind === 'make')?.value).toBe('Saleen');
+    expect(result.listedAs).toBeUndefined();
+  });
+
+  it('leaves uncertain names, nonmatching vehicles and replica markers alone', () => {
+    const car = { year: 1977, make: 'Porsche', model: '911S' };
+    for (const title of [
+      'Replica-Powered 1977 Porsche 911S', 'Original-Owner 1977 Porsche 911S Replica',
+      'Tribute 1977 Porsche 911S', 'Engine for 1977 Porsche 911S', 'Modified 1977 Porsche 911SC',
+      'Modified 1976 Porsche 911S', 'Modified 1977 Volkswagen 911S', 'Mystery Paint 1977 Porsche 911S',
+      '1976 and Modified 1977 Porsche 911S', '1995-Powered 1977 Porsche 911S',
+    ]) {
+      const result = canonicalIdentityTokens(car, { listingTitle: title });
+      expect(result.listedAs, title).toBeUndefined();
+      expect(canonicalVehicleTitle(car, { listingTitle: title }), title).toContain(title.split(' ')[0]);
+    }
+    const match = 'Original-Owner 1977 Porsche 911S';
+    for (const change of [{ is_replica: true }, { year: null }, { model: '' }, { make: '' }]) {
+      expect(canonicalIdentityTokens({ ...car, ...change }, { listingTitle: match }).listedAs).toBeUndefined();
+    }
+  });
+});
+
 const porsche911t = {
   year: 1970, make: 'Porsche', model: '911T Targa 5-Speed', normalized_model: '911', series: null, trim: null,
 };
