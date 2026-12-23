@@ -84,6 +84,7 @@ final class GuideStore {
     private(set) var checkedOnline = false
     var issues: [MagazineService.Issue] = []
     var shelfError = false
+    private(set) var shelfChecked = false
     private var updating = false
     private var lastAttempt: Date?
     private var followsToday = true
@@ -159,6 +160,7 @@ final class GuideStore {
         if let (raw, _) = IslandCache.read(Self.shelfKey),
            let cached = try? JSONDecoder().decode([MagazineService.Issue].self, from: raw) {
             issues = cached
+            shelfChecked = true
         } else if let url = Bundle.main.url(forResource: "StBarthLibrary", withExtension: "json"),
                   let raw = try? Data(contentsOf: url),
                   let catalogue = try? JSONDecoder().decode([MagazineService.Issue].self, from: raw) {
@@ -375,11 +377,11 @@ final class GuideStore {
     func fetchShelf() async {
         do {
             let shelf = try await MagazineService.issues()
-            if !shelf.isEmpty {
-                issues = shelf
-                if let raw = try? JSONEncoder().encode(shelf) { IslandCache.write(Self.shelfKey, raw) }
-            }
+            try Task.checkCancellation()
+            issues = shelf
+            shelfChecked = true
+            if let raw = try? JSONEncoder().encode(shelf) { IslandCache.write(Self.shelfKey, raw) }
             shelfError = shelf.isEmpty
-        } catch { shelfError = true }
+        } catch { if !Task.isCancelled { shelfError = true } }
     }
 }

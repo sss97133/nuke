@@ -35,3 +35,11 @@ These two tools summarize **already public** index records locally. Anyone with 
 - A repeat credit links the same maker and product description from the garment records in another issue. It cannot establish a shared physical sample. A named runway match needs both house and product in the citation. A visual match is scoped to one witness and labelled as such. Follow the source before making a stronger attribution.
 
 Run `Checks/PrintChecks.swift` with the command in its header. The simulator tests `testSearchInsidePrint`, `testFacingPageDress` and `testShoeCreditAcrossPublications` use the live public archive and stop before sending anything.
+
+## When the archive is slow
+
+Search first checks a dated public list of brand names and page numbers from both editions. Rebuild the file with `python3 scripts/print_index.py EXPORT_FOLDER YYYY-MM-DD` from the app directory. The script describes the public inputs and checks that every hosted issue file has a complete sequence of pages. Review any changes to the included editions and spelling variants before committing a new snapshot.
+
+An exact normalized name can return page numbers before a connection is available. The list excludes the underlying prose, image annotations and placement classifications. A cached or live shelf narrows eligible files. An incomplete refresh retains saved matches and adds any new hits. A successful search replaces the snapshot, including when there are no matches. Search terms absent from the saved list still use the live archive. Images require a cached copy or a working connection. Research tools use the complete live index only.
+
+Run `Checks/PrintChecks.swift` from the app directory to verify the dated snapshot and the refresh rules. `testPrintIndexDuringRefresh` exercises both edition filters and opens an exact page without requiring the image service.

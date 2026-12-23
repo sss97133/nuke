@@ -290,12 +290,18 @@ enum MagazineService {
 
     // ─── Reads (PostgREST, anon — the public editorial layer) ────────────────
 
-    static func restGET(_ path: String, query: [URLQueryItem]) async throws -> [[String: Any]] {
+    static func restGET(_ path: String, timeout:TimeInterval = 60, query: [URLQueryItem]) async throws -> [[String: Any]] {
+        #if DEBUG
+        // Honor the same simulator failure mode as ConciergeService.
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_OFFLINE"] != nil {
+            throw URLError(.notConnectedToInternet)
+        }
+        #endif
         var comps = URLComponents(
             url: Config.supabaseURL.appendingPathComponent("rest/v1/\(path)"),
             resolvingAgainstBaseURL: false)!
         comps.queryItems = query
-        var req = URLRequest(url: comps.url!)
+        var req = URLRequest(url: comps.url!,timeoutInterval:timeout)
         req.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(Config.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
         let (data, resp) = try await URLSession.shared.data(for: req)
@@ -309,7 +315,7 @@ enum MagazineService {
 
     /// The shelf: every owned, self-hosted issue, newest first.
     static func issues() async throws -> [Issue] {
-        let rows = try await restGET("publications", query: [
+        let rows = try await restGET("publications", timeout:8, query: [
             .init(name: "select", value: "id,slug,title,publisher_slug,page_count,issue_number,publication_date,storage_cover_path,metadata"),
             .init(name: "publisher_slug", value: "in.(\(ownedPublishers.joined(separator: ",")))"),
             .init(name: "order", value: "publication_date.desc.nullslast"),
@@ -457,13 +463,13 @@ enum MagazineService {
     }
 
     static func entities(pubId: String) async throws -> [Int: PageEntities] {
-        async let pageRowsT = restGET("publication_pages", query: [
+        async let pageRowsT = restGET("publication_pages", timeout:12, query: [
             .init(name: "select", value: "id,page_number,extracted_text,spatial_tags"),
             .init(name: "publication_id", value: "eq.\(pubId)"),
             .init(name: "order", value: "page_number"),
             .init(name: "limit", value: "500"),
         ])
-        async let garmentRowsT = restGET("garments", query: [
+        async let garmentRowsT = restGET("garments", timeout:12, query: [
             .init(name: "select", value: "id,category,brand_name,product_name,attributes"),
             .init(name: "attributes->>publication_id", value: "eq.\(pubId)"),
             .init(name: "limit", value: "2000"),
