@@ -63,8 +63,8 @@ FROM pg_proc p WHERE oid IN ('vehicle_profile_read(uuid)'::regprocedure,'vehicle
 \ir ../migrations/20261223102932_classified_retained_asks.sql
 \ir ../migrations/20261223102932_classified_retained_asks.sql
 CREATE TEMP TABLE pre_currency AS SELECT pg_get_functiondef('public.vehicle_profile_read(uuid)'::regprocedure) def;
-\ir ../migrations/20261223120238_classified_quote_currency.sql
-\ir ../migrations/20261223120238_classified_quote_currency.sql
+\ir ../migrations/20261223120238_classified_ask_currency.sql
+\ir ../migrations/20261223120238_classified_ask_currency.sql
 DO $$ BEGIN
   ASSERT (SELECT count(*)=2 FROM prior_readers r JOIN pg_proc p ON p.oid=r.oid
           WHERE to_jsonb(p)-'prosrc'=r.settings);
@@ -239,8 +239,8 @@ BEGIN
   ASSERT NOT EXISTS (SELECT FROM vehicle_price_facts(ARRAY[car]));
 END $test$;
 RESET ROLE;
-\ir ../rollbacks/20261223120238_classified_quote_currency_down.sql
-\ir ../rollbacks/20261223120238_classified_quote_currency_down.sql
+\ir ../rollbacks/20261223120238_classified_ask_currency_down.sql
+\ir ../rollbacks/20261223120238_classified_ask_currency_down.sql
 DO $$ BEGIN
   ASSERT pg_get_functiondef('public.vehicle_profile_read(uuid)'::regprocedure)=(SELECT def FROM pre_currency);
 END $$;

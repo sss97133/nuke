@@ -1,7 +1,7 @@
 -- Annotate each dated Craigslist price only when the publisher recorded USD
 -- on that same offer. Reads existing, public testimony as the invoker.
 -- The listing event, price selection, sale status and search stay unchanged.
--- Revert with supabase/rollbacks/20261223120238_classified_quote_currency_down.sql
+-- Revert with supabase/rollbacks/20261223120238_classified_ask_currency_down.sql
 BEGIN;
 SET LOCAL lock_timeout='1s';
 SET LOCAL statement_timeout='9s';
