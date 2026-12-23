@@ -109,7 +109,7 @@ beforeEach(() => {
         return json({ message: 'Fixture refuses live functions' }, 403);
       }
       if (request.method !== 'GET' && request.method !== 'HEAD'
-        && !(request.method === 'POST' && path === '/rest/v1/rpc/get_vehicle_profile_data')) {
+        && !(request.method === 'POST' && ['/rest/v1/rpc/get_vehicle_profile_data', '/rest/v1/rpc/vehicle_profile_read'].includes(path))) {
         return json({ code: '42501', message: 'Fixture refuses all writes and functions' }, 403);
       }
       const response = reply(request);
@@ -531,6 +531,65 @@ it('preserves a valid pending fallback across an unchanged-subject unchanged-sou
   await release(old, json([{ metadata: { image_urls: [fallbackPhoto('unchanged-valid-source')] } }]));
   expect(current.fallbackListingImageUrls).toEqual([fallbackPhoto('unchanged-valid-source')]);
   expect(reads).toBe(1);
+});
+
+const relistUrl = 'https://bringatrailer.com/listing/1990-client-fixture';
+function trackingDocument(tracker: string, car: string) {
+  const at = '2026-09-22T01:14:00+00:00';
+  const price = { unit: 'USD', value: 24000, observed_at: at,
+    source: { kind: 'listing', method: 'bid', url: relistUrl, label: 'Bring a Trailer' } };
+  const header_form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only', appearance_id: merged,
+    evidence: { vehicle_id: car, tracker_id: tracker, source_url: relistUrl, source_listing_id: '157302', source_checked_at: at,
+      observation_id: '01234567-1234-1234-1234-123456789012', auction_event_id: '01234567-1234-1234-1234-123456789013' },
+    items: [{ key: 'auction_state', origin: 'bat_public_live_v1', status: 'source_reported',
+      action: { kind: 'source_listing', url: relistUrl },
+      value: { reported: 'reserve_not_met', result_kind: 'reserve_not_met', on: '2026-09-21', at, amount: 24000, currency: 'USD' } }],
+  };
+  return json({ vehicle_id: tracker, viewer: 'anon', read_at: at,
+    sections: [{ kind: 'masthead', identity_source: {}, price, header_form }] });
+}
+function trackerRequest(r: RequestRecord) {
+  if (endpoint(r, 'rpc/get_vehicle_profile_data', a)) {
+    return json({ ...profile(a, { vin: null, profile_origin: 'bat_import', listing_url: relistUrl }), images: [] });
+  }
+  return fallbackReply(r);
+}
+
+it.each(['available', 'withheld', 'changed route'])('uses a screened car preview on an empty tracker with the photo %s', async mode => {
+  const read = deferred(), delayed = deferred();
+  reply = r => endpoint(r, 'rpc/vehicle_profile_read', a) ? read.promise :
+    endpoint(r, 'vehicle_images', b) ? (mode === 'changed route' ? delayed.promise.then(r => r.clone()) :
+      json([{ ...photo(b), is_document: mode === 'withheld' }])) : trackerRequest(r);
+  await render();
+  expect(functions).not.toHaveBeenCalled();
+  expect(current.linkedPhoto).toBeNull();
+  await release(read, trackingDocument(a, b));
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  expect(requests.some(r => endpoint(r, 'vehicle_images', b) && r.url.searchParams.get('vehicle_image_gallery_eligible') === 'eq.true')).toBe(true);
+  if (mode === 'changed route') {
+    await visit(merged);
+    await release(delayed, json([photo(b)]));
+    expect(current.vehicleId).toBe(merged);
+    expect(current.linkedPhoto).toBeNull();
+  } else {
+    expect(current.linkedPhoto).toEqual(mode === 'available' ? { vehicleId: b, url: photo(b).image_url } : null);
+    expect(current.fallbackListingImageUrls).toEqual([]);
+    expect(current.vehicleImages).toEqual([]);
+    expect(current.leadImageUrl).toBeNull();
+  }
+  expect(functions).not.toHaveBeenCalled();
+});
+
+it('does not read the other car when the cited tracker does not match the page', async () => {
+  allowedSyntheticScrapes.add(relistUrl);
+  reply = r => endpoint(r, 'rpc/vehicle_profile_read', a) ? trackingDocument(merged, b) :
+    r.url.pathname === '/functions/v1/simple-scraper' ? json({ images: [] }) : trackerRequest(r);
+  await render();
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  expect(current.linkedPhoto).toBeNull();
+  expect(requests.some(r => endpoint(r, 'vehicle_images', b))).toBe(false);
+  expect(functions).toHaveBeenCalledWith('simple-scraper', { body: { url: relistUrl } });
 });
 
 it.each(['nested', 'direct'])('keeps explicitly synthetic current BaT %s scraper photos useful', async shape => {

@@ -40,7 +40,7 @@ function ContextualHero({ vehicleId, field, label, onClear }: { vehicleId: strin
 }
 
 const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
-  const { leadImageUrl, heroMeta, vehicleId, vehicle, galleryFilter, setGalleryFilter } = useVehicleProfile();
+  const { leadImageUrl, linkedPhoto, heroMeta, vehicleId, vehicle, galleryFilter, setGalleryFilter } = useVehicleProfile();
   const beginPhoto = useResearchPhotoIntent(publicResearchVehicleId(vehicleId, vehicle));
   // Show the complete selected photograph before any optional viewer crop.
   const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
@@ -133,6 +133,16 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
     vehicleId={vehicleId} field={galleryFilter.field} label={galleryFilter.label || galleryFilter.field.replace(/_/g, ' ')} onClear={() => setGalleryFilter(null)} />;
 
   if (!src || src === 'undefined' || src === 'null') {
+    if (linkedPhoto && !leadImageUrl && !failedUrls.has(linkedPhoto.url)) {
+      // This is a link to the car, not a photograph of the tracked lot.
+      const linkedPreview = getBatPhotoPreviewUrl(linkedPhoto.url, 'large');
+      const photo = linkedPreview && !failedUrls.has(linkedPreview) ? linkedPreview : linkedPhoto.url;
+      return <a className="vp-linked-photo" href={`/vehicle/${linkedPhoto.vehicleId}`}>
+        <img src={photo} alt="" decoding="async" loading="eager"
+          onError={() => setFailedUrls(previous => new Set([...previous, photo]))} />
+        <span>Photo from vehicle history <span aria-hidden="true">→</span></span>
+      </a>;
+    }
     // No photo: show spec card with clickable badges (zero dead ends)
     return (
       <div style={{

@@ -64,5 +64,5 @@ export function relistedResult(
       typeof on !== 'string' || new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(close) !== on) return null;
   const prior = priorSale(form.prior_sale, url, on);
   if (form.prior_sale !== undefined && (!prior || sold || vehicle.id !== car)) return null;
-  return { car, url, on, sold, prior, priceEvent: { kind: method, on } };
+  return { car, url, on, at: new Date(close).toISOString(), sold, prior, priceEvent: { kind: method, on } };
 }

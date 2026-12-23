@@ -134,11 +134,19 @@ it('shows only the cited closing price on the tracker, keeps an unrelated live l
   head.price.source = { kind: 'listing', method: 'bid', url, label: 'Bring a Trailer' };
   head.price.observed_at = at;
   fixture.pulse = { platform: 'bat', listing_url: url + '/', listing_status: 'active', event_type: 'auction', current_bid: 23900 };
-  await render();
+  const time = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-09-22T02:14:00Z'));
+  try { await render(); } finally { time.mockRestore(); }
   expect(host.querySelector('[data-live-bid]')).toBeNull();
   expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
   expect(host.querySelector('.vp-header-result a:last-child')?.getAttribute('href')).toBe('/vehicle/' + car);
   expect(host.textContent).toContain('Reserve not met · Sep 21, 2026');
+  const activity = host.querySelector<HTMLButtonElement>('.vp-profile-activity')!;
+  expect(activity.textContent).toContain('Closed');
+  await act(async () => activity.click());
+  expect(document.body.textContent).toContain('Reserve not met · Bring a Trailer');
+  expect(document.body.querySelector('.vp-financial-panel time')?.textContent).toBe('2026-09-21');
+  expect(document.body.querySelector('.vp-financial-panel a')?.getAttribute('href')).toBe(url);
+  await act(async () => activity.click());
   expect(host.textContent).toContain('$24,000');
   await openPrice();
   expect(document.body.textContent).toContain('Bid date');
@@ -156,6 +164,7 @@ it('shows only the cited closing price on the tracker, keeps an unrelated live l
   const fallback = async () => {
     await render();
     expect(host.querySelector('[data-live-bid]')?.getAttribute('data-live-bid')).toBe('23900');
+    expect(host.querySelector('.vp-profile-activity')?.textContent).not.toContain('Closed');
     expect(host.querySelector('.vp-header-result')).toBeNull();
     expect(host.textContent).not.toContain('$24,000');
   };

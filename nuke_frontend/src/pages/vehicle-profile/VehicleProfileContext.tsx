@@ -14,6 +14,8 @@ import { readCachedSession } from '../../utils/cachedSession';
 import { useVehiclePermissions } from '../../hooks/useVehiclePermissions';
 import { useAdminAccess } from '../../hooks/useAdminAccess';
 import { useViewHistory } from '../../hooks/useViewHistory';
+import { useProfileRead } from './profileDocument';
+import { relistedResult } from './relistedResult';
 import { useResearchProfileOpen } from '../../hooks/useResearchProfileOpen';
 import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult } from './buildAuctionPulse';
 import { loadVehicleImpl, selectBestHeroImage, type RpcLoadResult, type TimelineReadState } from './loadVehicleData';
@@ -62,6 +64,7 @@ interface VehicleProfileContextValue {
 
   // Hero
   leadImageUrl: string | null;
+  linkedPhoto: { vehicleId: string; url: string } | null;
   heroMeta: HeroImageMeta | null;
 
   // Auction
@@ -824,6 +827,31 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     return () => { cancelled = true; window.clearInterval(id); };
   }, [vehicle?.id, auctionPulse?.listing_url]);
 
+  // A tracker can legitimately have no gallery of its own. Wait for
+  // the same addressed result as the header before trying a network
+  // fallback. The selected photograph stays on the linked car.
+  const trackerKey = vehicle?.id && vehicle.id === vehicleId && vehicle.vin == null &&
+    vehicle.listing_url?.includes('bringatrailer.com/listing/') ? vehicle.id : undefined;
+  const trackerRead = useProfileRead(trackerKey);
+  const trackerPending = !!trackerKey && (trackerRead.isPending || trackerRead.isFetching);
+  const close = trackerKey && !trackerRead.isError && !trackerPending
+    ? relistedResult(trackerRead.data, vehicle, auctionPulse) : null;
+  const linkedCar = close && close.car !== trackerKey ? close.car : null;
+  const linkedSubject = !leadImageUrl && vehicleImages.length === 0 && linkedCar
+    ? JSON.stringify([trackerKey, linkedCar, session?.user?.id ?? null]) : null;
+  const [preview, setPreview] = useState<{ subject: string; url: string } | null>(null);
+  useEffect(() => {
+    setPreview(null);
+    if (!linkedSubject || !linkedCar) return;
+    let cancelled = false;
+    selectBestHeroImage(linkedCar, supabase).then(image => {
+      if (!cancelled && image?.url) setPreview({ subject: linkedSubject, url: image.url });
+    }).catch(() => { /* Keep the vehicle history link if no image can be read. */ });
+    return () => { cancelled = true; };
+  }, [linkedCar, linkedSubject]);
+  const linkedPhoto = useMemo(() => linkedSubject && linkedCar && preview?.subject === linkedSubject
+    ? { vehicleId: linkedCar, url: preview.url } : null, [linkedCar, linkedSubject, preview]);
+
   // ── Fallback listing images (BaT/C&B vehicles with no DB images) ──
 
   useEffect(() => {
@@ -836,6 +864,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
           if (fallbackListingImageUrls.length > 0) setFallbackListingImageUrls([]);
           return;
         }
+        if (trackerPending || linkedCar) return;
         const origin = String((vehicle as any)?.profile_origin || '');
         const discoveryUrl = String((vehicle as any)?.discovery_url || '');
         const listingUrl =
@@ -958,6 +987,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehicle?.id, (vehicle as any)?.profile_origin, (vehicle as any)?.discovery_url,
+    trackerPending, linkedCar,
     (vehicle as any)?.bat_auction_url, (vehicle as any)?.listing_url, auctionPulse?.listing_url, vehicleImages.length]);
 
   // ── Event listeners ──
@@ -1080,6 +1110,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     vehicleIntel,
     vehicleIntelLoading,
     leadImageUrl: primaryRouteLoaded ? leadImageUrl : null,
+    linkedPhoto,
     heroMeta: primaryRouteLoaded ? heroMeta : null,
     auctionPulse: primaryRouteLoaded ? auctionPulse : null,
     liveSession,
@@ -1112,7 +1143,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     vehicleId, primaryRouteLoaded, vehicle, vehicleImages, fallbackListingImageUrls,
     timelineEvents, timelineReadState, totalCommentCount, observationCount,
     vehicleIntel, vehicleIntelLoading,
-    leadImageUrl, heroMeta, auctionPulse, liveSession,
+    leadImageUrl, linkedPhoto, heroMeta, auctionPulse, liveSession,
     session, isRowOwner, isVerifiedOwner, hasContributorAccess,
     canEdit, isAdminUser, canTriggerProofAnalysis, userOwnershipClaim,
     responsibleName, linkedOrganizations, auctionCurrency,
