@@ -284,7 +284,16 @@ BEGIN
     ('Normal cosmetic wear for the age.', 'Normal cosmetic wear', false),
     ('Some rust but does smoke at start up and clears out.', 'does smoke at start up and clears out', false),
     ('Very little rust. Some rust on the fenders.', 'rust on the fenders', false),
-    ('No rust on frame. Normal cosmetic wear.', 'Normal cosmetic wear', false)
+    ('No rust on frame. Normal cosmetic wear.', 'Normal cosmetic wear', false),
+    ('The cracked windshield was replaced.', NULL, false),
+    ('The cracked windshield has already been replaced.', NULL, false),
+    ('Cracked windshield now repaired.', NULL, false),
+    ('I had the cracked windshield fixed.', NULL, false),
+    ('The cracked windshield was not replaced.', 'cracked windshield', true),
+    ('I haven''t replaced the cracked windshield.', 'cracked windshield', true),
+    ('Cracked windshield replaced. Still needs tires.', 'needs tires', true),
+    ('The cracked windshield was replaced but there is an oil leak.', 'oil leak', true),
+    ('It isn''t a project truck.', NULL, false)
   ) AS sample(ad, quote, repair) LOOP
     UPDATE scenarios SET wording = 'Runs and drives. ' || example.ad WHERE i=25;
     SET LOCAL ROLE anon;
@@ -342,6 +351,29 @@ BEGIN
     IF result.negotiation_phrase IS DISTINCT FROM example.quote OR result.asking_price <> 6500
       OR result.display_price <> 6500 OR result.price_source <> 'asking_price' THEN
       RAISE EXCEPTION 'Lost the listing price or terms for % with %', example.ad, result.negotiation_phrase;
+    END IF;
+    RESET ROLE;
+  END LOOP;
+  -- Denying that the vehicle runs does not deny that it is a project.
+  FOR example IN SELECT * FROM (VALUES
+    ('Isn''t running project truck'), ('Isn’t currently running project vehicle'),
+    ('Not running project truck'), ('No longer running project truck')
+  ) AS negative(ad) LOOP
+    UPDATE scenarios SET wording = 'Runs and drives. ' || example.ad || '.' WHERE i=25;
+    SET LOCAL ROLE anon;
+    SELECT * INTO STRICT result FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,false,false,30,0,NULL,'rank',false,NULL,false)
+      WHERE vehicle_id=md5('car25')::uuid;
+    IF result.needs_work IS DISTINCT FROM true OR result.concern_phrase IS DISTINCT FROM example.ad
+      OR result.running_phrase IS NOT NULL OR result.driving_phrase IS NOT NULL THEN
+      RAISE EXCEPTION 'Lost the negation or project in %', example.ad;
+    END IF;
+    IF EXISTS (SELECT FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,false,true,30,0,NULL,'rank',false,NULL,false)
+      WHERE vehicle_id=md5('car25')::uuid) OR EXISTS (SELECT FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1999,1999,NULL,true,false,30,0,NULL,'rank',false,NULL,true)
+      WHERE vehicle_id=md5('car25')::uuid) THEN
+      RAISE EXCEPTION 'Negative project passed the repair or driving filter';
     END IF;
     RESET ROLE;
   END LOOP;

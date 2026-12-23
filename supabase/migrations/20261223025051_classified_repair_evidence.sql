@@ -9,7 +9,7 @@ DO $patch$
 DECLARE
   target regprocedure := 'public.search_vehicles_in_band(numeric, numeric, text[], integer, integer, text, boolean, boolean, integer, integer, text, text, boolean, timestamptz, boolean)'::regprocedure;
   initial constant text := '516ca07eb33c90f0788cef54a59cab36';
-  expected constant text := '20ff7f43059382fbafddc5dfb39e0c75';
+  expected constant text := 'f17d6537652bf3a39c703b21aa7e9929';
   original text;
   replacement text;
   previous_acl aclitem[];
@@ -25,7 +25,7 @@ BEGIN
     RAISE EXCEPTION 'Classified reader has changed. Check its current text before patching.';
   END IF;
 
-  -- Leave seller identity, contradictory driving evidence, ordering and
+  -- Leave seller identity, existing rejection rules, ordering and
   -- prices intact. Both sides of the edit are pinned to the entire body.
   replacement := left(original, strpos(original, ' AS driving,') + length(' AS driving,'))
     || $phrases$      -- A listing can have a different explicit asking price in the prose.
@@ -75,6 +75,7 @@ BEGIN
         'windshield is cracked|cracked windshield|(?:leaf spring|(?:one )?leaflet) is broke(?:n)?(?: on the inside)?|'
         '(?:must|should) be (?:towed|trailered)|(?:bad|worn|slipping) (?:clutch|transmission)|'
         'hard to put in gear|clutch is worn|project (?:truck|car|vehicle)|'
+        '(?:isn[''’]?t|not|no longer) (?:currently )?(?:running|driving)(?: project(?: truck| vehicle| car)?)?|'
         'running(?: and driving)? project|(?:not|isn[''’]?t) road[ -]?worthy|'
         'prone to stalling|overheats|no brakes|parts only|for parts|non[ -]?running|'
         'does not (?:drive|run|start)'
@@ -110,6 +111,7 @@ $phrases$
         '(?:no|without) (?:(?:visible|known) )?'
         '(?:(?:oil|coolant|transmission|fluid|fuel)(?: leaks?)?|rust(?: on (?:the )?frame)?) (?:or|and) '
         '(?:(?:oil|coolant|transmission|fluid|fuel) leaks?|rust)|'
+        '(?:not|isn[''’]?t) a running (?:and driving )?project|'
         '(?:no|never had|without|does not have|doesn[''’]?t have|no longer has|never has|'
         'not|isn[''’]?t|(?<!not |never |n[''’]t )(?:fixed|repaired|resolved|addressed))'
         ' (?:(?:the|a|an|any) )?(?:(?:prior )?(?:signs?|evidence) of )?'
@@ -117,13 +119,15 @@ $phrases$
         '(?:rust|(?:oil|transmission|fluid|coolant|fuel|exhaust(?: manifold)?|'
         '(?:rear )?differential|(?:valve cover )?gasket) leaks?|'
         'cracked windshield|smoke at start[ -]?up|leaks?|cosmetic (?:damage|wear|issues)|'
-        '(?:running (?:and driving )?)?project|for parts|parts only|salvage title|rebuilt title|'
+        'project|for parts|parts only|salvage title|rebuilt title|'
         'hard to put in gear|prone to stalling)|'
         '(?:oil|transmission|fluid|coolant|fuel|exhaust(?: manifold)?|'
         '(?:rear )?differential|(?:valve cover )?gasket) leaks? '
         '(?:(?:was|were|(?:has|have) (?:already )?been|is) )?(?:(?:now|fully|already) )?'
         '(?:fixed|repaired|resolved|addressed)|'
-        '(?:fixed|replaced|repaired) (?:a |the )?cracked windshield|'
+        '(?<!not |never |n[''’]t )replaced (?:a |the )?cracked windshield|'
+        'cracked windshield (?:(?:was|has (?:already )?been|is) )?(?:(?:now|fully|already) )?'
+        '(?:fixed|repaired|replaced)|'
         'no (?:title|power steering) (?:issues?|problems?|leaks?)|no brakes (?:needed|issues?)|has (?:a )?rust[ -]free'
         ')\y', '|', 'g') AS words OFFSET 0
     ) reported
@@ -132,6 +136,11 @@ $mask$
   replacement := replace(replacement,
     '      v.listing_title AS headline,',
     '      s.display_price AS ad_ask, v.listing_title AS headline,');
+  -- Denying current operation cannot qualify a driving claim.
+  replacement := replace(replacement,
+    $from$        AS contradicted$from$,
+    $to$        OR ad.words ~* '\yisn[''’]?t (?:currently )?(?:running|driving)\y'
+        AS contradicted$to$);
   -- Retain the frequency attached to a first-person driving claim.
   replacement := replace(replacement, '(?: to work| daily| every day)?',
     '(?: to work)?(?: daily| every day| occasionally| every once in a while)?');

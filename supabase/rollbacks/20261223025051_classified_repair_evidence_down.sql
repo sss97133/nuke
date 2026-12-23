@@ -7,7 +7,7 @@ SET LOCAL statement_timeout = '9s';
 DO $patch$
 DECLARE
   target regprocedure := 'public.search_vehicles_in_band(numeric, numeric, text[], integer, integer, text, boolean, boolean, integer, integer, text, text, boolean, timestamptz, boolean)'::regprocedure;
-  initial constant text := '20ff7f43059382fbafddc5dfb39e0c75';
+  initial constant text := 'f17d6537652bf3a39c703b21aa7e9929';
   expected constant text := '516ca07eb33c90f0788cef54a59cab36';
   original text;
   replacement text;
@@ -24,7 +24,7 @@ BEGIN
     RAISE EXCEPTION 'Classified reader has changed. Check its current text before patching.';
   END IF;
 
-  -- Leave seller identity, contradictory driving evidence, ordering and
+  -- Leave seller identity, existing rejection rules, ordering and
   -- prices intact. Both sides of the edit are pinned to the entire body.
   replacement := left(original, strpos(original, ' AS driving,') + length(' AS driving,'))
     || $phrases$      substring(ad.words FROM '(?i)\y(price (?:is )?firm|firm (?:on price|price)|or best offer|o\.?b\.?o|open to offers|no offers|no haggle|(?:not |non[- ]?)?negotiable)\y') AS terms,
@@ -41,6 +41,11 @@ $phrases$
   replacement := replace(replacement,
     '      s.display_price AS ad_ask, v.listing_title AS headline,',
     '      v.listing_title AS headline,');
+  -- Denying current operation cannot qualify a driving claim.
+  replacement := replace(replacement,
+    $from$        OR ad.words ~* '\yisn[''’]?t (?:currently )?(?:running|driving)\y'
+        AS contradicted$from$,
+    $to$        AS contradicted$to$);
   -- Retain the frequency attached to a first-person driving claim.
   replacement := replace(replacement, '(?: to work)?(?: daily| every day| occasionally| every once in a while)?',
     '(?: to work| daily| every day)?');
