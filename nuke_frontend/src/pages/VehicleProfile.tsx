@@ -262,6 +262,7 @@ const VehicleProfileInner: React.FC = () => {
           <React.Suspense fallback={null}>
             {vehicle ? (
               <WorkspaceContent
+                profileRead={headerRead.isPending ? undefined : headerRead.data ?? null}
                 referenceLibraryRefreshKey={referenceLibraryRefreshKey}
                 onAddEventClick={() => setShowAddEvent(true)}
                 onDataPointClick={handleDataPointClick}

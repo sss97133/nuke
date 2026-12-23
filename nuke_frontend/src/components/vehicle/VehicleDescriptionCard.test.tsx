@@ -30,9 +30,9 @@ beforeEach(()=>{
  container=document.createElement('div');document.body.append(container);root=createRoot(container);
 });
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();});
-async function render(editable=false,hash=''){
+async function render(editable=false,hash='',offer?: React.ComponentProps<typeof VehicleDescriptionCard>['offer'],waitingForAd=false){
  await act(async()=>root.render(<MemoryRouter initialEntries={['/vehicle/'+id+hash]}>
-  <VehicleDescriptionCard vehicleId={id} isEditable={editable}/>
+  <VehicleDescriptionCard vehicleId={id} isEditable={editable} offer={offer} waitingForAd={waitingForAd}/>
  </MemoryRouter>));
 }
 
@@ -190,4 +190,78 @@ it.each([
   await render();
   expect(container.querySelector('details')).toBeNull();
   expect(container.textContent).toContain(description);
+});
+
+describe('Craigslist text attached to the observed ask', () => {
+  const priorId = '00000000-0000-4000-8000-000000000003';
+  const url = 'https://www.craigslist.org/view/d/heading/ABcdEf123';
+  const offer = { removed: false, url, post: '8123456', checked: '2026-12-23T00:00:00+00:00', reports: [
+    { id: sourceId, at: '2026-12-22T08:13:00+00:00', amount: 4000 },
+    { id: priorId, at: '2026-12-12T08:13:00+00:00', amount: 6500 },
+  ] };
+  const latest = { ...entry, source_url: url, recorded_observed_at: offer.reports[0].at, extraction_method: 'html_parse',
+    source_text_field: 'content_text', text: 'Hardtop $4,000. ' + 'Recent repairs. '.repeat(8) + 'Asking $6,500.' };
+  const prior = { ...latest, source_observation_id: priorId, recorded_observed_at: offer.reports[1].at,
+    text: 'Older description. '.repeat(10) };
+  const field = { ...entry, source_url: url, source_observation_id: '00000000-0000-4000-8000-000000000004',
+    extraction_method: 'retained_listing_property_projection_v1' };
+  const summary = '$8,500 FIRM';
+  const open = () => container.querySelectorAll<HTMLDetailsElement>('.vp-listing-report[open]');
+  beforeEach(() => {
+    fixture.single.mockResolvedValue({ data: { description: summary, description_source: null }, error: null });
+    fixture.rpc.mockResolvedValue({ data: [{ field: 'description', source_descriptions: [field, prior, latest] }], error: null });
+  });
+  it('leads with the matching report, keeping conflicting words, earlier records and the separate summary', async () => {
+    await render(false, '', offer);
+    const all = container.querySelectorAll<HTMLDetailsElement>('.vp-listing-report');
+    expect(open()).toHaveLength(1);
+    expect(open()[0]).toBe(all[0]);
+    expect(all[0].id).toBe('listing-' + sourceId);
+    expect(all[0].querySelector('summary')?.textContent).toContain('Ask 4,000');
+    expect(all[0].querySelector('time')?.dateTime).toBe(offer.reports[0].at);
+    expect(all[0].textContent).toContain(latest.text);
+    expect(all[0].querySelector('a')?.href).toBe(url);
+    expect(all[1].querySelector('summary')?.textContent).toContain('Earlier ad text');
+    expect(all[1].textContent).toContain(prior.text);
+    expect(all[2].querySelector('summary')?.textContent).toContain('Recorded field');
+    expect(all[3].textContent).toContain(summary);
+    expect(fixture.rpc).toHaveBeenCalledTimes(1);
+    expect(fixture.update).not.toHaveBeenCalled();
+  });
+  it('gives an explicit citation priority over the header price', async () => {
+    await render(false, '#listing-' + priorId, offer);
+    expect(open()).toHaveLength(1);
+    expect(open()[0].id).toBe('listing-' + priorId);
+    expect(document.activeElement).toBe(open()[0].querySelector('summary'));
+  });
+  it('focuses a cited version when the reports load before the ad header', async () => {
+    await render(false, '#listing-' + priorId, undefined, true);
+    expect(open()).toHaveLength(0);
+    await render(false, '#listing-' + priorId, offer);
+    expect(open()).toHaveLength(1);
+    expect(document.activeElement).toBe(open()[0].querySelector('summary'));
+  });
+  it('labels the text before removal, leaves a manual description editable and preserves the original link', async () => {
+    fixture.single.mockResolvedValue({ data: { description: 'Owner notes', description_source: 'user_input' }, error: null });
+    await render(true, '', { ...offer, removed: true });
+    expect(open()[0].querySelector('summary')?.textContent).toContain('Ad before removal');
+    expect(open()[0].querySelector('a')?.href).toBe(url);
+    expect(container.textContent).toContain('Owner notes');
+    expect(container.textContent).toContain('Edit');
+    expect(container.textContent).not.toContain('Other vehicle description');
+  });
+  it.each([{ source_url: url + '2' }, { source_observation_id: field.source_observation_id },
+    { recorded_observed_at: prior.recorded_observed_at }, { extraction_method: field.extraction_method },
+    { source_text_field: 'structured_data.description' }, { reader_truncated: true }])(
+    'does not promote a mismatched report %o', async change => {
+      fixture.rpc.mockResolvedValue({ data: specs({ ...latest, ...change }), error: null });
+      await render(false, '', offer);
+      expect(open()).toHaveLength(0);
+      expect(container.textContent).not.toContain('Ask 4,000');
+      expect(container.textContent).toContain(summary);
+    });
+  it('waits for the ad header before showing the visitor an unversioned summary', async () => {
+    await render(false, '', undefined, true);
+    expect(container.textContent).not.toContain(summary);
+  });
 });
