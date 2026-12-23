@@ -40,7 +40,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { makeAiGate, noAiConflict, readNoAi, terminalQueueStatus } from "./aiGate.ts";
 import { applyLotSlugYear } from "./lotYear.ts";
 import { orphanVehicleIds } from "./queueRows.ts";
-import { admitSnapshotObservation, isUniqueViolation, salePriceWritable } from "./writeRules.ts";
+import { admitSnapshotObservation, isUniqueViolation, keepHeldVin, salePriceWritable } from "./writeRules.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import { identityConflict } from '../_shared/identityMatch.ts';
 import { judge, pickBjLotPrice, urlVariants, type LotPage } from "./snapshotCompare.ts";
@@ -547,6 +547,13 @@ Deno.serve(async (req) => {
           // If the VIN is already on another vehicle (the unique index, or enforce_vin_uniqueness), retry without it
           if (isUniqueViolation(uErr) && updatePayload.vin) {
             vinConflicts++;
+            // only a VIN printed on the page: an AI reading that is not there is no statement of the seller's
+            if (vinExcerpt(snapshotHtml, String(updatePayload.vin))) try {
+              await keepHeldVin(supabase, { vehicleId: vehicle.id, platform, vin: String(updatePayload.vin), url: snapshot.listing_url,
+                method: gate.counters().ai_calls > aiCallsBefore ? "snapshot_ai_parse" : "snapshot_regex_parse" });
+            } catch (e) { // the observation admitted above already holds the VIN; the car's other fields still land
+              console.error(`[batch-extract-snapshots] held VIN evidence not kept for ${vehicle.id}: ${(e as Error).message}`);
+            }
             delete updatePayload.vin;
             const vinIdx = fieldsUpdated.indexOf("vin");
             if (vinIdx >= 0) fieldsUpdated.splice(vinIdx, 1);
