@@ -1,3 +1,23 @@
+import { deletedTargetMessage, lotTarget, reportDeletedTarget } from '../_shared/vinHolder.ts';
+
+const WRITER = 'extract-bat-core';
+
+/**
+ * The vehicle a lot may be written to, once its URL or VIN found one. The URL lookups read deleted and merged rows too:
+ * a merged row answers with its live keeper; a deleted one gives way to another live row of the same lot or VIN, and with
+ * none the lot is refused and filed. A VIN-only match on a deleted car (`byVinOnly`: a merged row whose keeper is deleted)
+ * is no match at all: this lot has its own car. `vin` is the identity-grade VIN only: a short chassis is shared between makes.
+ */
+export async function liveBatVehicle(db: any, lot: { foundId: string | null; byVinOnly?: boolean; urls: string[]; url: string; vin: string | null }): Promise<string | null> {
+  if (!lot.foundId) return null;
+  const target = await lotTarget(db, { found: [lot.foundId], urls: lot.urls, vin: lot.vin });
+  if (target.id) return target.id;
+  if (target.deleted && lot.byVinOnly) return null;
+  if (!target.deleted) return lot.foundId; // no such row: resolveBatVehicleIdentity or the write decides, as before
+  await reportDeletedTarget(db, { url: lot.url, raised_by: WRITER, vehicle_id: target.deleted });
+  throw Error(deletedTargetMessage(lot.url));
+}
+
 /** A board locator is a presentation, not authority over an exact source VIN. */
 export async function resolveBatVehicleIdentity(db: any, input: {
   vehicleId: string | null; vin: unknown; sourceUrl: string; comments: any[];

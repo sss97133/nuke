@@ -36,7 +36,8 @@ import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.t
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
-import { checkedIdentity, CURRENT_STATUS, ForcedVehicleMissing, forcedVehicleId, InactiveVehicle, type Lifecycle, resolveVehicleTarget, updateCurrentVehicle } from "./vehicleTarget.ts";
+import { checkedIdentity, CURRENT_STATUS, ForcedVehicleMissing, forcedVehicleId, InactiveVehicle, type Lifecycle, liveVehicleTarget, resolveVehicleTarget, updateCurrentVehicle } from "./vehicleTarget.ts";
+import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { capturedSaleDay } from "./eventDate.ts";
 import { originImageUrl } from "./imageUrl.ts";
 import { saveGallery } from "./gallery.ts";
@@ -961,7 +962,7 @@ async function fetchAndParse(url: string, opts?: { retainedFirst?: boolean; noFi
 
 // ─── Save vehicle (with quality gate + pollution detection) ─────────────────
 
-async function saveVehicle(
+export async function saveVehicle(
   supabase: SupabaseClient,
   vehicle: BJVehicle,
   forceVehicleId?: string,
@@ -972,18 +973,23 @@ async function saveVehicle(
   // Keep the oldest match among the known URL spellings. Read in target
   // priority order so unavailable evidence never looks like a new vehicle.
   const urlSpellings = listingUrlSpellings(vehicle.url);
-  const target = await resolveVehicleTarget(
+  const lookupVin = vehicle.vin && vehicle.vin.length >= 5 ? String(vehicle.vin).replace(/[",().\\]/g, "") : null;
+  const resolved = await resolveVehicleTarget(
     forceVehicleId,
     () => supabase.from("import_queue").select("vehicle_id")
       .in("listing_url", urlSpellings).not("vehicle_id", "is", null)
       .order("created_at", { ascending: true }).limit(1).maybeSingle(),
     () => supabase.from("vehicles").select("id")
       .in("discovery_url", urlSpellings).order("created_at", { ascending: true }).limit(1).maybeSingle(),
-    vehicle.vin && vehicle.vin.length >= 5
-      ? () => supabase.from("vehicles").select("id")
-        .eq("vin", String(vehicle.vin).replace(/[",().\\]/g, "")).limit(1).maybeSingle()
+    // Only a live holder is this car. A VIN on a deleted vehicle, or on several live ones, names none.
+    lookupVin
+      ? async () => {
+        const holder = await findVinHolder(supabase, lookupVin);
+        return { data: holder.kind === "live" ? { id: holder.id } : null, error: holder.kind === "error" ? holder : null };
+      }
       : undefined,
   );
+  const target = await liveVehicleTarget(supabase, resolved, { url: vehicle.url, urls: urlSpellings, vin: lookupVin });
   const existingId = target.kind === "new" ? undefined : target.id;
 
   // Identity guard: the lot must be the same car as the vehicle it resolved to (a VIN or URL match is not enough: the
@@ -1070,6 +1076,7 @@ async function saveVehicle(
 
   let vehicleId: string;
   let isNew = false;
+  let vinHeldBy: string | null = null; // the deleted vehicle that has this lot's VIN: the lot lands without the column
   const fieldsUpdated: string[] = [];
 
   if (existingId) {
@@ -1088,21 +1095,24 @@ async function saveVehicle(
     const updateData = fillOnlyIdentity(updateAll, existingIdentity);
     if (existingIdentity.sale_price != null) delete updateData.sale_price;
     if (existingIdentity.sale_date != null) delete updateData.sale_date;
-    await updateCurrentVehicle(existingId, updateData, (data) => supabase.from("vehicles").update(data)
+    const clash = await updateCurrentVehicle(existingId, updateData, (data) => supabase.from("vehicles").update(data)
       .eq("id", existingId).is("deleted_at", null).is("merged_into_vehicle_id", null)
       .or(CURRENT_STATUS).select("id").maybeSingle<{ id: string }>());
+    if (clash) vinHeldBy = await deletedVinHolder(supabase, clash, String(updateData.vin));
     vehicleId = existingId;
   } else {
-    const { data: inserted, error: insertErr } = await supabase
-      .from("vehicles")
-      .insert({ ...cleanData, status: "active" })
-      .select("id")
-      .maybeSingle();
+    const { result: { data: inserted, error: insertErr }, heldBy } = await writeWithoutHeldVin(supabase, { ...cleanData, status: "active" },
+      (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
+    vinHeldBy = heldBy;
 
     if (insertErr) throw new Error(`Vehicle insert failed: ${insertErr.message} (${insertErr.code})`);
     if (!inserted?.id) throw new Error("Vehicle insert returned no ID");
     vehicleId = inserted.id;
     isNew = true;
+  }
+
+  if (vinHeldBy) {
+    await reportHeldVin(supabase, { url: vehicle.url, raised_by: "extract-barrett-jackson", vin: String(cleanData.vin), heldBy: vinHeldBy, vehicle_id: vehicleId });
   }
 
   // Fire-and-forget observation write
@@ -1118,6 +1128,7 @@ async function saveVehicle(
       fields: obsFields,
       observationKind: vehicle.sale_price ? "sale_result" : "listing",
       extractionMethod: "html_parse",
+      ...heldVinObservation(vinHeldBy ? String(cleanData.vin) : null),
     }).catch((e: any) => console.warn(`[BJ] observationWriter error for ${vehicleId}: ${e?.message}`));
   }
 

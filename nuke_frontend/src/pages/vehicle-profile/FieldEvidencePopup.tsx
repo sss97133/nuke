@@ -171,10 +171,48 @@ function sourceLabel(sourceType: string): string {
   return sourceType.replace(/_/g, ' ');
 }
 
+function recordSummary(count: number, capturedAt: string | null): string {
+  return capturedAt ? `${count} records from one capture` : `${count} records from this page`;
+}
+
+function recordLabel(entry: FieldProvenance['observations'][number], index: number): string {
+  if (entry.extraction_method === 'retained_listing_property_projection_v1') return 'Field reading';
+  if (entry.extraction_method === 'retained_native_fields_v1') return 'Listing record';
+  return `Record ${index + 1}`;
+}
+
+function savedAt(iso: string): string {
+  const stamp = new Date(iso);
+  if (!Number.isFinite(stamp.getTime()) || !iso.includes('T')) return day(iso);
+  return `${day(iso)} · ${stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+}
+
 const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
   field, label, value, vehicleId, evidence, vinDecode, context, presentation, listingSubject,
 }) => {
   const { closeTop } = usePopup();
+  const reportDetails = (obs: FieldProvenance['observations'][number]) => <>
+    {obs.extraction_method === 'backfill-from-vehicles' && <small>Copied from a Nuke vehicle record</small>}
+    {(obs.content || obs.source_observation_id) && <details>
+      <summary>Read retained evidence</summary>
+      {obs.content && <div className="ev-proof-limitation" style={{ whiteSpace: 'pre-wrap' }}>
+        <span className="ev-label">OBSERVATION EXCERPT · UP TO 400 CHARACTERS</span>
+        <p>{obs.content}</p>
+      </div>}
+      {obs.source_observation_id && <>
+        {/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(obs.source_observation_id)
+          && <PrefetchLink to={`/vehicle/${vehicleId}/observation/${obs.source_observation_id}`} onClick={closeTop}>Inspect retained source record</PrefetchLink>}
+        <div>Source observation time: {obs.source_observed_at || 'Unknown'} · Source record time: {obs.source_recorded_at || 'Unknown'}</div>
+        {obs.source_event_time_status === 'unknown' && <div>Source event time: Unknown</div>}
+        {obs.independent_source === false && <p>This report derives from the retained source record; it is not an independent confirmation.</p>}
+        {obs.identity_resolution_status === 'unverified' && <p>This report leaves vehicle identity unverified.</p>}
+        {obs.factory_configuration_status === 'unknown' && obs.current_configuration_status === 'unknown'
+          && <p>Factory and current configuration are unknown in this report.</p>}
+      </>}
+    </details>}
+    <div style={{ color: 'var(--text-secondary)' }}>Observation time: {obs.observed_at ? new Date(obs.observed_at).toLocaleString() : 'Unknown'} · Ingest time: {obs.ingested_at ? new Date(obs.ingested_at).toLocaleString() : 'Unavailable'}</div>
+    <div style={{ color: 'var(--text-secondary)' }}>Method: {obs.extraction_method || 'Unavailable'} · Model self-score (not corroboration): {obs.confidence == null ? 'Unavailable' : obs.confidence}</div>
+  </>;
   const inventory = useVehicleImageEvidence(vehicleId, context ? field : undefined, field);
   const provenance = useFieldProvenance(vehicleId, field);
   const drivetrainContext = useFieldProvenance(context && field === 'drivetrain' ? vehicleId : '', 'transmission');
@@ -277,7 +315,7 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
         <p key={source.id}><PrefetchLink to={`/vehicle/${vehicleId}/image/${source.source_image_id}`} onClick={closeTop}>
           {source.field_value} · inspect cited image
         </PrefetchLink></p>)}
-      {reports.map(({ report, repeats }) => {
+      {reports.map(({ report, repeats, capturedAt }) => {
         const publisher = humanSourceName(report.source_slug) || 'Source report';
         const mark = sourceLogoUrl(report.source_slug);
         const original = webSourceUrl(report.source_url);
@@ -290,16 +328,27 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
         return <article key={report.id} className="field-citations__report">
           <header>
             <strong>{mark && <img src={mark} width={34} height={20} alt="" />}{publisher}</strong>
-            {report.ingested_at && <small>Saved <time dateTime={report.ingested_at}>{day(report.ingested_at)}</time></small>}
+            {capturedAt ? <small>Captured <time dateTime={capturedAt}>{day(capturedAt)}</time></small>
+              : report.ingested_at && <small>Saved <time dateTime={report.ingested_at}>{day(report.ingested_at)}</time></small>}
           </header>
+          {report.extraction_method === 'backfill-from-vehicles' && <small>Copied from a Nuke vehicle record</small>}
           {fieldValue && <p className="field-citations__reported-value">{fieldValue}</p>}
           {excerpt && excerpt !== fieldValue && <blockquote>{excerpt}</blockquote>}
           {!fieldValue && !excerpt && <p>This report has no recorded field reading.</p>}
-          {repeats.length > 0 && <small>{repeats.length + 1} captures of this report</small>}
           <div className="field-citations__actions">
             {original && <a href={original} target="_blank" rel="noopener noreferrer">Open original source</a>}
-            <PrefetchLink to={`/vehicle/${vehicleId}/observation/${report.id}`} onClick={closeTop}>Inspect source record</PrefetchLink>
+            {!repeats.length && <PrefetchLink to={`/vehicle/${vehicleId}/observation/${report.id}`} onClick={closeTop}>Inspect source record</PrefetchLink>}
           </div>
+          {repeats.length > 0 && <details className="field-citations__records">
+            <summary>{recordSummary(repeats.length + 1, capturedAt)}</summary>
+            <small>Saved by Nuke · local time</small>
+            {[report, ...repeats].map((entry, index) => (
+              <PrefetchLink key={entry.id} to={`/vehicle/${vehicleId}/observation/${entry.id}`} onClick={closeTop}>
+                <span>{recordLabel(entry, index)}</span>
+                {entry.ingested_at && <small><time dateTime={entry.ingested_at}>{savedAt(entry.ingested_at)}</time></small>}
+              </PrefetchLink>
+            ))}
+          </details>}
         </article>;
       })}
       {!chassis && !correction && !imagesLoading && !claims.loading && !imageReadFailed && !claims.error && witnesses.length === 0 && imageIds.size === 0 && reports.length === 0 &&
@@ -420,41 +469,24 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
         </div>
       )}
       {groupRepeatedReports((provenance.data?.observations || []).filter(obs => !imageObservations.some(imageObs => imageObs.observation_id === obs.id)),
-        provenance.data?.canonical?.observation_id).map(({ report: obs, repeats }) => (
+        provenance.data?.canonical?.observation_id).map(({ report: obs, repeats, capturedAt }) => (
         <div key={obs.id} className="field-evidence-report">
           <div className="ev-label">SOURCE REPORT · <PrefetchLink to={`/vehicle/${vehicleId}/observation/${obs.id}`} onClick={closeTop}>Inspect observation {obs.id}</PrefetchLink></div>
           {isEngineProperty && provenance.data?.canonical?.observation_id === obs.id && <div className="ev-label">RESOLVED REPORT</div>}
           {webSourceUrl(obs.source_url) ? <a href={webSourceUrl(obs.source_url)!} target="_blank" rel="noopener noreferrer">{obs.source_slug || 'Source observation'} ↗</a> : <span>{obs.source_slug || 'Source observation'} · Link unavailable</span>}
           <span> · {obs.value ? formatProvenanceValue(field, obs.value) : 'Value not recorded'}</span>
           {repeats.length > 0 && <details>
-            <summary>Same claim captured {repeats.length + 1} times from this page</summary>
-            <p>Repeated captures of one listing page are one source claim, not corroboration.</p>
+            <summary>{recordSummary(repeats.length + 1, capturedAt)}</summary>
+            <p>These records repeat one source claim. They come from the same listing.</p>
             {repeats.map(repeat => (
               <div key={repeat.id}>
                 <PrefetchLink to={`/vehicle/${vehicleId}/observation/${repeat.id}`} onClick={closeTop}>Inspect observation {repeat.id}</PrefetchLink>
-                <span> · Observation time: {repeat.observed_at ? new Date(repeat.observed_at).toLocaleString() : 'Unknown'}</span>
+                {repeat.source_observation_id ? reportDetails(repeat)
+                  : <span> · Observation time: {repeat.observed_at ? new Date(repeat.observed_at).toLocaleString() : 'Unknown'}</span>}
               </div>
             ))}
           </details>}
-          {(obs.content || obs.source_observation_id) && <details>
-            <summary>Read retained evidence</summary>
-            {obs.content && <div className="ev-proof-limitation" style={{ whiteSpace: 'pre-wrap' }}>
-              <span className="ev-label">OBSERVATION EXCERPT · UP TO 400 CHARACTERS</span>
-              <p>{obs.content}</p>
-            </div>}
-            {obs.source_observation_id && <>
-              {/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(obs.source_observation_id)
-                && <PrefetchLink to={`/vehicle/${vehicleId}/observation/${obs.source_observation_id}`} onClick={closeTop}>Inspect retained source record</PrefetchLink>}
-              <div>Source observation time: {obs.source_observed_at || 'Unknown'} · Source record time: {obs.source_recorded_at || 'Unknown'}</div>
-              {obs.source_event_time_status === 'unknown' && <div>Source event time: Unknown</div>}
-              {obs.independent_source === false && <p>This report derives from the retained source record; it is not an independent confirmation.</p>}
-              {obs.identity_resolution_status === 'unverified' && <p>This report leaves vehicle identity unverified.</p>}
-              {obs.factory_configuration_status === 'unknown' && obs.current_configuration_status === 'unknown'
-                && <p>Factory and current configuration are unknown in this report.</p>}
-            </>}
-          </details>}
-          <div style={{ color: 'var(--text-secondary)' }}>Observation time: {obs.observed_at ? new Date(obs.observed_at).toLocaleString() : 'Unknown'} · Ingest time: {obs.ingested_at ? new Date(obs.ingested_at).toLocaleString() : 'Unavailable'}</div>
-          <div style={{ color: 'var(--text-secondary)' }}>Method: {obs.extraction_method || 'Unavailable'} · Model self-score (not corroboration): {obs.confidence == null ? 'Unavailable' : obs.confidence}</div>
+          {reportDetails(obs)}
         </div>
       ))}
       {/* A zone match identifies an area to inspect; it does not support a particular claim. */}
