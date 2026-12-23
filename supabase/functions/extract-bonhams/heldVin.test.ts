@@ -16,7 +16,8 @@ const lot = () => ({
 } as ExtractionResult);
 const liveCar = () => ({ id: LIVE, year: 1984, make: 'Chevrolet', model: 'Corvette', vin: null, status: 'active', deleted_at: null, discovery_url: URL_ });
 const deadCar = (more = {}) => ({ id: DEAD, year: 1984, make: 'Chevrolet', model: 'Corvette', vin: VIN, status: 'inactive', deleted_at: DELETED_AT, ...more });
-const episode = (id: string) => ({ vehicle_id: id, source_url: URL_, source_platform: 'bonhams' });
+// As in production: both vehicles carry an episode of the same lot, under the same key.
+const episode = (id: string) => ({ id: `episode-${id}`, vehicle_id: id, source_url: URL_, source_platform: 'bonhams', source_listing_id: '24810-203', event_type: 'auction', event_status: 'unsold', metadata: null });
 
 for (const fast of [true, false]) {
   const mode = fast ? 'fast' : 'page';
@@ -30,6 +31,9 @@ for (const fast of [true, false]) {
     const update = db.writes.find((w) => w.table === 'vehicles' && w.id === LIVE)!;
     assert(update && !('vin' in update.values));
     assertEquals(db.touching(DEAD), []);
+    const events = db.writes.filter((w) => w.table === 'vehicle_events');
+    assert(events.length > 0 && events.every((w) => w.id === `episode-${LIVE}`), JSON.stringify(events.map((w) => [w.op, w.id])));
+    assertEquals(db.refused.map((w) => [w.table, w.id, w.values.vin]), [['vehicles', LIVE, VIN]], 'the VIN is tried once, never again by gap-fill');
     assert(db.vehicles.every((v) => v.id === DEAD || v.vin == null), 'the VIN reached a live row');
     const evidence = db.writes.filter((w) => w.table === 'field_evidence').flatMap((w) => w.values);
     const said = evidence.filter((e: any) => e.field_name === 'vin');
