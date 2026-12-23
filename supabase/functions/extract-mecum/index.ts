@@ -43,6 +43,7 @@ import { fillOnlyIdentity, landedStatus, vinConflictHolder } from "./identityFil
 import { readSale, salesInWindow } from "./saleRoster.ts";
 import { mecumLotKey, mecumUrlSpellings } from "./lotUrl.ts";
 import { realVin } from "./statedVin.ts";
+import { deletedTargetMessage, deletedVinHolder, heldVinObservation, lotTarget, reportDeletedTarget, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { patchForLiveRow, vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-mecum");
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
@@ -995,7 +996,7 @@ async function writeMecumEpisode(supabase: any, vehicleId: string, vehicle: Mecu
 
 // ─── Save vehicle ───────────────────────────────────────────────────────
 
-async function saveVehicle(
+export async function saveVehicle(
   supabase: ReturnType<typeof createClient>,
   vehicle: MecumVehicle,
   forceVehicleId?: string,
@@ -1018,19 +1019,14 @@ async function saveVehicle(
     }
   }
 
-  let existingId = forceVehicleId || queueEntry?.vehicle_id || urlMatchIds[0];
-
-  // Also check by VIN if we have one (prevents duplicate key violation)
-  if (!existingId && realVin(vehicle.vin)) {
-    const { data: byVin } = await supabase
-      .from("vehicles")
-      .select("id")
-      .eq("vin", realVin(vehicle.vin)!)
-      .is("deleted_at", null)
-      .limit(1)
-      .maybeSingle();
-    if (byVin?.id) existingId = byVin.id;
+  // Every id is checked before it is written to: the queue row and the caller may name a vehicle deleted or merged since, and
+  // a deleted row may still hold this discovery_url, which the unique index counts and the reads above skip.
+  const target = await lotTarget(supabase, { found: [forceVehicleId, queueEntry?.vehicle_id, ...urlMatchIds], urls: spellings, vin: realVin(vehicle.vin) });
+  if (!target.id && target.deleted) {
+    await reportDeletedTarget(supabase, { url: vehicle.url, raised_by: "extract-mecum", vehicle_id: target.deleted });
+    throw new Error(deletedTargetMessage(vehicle.url));
   }
+  const existingId = target.id;
 
   // lotSeries is a list of selling points; only what it states as an engine goes in the engine columns.
   const fromSeries = !!vehicle.lot_series && vehicle.engine === vehicle.lot_series;
@@ -1096,6 +1092,7 @@ async function saveVehicle(
   let vehicleId: string;
   let isNew = false;
   let relinkVin = false;
+  let vinHeldBy: string | null = null; // the deleted vehicle that has this lot's VIN: the lot lands without the column
   const fieldsUpdated: string[] = [];
 
   if (existingId) {
@@ -1139,9 +1136,10 @@ async function saveVehicle(
       // written and nothing is merged: the pair goes to the revision queue to be relinked, and the rest of the lot lands.
       const vinHolder = vinConflictHolder(updateErr);
       if (vinHolder !== null && "vin" in updateData) {
+        vinHeldBy = await deletedVinHolder(supabase, updateErr, String((updateData as any).vin));
         // A unique-index refusal does not name the holder; read it by the exact VIN (indexed). An unnamed holder is left
         // out of the detail rather than written as null, so a re-landing never erases a holder recorded earlier.
-        let holderId = vinHolder;
+        let holderId = vinHeldBy ?? vinHolder;
         if (!holderId) {
           const { data: holder } = await supabase.from("vehicles").select("id").eq("vin", (updateData as any).vin)
             .is("merged_into_vehicle_id", null).neq("id", existingId).limit(1).maybeSingle();
@@ -1149,7 +1147,7 @@ async function saveVehicle(
         }
         console.warn(`[MECUM] VIN conflict for ${existingId} (vin=${cleanData.vin}, holder=${holderId || "unnamed"}), retrying without VIN`);
         relinkVin = true;
-        await raiseRevision(supabase, vehicle.url, ["vin"], "duplicate_key", "relink", {
+        if (!vinHeldBy) await raiseRevision(supabase, vehicle.url, ["vin"], "duplicate_key", "relink", {
           vehicle_id: existingId,
           lot_states: { vin: cleanData.vin },
           ...(holderId ? { vin_held_by_vehicle_id: holderId } : {}),
@@ -1168,16 +1166,19 @@ async function saveVehicle(
     }
     vehicleId = existingId;
   } else {
-    const { data: inserted, error: insertErr } = await supabase
-      .from("vehicles")
-      .insert({ ...cleanData, status: "active" })
-      .select("id")
-      .maybeSingle();
+    const { result: { data: inserted, error: insertErr }, heldBy } = await writeWithoutHeldVin(supabase, { ...cleanData, status: "active" },
+      (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
 
     if (insertErr) throw new Error(`Vehicle insert failed: ${insertErr.message} (${insertErr.code})`);
     vehicleId = inserted.id;
+    vinHeldBy = heldBy;
+    if (heldBy) relinkVin = true;
     isNew = true;
     await landIdentifierClaims(supabase, { vehicleId, text: (cleanData as any).description, sourceUrl: (cleanData as any).listing_url ?? (cleanData as any).discovery_url, title: (cleanData as any).listing_title ?? null, extractor: "extract-mecum" });
+  }
+
+  if (vinHeldBy) {
+    await reportHeldVin(supabase, { url: vehicle.url, raised_by: "extract-mecum", vin: String(cleanData.vin), heldBy: vinHeldBy, vehicle_id: vehicleId });
   }
 
   // Fire-and-forget observation write
@@ -1196,6 +1197,7 @@ async function saveVehicle(
       fields: obsFields,
       observationKind: vehicle.sale_price ? "sale_result" : "listing",
       extractionMethod: "next_data_json_parse",
+      ...heldVinObservation(vinHeldBy ? String(cleanData.vin) : null),
     }).catch((e: any) => console.warn(`[MECUM] observationWriter error for ${vehicleId}: ${e?.message}`));
   }
 

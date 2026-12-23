@@ -1,5 +1,6 @@
 // Test double: an in-memory `vehicles` table that refuses a held VIN with enforce_vin_uniqueness's own words (deleted rows
-// count, merged ones do not) and records every write, landed or refused. Every other table answers empty and accepts writes.
+// count, merged ones do not), refuses a discovery_url any other row has (vehicles_discovery_url_unique
+// counts every row) and records every write, landed or refused. Every other table answers empty and accepts writes.
 // deno-lint-ignore-file no-explicit-any
 export interface Write { table: string; op: string; values: any; id?: string }
 
@@ -12,6 +13,8 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
     const holder = vehicles.find((v) => v.id !== self && v.status !== 'merged' && String(v.vin ?? '').trim().toUpperCase() === key);
     return holder ? { code: '23505', message: `VIN or chassis identifier ${key} already exists on vehicle ${holder.id}` } : null;
   };
+  const urlClash = (url: unknown) => url && vehicles.some((v) => v.discovery_url === url)
+    ? { code: '23505', message: 'duplicate key value violates unique constraint "vehicles_discovery_url_unique"' } : null;
   const rowsOf = (table: string): any[] => table === 'vehicles' ? vehicles : table === 'vehicle_events' ? opts.events ?? [] : [];
   const from = (table: string) => {
     let op = 'select', values: any = null;
@@ -20,7 +23,9 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
       if (op === 'select') {
         if (opts.failRead && table === 'vehicles') return { data: null, error: { code: '57014', message: opts.failRead } };
         if (table === 'observation_sources') return { data: [{ id: 'source', supported_observations: ['listing', 'sale_result'] }], error: null };
-        return { data: rowsOf(table).filter((r) => tests.every((t) => t(r))), error: null };
+        const rows = rowsOf(table).filter((r) => tests.every((t) => t(r)));
+        // A real read answers null, not undefined, for the lifecycle columns.
+        return { data: table === 'vehicles' ? rows.map((r) => ({ status: null, deleted_at: null, merged_into_vehicle_id: null, ...r })) : rows, error: null };
       }
       if (op === 'update') {
         const hit = rowsOf(table).filter((r) => tests.every((t) => t(r)));
@@ -33,7 +38,7 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
         return { data: hit, error: null };
       }
       const row = Array.isArray(values) ? values[0] : values;
-      const error = table === 'vehicles' ? clash(row?.vin) : null;
+      const error = table === 'vehicles' ? clash(row?.vin) ?? urlClash(row?.discovery_url) : null;
       if (error) { refused.push({ table, op, values: { ...row } }); return { data: null, error }; }
       const made = { id: crypto.randomUUID(), ...row };
       writes.push({ table, op, values: Array.isArray(values) ? values : { ...row }, id: made.id });
@@ -53,6 +58,7 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
           if (['insert', 'update', 'upsert'].includes(name)) { op = name; values = a[0]; }
           else if (name === 'eq') tests.push((r) => r[a[0]] === a[1]);
           else if (name === 'in') tests.push((r) => a[1].includes(r[a[0]]));
+          else if (name === 'is') tests.push((r) => (r[a[0]] ?? null) === a[1]);
           else if (name === 'ilike') tests.push(() => false);
           return b;
         };
