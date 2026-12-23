@@ -10,7 +10,7 @@ DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object T
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('t.uid', true), '')::uuid $$;
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, user_id uuid, uploaded_by uuid, owner_id uuid);
-CREATE TABLE public.vehicle_images (id int PRIMARY KEY, vehicle_id uuid, user_id uuid, documented_by_user_id uuid);
+CREATE TABLE public.vehicle_images (id int PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), user_id uuid, documented_by_user_id uuid);
 ALTER TABLE public.vehicle_images ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Users can view images for vehicles they own" ON public.vehicle_images FOR SELECT USING (
   EXISTS (SELECT 1 FROM public.vehicles WHERE vehicles.id = vehicle_images.vehicle_id
