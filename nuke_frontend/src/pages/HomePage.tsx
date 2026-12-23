@@ -2709,6 +2709,9 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         {atRoot && displaySwitch}
       </div>
 
+      {/* ─── TODAY: good, bad or normal day, and the day as it goes by (market_day_read) ─── */}
+      {atMarketDoor && <MarketDay />}
+
       {isNarrow && (!atRoot || phoneList) && <section className="home-phone-browse" aria-label="Browse vehicles">
         {!atRoot && <div className="home-phone-browse-actions">
           <button type="button" onClick={() => { focusAfterDrill.current = true; goBack(drillStack.length - 2); }}>
@@ -3058,9 +3061,6 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 
       {/* ─── MARKET LINE: the scope's sales pace, the range buttons zoom it (market_pace_series) ─── */}
       {!atMarketDoor && paceChart}
-
-      {/* ─── TODAY: good, bad or normal day, and the day as it goes by (market_day_read) ─── */}
-      {atMarketDoor && <MarketDay />}
 
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
       {!phoneList && !plainTiles && levelType === 'brands' && isLoading && !activeData && (

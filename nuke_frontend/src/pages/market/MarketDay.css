@@ -35,7 +35,7 @@
 .market-day__square--up, .market-day__square--up_slight { background: var(--success); }
 .market-day__square--down, .market-day__square--down_slight { background: var(--error); }
 /* A day inside ordinary wobble keeps its side at reduced strength. */
-.market-day__square--up_slight, .market-day__square--down_slight { opacity: 0.35; }
+.market-day__square--up_slight, .market-day__square--down_slight { opacity: 0.6; }
 .market-day__past .k-caption { margin-left: 6px; }
 
 @media (max-width: 640px) {
