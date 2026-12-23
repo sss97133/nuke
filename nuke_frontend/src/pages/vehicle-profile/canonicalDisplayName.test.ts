@@ -118,6 +118,22 @@ describe('canonicalVehicleTitle', () => {
 });
 
 describe('listingLeadName and cleanSourceTitle', () => {
+  it.each([
+    ['This 1969 Ford F-100 custom pickup underwent a restoration and is powered by a 302ci V8.', '1969 Ford F-100 custom pickup'],
+    ['This 1953 Ford F-100 pickup represents the 70th Anniversary of the F-100. It was restored.', '1953 Ford F-100 pickup'],
+    ['This 1970 Chevrolet C10 fleetside pickup in original condition is powered by a V8.', '1970 Chevrolet C10 fleetside pickup'],
+    ['This 1965 Chevrolet C10 custom pickup underwent a ground-up, frame-off build.', '1965 Chevrolet C10 custom pickup'],
+    ['This 1979 Pontiac Firebird 10th Anniversary is powered by a V8.', '1979 Pontiac Firebird 10th Anniversary'],
+  ])('keeps auction prose out of the name in %s', (description, expected) => {
+    expect(listingLeadName(description)).toBe(expected);
+  });
+
+  it('keeps the recorded model when a nickname interrupts the lead sentence', () => {
+    const description = "This 1949 Dodge Power Wagon, known as 'Engine Forty-Nine,' underwent a frame-off restoration.";
+    expect(canonicalVehicleTitle({ year: 1949, make: 'Dodge', model: 'Power Wagon Fire Truck' }, { description }))
+      .toBe('1949 Dodge Power Wagon Fire Truck');
+  });
+
   it('reads the identity from a BaT opening sentence and strips mileage from a title', () => {
     expect(listingLeadName('This 1994 Chevrolet Corvette coupe has been driven 28k miles.'))
       .toBe('1994 Chevrolet Corvette coupe');

@@ -50,7 +50,7 @@
 .k-claim__source-identity { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .k-claim__logo { height: 16px; width: auto; max-width: 68px; object-fit: contain; background: #ffffff; padding: 1px 4px; border: 1px solid var(--border); flex-shrink: 0; }
 .k-claim__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
-.k-claim__play-btn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; min-height: 36px; box-sizing: border-box; border-radius: var(--radius-sm); border: 1px solid transparent; background: var(--action); color: var(--on-action); font: 600 13px/1.2 var(--font-family); }
+.k-claim__play-btn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; min-height: 44px; box-sizing: border-box; border-radius: var(--radius-sm); border: 1px solid transparent; background: var(--action); color: var(--on-action); font: 600 13px/1.2 var(--font-family); }
 .k-claim__play-btn:hover { opacity: 0.86; }
 .k-claim__play-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .k-claim__play-icon { font-size: 8px; line-height: 1; }
@@ -79,6 +79,21 @@
 .k-video-modal__watch-btn:hover { opacity: 0.9; }
 .k-video-modal__lot-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; background: transparent; color: #ffffff; border: 1px solid #ffffff; font: 700 10px/1.2 Arial, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; text-decoration: none; }
 .k-video-modal__lot-btn:hover { background: rgba(255, 255, 255, 0.12); }
+
+.k-video-modal__source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 6px 12px; }
+.k-video-modal__source .k-caption { max-width: 46ch; }
+.k-claim__search { color: var(--text-secondary); }
+[role="dialog"]:has(.k-claim__source) button[aria-label="Close Source"] { min-height: 44px; min-width: 44px; }
+@media (max-height: 560px) {
+  .k-video-modal { max-height: calc(100dvh - 32px); overflow-y: auto; }
+  .k-video-modal__body { flex-shrink: 0; }
+}
+@media (max-width: 560px) {
+  .k-video-modal__head { flex-wrap: wrap; gap: 4px; padding: 8px; }
+  .k-video-modal__brand { width: 100%; }
+  .k-video-modal__meta { width: 100%; justify-content: space-between; }
+  .k-video-modal__titles { overflow-wrap: anywhere; }
+}
 
 /* A facet is a dimension member you can open. */
 .k-facet { all: unset; cursor: pointer; padding: 4px 6px; border-bottom: 2px solid transparent; white-space: nowrap; }

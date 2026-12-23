@@ -16,6 +16,8 @@ export type SaleVideoMoment = {
   endSeconds?: number | null;
   lotNumber?: string | null;
   auctionName?: string | null;
+  /** The clip documents this lot crossing the block. The price comes from the auction result. */
+  lotPresentation?: boolean;
   searchQuery?: string | null;
   lotUrl?: string | null;
   title?: string | null;

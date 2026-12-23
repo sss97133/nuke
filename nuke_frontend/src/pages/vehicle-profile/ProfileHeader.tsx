@@ -101,11 +101,42 @@ type SaleLotProvenance = {
   videoUrl?: string | null;
   startSeconds?: number | null;
   endSeconds?: number | null;
+  lotPresentation?: boolean;
 };
+
+// On a Barrett-Jackson docket, the number at the end of the URL identifies
+// the catalog item. Some older unpriced rows copied it into lot_number.
+// Do not use that row as a lot or as an anchor for a recording. Require
+// independent agreement on the printed lot, price and the same exact URL.
+function docketPriceRows<T extends Record<string, unknown>>(
+  item: string, price: number, rows: T[],
+  events: (Record<string, unknown> & { metadata?: { lot_number?: string } })[],
+  presentations: { structured_data?: { event_context?: { matched_event?: { table?: string; id?: string } } } }[],
+) {
+  if (rows.length !== 2 || rows.some(r => r.source !== 'barrett-jackson' || r.outcome !== 'sold' || typeof r.id !== 'string' || !r.id)) return rows;
+  const shadow = rows.find(r => r.lot_number === item);
+  const sale = rows.find(r => r.lot_number !== item);
+  if (!shadow || !sale || shadow.id === sale.id || shadow.winning_bid !== null || shadow.high_bid !== null
+    || shadow.hammer_price !== null || shadow.gross_price !== null || shadow.broadcast_clip_url !== null
+    || shadow.broadcast_evidence_last_observation_id !== null || shadow.broadcast_video_id !== null || shadow.broadcast_video_url !== null
+    || shadow.broadcast_timestamp_start !== null || shadow.broadcast_timestamp_end !== null
+    || sale.winning_bid !== price || (sale.gross_price !== null && sale.gross_price !== price)
+    || (sale.high_bid !== null && sale.high_bid !== price) || typeof sale.lot_number !== 'string' || !/^\d+(?:\.\d+)?$/.test(sale.lot_number)) return rows;
+  const primary = events.filter(e => e.duplicate_of_event_id === null);
+  if (primary.length !== 1 || !primary[0].id || events.some(e => e.source_platform !== 'barrettjackson' || e.event_status !== 'sold'
+    || e.final_price !== price || e.lot_number !== sale.lot_number || e.metadata?.lot_number !== sale.lot_number
+    || (e !== primary[0] && e.duplicate_of_event_id !== primary[0].id))) return rows;
+  if (presentations.some(p => {
+    const key = p?.structured_data?.event_context?.matched_event;
+    return key?.table === 'auction_events' && key.id === shadow.id;
+  })) return rows;
+  return [sale];
+}
 
 type LotProvenanceRead = {
   vehicleId: string;
   lotKey: string;
+  docketPrice: number | null;
   readAt: string;
   status: 'matched' | 'unmatched' | 'failed';
   candidates: SaleLotProvenance[];
@@ -275,8 +306,11 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const title = vehicle ? getVehicleTitle(vehicle) : '';
 
   const targetLotKey = comparableLotKey(masthead?.price?.source?.url);
+  const docketPrice = targetLotKey?.startsWith('barrett-jackson.com/') && masthead?.price?.source?.method === 'sold' && masthead.price.unit === 'USD'
+    && typeof masthead.price.value === 'number' && masthead.price.value > 0 ? masthead.price.value : null;
+  const docketItem = docketPrice && targetLotKey?.match(/^barrett-jackson\.com\/[a-z0-9-]+\/docket\/vehicle\/[a-z0-9-]+-([1-9]\d{4,7})$/)?.[1];
   const readAt = doc?.read_at ?? '';
-  const currentLotRead = lotRead?.vehicleId === vehicle?.id && lotRead?.lotKey === targetLotKey && lotRead?.readAt === readAt ? lotRead : null;
+  const currentLotRead = lotRead?.vehicleId === vehicle?.id && lotRead?.lotKey === targetLotKey && lotRead?.docketPrice === docketPrice && lotRead?.readAt === readAt ? lotRead : null;
 
   // Supplement only the canonical price's addressed source, within this subject/read.
   // Event, sale and ingest clocks never fill the price owner's observation clock.
@@ -290,7 +324,9 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
           Promise.resolve(
         supabase
           .from('auction_events_canonical')
-          .select('id, lot_number, source_url, broadcast_video_url, broadcast_video_id, broadcast_timestamp_start, broadcast_timestamp_end')
+          .select(docketItem
+            ? 'id, lot_number, source_url, broadcast_video_url, broadcast_video_id, broadcast_timestamp_start, broadcast_timestamp_end, source, outcome, winning_bid, high_bid, gross_price, hammer_price, broadcast_clip_url, broadcast_evidence_last_observation_id'
+            : 'id, lot_number, source_url, broadcast_video_url, broadcast_video_id, broadcast_timestamp_start, broadcast_timestamp_end')
           .eq('vehicle_id', vehicleId)
           .order('auction_end_date', { ascending: false, nullsFirst: false })
           .limit(10)
@@ -298,7 +334,9 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       Promise.resolve(
         supabase
           .from('vehicle_events')
-          .select('id, source_url, metadata')
+          .select(docketItem
+            ? 'id, source_url, metadata, source_platform, event_status, final_price, lot_number, duplicate_of_event_id'
+            : 'id, source_url, metadata')
           .eq('vehicle_id', vehicleId)
           .order('extracted_at', { ascending: false, nullsFirst: false })
           .limit(10)
@@ -319,8 +357,12 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       return Array.isArray(rows) ? rows.filter(r => comparableLotKey(r?.source_url) === targetLotKey) : [];
     };
     const failed = !!auctionRes?.error || !!eventRes?.error || !Array.isArray(auctionRes?.data) || !Array.isArray(eventRes?.data);
-    const auctionRows = auctionRes?.error ? [] : matchingRows(auctionRes?.data as any[] | null);
+    const matchedAuctions = auctionRes?.error ? [] : matchingRows(auctionRes?.data as any[] | null);
     const eventRows = eventRes?.error ? [] : matchingRows(eventRes?.data as any[] | null);
+    const auctionRows = docketItem && docketPrice && !failed && !presentationRes?.error && Array.isArray(presentationRes?.data)
+      && (auctionRes.data?.length ?? 0) < 10 && (eventRes.data?.length ?? 0) < 10 && presentationRes.data.length < 20
+      ? docketPriceRows(docketItem, docketPrice, matchedAuctions, eventRows, presentationRes.data)
+      : matchedAuctions;
     const candidates: SaleLotProvenance[] = [
       ...auctionRows.map(row => ({ lotNumber: row.lot_number ?? null,
         videoUrl: row.broadcast_video_url || (/^[A-Za-z0-9_-]{11}$/.test(row.broadcast_video_id ?? '')
@@ -339,14 +381,14 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     ]);
     const presentations = boundLots.length === 1 && !presentationRes?.error
       ? pickLotPresentations(presentationRes?.data as any[] | null, vehicleId, boundLots[0], episodeKeys) : [];
-    candidates.push(...presentations.map(presentation => ({ lotNumber: boundLots[0], ...presentation })));
-    setLotRead({ vehicleId, lotKey: targetLotKey, readAt, status: failed ? 'failed' : candidates.length ? 'matched' : 'unmatched', candidates });
+    candidates.push(...presentations.map(presentation => ({ lotNumber: boundLots[0], ...presentation, lotPresentation: true })));
+    setLotRead({ vehicleId, lotKey: targetLotKey, docketPrice, readAt, status: failed ? 'failed' : candidates.length ? 'matched' : 'unmatched', candidates });
       } catch {
-        if (!cancelled) setLotRead({ vehicleId, lotKey: targetLotKey, readAt, status: 'failed', candidates: [] });
+        if (!cancelled) setLotRead({ vehicleId, lotKey: targetLotKey, docketPrice, readAt, status: 'failed', candidates: [] });
       }
     })();
     return () => { cancelled = true; };
-  }, [vehicle?.id, targetLotKey, readAt]);
+  }, [vehicle?.id, targetLotKey, readAt, docketItem, docketPrice]);
 
   const priceProjection = useMemo<{ claim: Claim<number>; priceText: string; conflicted: boolean } | null>(() => {
     if (!masthead?.price || !vehicle) return null;
@@ -377,9 +419,9 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     const recording = !lotConflict && !clipConflict ? { url: urls[0] ?? null, startSeconds: starts[0] ?? null, endSeconds: ends[0] ?? null }
       : { url: null, startSeconds: null, endSeconds: null };
     const priceText = headerAmount(base);
-    const sourceLabel = base.source.label ?? 'Auction';
+    const sourceLabel = docketItem && base.source.label === 'Barrettjackson' ? 'Barrett-Jackson' : base.source.label;
     const searchQuery = [
-      sourceLabel,
+      sourceLabel ?? 'Auction',
       auctionName,
       lotNumber ? `Lot ${lotNumber}` : null,
       title,
@@ -391,11 +433,13 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       ...base,
       source: {
         ...base.source,
+        label: sourceLabel,
         url: fallbackUrl,
         lotNumber,
         auctionName,
         video: base.source.video ?? {
           ...recording,
+          lotPresentation: !!recording.url && clips.some(c => c.lotPresentation),
           lotNumber,
           auctionName,
           title,
@@ -406,7 +450,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         },
       },
     } };
-  }, [masthead?.price, vehicle, auctionPulse, currentLotRead, title, targetLotKey]);
+  }, [masthead?.price, vehicle, auctionPulse, currentLotRead, title, targetLotKey, docketItem]);
   const provenanceNote = priceProjection?.conflicted ? `${currentLotRead?.status === 'failed' ? 'Additional lot provenance unavailable. ' : ''}Additional lot provenance conflicts; disputed context withheld.`
     : !targetLotKey ? 'Headline source URL unavailable for lot matching; additional lot provenance unlinked.'
       : !currentLotRead ? 'Additional lot provenance pending.'

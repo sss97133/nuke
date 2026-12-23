@@ -21,7 +21,7 @@ const BODY_STYLES = [
 
 const TRANSMISSION_TAIL = /\s+(?:\d+\s*[-\s]*speed(?:\s+(?:manual|automatic|auto|pdk|tiptronic|dct|cvt))?|(?:manual|automatic)\b|pdk)\s*$/i;
 const MARK_RE = /\bmark\s*([ivxlcdm]+|\d+)\b/gi;
-const LEAD_STOP = /\s+(?:is|was|has|will|features|spent|received|sold|offered|finished|powered|purchased|imported|refurbished|built|produced|acquired|comes|remains)\b/i;
+const LEAD_STOP = /\s+(?:is|was|has|will|features|spent|received|sold|offered|finished|powered|purchased|imported|refurbished|built|produced|acquired|comes|remains|underwent|represents|in\s+original\s+condition)\b/i;
 
 function norm(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -63,7 +63,7 @@ export function listingLeadName(description: string | null | undefined): string 
   const rest = start[1];
   const stop = rest.search(LEAD_STOP);
   const lead = (stop > 0 ? rest.slice(0, stop) : rest).trim().replace(/[,\s]+$/, '');
-  if (lead.length < 8 || lead.length > 80) return null;
+  if (lead.length < 8 || lead.length > 80 || /,\s+known\s+as\b/i.test(lead)) return null;
   return lead;
 }
 

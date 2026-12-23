@@ -63,24 +63,44 @@ export function resolveSourceLogo(label?: string | null, url?: string | null): s
   return null;
 }
 
-function buildYoutubeEmbedUrl(rawUrl?: string | null, startSeconds?: number | null, endSeconds?: number | null): string | null {
-  if (!rawUrl) return null;
-  let videoId: string | null = null;
-  const ytMatch = rawUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-  if (ytMatch) {
-    videoId = ytMatch[1];
-  } else if (/^[A-Za-z0-9_-]{11}$/.test(rawUrl.trim())) {
-    videoId = rawUrl.trim();
+/** Treat a linked recording and a search for possible footage as different actions. */
+function recordingLinks(rawUrl?: string | null, start?: number | null, end?: number | null) {
+  const raw = typeof rawUrl === 'string' ? rawUrl.trim() : null;
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(/^[A-Za-z0-9_-]{11}$/.test(raw) ? `https://www.youtube.com/watch?v=${raw}` : raw);
+  } catch { return null; }
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+  const host = url.hostname.replace(/^(?:www|m)\./, '');
+  if (!['youtube.com', 'youtube-nocookie.com', 'youtu.be'].includes(host)) {
+    return { href: url.href, embed: null, at: start };
   }
-  if (!videoId) return null;
+  const id = host === 'youtu.be' ? url.pathname.slice(1)
+    : url.pathname === '/watch' ? url.searchParams.get('v')
+      : url.pathname.match(/^\/(?:embed|live|shorts)\/([A-Za-z0-9_-]{11})\/?$/)?.[1];
+  if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
+  // Some recorded links carry the offset in the URL itself. Never replace
+  // a conflicting offset with a clip of a different part of the auction.
+  const offsets = [...url.searchParams.getAll('t'), ...url.searchParams.getAll('start')];
+  if (url.hash.startsWith('#t=')) offsets.push(url.hash.slice(3));
+  const supplied = offsets.map(value => {
+    if (/^\d+$/.test(value)) return Number(value);
+    const match = value && value.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+    return match ? Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0) : NaN;
+  });
+  if (start != null) supplied.push(Math.floor(start));
+  if (supplied.some(v => !Number.isSafeInteger(v) || v < 0 || v !== supplied[0])) return null;
+  const at = supplied[0] ?? null;
   const params = new URLSearchParams({ autoplay: '1', rel: '0' });
-  if (startSeconds != null && Number.isFinite(startSeconds) && startSeconds > 0) {
-    params.set('start', String(Math.floor(startSeconds)));
+  const watch = new URL('https://www.youtube.com/watch');
+  watch.searchParams.set('v', id);
+  if (at != null) {
+    if (at > 0) params.set('start', String(at));
+    watch.searchParams.set('t', `${at}s`);
   }
-  if (endSeconds != null && Number.isFinite(endSeconds) && endSeconds > 0) {
-    params.set('end', String(Math.floor(endSeconds)));
-  }
-  return `https://www.youtube.com/embed/${videoId}?${params.toString()}`;
+  if (end != null && Number.isFinite(end) && Math.floor(end) > (at ?? 0)) params.set('end', String(Math.floor(end)));
+  return { href: watch.href, at, embed: `https://www.youtube.com/embed/${id}?${params}` };
 }
 
 function formatTimestamp(seconds?: number | null): string | null {
@@ -96,6 +116,8 @@ function formatTimestamp(seconds?: number | null): string | null {
 /** The evidence behind a claim: when it was observed, who said it, how far it is trusted, where to read it. */
 export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linkedRecordingOnly?: boolean }) {
   const [videoOpen, setVideoOpen] = useState(false);
+  const play = useRef<HTMLButtonElement>(null);
+  const closeVideo = () => { setVideoOpen(false); play.current?.focus(); };
   const url = claim.source.url && /^https?:\/\//i.test(claim.source.url) ? claim.source.url : null;
   const sourceName = claim.source.label ?? SOURCE_KIND_LABEL[claim.source.kind];
   const logoUrl = claim.source.logoUrl ?? resolveSourceLogo(claim.source.label, url);
@@ -110,33 +132,14 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
 
   const reportedAgreement = claim.qualification?.role === 'reported_agreement';
   const highBid = claim.source.method === 'bid';
-  const action = highBid ? 'Watch auction moment' : 'Watch sale moment';
-
-  const embedUrl = buildYoutubeEmbedUrl(
-    claim.source.video?.url,
-    claim.source.video?.startSeconds,
-    claim.source.video?.endSeconds,
-  );
-  const directVideoUrl = claim.source.video?.url && /^https?:\/\//i.test(claim.source.video.url)
-    ? claim.source.video.url
-    : null;
-  // Neither an asking price nor a later reported agreement establishes a recorded sale.
-  const showRecording = claim.source.method !== 'ask' && !reportedAgreement && (highBid || linkedRecordingOnly
-    ? !!directVideoUrl
-    : !!claim.source.video || (!!logoUrl && (claim.source.method === 'sold' || claim.unit === 'USD')));
-  const fallbackSearchQuery =
-    claim.source.video?.searchQuery ||
-    [
-      sourceName,
-      auctionName,
-      lotNumber ? `Lot ${lotNumber}` : null,
-      claim.source.video?.title,
-      highBid ? 'auction' : 'auction sold',
-    ]
-      .filter(Boolean)
-      .join(' ');
-  const youtubeSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(fallbackSearchQuery)}`;
-  const startLabel = formatTimestamp(claim.source.video?.startSeconds);
+  const video = claim.source.video;
+  const recording = recordingLinks(video?.url, video?.startSeconds, video?.endSeconds);
+  const startLabel = formatTimestamp(recording?.at);
+  const action = !startLabel ? 'Watch broadcast'
+    : video?.lotPresentation ? 'Watch lot footage' : highBid ? 'Watch auction moment' : 'Watch sale moment';
+  const showRecording = claim.source.method !== 'ask' && !reportedAgreement && recording;
+  const search = url && typeof video?.searchQuery === 'string' && !showRecording && !linkedRecordingOnly && !reportedAgreement && claim.source.method === 'sold'
+    ? video.searchQuery.trim() : null;
   const priceDisplay =
     claim.source.video?.priceText ??
     (typeof claim.value === 'number' && claim.unit === 'USD' ? formatMeasure(claim.value, 'USD') : String(claim.value));
@@ -156,7 +159,7 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
       </p>
       {lotLine && (
         <p>
-          <Text role="label">Lot</Text>
+          <Text role="label">Auction</Text>
           <Text role="body">{lotLine}</Text>
         </p>
       )}
@@ -176,12 +179,12 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
           {claim.qualification?.limitation && <Text role="body">{claim.qualification.limitation}</Text>}
         </section>
       )}
-      {(url || showRecording) && (
+      {(url || showRecording || search) && (
         <div className="k-claim__actions">
           {showRecording && (
             <button
               type="button"
-              className="k-claim__play-btn"
+              ref={play} className="k-claim__play-btn"
               onClick={() => setVideoOpen(true)}
               aria-label={action}
             >
@@ -194,6 +197,10 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
               {lotNumber ? `Open Lot ${lotNumber} ↗` : 'Open source ↗'}
             </a>
           )}
+          {search && (
+            <a className="k-body k-claim__link k-claim__search" href={`https://www.youtube.com/results?search_query=${encodeURIComponent(search)}`}
+              target="_blank" rel="noreferrer">Search YouTube ↗</a>
+          )}
         </div>
       )}
       {showRecording && videoOpen && typeof document !== 'undefined' && createPortal(
@@ -201,8 +208,9 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
           className="k-video-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label={highBid ? 'Auction broadcast' : 'Sale moment broadcast'}
-          onClick={() => setVideoOpen(false)}
+          aria-label="Auction broadcast"
+          onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); closeVideo(); } }}
+          onClick={closeVideo}
         >
           <div className="k-video-modal" onClick={(e) => e.stopPropagation()}>
             <div className="k-video-modal__head">
@@ -213,7 +221,7 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
                     {[sourceName, auctionName, lotNumber ? `LOT ${lotNumber}` : null].filter(Boolean).join(' · ')}
                   </Text>
                   <Text role="entity" dense>
-                    {claim.source.video?.title || `${sourceName} ${highBid ? 'Auction' : 'Sale Moment'}`}
+                    {claim.source.video?.title || `${sourceName} broadcast`}
                   </Text>
                 </div>
               </div>
@@ -221,21 +229,21 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
                 <Text role="measure">{priceDisplay}</Text>
                 <button
                   type="button"
-                  className="k-video-modal__close"
-                  aria-label="Close sale video popup"
-                  onClick={() => setVideoOpen(false)}
+                  className="k-video-modal__close" autoFocus
+                  aria-label="Close auction video"
+                  onClick={closeVideo}
                 >
                   ×
                 </button>
               </div>
             </div>
             <div className="k-video-modal__body">
-              {embedUrl ? (
+              {recording.embed ? (
                 <div className="k-video-modal__player">
                   <iframe
                     className="k-video-modal__iframe"
-                    src={embedUrl}
-                    title={claim.source.video?.title || 'Auction sale broadcast'}
+                    src={recording.embed}
+                    title={claim.source.video?.title || 'Auction broadcast'}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen
                   />
@@ -258,12 +266,12 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
                     <div className="k-video-modal__cta-row">
                       <a
                         className="k-video-modal__watch-btn"
-                        href={directVideoUrl ?? youtubeSearchUrl}
+                        href={recording.href}
                         target="_blank"
                         rel="noreferrer"
                       >
                         <span aria-hidden="true">▶</span>
-                        <span>{directVideoUrl ? 'Play Broadcast Video ↗' : 'Watch Sale Broadcast on YouTube ↗'}</span>
+                        <span>Play broadcast ↗</span>
                       </a>
                       {url && (
                         <a
@@ -280,6 +288,14 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
                 </div>
               )}
             </div>
+            {recording.embed && (
+              <div className="k-video-modal__source">
+                {video?.lotPresentation && <Text role="caption">Footage of the lot. The auction result supplies the price.</Text>}
+                <a className="k-body k-claim__link" href={recording.href} target="_blank" rel="noreferrer">
+                  Open on YouTube{startLabel ? ` at ${startLabel}` : ''} ↗
+                </a>
+              </div>
+            )}
           </div>
         </div>,
         document.body
