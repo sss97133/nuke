@@ -37,7 +37,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
 import { checkedIdentity, CURRENT_STATUS, ForcedVehicleMissing, forcedVehicleId, InactiveVehicle, type Lifecycle, resolveVehicleTarget, updateCurrentVehicle } from "./vehicleTarget.ts";
-import { lotEventDate } from "./eventDate.ts";
+import { capturedSaleDay } from "./eventDate.ts";
 import { originImageUrl } from "./imageUrl.ts";
 import { saveGallery } from "./gallery.ts";
 import { auctionReading, docketLotNumber, docketStatus, episodeSoldAt, episodeStatus, statesResult } from "./episode.ts";
@@ -54,7 +54,7 @@ class IdentityRefused extends Error {
   get revision() { return { ...REVISION_DIFFERENT_CAR, vehicle_id: this.vehicleId, incoming_url: this.url, detail: this.detail }; }
 }
 
-const EXTRACTOR_VERSION = "2.0.0";
+const EXTRACTOR_VERSION = "2.0.1";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -265,10 +265,6 @@ function parseRscVehicleData(html: string, url: string): BJVehicle | null {
     const eventField = searchBlock.match(/\\?"event_slug\\?":\s*\\?"([^"\\]+)\\?"/);
     if (eventField) vehicle.auction_name = titleCase(eventField[1].replace(/-/g, " "));
 
-    // Event start date = the sale date: the first start_date in the docket's own event year (eventDate.ts). The page
-    // also advertises upcoming events; the first ISO date dated a 2004 lot to 2026-04-16.
-    vehicle.event_date = lotEventDate(html, url);
-
     // Is sold
     const soldField = searchBlock.match(/\\?"is_sold\\?":\s*(true|false)/);
     if (soldField) {
@@ -280,6 +276,10 @@ function parseRscVehicleData(html: string, url: string): BJVehicle | null {
     if (cancelField && cancelField[1] === "true") {
       vehicle.status = "Withdrawn";
     }
+
+    // Check this result against its complete record, including the run day
+    // beyond the short identity excerpt. Leave an unknown day undated.
+    vehicle.event_date = capturedSaleDay(html, url, vehicle);
 
     // Mileage from description
     if (vehicle.description) {
@@ -1194,7 +1194,7 @@ async function saveVehicle(
   const reading = auctionReading(vehicle.status, vehicle.sale_price, vehicle.event_date);
   if (!reading) return { vehicleId, isNew, fieldsUpdated, qualityScore: gate.score, auctionFailed };
   try {
-    // The docket's event date (cited from the lot page) is the sale date. Without it the row's
+    // Use the sold lot's run day from the docket. Without it the row's
     // auction_end_date was left null and later filled with the ingest date, so 13.7k Barrett-Jackson
     // sales read as 2026 in comps (fixed 2026-10-22, backup public.bak_r5_bj_sale_dates).
     const { data: existingEvent, error: lookupError } = await supabase
