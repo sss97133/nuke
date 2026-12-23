@@ -53,6 +53,8 @@ DO $$ DECLARE s record; b record; BEGIN
   FOR s IN SELECT * FROM public.t_log WHERE stage <> 'before' LOOP
     ASSERT s.reads = b.reads, s.stage || ': every reader answers every persona as before';
     ASSERT s.state -> 'stored' = b.state -> 'stored', s.stage || ': stored rows untouched';
+    ASSERT ((s.reads -> 'anon')::text || (s.reads -> 'stranger')::text) !~ '555-01|a@b' AND (s.reads -> 'owner')::text ~ '555-0142',
+      s.stage || ': no reader hands anon or a stranger a contact detail';
     ASSERT (SELECT jsonb_agg(v - 0 ORDER BY k) FROM jsonb_each(s.state -> 'functions') e(k, v)) = (SELECT jsonb_agg(v - 0 ORDER BY k) FROM jsonb_each(b.state -> 'functions') e(k, v))
        AND (SELECT jsonb_agg(v - 0 ORDER BY k) FROM jsonb_each(s.state -> 'views') e(k, v)) = (SELECT jsonb_agg(v - 0 ORDER BY k) FROM jsonb_each(b.state -> 'views') e(k, v)),
       s.stage || ': caller rights, options and grants stay';
