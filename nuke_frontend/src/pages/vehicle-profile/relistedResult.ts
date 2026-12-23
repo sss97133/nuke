@@ -19,6 +19,33 @@ function priorSale(x: unknown, current: string, on: string) {
   return { url: x.source.url, value: x.value, on: earlier };
 }
 
+// Both reports are on the same BaT post. The earlier comment is the
+// unsuccessful auction result. Only the later one supplies the sale price.
+function reserveHistory(
+  miss: unknown, evidence: Record<string, unknown>, url: string, on: string,
+  price: number, posted: number, seen: number, readAt: number,
+) {
+  const comment = (id: unknown): id is string => typeof id === 'string' && /^[1-9][0-9]{1,18}$/.test(id);
+  if (!record(miss) || miss.reported !== 'reserve_not_met' || miss.currency !== 'USD' ||
+      !wholeAmount(miss.amount) || miss.amount >= price ||
+      !comment(miss.comment_id) || !comment(evidence.comment_id) || miss.comment_id === evidence.comment_id ||
+      !uuid(miss.observation_id) || !uuid(evidence.page_observation_id) ||
+      new Set([miss.observation_id,evidence.observation_id,evidence.page_observation_id]).size !== 3) return null;
+  const end = clock(evidence.ended_at);
+  const bid = clock(miss.at);
+  const firstSeen = clock(miss.source_checked_at);
+  const page = clock(evidence.page_observed_at);
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' });
+  if (!(end <= bid && bid - end < 60_000 && bid < posted &&
+      bid - 60_000 <= firstSeen && firstSeen < posted && firstSeen < seen &&
+      seen <= page && page - seen <= 120_000 && page <= readAt) ||
+      day.format(end) !== on || day.format(bid) !== on) return null;
+  return [
+    { at: bid, label: 'Reserve not met', amount: miss.amount, url: url + '/#comment-' + miss.comment_id },
+    { at: posted, label: 'Sale reported', amount: price, url: url + '/#comment-' + evidence.comment_id },
+  ];
+}
+
 // The profile read has already attributed and ordered the events. Validate
 // the whole addressed result before replacing a live control or its fallback.
 // Never infer a close from a clock, a vehicle status, or a stale bid.
@@ -40,7 +67,9 @@ export function relistedResult(
     auction_event_id, source_checked_at } = form.evidence;
   // A direct receipt has one subject. The two-record relisting rule still
   // requires a distinct tracker and can carry an earlier sale.
-  const direct = form.evidence.binding === 'bat_direct_terminal_v1';
+  const accepted = form.evidence.binding === 'bat_after_reserve_v1';
+  const direct = accepted || form.evidence.binding === 'bat_direct_terminal_v1';
+  if (!accepted && form.reserve_result !== undefined) return null;
   if (direct) {
     if (vehicle.id !== car || tracker !== undefined || form.prior_sale !== undefined) return null;
   } else if (form.evidence.binding !== undefined || !uuid(tracker) || car === tracker ||
@@ -70,14 +99,18 @@ export function relistedResult(
   const seen = clock(source_checked_at);
   if (!Number.isFinite(close) || !(seen >= close - 60_000 && seen <= clock(read.read_at)) ||
       typeof on !== 'string' || new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(close) !== on) return null;
-  if (direct) {
+  const history = accepted && sold && currency === 'USD'
+    ? reserveHistory(form.reserve_result, form.evidence, url, on, amount, close, seen, clock(read.read_at))
+    : null;
+  if (accepted && !history) return null;
+  if (direct && !accepted) {
     const end = clock(form.evidence.ended_at);
     if (!(end <= close && close - end < 60_000) ||
         new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(end) !== on) return null;
   }
   const prior = priorSale(form.prior_sale, url, on);
   if (form.prior_sale !== undefined && (!prior || sold || vehicle.id !== car)) return null;
-  return { car, url, on, at: new Date(close).toISOString(), sold, currency, prior, priceEvent: { kind: method, on } };
+  return { car, url, on, at: new Date(close).toISOString(), sold, currency, prior, history, priceEvent: { kind: method, on } };
 }
 
 const cabUrl = /^https:\/\/carsandbids\.com\/auctions\/([a-zA-Z0-9]{8})\/[a-zA-Z0-9-]+$/;
