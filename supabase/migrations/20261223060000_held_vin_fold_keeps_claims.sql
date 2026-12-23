@@ -1,10 +1,11 @@
 -- fold_held_vin_pairs leaves a pair alone while the vehicle to be retired holds derived claims.
 --
--- A derived claim (vehicle_observations.source_observation_id, e.g. retained_listing_property_projection_v1) cannot
--- change vehicle: validate_retained_listing_property_source refuses it, so merge_into_primary leaves it on the
--- retired row. Nor can the survivor derive it again: source_identifier names the source observation, not the
--- vehicle, so the copy left behind already holds the key in unique_observation. Measured 2026-12-23 on the first six
--- merges: one left 29 claims behind and was undone with unmerge_vehicle; 15 of 130 approved pairs hold such claims.
+-- A derived claim names the row it was read from (source_observation_id, source_snapshot_id, source_vin, ...). It
+-- cannot change vehicle: its guard refuses that, so merge_into_primary leaves it on the retired row. The test below is
+-- the one merge_into_primary uses to pick those rows. The survivor cannot derive a listing claim again either: its
+-- source_identifier names the source observation, so the copy left behind already holds the key in unique_observation.
+-- Measured 2026-12-23: one of the first six merges left 29 claims behind and was undone with unmerge_vehicle; of 280
+-- approved pairs, 33 hold listing claims and 2 hold snapshot claims.
 -- Changes one function body, no rows. Contract: supabase/sql/test_held_vin_fold.sql.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
@@ -35,7 +36,10 @@ BEGIN
     v := held_vin_verdict(q.listed, q.holder);
     v_why := CASE WHEN v ->> 'class' <> 'same_car' THEN 'verdict ' || (v ->> 'failed')
                   WHEN EXISTS (SELECT 1 FROM vehicle_observations o WHERE o.vehicle_id = q.listed
-                    AND o.source_observation_id IS NOT NULL AND o.is_superseded IS NOT TRUE) THEN 'holds derived claims' END;
+                    AND o.is_superseded IS NOT TRUE
+                    AND (o.source_observation_id IS NOT NULL OR o.source_vin IS NOT NULL OR o.source_vin_taxonomy_revision_id IS NOT NULL
+                      OR o.source_vehicle_event_id IS NOT NULL OR o.source_comment_id IS NOT NULL OR o.source_snapshot_id IS NOT NULL
+                      OR o.extraction_method = 'protected_retained_vin_reference_v1')) THEN 'holds derived claims' END;
     IF v_why IS NULL AND p_execute THEN
       BEGIN
         PERFORM set_config('app.writer', 'fold_held_vin_pairs', true);
