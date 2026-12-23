@@ -108,6 +108,88 @@ const auction = (source_url = 'https://bringatrailer.com/listing/x', extra = {})
   lot_number: 'EXACT-LOT', auction_end_date: '2025-02-03T04:05:06Z', broadcast_video_url: 'https://www.youtube.com/watch?v=exact_video',
   broadcast_timestamp_start: 125, broadcast_timestamp_end: 180, ...extra });
 
+it('shows only the cited closing price on the tracker, keeps an unrelated live lot and rejects a conflicting result', async () => {
+  const url = 'https://bringatrailer.com/listing/1966-example-77';
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  const tracker = 'b0b14222-7d82-4a46-9eb3-4629c8b88111';
+  const at = '2026-09-22T01:14:00+00:00';
+  priceSource(tracker, url);
+  fixture.vehicle.listing_url = url;
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a price');
+  const native = { reported: 'reserve_not_met', result_kind: 'reserve_not_met', on: '2026-09-21', at, amount: 24000, currency: 'USD' };
+  const action = { kind: 'source_listing', url };
+  const form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only',
+    appearance_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88112',
+    evidence: { source_url: url, source_listing_id: '112230', vehicle_id: car, tracker_id: tracker,
+      observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88113', auction_event_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88114',
+      source_checked_at: '2026-09-22T01:14:03.234Z' },
+    items: [{ key: 'auction_state', origin: 'bat_public_live_v1', status: 'source_reported', value: native, action }],
+  };
+  head.header_form = form;
+  head.priceLabel = 'High bid';
+  head.price.source = { kind: 'listing', method: 'bid', url, label: 'Bring a Trailer' };
+  head.price.observed_at = at;
+  fixture.pulse = { platform: 'bat', listing_url: url + '/', listing_status: 'active', event_type: 'auction', current_bid: 23900 };
+  await render();
+  expect(host.querySelector('[data-live-bid]')).toBeNull();
+  expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
+  expect(host.querySelector('.vp-header-result a:last-child')?.getAttribute('href')).toBe('/vehicle/' + car);
+  expect(host.textContent).toContain('Reserve not met · Sep 21, 2026');
+  expect(host.textContent).toContain('$24,000');
+  await openPrice();
+  expect(document.body.textContent).toContain('Bid date');
+  expect(document.body.textContent).toContain('Reserve not met · USD');
+  expect(document.body.querySelector('a.k-claim__link')?.getAttribute('href')).toBe(url);
+  await openPrice();
+
+  native.reported = native.result_kind = 'sold';
+  head.price.source.method = 'sold';
+  head.priceLabel = 'Last recorded sale';
+  await render();
+  expect(host.textContent).toContain('Sold · Sep 21, 2026');
+  expect(host.textContent).not.toContain('Reserve not met');
+  const baseline = structuredClone(fixture.read!);
+  const fallback = async () => {
+    await render();
+    expect(host.querySelector('[data-live-bid]')?.getAttribute('data-live-bid')).toBe('23900');
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+    expect(host.textContent).not.toContain('$24,000');
+  };
+  fixture.pulse.listing_url = url + '-88';
+  await fallback();
+  fixture.pulse.listing_url = url;
+  fixture.vehicle.listing_url = url + '?later=1';
+  await fallback();
+  fixture.vehicle.listing_url = url;
+  for (const change of [
+    { ...form, items: [...form.items, ...form.items] },
+    { ...form, price_scope: 'withheld' },
+    { ...form, evidence: { ...form.evidence, tracker_id: car } },
+    { ...form, evidence: { ...form.evidence, source_checked_at: '2035-09-11T00:00:00Z' } },
+    { ...form, evidence: { ...form.evidence, source_url: url + '-2' } },
+    { ...form, prior_sale: { value: 10000 } },
+    ...[{ amount: 23999 }, { currency: 'CAD' }, { on: '2026-09-22' }, { result_kind: 'bid' }].map(patch =>
+      ({ ...form, items: [{ ...form.items[0], value: { ...native, ...patch } }] })),
+    { ...form, items: [{ ...form.items[0], action: { ...action, url: 'https://example.test/other' } }] },
+  ]) {
+    head.header_form = change;
+    await fallback();
+  }
+  fixture.read = { ...baseline, sections: [baseline.sections[0], ...baseline.sections] };
+  await fallback();
+  fixture.read = { ...baseline, vehicle_id: car };
+  await fallback();
+  fixture.vehicle.id = car;
+  fixture.pulse = null;
+  await render();
+  expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
+  expect(host.textContent).not.toContain('Vehicle history');
+});
+
 it('links a canceled appearance without inferring an amount or using a second header', async () => {
   const url = 'https://carsandbids.com/auctions/3xYp1AxQ/1966-example-coupe';
   const evidence = { source_url: url, source_listing_id: '3xYp1AxQ', source_checked_at: '2026-03-01T04:12:07Z',
