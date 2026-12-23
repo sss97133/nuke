@@ -184,6 +184,8 @@ export function linkVin(vin: string | null | undefined, year: number | null | un
   }
   if (y === null || y >= 1981) return null;
   if (bare.length < 8 || bare.length > 16 || /(.)\1{7,}/.test(bare)) return null;
+  // A model year and a word ("1965VWBEETLE"), a six-figure counting run or a filled-in run of X names no car.
+  if (/^(18|19|20)\d\d[A-Z]{3,}$/.test(bare) || /123456|234567|345678|456789|987654/.test(bare) || /X{4,}/.test(bare)) return null;
   return { grade: "chassis", keys: bare === v ? [v] : [v, bare] };
 }
 
