@@ -25,13 +25,13 @@ struct PrintResearch: View {
                 } else if let reports {
                     if reports.isEmpty { Text("No research tools assigned for this brand and edition.") }
                     if let c = reports[.coverage] {
-                        Eyebrow("Index coverage")
-                        Text("\(c.pages) indexed pages across \(c.issues) issues. The brand also appears in the extracted text on \(c.printed).")
+                        Eyebrow("Brand coverage")
+                        Text("\(c.pages) pages with product or brand context across \(c.issues) issues. \(c.printed) have printed evidence.")
                     }
                     if let p = reports[.placement] {
-                        Eyebrow("Placement")
+                        Eyebrow("Indexed product pages")
                         Text("\(p.editorial) editorial · \(p.ad) advertising · \(p.unresolved) unclassified")
-                        Text("Page classifications describe the index. They don’t establish payment.").foregroundStyle(.secondary)
+                        Text("Only product references linked to the same indexed page qualify. Page labels don’t establish payment.").foregroundStyle(.secondary)
                     }
                 } else { ProgressView("Checking access…") }
                 Button(user == nil ? "Sign in" : "Account") { account = true }.frame(minHeight:44)
@@ -66,7 +66,7 @@ struct PrintResearch: View {
         var brands:[ArchiveResearch.Brand] = []
         var files:[ArchiveResearch.Publication] = []
         if ArchiveResearch.Tool.allCases.contains(where:{ keys.contains($0.key("brand")) }),
-           let pattern = MagazineService.printPattern(term) {
+           let pattern = MagazineService.PrintName(term).pattern {
             let rows = try await MagazineService.restGET("organization_brands",query:[
                 .init(name:"select",value:"brand_name,brand_organization_id"),
                 .init(name:"brand_name",value:"imatch.^" + pattern + "$"),

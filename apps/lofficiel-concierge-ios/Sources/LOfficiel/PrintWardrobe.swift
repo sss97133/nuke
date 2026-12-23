@@ -326,10 +326,13 @@ struct RunwayReference: Decodable, Hashable {
               !piece.imageOnly, let citation = piece.citation, let printText = source.printText,
               !item.isEmpty, !brand.isEmpty, image.scheme == "https", self.source.scheme == "https" else { return false }
         let line = key(citation)
-        guard line.contains(key(brand)), key(printText).contains(line) else { return false }
+        let identity = MagazineService.PrintName(brand)
+        guard !identity.blocked, (" " + key(printText) + " ").contains(" " + line + " ") else { return false }
         if let pageWitness {
+            let uses = identity.readings(citation,supported:true)
             return pageWitness == source.pageID && printedWords != nil && line == key(printedWords)
+                && uses.count == 1 && uses[0].role == .piece
         }
-        return (" "+line+" ").contains(" "+key(item)+" ")
+        return identity.supportsCredit(product:item,caption:citation)
     }
 }

@@ -1,4 +1,6 @@
-// swiftc Sources/LOfficiel/{Config,MagazineService,PrintArchive,PrintWardrobe,ArchiveResearch}.swift Checks/PrintChecks.swift -o /tmp/PrintChecks
+// From the app directory, make the app resources available to Bundle.main.
+// d=$(mktemp -d) && ln -s "$PWD/Resources/GuideFolio" "$d/GuideFolio"
+// swiftc Sources/LOfficiel/{Config,MagazineService,PrintArchive,PrintContext,PrintWardrobe,ArchiveResearch}.swift Checks/PrintChecks.swift -o "$d/PrintChecks" && "$d/PrintChecks"
 import Foundation
 
 @main struct PrintChecks {
@@ -7,16 +9,23 @@ import Foundation
 
     static func main() throws {
         try savedIndex()
+        contextChecks()
         let pages = search()
         access(pages)
         wardrobe()
-        print("Passed saved index, live precedence, archive, issue variants, independent research tools, wearer, layer, print direction and runway checks.")
+        print("Passed local name resolution, competing meanings, per-file research, saved index, live precedence, archive, issue variants, independent research tools, wearer, layer, print direction and runway checks.")
     }
 
     static func savedIndex() throws {
         let path = URL(fileURLWithPath:"Resources/GuideFolio/BrandPages.json")
         let index = try JSONDecoder().decode(M.BrandIndex.self,from:Data(contentsOf:path))
         let found = index.find("Hermes",allowed:nil)!
+        let ysl = index.find("YSL",allowed:nil)!
+        precondition(ysl.pages.map(\.id) == index.find("Saint Laurent",allowed:nil)!.pages.map(\.id))
+        precondition(M.PrintName("YSL",catalog:index).key == "saint laurent")
+        precondition(M.PrintName("Loewe",catalog:index).key != M.PrintName("Loewe Paula’s Ibiza",catalog:index).key)
+        let ambiguous = M.BrandIndex(date:index.date,books:index.books,aliases:["marque":nil],printed:[:],indexed:[:])
+        precondition(M.PrintName("Marque",catalog:ambiguous).readings("Dress by Marque",supported:true).first?.role == .review)
         let other = index.find("HERMÈS",allowed:index.books)!
         precondition(found.pages.map(\.id) == other.pages.map(\.id))
         precondition(found.pages.count == 44 && found.issueCount == 12 && found.savedOn == index.date)
@@ -40,6 +49,34 @@ import Foundation
         precondition(live.pages.count == 1 && live.savedOn == nil)
     }
 
+    static func contextChecks() {
+        typealias Role = M.PrintName.Role
+        func roles(_ text:String,_ term:String = "Hermes",_ related:[String] = []) -> [Role] {
+            M.PrintName(term).readings(text,related:related,supported:true).map(\.role)
+        }
+        precondition(roles("Hermes, the Greek god of trade. Robe en soie, HERMÈS.") == [.other,.piece])
+        precondition(roles("Le dieu grec Hermès. Hermes is a Greek god.") == [.other,.other])
+        precondition(roles("Hermès sun towel.") == [.piece])
+        precondition(roles("Hermès, messager des dieux. La maison Hermès.") == [.other,.house])
+        precondition(roles("A dress by Hermes Logistics. Our gallery next to Hermès.") == [.other,.retail])
+        precondition(roles("The design resembles Hermes.") == [.review])
+        precondition(roles("Robe en soie, DIOR. HERMÈS.") == [.review])
+        precondition(roles("Robe DIOR, Hermès, bag CHANEL.") == [.review])
+        precondition(roles("Dress by Mercury Shipping. Necklace by Mercury.","Mercury") == [.other,.piece])
+        precondition(roles("Blouse by Aurora. Lunch at Aurora.","Aurora") == [.piece,.retail])
+        precondition(roles("Chloé Genevaux et un sac en cuir, CHLOÉ.","Chloe",["Chloé Genevaux"]) == [.other,.piece])
+        precondition(roles("Maison Saint Laurent. Saint Laurent Productions.","Saint Laurent") == [.house,.other])
+        precondition(roles("Tee-shirt by See by Chloé.","Chloe") == [.other])
+        precondition(roles("Son ami Yves Saint Laurent. Maison de couture Yves Saint Laurent.","YSL") == [.other,.house])
+        precondition(roles("Arrivée chez Chloé en tant que directrice. En vente chez Chloé.","Chloe") == [.house,.retail])
+        precondition(roles("Combinaison ajourée en tissu stretch, Marque par Anne Smith.","Marque",
+                           ["Marque par Anne Smith"]) == [.piece])
+        let separate = M.PrintName("Marque").readings("Robe, Marque par Anne Smith.",related:["Marque par Anne Smith"])
+        precondition(separate.first?.role == .other)
+        precondition(roles("Hermès Logistics delivers a dress by Hermès.").last == .piece)
+        precondition(roles("Hermès Logistics delivers a dress by Hermès.").first == .other)
+    }
+
     static func search() -> [M.Appearance] {
         precondition(M.printPattern("Hermes") == M.printPattern("HERMÈS"))
         precondition(M.printPattern("A.*(x)") == M.printPattern("a x"))
@@ -48,14 +85,70 @@ import Foundation
             .init(id:id,slug:id,title:id,publisher:publisher,pageCount:20,issueNumber:"#3",date:"2025-01-01",season:nil,year:2025)
         }
         let books = [issue("a"),issue("b"),issue("c","lofficiel_riviera")]
-        let a = M.collect(shelf:books,text:[["publication_id":"a","page_number":7],
-            ["publication_id":"a","page_number":1],["publication_id":"b","page_number":1]],
-            tags:[["slug":"b","page_number":7,"brand":"Hermès","is_ad":false],
-                  ["slug":"c","page_number":7,"brand":"Hermes","is_ad":true],
-                  ["slug":"a","page_number":8,"brand":"Hermès Beauty","is_ad":false]],pieces:[])
-        precondition(a.pages.count == 5 && a.issueCount == 2 && !a.incomplete)
-        let both = a.pages.first { $0.id == "a.7" }!
-        precondition(both.indexed && both.inPrint && both.placements.first?.publicationID == "b")
+        let a = M.collect(shelf:books,text:[
+                ["publication_id":"a","page_number":7,"id":"a7","extracted_text":"Hermes, the god of trade."],
+                ["publication_id":"b","page_number":7,"id":"b7","extracted_text":"Robe en soie, HERMÈS."],
+                ["publication_id":"a","page_number":1,"id":"a1","extracted_text":"Hermes Logistics."],
+                ["publication_id":"b","page_number":1,"id":"b1","extracted_text":"Next to Hermès."],
+                ["publication_id":"c","page_number":7,"id":"c7","extracted_text":"Bottes, Hermès."],
+                ["publication_id":"a","page_number":9,"id":"a9","extracted_text":"Maison Hermès."],
+                ["publication_id":"a","page_number":10,"id":"a10","extracted_text":"Hermes the god. Shoes, Hermès."],
+                ["publication_id":"a","page_number":11,"id":"a11","extracted_text":"Robe, Hermès."]],
+            tags:[["slug":"a","page_number":7,"page_id":"a7","brand":"Hermes","is_ad":true],
+                  ["slug":"b","page_number":7,"page_id":"b7","brand":"Hermès","is_ad":false],
+                  ["slug":"c","page_number":7,"page_id":"c7","brand":"Hermes","is_ad":true],
+                  ["slug":"a","page_number":8,"page_id":"a8","brand":"Hermes","is_ad":true],
+                  ["slug":"a","page_number":10,"page_id":"a10","brand":"Hermes","is_ad":true],
+                  ["slug":"a","page_number":11,"page_id":"other","brand":"Hermes","is_ad":true]],
+            pieces:[],name:M.PrintName("Hermes"))
+        precondition(a.pages.count == 8 && a.issueCount == 2 && !a.incomplete)
+        let both = a.pages.first { $0.id == "b.7" }!
+        precondition(both.indexed && both.inPrint && both.placements.count == 2)
+        precondition(both.copies.map(\.id) == ["b.7","a.7"])
+        precondition(both.copies[0].roles == [.piece] && both.copies[1].roles == [.other])
+        precondition(both.copies[0].placements.first?.reading.excerpt == "Robe en soie, HERMÈS")
+        precondition(both.copies[1].placements.first?.reading.excerpt == "Hermes, the god of trade")
+        precondition(both.matching(.other)?.copies.map(\.id) == ["a.7"])
+        precondition(both.matching(.other)?.id == "a.7" && both.matching(.piece)?.id == "b.7")
+        precondition(a.pages.first { $0.id == "a.8" }!.primaryRole == .review)
+        let maker = M.PrintName("Hermes")
+        precondition(maker.supportsCredit(product:"Robe en soie",caption:"Robe en soie, HERMÈS."))
+        precondition(!maker.supportsCredit(product:"Robe en soie",caption:"Robe en soie, DIOR. Bottes, HERMÈS."))
+        precondition(!maker.supportsCredit(product:"Robe en soie",caption:"Robe en soie, HERMES LOGISTICS."))
+        precondition(!maker.supportsCredit(product:"Robe en soie",caption:"Robe en soie. HERMÈS."))
+        let conflict = M.collect(shelf:books,text:[
+            ["publication_id":"a","page_number":3,"id":"a3","extracted_text":"Dress by Aurora Groupement."]],
+            tags:[["slug":"a","page_number":3,"brand":"Aurora Groupement","page_id":"a3"]],
+            pieces:[],name:M.PrintName("Aurora"))
+        precondition(conflict.pages.first?.primaryRole == .other)
+        let typed = M.collect(shelf:books,text:[[
+            "publication_id":"a","page_number":6,"id":"a6",
+            "extracted_text":"Saint-Laurent-du-Var. Lunettes de soleil en métal, SAINT LAURENT.",
+            "places":[["name":"Saint-Laurent-du-Var"]],"brands":[["name":"SAINT LAURENT"]]]],
+            tags:[],pieces:[],name:M.PrintName("YSL"))
+        precondition(typed.pages.first?.roles == [.other,.piece])
+        let pageID = "ea1f3da1-c1c1-4bde-9d0e-72c2b88abca2"
+        let fingerprint = "b3b3c9e8c718f8c0"
+        func scan(_ id:String,_ hash:String,_ text:[[String:Any]] = [],maker:String = "Hermes") -> M.Appearance {
+            M.collect(shelf:books,text:text,tags:[["slug":"a","page_number":3,"page_id":id,
+                "vphash":hash,"brand":maker,"is_ad":true]],pieces:[],name:M.PrintName(maker)).pages[0]
+        }
+        let label = scan(pageID,fingerprint)
+        precondition(label.primaryRole == .piece && label.placements.first?.reading.transcribed == true)
+        precondition(label.placements.first?.reading.excerpt == "stool HERMÈS")
+        precondition(label.placements.first?.ad == nil && label.placements.first?.linkedIndex == false)
+        precondition(scan(pageID,fingerprint,maker:"Frederic Malle").primaryRole == .piece)
+        precondition(scan(pageID,fingerprint,maker:"Unknown").primaryRole == .review)
+        precondition(scan("new",fingerprint).primaryRole == .review)
+        precondition(scan(pageID,"changed").primaryRole == .review)
+        precondition(scan(pageID,fingerprint,[["publication_id":"a","page_number":3,"id":pageID,
+            "extracted_text":"Next to Hermès."]]).primaryRole == .retail)
+        let orphan = M.collect(shelf:books,text:[],tags:[],pieces:[
+            ["publication_id":"b","page_number":"3","brand_name":"Hermes","category":"dress","product_name":"Robe en soie",
+             "credit":"Robe en soie, HERMÈS."],
+            ["publication_id":"b","page_number":"4","brand_name":"Hermes","category":"dress","suspect":"true"]],
+            name:M.PrintName("Hermes"))
+        precondition(orphan.pages.count == 1 && orphan.pages.first?.primaryRole == .piece)
         let incomplete = M.collect(shelf:books,text:nil,tags:[["slug":"excluded","page_number":6]],
                                     pieces:[["publication_id":"b","page_number":"3","category":"dress"]])
         precondition(incomplete.incomplete && incomplete.pages.map(\.id) == ["b.3"])
@@ -70,7 +163,7 @@ import Foundation
         }
         func run(_ roles:[R.Membership],_ brands:[R.Brand]? = nil) -> [R.Tool:R.Summary] {
             R.summarize(pages,term:"Hermes",user:"me",day:"2026-12-22",roles:roles,brands:brands ?? [house],
-                        publications:[.init(id:"b",organization_id:"one"),.init(id:"c",organization_id:"two")])
+                        publications:[.init(id:"a",organization_id:"other"),.init(id:"b",organization_id:"one"),.init(id:"c",organization_id:"two")])
         }
         let key = "magazine.brand.coverage.read"
         let allowed = role("maison",key)
@@ -81,14 +174,17 @@ import Foundation
                           role("maison",key,status:"inactive"),role("maison",key,from:"2026-12-23"),
                           role("maison",key,to:"2026-12-21")]).isEmpty)
         let reports = run([allowed,role("two","magazine.publisher.placement.read")])
-        precondition(reports[.coverage]?.pages == 2 && reports[.coverage]?.issues == 2)
+        precondition(reports[.coverage]?.pages == 5 && reports[.coverage]?.issues == 2)
         precondition(reports[.placement]?.ad == 1 && reports[.placement]?.editorial == 0)
         let publisher = run([role("one","magazine.publisher.placement.read")])
         precondition(publisher[.coverage] == nil && publisher[.placement]?.editorial == 1 && publisher[.placement]?.ad == 0)
         precondition(run([allowed])[.placement] == nil && run([]).isEmpty)
         let scoped = run([role("one","magazine.publisher.coverage.read")])
-        precondition(scoped[.coverage]?.pages == 1 && scoped[.coverage]?.printed == 0)
-        precondition(reports[.coverage]?.printed == 1)
+        precondition(scoped[.coverage]?.pages == 1 && scoped[.coverage]?.printed == 1)
+        precondition(reports[.coverage]?.printed == 5 && reports[.coverage]?.ad == 0)
+        let both = run([role("maison","magazine.brand.placement.read")])
+        precondition(both[.placement]?.pages == 2 && both[.placement]?.ad == 1 && both[.placement]?.editorial == 1)
+        precondition(run([role("other","magazine.publisher.placement.read")]).isEmpty)
     }
 
     static func wardrobe() {
