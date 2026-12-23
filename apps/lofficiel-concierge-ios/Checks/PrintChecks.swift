@@ -113,6 +113,40 @@ import Foundation
         precondition(look(0.9,0.5).pieces.map(\.product) == ["jacket"])
         precondition(look(0.55,0.5).pieces.isEmpty && look(0.55,0.5).other.count == 5)
         precondition(M.look(at:nil,page:4,pages:[4:page],vision:nil).pieces.isEmpty)
+        // A catalogued dress can cover the same region as jewelry known
+        // only from the photograph. The press changes order, not provenance.
+        var layered = M.PageEntities()
+        layered.readWardrobe(["people_in_image":[["bbox":[0.0,0.0,1.0,1.0],
+            "wearing":[["garment":"necklace","brand":"House"],["garment":"black coat"]]]]],page:8)
+        layered.attach(.init(category:"dress",product:"Robe",brand:"Maker",printedPage:8,recordID:"gown"))
+        layered.attach(.init(category:"shoes",product:"Bottes",brand:"Maker",printedPage:8,recordID:"boots"))
+        func first(_ y:CGFloat) -> M.GarmentCredit {
+            M.look(at:.init(x:0.5,y:y),page:8,pages:[8:layered],vision:nil).pieces.first!
+        }
+        precondition(first(0.23).product == "necklace" && first(0.23).imageOnly)
+        precondition(first(0.60).recordID == "gown" && first(0.92).recordID == "boots")
+        layered.attach(.init(category:"jewelry",product:"Collier en or",brand:"Atelier",printedPage:8,recordID:"jewel"))
+        precondition(first(0.23).recordID == "jewel")
+        layered.credits[0].itemBox = CGRect(x:0.4,y:0.2,width:0.2,height:0.1)
+        precondition(first(0.23).recordID == "gown")
+        func choices(_ tags:[[String:Any]],people:Int = 1) -> [M.GarmentCredit] {
+            var photo = M.PageEntities()
+            let person:[String:Any] = ["bbox":[0.0,0.0,1.0,1.0],"wearing":tags]
+            photo.readWardrobe(["people_in_image":Array(repeating:person,count:people)],page:2)
+            photo.attach(.init(category:"shoes",product:"Bottes",brand:"House",printedPage:2,
+                               recordID:"boots",citation:"Bottes, House"))
+            let result = M.look(at:.init(x:0.5,y:0.95),page:2,pages:[2:photo],vision:nil)
+            precondition(photo.wardrobe.count == tags.count * people)
+            return result.pieces + result.other
+        }
+        let boots = ["garment":"black boots","brand":"House"]
+        let pair = choices([boots])
+        precondition(pair.count == 1 && pair.first?.recordID == "boots" && pair.first?.choiceDetail == "Boots")
+        precondition(choices([boots,["garment":"sandals","brand":"House"]]).count == 3)
+        precondition(choices([["garment":"boots","brand":"Other"]]).count == 2)
+        precondition(choices([["garment":"leather boots","brand":"House"]]).count == 2)
+        precondition(choices([["garment":"boots","brand":"House","bbox":[0.2,0.8,0.7,1.0]]]).count == 2)
+        precondition(choices([boots],people:2).count == 3)
         let sentence = "Hat HOUSE. Opposite page — Pleated dress HOUSE. Previous page — Shoes HOUSE."
         precondition(M.PrintDirection.target("Pleated dress",text:sentence,page:6) == 7)
         precondition(M.PrintDirection.target("Shoes",text:sentence,page:6) == 5)

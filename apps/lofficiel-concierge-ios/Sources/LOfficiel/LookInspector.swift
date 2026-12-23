@@ -74,7 +74,7 @@ struct LookInspector: View {
                 }
                 VStack(alignment:.leading,spacing:4) {
                     Text(piece.creditName).font(Edition.title)
-                    if let detail = piece.detail { Text(detail).font(.body) }
+                    if let detail = piece.choiceDetail { Text(detail).font(.body) }
                     if let ref = piece.reference {
                         Text("\(ref.collection) · Look \(ref.look)").font(.subheadline.weight(.medium))
                         if ref.visual { Text("Visual match").font(.caption).foregroundStyle(.secondary) }

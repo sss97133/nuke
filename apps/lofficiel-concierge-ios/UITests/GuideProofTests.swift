@@ -1648,6 +1648,37 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["p. 114"].firstMatch.waitForExistence(timeout:4))
     }
 
+    func testNecklaceDressAndBootsOnOnePhotograph() {
+        app.terminate()
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "reader_issue"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SLUG"] = "lofficiel-riviera-07"
+        app.launchEnvironment["LOFFICIEL_DEBUG_PAGE"] = "131"
+        app.launch()
+        for (x,y,item) in [(0.51,0.235,"necklace"),(0.54,0.65,"dress"),(0.69,0.95,"shoes")] {
+            // The first press descends from the spread to a single page.
+            let surface = item == "necklace" ? "print.spread.131" : "print.image.131"
+            let leaf = app.descendants(matching:.any)[surface].firstMatch
+            XCTAssertTrue(leaf.waitForExistence(timeout:12))
+            leaf.coordinate(withNormalizedOffset:CGVector(dx:x,dy:y)).press(forDuration:0.65)
+            let first = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH 'look.piece.'")).firstMatch
+            XCTAssertTrue(first.wait(for:\.isHittable,toEqual:true,timeout:10))
+            XCTAssertEqual(first.identifier,"look.piece." + item)
+            XCTAssertFalse(app.buttons["look.piece.black dress"].firstMatch.exists)
+            XCTAssertFalse(app.buttons["look.piece.boots"].firstMatch.exists)
+            capture("Selected " + item)
+            if item == "necklace" {
+                first.tap()
+                let source = app.staticTexts["piece.pageText"].firstMatch
+                XCTAssertTrue(source.waitForExistence(timeout:5))
+                XCTAssertTrue(source.label.contains("CHOPARD"))
+                capture("Necklace and original caption")
+                tap("reader.back")
+            } else {
+                tap("Close look")
+            }
+        }
+    }
+
     func testShoeCreditAcrossPublications() {
         app.terminate()
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "reader_issue"

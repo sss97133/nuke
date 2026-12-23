@@ -64,9 +64,29 @@ extension MagazineService {
             }
             return items.sorted { score($0) > score($1) }
         }
+        if current.subjects.count == 1, let wearer = current.subjects.first, !current.credits.isEmpty {
+            result.pieces = resolvingDuplicates(in:result.pieces,page:page,wearer:wearer.index)
+        }
         result.pieces = ranked(result.pieces)
         result.other = ranked(result.other)
         return result
+    }
+
+    // Presentation only. Preserve both records in the source page. A caption
+    // such as “Bottes” can repeat a photo annotation such as “boots”. Do not
+    // use this equivalence to link a wearer, SKU or occurrence in another issue.
+    private static func resolvingDuplicates(in pieces:[GarmentCredit],page:Int,wearer:Int) -> [GarmentCredit] {
+        let local = pieces.filter { $0.printedPage == page }
+        let houses = Dictionary(grouping:local) { normalized($0.brand) }
+        var omit = Set<UUID>()
+        for (house,items) in houses where !house.isEmpty && items.count == 2 {
+            guard let printed = items.first(where:{ $0.recordID != nil && $0.citation != nil }),
+                  let photo = items.first(where:{ $0.recordID == nil && $0.subjectIndex == wearer }),
+                  photo.itemBox == nil, photo.reference == nil,
+                  let noun = printed.simpleNoun, noun == photo.simpleNoun else { continue }
+            omit.insert(photo.id)
+        }
+        return pieces.filter { !omit.contains($0.id) }
     }
 
     enum PrintDirection {
@@ -113,6 +133,34 @@ extension MagazineService.GarmentCredit {
         return copy
     }
 
+    /// Only bare nouns or a single colour on an unverified image label.
+    /// A named design or a material stays a separate choice.
+    fileprivate var simpleNoun: String? {
+        var words = MagazineService.normalized(product).split(separator:" ")
+        if imageOnly, words.count == 2, let colour = words.first,
+           ["black","white","blue","red","brown","green","yellow","pink","grey","gray"].contains(colour) {
+            words.removeFirst()
+        }
+        guard words.count == 1 else { return nil }
+        switch words.first {
+        case "dress","robe": return "dress"
+        case "boots","bottes": return "boots"
+        case "coat","manteau": return "coat"
+        case "gloves","gants": return "gloves"
+        case "skirt","jupe": return "skirt"
+        case "jacket","veste": return "jacket"
+        case "sandals","sandales": return "sandals"
+        case "shirt","chemise": return "shirt"
+        case "necklace","collier": return "necklace"
+        default: return nil
+        }
+    }
+
+    var choiceDetail: String? {
+        if recordID != nil, let noun = simpleNoun, brand != nil { return noun.capitalized }
+        return detail
+    }
+
     fileprivate var strength: Int {
         if recordID != nil { return 4 }
         if !imageOnly { return 3 }
@@ -122,19 +170,29 @@ extension MagazineService.GarmentCredit {
     fileprivate func rank(y:CGFloat?) -> Int {
         guard let y else { return strength }
         let label = MagazineService.normalized(category ?? product)
+        // The small region at the neck overlaps a coat, shirt or dress.
+        // Resolve it before the broad torso bands, below any actual item
+        // box. A broad jewelry category may carry its type in the product.
+        let kind = ["jewelry","jewellery","accessories","bijoux","accessoires"].contains(label)
+            ? MagazineService.normalized(product) : label
+        let words = Set(kind.split(separator:" ").map(String.init))
+        if (0.13...0.27).contains(y),
+           !words.isDisjoint(with:["collier","colliers","choker","necklace","necklaces","pendant","pendentif"]) {
+            return strength + 10
+        }
         let zone: ClosedRange<CGFloat>
         switch label {
-        case _ where ["shoe","sandal","boot","mule","heel","sneaker","escarpin","talon"].contains(where:label.contains):
+        case _ where ["shoe","sandal","boot","mule","heel","sneaker","escarpin","talon","chaussure","botte"].contains(where:label.contains):
             zone = 0.84...1
-        case _ where ["earring","sunglass","hat","lunette","chapeau","headband"].contains(where:label.contains):
+        case _ where ["earring","sunglass","hat","lunette","chapeau","headband","boucles d oreille"].contains(where:label.contains):
             zone = 0...0.18
-        case _ where ["necklace","collier","scarf","choker"].contains(where:label.contains):
+        case _ where ["necklace","collier","scarf","choker","foulard"].contains(where:label.contains):
             zone = 0.1...0.27
         case _ where ["dress","robe","gown","jumpsuit","swimsuit"].contains(where:label.contains):
             zone = 0.19...0.82
         case _ where ["jean","pants","skirt","jupe","trouser","shorts"].contains(where:label.contains):
             zone = 0.4...0.84
-        case _ where ["top","shirt","blouse","jacket","veste","coat"].contains(where:label.contains):
+        case _ where ["top","shirt","blouse","jacket","veste","coat","manteau","outerwear"].contains(where:label.contains):
             zone = 0.18...0.42
         default: return strength
         }
