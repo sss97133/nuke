@@ -45,7 +45,7 @@ Deno.test("a dollar sign, country, seller text or other offer cannot supply USD"
     html.replace('"USD"', '"CAD","priceCurrency":"USD"'), html.replace("5500.00", "5500.10"),
     html.replace("5,500", "5,000"), html.replace("8123456789", "8123456780"),
     html.replace("postinginfo", "sellertext"), html + ld, html + body,
-    html + '<span class="price">$5,000</span>', html.replace("{", "["),
+    html + '<span class="price">$5,000</span>', html.replace("</script>", ",</script>"),
   ]) check(await craigslistCurrency(report, await page(text)) === null);
 });
 
