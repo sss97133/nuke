@@ -260,7 +260,7 @@ async function main() {
     const approved = await pool.query(`
       SELECT * FROM merge_proposals
       WHERE status = 'approved' AND ai_decision = 'MERGE'
-        AND detection_source <> 'ebay_relist_v1'  -- fold_ebay_relists() checks these again before it merges
+        AND detection_source NOT IN ('ebay_relist_v1', 'held_vin_v1')  -- their folds check these again before they merge
       ORDER BY ai_confidence DESC
     `);
 
