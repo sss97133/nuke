@@ -54,7 +54,7 @@
 .k-claim__play-btn:hover { opacity: 0.86; }
 .k-claim__play-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .k-claim__play-icon { font-size: 8px; line-height: 1; }
-.k-claim__link { text-decoration: underline; text-underline-offset: 2px; }
+.k-claim__link { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-underline-offset: 2px; }
 
 /* Sale moment broadcast video modal */
 .k-video-modal-backdrop { position: fixed; inset: 0; z-index: 12000; background: rgba(0, 0, 0, 0.78); display: flex; align-items: center; justify-content: center; padding: 16px; }

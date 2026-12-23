@@ -4,7 +4,7 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import ProfileIdentity from './ProfileIdentity';
 import { HeaderPriceClaim } from './HeaderPriceClaim';
 import { cancelledListing } from './cancelledListing';
-import { relistedResult } from './relistedResult';
+import { pairedResult, relistedResult } from './relistedResult';
 import { EngineIdentity } from '../../components/common/MakeIdentity';
 import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
 import { zipAreaRequest } from '../../components/map/zipAreaGeometry';
@@ -216,6 +216,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   // Read the cited price before deciding whether the pulse still owns it.
   const doc = useProfileDocument(vehicle?.id, false, listing);
   const close = relistedResult(doc, vehicle, auctionPulse);
+  const paired = hasLiveStack || close ? null : pairedResult(doc, vehicle);
   const priceOwnedByLiveStack = hasLiveStack && !close;
   const hasLocationToken = doc?.sections.some(section => section.kind === 'strip'
     && (section.facets.some(facet => facet.dimension === 'location') || section.gaps?.some(gap => gap.dimension === 'location')));
@@ -461,9 +462,10 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     platform: auctionPulse.platform, sourceUrl: auctionPulse.listing_url, asOf: auctionPulse.source_observed_at ?? null }) : null;
   // The native closing message supplies both currency and event day. The
   // vehicle-level price reader can still be citing an earlier transaction.
-  const closedPrice = close && priceProjection && <ClaimView role="measure" label={close.sold ? 'Sold' : 'High bid'}
-    claim={{ ...priceProjection.claim, priceEvent: close.priceEvent }} format={() => priceProjection.priceText}
-    extra={<Text role="caption">Bring a Trailer · {close.sold ? 'Sold' : 'Reserve not met'} · USD</Text>} />;
+  const result = close ?? paired;
+  const closedPrice = result && priceProjection && <ClaimView linkedRecordingOnly role="measure" label={result.sold ? 'Sold' : 'High bid'}
+    claim={{ ...priceProjection.claim, priceEvent: result.priceEvent }} format={() => priceProjection.priceText}
+    extra={<Text role="caption">{paired ? 'Cars & Bids' : 'Bring a Trailer'} · {result.sold ? 'Sold' : 'Reserve not met'} · USD</Text>} />;
   const market = (reduced = false) => priceOwnedByLiveStack && auctionPulse ? <React.Suspense fallback={null}><ExternalAuctionSummary
         currentBid={auctionPulse.current_bid} currencyCode={auctionCurrency} endDate={auctionPulse.end_date} listingStatus={auctionPulse.listing_status}
         sourceObservedAt={auctionPulse.source_observed_at}
@@ -506,6 +508,16 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
           </a>
           {vehicle.id !== close.car && <PrefetchLink className="vp-header-listing__mark" to={`/vehicle/${close.car}`}>Vehicle history →</PrefetchLink>}
         </Text>}
+        {paired && <Text role="label" as="p" className="vp-header-listing vp-header-result">
+          <a className="vp-header-listing__mark" href={paired.url} target="_blank" rel="noopener noreferrer">
+            {paired.sold ? 'Sold' : 'Reserve not met'} · {day(paired.on)} · C&amp;B ↗
+          </a>
+          <button type="button" className="vp-header-listing__mark vp-header-paired" aria-expanded={listingOpen} aria-haspopup="dialog"
+            aria-label={paired.sold ? 'Earlier bid' : paired.history.length === 1 ? '1 eBay ask' : '2 eBay asks'}
+            onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setLiveOpen(false); setZipOpen(false); setListingOpen(current => !current); }}>
+            {paired.sold ? 'Earlier bid' : <>{paired.history.length} <span>eBay </span>{paired.history.length === 1 ? 'ask' : 'asks'}</>}
+          </button>
+        </Text>}
         {cancellation && <Text role="label" as="p" className="vp-header-listing">
           <a className="vp-header-listing__mark" href={cancellation} target="_blank" rel="noopener noreferrer">
             Auction canceled · Cars &amp; Bids ↗
@@ -525,6 +537,14 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       </Masthead>
       {liveOpen && priceOwnedByLiveStack && auctionPulse && <HeaderPopover open title="Live auction" width={680} onClose={() => setLiveOpen(false)} dismissBoundaryRef={sticky}>
         <HeaderLiveAuction vehicleId={vehicle.id} pulse={auctionPulse} currency={auctionCurrency} />
+      </HeaderPopover>}
+      {listingOpen && paired && <HeaderPopover open title={paired.sold ? 'Earlier auction' : 'Recorded eBay asks'}
+        width={420} onClose={() => setListingOpen(false)} dismissBoundaryRef={sticky}>
+        <Text role="caption" as="p">{paired.sold ? 'Cars & Bids · Reserve not met' : 'Prices when observed. Availability unconfirmed.'}</Text>
+        {paired.history.map(entry => <a key={entry.url} className="vp-header-history k-body" href={entry.url} target="_blank" rel="noopener noreferrer">
+          <span>{day(entry.on)}</span>
+          <span>{paired.sold ? 'High bid' : 'Asked'} {formatMeasure(entry.amount, 'USD')} ↗</span>
+        </a>)}
       </HeaderPopover>}
       {listingOpen && masthead.listing && <HeaderPopover open title={LISTING_VENUES[masthead.listing.platform] ?? masthead.listing.platform} width={420} onClose={() => setListingOpen(false)} dismissBoundaryRef={sticky}>
         <Rows title="Listing">
