@@ -271,3 +271,40 @@ describe('displayPriceLabel', () => {
       .toBe('Current bid');
   });
 });
+
+describe('one model with a separately recorded trim', () => {
+  it.each([
+    [1991, 'Honda', 'Prelude', 'Prelude 2.0 Si', '2.0Si', 'Single-Family-Owned ', 'Prelude', '2.0 Si'],
+    [2020, 'Land Rover', 'Range Rover', 'Range Rover SVAutobiography LWB', 'SV Autobiography LWB',
+      '12k-Mile British Racing Green ', 'Range Rover', 'SVAutobiography LWB'],
+    [2026, 'Cadillac', 'CT5', 'CT5-V Blackwing 6-Speed', 'V-Blackwing', '', 'CT5-V', 'Blackwing'],
+  ] as const)('shows the %s listing once with both actions', (year, make, normalized_model, model, trim, prefix, badge, variant) => {
+    const identity = Object.freeze({ year, make, normalized_model, model, trim });
+    const listingTitle = prefix + [year, make, model].join(' ');
+    const listing = { listingTitle, color: 'British Racing Green' };
+    const tokens = canonicalIdentityTokens(identity, listing);
+    expect(tokens.primary.map(t => t.value)).toEqual([String(year), make, badge]);
+    expect(tokens.differentiators).toEqual([{ kind: 'trim', value: variant }]);
+    expect(tokens.listedAs).toBe(listingTitle);
+    const heading = [year, make, badge, variant].join(' ');
+    expect(canonicalVehicleTitle(identity, listing)).toBe(heading);
+    expect(getVehicleTitle({ ...identity, listing_title: listingTitle, color: listing.color })).toBe(heading);
+  });
+
+  it('requires agreement on the entire model, keeps significant punctuation and leaves other trims alone', () => {
+    const car = { year: 1991, make: 'Honda', model: 'Prelude 2.0 Si', normalized_model: 'Prelude', trim: '2.0Si' };
+    const exact = '1991 Honda Prelude 2.0 Si';
+    const modelAction = (identity: typeof car & { series?: string; is_replica?: boolean }, listingTitle: string, batListingTitle?: string) =>
+      canonicalIdentityTokens(identity, { listingTitle, batListingTitle }).primary.find(t => t.kind === 'model')?.value;
+    for (const patch of [{ trim: '20Si' }, { trim: '2.0S' }, { trim: '2.0 Si' }, { normalized_model: 'Pre' },
+      { normalized_model: '' }, { model: 'Prelude' }, { series: 'Si' }, { is_replica: true }]) {
+      expect(modelAction({ ...car, ...patch }, exact)).toBe('Prelude 2.0 Si');
+    }
+    expect(modelAction(car, '1990 Honda Prelude 2.0 Si')).not.toBe('Prelude');
+    expect(modelAction(car, exact + ' Coupe')).toBe('Prelude 2.0 Si Coupe');
+    expect(modelAction(car, exact, '1991 Honda Prelude 2.0 S')).toBe('Prelude 2.0 Si');
+    expect(canonicalIdentityTokens(car).listedAs).toBeUndefined();
+    const pickup = { year: 1978, make: 'Ford', model: 'F-150', normalized_model: 'F', trim: '150' };
+    expect(canonicalVehicleTitle(pickup, { listingTitle: '1978 Ford F-150' })).toBe('1978 Ford F-150');
+  });
+});
