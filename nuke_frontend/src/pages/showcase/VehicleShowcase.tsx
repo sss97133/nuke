@@ -98,7 +98,7 @@ export default function VehicleShowcase() {
             .order('taken_at', { ascending: false, nullsFirst: false })
             .order('created_at', { ascending: false })
             .limit(48),
-          supabase.from('vehicle_observations').select('id, kind, observed_at, content_text:text_for_viewer, source_url, image_id:structured_data->>image_id')
+          supabase.from('vehicle_observations_read').select('id, kind, observed_at, content_text, source_url, image_id:structured_data->>image_id')
             .eq('vehicle_id', vehicleId)
             .eq('is_superseded', false)
             .order('observed_at', { ascending: false, nullsFirst: false })

@@ -66,16 +66,16 @@ const LifecyclePage: React.FC = () => {
           .eq('id', vehicleId)
           .maybeSingle(),
         supabase
-          .from('vehicle_observations')
-          .select('id, kind, observed_at, content_text:text_for_viewer, structured_data')
+          .from('vehicle_observations_read')
+          .select('id, kind, observed_at, content_text, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'work_record')
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
-          .select('id, kind, observed_at, content_text:text_for_viewer, structured_data')
+          .from('vehicle_observations_read')
+          .select('id, kind, observed_at, content_text, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'specification')
@@ -83,8 +83,8 @@ const LifecyclePage: React.FC = () => {
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
-          .select('id, kind, observed_at, content_text:text_for_viewer, structured_data')
+          .from('vehicle_observations_read')
+          .select('id, kind, observed_at, content_text, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .eq('kind', 'condition')
@@ -92,8 +92,8 @@ const LifecyclePage: React.FC = () => {
           .limit(1000),
         // Recent activity uses the same filtered set (no wire-specs).
         supabase
-          .from('vehicle_observations')
-          .select('id, kind, observed_at, content_text:text_for_viewer, structured_data')
+          .from('vehicle_observations_read')
+          .select('id, kind, observed_at, content_text, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
           .in('kind', ['work_record', 'condition', 'comment'])

@@ -309,10 +309,10 @@ const ObservationTimeline: React.FC = () => {
     setImageSourcesUnavailable(false);
     try {
       const { data, error } = await supabase
-        .from('vehicle_observations')
+        .from('vehicle_observations_read')
         .select(`
           id, kind, observed_at, ingested_at, source_url,
-          confidence, confidence_score, content_text:text_for_viewer, structured_data,
+          confidence, confidence_score, content_text, structured_data,
           observation_sources!left(display_name, slug)
         `)
         .eq('vehicle_id', vehicle.id)
@@ -324,8 +324,8 @@ const ObservationTimeline: React.FC = () => {
         console.warn('[ObservationTimeline] query error:', error.message);
         // Fallback without join
         const { data: fallback } = await supabase
-          .from('vehicle_observations')
-          .select('id, kind, observed_at, ingested_at, source_url, confidence, confidence_score, content_text:text_for_viewer, structured_data')
+          .from('vehicle_observations_read')
+          .select('id, kind, observed_at, ingested_at, source_url, confidence, confidence_score, content_text, structured_data')
           .eq('vehicle_id', vehicle.id)
           .eq('is_superseded', false)
           .order('observed_at', { ascending: false, nullsFirst: false })
