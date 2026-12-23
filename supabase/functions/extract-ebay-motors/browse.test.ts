@@ -123,6 +123,8 @@ Deno.test("linkVin: placeholders never link", () => {
     assertEquals(linkVin(v as string | null, 1965), null, String(v));
   }
   assertEquals(linkVin("11111111111111111", 1995), null);
+  for (const v of ["1965VWBEETLE", "1964VWBUS", "32A123456", "213456787899", "1008019120XXXXX"]) assertEquals(linkVin(v, 1965), null, v);
+  assertEquals(linkVin("1965VW1001", 1965)?.keys, ["1965VW1001"]);           // a year-led number with a serial still links
 });
 
 Deno.test("census: ZIP prefix tally, filter and row", () => {
