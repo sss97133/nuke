@@ -99,6 +99,7 @@ export async function landStatedCar(db: Db, vehicleId: string, lots: BonhamsLot[
   if ((!fill.length && !heldBy) || opts.dryRun) return { fields: shown, vin_held_by: heldBy, conflict: false, result: null };
   const result = await opts.write(db, {
     writer: opts.writer, vehicleId, fields: fields as Record<string, unknown>, testimonyOnly: names.filter((k) => !fill.includes(k)),
+    ...(heldBy ? { evidenceOnly: { vin } } : {}),
     observationKind: "specification", extractionMethod: "bonhams_stated_v1",
     // The identifier names the lot: the writer's content hash has no vehicle in it. Trust is the source's registered 0.90.
     source: { platform: "bonhams", url: lot.url, trustScore: 0.9, sourceIdentifier: `stated:${lot.id}` },

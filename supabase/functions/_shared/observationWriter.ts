@@ -76,6 +76,11 @@ export interface ObservationInput {
    * already on it and a receipt for each would only repeat them. Omitted = every field is processed, as before.
    */
   testimonyOnly?: string[];
+  /**
+   * Values written as field_evidence only, never onto the vehicle and not part of `fields`: a VIN the page states that
+   * another vehicle already holds. The evidence row is what files the pair for the duplicate reader.
+   */
+  evidenceOnly?: Record<string, unknown>;
   /** listing_page_snapshots.id the fields were read from. Omitted = column left NULL, as before. */
   sourceSnapshotId?: string;
   /** Verbatim text from that document backing the fields (e.g. the VIN line). Omitted = NULL, as before. */
@@ -195,6 +200,7 @@ export async function writeObservation(
     agentCostCents,
     agentDurationMs,
     testimonyOnly,
+    evidenceOnly,
     unresolved,
     sourceSnapshotId,
     citationExcerpt,
@@ -258,7 +264,7 @@ export async function writeObservation(
     : Promise.resolve(null);
 
   const evidencePromise = isVehicleSubject && vehicleId
-    ? writeFieldEvidence(supabase, vehicleId, source, derivedFields, extractionMethod).catch((e: any) => {
+    ? writeFieldEvidence(supabase, vehicleId, source, { ...derivedFields, ...evidenceOnly }, extractionMethod).catch((e: any) => {
         errors.push(`field-evidence: ${e?.message || e}`);
         return [];
       })
@@ -574,7 +580,8 @@ async function gapFillVehicle(
 
 // ─── Internal: Field Evidence ───────────────────────────────────
 
-async function writeFieldEvidence(
+/** Exported for the one-off that lands held VINs read before `evidenceOnly` existed (scripts/data/land-held-vin-evidence.ts). */
+export async function writeFieldEvidence(
   supabase: any,
   vehicleId: string,
   source: ObservationSource,

@@ -93,6 +93,7 @@ export async function landStatedFields(db: Db, vehicleId: string, lots: StatedLo
   const cells = ["Interior Color", "Vin No.", "Mileage"].map((k) => [k, lots.map((l) => l.raw_fields[k]).find(Boolean)]).filter(([, v]) => v);
   const result = await opts.write(db, {
     writer: opts.writer, vehicleId, fields: fields as Record<string, unknown>, testimonyOnly: names.filter((k) => !fill.includes(k)),
+    ...(heldBy ? { evidenceOnly: { vin: statedVin } } : {}),
     observationKind: "specification", extractionMethod: "mccormick_stated_v1",
     // The identifier names the lot: the writer's content hash has no vehicle in it. Trust is the source's registered 0.50.
     source: { platform: "mccormicks", url: lot.source_url, trustScore: 0.5, sourceIdentifier: `stated:auctionid:${lot.source_id}` },

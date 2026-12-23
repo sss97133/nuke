@@ -85,3 +85,20 @@ Deno.test("writeObservation names the writer on requests from the real supabase-
   await c.from("vehicle_observations").select("id");
   assert(seen.length === 1 && seen[0].endsWith("writer=null"), "caller client untouched: " + seen.join("; "));
 });
+
+Deno.test("an evidenceOnly value lands as evidence and never on the vehicle or the observation's fields", async () => {
+  const writes: { table: string; body: any }[] = [];
+  const b = (table: string) => {
+    const q: any = { setHeader: () => q };
+    for (const m of ["select", "eq", "neq", "is", "in", "limit", "order", "maybeSingle", "single"]) q[m] = () => q;
+    for (const m of ["insert", "upsert", "update"]) q[m] = (body: any) => { writes.push({ table, body }); return q; };
+    q.then = (res: any, rej: any) => Promise.resolve({ data: null, error: null }).then(res, rej);
+    return q;
+  };
+  await writeObservation({ from: b, rpc: (fn: string) => b(`rpc:${fn}`) } as any, {
+    ...base, vehicleId: "v1", unresolved: undefined, writer: "extract-test", evidenceOnly: { vin: "1ZZZZ00004Z000001" },
+  } as any);
+  const naming = writes.filter((w) => JSON.stringify(w.body).includes("1ZZZZ00004Z000001"));
+  assert(naming.length === 1 && naming[0].table === "field_evidence", `the VIN went to ${naming.map((w) => w.table)}`);
+  assert(naming[0].body.some((r: any) => r.field_name === "vin" && r.status === "pending" && r.vehicle_id === "v1"), "vin row is pending evidence");
+});

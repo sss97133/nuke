@@ -59,6 +59,7 @@ Deno.test("a number another car holds is kept as testimony, and the rest still l
   const out: any[] = [];
   const r = await landStatedCar(fakeDb(blank, "other"), "v", [lot()], { writer: "t", write: recorder(out) });
   assertEquals([r.vin_held_by, "vin" in out[0].fields, out[0].rawData.vin, out[0].source.sourceIdentifier], ["other", false, "AB123456", "stated:100-1"]);
+  assertEquals(out[0].evidenceOnly, { vin: "AB123456" });
 });
 Deno.test("a filled column is not refilled, a full car and a dry run write nothing", async () => {
   // deno-lint-ignore no-explicit-any
