@@ -19,7 +19,7 @@ Deno.serve = realServe;
 
 const CAR = "49bf7c61-5885-49ed-8190-fe679a75605f", VIN = "1HGCM82633A004352", SIGNAL = "00000000-0000-4000-8000-0000000000c1";
 const ME = "00000000-0000-0000-0000-0000000000aa", OTHER = "00000000-0000-0000-0000-0000000000bb";
-const SECRET = "private words about this car";
+const SECRET = "private words about this car", RAW = "raw captured words";
 const WIRE = { sanitizeOps: false, sanitizeResources: false };
 interface Seen { method: string; path: string; key: string | null; select: string }
 
@@ -43,11 +43,14 @@ async function call(name: string, path: string, isPublic: boolean, init: Request
       case "/rest/v1/rpc/find_vehicle_by_vin": return json(CAR);
       case "/rest/v1/rpc/vehicle_user_has_access": return json(false);
       case "/rest/v1/rpc/text_redact_contact": return json("masked");
+      case "/rest/v1/rpc/jsonb_redact_contact":
+        return json(JSON.parse(String(i?.body)).p_j.map((x: unknown) => x && { note: "masked data" }));
+      case "/rest/v1/comment_discoveries": case "/rest/v1/description_discoveries": return rows({ raw_extraction: { note: RAW } });
       case "/rest/v1/vehicles":
         return rows({ id: CAR, vin: VIN, year: 2003, make: "Honda", model: "Accord", description: SECRET, is_public: isPublic, deleted_at: null, merged_into_vehicle_id: null, owner_id: OTHER, user_id: null, uploaded_by: null, created_by_user_id: null });
       case "/rest/v1/analysis_signals": return rows({ id: SIGNAL, vehicle_id: CAR, headline: SECRET });
       case "/rest/v1/observation_sources": return rows({ id: SIGNAL, slug: "shop" });
-      case "/rest/v1/vehicle_observations": return rows({ id: SIGNAL, content_text: SECRET, structured_data: {} });
+      case "/rest/v1/vehicle_observations": return rows({ id: SIGNAL, kind: "comment", content_text: SECRET, structured_data: { note: RAW } });
       default: return json(one ? null : []);
     }
   };
@@ -111,4 +114,11 @@ Deno.test("a public car's observations are read with the publishable key and the
 Deno.test("a public car's description is masked in a VIN lookup", WIRE, async () => {
   const r = await call("vin-lookup", `/${VIN}`, true);
   if (JSON.parse(r.text).data.description !== "masked") throw new Error(r.text.slice(0, 300));
+});
+Deno.test("captured data is masked for a stranger in every endpoint that returns it", WIRE, async () => {
+  for (const [name, path, times] of [["vehicle-history", `/${VIN}`, 1], ["observations", `?vehicle_id=${CAR}`, 1], ["events", `?vin=${VIN}`, 1], ["vin-lookup", `/${VIN}`, 3]] as const) {
+    const r = await call(name, path, true);
+    if (r.status !== 200 || r.text.includes(RAW) || r.text.split("masked data").length - 1 !== times) throw new Error(`${name}: ${r.status} ${r.text.slice(0, 600)}`);
+    if (r.seen.filter((s) => s.path.endsWith("jsonb_redact_contact")).length !== 1) throw new Error(`${name} did not mask in one call`);
+  }
 });

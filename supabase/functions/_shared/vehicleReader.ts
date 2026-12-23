@@ -57,3 +57,19 @@ export async function textForReader(service: Db, reader: VehicleReader, text: st
   const { data, error } = await service.rpc("text_redact_contact", { p_text: text });
   return error ? null : data;
 }
+
+/**
+ * The same for captured JSON, a list in one call. An item that cannot be masked is withheld as null, never passed raw.
+ */
+export async function jsonForReader(service: Db, reader: VehicleReader, items: unknown[]): Promise<unknown[]> {
+  if (reader.tied || !items.some((i) => i !== null && i !== undefined)) return items;
+  const { data, error } = await service.rpc("jsonb_redact_contact", { p_j: items.map((i) => i ?? null) });
+  return !error && Array.isArray(data) && data.length === items.length ? data : items.map(() => null);
+}
+
+/** Observation rows with their structured_data masked for a reader not tied to the car. */
+export async function rowsForReader<T extends { structured_data?: unknown }>(service: Db, reader: VehicleReader, rows: T[] | null): Promise<T[]> {
+  const list = rows ?? [];
+  const masked = await jsonForReader(service, reader, list.map((r) => r.structured_data));
+  return list.map((r, i) => ({ ...r, structured_data: masked[i] }));
+}

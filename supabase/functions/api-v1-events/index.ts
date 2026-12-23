@@ -28,7 +28,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { vehicleReader } from "../_shared/vehicleReader.ts";
+import { rowsForReader, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const RESPONSE_HEADERS = {
   ...corsHeaders,
@@ -228,7 +228,7 @@ async function handleGet(req: Request, supabase: any, auth: any): Promise<Respon
   const { data: rows, error: rowsErr } = await q;
   if (rowsErr) return jsonResponse({ error: "Read failed", details: rowsErr.message }, 500);
 
-  const events = (rows ?? []).map((r: any) => ({
+  const events = (await rowsForReader<any>(supabase, reader, rows)).map((r) => ({
     event_id: r.id,
     observation_id: r.id,
     kind: r.kind,

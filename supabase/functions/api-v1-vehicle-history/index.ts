@@ -9,7 +9,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { buildDossier, resolveVehicle } from "../_shared/dossier.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
+import { rowsForReader, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -127,7 +127,7 @@ Deno.serve(reportUsage(async (req) => {
           model: vehicle.model,
           vin: vehicle.vin,
         },
-        observations: observations || [],
+        observations: await rowsForReader(supabase, reader, observations),
       },
       pagination: {
         page,
