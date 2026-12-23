@@ -12,7 +12,7 @@ import { HeaderPopover } from '../../components/vehicle/HeaderPopover';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { getVehicleTitle } from '../../hooks/vehicleTitle';
 import { Masthead, Facet, ClaimView, Text, Rows, Row, formatMeasure, day } from '../../kit';
-import { resolveSourceLogo } from '../../kit/Claim';
+import { resolveSourceLogo } from '../../kit/sourceLogo';
 import type { Claim, ListingState } from '../../kit';
 import type { FacetItem } from '../../kit/types';
 import { supabase } from '../../lib/supabase';

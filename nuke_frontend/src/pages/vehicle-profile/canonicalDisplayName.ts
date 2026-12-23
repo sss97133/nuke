@@ -219,6 +219,34 @@ function splitBadgedTrim(title: string, year: number | null, make: string, model
   return { year: String(year), make: match[1], model: match[2] };
 }
 
+// Compare the entire recorded name with the listing before assigning its
+// last words to a trim button. Join only boundaries such as "2.0 Si"
+// and "SV Autobiography". Decimal points and model numbers stay intact.
+function repeatedTrim(identity: VehicleIdentitySource, title: string, model: string, trim: string) {
+  const base = identity.normalized_model?.trim();
+  if (!base || !trim || identity.series?.trim() || identity.is_replica || !identity.year || !identity.make ||
+      /\b(replica|re-?creation|tribute|clone|style|kit|homage)\b/i.test(title) ||
+      norm(stripTransmissionTail(identity.model ?? '')) !== norm(model) ||
+      norm(stripTransmissionTail(title)) !== norm([identity.year, identity.make, model].join(' '))) return null;
+
+  const prefix = model.slice(0, base.length);
+  if (norm(prefix) !== norm(base)) return null;
+  const rest = model.slice(base.length);
+  const badge = (name: string, value: string) => {
+    if (norm(name).includes(norm(value)) || sanitizeIdentityToken(value) !== value) return null;
+    return { model: name, trim: value };
+  };
+  const closed = (text: string) => norm(text.replace(/([A-Z0-9]) (?=[A-Z][a-z])/g, '$1'));
+  if (rest.startsWith(' ') && closed(rest.trim()) === closed(trim)) {
+    return badge(prefix, rest.trim());
+  }
+  // Keep the hyphen on the model when a badge such as "V-Blackwing"
+  // is written "CT5-V Blackwing" in both the listing and the recorded model.
+  const joined = rest.match(/^-([A-Z]) ([A-Z][a-z]+)$/);
+  if (joined && trim === joined[1] + '-' + joined[2]) return badge(prefix + '-' + joined[1], joined[2]);
+  return null;
+}
+
 function splitYearMakeModel(fullName: string, recordedMake: string | null, year?: number | null): { year: string | null; make: string; model: string } {
   const cleaned = cleanListingishTitle(fullName, year ?? null, null);
   const yearMatch = fullName.trim().match(/^(19|20)\d{2}\b/);
@@ -295,7 +323,10 @@ export function canonicalDisplayParts(identity: VehicleIdentitySource, listing?:
   const trim = String(identity.trim ?? '').trim();
   const split = splitBadgedTrim(corrected, year, recordedMake, recordedModel, trim)
     ?? splitYearMakeModel(corrected, recordedMake, year);
-  const model = split.model || recordedModel;
+  const full = split.model || recordedModel;
+  const suppressTrim = trim && sourceConflicts(trim, full, style, mark);
+  const badge = titles.length === 1 && !suppressTrim ? repeatedTrim(identity, titles[0], full, trim) : null;
+  const model = badge?.model ?? full;
   const make = split.make || recordedMake;
   const yearToken = split.year || (year != null ? String(year) : null);
 
@@ -307,10 +338,10 @@ export function canonicalDisplayParts(identity: VehicleIdentitySource, listing?:
     model,
     normalized_model: model,
     series: series && sourceConflicts(series, model, style, mark) ? null : identity.series,
-    trim: trim && sourceConflicts(trim, model, style, mark) ? null : identity.trim,
+    trim: suppressTrim ? null : badge?.trim ?? identity.trim,
   };
   let listedAs: string | undefined;
-  if (labels[0] !== titles[0]) {
+  if (badge || labels[0] !== titles[0]) {
     const original = sources.find(s => cleanSourceTitle(s) === labels[0])?.trim();
     listedAs = original && original.length <= 80 && original.endsWith(labels[0]) ? original : labels[0];
   }

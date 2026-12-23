@@ -3,7 +3,7 @@
  * and a price label that never renders as a bare em dash.
  */
 
-import { resolveSourceLogo } from '../kit/Claim';
+import { resolveSourceLogo } from '../kit/sourceLogo';
 import { getPlatformDisplayName, normalizePlatform } from '../services/platformNomenclature';
 
 /** Labels for slugs the shared platform map does not (yet) cover. */
