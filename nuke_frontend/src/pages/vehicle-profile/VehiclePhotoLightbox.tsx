@@ -60,6 +60,18 @@ interface PhotoRow {
   source: string | null;
 }
 
+interface DirectPhoto extends PhotoRow {
+  is_duplicate: boolean | null;
+  duplicate_of: string | null;
+  is_external: boolean | null;
+}
+
+function listingPhotoKey(row: PhotoRow) {
+  const listing = row.source === 'bat_import' || row.source === 'external_import';
+  return listing && /^https?:\/\/[^/\s]/i.test(row.image_url)
+    ? JSON.stringify([row.source, row.taken_at, row.image_url]) : null;
+}
+
 // Presentation only. Repeated copies of an external listing URL should take
 // one step. Keep the precise record a citation opened, the complete URL (even
 // its query), different sources and timestamps, and every personal capture.
@@ -69,9 +81,7 @@ function photoSequence(records: PhotoRow[]) {
   const counts: number[] = [];
   const byId = new Map<string, { row: PhotoRow; index: number }>();
   for (const row of records) {
-    const listing = row.source === 'bat_import' || row.source === 'external_import';
-    const key = listing && /^https?:\/\/[^/\s]/i.test(row.image_url)
-      ? JSON.stringify([row.source, row.taken_at, row.image_url]) : null;
+    const key = listingPhotoKey(row);
     let index = key ? links.get(key) : undefined;
     if (index === undefined) {
       index = frames.length;
@@ -151,7 +161,7 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
     status: 'pending' | 'partial' | 'complete';
     request?: PhotoTarget;
   } | null>(null);
-  const [direct, setDirect] = useState<{ key: string; request: PhotoTarget; row: PhotoRow } | null>(null);
+  const [direct, setDirect] = useState<{ key: string; request: PhotoTarget; row: DirectPhoto } | null>(null);
   const sequence = !viewerPending && photoIndex?.key === cacheKey && (!photoIndex.request || photoIndex.request === target) ? photoIndex : null;
   const records = sequence?.rows;
   const album = useMemo(() => records && photoSequence(records), [records]);
@@ -253,7 +263,19 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
   }, [target, vehicleId, cacheKey, viewerPending]);
 
   const selected = photoId ? album?.byId.get(photoId) : undefined;
-  const index = selected?.index ?? -1;
+  const source = !viewerPending && direct?.key === cacheKey ? direct : null;
+  const cited = source?.request === target ? source.row : null;
+  const anchorId = target?.anchorId ?? photoId ?? undefined;
+
+  // Cleanup can retire the ID that a link names. Only borrow the position of
+  // its exact, visible replacement. Never borrow its readings or cache the citation.
+  const link = source?.row;
+  const kept = complete && link?.id === anchorId && link?.is_external === true &&
+    link.is_duplicate === true && link.duplicate_of ? album?.byId.get(link.duplicate_of) : undefined;
+  const key = kept && link && listingPhotoKey(link);
+  const relatedIndex = key && kept && key === listingPhotoKey(kept.row) ? kept.index : undefined;
+  const anchorIndex = anchorId ? album?.byId.get(anchorId)?.index ?? relatedIndex : undefined;
+  const index = selected?.index ?? (cited ? relatedIndex : undefined) ?? -1;
   const copies = complete && album && index >= 0 ? album.counts[index] : 0;
 
   const settled = sequence?.status === 'partial' || complete;
@@ -265,7 +287,7 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
     let cancelled = false;
     Promise.resolve(supabase
       .from('vehicle_images')
-      .select('id, image_url, taken_at, source')
+      .select('id, image_url, taken_at, source, is_duplicate, duplicate_of, is_external')
       .eq('id', target.id)
       .eq('vehicle_id', vehicleId)
       .maybeSingle())
@@ -276,7 +298,7 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
         } else if (!data) {
           setReadOutcome({ target, key: cacheKey, outcome: 'empty' });
         } else {
-          setDirect({ request: target, key: cacheKey, row: data as PhotoRow });
+          setDirect({ request: target, key: cacheKey, row: data as DirectPhoto });
         }
       }).catch(() => {
         if (!cancelled) setReadOutcome({ target, key: cacheKey, outcome: 'unavailable' });
@@ -284,8 +306,7 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
     return () => { cancelled = true; };
   }, [settled, target, vehicleId, index, cacheKey]);
 
-  const current = selected?.row ??
-    (!viewerPending && direct?.key === cacheKey && direct.request === target ? direct.row : null);
+  const current = selected?.row ?? cited;
   const atomsKey = current ? JSON.stringify([cacheKey, current.id]) : null;
   const atoms = atomRead?.key === atomsKey ? atomRead?.value : null;
 
@@ -314,11 +335,10 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
     const next = rows[index + dir];
     if (!next) return;
     // Going back to the opening photo restores the exact record and its readings.
-    const anchorId = target?.anchorId ?? photoId ?? undefined;
-    const id = anchorId && album?.byId.get(anchorId)?.index === index + dir ? anchorId : next.id;
+    const id = anchorId && anchorIndex === index + dir ? anchorId : next.id;
     choose({ id, anchorId }, true);
     setPhotoParam(id);
-  }, [complete, rows, index, choose, target, photoId, album]);
+  }, [complete, rows, index, choose, anchorId, anchorIndex]);
 
   // Match the listing card's horizontal swipe. Leave multi-touch and zoomed panning to the browser.
   const touch = useRef<{ x: number; y: number; id: number; target: PhotoTarget } | null>(null);

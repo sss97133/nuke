@@ -15,6 +15,7 @@ import VehiclePhotoLightbox, { openVehicleDay, openVehiclePhoto, openVehiclePhot
 const at = '2026-09-12T10:25:00Z', date = '2026-09-12', clock = 'Sep 12, 2026, 10:25 AM';
 type Photo = { id: string; image_url: string; taken_at: string | null; source: string | null; source_url?: string | null };
 let root: Root, host: HTMLDivElement, serial = 0, rows: Photo[], calls: URL[];
+const directFields = 'id,image_url,taken_at,source,is_duplicate,duplicate_of,is_external';
 let fallbackRows: (Photo & { vehicle_id: string })[], deniedFallback: boolean;
 let reply: ((url: URL) => Response | Promise<Response> | undefined) | null;
 let frames: { text: string | null; photoParam: string | null }[];
@@ -43,7 +44,7 @@ beforeEach(() => {
         ? '/rest/v1/vehicle_images_public' : '/rest/v1/vehicle_images');
       const special = reply?.(url); if (special) return (await special).clone();
       const fields = url.searchParams.get('select')!;
-      if (fields === 'id,image_url,taken_at,source') {
+      if (fields === (url.searchParams.has('id') ? directFields : 'id,image_url,taken_at,source')) {
         if (url.searchParams.has('id')) {
           expect([...url.searchParams.keys()].sort()).toEqual(url.searchParams.has('vehicle_id') ? ['id', 'select', 'vehicle_id'] : ['id', 'select']);
           if (deniedFallback) return new Response(JSON.stringify({ code: '42501', message: 'Synthetic refused read' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
@@ -144,7 +145,7 @@ it('keeps the existing raw-day navigation and count for native and camera rows',
 });
 
 
-const fallbackQuery = () => calls.find(url => url.searchParams.get('select') === 'id,image_url,taken_at,source' && url.searchParams.has('id'))!;
+const fallbackQuery = () => calls.find(url => url.searchParams.get('select') === directFields && url.searchParams.has('id'))!;
 const atomsFor = (id: string) => calls.filter(url => url.searchParams.get('select') === 'ai_scan_metadata' && url.searchParams.get('id') === `eq.${id}`);
 const foreignVehicle = '00000000-0000-4000-8000-999999999999';
 it('subject-binding retains an own missing-index fallback with the same entire result and three requests', async () => {
@@ -181,7 +182,7 @@ it('subject-binding prevents foreign cache contamination from changing the later
 
 
 const indexRead = (url: URL) => url.searchParams.get('select') === 'id,image_url,taken_at,source' && !url.searchParams.has('id');
-const fallbackRead = (url: URL) => url.searchParams.get('select') === 'id,image_url,taken_at,source' && url.searchParams.has('id');
+const fallbackRead = (url: URL) => url.searchParams.get('select') === directFields && url.searchParams.has('id');
 const privateMessage = 'synthetic-private-read-message';
 const unavailable = () => new Response(JSON.stringify({ code: '42501', message: privateMessage }), { status: 403, headers: { 'Content-Type': 'application/json' } });
 function deferred() { let resolve!: (value: Response) => void; return { promise: new Promise<Response>(done => { resolve = done; }), resolve }; }
@@ -475,4 +476,89 @@ it('lets a failed display image reload without a new index read or a change of c
   expect(dialog().querySelector('[role="status"]')).toBeNull();
   expect(view()).toMatchObject({ photoParam: rows[1].id, original: rows[1].image_url });
   expect(calls).toHaveLength(3);
+});
+
+const retired = (kept: Photo) => ({
+  ...kept, id: photo('retired').id, vehicle_id: fixture.vehicleId,
+  is_duplicate: true, is_external: true, duplicate_of: kept.id,
+});
+
+it.each(['bat_import', 'external_import'])('restores a retired %s citation and its own readings between its neighbors', async source => {
+  const kept = photo('kept', source, source === 'bat_import' ? null : at);
+  const old = retired(kept);
+  rows = [photo('a'), kept, photo('c')];
+  fallbackRows = [old];
+  await open(old.id);
+  expect(view().text).toContain('2 / 3');
+  expect(view().text).not.toContain('records share');
+  expect(view().original).toBe(kept.image_url);
+  expect(view().photoParam).toBe(old.id);
+  await click('Next photo');
+  expect(view().photoParam).toBe(rows[2].id);
+  await click('Previous photo');
+  expect(view().photoParam).toBe(old.id);
+  await click('Previous photo');
+  expect(view().photoParam).toBe(rows[0].id);
+  await click('Next photo');
+  expect(view().photoParam).toBe(old.id);
+  expect(atomsFor(kept.id)).toHaveLength(0);
+  expect(atomsFor(old.id)).toHaveLength(1);
+  expect(calls.filter(fallbackRead)).toHaveLength(3);
+  expect(calls.filter(indexRead)).toHaveLength(1);
+  // A new visit through the gallery lands on its own row, without the older citation.
+  await act(async () => openVehiclePhoto(rows[0].id));
+  await click('Next photo');
+  expect(view().photoParam).toBe(kept.id);
+  expect(atomsFor(kept.id)).toHaveLength(1);
+});
+
+it.each([
+  ['unmarked', { is_duplicate: false }],
+  ['not external', { is_external: false }],
+  ['absent target', { duplicate_of: 'missing' }],
+  ['different source', { source: 'external_import' }],
+  ['different clock', { taken_at: null }],
+  ['different URL', { image_url: 'https://images.test/kept.jpg?q=1' }],
+  ['personal capture', {}],
+  ['storage path', {}],
+] as const)('leaves a separate direct photo alone for %s', async (reason, change) => {
+  const kept = { ...photo('kept', reason === 'personal capture' ? 'user_upload' : 'bat_import'),
+    image_url: reason === 'storage path' ? '/kept.jpg' : 'https://images.test/kept.jpg' };
+  const old = { ...retired(kept), ...change };
+  rows = [photo('a'), kept, photo('c')];
+  fallbackRows = [old];
+  await open(old.id);
+  expect(view().original).toBe(old.image_url);
+  expect(view().text).not.toMatch(/\d+ \/ \d+|PART OF/);
+  expect(dialog().querySelector('[aria-label="Next photo"]')).toBeNull();
+  expect(dialog().querySelector('[aria-label="Previous photo"]')).toBeNull();
+  expect(atomsFor(kept.id)).toHaveLength(0);
+});
+
+it('does not navigate on a retained match in an incomplete gallery', async () => {
+  rows = [photo('a'), photo('kept'), photo('c')];
+  const old = retired(rows[1]);
+  fallbackRows = [old];
+  const page = pageReply(rows, 2);
+  reply = url => indexRead(url) && offsetOf(url) === 2 ? unavailable() : page(url);
+  await open(old.id);
+  expect(view().original).toBe(old.image_url);
+  expect(view().text).toContain('Photo sequence incomplete');
+  expect(dialog().querySelector('[aria-label="Previous photo"]')).toBeNull();
+});
+
+it('does not restore a link from another viewer even with the same gallery', async () => {
+  rows = [photo('a'), photo('kept'), photo('c')];
+  const old = retired(rows[1]);
+  fallbackRows = [old];
+  viewer.user = { id: 'one-viewer' };
+  await open(old.id);
+  expect(view().text).toContain('2 / 3');
+  await click('Next photo');
+  viewer.user = null;
+  fallbackRows = [];
+  await mount();
+  await click('Previous photo');
+  expect(view().photoParam).toBe(rows[1].id);
+  expect(calls.filter(fallbackRead)).toHaveLength(1);
 });
