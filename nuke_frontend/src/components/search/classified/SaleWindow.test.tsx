@@ -68,7 +68,9 @@ describe('classified sale dates', () => {
   it('only extends the window on request, pins the cutoffs, and preserves both the source and subject exclusion', async () => {
     reply(recent); reply(past);
     await open();
-    expect(document.body.textContent).toContain('450');
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      'No qualifying sales from Bring a Trailer. Nuke has 450 records for this year, make and model across sources.',
+    );
     await choose('10 years');
     await waitForText('$22,500');
     expect(rpc.mock.calls[1]).toEqual(['valuation_by_ymm', {
@@ -77,6 +79,7 @@ describe('classified sale dates', () => {
       p_event_before:recent.event_before,p_evidence_as_of:recent.evidence_as_of,
     }]);
     expect(document.body.textContent).not.toContain('$9,900');
+    expect(document.body.textContent).toContain('Bring a Trailer winning bids before fees.');
     expect(document.querySelector('time')?.textContent).toBe('Mar 8, 2018');
     expect(document.querySelector('.cb-sale a[target="_blank"]')?.getAttribute('href')).toBe(sourceUrl);
     const url = new URL(document.querySelector<HTMLAnchorElement>('.cb-market')!.href);

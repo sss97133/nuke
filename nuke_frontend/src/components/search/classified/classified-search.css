@@ -71,7 +71,7 @@
 .cb-id .cb-ask { text-align:right; color:var(--text); min-height:44px; display:flex; flex-direction:column; }
 .cb-ask strong { font-size:22px; letter-spacing:-.035em; line-height:1.13; }
 .cb-ask span, .cb-clock { color:var(--text-secondary); font-size:var(--cb-small); }
-.cb-place { font-size:var(--cb-mid); color:var(--text-secondary); margin-top:2px; }
+.cb-place { overflow-wrap:anywhere; font-size:var(--cb-mid); color:var(--text-secondary); margin-top:2px; }
 .cb-quote { margin:11px 0; font-size:var(--text-body); line-height:1.39; }
 .cb-quote:empty { margin:8px 0; }
 .cb-quote p+p { margin-top:4px; }

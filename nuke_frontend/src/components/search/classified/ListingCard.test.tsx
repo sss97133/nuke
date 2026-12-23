@@ -32,8 +32,8 @@ const swipe = async (start: number, end: number, dy = 0) => {
     box.dispatchEvent(Object.assign(new Event('touchend', {bubbles:true}), {changedTouches:[{clientX:end,clientY:100+dy}]}));
   });
 };
-const mount = async () => {
-  await act(async () => root.render(<MemoryRouter><ListingCard row={listing} first /></MemoryRouter>));
+const mount = async (row: Listing = listing) => {
+  await act(async () => root.render(<MemoryRouter><ListingCard row={row} first /></MemoryRouter>));
 };
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT:true });
@@ -183,5 +183,52 @@ describe('opening a classified search', () => {
     await later();
     expect(image().src).toBe(pic(1));
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('the source of a classified claim', () => {
+  const ad: Listing = {
+    ...listing, listing_url:'https://www.facebook.com/marketplace/item/1234567',
+    discovery_source:'facebook_marketplace', listing_location:'Tulare, CA',
+    city:null, state:null, latitude:null, longitude:null, condition_field:'vehicles.listing_title',
+    running_phrase:'Runs & Drives', driving_phrase:'Runs & Drives',
+  };
+  const place = () => document.querySelector('.cb-place')!.textContent;
+  const quote = () => document.querySelector('.cb-quote')!.textContent;
+
+  it('lets a title and an unplaced area speak for themselves without inventing a seller quote or map point', async () => {
+    await mount(ad);
+    expect(place()).toBe('Listing area · Tulare, CA');
+    expect(quote()).toBe('Listing title “Runs & Drives”');
+    expect(ad).toMatchObject({ city:null, state:null, latitude:null, longitude:null });
+    expect(document.querySelector('.cb-ask')!.getAttribute('href')).toBe(ad.listing_url);
+    expect(document.querySelector('.cb-links a')!.getAttribute('href')).toBe(ad.listing_url);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('preserves a matched place, mileage and captured seller text', async () => {
+    await mount({ ...ad, city:'Brighton', state:'MO', mileage:43217,
+      condition_field:'vehicle_observations.content_text', discovery_source:'craigslist', listing_url:page });
+    expect(place()).toBe('Brighton, MO · 43,217 mi listed');
+    expect(quote()).toBe('Seller “Runs & Drives”');
+  });
+
+  it('does not attribute a second phrase to the first field', async () => {
+    await mount({ ...ad, condition_field:'vehicles.description' });
+    expect(quote()).toBe('Description “Runs & Drives”');
+    await mount({ ...ad, running_phrase:'Runs', driving_phrase:'I drive it to work' });
+    expect(quote()).toBe('Listing “Runs” · “I drive it to work”');
+    await mount({ ...ad, condition_field:null });
+    expect(quote()).toBe('Listing “Runs & Drives”');
+  });
+
+  it('shows only a city and recognized state from free text', async () => {
+    for (const bad of [null, 'CA', 'Tulare, XX', 'Tulare, CA 93274', '5 Main St, CA',
+      'Call 555 123 0000', 'Near me', 'Tulare, CA, USA', 'Tulare\nContact, CA', 'https://example.test, CA']) {
+      await mount({ ...ad, listing_location:bad });
+      expect(place()).toBe('');
+    }
+    await mount({ ...ad, listing_location:'  Coeur d’Alene, ID ' });
+    expect(place()).toBe('Listing area · Coeur d’Alene, ID');
   });
 });
