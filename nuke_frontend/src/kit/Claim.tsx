@@ -231,7 +231,7 @@ export function ClaimView({ claim, label, role = 'measure', format, extra, linke
   return <span ref={boundary} className="k-claim">
     {label && <Text role="label">{label}</Text>}
     <button type="button" className="k-claim__value" aria-haspopup="dialog" aria-expanded={open}
-      aria-label={`Inspect the source of ${label ?? text}`} onClick={() => setOpen(value => !value)}>
+      aria-label={`Inspect the source of ${label && claim.priceEvent ? label + ' ' + text : label ?? text}`} onClick={() => setOpen(value => !value)}>
       <Text role={role}>{text}</Text>
     </button>
     <HeaderPopover open={open} title="Source" width={300} align="right" dismissBoundaryRef={boundary} onClose={() => setOpen(false)}>

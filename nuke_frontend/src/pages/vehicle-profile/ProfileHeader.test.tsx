@@ -290,6 +290,68 @@ it.each([true, false])('keeps a C&B result separate from the other dated prices 
   expect(host.querySelector('[data-live-bid]')?.getAttribute('data-live-bid')).toBe('19000');
 });
 
+it('shows the high bid and later acceptance on the same BaT listing as one sale', async () => {
+  const url = 'https://bringatrailer.com/listing/1966-example-77';
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  const at = '2026-09-22T01:14:02+00:00';
+  priceSource(car, url);
+  fixture.vehicle.listing_url = url;
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a price');
+  const evidence = { binding: 'bat_after_reserve_v1', vehicle_id: car, source_url: url, source_listing_id: '112230',
+    observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88113', auction_event_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88114',
+    comment_id: '771111', ended_at: '2026-09-21T19:14:00+00:00', source_checked_at: '2026-09-22T08:10:00.500Z',
+    page_observation_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88117', page_observed_at: '2026-09-22T08:10:03Z' };
+  const miss = { amount: 23000, currency: 'USD', reported: 'reserve_not_met', at: '2026-09-21T19:14:02+00:00',
+    observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88116', comment_id: '770000',
+    source_checked_at: '2026-09-21T19:14:04Z' };
+  const form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only', reserve_result: miss,
+    appearance_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88112', evidence,
+    items: [{ key: 'auction_state', origin: 'bat_public_live_v1', status: 'source_reported',
+      value: { reported: 'sold', result_kind: 'reported_sale', on: '2026-09-21', at, amount: 24000, currency: 'USD' },
+      action: { kind: 'source_listing', url } }],
+  };
+  head.priceLabel = 'Last recorded sale';
+  head.price.source = { kind: 'listing', method: 'sold', url, label: 'Bring a Trailer' };
+  head.price.observed_at = at;
+  head.price.unit = 'USD';
+  head.header_form = form;
+  await render();
+  expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
+  expect(host.textContent).toContain('BaT · Sep 21, 2026');
+  const button = host.querySelector<HTMLButtonElement>('.vp-header-result button')!;
+  expect(button.textContent).toBe('Sold after auction');
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')?.getAttribute('aria-label')).toContain('Sold $24,000');
+  await act(async () => button.click());
+  const links = Array.from(document.body.querySelectorAll('.vp-header-history'));
+  expect(links.map(a => a.getAttribute('href'))).toEqual([url + '/#comment-770000',url + '/#comment-771111']);
+  expect(links[0].textContent).toContain('Reserve not met');
+  expect(links[0].textContent).toContain('$23,000');
+  expect(links[1].textContent).toContain('Sale reported');
+  expect(links[1].textContent).toContain('$24,000');
+  expect(document.body.textContent).toContain('Pacific time');
+  expect(document.body.textContent).toContain('12:14:02 PM');
+  expect(document.body.textContent).toContain('6:14:02 PM');
+  await act(async () => button.click());
+  for (const change of [{ comment_id: '1#other' }, { comment_id: evidence.comment_id }, { currency: 'EUR' },
+    { reported: 'sold' }, { amount: 24000 }, { amount: -1 }, { at }, { observation_id: evidence.observation_id },
+    { observation_id: evidence.page_observation_id }, { source_checked_at: at }]) {
+    head.header_form = { ...form, reserve_result: { ...miss, ...change } };
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+  for (const change of [{ comment_id: '123/other' }, { binding: 'bat_direct_terminal_v1' }, { tracker_id: car },
+    { page_observation_id: evidence.observation_id }, { page_observed_at: at }, { ended_at: at },
+    { page_observed_at: '2037-01-03T19:14:00Z' }]) {
+    head.header_form = { ...form, evidence: { ...evidence, ...change } };
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+});
+
 it.each([
   ['reserve_not_met', 'EUR', '€24,000', 'Reserve not met'],
   ['sold', 'GBP', '£24,000', 'Sold'],
@@ -328,6 +390,7 @@ it.each([
   expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
   expect(host.textContent).toContain(state + ' · Sep 21, 2026');
   expect(host.textContent).toContain(text);
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')?.getAttribute('aria-label')).toContain(text);
   await openPrice();
   expect(document.body.textContent).toContain(state + ' · ' + currency);
   expect(document.body.querySelector('a.k-claim__link')?.getAttribute('href')).toBe(url);
