@@ -41,9 +41,17 @@ const VehicleProfileInner: React.FC = () => {
 
   // Aliases from context — single source of truth
   const { vehicleId, vehicle, session, isRowOwner, isVerifiedOwner, hasContributorAccess, userOwnershipClaim, permissions, isPublic } = ctx;
-  const { priceFacts } = useVehiclePriceFacts(vehicleId ?? undefined);
+  // Only a standalone photo link starts with the whole profile covered. Keep
+  // the timeline mounted so it can receive the viewer's open-day event.
+  const [photoEntry, setPhotoEntry] = useState(() => {
+    const query = new URLSearchParams(location.search);
+    return query.size === 1 && query.get('photo') && !location.hash ? location.key : null;
+  });
+  const showDetails = photoEntry !== location.key;
+  const finishPhotoEntry = React.useCallback(() => setPhotoEntry(null), []);
+  const { priceFacts } = useVehiclePriceFacts(showDetails ? vehicleId ?? undefined : undefined);
   const selectedEpisode = useOrderBook(vehicleId ?? '', new URLSearchParams(location.search).get('performanceLot') ?? 'latest');
-  const headerRead = useProfileRead(vehicle?.id);
+  const headerRead = useProfileRead(showDetails ? vehicle?.id : undefined);
 
   // Local-only state (not in context)
   const [referenceLibraryRefreshKey, setReferenceLibraryRefreshKey] = useState(0);
@@ -56,7 +64,7 @@ const VehicleProfileInner: React.FC = () => {
   // This avoids rewriting every individual card component while keeping behavior consistent.
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    if (!vehicle?.id) return;
+    if (!vehicle?.id || !showDetails) return;
 
     const container = document.querySelector('.vehicle-profile-left-column');
     if (!container) return;
@@ -89,7 +97,7 @@ const VehicleProfileInner: React.FC = () => {
     return () => {
       container.removeEventListener('click', onClick);
     };
-  }, [vehicle?.id]);
+  }, [vehicle?.id, showDetails]);
 
   // PAGE TITLE MANAGEMENT
   usePageTitle(() => getVehicleTitle(vehicle));
@@ -205,17 +213,17 @@ const VehicleProfileInner: React.FC = () => {
           </div>
         )}
         {/* Compact identity and priority data; field exploration stays within this profile. */}
-        <ProfileHeader key={vehicleId} priceLotId={selectedEpisode.data?.lots.find(lot =>
+        {showDetails && <ProfileHeader key={vehicleId} priceLotId={selectedEpisode.data?.lots.find(lot =>
           priceFacts?.source_url && lot.source_url.replace(/\/+$/, '') === priceFacts.source_url.replace(/\/+$/, '')
-        )?.id} />
+        )?.id} />}
 
         {/* Banners: BaT data flag, live auction, external auction, orphaned vehicle, merge proposals */}
-        <React.Suspense fallback={null}>
+        {showDetails && <React.Suspense fallback={null}>
           <VehicleBanners
             externalAuctionInHeader={!!headerRead.data && headerRead.data.vehicle_id === vehicleId && headerRead.data.sections.some(section => section.kind === 'masthead')}
             onMergeComplete={() => ctx.reloadVehicle()}
           />
-        </React.Suspense>
+        </React.Suspense>}
 
         {/* Optional timeline — one episode, with calendar controls on request */}
         <React.Suspense fallback={null}>
@@ -228,18 +236,20 @@ const VehicleProfileInner: React.FC = () => {
         </React.Suspense>
 
         {/* Hero Image Section */}
-        <div id="vehicle-hero" className="hero" style={{ scrollMarginTop: 'var(--vp-sticky-top)' }}>
-          <React.Suspense fallback={null}>
-            <VehicleHeroImage
-              overlayNode={<VehicleMemeOverlay lastEvent={lastMemeDrop} />}
-            />
-          </React.Suspense>
-        </div>
+        {showDetails && (
+          <div id="vehicle-hero" className="hero" style={{ scrollMarginTop: 'var(--vp-sticky-top)' }}>
+            <React.Suspense fallback={null}>
+              <VehicleHeroImage
+                overlayNode={<VehicleMemeOverlay lastEvent={lastMemeDrop} />}
+              />
+            </React.Suspense>
+          </div>
+        )}
 
-        <React.Suspense fallback={null}>
+        {showDetails && <React.Suspense fallback={null}>
           <VehiclePerformance key={vehicleId} vehicleId={vehicleId!} />
           <VehicleBriefing collapsed />
-        </React.Suspense>
+        </React.Suspense>}
 
         {/* Add Organization Relationship Modal */}
         {showAddOrgRelationship && vehicle && session?.user?.id && (
@@ -258,27 +268,29 @@ const VehicleProfileInner: React.FC = () => {
         )}
 
         {/* Main Content */}
-        <div style={{ marginTop: '8px' }}>
-          <React.Suspense fallback={null}>
-            {vehicle ? (
-              <WorkspaceContent
-                profileRead={headerRead.isPending ? undefined : headerRead.data ?? null}
-                referenceLibraryRefreshKey={referenceLibraryRefreshKey}
-                onAddEventClick={() => setShowAddEvent(true)}
-                onDataPointClick={handleDataPointClick}
-                onEditClick={handleEditClick}
-                onUpdatePrivacy={updatePrivacy}
-                onSetReferenceLibraryRefreshKey={setReferenceLibraryRefreshKey}
-              />
-            ) : (
-              <div className="card">
-                <div className="card-body">
-                  Vehicle data is still loading...
+        {showDetails && (
+          <div style={{ marginTop: '8px' }}>
+            <React.Suspense fallback={null}>
+              {vehicle ? (
+                <WorkspaceContent
+                  profileRead={headerRead.isPending ? undefined : headerRead.data ?? null}
+                  referenceLibraryRefreshKey={referenceLibraryRefreshKey}
+                  onAddEventClick={() => setShowAddEvent(true)}
+                  onDataPointClick={handleDataPointClick}
+                  onEditClick={handleEditClick}
+                  onUpdatePrivacy={updatePrivacy}
+                  onSetReferenceLibraryRefreshKey={setReferenceLibraryRefreshKey}
+                />
+              ) : (
+                <div className="card">
+                  <div className="card-body">
+                    Vehicle data is still loading...
+                  </div>
                 </div>
-              </div>
-            )}
-          </React.Suspense>
-        </div>
+              )}
+            </React.Suspense>
+          </div>
+        )}
 
         {/* Granular Validation Popup */}
         {validationPopup.open && vehicle && (
@@ -314,7 +326,7 @@ const VehicleProfileInner: React.FC = () => {
 
       {/* Photo lightbox — URL-addressable (?photo=id), opened from hero/day drawer */}
       <React.Suspense fallback={null}>
-        <VehiclePhotoLightbox />
+        <VehiclePhotoLightbox onDismiss={finishPhotoEntry} />
       </React.Suspense>
 
       {/* Ownership Claim Modal */}
