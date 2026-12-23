@@ -1519,6 +1519,36 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["All matches"].exists)
     }
 
+    func testSharedPageKeepsItsOwnScan() {
+        tap("Search the island")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:4))
+        field.tap()
+        field.typeText("Hermes")
+        XCTAssertTrue(app.buttons["archive.filter"].firstMatch.waitForExistence(timeout:17))
+        tap("Riviera")
+        let why = app.buttons["archive.why.lofficiel-riviera-02.38"].firstMatch
+        for _ in 0..<7 where !why.isHittable {
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.54))
+                .press(forDuration:0.04,thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.2)),
+                       withVelocity:.slow,thenHoldForDuration:0.08)
+        }
+        XCTAssertTrue(why.isHittable)
+        why.tap()
+        XCTAssertTrue(app.buttons["archive.read.lofficiel-riviera-02.38"].firstMatch.waitForExistence(timeout:4))
+        tap("archive.copies")
+        capture("Covers with a shared interior")
+        tap("archive.copy.lofficiel-riviera-03")
+        let read = "archive.read.lofficiel-riviera-03.38"
+        XCTAssertTrue(app.buttons[read].firstMatch.waitForExistence(timeout:4))
+        XCTAssertFalse(app.buttons["archive.read.lofficiel-riviera-02.38"].firstMatch.exists)
+        capture("Evidence in the second file")
+        tap(read)
+        XCTAssertTrue(app.staticTexts["p. 38"].firstMatch.waitForExistence(timeout:6))
+        capture("Read the selected copy")
+        tap("reader.close")
+    }
+
     func testMissingCaptionScan() {
         tap("Search the island")
         let field = app.searchFields.firstMatch

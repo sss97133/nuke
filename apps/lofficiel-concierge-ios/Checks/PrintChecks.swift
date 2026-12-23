@@ -104,6 +104,11 @@ import Foundation
         precondition(a.pages.count == 8 && a.issueCount == 2 && !a.incomplete)
         let both = a.pages.first { $0.id == "b.7" }!
         precondition(both.indexed && both.inPrint && both.placements.count == 2)
+        precondition(both.copies.map(\.id) == ["b.7","a.7"])
+        precondition(both.copies[0].roles == [.piece] && both.copies[1].roles == [.other])
+        precondition(both.copies[0].placements.first?.reading.excerpt == "Robe en soie, HERMÈS")
+        precondition(both.copies[1].placements.first?.reading.excerpt == "Hermes, the god of trade")
+        precondition(both.matching(.other)?.copies.map(\.id) == ["a.7"])
         precondition(both.matching(.other)?.id == "a.7" && both.matching(.piece)?.id == "b.7")
         precondition(a.pages.first { $0.id == "a.8" }!.primaryRole == .review)
         let maker = M.PrintName("Hermes")

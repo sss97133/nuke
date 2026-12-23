@@ -10,6 +10,8 @@ struct ArchiveMatches: View {
     typealias Role = MagazineService.PrintName.Role
     @State private var role:Role?
     @State private var evidence:MagazineService.Appearance?
+    @State private var sourceID = ""
+    @State private var readCopy:MagazineService.Appearance?
     private var edition: [MagazineService.Appearance] {
         archive.pages.filter { publisher.isEmpty || $0.issue.publisher == publisher }
     }
@@ -99,7 +101,7 @@ struct ArchiveMatches: View {
                                     .accessibilityLabel("\(label(book)), page \(hit.page), \(hit.source)")
                                     .accessibilityIdentifier("archive.page."+hit.id)
                                     if let kind = hit.primaryRole {
-                                        Button { evidence = hit } label: {
+                                        Button { sourceID = hit.issue.id; evidence = hit } label: {
                                             HStack(spacing:4) {
                                                 Text(kind.rawValue + (hit.roles.count > 1 ? " +": ""))
                                                 Image(systemName:"info.circle")
@@ -118,13 +120,31 @@ struct ArchiveMatches: View {
                 }
             }
         }
-        .sheet(item:$evidence) { hit in
+        .sheet(item:$evidence,onDismiss:{
+            if let copy = readCopy {
+                readCopy = nil
+                open(copy)
+            }
+        }) { group in
+            let copies = group.copies
+            let hit = copies.first { $0.issue.id == sourceID } ?? copies.first ?? group
             NavigationStack {
                 ScrollView {
                     VStack(alignment:.leading,spacing:16) {
                         Text(label(hit.issue) + "  ·  p. \(hit.page)").font(Edition.title)
                         Text("Each occurrence is checked separately. A page may appear in several filters.")
                             .foregroundStyle(.secondary).font(.subheadline)
+                        if copies.count > 1 {
+                            Menu {
+                                ForEach(copies) { copy in
+                                    Button { sourceID = copy.issue.id } label: {
+                                        Text(copyTitle(copy.issue))
+                                    }.accessibilityIdentifier("archive.copy." + copy.issue.slug)
+                                }
+                            } label: {
+                                Label(copyTitle(hit.issue),systemImage:"doc.on.doc")
+                            }.accessibilityIdentifier("archive.copies")
+                        }
                         let rows = hit.placements.sorted { ($0.slug,$0.occurrence) < ($1.slug,$1.occurrence) }
                         let readings = rows.map(\.reading).reduce(into:[MagazineService.PrintName.Reading]()) {
                             if !$0.contains($1) { $0.append($1) }
@@ -141,7 +161,13 @@ struct ArchiveMatches: View {
                             Text(item.reason).font(.subheadline).foregroundStyle(.secondary)
                         }
                         if let url = MagazineService.pageRenderURL(slug:hit.issue.slug,page:hit.page,width:1600) {
-                            ScanTextCheck(url:url,term:term)
+                            ScanTextCheck(url:url,term:term).id(url)
+                        }
+                        if copies.count > 1 {
+                            Button("Read this copy") {
+                                readCopy = hit
+                                evidence = nil
+                            }.accessibilityIdentifier("archive.read." + hit.id)
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(Edition.margin)
                 }
@@ -163,6 +189,11 @@ struct ArchiveMatches: View {
             PrintResearch(term:term,pages:pages)
                 .id(publisher + (role?.rawValue ?? ""))
         }
+    }
+
+    private func copyTitle(_ issue:MagazineService.Issue) -> String {
+        let number = issue.slug.split(separator:"-").last.map(String.init) ?? issue.slug
+        return "Copy " + number + " · " + issue.title
     }
 
     private func pluralize(_ count:Int,_ noun:String) -> String {

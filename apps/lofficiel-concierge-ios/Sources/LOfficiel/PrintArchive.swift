@@ -37,6 +37,20 @@ extension MagazineService {
                         indexed:local.contains(where:\.linkedIndex),caption:book.id == issue.id ? caption : nil,
                         placements:rows)
         }
+        /// A grouped interior can have different words on different scans.
+        /// Never quote a sibling file beneath the currently selected cover.
+        var copies: [Self] {
+            let groups = Dictionary(grouping:placements,by:\.publicationID)
+            return groups.values.compactMap { rows -> Self? in
+                guard let book = rows.first?.issue else { return nil }
+                return Self(issue:book,page:page,inPrint:rows.contains(where:\.printed),
+                            indexed:rows.contains(where:\.linkedIndex),caption:book.id == issue.id ? caption : nil,
+                            placements:Set(rows))
+            }.sorted {
+                if ($0.issue.id == issue.id) != ($1.issue.id == issue.id) { return $0.issue.id == issue.id }
+                return $0.issue.slug < $1.issue.slug
+            }
+        }
         var id: String { "\(issue.slug).\(page)" }
         var source: String {
             if inPrint { return "In print" }
