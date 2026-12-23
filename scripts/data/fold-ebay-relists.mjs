@@ -2,12 +2,14 @@
 /** Folds a second page for one car into the vehicle that holds its VIN. Two sets of pairs, one reader and one loop:
  *   eBay relistings (default; rules in migration 20261222212000_fold_ebay_relists.sql), and with --held-vin the pairs whose
  *   listing states a VIN another vehicle holds, any venue (rules in 20261223030000_fold_held_vin_pairs.sql).
- *   dotenvx run -q -- node scripts/data/fold-ebay-relists.mjs read [--batches 1] [--size 20] [--parallel 1] [--held-vin] [--apply]
+ *   dotenvx run -q -- node scripts/data/fold-ebay-relists.mjs read [--batches 1] [--size 20] [--parallel 1] [--held-vin] [--after-file <path>] [--apply]
  *   dotenvx run -q -- node scripts/data/fold-ebay-relists.mjs fold [--batches 1] [--size 10] [--held-vin] [--apply]
  * read takes the pairs that pass the set's verdict, has Claude judge them on the owner's subscription (`claude -p`, no API
  * key) and files each answer as its own merge_proposals row. Without --apply the answers are printed and not filed; the
- * pairs come back (relistings after a day). fold merges the approved pairs; without --apply it only counts them. */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+ * pairs come back (relistings after a day). fold merges the approved pairs; without --apply it only counts them.
+ * --after-file keeps the last pair id a held-VIN read finished, so a long walk can run in short pieces. It holds 'done' at the end
+ * of the walk; delete the file to start over. */
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answerJsonFrom, readCliResult, runClaudeCli } from '../doubts/readers.mjs';
@@ -46,7 +48,13 @@ Answer with one JSON object: {"answers":[{"pair_id":"...","decision":"MERGE|SKIP
 const SET = held
   ? { id: 'pair_id', instructions: HELD, read: 'held_vin_read_batch', record: 'record_held_vin_reading', recordId: 'p_pair_id', fold: 'fold_held_vin_pairs' }
   : { id: 'queue_id', instructions: RELIST, read: 'ebay_relist_read_batch', record: 'record_ebay_relist_reading', recordId: 'p_queue_id', fold: 'fold_ebay_relists' };
-let after = null;
+const fileAt = rest.indexOf('--after-file');
+const afterFile = fileAt < 0 ? null : rest[fileAt + 1];
+if (fileAt >= 0 && (!afterFile || afterFile.startsWith('--') || !held || mode !== 'read' || opt('parallel', 1) !== 1)) throw Error('--after-file <path> is for read --held-vin with one reader');
+let after = afterFile && existsSync(afterFile) ? readFileSync(afterFile, 'utf8').trim() || null : null;
+if (after === 'done') { console.log('walk already finished'); process.exit(0); }
+/** Written only once a batch is answered and filed, so a stop repeats that batch and never passes over it. */
+const keepPlace = (at) => { if (afterFile && apply && at) writeFileSync(afterFile, `${at}\n`); };
 const cursor = () => (held ? { p_after: after } : {});
 let turn = Promise.resolve();
 /** One batch at a time, so parallel readers never take the same pairs. */
@@ -78,7 +86,7 @@ async function reader() {
     const { pairs, undecided, already_merged: merged } = await nextBatch();
     for (const [why, n] of Object.entries(undecided)) count(`left apart: ${why}`, n);
     if (merged) count('already merged', merged);
-    if (!pairs.length) { if (!merged && !Object.keys(undecided).length) { left = 0; return; } continue; }
+    if (!pairs.length) { if (!merged && !Object.keys(undecided).length) { left = 0; keepPlace('done'); return; } keepPlace(after); continue; }
     const { model, answers } = await judge(pairs);
     count('unanswered', pairs.length - answers.length);
     for (const a of answers) {
@@ -89,6 +97,7 @@ async function reader() {
           p_confidence: a.confidence, p_reasoning: a.reasoning, p_reader: model }) : `would file ${a.decision}`);
       } catch (e) { count('refused'); console.error(a[SET.id], e.message); }
     }
+    keepPlace(after);
     console.log(JSON.stringify(tally));
   }
 }
