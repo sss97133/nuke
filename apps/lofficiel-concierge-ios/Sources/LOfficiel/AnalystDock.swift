@@ -384,6 +384,7 @@ struct AnalystDock: View {
             let c = selected.refreshingShop(in:model.entities[selected.printedPage])
             let photo = c.targetPage.flatMap { model.book(slug:issue.slug,page:$0) == nil ? nil : $0 } ?? c.printedPage
             PieceDetail(issue:issue,page:c.printedPage,credit:c,photograph:photo,
+                        pageText:model.entities[c.printedPage]?.printText,
                         onMatch: { model.jump(to:$0.page,single:true,in:$0.issue) },
                         onRead: { model.jump(to:c.printedPage,single:true) },
                         onPhoto: { model.jump(to:photo,single:true) },
@@ -1578,6 +1579,7 @@ private struct PieceDetail: View {
     let page: Int
     let credit: MagazineService.GarmentCredit
     let photograph: Int
+    let pageText: String?
     var onMatch: (MagazineService.Appearance) -> Void
     var onRead: () -> Void
     var onPhoto: () -> Void
@@ -1614,11 +1616,21 @@ private struct PieceDetail: View {
                     .accessibilityIdentifier("piece.credit")
             } else if credit.imageOnly {
                 Text("Image annotation · p. \(page)").font(.footnote).foregroundStyle(Color.roomInkSoft)
+                // Include the complete short caption as page context. A
+                // shared page never promotes a tag to a verified credit.
+                if let text = pageText?.trimmingCharacters(in:.whitespacesAndNewlines),
+                   !text.isEmpty, text.count <= 480 {
+                    VStack(alignment:.leading,spacing:6) {
+                        Eyebrow("Page text · p. \(page)")
+                        Text(text).font(.subheadline).textSelection(.enabled)
+                            .accessibilityIdentifier("piece.pageText")
+                    }
+                }
             }
             if let reference = credit.reference {
                 RunwayComparison(reference:reference,issue:issue,page:photograph,onRead:onPhoto)
             } else {
-                Text("No collection or runway look linked.").font(.footnote).foregroundStyle(Color.roomInkSoft)
+                Text("No runway match on file.").font(.footnote).foregroundStyle(Color.roomInkSoft)
             }
             if credit.reference == nil {
                 Button(action:onPhoto) {

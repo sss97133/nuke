@@ -122,19 +122,29 @@ extension MagazineService.GarmentCredit {
     fileprivate func rank(y:CGFloat?) -> Int {
         guard let y else { return strength }
         let label = MagazineService.normalized(category ?? product)
+        // The small region at the neck overlaps a coat, shirt or dress.
+        // Resolve it before the broad torso bands, below any actual item
+        // box. A broad jewelry category may carry its type in the product.
+        let kind = ["jewelry","jewellery","accessories","bijoux","accessoires"].contains(label)
+            ? MagazineService.normalized(product) : label
+        let words = Set(kind.split(separator:" ").map(String.init))
+        if (0.13...0.27).contains(y),
+           !words.isDisjoint(with:["collier","colliers","choker","necklace","necklaces","pendant","pendentif"]) {
+            return strength + 10
+        }
         let zone: ClosedRange<CGFloat>
         switch label {
-        case _ where ["shoe","sandal","boot","mule","heel","sneaker","escarpin","talon"].contains(where:label.contains):
+        case _ where ["shoe","sandal","boot","mule","heel","sneaker","escarpin","talon","chaussure","botte"].contains(where:label.contains):
             zone = 0.84...1
-        case _ where ["earring","sunglass","hat","lunette","chapeau","headband"].contains(where:label.contains):
+        case _ where ["earring","sunglass","hat","lunette","chapeau","headband","boucles d oreille"].contains(where:label.contains):
             zone = 0...0.18
-        case _ where ["necklace","collier","scarf","choker"].contains(where:label.contains):
+        case _ where ["necklace","collier","scarf","choker","foulard"].contains(where:label.contains):
             zone = 0.1...0.27
         case _ where ["dress","robe","gown","jumpsuit","swimsuit"].contains(where:label.contains):
             zone = 0.19...0.82
         case _ where ["jean","pants","skirt","jupe","trouser","shorts"].contains(where:label.contains):
             zone = 0.4...0.84
-        case _ where ["top","shirt","blouse","jacket","veste","coat"].contains(where:label.contains):
+        case _ where ["top","shirt","blouse","jacket","veste","coat","manteau","outerwear"].contains(where:label.contains):
             zone = 0.18...0.42
         default: return strength
         }
