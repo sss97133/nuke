@@ -1,8 +1,9 @@
+import { adPins, corroborateAd, type AdPin } from "./classifiedAnchor.ts";
 import { readCabApiFrame } from "./cabApiFrame.ts";
 import { readBatChassis } from "../_shared/batChassis.ts";
 import { legacyCabCommentId, readOwnAuctionEnd, sha256Hex, summarizeAuction, vinCheckDigitOk } from "../_shared/batAuctionRecord.ts";
 import { cabThreadReceipt } from "./cabThread.ts";
-import { parseCabDepth, textOf, type CabDepth } from "./cabPage.ts";
+import { balanced, parseCabDepth, textOf, type CabDepth } from "./cabPage.ts";
 import { cabPrototype } from "./cabPrototype.ts";
 import type { LotSignalRow } from "../_shared/sellerType.ts";
 
@@ -50,6 +51,7 @@ interface RepeatInput {
     fetched_at: string; html: string; html_sha256: string;
   };
   pinnedUnsold?: boolean;
+  classifieds?: AdPin[];
   priorPin?: { id: string; digest: string };
   counterpartPin?: { id: string; digest: string };
   expectedSnapshot: string;
@@ -85,7 +87,7 @@ function checkPage(input: RepeatInput) {
   const headline = fold(s.html.match(/<h1[^>]*>([^<]+)<\/h1>/i)?.[1]);
   const baseModel = fold(fields.get("model"));
   const declared = fields.get("seller type");
-  if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin) || fields.get("vin") !== vin ||
+  if ((!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin) && !earlySerial(input)) || fields.get("vin") !== vin ||
       !make || fold(make) !== fold(fields.get("make")) || !baseModel || !headline ||
       (input.priorPin || input.counterpartPin
         ? depth.outcome !== "sold" || input.pinnedUnsold || !model ||
@@ -141,11 +143,15 @@ function shadowOfPrior(d: any, p: any) {
     !d.merged_from_vehicle_id && !d.source_suspect?.length && !d.price_basis_conflict && d.identity_check !== "mismatch";
 }
 
-async function episodes(query: any, url: string, corroborated = false) {
+async function episodes(query: any, url: string, corroborated = false, listings?: number) {
   // Read one beyond the maximum admissible size, including on retry.
-  const { data, error } = await query.limit(corroborated ? 4 : 3);
+  const { data, error } = await query.limit(listings != null ? listings + 2 : corroborated ? 4 : 3);
   if (error || !Array.isArray(data)) throw Error("Cannot check C&B repeat episodes");
   const earlier = data.filter(x => x.source_url !== url);
+  if (listings != null) {
+    if (earlier.length !== listings || data.length - earlier.length > 1) throw new CabMatchConflict("Unexpected C&B classified episodes");
+    return { ads: earlier, current: data.find(x => x.source_url === url) };
+  }
   const primary = earlier.filter(x => !x.duplicate_of_event_id);
   const shadows = earlier.filter(x => x.duplicate_of_event_id);
   if (primary.length !== 1 || data.length - earlier.length > 1 || shadows.length > 1 ||
@@ -448,13 +454,62 @@ async function priorSale(db: DB, x: RepeatInput, v: any, e: any, a: any, shadowI
     ...(shadowId && { duplicate_event_id: shadowId }) };
 }
 
+// An older serial in the labelled field can agree with an existing
+// record. It cannot independently establish a match or be promoted
+// to a modern VIN. Require a citation and both complete galleries.
+function earlySerial(x: RepeatInput) {
+  return !!x.counterpartPin && x.year >= 1900 && x.year < 1981 && /^(?!([A-Z0-9])\1+$)[A-Z0-9]{13}$/.test(x.vin);
+}
+
+function citesEarlierListing(html: string, url: string, earlier: string) {
+  const marker = '<div class="detail-section detail-seller_notes">';
+  const at = html.indexOf(marker);
+  if (at < 0 || html.lastIndexOf(marker) !== at || html.slice(0, at).includes('class="comment')) return false;
+  const section = balanced(html, at);
+  if (!section?.startsWith('<h4>Seller Notes</h4><div class="detail-body"><ul>')) return false;
+  const month = new Date(earlier).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+  const lead = " was offered on Cars &amp; Bids in " + month + ', with the prior listing shown ';
+  const link = '<a rel="noopener noreferrer nofollow" class="ext-link" href="' + url + '" target="_blank">here</a>.</li>';
+  return section.includes(lead + link) && section.split('href="' + url + '"').length === 2;
+}
+
+function earlierSerialListing(x: RepeatInput, v: any, e: any, a: any, s: any, title: string) {
+  const id = e.source_listing_id, close = x.depth.endedAt!;
+  if (s.platform !== "carsandbids" || s.fetch_method !== "firecrawl" ||
+      e.source_platform !== "cars_and_bids" || e.extraction_source !== "carsandbids_api" ||
+      e.extraction_method !== "api_v2_json" || e.extractor_version !== "cab-api-v2:1.1" ||
+      e.sale_outcome !== "bid_to" || e.metadata.title !== title || e.currency_code !== "USD" || a.currency_code !== "USD" ||
+      v.sale_status !== "not_sold" || v.is_for_sale !== false || v.asking_price != null ||
+      typeof v.listing_title !== "string" || !v.listing_title.startsWith(title + " — ") || !sameClock(v.auction_end_date, e.ended_at) ||
+      !/^[a-zA-Z0-9]{8}$/.test(id) || id !== a.source_listing_id || fold(id) === fold(x.lot) ||
+      e.source_url !== x.url.replace("/" + x.lot + "/", "/" + id + "/") ||
+      !(Date.parse(s.fetched_at) < Date.parse(close)) ||
+      !s.html.includes('href="' + e.source_url + '#" class="auctions-toggle ') ||
+      !citesEarlierListing(x.snapshot.html, e.source_url, e.ended_at)) return false;
+  const fields = readRepeatFields(s.html);
+  const old = parseCabDepth(s.html, new Date(s.fetched_at), id);
+  const bids = old.comments.filter(c => c.bidAmount != null);
+  return fields.get("vin") === x.vin && fields.get("make") === x.make && fields.get("model") === v.model &&
+    readRepeatFields(x.snapshot.html).get("model") === v.model && fields.get("seller type") === "Private Party" &&
+    x.sellerType === "private" && a.seller_type === "private" && !!e.seller_external_identity_id &&
+    x.depth.seller?.name === old.seller?.name && old.seller?.profileUrl === x.depth.seller?.profileUrl &&
+    old.seller?.name === a.seller_name && a.seller_name === e.seller_identifier &&
+    old.outcome === "reserve_not_met" && !old.postAuctionSale && !old.buyer && !!old.endedAt &&
+    sameClock(old.endedAt, e.ended_at) && old.amount === a.high_bid && old.bidCount === a.total_bids &&
+    bids.length === a.total_bids && Math.max(...bids.map(c => c.bidAmount!)) === a.high_bid &&
+    old.commentCount === e.comment_count && old.comments.length === e.comment_count + bids.length &&
+    old.photos.length === old.photoCountClaimed && old.photos.length === x.depth.photos.length &&
+    old.photos.every((url, i) => url === x.depth.photos[i]) && old;
+}
+
 // A separately pinned HTML page can prove a different auction even when
 // the two venues use different identifiers and model catalogues. Do not
 // treat the first vehicle match or the price on the parent as that proof.
 function exactCounterpartClaim(x: RepeatInput, v: any, e: any, a: any, s: any) {
   const title = [x.year, x.make, x.model].join(" ");
   const url = e.source_url;
-  if (!v.model || v.created_by_user_id || v.owner_shop_id || !vinCheckDigitOk(x.vin) ||
+  const serial = earlySerial(x);
+  if (!v.model || v.created_by_user_id || v.owner_shop_id || (!serial && !vinCheckDigitOk(x.vin)) ||
       v.make !== x.make || !v.listing_title || typeof url !== "string" ||
       a.source_url !== url || v.listing_url !== url || fold(v.discovery_url) !== fold(url) ||
       e.event_type !== "auction" || e.source_platform !== a.source ||
@@ -470,12 +525,12 @@ function exactCounterpartClaim(x: RepeatInput, v: any, e: any, a: any, s: any) {
       a.high_bid !== e.current_price || v.high_bid !== a.high_bid || (e.high_bid != null && e.high_bid !== a.high_bid)) return false;
   const sold = e.event_status === "sold";
   if (sold) {
-    if (e.sale_outcome !== "sold" || a.outcome !== "sold" || v.sale_status !== "sold" ||
+    if (serial || e.sale_outcome !== "sold" || a.outcome !== "sold" || v.sale_status !== "sold" ||
         v.auction_outcome !== "sold" || (v.auction_status != null && v.auction_status !== "sold") ||
         !sameClock(e.sold_at, e.ended_at) || v.sale_date !== e.ended_at.slice(0, 10) ||
         [v.sale_price, a.winning_bid, e.final_price].some(n => n !== a.high_bid) ||
         [v.sold_price, v.winning_bid].some(n => n != null && n !== a.high_bid)) return false;
-  } else if (e.event_status !== "ended" || a.outcome !== "reserve_not_met" ||
+  } else if (e.event_status !== (serial ? "reserve_not_met" : "ended") || a.outcome !== "reserve_not_met" ||
       v.auction_status !== "ended" || v.auction_outcome !== "reserve_not_met" ||
       [v.sale_date, v.sale_price, v.sold_price, v.winning_bid, e.sold_at, e.final_price, a.winning_bid].some(n => n != null)) {
     return false;
@@ -490,7 +545,9 @@ function exactCounterpartClaim(x: RepeatInput, v: any, e: any, a: any, s: any) {
         ? (html.match(/<h1 class="post-title listing-post-title">/gi)?.length !== 1) ||
           html.match(/<h1 class="post-title listing-post-title">([^<]+)<\/h1>/i)?.[1]?.trim() !== v.listing_title
         : html.match(/<h1\b/gi)?.length !== 1 ||
-          html.match(/<h1\b[^>]*>([^<]+)<\/h1>/i)?.[1]?.trim() !== v.listing_title)) return false;
+          html.match(/<h1\b[^>]*>([^<]+)<\/h1>/i)?.[1]?.trim() !== (serial ? title : v.listing_title))) return false;
+
+  if (serial) return earlierSerialListing(x, v, e, a, s, title);
 
   if (e.source_platform === "bat") {
     if (s.platform !== "bat" || s.fetch_method !== "direct" || meta.mode !== "free" ||
@@ -565,34 +622,111 @@ async function counterpartSale(db: DB, x: RepeatInput, v: any, e: any, a: any) {
   const anchor: Awaited<ReturnType<typeof priorSale>> = {
     snapshot_id: s.id, html_sha256: pin.digest, event_id: e.id, auction_id: a.id, listing_id: a.source_listing_id,
   };
-  return { anchor, gallery: proof === true ? null : { url: e.source_url as string, photos: proof.photos } };
+  return { anchor, gallery: proof === true ? null : { url: e.source_url as string, photos: proof.photos, ...(earlySerial(x) && { citedSerial: true }) } };
 }
 
-// Narrow admission for one established native lot on one unclaimed chassis.
+// An existing classified ad has no matching auction row. Account for
+// all of its native listings, including one ended predecessor if present.
+async function classifiedEvidence(db: DB, x: RepeatInput, v: any, ads: any[], event: any) {
+  function conflict(): never { throw new CabMatchConflict("Conflicting C&B classified history"); }
+  if (!adPins(x.classifieds) || x.priorPin || x.counterpartPin || !x.pinnedUnsold ||
+      x.depth.outcome !== "reserve_not_met" || x.year < 1981 || !(Date.parse(x.snapshot.fetched_at) <= Date.now()) ||
+      !x.model || !startsWithModel(x.model, v.model) || v.make !== x.make ||
+      !x.snapshot.html.includes("<h1>" + [x.year, x.make, x.model].join(" ") + "</h1>") ||
+      (x.snapshot.html.match(/<h1\b/gi)?.length !== 1) ||
+      v.status !== "discovered" || v.is_for_sale !== false || v.sale_status !== "available" ||
+      v.owner_shop_id || v.created_by_user_id || v.discovery_url != null || v.listing_title != null ||
+      [v.sale_price, v.sold_price, v.winning_bid, v.sale_date, v.auction_status, v.auction_outcome,
+        v.auction_end_date, v.high_bid].some(n => n != null) ||
+      ads.length !== x.classifieds.length || ads.filter(e => e.event_status === "active").length !== 1 ||
+      new Set(ads.map(e => e.source_listing_id)).size !== ads.length || new Set(ads.map(e => e.id)).size !== ads.length ||
+      new Set(ads.map(e => e.metadata?.snapshot_id)).size !== ads.length ||
+      !ads.some(e => e.event_status === (ads.length === 2 ? "ended" : "active") &&
+        v.asking_price === e.current_price && v.listing_url === "https://ebay.com/itm/" + e.source_listing_id)) conflict();
+  const proof = [];
+  for (const pin of x.classifieds) {
+    const e = ads.find(r => r.metadata?.snapshot_id === pin.snapshot_id);
+    if (!e?.metadata?.observation_id) conflict();
+    const [page, receipt] = await Promise.all([
+      unique(db.from("listing_page_snapshots")
+        .select("id,platform,fetch_method,http_status,success,listing_url,fetched_at,html,html_sha256,metadata")
+        .eq("id", pin.snapshot_id), "classified page"),
+      unique(db.from("vehicle_observations")
+        .select("id,vehicle_id,source_identifier,source_url,kind,is_superseded,extraction_method,observed_at,structured_data,extraction_metadata")
+        .eq("id", e.metadata.observation_id), "classified observation"),
+    ]);
+    const result = await corroborateAd(v, x.depth.endedAt!, pin, e, page, receipt);
+    if (!result) conflict();
+    proof.push(result);
+  }
+  proof.sort((a, b) => a.listing_id.localeCompare(b.listing_id));
+  if (event) {
+    const saved = event.metadata?.classified_anchors;
+    if (event.metadata?.repeat_anchor || !Array.isArray(saved) || saved.length !== proof.length ||
+        proof.some((r, i) => !saved[i] || Object.keys(saved[i]).length !== Object.keys(r).length ||
+          Object.entries(r).some(([k, value]) => saved[i][k] !== value))) conflict();
+  }
+  return proof;
+}
+
+async function verifyRepeatLinks(db: DB, input: RepeatInput, v: any, ids: string[], event: any, auction: any) {
+  const { url, lot, snapshot } = input;
+  const keys = [lot, lot.toLowerCase()];
+  const variants = lotUrls(url);
+  await Promise.all([
+    absent(db.from("vehicles").select("id").in("listing_url", variants).is("deleted_at", null), "listing URL"),
+    onlyClaim(db.from("vehicle_events").select("id").in("source_url", variants), event?.id, "event URL"),
+    onlyClaim(db.from("vehicle_events").select("id").in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"])
+      .in("source_listing_id", keys), event?.id, "event ID"),
+    onlyClaim(db.from("auction_events").select("id").in("source_url", variants), auction?.id, "auction URL"),
+    checkCustody(db, v.id, [v.id, ...ids, event?.id, auction?.id].filter(Boolean)),
+  ]);
+  const receipt = await unique(db.from("vehicle_observations")
+    .select("id,vehicle_id,source_identifier,source_url,is_superseded,extraction_method,observed_at")
+    .eq("kind", "listing").in("source_identifier", keys), "listing observation", true);
+  if (receipt && (receipt.vehicle_id !== v.id || receipt.source_identifier !== lot || receipt.source_url !== url ||
+      receipt.is_superseded || receipt.extraction_method !== "dom_parse" ||
+      !sameClock(receipt.observed_at, snapshot.fetched_at))) {
+    throw new CabMatchConflict("Conflicting C&B repeat observation");
+  }
+  verifyContinuation(input, receipt, event, auction);
+  return { existingReceipt: receipt?.id as string | undefined,
+    eventId: event?.id as string | undefined, auctionId: auction?.id as string | undefined,
+    sellerId: event?.seller_external_identity_id as string | undefined };
+}
+
+// Narrow admission for retained listings on one unclaimed chassis.
 // More complex histories remain held. All lookups are read-only and bounded.
 export async function proveCabRepeat(db: DB, input: RepeatInput) {
-  const { vehicleId, url, lot, vin, year, make, snapshot } = input;
+  const { vehicleId, url, lot, vin, year, make, classifieds } = input;
+  if (classifieds !== undefined && !adPins(classifieds)) throw new CabMatchConflict("Invalid C&B classified pins");
   const { baseModel, declared, day, unsold, headline } = checkPage(input);
   const [v, events, auctions] = await Promise.all([
     unique(db.from("vehicles")
-      .select("id,vin,year,make,model,listing_title,listing_url,discovery_url,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,owner_id,user_id,created_by_user_id,owner_shop_id,uploaded_by,ownership_verified,auction_end_date,high_bid,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status")
+      .select("id,vin,year,make,model,listing_title,listing_url,discovery_url,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,owner_id,user_id,created_by_user_id,owner_shop_id,uploaded_by,ownership_verified,auction_end_date,high_bid,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status,asking_price,is_for_sale")
       .in("vin", [vin, vin.toLowerCase()]).is("deleted_at", null), "repeat vehicle"),
     episodes(db.from("vehicle_events")
       .select("id,metadata,lot_number,high_bid,high_bid_currency,currency_code,price_verification,sale_outcome,extraction_method,extraction_source,extractor_version,bid_count,comment_count,seller_identifier,seller_external_identity_id,vehicle_id,source_listing_id,source_url,source_platform,event_type,event_status,current_price,price_basis_conflict,final_price,ended_at,sold_at,duplicate_of_event_id,merged_from_vehicle_id,identity_check,sale_truth_role,source_suspect")
-      .eq("vehicle_id", vehicleId), url, !!input.priorPin),
+      .eq("vehicle_id", vehicleId), url, !!input.priorPin, classifieds?.length),
     episodes(db.from("auction_events")
       .select("id,raw_data,lot_number,currency_code,high_bid,price_basis_conflict,total_bids,seller_name,seller_type,vehicle_id,source_listing_id,source_url,source,outcome,winning_bid,auction_end_date,duplicate_of,merged_from_vehicle_id")
-      .eq("vehicle_id", vehicleId), url),
+      .eq("vehicle_id", vehicleId), url, false, classifieds ? 0 : undefined),
   ]);
   const { earlier: e, current: event } = events;
   const { earlier: a, current: auction } = auctions;
-  if (v.id !== vehicleId || v.vin !== vin || v.year !== year || fold(v.make) !== fold(make) || (unsold
+  if (v.id !== vehicleId || v.vin !== vin || v.year !== year || fold(v.make) !== fold(make) || (unsold && !classifieds
       ? headline !== year + " " + fold(make) + " " + fold(v.model) || fold(input.model) !== fold(v.model)
       : !input.counterpartPin && fold(v.model) !== baseModel) ||
-      v.status !== "active" || !v.is_public || v.listing_kind !== "vehicle" || v.deleted_at || v.merged_into_vehicle_id ||
+      v.status !== (classifieds ? "discovered" : "active") || !v.is_public || v.listing_kind !== "vehicle" || v.deleted_at || v.merged_into_vehicle_id ||
       v.owner_id || v.user_id || v.uploaded_by || v.ownership_verified) {
     throw new CabMatchConflict("Protected or mismatched C&B repeat vehicle");
   }
+  if (classifieds) {
+    const ads = await classifiedEvidence(db, input, v, events.ads ?? [], event);
+    const links = await verifyRepeatLinks(db, input, v, ads.map(r => r.event_id), event, auction);
+    return { ...links, declared, classifiedAnchors: ads, anchor: undefined, counterpartGallery: null };
+  }
+  if (event?.metadata?.classified_anchors) throw new CabMatchConflict("Missing C&B classified pins");
   const prior = fold(e.source_url);
   if (e.vehicle_id !== v.id || a.vehicle_id !== v.id || a.duplicate_of || e.duplicate_of_event_id ||
       e.merged_from_vehicle_id || a.merged_from_vehicle_id || e.identity_check === "mismatch" ||
@@ -626,28 +760,8 @@ export async function proveCabRepeat(db: DB, input: RepeatInput) {
         Object.entries(anchor).some(([k, value]) => stamped[k] !== value))))) {
     throw new CabMatchConflict("Changed C&B repeat anchor");
   }
-  const keys = [lot, lot.toLowerCase()];
-  const variants = lotUrls(url);
-  await Promise.all([
-    absent(db.from("vehicles").select("id").in("listing_url", variants).is("deleted_at", null), "listing URL"),
-    onlyClaim(db.from("vehicle_events").select("id").in("source_url", variants), event?.id, "event URL"),
-    onlyClaim(db.from("vehicle_events").select("id").in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"])
-      .in("source_listing_id", keys), event?.id, "event ID"),
-    onlyClaim(db.from("auction_events").select("id").in("source_url", variants), auction?.id, "auction URL"),
-    checkCustody(db, v.id, [v.id, e.id, a.id, events.shadowId, event?.id, auction?.id].filter(Boolean)),
-  ]);
-  const receipt = await unique(db.from("vehicle_observations")
-    .select("id,vehicle_id,source_identifier,source_url,is_superseded,extraction_method,observed_at")
-    .eq("kind", "listing").in("source_identifier", keys), "listing observation", true);
-  if (receipt && (receipt.vehicle_id !== v.id || receipt.source_identifier !== lot || receipt.source_url !== url ||
-      receipt.is_superseded || receipt.extraction_method !== "dom_parse" ||
-      !sameClock(receipt.observed_at, snapshot.fetched_at))) {
-    throw new CabMatchConflict("Conflicting C&B repeat observation");
-  }
-  verifyContinuation(input, receipt, event, auction);
-  return { declared, anchor, counterpartGallery: counterpart?.gallery, existingReceipt: receipt?.id as string | undefined,
-    eventId: event?.id as string | undefined, auctionId: auction?.id as string | undefined,
-    sellerId: event?.seller_external_identity_id as string | undefined };
+  const links = await verifyRepeatLinks(db, input, v, [e.id, a.id, events.shadowId], event, auction);
+  return { ...links, declared, anchor, counterpartGallery: counterpart?.gallery, classifiedAnchors: undefined };
 }
 
 export async function verifyRepeatSeller(db: DB, row: LotSignalRow, accepted: number | "if-present" | "required") {

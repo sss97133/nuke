@@ -583,3 +583,154 @@ Deno.test("an earlier sale remains distinct from the later reserve miss on the s
       { ...x, counterpartPin: { id: page.id, digest: sha } }));
   }
 });
+
+Deno.test("an earlier reserve miss needs the seller's direct citation, both labelled serials and identical galleries", async () => {
+  const serial = "AB1234CD56789";
+  const renamed = (s: string) => s.replaceAll("1993", "1979").replaceAll(vin, serial);
+  const then = renamed(old);
+  const title = "1979 Ford Ranger XLT";
+  const at = "2026-02-11T19:14:00Z";
+  const captured = "2026-03-10T09:00:00Z";
+  const gallery = "https://media.carsandbids.com/cdn-cgi/image/width=2080,quality=70/h/photos/a/b.jpg";
+  const original = renamed(html).replaceAll(renamed(url), then) +
+    '<dd class="seller"><a class="user" href="https://carsandbids.com/user/fixture">fixture</a></dd>' +
+    '<div class="auction-bidbar"><div class="bid-bar ended"><ul class="bid-stats"><li>Reserve not met, bid to <span class="bid-value">$9,000</span></li>' +
+    '<li class="num-bids"><span class="value">1</span></li><li class="num-comments"><span class="value">0</span></li>' +
+    '<li class="time-ended">2/11/26</li></ul></div></div><p class="end-time">Ended February 11th at 2:14 PM EST</p>' +
+    '<div class="gallery-preview"><img src="' + gallery + '"></div>All Photos (1)' +
+    '<div class="cnb-details-comments"><ul><li data-id="b1" id="comment-b1" class="comment ">' +
+    '<div class="username"><a class="user" href="https://carsandbids.com/user/amy">amy</a>' +
+    '<span class="time" title="February 11, 2026 @ 2:13 PM"></span></div>' +
+    '<div class="placed-bid"><span class="bid-value">$9,000</span></div></li></ul></div>';
+  const cited = renamed(html) + '<div class="detail-section detail-seller_notes"><h4>Seller Notes</h4><div class="detail-body"><ul>' +
+    '<li>This Ranger was offered on Cars &amp; Bids in February 2026, with the prior listing shown ' +
+    '<a rel="noopener noreferrer nofollow" class="ext-link" href="' + then + '" target="_blank">here</a>.</li></ul></div></div>';
+  const frame = capture(), hash = await sha256Hex(original);
+  const x = { ...frame, url: renamed(url), vin: serial, year: 1979, counterpartPin: { id: "cited", digest: hash },
+    depth: { ...frame.depth, photos: [gallery] }, snapshot: { ...frame.snapshot, html: cited, listing_url: renamed(url) } };
+  const page = { id: "cited", listing_url: then + "/", metadata: {}, fetch_method: "firecrawl", platform: "carsandbids",
+    success: true, http_status: 200, fetched_at: captured, html: original, html_sha256: hash };
+  const v = { ...owner, vin: serial, year: 1979, listing_url: then, discovery_url: then.toLowerCase(), is_for_sale: false,
+    listing_title: title + " — Pickup", sale_status: "not_sold", high_bid: 9000, sale_date: null, sale_price: null,
+    auction_status: "ended", auction_outcome: "reserve_not_met", auction_end_date: at };
+  const e = { ...event, ended_at: at, event_status: "reserve_not_met", current_price: 9000, bid_count: 1, comment_count: 0,
+    final_price: null, seller_identifier: "fixture", seller_external_identity_id: "seller", currency_code: "USD",
+    extraction_source: "carsandbids_api", extraction_method: "api_v2_json", extractor_version: "cab-api-v2:1.1",
+    sale_outcome: "bid_to", source_url: then, metadata: { title } };
+  const a = { ...auction, lot_number: prior.source_listing_id, outcome: "reserve_not_met", high_bid: 9000, winning_bid: null,
+    total_bids: 1, seller_name: "fixture", seller_type: "private", currency_code: "USD", auction_end_date: at, source_url: then };
+  const tables = { vehicles: [v], vehicle_events: [e], auction_events: [a], listing_page_snapshots: [page] };
+  const proof = await proveCabRepeat(reader(tables), x);
+  if (!proof.counterpartGallery?.citedSerial || proof.anchor?.event_id !== e.id) throw Error("lost citation");
+  for (const bad of [cited.replace(then, url), cited.replace("seller_notes", "comments"), cited.replace("February", "January"),
+    cited.replace(serial, "OTHER00011122"), cited.replace("1979 Ford", "1981 Ford")]) {
+    await refuses(proveCabRepeat(reader(tables), { ...x, snapshot: { ...x.snapshot, html: bad } }));
+  }
+  await refuses(proveCabRepeat(reader(tables), { ...x, counterpartPin: undefined }));
+  await refuses(proveCabRepeat(reader(tables), { ...x, depth: { ...x.depth, photos: ["other"] } }));
+  for (const patch of [{ seller_identifier: "other" }, { identity_check: "mismatch" }, { currency_code: "GBP" }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, vehicle_events: [{ ...e, ...patch }] }), x));
+  }
+  for (const bad of [original.replace(serial, "OTHER00011122"), original.replace("9,000", "8,000")]) {
+    const sha = await sha256Hex(bad);
+    await refuses(proveCabRepeat(reader({ ...tables, listing_page_snapshots: [{ ...page, html: bad, html_sha256: sha }] }),
+      { ...x, counterpartPin: { id: page.id, digest: sha } }));
+  }
+});
+
+async function retainedOffer(ended = false) {
+  const serial = "1TESTCAD1PA759341";
+  const car = { year: 1993, make: "Ford", model: "Ranger", vin: serial };
+  const id = ended ? "123456789512" : "123456789514";
+  const pageId = "12340000-1234-1234-1234-" + id;
+  const source = "https://www.ebay.com/itm/" + id;
+  const start = ended ? "2026-03-01T10:00:00Z" : "2026-07-06T15:15:00Z";
+  const end = ended ? "2026-03-31T12:00:00Z" : "2026-08-03T11:00:00Z";
+  const at = ended ? "2026-03-02T00:00:00Z" : "2026-07-07T08:15:00Z";
+  const amount = ended ? 24000 : 23000;
+  const options = ["FIXED_PRICE", "BEST_OFFER"];
+  const native = {
+    itemId: "v1|" + id + "|0", legacyItemId: id, title: "1993 Ford Ranger XLT",
+    itemWebUrl: "https://api.ebay.com/itm/1993-Ford-Ranger-XLT-/" + id,
+    listingMarketplaceId: "EBAY_MOTORS_US", buyingOptions: options, itemCreationDate: start, itemEndDate: end,
+    localizedAspects: [{ name: "VIN (Vehicle Identification Number)", value: serial }, { name: "Make", value: "Ford" },
+      { name: "Year", value: "1993" }, { name: "Model", value: "Ranger" }],
+    price: { currency: "USD", value: amount + ".00" },
+  };
+  const body = JSON.stringify(native);
+  const pin = { snapshot_id: pageId, html_sha256: await sha256Hex(body) };
+  const page = { id: pageId, success: true, http_status: 200, platform: "ebay_motors", fetch_method: "ebay_browse_getItem",
+    metadata: { caller: "extract-ebay-motors", api: "buy/browse/v1/item", marketplace: "EBAY_MOTORS_US" },
+    listing_url: source, fetched_at: at, html: body, html_sha256: pin.html_sha256 };
+  const common = { vehicle_id: "owner", source_url: source };
+  const raw = { snapshot_id: pageId, title: native.title, item_id: native.itemId, listing_vin: { vin: serial, modern: true },
+    price: { kind: "buy_it_now", amount, currency: "USD" }, listing_posted_at: start, listing_ends_at: end };
+  const obs = { ...common, id: "read" + id, observed_at: at, is_superseded: false, kind: "listing", source_identifier: id,
+    extraction_method: "ebay_browse_api_v1", structured_data: car, extraction_metadata: { raw } };
+  const e = { ...common, id: "event" + id, source_listing_id: id, source_platform: "ebay_motors", event_type: "listing",
+    event_status: ended ? "ended" : "active", current_price: amount, currency_code: "USD", ended_at: ended ? end : null,
+    metadata: { observation_id: obs.id, snapshot_id: pageId, price_kind: "buy_it_now", buying_options: options, currency: "USD",
+      item_id: native.itemId, listing_vin: serial, listing_posted_at: start, listing_ends_at: end } };
+  const v = { ...car, id: "owner", status: "discovered", listing_kind: "vehicle", is_public: true, is_for_sale: false,
+    sale_status: "available", asking_price: amount, listing_url: source.replace("www.", "") };
+  const frame = capture();
+  const x = { ...frame, vin: serial, snapshot: { ...frame.snapshot, html: html.replace(vin, serial) },
+    depth: { ...frame.depth, outcome: "reserve_not_met" as const }, pinnedUnsold: true, classifieds: [pin] };
+  const tables = { vehicles: [v], vehicle_events: [e], auction_events: [], listing_page_snapshots: [page], vehicle_observations: [obs] };
+  return { pin, e, page, v, obs, x, tables, native };
+}
+
+Deno.test("a retained reserve miss can sit beside one or two independently corroborated fixed asks", async () => {
+  const { pin, e, page, obs, x, tables } = await retainedOffer();
+  const before = await retainedOffer(true);
+  const single = await proveCabRepeat(reader(tables), x);
+  if (single.anchor || single.classifiedAnchors?.[0].event_id !== e.id) throw Error("missing fixed ask");
+  const pair = { ...x, classifieds: [pin, before.pin] };
+  const both = { vehicles: [before.v], vehicle_events: [e, before.e], auction_events: [],
+    listing_page_snapshots: [page, before.page], vehicle_observations: [before.obs, obs] };
+  const proof = await proveCabRepeat(reader(both), pair);
+  if (proof.classifiedAnchors?.length !== 2 || proof.classifiedAnchors[0].observation_id !== before.obs.id ||
+      proof.classifiedAnchors[1].snapshot_id !== page.id || proof.auctionId) throw Error("lost separate ads");
+  await refuses(proveCabRepeat(reader(tables), { ...x, classifieds: undefined }));
+  await refuses(proveCabRepeat(reader(tables), { ...x, pinnedUnsold: false }));
+  await refuses(proveCabRepeat(reader(tables), { ...x, depth: { ...x.depth, outcome: "sold" } }));
+  await refuses(proveCabRepeat(reader(both), x));
+  await refuses(proveCabRepeat(reader(both), { ...x, classifieds: [pin, pin] }));
+  await refuses(proveCabRepeat(reader({ ...both, auction_events: [auction] }), pair));
+  await refuses(proveCabRepeat(reader({ ...both, vehicle_observations: [obs] }), pair));
+  await refuses(proveCabRepeat(reader({ ...both, vehicle_events: [e, { ...before.e, event_status: "active" }] }), pair));
+  await refuses(proveCabRepeat(reader({ ...both, vehicle_events: [e, before.e, event] }), pair));
+});
+
+Deno.test("the ad must be the same car and fixed ask in every witness, with no transfer or existing claim", async () => {
+  const { pin, e, page, obs, v, x, tables, native } = await retainedOffer();
+  for (const patch of [{ owner_shop_id: "shop" }, { created_by_user_id: "owner" }, { sale_price: 1 },
+    { is_for_sale: true }, { asking_price: 22999 }, { model: "Escort" }, { high_bid: 10 }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, vehicles: [{ ...v, ...patch }] }), x));
+  }
+  for (const patch of [{ currency_code: "CAD" }, { sold_at: closed }, { high_bid: 10 }, { duplicate_of_event_id: "other" },
+    { event_type: "auction" }, { current_price: 25000 }, { metadata: { ...e.metadata, withdrawn_at: closed } }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, vehicle_events: [{ ...e, ...patch }] }), x));
+  }
+  for (const patch of [{ is_superseded: true }, { observed_at: closed }, { vehicle_id: "elsewhere" },
+    { structured_data: { ...obs.structured_data, vin } }, { extraction_metadata: {} }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, vehicle_observations: [{ ...obs, ...patch }] }), x));
+  }
+  for (const patch of [{ success: false }, { fetch_method: "direct" }, { html: page.html + " " },
+    { listing_url: old }, { metadata: { ...page.metadata, redacted: true } }]) {
+    await refuses(proveCabRepeat(reader({ ...tables, listing_page_snapshots: [{ ...page, ...patch }] }), x));
+  }
+  for (const patch of [{ price: { currency: "CAD", value: "23000.00" } }, { itemId: "other" },
+    { localizedAspects: native.localizedAspects.slice(1) }, { localizedAspects: [...native.localizedAspects, { name: "VIN", value: vin }] },
+    { localizedAspects: [...native.localizedAspects, { name: "Model (as advertised)", value: "Escort" }] },
+    { localizedAspects: [...native.localizedAspects, { name: "Vehicle Identification Number", value: vin }] },
+    { localizedAspects: [...native.localizedAspects, { name: 7 }] },
+    { itemWebUrl: native.itemWebUrl.replace("api.ebay.com", "elsewhere.example") }, { itemWebUrl: 12 },
+    { price: { ...native.price, convertedFromValue: "24000" } }, { price: { ...native.price, value: "23e3" } },
+    { buyingOptions: ["AUCTION"] }, { itemCreationDate: closed }, { currentBidPrice: { value: "50" } }]) {
+    const body = JSON.stringify({ ...native, ...patch });
+    const sha = await sha256Hex(body);
+    await refuses(proveCabRepeat(reader({ ...tables, listing_page_snapshots: [{ ...page, html: body, html_sha256: sha }] }),
+      { ...x, classifieds: [{ ...pin, html_sha256: sha }] }));
+  }
+});

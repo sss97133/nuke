@@ -24,6 +24,7 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { normalizeVehicleFields } from "../_shared/normalizeVehicle.ts";
 import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { parseLocation } from "../_shared/parseLocation.ts";
+import { adPins } from "./classifiedAnchor.ts";
 import { CabMatchConflict, inspectRepeatThread, proveCabRepeat, proveCabSeed, retainCabSeed, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
 import { pinnedCabClose } from "./pinnedClose.ts";
 import { loadCabObservation } from "./cabObservation.ts";
@@ -610,9 +611,11 @@ Deno.serve(async (req) => {
     const pin = body?.repeat_pin;
     const pinnedPrior = pin?.prior_snapshot_id !== undefined || pin?.prior_html_sha256 !== undefined;
     const counterpart = pin?.counterpart_snapshot_id !== undefined || pin?.counterpart_html_sha256 !== undefined;
-    if ((pinnedPrior || counterpart) && !await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
+    const classified = pin?.classifieds !== undefined;
+    if ((pinnedPrior || counterpart || classified) && !await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
     if (pin !== undefined && (!pin || body.retained_only !== true || body.require_ended !== true || body.recapture ||
         !pin.snapshot_id || pin.snapshot_id !== body.retained_snapshot_id || !pin.vehicle_id ||
+        (classified && (pinnedPrior || counterpart || !adPins(pin.classifieds))) ||
         (counterpart && (pinnedPrior || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(pin.counterpart_snapshot_id) ||
           !/^[a-f0-9]{64}$/.test(pin.counterpart_html_sha256))) ||
         (pinnedPrior && (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(pin.prior_snapshot_id) ||
@@ -1096,23 +1099,34 @@ Deno.serve(async (req) => {
       repeat = await proveCabRepeat(supabase, {
         vehicleId, url: listingUrlCanonical, lot: extracted.lotNumber, vin: extracted.vin,
         year: extracted.year, make: extracted.make, model: extracted.model, sellerType: extracted.sellerId,
+        classifieds: pin?.classifieds,
         counterpartPin: counterpart ? { id: pin.counterpart_snapshot_id, digest: pin.counterpart_html_sha256 } : undefined,
         priorPin: pinnedPrior ? { id: pin.prior_snapshot_id, digest: pin.prior_html_sha256 } : undefined,
         depth, pinnedUnsold, snapshot: cachedSnapshot, expectedSnapshot: body.retained_snapshot_id, digest,
       });
+      if (repeat.classifiedAnchors) {
+        vehicleData.import_metadata.classified_anchors = repeat.classifiedAnchors;
+      }
       // Prove both photo sets before the first receipt. Keep each shared
       // appearance on this observation without attributing another image row.
-      if (counterpart) {
-        if (repeat.counterpartGallery === undefined || !repeat.anchor ||
+      if (counterpart || classified) {
+        if (repeat.counterpartGallery === undefined || (counterpart && !repeat.anchor) ||
+            (classified && (!repeat.classifiedAnchors || repeat.counterpartGallery !== null)) ||
             JSON.stringify(extracted.images) !== JSON.stringify(depth.photos)) {
           throw new CabMatchConflict("Unproven C&B counterpart gallery");
         }
         const check = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, depth.photos,
           depth.photoCountClaimed, undefined, true, { counterpart: repeat.counterpartGallery });
-        if (check.error || !check.shared || (repeat.eventId && check.landed !== depth.photoCountClaimed)) {
+        if (check.error || !check.shared || (check.shared.length && (!repeat.anchor || !repeat.counterpartGallery)) ||
+            (repeat.eventId && check.landed !== depth.photoCountClaimed)) {
           throw new CabMatchConflict("Unverified C&B counterpart gallery inventory");
         }
         pairedPhotos = { counterpart: repeat.counterpartGallery, expected: check.shared };
+        if (repeat.counterpartGallery?.citedSerial) {
+          vehicleData.import_metadata.printed_chassis = extracted.vin;
+          delete vehicleData.vin;
+          extracted.vin = null;
+        }
         if (check.shared.length) vehicleData.import_metadata.shared_gallery = {
           method: "cab_gallery_appearances_v1", snapshot_id: cachedSnapshot.id,
           counterpart: { ...repeat.anchor, url: repeat.counterpartGallery!.url },
@@ -1329,6 +1343,7 @@ Deno.serve(async (req) => {
           backfill: { metadata: seed.previousMetadata, high_bid: seed.high, sale_status: seed.saleStatus, auction_end_date: seed.timer } }),
         ...(repeat && { auction_observation_id: observationReceipt!.observationId,
           repeat_snapshot_id: cachedSnapshot!.id, html_sha256: cachedSnapshot!.html_sha256,
+          ...(repeat.classifiedAnchors && { classified_anchors: repeat.classifiedAnchors }),
           ...(repeat.anchor && { repeat_anchor: repeat.anchor }) }),
         title: extracted.title,
         ...laterSale,

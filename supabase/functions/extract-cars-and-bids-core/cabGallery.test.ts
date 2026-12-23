@@ -308,3 +308,34 @@ Deno.test("refuse missing, withdrawn, foreign, ambiguous or changed photo refere
   if (!(await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true, pinned)).error) throw Error("ambiguous image");
   equal(batches, []);
 });
+
+Deno.test("a cited identical gallery uses the original row, even when both encodings remain", async () => {
+  const photos = [image(1), image(2)];
+  const counterpart = { url: earlier, photos, citedSerial: true };
+  const alternate = (n: number) => image(n).replace("quality=70", "quality=80");
+  const { db, rows, add, batches } = store();
+  add(alternate(1), earlier, admitted);
+  add(image(1), earlier, admitted);
+  add(image(2), earlier, admitted);
+  add(alternate(2), earlier, admitted);
+  const check = () => saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true, { counterpart });
+  const result = await check();
+  equal(result.shared?.map(r => [r.image_id, r.url, r.sequence]), [[2, image(1), 1], [3, image(2), 2]]);
+  equal(await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, false,
+    { counterpart, expected: result.shared }), { inserted: 0, landed: 2, error: null });
+  const saved = rows.slice();
+  for (const patch of [{ image_url: alternate(2) }, { is_superseded: true }, { is_duplicate: true }, { eligible: false },
+    { listing }, { imported: "other" }, { image_url: image(1, 542) }]) {
+    rows[0] = { ...saved[0], ...patch };
+    if (!(await check()).error) throw Error("unsafe alternative");
+  }
+  rows[0] = saved[0];
+  for (const i of [1, 3]) {
+    rows.splice(i, 1);
+    if (!(await check()).error) throw Error("missing encoding");
+    rows.splice(i, 0, saved[i]);
+  }
+  if (!(await saveCabGallery(db, "vehicle", listing, photos, 2, undefined, true,
+    { counterpart: { url: earlier, photos } })).error) throw Error("uncited rendition");
+  equal(batches, []);
+});
