@@ -1519,6 +1519,110 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["All matches"].exists)
     }
 
+    func testSearchInsidePrint() {
+        tap("Search the island")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:4))
+        field.tap()
+        field.typeText("Hermes")
+        let count = app.staticTexts["archive.count"].firstMatch
+        XCTAssertTrue(count.waitForExistence(timeout:15))
+        capture("Hermes in print")
+        tap("Riviera")
+        let first = app.buttons["archive.page.lofficiel-riviera-01.73"].firstMatch
+        XCTAssertTrue(first.wait(for:\.isHittable,toEqual:true,timeout:6))
+        first.tap()
+        XCTAssertTrue(app.staticTexts["p. 73"].firstMatch.waitForExistence(timeout:5))
+        tap("reader.close")
+        XCTAssertEqual(field.value as? String,"Hermes")
+        tap("St Barth")
+        let dress = app.buttons["archive.page.lofficiel-stbarth-27.96"].firstMatch
+        // The default application swipe starts inside the keyboard on
+        // compact phones. Drag from the results, as a reader would.
+        for _ in 0..<8 where !dress.isHittable {
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.54))
+                .press(forDuration:0.04,thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.2)),
+                       withVelocity:.slow,thenHoldForDuration:0.08)
+        }
+        XCTAssertTrue(dress.isHittable)
+        capture("St Barth citations")
+        dress.tap()
+        XCTAssertTrue(app.staticTexts["p. 96"].firstMatch.waitForExistence(timeout:5))
+        capture("The printed page")
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertEqual(page.label,"p. 96")
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.44,dy:0.38)).press(forDuration:0.6)
+        let clothing = app.buttons["look.piece.dress"].firstMatch
+        XCTAssertTrue(clothing.waitForExistence(timeout:10))
+        capture("The complete look")
+        clothing.tap()
+        let runway = app.staticTexts["piece.runway"].firstMatch
+        XCTAssertTrue(runway.waitForExistence(timeout:6))
+        XCTAssertTrue(runway.label.contains("Look 22"))
+        XCTAssertTrue(app.staticTexts["piece.credit"].firstMatch.label.contains("Robe en soie"))
+        capture("Dress and runway")
+        tap("piece.brand")
+        tap("reader.brand.search")
+        XCTAssertTrue(app.staticTexts["archive.count"].firstMatch.waitForExistence(timeout:12))
+        tap("Done")
+        tap("reader.back")
+        XCTAssertTrue(app.staticTexts["piece.runway"].firstMatch.waitForExistence(timeout:5))
+        tap("reader.back")
+        XCTAssertTrue(app.staticTexts["p. 96"].firstMatch.waitForExistence(timeout:5))
+        tap("reader.close")
+        XCTAssertEqual(field.value as? String,"Hermes")
+    }
+
+    func testFacingPageDress() {
+        app.terminate()
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "reader_issue"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SLUG"] = "lofficiel-stbarth-01"
+        app.launchEnvironment["LOFFICIEL_DEBUG_PAGE"] = "115"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["reader.page"].firstMatch.waitForExistence(timeout:10))
+        let page = app.staticTexts["reader.page"].firstMatch
+        XCTAssertEqual(page.label,"pp. 114–115")
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.75,dy:0.26)).press(forDuration:0.65)
+        let dress = app.buttons["look.piece.rebellion frayed mini dress"].firstMatch
+        XCTAssertTrue(dress.waitForExistence(timeout:8))
+        capture("Facing credit on the photograph")
+        dress.tap()
+        XCTAssertTrue(app.staticTexts["piece.runway"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["piece.runway"].firstMatch.label.contains("Look 27"))
+        XCTAssertTrue(app.buttons["reader.piece.page"].firstMatch.label.contains("114"))
+        XCTAssertTrue(app.buttons["piece.photograph"].firstMatch.label.contains("115"))
+        XCTAssertTrue(app.descendants(matching:.any)["piece.appearance"].firstMatch.exists)
+        capture("Named dress and other wear")
+        tap("reader.piece.page")
+        XCTAssertTrue(app.staticTexts["p. 114"].firstMatch.waitForExistence(timeout:4))
+    }
+
+    func testShoeCreditAcrossPublications() {
+        app.terminate()
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "reader_issue"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SLUG"] = "lofficiel-riviera-07"
+        app.launchEnvironment["LOFFICIEL_DEBUG_PAGE"] = "119"
+        app.launch()
+        let leaf = app.descendants(matching:.any)["print.spread.119"].firstMatch
+        XCTAssertTrue(leaf.waitForExistence(timeout:12))
+        capture("Two people in Riviera")
+        leaf.coordinate(withNormalizedOffset:CGVector(dx:0.73,dy:0.81)).press(forDuration:0.65)
+        let shoes = app.buttons["look.piece.shoes"].firstMatch
+        XCTAssertTrue(shoes.wait(for:\.isHittable,toEqual:true,timeout:10))
+        capture("Shoes near the press")
+        shoes.tap()
+        let related = app.buttons["piece.other.lofficiel-stbarth-21.92"].firstMatch
+        XCTAssertTrue(related.waitForExistence(timeout:12))
+        for _ in 0..<3 where !related.isHittable { app.swipeUp(velocity:.slow) }
+        XCTAssertTrue(related.isHittable)
+        capture("Same credit in St Barth")
+        related.tap()
+        XCTAssertTrue(app.staticTexts["p. 92"].firstMatch.waitForExistence(timeout:5))
+        tap("reader.back")
+        XCTAssertTrue(app.staticTexts["piece.credit"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["piece.credit"].firstMatch.label.contains("Sandales en cuir"))
+    }
+
     func testSearchSourceAndMapForSameEvent() {
         tap("Search the island")
         let search = app.searchFields.firstMatch

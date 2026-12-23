@@ -5,8 +5,8 @@
 // page, and reveals that subject's data inline — from which it can be ordered
 // straight through the concierge.
 //
-// Owned pages carry no stored bounding boxes (confirmed), so the boxes here are
-// derived ON DEVICE from the page pixels; nothing is invented.
+// Vision derives a foreground mask and human rectangles on device. The
+// wardrobe can also use the published subject boxes before Vision is ready.
 
 import SwiftUI
 import UIKit
@@ -154,9 +154,14 @@ struct SubjectLiftOverlay: View {
             if let lifted {
                 // Dim everything, then punch the subject back to full clarity —
                 // the Photos subject-lift read.
-                Color.black.opacity(0.55).ignoresSafeArea()
-                    .allowsHitTesting(false)
                 let f = denormalize(lifted.frame)
+                // Keep the selected person visible while the mask loads,
+                // or when only a stored rectangle was available.
+                Path { path in
+                    path.addRect(pageRect)
+                    path.addRoundedRect(in:f,cornerSize:CGSize(width:14,height:14))
+                }.fill(.black.opacity(0.40),style:FillStyle(eoFill:true))
+                    .allowsHitTesting(false)
                 RoundedRectangle(cornerRadius: 14)
                     .stroke(Color.lofficielRed, lineWidth: 2.5)
                     .frame(width: f.width, height: f.height)
@@ -167,12 +172,14 @@ struct SubjectLiftOverlay: View {
         }
         // The lit subject cutout, drawn over the dim so it "pops" off the page.
         .overlay {
-            if lifted != nil, let cutout = analysis?.cutout {
+            if let lifted, let cutout = analysis?.cutout {
+                let frame = denormalize(lifted.frame)
                 Image(uiImage: cutout)
                     .resizable()
                     .scaledToFit()
                     .frame(width: pageRect.width, height: pageRect.height)
                     .position(x: pageRect.midX, y: pageRect.midY)
+                    .mask { Rectangle().frame(width:frame.width,height:frame.height).position(x:frame.midX,y:frame.midY) }
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }

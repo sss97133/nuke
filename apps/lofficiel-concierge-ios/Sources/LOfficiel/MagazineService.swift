@@ -217,13 +217,20 @@ enum MagazineService {
         }
     }
 
-    /// A fashion credit parsed from a caption (the `garments` table).
+    /// A piece and its evidence. A description from the image has no authority to name a maker.
     struct GarmentCredit: Identifiable, Hashable {
         let id = UUID()
         let category: String?
         let product: String?
         let brand: String?
         let printedPage:Int
+        var recordID:String?
+        var citation:String?
+        var imageOnly = false
+        var targetPage:Int?
+        var subjectIndex:Int?
+        var itemBox:CGRect?
+        var reference:RunwayReference?
         // The extracted product field often contains partial sentences. Keep
         // it for the exact catalogue join. Show what we can cite in print.
         var creditName:String {
@@ -232,7 +239,8 @@ enum MagazineService {
         }
         var detail:String? {
             guard let category, !category.isEmpty, category.lowercased() != creditName.lowercased() else { return nil }
-            return category.replacingOccurrences(of:"_",with:" ").capitalized
+            let label = category.replacingOccurrences(of:"_",with:" ")
+            return label.prefix(1).uppercased() + label.dropFirst()
         }
         var packshot: String? = nil     // attributes.packshot_url when acquired
         var shop: [ShopLink] = []        // real products in a house-run store (JOIN, not a guess)
@@ -256,6 +264,10 @@ enum MagazineService {
         var people: [PersonTag] = []
         var brands: [BrandTag] = []
         var credits: [GarmentCredit] = []
+        var subjects: [Wearer] = []
+        var wardrobe: [GarmentCredit] = []
+        var printText: String?
+        var pageID: String?
         var isEmpty: Bool { people.isEmpty && brands.isEmpty && credits.isEmpty }
     }
 
@@ -278,7 +290,7 @@ enum MagazineService {
 
     // ─── Reads (PostgREST, anon — the public editorial layer) ────────────────
 
-    private static func restGET(_ path: String, query: [URLQueryItem]) async throws -> [[String: Any]] {
+    static func restGET(_ path: String, query: [URLQueryItem]) async throws -> [[String: Any]] {
         var comps = URLComponents(
             url: Config.supabaseURL.appendingPathComponent("rest/v1/\(path)"),
             resolvingAgainstBaseURL: false)!
@@ -376,7 +388,7 @@ enum MagazineService {
     // words that leak in as "brands" (the "hospitality" pill): a category is not
     // a brand, and drilling one returns total=0. The canonicalizer fixes these
     // server-side; this keeps the dock resilient if one slips through.
-    private static let brandNoise: Set<String> = [
+    static let brandNoise: Set<String> = [
         "str", "l'officiel", "lofficiel", "lofficier_stbarth", "n/a", "unknown", "logo",
         "hospitality", "hotel", "hotels", "dining", "restaurant", "restaurants",
         "fashion", "beauty", "jewelry", "jewellery", "watches", "spa", "wellness",
@@ -385,7 +397,13 @@ enum MagazineService {
     private static let personNoise: Set<String> = ["str", "model"]
 
     /// Normalize a bounding box to 0…1 (verbatim port of the web's normBox).
-    private static func normBox(_ b: Any?) -> CGRect? {
+    static func normBox(_ b: Any?) -> CGRect? {
+        // analyze_pages_v2 writes corners, unlike the legacy x/y/width/height.
+        if let corners = b as? [Double], corners.count == 4,
+           corners.allSatisfy({ (0...1).contains($0) }),
+           corners[0] < corners[2], corners[1] < corners[3] {
+            return CGRect(x:corners[0],y:corners[1],width:corners[2]-corners[0],height:corners[3]-corners[1])
+        }
         guard let d = b as? [String: Any] else { return nil }
         func num(_ keys: [String]) -> Double? {
             for k in keys { if let v = d[k] as? Double { return v }; if let v = d[k] as? Int { return Double(v) } }
@@ -396,7 +414,9 @@ enum MagazineService {
         let big = max(x, y, w, h)
         let s: Double = big > 1 ? ((x > 100 || w > 100) ? 1000 : 100) : 1
         let r = CGRect(x: x / s, y: y / s, width: w / s, height: h / s)
-        return r.width > 0 && r.height > 0 ? r : nil
+        guard r.width > 0, r.height > 0, r.minX >= 0, r.minY >= 0,
+              r.maxX <= 1, r.maxY <= 1 else { return nil }
+        return r
     }
 
     /// Per-page entity map for one issue — the reader's live control table.
@@ -438,24 +458,31 @@ enum MagazineService {
 
     static func entities(pubId: String) async throws -> [Int: PageEntities] {
         async let pageRowsT = restGET("publication_pages", query: [
-            .init(name: "select", value: "page_number,spatial_tags"),
+            .init(name: "select", value: "id,page_number,extracted_text,spatial_tags"),
             .init(name: "publication_id", value: "eq.\(pubId)"),
             .init(name: "order", value: "page_number"),
             .init(name: "limit", value: "500"),
         ])
         async let garmentRowsT = restGET("garments", query: [
-            .init(name: "select", value: "category,brand_name,product_name,attributes"),
+            .init(name: "select", value: "id,category,brand_name,product_name,attributes"),
             .init(name: "attributes->>publication_id", value: "eq.\(pubId)"),
             .init(name: "limit", value: "2000"),
         ])
         let (pageRows, garmentRows) = try await (pageRowsT, garmentRowsT)
 
+        return pageEntities(pageRows:pageRows,garmentRows:garmentRows)
+    }
+
+    static func pageEntities(pageRows:[[String:Any]],garmentRows:[[String:Any]]) -> [Int:PageEntities] {
         var byPage: [Int: PageEntities] = [:]
 
         for row in pageRows {
-            guard let n = row["page_number"] as? Int,
-                  let st = row["spatial_tags"] as? [String: Any], !st.isEmpty else { continue }
-            var rec = byPage[n] ?? PageEntities()
+            guard let n = row["page_number"] as? Int else { continue }
+            let st = row["spatial_tags"] as? [String:Any] ?? [:]
+            var rec = PageEntities()
+            rec.pageID = row["id"] as? String
+            rec.printText = row["extracted_text"] as? String
+            rec.readWardrobe(st,page:n)
 
             // QUARANTINE IS LAW HERE TOO. The nightly invariant suite marks junk
             // tags suspect:true in place (season strings as people, caption
@@ -467,7 +494,7 @@ enum MagazineService {
                 if (p["suspect"] as? Bool) == true { continue }
                 let name = ((p["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
                 if name.isEmpty || personNoise.contains(name.lowercased()) { continue }
-                rec.people.append(PersonTag(name: name, role: p["role"] as? String, bbox: normBox(p["bounding_box"]), src: .image))
+                rec.people.append(PersonTag(name: name, role: p["role"] as? String, bbox: normBox(p["bounding_box"] ?? p["bbox"]), src: .image))
             }
             for c in (st["creative_credits"] as? [[String: Any]]) ?? [] {
                 if (c["suspect"] as? Bool) == true { continue }
@@ -490,11 +517,14 @@ enum MagazineService {
             guard let page = n else { continue }
             var rec = byPage[page] ?? PageEntities()
             let packshot = (attrs["packshot_url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            rec.credits.append(GarmentCredit(
+            rec.attach(GarmentCredit(
                 category: g["category"] as? String,
                 product: g["product_name"] as? String,
                 brand: g["brand_name"] as? String,
                 printedPage:page,
+                recordID:g["id"] as? String,
+                citation:attrs["credit"] as? String,
+                targetPage:PrintDirection.target(g["product_name"] as? String ?? "",text:rec.printText ?? "",page:page),
                 packshot: packshot))
             byPage[page] = rec
         }

@@ -29,6 +29,9 @@ final class ReaderModel: ObservableObject {
     @Published var summaries:[String:MagazineService.EntitySummary]=[:]
     @Published var lifted: SubjectLiftEngine.Subject?
     @Published var liftedPage: Int?
+    @Published private(set) var notesUnavailable = Set<String>()
+    private var finishedLoading = Set<String>()
+    var notesLoaded:Bool { contents[issue.slug] != nil }
     @Published var wide = false
     @Published var zoomed = false
 
@@ -128,7 +131,7 @@ final class ReaderModel: ObservableObject {
     }
 
     init(issue: MagazineService.Issue, initialPage: Int,
-         origin: GuideFolio.Photograph? = nil, shelf:[MagazineService.Issue] = []) {
+         origin: GuideFolio.Photograph? = nil, shelf:[MagazineService.Issue] = [], exactPage:Bool = false) {
         self.issue = issue
         self.shelf = shelf
         self.chosenPhoto = origin
@@ -138,7 +141,7 @@ final class ReaderModel: ObservableObject {
         self.page = MagazineService.spreadOf(initialPage).first ?? 1
         // A photograph opens on its exact page, including a right-hand page.
         // Entering from the library still starts with the bound spread.
-        if origin != nil { activePage = initialPage; rung = .page }
+        if origin != nil || exactPage { activePage = initialPage; rung = .page }
     }
 
     // Never squeeze a scan to the proportions of a different issue.
@@ -199,12 +202,18 @@ final class ReaderModel: ObservableObject {
 
     func load() async {
         let issue = self.issue
-        guard contents[issue.slug] == nil else { return }
+        guard !finishedLoading.contains(issue.slug) else { return }
         async let e = MagazineService.entities(pubId: issue.id)
         async let s = MagazineService.stories(slug: issue.slug)
         async let shopT = MagazineService.shopLinks(slug: issue.slug)
-        var entities = (try? await e) ?? [:]
+        notesUnavailable.remove(issue.slug)
+        let loaded = try? await e
+        guard !Task.isCancelled else { return }
+        var entities = loaded ?? [:]
+        if entities.isEmpty { notesUnavailable.insert(issue.slug) }
         if !entities.isEmpty {
+            // A press should not have to wait for the shop and story calls.
+            contents[issue.slug] = Contents(pages:entities,index:.init(entities),stories:[])
             // Merge the piece→product shop links (web JOIN) onto the REST credits.
             if let shop = try? await shopT, !shop.isEmpty {
                 for (page, rec) in entities {
@@ -220,6 +229,7 @@ final class ReaderModel: ObservableObject {
         }
         let stories = (try? await s) ?? []
         guard !Task.isCancelled, !entities.isEmpty || !stories.isEmpty else { return }
+        if !entities.isEmpty { finishedLoading.insert(issue.slug) }
         contents[issue.slug] = Contents(pages:entities,index:.init(entities),stories:stories)
     }
 
@@ -301,12 +311,13 @@ struct ReaderView: View {
     @State private var showContents = false
     @State private var showGrid = false
     @State private var boutique: BoutiqueRef?
+    @State private var inspection: PrintInspection?
 
     struct BoutiqueRef: Identifiable, Equatable { let org: String; let name: String; var id: String { org } }
 
     init(issue: MagazineService.Issue, initialPage: Int = 1,
-         origin: GuideFolio.Photograph? = nil, shelf:[MagazineService.Issue] = []) {
-        _model = StateObject(wrappedValue: ReaderModel(issue: issue, initialPage: initialPage, origin:origin,shelf:shelf))
+         origin: GuideFolio.Photograph? = nil, shelf:[MagazineService.Issue] = [], exactPage:Bool = false) {
+        _model = StateObject(wrappedValue: ReaderModel(issue: issue, initialPage: initialPage, origin:origin,shelf:shelf,exactPage:exactPage))
     }
 
     private var issue: MagazineService.Issue { model.issue }
@@ -372,6 +383,12 @@ struct ReaderView: View {
         // A linked page has a return path inside this issue. The zoom
         // presentation must not also consume that pull and close the book.
         .interactiveDismissDisabled(model.canGoBack || model.zoomed || showContents || showGrid || boutique != nil)
+        .sheet(item:$inspection,onDismiss:{ model.clearLift() }) { target in
+            LookInspector(model:model,target:target)
+                .presentationDetents([.height(310),.large])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(room.scheme)
+        }
         .preferredColorScheme(room.scheme)
         .task(id:issue.slug) { await model.load() }
         .task { Haptics.prime(); openDebugNavIfRequested() }
@@ -499,7 +516,7 @@ struct ReaderView: View {
             issue:issue,pages:[number],pageAspect:model.pageAspect,selected:model.activePage == number,
             lift:model.lift,lifted:$model.lifted,liftedPage:$model.liftedPage,
             zoomed:$model.zoomed,
-            onLift:{ page, subject in handleLift(page:page,subject:subject) },
+            onLift:{ page, point, held in handleLift(page:page,point:point,held:held) },
             onAscend:{ model.ascendToSpread() })
     }
 
@@ -544,7 +561,11 @@ struct ReaderView: View {
                             issue: issue, pages: pagesFor(sel),
                             onTurn: { model.advance($0) },
                             onDescend: { model.descend(to: $0) },
-                            onGrid: { Haptics.detent(); withAnimation(.easeOut(duration: 0.25)) { showGrid = true } })
+                            onGrid: { Haptics.detent(); withAnimation(.easeOut(duration: 0.25)) { showGrid = true } },
+                            onInspect: { n,point in
+                                model.descend(to:n)
+                                handleLift(page:n,point:point,held:true)
+                            })
                         .tag(sel)
 
                     }
@@ -685,17 +706,23 @@ struct ReaderView: View {
         distance.height > abs(distance.width) * 1.4
     }
 
-    private func handleLift(page n: Int, subject: SubjectLiftEngine.Subject?) {
-        if let s = subject {
+    private func handleLift(page n:Int, point:CGPoint?, held:Bool) {
+        guard inspection == nil, model.stagePages.contains(n) else { return }
+        let url = MagazineService.pageURL(slug:issue.slug,page:n)
+        let subject = point.flatMap { model.lift.subject(for:url,at:$0) }
+        let look = MagazineService.look(at:point,page:n,pages:model.entities,vision:subject?.frame)
+        if held || subject != nil || look.subject != nil || !look.pieces.isEmpty || !look.other.isEmpty {
             Haptics.press()
-            withAnimation(.easeOut(duration: 0.18)) { model.lifted = s; model.liftedPage = n }
-            withAnimation(transition) { showNotes() }
-        } else if model.lifted != nil {
-            withAnimation(.easeOut(duration: 0.15)) { model.clearLift() }
-        } else {
+            withAnimation(transition) {
+                model.lifted = subject ?? look.subject.map { .init(id:-1,frame:$0) }
+                model.liftedPage = n
+            }
+            inspection = PrintInspection(page:n,point:point)
+        } else if !model.zoomed {
             withAnimation(transition) { model.ascendToSpread() }
         }
     }
+
 }
 
 // The progress rule doubles as the scrubber. It belongs to the page.

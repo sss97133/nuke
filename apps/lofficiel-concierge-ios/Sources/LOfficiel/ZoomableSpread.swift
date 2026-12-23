@@ -23,7 +23,7 @@ struct ZoomableSpread: View {
     /// True whenever this spread is magnified — the reader hides chrome and the
     /// pager stops stealing horizontal drags.
     @Binding var zoomed: Bool
-    var onLift: (_ page: Int, _ subject: SubjectLiftEngine.Subject?) -> Void
+    var onLift: (_ page:Int, _ point:CGPoint?, _ held:Bool) -> Void
     /// Pinch-OUT at min zoom ascends one ladder rung (page → spread).
     var onAscend: () -> Void = {}
 
@@ -76,13 +76,19 @@ struct ZoomableSpread: View {
             .contentShape(Rectangle())
             .gesture(
                 SpatialTapGesture().onEnded { v in
-                    guard scale <= 1.01, rect.contains(v.location) else { return }
+                    guard selected, rect.contains(v.location) else { return }
                     let p = CGPoint(x: (v.location.x - rect.minX) / rect.width,
                                     y: (v.location.y - rect.minY) / rect.height)
-                    let subject = lift.subject(for:url,at:p)
-                    onLift(n, subject)
+                    onLift(n,p,false)
                 }
             )
+            .gesture(PrintPress { location in
+                guard selected, rect.contains(location) else { return }
+                onLift(n,CGPoint(x:(location.x - rect.minX)/rect.width,
+                                 y:(location.y - rect.minY)/rect.height),true)
+            })
+            .accessibilityIdentifier("print.image.\(n)")
+            .accessibilityAction(named:"Inspect the clothes") { onLift(n,nil,true) }
             .task(id:selected ? url:nil) {
                 // A paged strip can prepare adjacent views. Run image
                 // analysis only for the page the reader settles on.
@@ -175,6 +181,7 @@ struct SpreadRest: View {
     var onTurn: (Int) -> Void
     var onDescend: (_ page: Int) -> Void
     var onGrid: () -> Void
+    var onInspect: (Int,CGPoint?) -> Void
 
     var body: some View {
         GeometryReader { geo in
@@ -182,6 +189,17 @@ struct SpreadRest: View {
                 ForEach(pages, id: \.self) { n in
                     CachedAsyncImage(url: MagazineService.pageURL(slug: issue.slug, page: n), retryLabel: "Reload page \(n)") { img in
                         img.resizable().scaledToFit()
+                            .accessibilityLabel("Page \(n)")
+                            .accessibilityIdentifier("print.spread.\(n)")
+                            .accessibilityAction(named:"Inspect the clothes") { onInspect(n,nil) }
+                            .overlay {
+                                GeometryReader { image in
+                                    Color.clear.contentShape(Rectangle()).gesture(PrintPress { point in
+                                        guard image.size.width > 0, image.size.height > 0 else { return }
+                                        onInspect(n,CGPoint(x:point.x/image.size.width,y:point.y/image.size.height))
+                                    })
+                                }
+                            }
                     } placeholder: {
                         Color.roomBackground.overlay(ProgressView().tint(Color.roomInkSoft))
                     }
@@ -212,5 +230,20 @@ struct SpreadRest: View {
     private func pageUnder(x: CGFloat, width: CGFloat) -> Int {
         guard pages.count > 1 else { return pages.first ?? 1 }
         return x < width / 2 ? pages[0] : pages[1]
+    }
+}
+
+/// Keep a stationary press's coordinates, even before Vision finishes.
+/// The local coordinate space follows the zoom and pan of this page.
+private struct PrintPress: UIGestureRecognizerRepresentable {
+    let press: (CGPoint) -> Void
+    func makeUIGestureRecognizer(context:Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0.36
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer:UILongPressGestureRecognizer,context:Context) {
+        if recognizer.state == .began { press(context.converter.localLocation) }
     }
 }
