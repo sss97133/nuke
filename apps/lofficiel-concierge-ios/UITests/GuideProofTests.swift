@@ -1519,6 +1519,44 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["All matches"].exists)
     }
 
+    func testSharedNameKeepsContext() {
+        tap("Search the island")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:4))
+        field.tap()
+        field.typeText("Chloe")
+        let menu = app.buttons["archive.filter"].firstMatch
+        XCTAssertTrue(menu.wait(for:\.isHittable,toEqual:true,timeout:17))
+        menu.tap()
+        capture("Separate meanings")
+        tap("archive.filter.Other name")
+        let name = app.buttons["archive.why.lofficiel-riviera-13.140"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout:6))
+        if !name.isHittable { app.swipeUp() }
+        name.tap()
+        let text = app.staticTexts["archive.excerpt"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout:5))
+        XCTAssertTrue(text.label.contains("Genevaux"))
+        capture("A person in the article")
+        tap("Done")
+        if !menu.isHittable { app.swipeDown() }
+        menu.tap()
+        tap("archive.filter.Product")
+        let bag = app.buttons["archive.why.lofficiel-stbarth-22.98"].firstMatch
+        XCTAssertTrue(bag.waitForExistence(timeout:6))
+        if !bag.isHittable { app.swipeUp() }
+        bag.tap()
+        XCTAssertTrue(text.waitForExistence(timeout:5))
+        XCTAssertTrue(text.label.contains("Sac en cuir"))
+        capture("A leather bag in the credit")
+        tap("Done")
+        tap("archive.page.lofficiel-stbarth-22.98")
+        XCTAssertTrue(app.staticTexts["p. 98"].firstMatch.waitForExistence(timeout:6))
+        capture("The original product page")
+        tap("reader.close")
+        XCTAssertEqual(field.value as? String,"Chloe")
+    }
+
     func testGuestAccessToPrint() {
         tap("Search the island")
         let field = app.searchFields.firstMatch

@@ -28,17 +28,19 @@ struct ArchiveResearch {
 
     static func summarize(_ pages:[MagazineService.Appearance],term:String,user:String,day:String,
                           roles:[Membership],brands:[Brand],publications:[Publication]) -> [Tool:Summary] {
-        let name = MagazineService.normalized(term)
-        guard !name.isEmpty else { return [:] }
+        let identity = MagazineService.PrintName(term)
+        let name = identity.key
+        guard !name.isEmpty, !identity.blocked else { return [:] }
         let active = roles.filter { role in
             role.user_id == user && role.status == "active" &&
             (role.start_date ?? day) <= day && (role.end_date ?? day) >= day
         }
-        let houses = Set(brands.filter { MagazineService.normalized($0.brand_name) == name }
-            .compactMap(\.brand_organization_id))
+        let matches = brands.filter { identity.forms.contains(MagazineService.normalized($0.brand_name)) }
+        let houses = Set(matches.compactMap(\.brand_organization_id))
         // organization_brands.organization_id is a stockist or operator.
         // Its staff do not inherit the brand's authority.
-        let house = houses.count == 1 ? houses.first : nil
+        let canonical = matches.filter { MagazineService.normalized($0.brand_name) == name }
+        let house = houses.count == 1 && canonical.contains(where:{ $0.brand_organization_id != nil }) ? houses.first : nil
         var reports:[Tool:Summary] = [:]
         for tool in Tool.allCases {
             func allowed(_ id:String?,_ scope:String) -> Bool {
@@ -53,16 +55,17 @@ struct ArchiveResearch {
             var issues = Set<String>()
             for page in pages {
                 let hits = page.placements.filter {
-                    $0.brand == name && (wholeHouse || files.contains($0.publicationID))
+                    $0.brand == name && (wholeHouse || files.contains($0.publicationID)) &&
+                        $0.reading.role.qualifies &&
+                        (tool == .coverage || ($0.reading.role == .piece && $0.linkedIndex))
                 }
                 guard !hits.isEmpty else { continue }
                 tally.pages += 1
                 issues.insert(page.issue.storyCanon)
                 // An interior page may have been collapsed from several
                 // cover files. Count text only from an authorized copy.
-                if wholeHouse ? page.inPrint : !page.printedFiles.isDisjoint(with:files) {
-                    tally.printed += 1
-                }
+                if hits.contains(where:\.printed) { tally.printed += 1 }
+                guard tool == .placement else { continue }
                 let marks = Set(hits.map(\.ad))
                 if marks == [true] { tally.ad += 1 }
                 else if marks == [false] { tally.editorial += 1 }

@@ -5,9 +5,15 @@ extension MagazineService {
     /// every hit. A grouped brand footprint can attribute one variant's
     /// cover to the first file in an issue.
     struct Placement: Hashable {
-        let publicationID: String
+        let issue: Issue
+        var publicationID: String { issue.id }
+        var slug: String { issue.slug }
         let brand: String
         let ad: Bool?
+        let reading: PrintName.Reading
+        let printed: Bool
+        let linkedIndex: Bool
+        let occurrence: Int
     }
 
     struct Appearance: Identifiable {
@@ -17,7 +23,20 @@ extension MagazineService {
         var indexed: Bool
         let caption: String?
         var placements: Set<Placement> = []
-        var printedFiles: Set<String> = []
+        var roles: Set<PrintName.Role> { Set(placements.map(\.reading.role)) }
+        var primaryRole: PrintName.Role? { PrintName.Role.allCases.first(where:roles.contains) }
+        // Filter physical witnesses before collapsing a publication. Keep the
+        // actual source attached when a different cover file carries the match.
+        func matching(_ role:PrintName.Role?) -> Self? {
+            guard let role else { return self }
+            let rows = placements.filter { $0.reading.role == role }
+            guard let first = rows.sorted(by:{ $0.slug < $1.slug }).first else { return nil }
+            let book = rows.first(where:{ $0.issue.id == issue.id })?.issue ?? first.issue
+            let local = rows.filter { $0.issue.id == book.id }
+            return Self(issue:book,page:page,inPrint:local.contains(where:\.printed),
+                        indexed:local.contains(where:\.linkedIndex),caption:book.id == issue.id ? caption : nil,
+                        placements:rows)
+        }
         var id: String { "\(issue.slug).\(page)" }
         var source: String {
             if inPrint { return "In print" }
@@ -48,7 +67,8 @@ extension MagazineService {
     }
 
     static func archive(_ term: String, shelf: [Issue]) async throws -> Archive {
-        guard let pattern = printPattern(term) else { return Archive() }
+        let name = PrintName(term)
+        guard printPattern(term) != nil, let pattern = name.pattern else { return Archive() }
         let books = shelf.filter { ownedPublishers.contains($0.publisher) && $0.pageCount > 0 }
         guard !books.isEmpty else { throw URLError(.resourceUnavailable) }
         let ids = "in.(\(books.map(\.id).joined(separator:",")))"
@@ -57,44 +77,104 @@ extension MagazineService {
         // Cap very broad requests, explicitly reporting a partial result.
         let limit = URLQueryItem(name:"limit", value:"500")
         async let text = try? restGET("publication_pages", timeout:8, query:[
-            .init(name:"select", value:"publication_id,page_number"),
+            .init(name:"select", value:"publication_id,id,page_number,page_type,extracted_text,brands:spatial_tags->brands,businesses:spatial_tags->businesses,people:spatial_tags->people_mentioned"),
             .init(name:"publication_id", value:ids), .init(name:"extracted_text", value:match),
             .init(name:"order", value:"publication_id,page_number"), limit])
         async let tags = try? restGET("mag_brand_page_facts", timeout:8, query:[
-            .init(name:"select", value:"slug,page_number,brand,is_ad"),
+            .init(name:"select", value:"slug,page_number,page_id,brand,is_ad"),
             .init(name:"slug", value:slugs), .init(name:"brand", value:match),
             .init(name:"order", value:"slug,page_number,brand"), limit])
         async let pieces = try? restGET("garments", timeout:8, query:[
-            .init(name:"select", value:"publication_id:attributes->>publication_id,page_number:attributes->>page_number,category"),
+            .init(name:"select", value:"publication_id:attributes->>publication_id,page_number:attributes->>page_number,category,brand_name,product_name,credit:attributes->>credit,suspect:attributes->>suspect"),
             .init(name:"attributes->>publication_id", value:ids), .init(name:"brand_name",value:match),
             .init(name:"order", value:"id"), limit])
         let results = await (text,tags,pieces)
         try Task.checkCancellation()
-        return collect(shelf:books, text:results.0, tags:results.1, pieces:results.2)
+        return collect(shelf:books, text:results.0, tags:results.1, pieces:results.2,name:name)
     }
 
-    static func collect(shelf:[Issue], text:[[String:Any]]?, tags:[[String:Any]]?, pieces:[[String:Any]]?) -> Archive {
+    private struct FilePage {
+        let issue:Issue
+        let page:Int
+        var printRow:[String:Any]?
+        var index:[[String:Any]] = []
+        var garments:[[String:Any]] = []
+
+        func resolve(_ name:PrintName?) -> Appearance {
+            var hit = Appearance(issue:issue,page:page,inPrint:printRow != nil,indexed:!index.isEmpty,
+                                 caption:garments.first?["category"] as? String)
+            guard let name else { return hit }
+            let printID = printRow?["id"] as? String
+            let tags = index.filter { name.forms.contains(normalized($0["brand"] as? String)) &&
+                printID != nil && $0["page_id"] as? String == printID }
+            let owned = garments.filter { name.forms.contains(normalized($0["brand_name"] as? String)) }
+            var neighbors = index.compactMap { row -> String? in
+                guard let printID, row["page_id"] as? String == printID else { return nil }
+                return row["brand"] as? String
+            }
+            neighbors += garments.compactMap { $0["brand_name"] as? String }
+            for field in ["brands","businesses","people"] {
+                for tag in printRow?[field] as? [[String:Any]] ?? [] where tag["suspect"] as? Bool != true {
+                    if let title = tag["name"] as? String { neighbors.append(title) }
+                }
+            }
+            let active = (printRow?["brands"] as? [[String:Any]] ?? []).contains {
+                $0["suspect"] as? Bool != true && name.forms.contains(normalized($0["name"] as? String))
+            }
+            let body = printRow?["extracted_text"] as? String ?? ""
+            let pageType = printRow?["page_type"] as? String ?? ""
+            var readings = name.readings(body,pageType:pageType,related:neighbors,
+                                         supported:active || !tags.isEmpty || !owned.isEmpty)
+            let printed = !readings.isEmpty
+            // A garment is a separate witness. Never substitute its words
+            // for a competing occurrence in the actual page text.
+            if body.isEmpty {
+                for record in owned {
+                    guard let caption = record["credit"] as? String, let product = record["product_name"] as? String,
+                          name.supportsCredit(product:product,caption:caption) else { continue }
+                    readings += name.readings(caption,supported:true)
+                }
+            }
+            if readings.isEmpty {
+                readings = [.init(role:.review,reason:"No corroborating words on this page.",excerpt:"")]
+            }
+            // An unanchored page classification cannot be assigned to
+            // one occurrence when the same name has competing meanings.
+            let linked = !tags.isEmpty && readings.allSatisfy { $0.role.qualifies }
+            let flags = Set(tags.map { $0["is_ad"] as? Bool })
+            for (offset,reading) in readings.enumerated() {
+                hit.placements.insert(.init(issue:issue,brand:name.key,
+                    ad:linked && flags.count == 1 ? (flags.first ?? nil) : nil,reading:reading,
+                    printed:printed,linkedIndex:linked,occurrence:offset))
+            }
+            return hit
+        }
+    }
+
+    static func collect(shelf:[Issue], text:[[String:Any]]?, tags:[[String:Any]]?, pieces:[[String:Any]]?,
+                        name:PrintName? = nil) -> Archive {
         let byID = Dictionary(shelf.map { ($0.id,$0) }, uniquingKeysWith: { first,_ in first })
         let bySlug = Dictionary(shelf.map { ($0.slug,$0) }, uniquingKeysWith: { first,_ in first })
         var partial = [text,tags,pieces].contains { $0 == nil || ($0?.count ?? 0) >= 500 }
-        var matches: [String:Appearance] = [:]
+        var matches: [String:FilePage] = [:]
         for (source,rows) in [text,tags,pieces].enumerated() {
             for row in rows ?? [] {
-                guard let issue = byID[row["publication_id"] as? String ?? ""] ?? bySlug[row["slug"] as? String ?? ""],
+                if row["suspect"] as? Bool == true || row["suspect"] as? String == "true" { continue }
+                let issue = source == 1 ? bySlug[row["slug"] as? String ?? ""] : byID[row["publication_id"] as? String ?? ""]
+                guard let issue,
                       let page = row["page_number"] as? Int ?? Int(row["page_number"] as? String ?? ""),
                       page > 0, page <= issue.pageCount else { partial = true; continue }
                 let key = "\(issue.slug).\(page)"
-                let old = matches[key]
-                var placements = old?.placements ?? []
-                if source == 1, let brand = row["brand"] as? String {
-                    placements.insert(.init(publicationID:issue.id,brand:normalized(brand),ad:row["is_ad"] as? Bool))
+                var file = matches[key] ?? FilePage(issue:issue,page:page)
+                switch source {
+                case 0: file.printRow = row
+                case 1: file.index.append(row)
+                default: file.garments.append(row)
                 }
-                matches[key] = Appearance(issue:issue, page:page, inPrint:source == 0 || old?.inPrint == true,
-                                          indexed:source == 1 || old?.indexed == true,
-                                          caption:old?.caption ?? (row["category"] as? String),placements:placements)
+                matches[key] = file
             }
         }
-        return groupPages(Array(matches.values),incomplete:partial)
+        return groupPages(matches.values.map { $0.resolve(name) },incomplete:partial)
     }
 
     fileprivate static func groupPages(_ matches:[Appearance],incomplete:Bool = false) -> Archive {
@@ -105,13 +185,14 @@ extension MagazineService {
         }
         let pages = grouped.values.compactMap { group -> Appearance? in
             var hit = group.sorted {
+                let a = $0.primaryRole?.qualifies == true, b = $1.primaryRole?.qualifies == true
+                if a != b { return a }
                 if $0.inPrint != $1.inPrint { return $0.inPrint }
                 if ($0.caption != nil) != ($1.caption != nil) { return $0.caption != nil }
                 if $0.indexed != $1.indexed { return $0.indexed }
                 return $0.id < $1.id
             }.first
             hit?.placements = Set(group.flatMap(\.placements))
-            hit?.printedFiles = Set(group.filter(\.inPrint).map(\.issue.id))
             hit?.indexed = group.contains(where: \.indexed)
             return hit
         }.sorted {
@@ -128,23 +209,33 @@ extension MagazineService {
     static func canCompare(_ credit:GarmentCredit) -> Bool {
         guard !credit.imageOnly, let brand = credit.brand, let product = credit.product,
               normalized(product).split(separator:" ").count >= 2 else { return false }
-        return printPattern(brand) != nil && printPattern(product) != nil
+        guard let caption = credit.citation, printPattern(brand) != nil, printPattern(product) != nil else { return false }
+        return PrintName(brand).supportsCredit(product:product,caption:caption)
     }
 
     /// The same credit can occur in two editions. Wording alone never
     /// identifies a physical sample, or even a specific runway look.
     static func otherCredits(_ credit:GarmentCredit,in issue:Issue) async throws -> Archive {
-        guard canCompare(credit), let maker = printPattern(credit.brand ?? ""),
+        let identity = PrintName(credit.brand ?? "")
+        guard canCompare(credit), let maker = identity.pattern,
               let item = printPattern(credit.product ?? "") else { return Archive() }
         let books = try await issues().filter { $0.storyCanon != issue.storyCanon }
         guard !books.isEmpty else { return Archive() }
         let rows = try await restGET("garments",timeout:8,query:[
-            .init(name:"select",value:"publication_id:attributes->>publication_id,page_number:attributes->>page_number,category"),
+            .init(name:"select",value:"publication_id:attributes->>publication_id,page_number:attributes->>page_number,category,brand_name,product_name,credit:attributes->>credit,suspect:attributes->>suspect"),
             .init(name:"attributes->>publication_id",value:"in.(\(books.map(\.id).joined(separator:",")))"),
             .init(name:"brand_name",value:"imatch.^" + maker + "$"),
             .init(name:"product_name",value:"imatch.^" + item + "$"),
             .init(name:"order",value:"id"),.init(name:"limit",value:"500")])
-        return collect(shelf:books,text:[],tags:[],pieces:rows)
+        let supported = rows.filter { row in
+            guard let caption = row["credit"] as? String, let product = row["product_name"] as? String,
+                  identity.forms.contains(normalized(row["brand_name"] as? String)),
+                  normalized(product) == normalized(credit.product) else { return false }
+            return identity.supportsCredit(product:product,caption:caption)
+        }
+        var result = collect(shelf:books,text:[],tags:[],pieces:supported)
+        if rows.count >= 500 { result.incomplete = true }
+        return result
     }
 }
 
@@ -154,6 +245,7 @@ extension MagazineService {
     struct BrandIndex: Decodable {
         let date:String
         let books:[Issue]
+        let aliases:[String:String?]
         let printed,indexed:[String:[String:[Int]]]
 
         static let bundled:Self? = {
@@ -163,22 +255,23 @@ extension MagazineService {
         }()
 
         func find(_ term:String,allowed:[Issue]?) -> Archive? {
-            let name = normalized(term)
-            guard indexed[name] != nil else { return nil }
+            let names = PrintName(term,catalog:self).forms
+            guard names.contains(where:{ indexed[$0] != nil }) else { return nil }
             let eligible = (allowed ?? books).filter { book in
                 ownedPublishers.contains(book.publisher) &&
                     books.contains { $0.id == book.id && $0.slug == book.slug }
             }
             let copies = Dictionary(eligible.map { ($0.slug,$0) },uniquingKeysWith:{ first,_ in first })
             var hits:[String:Appearance] = [:]
-            for (inPrint,source) in [(true,printed[name]),(false,indexed[name])] {
+            let sources = names.flatMap { [(true,printed[$0]),(false,indexed[$0])] }
+            for (inPrint,source) in sources {
                 for (slug,pages) in source ?? [:] {
                     guard let book = copies[slug] else { continue }
                     for page in pages where page > 0 && page <= book.pageCount {
                         let key = slug + "." + String(page)
                         let prior = hits[key]
                         hits[key] = Appearance(issue:book,page:page,inPrint:inPrint || prior?.inPrint == true,
-                                               indexed:!inPrint,caption:nil)
+                                               indexed:!inPrint || prior?.indexed == true,caption:nil)
                     }
                 }
             }

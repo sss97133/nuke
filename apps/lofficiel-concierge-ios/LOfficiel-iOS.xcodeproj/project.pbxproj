@@ -62,6 +62,7 @@
 		7654F6CB6EC3378A5C4E8E03 /* Closet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EEF9FD4531C4EE08E64F136 /* Closet.swift */; };
 		76D49778D51BEE98AB6C3EEE /* LocalBriefStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17E0009949522FBA756B421 /* LocalBriefStore.swift */; };
 		7CA5900CC59C04B96131B224 /* AnticipationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAABB7E8715C2056FEC2CB12 /* AnticipationEngine.swift */; };
+		7DC57542E0399B3C68B3DB7F /* PrintContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 906EA2F0ADEFC16542A7E1A6 /* PrintContext.swift */; };
 		7EFD5380302B981108413568 /* BarryGuyGerber.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 8B82ACA68CE05926926C4734 /* BarryGuyGerber.jpg */; };
 		84854D13E9B697240E2B05D7 /* GuideRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A7D7EAF7F5900D7CC9F0B1 /* GuideRoot.swift */; };
 		8765E4804EFF8F2ECE866826 /* AnalystDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A87E8C4F7C015F6F3665363F /* AnalystDock.swift */; };
@@ -166,6 +167,7 @@
 		8965D4FA2598C635FF5995F8 /* DarkroomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarkroomView.swift; sourceTree = "<group>"; };
 		89F39BA1E373B19F1537563A /* RequestState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestState.swift; sourceTree = "<group>"; };
 		8B82ACA68CE05926926C4734 /* BarryGuyGerber.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = BarryGuyGerber.jpg; sourceTree = "<group>"; };
+		906EA2F0ADEFC16542A7E1A6 /* PrintContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintContext.swift; sourceTree = "<group>"; };
 		9104C102E02B82B83F5AED5C /* Datum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Datum.swift; sourceTree = "<group>"; };
 		91A017FC444873129A982DEF /* GuideProofTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideProofTests.swift; sourceTree = "<group>"; };
 		93B36C20363AB4C91D1F67FD /* RootedValue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootedValue.swift; sourceTree = "<group>"; };
@@ -257,6 +259,7 @@
 				F6C2BDE3C7F12316D2F38A76 /* NavSheets.swift */,
 				BDB7FECFEF6C05F59D369163 /* NetworkMonitor.swift */,
 				DCEF76F7142A6921C05EBB76 /* PrintArchive.swift */,
+				906EA2F0ADEFC16542A7E1A6 /* PrintContext.swift */,
 				E61D2C7FB2DA24F9EE72514C /* PrintWardrobe.swift */,
 				516341AF08AF5637317B74B9 /* ReaderView.swift */,
 				F6974F309DDA5292EFD3552E /* RemoteImage.swift */,
@@ -553,6 +556,7 @@
 				022CC72AC87520EA5F99DCC0 /* NetworkMonitor.swift in Sources */,
 				2EAAC49D2228B3DF5D21C44F /* Occasion.swift in Sources */,
 				C2C1FE0B6E21DA2D2C27655B /* PrintArchive.swift in Sources */,
+				7DC57542E0399B3C68B3DB7F /* PrintContext.swift in Sources */,
 				20CE5D5F6109F1FEBF26DB19 /* PrintResearch.swift in Sources */,
 				57DA8C2E183277105781BB57 /* PrintWardrobe.swift in Sources */,
 				284CC4E3F4C97E36BBE783E4 /* ProgrammeArt.swift in Sources */,
@@ -705,7 +709,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1797986786;
+				CURRENT_PROJECT_VERSION = 1797987681;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -785,7 +789,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1797986786;
+				CURRENT_PROJECT_VERSION = 1797987681;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;

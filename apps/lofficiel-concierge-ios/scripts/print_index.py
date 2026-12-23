@@ -3,7 +3,8 @@
 Usage: python3 scripts/print_index.py EXPORT_FOLDER YYYY-MM-DD
 Inputs are the hosted shelf with flattened year/season/hidden, one
 <slug>-look.json (page_number, extracted_text, spatial_tags) per edition,
-and garment-rows.json. No raw captions, names of wearers or boxes are saved.
+garment-rows.json and public-brands.json (the public fashion catalog with
+name and brand_aliases(alias_name)). No raw captions, names of wearers or boxes are saved.
 """
 import collections
 import datetime
@@ -82,7 +83,20 @@ def build(root, date):
                     printed[name][slug].add(n)
     def compact(data):
         return {name: {s: sorted(nn) for s, nn in data[name].items()} for name in names if name in data}
-    return dict(date=datetime.date.fromisoformat(date).isoformat(), books=shelf,
+    # Only public names, never business memberships or owner identifiers.
+    # Multiple catalog entries claiming a spelling are not a safe expansion.
+    catalog = read('public-brands')
+    if not catalog or len(catalog) >= 500:
+        raise ValueError('Check for a missing or capped public fashion catalog')
+    owners = collections.defaultdict(set)
+    for i, row in enumerate(catalog):
+        for name in [row['name']] + [a['alias_name'] for a in row['brand_aliases']]:
+            owners[key(name)].add(i)
+    aliases = {}
+    for spelling, ids in sorted(owners.items()):
+        targets = [key(catalog[i]['name']) for i in sorted(ids)]
+        aliases[spelling] = targets[0] if len(ids) == 1 and len(owners[targets[0]]) == 1 else None
+    return dict(date=datetime.date.fromisoformat(date).isoformat(), books=shelf, aliases=aliases,
                 printed=compact(printed), indexed=compact(indexed))
 
 
