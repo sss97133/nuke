@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { HeaderPopover } from '../../components/vehicle/HeaderPopover';
 import type { AuctionPulse } from './types';
+import type { relistedResult } from './relistedResult';
 import type { TimelineReadState } from './loadVehicleData';
 import { isAuctionPresentation, hasFreshAuctionFeed, AUCTION_FEED_FRESH_MS } from './buildAuctionPulse';
 import type { ContributionDay } from './useContributionDays';
@@ -47,7 +48,8 @@ export function selectProfileActivity(vehicleId: string, events: ActivityEvent[]
   return { live, latest, sourceAt: Number.isFinite(sourceTime) ? sourceAt : null };
 }
 
-export default function ProfileActivity({ vehicleId, events, pulse, days, readState, open, onToggle, onClose, boundaryRef }: {
+export default function ProfileActivity({ vehicleId, trackerClose, events, pulse, days, readState, open, onToggle, onClose, boundaryRef }: {
+  trackerClose?: ReturnType<typeof relistedResult>;
   vehicleId: string; events: ActivityEvent[]; pulse: AuctionPulse | null; days?: ContributionDay[]; readState?: TimelineReadState;
   open: boolean; onToggle: () => void; onClose: () => void; boundaryRef: React.RefObject<HTMLDivElement | null>;
 }) {
@@ -69,11 +71,16 @@ export default function ProfileActivity({ vehicleId, events, pulse, days, readSt
     return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', update); };
   }, [pulse?.end_date, pulse?.source_observed_at]);
   const activity = useMemo(() => selectProfileActivity(vehicleId, events, pulse, now, days ?? []), [vehicleId, events, pulse, now, days]);
-  const at = activity.latest?.event_date;
+  // A tracker can have a verified close on the linked car and no timeline of
+  // its own. Link to the actual listing, never to an empty day on the tracker.
+  const recorded = activity.latest?.event_date;
+  const result = trackerClose && !activity.live && Date.parse(trackerClose.at) <= now &&
+    (!recorded || Date.parse(trackerClose.at) > Date.parse(recorded)) ? trackerClose : null;
+  const at = result?.at ?? recorded;
   const incomplete = readState && Object.values(readState).some(state => state !== 'ready');
   const auction = auctionDiscussionUrl(activity.latest?.auctionUrl);
   const kind = activity.latest?.event_type;
-  const action = kind === 'bid' ? 'Bid' : kind === 'comment' ? (auction ? 'Auction post' : 'Comment') : 'Active';
+  const action = result ? 'Closed' : kind === 'bid' ? 'Bid' : kind === 'comment' ? (auction ? 'Auction post' : 'Comment') : 'Active';
   const label = activity.live ? 'Live' : at ? `${action} ${elapsedActivity(at, now)}` : incomplete ? 'Activity unavailable' : 'Activity undated';
   const utc = at && new Date(at).toISOString();
   const day = utc?.slice(0, 10);
@@ -89,7 +96,10 @@ export default function ProfileActivity({ vehicleId, events, pulse, days, readSt
         {activity.live ? <><h3>Live auction · {pulse?.platform}</h3>
           <p>Recorded close: <time dateTime={pulse?.end_date ?? undefined}>{pulse?.end_date}</time></p>
           {pulse?.listing_url && /^https:\/\//i.test(pulse.listing_url) && <a href={pulse.listing_url} target="_blank" rel="noreferrer">Open auction source ↗</a>}</>
-        : activity.latest ? <><h3>{activity.latest.title || activity.latest.event_type?.replace(/_/g, ' ') || 'Recorded activity'}</h3>
+        : result ? <><h3>{result.sold ? 'Sold' : 'Reserve not met'} · Bring a Trailer</h3>
+          <p>Auction closed · <time dateTime={result.at}>{result.on}</time></p>
+          <a href={result.url} target="_blank" rel="noopener noreferrer">Open auction source ↗</a>
+        </> : activity.latest ? <><h3>{activity.latest.title || activity.latest.event_type?.replace(/_/g, ' ') || 'Recorded activity'}</h3>
           <p><time dateTime={at}>{day}{auction && utc && ` · ${utc.slice(11, 19)} UTC`}</time></p>
           <a href={`/vehicle/${vehicleId}/day/${day}${search}`} onClick={onClose}>View this day’s evidence →</a>
         </> : <p>No dated activity is available in the visible records.</p>}

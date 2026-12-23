@@ -6,10 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({ vehicle: null as any, depth: [] as { dimension: string; value: unknown }[], depthLoads: 0,
   media: [] as string[], photoOpens: [] as unknown[], leadImageUrl: null as string | null, isMobile: false,
+  linkedPhoto: null as null | { vehicleId: string; url: string },
   facetEvidence: null as null | { citations: any[]; citedImages: any[] },
   galleryFilter: null as null | {field: string; label: string}, clear: vi.fn(),
   vehicleImages: [{ id: 'synthetic-unscreened', image_url: 'https://images.test/unscreened-gallery.jpg' }] }));
-vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicle: fixture.vehicle, vehicleId: 'synthetic-spec-card', leadImageUrl: fixture.leadImageUrl, heroMeta: null, vehicleImages: fixture.vehicleImages, galleryFilter: fixture.galleryFilter, setGalleryFilter: fixture.clear }) }));
+vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicle: fixture.vehicle, vehicleId: 'synthetic-spec-card', leadImageUrl: fixture.leadImageUrl, linkedPhoto: fixture.linkedPhoto, heroMeta: null, vehicleImages: fixture.vehicleImages, galleryFilter: fixture.galleryFilter, setGalleryFilter: fixture.clear }) }));
 vi.mock('./hooks/useVehicleImageEvidence', async original => ({
   ...await original<typeof import('./hooks/useVehicleImageEvidence')>(),
   useVehicleImageEvidence: () => ({ data: { complete: true, images: [
@@ -37,6 +38,7 @@ beforeEach(() => {
   fixture.depth = []; fixture.depthLoads = 0; fixture.media = []; fixture.photoOpens = [];
   fixture.galleryFilter = null; fixture.clear.mockReset(); fixture.isMobile = false;
   fixture.facetEvidence = null;
+  fixture.linkedPhoto = null;
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Real network forbidden'); }));
 });
 afterEach(async () => { if (root) await act(async () => root!.unmount()); host?.remove(); expect(globalThis.fetch).not.toHaveBeenCalled(); vi.unstubAllGlobals(); });
@@ -207,4 +209,25 @@ it('photo-read-status preserves existing render srcset, full-image load and orig
   expect([...host!.querySelectorAll('img')].every(image => image.style.objectFit === 'contain')).toBe(true);
   await imageEvent('load'); expect(host!.querySelectorAll('img')).toHaveLength(1); expect(host!.textContent).toBe('FILL');
   await act(async () => actualImage().dispatchEvent(new MouseEvent('click', { bubbles: true }))); expect(fixture.photoOpens).toEqual([url]);
+});
+
+it('links the selected history photograph to its own vehicle without opening the empty tracker gallery', async () => {
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  fixture.linkedPhoto = { vehicleId: car, url: 'https://images.test/selected-history.jpg' };
+  await client(null);
+  const target = host!.querySelector<HTMLAnchorElement>('.vp-linked-photo');
+  expect(target?.getAttribute('href')).toBe('/vehicle/' + car);
+  expect(target?.textContent).toContain('Photo from vehicle history');
+  expect(actualImage().src).toBe(fixture.linkedPhoto.url);
+  await imageEvent('error');
+  expect(host!.querySelector('.vp-linked-photo')).toBeNull();
+  expect(actualImage()).toBeNull();
+  expect(fixture.photoOpens).toEqual([]);
+});
+
+it('the current gallery takes precedence over a linked vehicle', async () => {
+  fixture.linkedPhoto = { vehicleId: 'other', url: 'https://images.test/elsewhere.jpg' };
+  await client('https://images.test/own.jpg');
+  expect(host!.querySelector('.vp-linked-photo')).toBeNull();
+  expect(actualImage().src).toBe('https://images.test/own.jpg');
 });
