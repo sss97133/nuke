@@ -1184,7 +1184,8 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       return query.maybeSingle().returns<Record<string, unknown> | null>();
     };
     // The in-process listing drain almost never replays a stored claim, so it goes straight to the insert:
-    // unique_observation (source, identifier, kind, hash) refuses a second copy and the 23505 branch below
+    // the hash covers the identifier (mode and capture id), so an equal hash is an equal unique_observation key
+    // (source, identifier, kind, hash). The index refuses a second copy and the 23505 branch below
     // answers with the stored row. Every other caller still reads first.
     const insertFirst = batchLookups !== null && retainedSourceId !== null && Boolean(input.source_identifier) &&
       input.extraction_method === RETAINED_INTERIOR_METHOD;

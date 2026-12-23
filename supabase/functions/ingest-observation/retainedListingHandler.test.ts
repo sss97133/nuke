@@ -59,7 +59,7 @@ async function run(scenario = "new", token = "test-key") {
         if (scenario !== "insert_missing") persisted.set(payload.content_hash,row);
         if (scenario === "insert_rejected") return respond({code:"23514",message:"rejected"},400);
         if (ambiguous) throw new DOMException("Signal timed out.", "TimeoutError");
-        return respond(row,201);
+        return respond({id:row.id},201);
       }
       const id = url.searchParams.get("id")?.slice(3);
       if (id) return respond([{id,vehicle_id:VID,source_id:sourceId,source_url:mc?"https://www.classic-carauction.com/auction-cars?auctionid=7309":"https://bringatrailer.com/listing/retained-fixture",
@@ -118,6 +118,10 @@ Deno.test("scheduled sixty-property drain uses real canonical selector/SDK/hash 
     completed: r.body.stored + r.replay.stored, new_claims: r.writes, replay_duplicates: r.replay.duplicates,
     input_lookups: r.body.input_lookups, replay_input_lookups: r.replay.input_lookups }));
   assert(parentReads === 60); // 30 distinct captures in each independent drain.
+  // Insert-first is only equal to reading by hash because the hash covers the identifier, which names the capture:
+  // 30 captures carrying the same two values stay 60 claims, each under its own identifier.
+  assert(r.persisted.size === 60 && new Set([...r.persisted.values()].map(o => o.source_identifier)).size === 60);
+  assert([...r.persisted.values()].every(o => o.source_identifier.endsWith(`:${o.source_observation_id}`)));
   // API requests: hash reads only for the 60 replayed claims, and 3 batched completions per drain.
   assert(r.calls.filter(c => c.method === "GET" && c.path.endsWith("vehicle_observations") && !c.parentRead).length === 60);
   assert(r.calls.filter(c => c.path.endsWith("finish_retained_listing_properties")).length === 6);

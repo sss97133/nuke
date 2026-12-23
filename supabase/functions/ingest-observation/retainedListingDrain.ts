@@ -6,7 +6,8 @@ export const RETAINED_LISTING_DRAIN_LIMIT = 120;
 const ADMISSION_CONCURRENCY = 2;
 /** A full scheduled batch may take one more 120-item claim in the same invocation. The bound is edge CPU
  * (2,000 ms per isolate), spent on the SDK client and per request. Two rounds with one shared client and
- * batched completion cost less than one round did with a client, hash read and completion call per item.
+ * batched completion cost less than one round did with a client, hash read and completion call per item
+ * in a local run (2026-12-23); the edge runtime itself is not yet measured.
  * Raise it only on measured isolate CPU (function_logs, event shutdown, cpu_time_used). */
 export const RETAINED_LISTING_DRAIN_ROUNDS = 2;
 /** Completions per finish_retained_listing_properties call (about 25 ms of Postgres time each). */
