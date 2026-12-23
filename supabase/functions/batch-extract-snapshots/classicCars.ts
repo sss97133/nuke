@@ -13,6 +13,8 @@ export function chassisNumber(raw: string | null, year: number | null, stockNumb
   const bare = (s: string) => s.replace(/[^A-Z0-9]/g, "").replace(/^0+/, "");
   if (stockNumber && bare(v) === bare(stockNumber.toUpperCase())) return null;
   if (/^0*[A-Z]{3}-?\d{3,5}$/.test(v) || /^0{5,}/.test(v) || /([A-Z])\1{3,}$/.test(v)) return null;
+  // Seventeen ones pass every length and check-digit test (27 of the first 3,406 pages re-read state them); a counting run is typed the same way.
+  if (/(.)\1{6,}/.test(v) || /^\d*1234567\d*$/.test(v)) return null;
   if (/^[A-HJ-NPR-Z0-9]{17}$/.test(v)) return v;
   if (year === null || year >= 1981) return null;
   return bare(v).length >= 5 && v.length < 17 ? v : null;

@@ -5,7 +5,7 @@ const html = await Deno.readTextFile(new URL("../extract-classiccars/fixtures/li
 
 Deno.test("a stock number, padding or a mask is not a chassis number", () => {
   for (const [v, y] of [["AMS38085", 1986], ["AAH-3813", 2006], ["AMS27415", 1949], ["0000000000CBL0454", 1986],
-    ["HS1-30L577AAAAAAA", 1979], ["18379XXXX", 1937], ["1Q87D6N511575", 1995], ["CMS062", 2022], ["TBD", 1965], ["", 1965], [null, 1965]] as const) {
+    ["HS1-30L577AAAAAAA", 1979], ["18379XXXX", 1937], ["1Q87D6N511575", 1995], ["CMS062", 2022], ["11111111111111111", 1936], ["12345671234567812", 1919], ["TBD", 1965], ["", 1965], [null, 1965]] as const) {
     assertEquals(chassisNumber(v, y), null, String(v));
   }
   assertEquals(chassisNumber("P-715064", 1960, "P715064"), null);
