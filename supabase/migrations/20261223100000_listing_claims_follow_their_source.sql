@@ -18,6 +18,17 @@
 -- Tables touched: retained_listing_follow_queue (new), a trigger on vehicles, functions, one cron job. fold_held_vin_pairs stops holding a pair
 -- for claims this fold carries.
 
+-- Section 5 replaces this body: refuse before any DDL if the live one is not the one it was built on
+DO $guard$
+DECLARE live text := md5(pg_get_functiondef('public.fold_held_vin_pairs(boolean,integer,uuid)'::regprocedure));
+BEGIN
+  IF live <> 'e5f9f517c093331b329acfba7bd58d30'
+     AND pg_get_functiondef('public.fold_held_vin_pairs(boolean,integer,uuid)'::regprocedure) NOT LIKE '%follow_retained_listing_source%' THEN
+    RAISE EXCEPTION 'fold_held_vin_pairs changed since 2026-12-22 (md5 %): rebuild this body on the live one', live;
+  END IF;
+END
+$guard$;
+
 SET lock_timeout = '3s';
 SET statement_timeout = '60s';
 
@@ -42,7 +53,8 @@ COMMENT ON TABLE public.retained_listing_follow_queue IS
   'One row per vehicle whose derived listing claims may sit apart from their source after a merge or an undo. Written by trigger on vehicles.merged_into_vehicle_id; drained by retained_listing_follow_tick(). moved = claims landed again on the source''s vehicle, refused = the claim guard said no, held = the source''s vehicle is not public.';
 
 -- 2. One vehicle ---------------------------------------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.follow_retained_listing_source(p_vehicle_id uuid, p_limit integer DEFAULT 200)
+CREATE OR REPLACE FUNCTION public.follow_retained_listing_source(p_vehicle_id uuid, p_limit integer DEFAULT 200,
+  p_deadline timestamptz DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -83,6 +95,8 @@ BEGIN
   LOOP
     IF NOT k.admits THEN v_held := v_held + 1; CONTINUE; END IF;
     IF v_moved >= p_limit THEN v_more := true; EXIT; END IF;
+    -- a slow vehicle hands the tick back; at least one claim is tried first, so every pass makes progress
+    IF p_deadline IS NOT NULL AND v_moved + v_refused > 0 AND clock_timestamp() >= p_deadline THEN v_more := true; EXIT; END IF;
     SELECT * INTO c FROM public.vehicle_observations WHERE id = k.id AND is_superseded = k.retired FOR UPDATE SKIP LOCKED;
     IF NOT FOUND THEN v_more := true; CONTINUE; END IF;
     BEGIN
@@ -134,7 +148,7 @@ BEGIN
                             'work_rows', v_queue, 'more', v_more, 'why', v_why);
 END
 $function$;
-COMMENT ON FUNCTION public.follow_retained_listing_source(uuid, integer) IS
+COMMENT ON FUNCTION public.follow_retained_listing_source(uuid, integer, timestamptz) IS
   'Lands each current derived listing claim on this vehicle again on the vehicle its source row now sits on (after a merge or an undo), through the claim guard, and supersedes the old row. Service role only.';
 
 -- 3. The edge: every merge path and every undo changes this one column ---------------------------------------------------
@@ -190,7 +204,7 @@ BEGIN
     EXIT WHEN NOT FOUND;
     n := n + 1;
     BEGIN
-      r := public.follow_retained_listing_source(q.vehicle_id, 40);   -- a larger vehicle comes back on the next pass
+      r := public.follow_retained_listing_source(q.vehicle_id, 40, t0 + make_interval(secs => p_budget_ms / 1000.0));   -- a larger vehicle comes back on the next pass
       UPDATE public.retained_listing_follow_queue
          SET moved = moved + (r ->> 'moved')::int, refused = (r ->> 'refused')::int, held = (r ->> 'held')::int,
              -- more to move: again on the next tick; more, but nothing moved (rows another session holds): three tries
@@ -215,20 +229,12 @@ $function$;
 COMMENT ON FUNCTION public.retained_listing_follow_tick(integer) IS
   'Drains retained_listing_follow_queue inside a time budget, new merges before the backfill. Pauses under load. Cron job retained-listing-follow.';
 
-REVOKE ALL ON FUNCTION public.follow_retained_listing_source(uuid, integer), public.queue_retained_listing_follow(),
+REVOKE ALL ON FUNCTION public.follow_retained_listing_source(uuid, integer, timestamptz), public.queue_retained_listing_follow(),
   public.retained_listing_follow_tick(integer) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.follow_retained_listing_source(uuid, integer), public.retained_listing_follow_tick(integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.follow_retained_listing_source(uuid, integer, timestamptz), public.retained_listing_follow_tick(integer) TO service_role;
 
 -- 5. Held-VIN pairs: a claim this fold carries no longer holds the merge ---------------------------------------------------
-DO $guard$
-DECLARE live text := md5(pg_get_functiondef('public.fold_held_vin_pairs(boolean,integer,uuid)'::regprocedure));
-BEGIN
-  IF live <> 'e5f9f517c093331b329acfba7bd58d30'
-     AND pg_get_functiondef('public.fold_held_vin_pairs(boolean,integer,uuid)'::regprocedure) NOT LIKE '%follow_retained_listing_source%' THEN
-    RAISE EXCEPTION 'fold_held_vin_pairs changed since 2026-12-22 (md5 %): rebuild this body on the live one', live;
-  END IF;
-END
-$guard$;
+-- (the drift guard on the live body is at the top of this file, before any DDL)
 
 CREATE OR REPLACE FUNCTION public.fold_held_vin_pairs(p_execute boolean DEFAULT false, p_max integer DEFAULT 10, p_after uuid DEFAULT NULL::uuid)
  RETURNS jsonb

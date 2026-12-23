@@ -174,6 +174,17 @@ SELECT pg_temp.ok('the duplicate has its two claims again, the survivor only its
 SELECT pg_temp.mergepair(1,2); SELECT retained_listing_follow_tick();
 SELECT pg_temp.ok('merge after undo: no key collision, all four claims on the survivor', pg_temp.claims(1)=4 AND pg_temp.matched(1)=4 AND pg_temp.claims(2)=0);
 
+-- 3b. and undone once more: the merge journal names a row the fold has since re-pointed; the end state is the same as after the first undo
+SELECT unmerge_vehicle((SELECT id FROM vehicle_merge_proposals WHERE duplicate_vehicle_id=pg_temp.v(2)),'contract test'); SELECT retained_listing_follow_tick();
+SELECT pg_temp.ok('undo after a second merge: each vehicle has its own two claims', pg_temp.claims(2)=2 AND pg_temp.matched(2)=2 AND pg_temp.claims(1)=2 AND pg_temp.matched(1)=2
+ AND NOT EXISTS (SELECT 1 FROM vehicle_observations o JOIN vehicle_observations p ON p.id=o.source_observation_id WHERE NOT o.is_superseded AND o.vehicle_id<>p.vehicle_id));
+
+-- 3c. a deadline already past still tries one claim, says there is more, and the next pass finishes
+SELECT pg_temp.listing(20,30); SELECT pg_temp.mergepair(19,20);
+SELECT pg_temp.ok('past its deadline a vehicle moves one claim and comes back', (SELECT (r->>'moved')::int=1 AND (r->>'more')::boolean FROM follow_retained_listing_source(pg_temp.v(20),40,clock_timestamp()-interval '1 second') r));
+SELECT retained_listing_follow_tick();
+SELECT pg_temp.ok('and the rest lands on the next pass', pg_temp.claims(19)=2 AND pg_temp.matched(19)=2);
+
 -- 4a. work not finished yet moves with its source
 SELECT pg_temp.listing(4,3);
 UPDATE retained_listing_property_work SET status='pending', observation_id=NULL, completed_at=NULL WHERE source_observation_id=pg_temp.v(1003) AND property_id=pg_temp.v(902);
@@ -212,7 +223,7 @@ SELECT pg_temp.ok('and its claims land on the holder', pg_temp.claims(13)=2 AND 
 -- 6. grants
 SELECT pg_temp.ok('closed to anon and authenticated', NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon','authenticated']) r WHERE
  has_table_privilege(r,'public.retained_listing_follow_queue','SELECT,INSERT,UPDATE,DELETE')
- OR has_function_privilege(r,'public.follow_retained_listing_source(uuid,integer)','EXECUTE') OR has_function_privilege(r,'public.retained_listing_follow_tick(integer)','EXECUTE')
+ OR has_function_privilege(r,'public.follow_retained_listing_source(uuid,integer,timestamptz)','EXECUTE') OR has_function_privilege(r,'public.retained_listing_follow_tick(integer)','EXECUTE')
  OR has_function_privilege(r,'public.fold_held_vin_pairs(boolean,integer,uuid)','EXECUTE')));
 SELECT pg_temp.ok('every superseded claim names a successor with the same value', NOT EXISTS (SELECT 1 FROM vehicle_observations o LEFT JOIN vehicle_observations n ON n.id=o.superseded_by
  WHERE o.extraction_method='retained_listing_property_projection_v1' AND o.is_superseded AND n.structured_data IS DISTINCT FROM o.structured_data));
