@@ -28,6 +28,10 @@ $mark$;
         SELECT v.id car,e.id appearance,e.source_listing_id post,e.source_url url,e.current_price amount,
           e.event_status status,e.ended_at,e.metadata->>'observation_id' report,
           e.metadata->'removal' gone,src.observation_source_id publisher,
+          -- The removal sweep also advances the source and board clocks for
+          -- a 403. Only show a later sighting for a successful revisit.
+          e.metadata->>'last_checked_at'=e.metadata->>'source_observed_at'
+            AND (NOT (e.metadata?'last_check_status') OR e.metadata->'last_check_status'='200'::jsonb) revisit_ok,
           CASE WHEN e.metadata->>'source_observed_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?(Z|[+]00:00)$'
                  AND pg_input_is_valid(e.metadata->>'source_observed_at','timestamptz')
                THEN (e.metadata->>'source_observed_at')::timestamptz END checked
@@ -92,7 +96,8 @@ $mark$;
           CASE WHEN a.status='ended' THEN jsonb_build_object('qualification',jsonb_build_object(
               'role','Last observed ask','limitation','The ad was removed. Sale outcome unknown.')) ELSE '{}'::jsonb END,
         'header_form',jsonb_build_object('kind','classified_ask','method','craigslist_ask_v1',
-          'vehicle_id',a.car,'event_id',a.appearance,'post_id',a.post,'url',a.url,'checked_at',a.checked,
+          'vehicle_id',a.car,'event_id',a.appearance,'post_id',a.post,'url',a.url,
+          'checked_at',CASE WHEN a.status='ended' OR a.revisit_ok THEN a.checked ELSE a.observed_at END,
           'status',CASE WHEN a.status='ended' THEN 'removed' ELSE 'seen' END,
           'http_status',a.gone->'http_status','reports',(
              SELECT jsonb_agg(jsonb_build_object('id',h.id,'observed_at',h.observed_at,'amount',h.amount)

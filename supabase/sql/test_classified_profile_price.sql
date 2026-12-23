@@ -104,6 +104,20 @@ BEGIN
   ASSERT jsonb_array_length(h#>'{header_form,reports}')=2 AND h#>>'{header_form,reports,1,amount}'='6500';
   ASSERT h#>'{header_form,http_status}'='null' AND h#>'{price,qualification}' IS NULL;
 
+  ASSERT (h#>>'{header_form,checked_at}')::timestamptz=checked::timestamptz;
+  -- The 403 writer stamps both clocks while retaining the price and
+  -- observation. Keep the price history, never date it to that attempt.
+  FOREACH changed IN ARRAY ARRAY[
+      jsonb_set(live,'{events,0,metadata,last_check_status}','403'),
+      jsonb_set(live,'{events,0,metadata,last_check_status}','"403"'),
+      jsonb_set(live,'{events,0,metadata,last_checked_at}','"2025-12-01"'),
+      live #- '{events,0,metadata,last_checked_at}'] LOOP
+    PERFORM set_config('test.episode',changed::text,true);
+    h:=public.vehicle_profile_read(car)#>'{sections,0}';
+    ASSERT h#>>'{header_form,status}'='seen' AND jsonb_array_length(h#>'{header_form,reports}')=2;
+    ASSERT (h#>>'{header_form,checked_at}')::timestamptz=(receipt->>'observed_at')::timestamptz;
+  END LOOP;
+
   PERFORM set_config('test.episode',gone::text,true);
   h:=public.vehicle_profile_read(car)#>'{sections,0}';
   ASSERT h#>>'{header_form,status}'='removed' AND h#>>'{header_form,http_status}'='410';

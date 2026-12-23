@@ -23,7 +23,7 @@ BEGIN
   IF strpos(before_body,'-- craigslist_ask_v1.')=0 AND strpos(before_body,last_line)=0 THEN RETURN; END IF;
   addition := substr(before_body,strpos(before_body,marker)+length(marker),
                     strpos(before_body,last_line)+length(last_line)-strpos(before_body,marker)-length(marker));
-  IF md5(addition)<>'d298cc25276e3ef7f80c7741b262bb28' OR
+  IF md5(addition)<>'3e4f27e6a269f503c5faa04d8492d7e0' OR
      length(before_body)-length(replace(before_body,addition,''))<>length(addition)
   THEN RAISE EXCEPTION 'Classified history reader changed, recheck rollback'; END IF;
   next_body := replace(before_body,addition,'');
