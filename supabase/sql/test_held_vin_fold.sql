@@ -35,7 +35,9 @@ CREATE TABLE public.vehicle_events (id bigserial PRIMARY KEY, vehicle_id uuid RE
   event_status text, ended_at timestamptz, final_price numeric, seller_identifier text, metadata jsonb);
 CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid REFERENCES public.vehicles(id), user_id uuid, role text, is_active boolean);
 CREATE TABLE public.vehicle_observations (id bigserial PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), kind text,
-  observed_at timestamptz DEFAULT now(), content_text text, structured_data jsonb, is_superseded boolean DEFAULT false);
+  observed_at timestamptz DEFAULT now(), content_text text, structured_data jsonb, is_superseded boolean DEFAULT false, source_observation_id uuid,
+  source_vin text, source_vin_taxonomy_revision_id uuid, source_vehicle_event_id uuid, source_comment_id uuid, source_snapshot_id uuid,
+  extraction_method text);
 CREATE TABLE public.merge_proposals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_a_id uuid NOT NULL REFERENCES public.vehicles(id), vehicle_b_id uuid NOT NULL REFERENCES public.vehicles(id),
   detection_source text NOT NULL, ai_decision text NOT NULL CHECK (ai_decision IN ('MERGE', 'SKIP', 'REVIEW')), ai_confidence numeric,
   ai_reasoning text, preferred_primary text CHECK (preferred_primary IN ('A', 'B')), evidence jsonb,
@@ -90,6 +92,7 @@ BEGIN
 END $$;
 
 \ir ../migrations/20261223030000_fold_held_vin_pairs.sql
+\ir ../migrations/20261223060000_held_vin_fold_keeps_claims.sql
 RESET statement_timeout;
 RESET lock_timeout;
 
@@ -171,6 +174,14 @@ CREATE TEMP TABLE before AS SELECT md5(string_agg(x::text, '|' ORDER BY id)) AS 
 SELECT pg_temp.ok('dry run sees the approved pairs', (fold_held_vin_pairs() ->> 'approved_seen')::int = 4);
 SELECT pg_temp.ok('dry run writes nothing', (SELECT count(*) FROM vehicle_merge_proposals) = 1
   AND (SELECT h FROM before) = (SELECT md5(string_agg(x::text, '|' ORDER BY id)) FROM vehicles x));
+-- 1 carries a claim derived from its listing, 6 one from a snapshot: neither can follow a merge, so both pairs wait
+-- until the claim is withdrawn.
+INSERT INTO vehicle_observations (vehicle_id, kind, source_observation_id) VALUES (pg_temp.v(101), 'specification', gen_random_uuid());
+INSERT INTO vehicle_observations (vehicle_id, kind, source_snapshot_id) VALUES (pg_temp.v(106), 'specification', gen_random_uuid());
+SELECT pg_temp.ok('a vehicle holding derived claims is held back', fold_held_vin_pairs() -> 'skipped' @>
+  jsonb_build_array(jsonb_build_object('listed', pg_temp.v(101), 'why', 'holds derived claims'),
+                    jsonb_build_object('listed', pg_temp.v(106), 'why', 'holds derived claims')));
+UPDATE vehicle_observations SET is_superseded = true WHERE source_observation_id IS NOT NULL OR source_snapshot_id IS NOT NULL;
 CREATE TEMP TABLE run AS SELECT fold_held_vin_pairs(true, 50) AS j;
 SELECT pg_temp.ok('execute merges 1 and 6 only', (SELECT array_agg(right(id::text, 3)::int ORDER BY id) FROM vehicles
   WHERE merged_into_vehicle_id IS NOT NULL) = ARRAY[101, 106] AND (SELECT jsonb_array_length(j -> 'merged') FROM run) = 2);
