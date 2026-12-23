@@ -13,7 +13,8 @@ export interface Criteria {
 }
 export interface Listing {
   vehicle_id: string; year: number | null; make: string | null; model: string | null; trim: string | null;
-  city: string | null; state: string | null; latitude: number | null; longitude: number | null;
+  city: string | null; state: string | null; listing_location?: string | null;
+  latitude: number | null; longitude: number | null;
   mileage: number | null; primary_image_url: string | null; listing_url: string; discovery_source: ClassifiedSource;
   listing_started_at: string | null; listing_clock_source: string; display_price: number; asking_price: number;
   price_source: string; last_recorded_at: string; native_listing_id: string; listing_event_id: string; listing_status: string;
