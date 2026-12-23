@@ -2,7 +2,7 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import { aspectFilterFor, yearAspect } from "./browseApi.ts";
 import { tallyZip3, zip3Of, censusRow, pickupFilter } from "./browseCensus.ts";
-import { classifySeller, fullSizeImage, imagesOf, itemPagePhotos, linkVin, tierOfYear, toLanding, vinOf } from "./browseMap.ts";
+import { classifySeller, fullSizeImage, imagesOf, itemPagePhotos, labelledVin, linkVin, tierOfYear, toLanding, vinOf } from "./browseMap.ts";
 import { sweep } from "./browseSweep.ts";
 import { htmlToText } from "../_shared/htmlToText.ts";
 
@@ -134,4 +134,17 @@ Deno.test("census: ZIP prefix tally, filter and row", () => {
   assertEquals(pickupFilter("89101"), "deliveryOptions:{SELLER_ARRANGED_LOCAL_PICKUP},pickupCountry:US,pickupPostalCode:89101,pickupRadius:100,pickupRadiusUnit:mi");
   const row = censusRow("src", { as_of: "2026-10-20T00:00:00.000Z", total: 10, makes: { Ford: 4 }, years: { "1969": 2 }, vintage: { total: 2, read: 2, by_zip3: { "891": 2 }, skipped: null }, local_pickup: {}, calls: 3 });
   assertEquals([row.universe_active, row.by_category.vintage_le_1991, row.raw_response.vintage_by_zip3["891"]], [10, 2, 2]);
+});
+
+Deno.test("a VIN printed under the dealer label is read only when the VIN field is empty and the text gives one", () => {
+  const text = "Drivetrain: Rear Wheel Drive\nVehicle Original VIN : WP0ZZZ91ZDS100001\nVehicle Description\nVehicle Original VIN : WP0ZZZ91ZDS100001";
+  assertEquals(labelledVin(text), { vin: "WP0ZZZ91ZDS100001", modern: true });
+  assertEquals(labelledVin(text + "\nVehicle Original VIN : WP0ZZZ91ZDS100002").vin, null);
+  assertEquals(labelledVin("donor VIN WP0ZZZ91ZDS100001").vin, null);
+  assertEquals(labelledVin("Vehicle Original VIN : 9113101234").vin, null);
+  assertEquals(labelledVin("Vehicle Original VIN : 11111111111111111").vin, null);
+  const at = (aspects: { name: string; value: string }[]) => toLanding({ ...item, description: text, localizedAspects: [{ name: "Year", value: "1983" }, ...aspects] } as any, (h) => h)!;
+  assertEquals(at([]).vin.vin, "WP0ZZZ91ZDS100001");
+  assertEquals(at([]).obsFields.vin, "WP0ZZZ91ZDS100001");
+  assertEquals(at([{ name: "VIN", value: "WP0ZZZ91ZDS199999" }]).vin.vin, "WP0ZZZ91ZDS199999");
 });
