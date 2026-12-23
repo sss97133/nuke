@@ -47,7 +47,7 @@ Deno.test("the newest lot speaks, and two chassis numbers stop everything", () =
 
 // deno-lint-ignore no-explicit-any
 function fakeDb(car: any, holder: string | null) {
-  const q = (data: unknown) => { const r = { data, error: null }; const p: any = { eq: () => p, neq: () => p, limit: () => Promise.resolve(r), maybeSingle: () => Promise.resolve(r) }; return p; }; // deno-lint-ignore-line no-explicit-any
+  const q = (data: unknown) => { const r = { data, error: null }; const p: any = { eq: () => p, neq: () => p, or: () => p, limit: () => Promise.resolve(r), maybeSingle: () => Promise.resolve(r) }; return p; }; // deno-lint-ignore-line no-explicit-any
   return { from: () => ({ select: (c: string) => c === "id" ? q(holder ? [{ id: holder }] : []) : q(car) }) };
 }
 const blank = { id: "v", vin: null, engine_type: null, transmission: null, mileage: null };

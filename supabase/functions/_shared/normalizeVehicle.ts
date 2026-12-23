@@ -5,6 +5,7 @@
  * Usage:
  *   import { normalizeMake, normalizeVehicleFields } from "../_shared/normalizeVehicle.ts";
  */
+import { vinCheckDigitOk } from './batAuctionRecord.ts';
 
 /** Canonical make names. Keys are lowercase aliases → values are canonical display forms. */
 const MAKE_ALIASES: Record<string, string> = {
@@ -321,9 +322,24 @@ const VIN_LEAD_LABEL = /^(?:(?:vin|chassis|frame|serial|car)\s*(?:no\b\.?|number
 const VIN_TRAIL_LABEL = /\s*\b(?:engine|eng\.|motor|body|gearbox|transmission|coachwork|chassis|frame|registration|reg\.)\b.*$/i;
 
 /**
+ * A 17-character VIN printed with the letter O: the standard has no O, so each one is a zero ("WPOZZZ99ZXS698062" on
+ * Bonhams lots is WP0ZZZ99ZXS698062). Taken only when the check digit passes, or when a European number (S to Z) shows
+ * it has none: the filler ZZZ in positions 4 to 6, or a letter other than X in position 9. The caller keeps the printed
+ * text as testimony. I and Q stay invalid: state-assigned numbers really use the letter I.
+ */
+function zeroForLetterO(printed: string): string | null {
+  const vin = printed.replace(/O/g, '0');
+  if (!/^[A-HJ-NPR-Z0-9]{13}[0-9]{4}$/.test(vin)) return null;
+  // Porsche's plant code (position 11) is a letter: a digit there ("WPOZZZ99ZR5310691") is a second misprint.
+  if (/^WP[01].{7}[0-9]/.test(vin)) return null;
+  return vinCheckDigitOk(vin) || /^[S-Z][A-Z][A-Z0-9](?:ZZZ|.{5}[A-WYZ])/.test(vin) ? vin : null;
+}
+
+/**
  * Normalize a VIN or chassis number: drop a leading label ("Chassis no.", "No."), cut at a following label ("Engine no."),
  * remove separators (space, dash, dot, slash), uppercase. Never deletes letters: a value with anything else left
- * (words, "|", "$") is not a chassis number and returns null, and a 17-character VIN holding I, O or Q is invalid.
+ * (words, "|", "$") is not a chassis number and returns null, and a 17-character VIN holding I or Q is invalid. A
+ * printed O in one is a zero (see zeroForLetterO).
  * Returns null for invalid/placeholder values.
  */
 export function normalizeVin(vin: string | null | undefined): string | null {
@@ -333,7 +349,7 @@ export function normalizeVin(vin: string | null | undefined): string | null {
   if (!/^[A-Z0-9]+$/.test(cleaned)) return null;
   // VINs are 17 chars for modern, 6-13 for classics
   if (cleaned.length < 6 || cleaned.length > 17) return null;
-  if (cleaned.length === 17 && /[IOQ]/.test(cleaned)) return null;
+  if (cleaned.length === 17 && /[IOQ]/.test(cleaned)) return zeroForLetterO(cleaned);
   // Reject obvious placeholders
   if (/^[0]+$/.test(cleaned) || /^[X]+$/i.test(cleaned) || cleaned === 'UNKNOWN') return null;
   return cleaned;
