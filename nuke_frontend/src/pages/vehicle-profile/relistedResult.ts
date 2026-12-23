@@ -5,6 +5,7 @@ import { auctionSourceUrlVariants } from './buildAuctionPulse';
 
 const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const uuid = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
+const commentId = (id: unknown): id is string => typeof id === 'string' && /^[1-9][0-9]{1,18}$/.test(id);
 const wholeAmount = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x > 0;
 const clock = (x: unknown) => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(x)
   ? Date.parse(x) : NaN;
@@ -25,10 +26,9 @@ function reserveHistory(
   miss: unknown, evidence: Record<string, unknown>, url: string, on: string,
   price: number, posted: number, seen: number, readAt: number,
 ) {
-  const comment = (id: unknown): id is string => typeof id === 'string' && /^[1-9][0-9]{1,18}$/.test(id);
   if (!record(miss) || miss.reported !== 'reserve_not_met' || miss.currency !== 'USD' ||
       !wholeAmount(miss.amount) || miss.amount >= price ||
-      !comment(miss.comment_id) || !comment(evidence.comment_id) || miss.comment_id === evidence.comment_id ||
+      !commentId(miss.comment_id) || !commentId(evidence.comment_id) || miss.comment_id === evidence.comment_id ||
       !uuid(miss.observation_id) || !uuid(evidence.page_observation_id) ||
       new Set([miss.observation_id,evidence.observation_id,evidence.page_observation_id]).size !== 3) return null;
   const end = clock(evidence.ended_at);
@@ -67,12 +67,13 @@ export function relistedResult(
     auction_event_id, source_checked_at } = form.evidence;
   // A direct receipt has one subject. The two-record relisting rule still
   // requires a distinct tracker and can carry an earlier sale.
+  const nativeBid = form.evidence.binding === 'bat_relisted_native_bid_v1';
   const accepted = form.evidence.binding === 'bat_after_reserve_v1';
   const direct = accepted || form.evidence.binding === 'bat_direct_terminal_v1';
   if (!accepted && form.reserve_result !== undefined) return null;
   if (direct) {
     if (vehicle.id !== car || tracker !== undefined || form.prior_sale !== undefined) return null;
-  } else if (form.evidence.binding !== undefined || !uuid(tracker) || car === tracker ||
+  } else if ((!nativeBid && form.evidence.binding !== undefined) || !uuid(tracker) || car === tracker ||
       (vehicle.id !== car && vehicle.id !== tracker)) return null;
   if (!uuid(car) || !uuid(observation_id) || !uuid(auction_event_id) || typeof post !== 'string' || !/^[1-9]\d{3,}$/.test(post) ||
       typeof url !== 'string' || !/^https:\/\/bringatrailer\.com\/listing\/[a-z0-9-]+$/.test(url)) return null;
@@ -88,9 +89,15 @@ export function relistedResult(
   const price = head.price;
   const sold = reported === 'sold';
   const method: 'sold' | 'bid' = sold ? 'sold' : 'bid';
+  // A relisted bid may have a different currency from the earlier sale.
+  // Only the venue's identified closing comment can supply that unit.
+  const foreign = currency === 'GBP' || currency === 'EUR';
+  const bidReport = nativeBid && commentId(form.evidence.comment_id)
+    ? url + '/#comment-' + form.evidence.comment_id : null;
+  if (nativeBid && (sold || !foreign || !bidReport)) return null;
   const expectedKind = direct ? (sold ? 'reported_sale' : 'reported_unsuccessful') : reported;
   if ((!sold && reported !== 'reserve_not_met') || result_kind !== expectedKind || !wholeAmount(amount) ||
-      !(currency === 'USD' || (direct && (currency === 'GBP' || currency === 'EUR'))) ||
+      !(currency === 'USD' || ((direct || nativeBid) && foreign)) ||
       price.value !== amount || price.unit !== currency || price.observed_at !== at || price.source?.kind !== 'listing' ||
       price.source.method !== method || price.source.url !== url || price.source.label !== 'Bring a Trailer' ||
       (pulse && exact.includes(pulse.listing_url) && (pulse.current_bid ?? 0) > amount)) return null;
@@ -110,7 +117,7 @@ export function relistedResult(
   }
   const prior = priorSale(form.prior_sale, url, on);
   if (form.prior_sale !== undefined && (!prior || sold || vehicle.id !== car)) return null;
-  return { car, url, on, at: new Date(close).toISOString(), sold, currency, prior, history, priceEvent: { kind: method, on } };
+  return { car, url, on, at: new Date(close).toISOString(), sold, currency, prior, history, bidReport, priceEvent: { kind: method, on } };
 }
 
 const cabUrl = /^https:\/\/carsandbids\.com\/auctions\/([a-zA-Z0-9]{8})\/[a-zA-Z0-9-]+$/;
