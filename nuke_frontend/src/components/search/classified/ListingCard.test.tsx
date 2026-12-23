@@ -49,6 +49,51 @@ afterEach(async () => {
 });
 
 describe('browsing a classified gallery', () => {
+  it('keeps the previous picture while loading and numbers only the photo on screen', async () => {
+    read.mockResolvedValue(album(4));
+    await mount();
+    const cover = image();
+    const counter = () => document.querySelector('.cb-pager span')!;
+    const link = () => document.querySelector('.cb-open-photo')!;
+    await act(async () => { cover.dispatchEvent(new Event('load')); });
+    await open('View gallery');
+    expect(counter().textContent).toBe('Loading…');
+    expect(link().getAttribute('aria-busy')).toBe('true');
+    expect(document.querySelector('.cb-last')).toBe(cover);
+    const second = image();
+    await open('Next photo');
+    expect(image().src).toBe(pic(3));
+    await act(async () => { second.dispatchEvent(new Event('load')); });
+    expect(counter().textContent).toBe('Loading…');
+    expect(document.querySelector('.cb-last')).toBe(cover);
+    await act(async () => { image().dispatchEvent(new Event('load')); });
+    expect(counter().textContent).toBe('3 / 4');
+    expect(link().getAttribute('aria-busy')).not.toBe('true');
+    expect(document.querySelector('.cb-last')).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns to the visible photo immediately when reversing or losing a request', async () => {
+    read.mockResolvedValue(album(4));
+    await mount();
+    await act(async () => { image().dispatchEvent(new Event('load')); });
+    await swipe(80,230);
+    const counter = () => document.querySelector('.cb-pager span')?.textContent;
+    expect(counter()).toBe('Loading…');
+    await open('Next photo');
+    expect(image().src).toBe(pic(1));
+    expect(counter()).toBe('1 / 4');
+    await open('Next photo');
+    await act(async () => { image().dispatchEvent(new Event('error')); });
+    expect(image().src).toBe(pic(1));
+    expect(counter()).toBe('1 / 3');
+    await open('Next photo');
+    expect(image().src).toBe(pic(3));
+    await act(async () => { image().dispatchEvent(new Event('load')); });
+    expect(counter()).toBe('2 / 3');
+    expect(document.querySelector<HTMLAnchorElement>('.cb-links a')?.href).toBe(page);
+  });
+
   it('keeps a long gallery on the card with one bounded read on demand', async () => {
     read.mockImplementation(async (_id, _fields, options) => album(28).slice(0,options.maxRows));
     await mount();
@@ -59,6 +104,7 @@ describe('browsing a classified gallery', () => {
     expect(read).toHaveBeenCalledWith('vehicle', expect.stringContaining('image_url'),
       {maxRows:32, count:false, timeoutMs:7500, includeMismatchFilter:true});
     expect(image().src).toBe(pic(2));
+    await act(async () => { image().dispatchEvent(new Event('load')); });
     expect(document.querySelector('.cb-pager span')?.textContent).toBe('2 / 28');
     for (let n=3; n<=28; n++) {
       await open('Next photo');

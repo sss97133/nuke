@@ -30,6 +30,9 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
   const [at,setAt] = useState(0);
   const [status,setStatus] = useState<'idle'|'busy'|'ready'|'error'>('idle');
   const current = pictures[at];
+  // A swipe can advance the request several times before a photo arrives.
+  // The number describes the displayed image, never the pending request.
+  const loading = pictures.length > 1 && current !== shown;
   const touch = useRef<{x:number;y:number} | null>(null);
   const failed = useRef(new Set<string>());
   const inFlight = useRef(false);
@@ -82,8 +85,8 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
       const dx = e.changedTouches[0].clientX - start.x, dy = e.changedTouches[0].clientY - start.y;
       if (Math.abs(dx) > 48 && Math.abs(dx) > 2 * Math.abs(dy)) move(dx > 0 ? -1 : 1);
     }}>
-    <Link className="cb-open-photo" to={'/vehicle/' + row.vehicle_id} aria-label={'Open ' + title}>
-      {current && shown && current !== shown && <img className="cb-last" width={1200} height={900} src={shown} alt="" aria-hidden referrerPolicy="no-referrer"/>}
+    <Link className="cb-open-photo" aria-busy={loading} to={'/vehicle/' + row.vehicle_id} aria-label={'Open ' + title}>
+      {current && shown && current !== shown && <img key={shown} className="cb-last" width={1200} height={900} src={shown} alt="" aria-hidden referrerPolicy="no-referrer"/>}
       {current ? reveal && <img key={current} width={1200} height={900} alt={title} decoding="async" referrerPolicy="no-referrer"
         {...(first ? { fetchpriority:'high' } : {})}
         loading={first || at>0 || !!shown ? 'eager' : 'lazy'} src={current} onLoad={() => setShown(current)} onError={() => {
@@ -95,7 +98,7 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
     </Link>
     {pictures.length > 1 ? <div className="cb-pager">
       <button aria-label={'Previous photo of ' + title} onClick={() => move(-1)}><ChevronLeft size={18}/></button>
-      <span aria-live="polite">{at+1} / {pictures.length}</span>
+      <span role="status">{loading ? 'Loading…' : (at+1) + ' / ' + pictures.length}</span>
       <button aria-label={'Next photo of ' + title} onClick={() => move(1)}><ChevronRight size={18}/></button>
     </div> : status === 'ready' ? <Link className="cb-photo-label" to={'/vehicle/' + row.vehicle_id}>View record</Link>
       : <button className="cb-photo-label" onClick={() => void more(1)} disabled={status==='busy'}
