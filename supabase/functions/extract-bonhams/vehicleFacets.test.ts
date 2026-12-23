@@ -125,3 +125,10 @@ Deno.test('Bonhams Goodwood fixture lot_31857_269.html yields XK140 / SE / Conve
   const parsed = parseBonhamsName(rawTitle);
   equal([parsed.year, parsed.make, parsed.series, parsed.trim, parsed.body_style], [1956, 'Jaguar', 'XK140', 'SE', 'Convertible']);
 });
+
+Deno.test('parseBonhamsName cuts a labelled VIN of any length out of the model', () => {
+  equal(parseBonhamsName('2001 BMW Z8 VIN. AAAAA00000AA00001').model, 'Z8');
+  equal(parseBonhamsName('1967 Alfa Romeo Duetto Spider VIN. AR000001 Engine no. AR0002').model, 'Duetto Spider');
+  equal(parseBonhamsName('1972 Ferrari Dino 246 GTVIN. 00001').model, 'Dino 246 GT');
+  equal(parseBonhamsName('1930 Marmon Vinson Roadster').model, 'Vinson Roadster');
+});

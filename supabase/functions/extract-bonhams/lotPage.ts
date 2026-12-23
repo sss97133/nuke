@@ -83,6 +83,10 @@ export function parseBonhamsName(name: string): ParsedTitle {
     cleanTitle = cleanTitle.slice(0, cleanTitle.indexOf(serialInName[0])).trim();
   }
 
+  // Strip "VIN. <number>" when the number is not a 17-character VIN (pre-1981 cars, short or masked numbers), and all after it
+  const shortVin = cleanTitle.search(/[\s,(]*VIN(?:\s*no)?\s*[.:]+\s*(?=[A-Z0-9*\/-]*\d)[A-Z0-9*\/-]{4,}/i);
+  if (shortVin > 0) cleanTitle = cleanTitle.slice(0, shortVin).trim();
+
   // Extract year (4 digits 1880-2030)
   const yearMatch = cleanTitle.match(/\b(1[89]\d{2}|20[0-3]\d)\b/);
   const year = yearMatch ? parseInt(yearMatch[0], 10) : null;
