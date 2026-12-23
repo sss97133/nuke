@@ -18,7 +18,7 @@ function lotId(url: string | null): string | null {
 
 export type SharedPhoto = { image_id: string; url: string; sequence: number; counterpart_sequence: number };
 export type PinnedGallery = {
-  counterpart: { url: string; photos: string[] } | null;
+  counterpart: { url: string; photos: string[]; citedSerial?: boolean } | null;
   expected?: SharedPhoto[];
 };
 
@@ -28,13 +28,24 @@ export type PinnedGallery = {
 // account for a missing photo. Preserve the existing photo's attribution.
 function recordAppearance(
   row: any, url: string, other: PinnedGallery["counterpart"],
-  current: Map<string, number>, shared: SharedPhoto[], owner: string,
+  current: Map<string, number>, shared: SharedPhoto[], owner: string, alternates: Set<string>,
 ) {
   const pos = current.get(url);
-  if (!pos || row.image_url !== url || row.is_superseded || row.superseded_by || row.is_duplicate ||
+  if (!pos || row.is_superseded || row.superseded_by || row.is_duplicate ||
       row.eligible !== true || row.is_approved !== true || row.redaction_level !== "none" ||
       row.imported !== "cars_and_bids" || row.listing !== row.discovery || !row.id) throw Error("Unverified retained C&B photo");
   const index = other?.photos.indexOf(url) ?? -1;
+  if (row.image_url !== url) {
+    // The historical API and DOM separately retained the 80 and 70
+    // quality encodings. Neither can stand in for the other. An extra
+    // encoding must agree on every attribution and eligibility check.
+    const path = "https://media.carsandbids.com/cdn-cgi/image/width=2080,quality=";
+    if (!other?.citedSerial || index + 1 !== pos || row.listing !== other.url ||
+        !url.startsWith(path + "70/") || row.image_url !== path + "80/" + url.slice(path.length + 3) ||
+        alternates.has(url)) throw Error("Conflicting retained C&B rendition");
+    alternates.add(url);
+    return false;
+  }
   if (index < 0 && row.listing === owner) return;
   if (!other || row.listing !== other.url || index < 0) throw Error("Conflicting retained C&B gallery attribution");
   shared.push({ image_id: row.id, url, sequence: pos, counterpart_sequence: index + 1 });
@@ -68,6 +79,7 @@ export async function saveCabGallery(
     // render prevents a duplicate, even if superseded. Only active rows with
     // unambiguous attribution to this exact case-sensitive lot count as landed.
     const shared: SharedPhoto[] = [];
+    const alternates = new Set<string>();
     const sequence = new Map<string, number>();
     if (pinned) {
       if (archive || gallery.size !== images.length || claimed !== gallery.size || !claimed ||
@@ -95,8 +107,8 @@ export async function saveCabGallery(
         const key = cabPhotoKey(row.image_url);
         if (!gallery.has(key)) continue;
         if (pinned) {
+          if (recordAppearance(row, gallery.get(key)!, pinned.counterpart, sequence, shared, listingUrl, alternates) === false) continue;
           if (!missing.has(key)) throw Error("Ambiguous retained C&B image key");
-          recordAppearance(row, gallery.get(key)!, pinned.counterpart, sequence, shared, listingUrl);
           attributed.add(key);
         }
         missing.delete(key);
@@ -114,6 +126,8 @@ export async function saveCabGallery(
       shared.sort((a, b) => a.sequence - b.sequence);
       const overlap = pinned.counterpart?.photos.filter(url => sequence.has(url)) ?? [];
       if (overlap.length !== shared.length || new Set(overlap).size !== overlap.length ||
+          (pinned.counterpart?.citedSerial && (shared.length !== gallery.size || missing.size !== 0 ||
+            shared.some(r => r.sequence !== r.counterpart_sequence) || (alternates.size > 0 && alternates.size !== gallery.size))) ||
           (pinned.expected && JSON.stringify(pinned.expected) !== JSON.stringify(shared))) {
         throw Error("Unverified overlap between retained C&B galleries");
       }
