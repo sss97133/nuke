@@ -6,6 +6,8 @@
 // vehicle's discovery_url is another URL). The identity guard in saveVehicle still refuses a lot that is a different
 // car from the forced vehicle.
 
+import { lotTarget, reportDeletedTarget, vehicleState } from "../_shared/vinHolder.ts";
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The request's vehicle_id when it is a uuid; anything else is no forced vehicle. */
@@ -64,12 +66,33 @@ export async function resolveVehicleTarget(
   return pickVehicleTarget({ vin: matched.data?.id });
 }
 
-// A match on a retired vehicle requires a new identity decision. Never fall
-// through to creation or assume its merge destination owns this auction.
+// A match on a retired vehicle never falls through to creation. A merged row answers with its live keeper before the
+// identity read (liveVehicleTarget), and the identity guard then compares the lot with the keeper. This is thrown for a
+// deleted vehicle, and when the vehicle is merged or deleted between that read and the write.
 export class InactiveVehicle extends Error {
   constructor(public vehicleId: string) {
     super("identity refused: vehicle retired or no longer current");
   }
+}
+
+/**
+ * The resolved target, checked for a deleted or merged row before anything is compared or written. A merged row gives its
+ * live keeper. A deleted row gives way to a live row of the same lot or VIN; with none, or when the caller named the
+ * vehicle, the lot is refused and filed.
+ */
+// deno-lint-ignore no-explicit-any
+export async function liveVehicleTarget(db: any, target: VehicleTarget, lot: { url: string; urls: string[]; vin: string | null }): Promise<VehicleTarget> {
+  if (target.kind === "new") return target;
+  const state = await vehicleState(db, target.id);
+  if (state.kind === "error") throw new Error(`Vehicle identity lookup unavailable: ${state.message}`);
+  if (state.kind === "none") return target; // checkedIdentity says which id is missing
+  if (state.kind === "live") return { kind: target.kind, id: state.id };
+  if (target.kind === "found") {
+    const other = await lotTarget(db, { found: [], urls: lot.urls, vin: lot.vin });
+    if (other.id) return { kind: "found", id: other.id };
+  }
+  await reportDeletedTarget(db, { url: lot.url, raised_by: "extract-barrett-jackson", vehicle_id: target.id });
+  throw new InactiveVehicle(target.id);
 }
 
 export type Lifecycle = { status: string | null; deleted_at: string | null; merged_into_vehicle_id: string | null };
@@ -80,19 +103,23 @@ type Patch = (data: Record<string, unknown>) => PromiseLike<{
   error: { code: string; message: string } | null;
 }>;
 
-export async function updateCurrentVehicle(id: string, values: Record<string, unknown>, patch: Patch) {
+/** Returns the VIN clash when the row was written without its vin, so the caller can file who has the number. */
+export async function updateCurrentVehicle(id: string, values: Record<string, unknown>, patch: Patch): Promise<{ message: string } | null> {
   // A merge between the read and PATCH must stop the rest of the landing,
   // including when the VIN constraint requires a second PATCH.
   let result = await patch(values);
+  let clash: { message: string } | null = null;
   const err = result.error;
   if (err && ((err.code === "23505" && err.message?.includes("vin")) ||
       /VIN or chassis identifier .* already exists/i.test(err.message ?? ""))) {
+    clash = err;
     const { vin: _skipVin, ...withoutVin } = values;
     result = await patch(withoutVin);
   }
   if (result.error) throw new Error(`Vehicle update failed: ${result.error.message}`);
   if (!result.data) throw new InactiveVehicle(id);
   if (result.data.id !== id) throw new Error("Vehicle update returned an unexpected id");
+  return clash;
 }
 
 export function checkedIdentity<T extends Lifecycle>(target: VehicleTarget, result: { data: T | null; error: unknown }): T {

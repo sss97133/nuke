@@ -1,7 +1,7 @@
 // Run: deno test -q --no-check --node-modules-dir=none --allow-read --allow-env supabase/functions/_shared/vinHolder.test.ts
 import { assertEquals, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { fakeVehicleDb } from './fakeVehicleDb.ts';
-import { deletedVinHolder, findVinHolder, liveTarget, reportHeldVin, vehicleState, vinClashHolder } from './vinHolder.ts';
+import { deletedVinHolder, findVinHolder, liveTarget, lotTarget, reportHeldVin, vehicleState, vinClashHolder, writeWithoutHeldVin } from './vinHolder.ts';
 
 const VIN = '1G1YY26E085100001';
 const LIVE = '11111111-1111-4111-8111-111111111111', DEAD = '22222222-2222-4222-8222-222222222222';
@@ -61,4 +61,25 @@ Deno.test('the revision item pairs the live car with the deleted holder', async 
   const [r] = db.revisions();
   assertEquals([r.p_reason, r.p_next_action, r.p_vehicle_id], ['duplicate_key', 'relink', LIVE]);
   assertEquals(r.p_detail, { reason: 'vin_held_by_deleted_vehicle', vin: VIN, vin_held_by_vehicle_id: DEAD });
+});
+Deno.test('lotTarget: a URL is unique across deleted rows, so its deleted holder is named unless a live car has the lot or the VIN', async () => {
+  const url = 'https://example.com/lot/1', gone = { ...dead, vin: null, discovery_url: url };
+  const at = (rows: Record<string, unknown>[], lot: { found?: (string | null)[]; vin?: string } = {}, opts = {}) =>
+    lotTarget(fakeVehicleDb(rows, opts).client, { found: lot.found ?? [], urls: [url], vin: lot.vin });
+  assertEquals(await at([gone]), { id: null, deleted: DEAD });
+  assertEquals(await at([gone, live], { vin: VIN }), { id: LIVE, deleted: null });
+  assertEquals(await at([gone, { ...live, discovery_url: url }], { found: [DEAD] }), { id: LIVE, deleted: null });
+  assertEquals(await at([{ ...gone, status: 'merged', merged_into_vehicle_id: LIVE }, live], {}, { terminals: { [DEAD]: LIVE } }), { id: LIVE, deleted: null });
+  assertEquals(await at([dead], { vin: VIN }), { id: null, deleted: null });
+  await assertRejects(() => at([gone], {}, { failRead: 'timeout' }));
+});
+Deno.test('writeWithoutHeldVin retries only for a deleted holder, once, without the number', async () => {
+  const insert = async (rows: Record<string, unknown>[], row: Record<string, unknown>) => {
+    const db = fakeVehicleDb(rows);
+    const { result, heldBy } = await writeWithoutHeldVin(db.client, row, (r) => db.client.from('vehicles').insert(r).select('id').maybeSingle());
+    return [!!result.error, heldBy, db.writes.map((w) => w.values)];
+  };
+  assertEquals(await insert([dead], { vin: VIN, year: 1993 }), [false, DEAD, [{ year: 1993 }]]);
+  assertEquals(await insert([live], { vin: VIN, year: 1993 }), [true, null, []]);
+  assertEquals(await insert([], { vin: VIN, year: 1993 }), [false, null, [{ vin: VIN, year: 1993 }]]);
 });

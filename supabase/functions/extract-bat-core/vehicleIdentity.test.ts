@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
-import { resolveBatVehicleIdentity } from './vehicleIdentity.ts';
+import { fakeVehicleDb } from '../_shared/fakeVehicleDb.ts';
+import { liveBatVehicle, resolveBatVehicleIdentity } from './vehicleIdentity.ts';
 const locatorId='00000000-0000-4000-8000-000000000001', ownerId='00000000-0000-4000-8000-000000000002';
 const vin='1HGCM82633A004352',url='https://bringatrailer.com/listing/fixture-relist';
 const locator={id:locatorId,vin:null,listing_url:url,deleted_at:null,status:'active',
@@ -54,4 +55,13 @@ Deno.test('native post, exact lot URL and inventory provenance are all required'
  ]) await assert.rejects(()=>resolveBatVehicleIdentity(client(selected),input),/unverified/);
  for(const comments of [[],[{post:123456},{post:654321}], [{}]])
   await assert.rejects(()=>resolveBatVehicleIdentity(client(),{...input,comments}),/unverified/);
+});
+
+Deno.test('a VIN-only match whose keeper is deleted is no match; the same vehicle found by URL is refused and filed',async()=>{
+ const rows=[{id:locatorId,vin,status:'merged',merged_into_vehicle_id:ownerId},{id:ownerId,status:'inactive',deleted_at:'2026-03-10T00:00:00Z'}];
+ const lot={foundId:locatorId,urls:[url],url,vin};
+ const byVin=fakeVehicleDb(rows);
+ assert.equal(await liveBatVehicle(byVin.client,{...lot,byVinOnly:true}),null);assert.equal(byVin.revisions().length,0);
+ const byUrl=fakeVehicleDb(rows);
+ await assert.rejects(()=>liveBatVehicle(byUrl.client,lot),/is deleted/);assert.equal(byUrl.revisions().length,1);
 });
