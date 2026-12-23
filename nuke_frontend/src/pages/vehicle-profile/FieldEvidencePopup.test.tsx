@@ -379,13 +379,16 @@ describe('multiple readings of a retained listing page', () => {
     extraction_method: 'retained_listing_property_projection_v1',
     observed_at: page.ingested_at, ingested_at: '2026-12-23T12:00:00Z',
   };
+  const together = <T extends { id: string },>(rows: T[]) => rows.map(row => ({
+    ...row, capture_group: { id: page.id, captured_at: page.observed_at, record_count: rows.length },
+  }));
   const citations = (rows: unknown[]) => {
     fixture.provenance.data.observations = rows;
     return renderToStaticMarkup(<FieldEvidencePopup vehicleId="local-vehicle" field="interior_color" label="Interior color"
       value="White" presentation="citations" />);
   };
   it('dates the page once and exposes all saved records even when the derived reading arrives first', () => {
-    const html = citations([field, earlier, page]);
+    const html = citations(together([field, earlier, page]));
     expect(html.match(/<article /g)).toHaveLength(1);
     expect(html).toContain('3 records from one capture');
     expect(html).toContain(`Captured <time dateTime="${page.observed_at}"`);
@@ -396,14 +399,23 @@ describe('multiple readings of a retained listing page', () => {
       expect(html).toContain(`dateTime="${row.ingested_at}"`);
     }
   });
-  it('keeps later captures and different bytes distinct from a single capture', () => {
-    for (const change of [{ observed_at: '2026-04-02T10:30:00Z' }, { source_capture_sha256: 'b'.repeat(64) },
+  it('avoids capture counts even for identical bytes and timestamps without a qualified group', () => {
+    for (const change of [{}, { observed_at: '2026-04-02T10:30:00Z' }, { source_capture_sha256: 'b'.repeat(64) },
       { source_capture_sha256: null }, { source_capture_sha256: 'bad' }, { observed_at: null }]) {
       const html = citations([page, { ...earlier, ...change }]);
       expect(html).toContain('2 records from this page');
       expect(html).not.toContain('from one capture');
       expect(html).not.toContain('Captured <time');
     }
+  });
+  it('does not infer a shared capture from matching reading metadata or collapse separate qualified groups', () => {
+    expect(citations([page, field]).match(/<article /g)).toHaveLength(2);
+    const group = together([page, field]);
+    const next = together([earlier, { ...field, id: 'later' }]).map(row => ({
+      ...row, capture_group: { ...row.capture_group, id: earlier.id, captured_at: '2026-04-02T08:00:00Z' },
+    }));
+    expect(citations([...group, ...next]).match(/2 records from one capture/g)).toHaveLength(2);
+    expect(citations(together([field, page, earlier]).slice(0, 2))).not.toContain('one capture');
   });
   it('preserves a conflicting quote and refuses ambiguous links', () => {
     for (const change of [{ source_value: 'Black' }, { source_url: 'https://example.com/another' }, { value: 'Blue' },
@@ -415,8 +427,15 @@ describe('multiple readings of a retained listing page', () => {
     expect(citations([page, { ...field, source_value: 'Black' }])).toContain('Black');
     expect(citations([field])).not.toContain('Captured <time');
   });
+  it('identifies an older profile copy separately from the captured page', () => {
+    const copy = { ...page, id: 'legacy', extraction_method: 'backfill-from-vehicles' };
+    const html = citations([...together([page, earlier]), copy]);
+    expect(html.match(/<article /g)).toHaveLength(2);
+    expect(html.match(/Copied from a Nuke vehicle record/g)).toHaveLength(1);
+    expect(html).toContain('/observation/legacy');
+  });
   it('keeps the field reading and its limitations available when the listing is shown first', () => {
-    fixture.provenance.data.observations = [page, { ...field, content: 'Recorded field reading.', source_value: page.value }];
+    fixture.provenance.data.observations = together([page, { ...field, content: 'Recorded field reading.', source_value: page.value }]);
     const html = render();
     expect(html).toContain('2 records from one capture');
     expect(html).toContain('Recorded field reading.');
@@ -424,7 +443,7 @@ describe('multiple readings of a retained listing page', () => {
     expect(html).toContain(field.source_recorded_at);
   });
   it('keeps the resolved field first and the underlying record inspectable in the full report', () => {
-    fixture.provenance.data.observations = [page, { ...field, source_value: page.value }];
+    fixture.provenance.data.observations = together([page, { ...field, source_value: page.value }]);
     fixture.provenance.data.canonical = { status: 'resolved', value: 'White', observation_id: field.id };
     const html = render();
     expect(html.match(/SOURCE REPORT · /g)).toHaveLength(1);

@@ -192,6 +192,7 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
 }) => {
   const { closeTop } = usePopup();
   const reportDetails = (obs: FieldProvenance['observations'][number]) => <>
+    {obs.extraction_method === 'backfill-from-vehicles' && <small>Copied from a Nuke vehicle record</small>}
     {(obs.content || obs.source_observation_id) && <details>
       <summary>Read retained evidence</summary>
       {obs.content && <div className="ev-proof-limitation" style={{ whiteSpace: 'pre-wrap' }}>
@@ -330,6 +331,7 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
             {capturedAt ? <small>Captured <time dateTime={capturedAt}>{day(capturedAt)}</time></small>
               : report.ingested_at && <small>Saved <time dateTime={report.ingested_at}>{day(report.ingested_at)}</time></small>}
           </header>
+          {report.extraction_method === 'backfill-from-vehicles' && <small>Copied from a Nuke vehicle record</small>}
           {fieldValue && <p className="field-citations__reported-value">{fieldValue}</p>}
           {excerpt && excerpt !== fieldValue && <blockquote>{excerpt}</blockquote>}
           {!fieldValue && !excerpt && <p>This report has no recorded field reading.</p>}

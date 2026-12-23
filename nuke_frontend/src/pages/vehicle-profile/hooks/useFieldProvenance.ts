@@ -76,7 +76,7 @@ export interface FieldProvenance {
     /** Existing reader returns at most 400 characters of observation content, not the complete source. */
     content?: string | null;
     source_observation_id?: string | null;
-    source_capture_sha256?: string | null; source_extraction_method?: string | null;
+    capture_group?: { id: string; captured_at: string; record_count: number } | null;
     /** Original quotation, returned by the typed retained reader. */
     source_value?: string | null;
     source_observed_at?: string | null;
@@ -93,52 +93,31 @@ type ProvenanceObservation = FieldProvenance['observations'][number];
 
 type ReportGroup<T> = { report: T; repeats: T[]; capturedAt: string | null };
 
-function nativePage(report: ProvenanceObservation): boolean {
-  return report.kind === 'listing' && report.extraction_method === 'retained_native_fields_v1'
-    && !report.source_observation_id && !!report.source_slug && !!report.source_url
-    && /^[a-f0-9]{64}$/.test(report.source_capture_sha256 ?? '')
-    && !!report.observed_at && Number.isFinite(Date.parse(report.observed_at));
-}
-
-/** A field projected from a retained page can repeat the listing's own reading.
- * Follow the explicit parent only when the page, clocks, value and quotation agree. */
-function listingFor<T extends ProvenanceObservation>(row: T, byId: Map<string, T>): T {
-  if (row.kind !== 'specification' || row.extraction_method !== 'retained_listing_property_projection_v1'
-    || row.source_extraction_method !== 'retained_native_fields_v1' || row.independent_source !== false
-    || !row.source_observation_id || !row.source_recorded_at || !row.value) return row;
-  const parent = byId.get(row.source_observation_id);
-  if (!parent || !nativePage(parent) || parent.source_url !== row.source_url || parent.source_slug !== row.source_slug
-    || parent.value !== row.value || parent.observed_at !== row.source_observed_at
-    || parent.ingested_at !== row.source_recorded_at || row.observed_at !== row.source_recorded_at
-    || (row.source_capture_sha256 != null && row.source_capture_sha256 !== parent.source_capture_sha256)) return row;
-  if (parent.source_value !== row.source_value
-    && String(parent.source_value ?? parent.value) !== String(row.source_value ?? row.value)) return row;
-  return parent;
-}
-
-/** One source claim can have several readings. Keep each row and its link.
- * Only matching archived bytes and capture clocks support a single capture. */
+/** Only get_field_provenance can identify a shared capture. On older responses
+ * keep identical page claims together without guessing how often the page was
+ * captured. Keep the resolved record first and every other record reachable. */
 export function groupRepeatedReports<T extends ProvenanceObservation>(observations: T[], preferredId?: string | null): ReportGroup<T>[] {
-  const byId = new Map(observations.map(row => [row.id, row]));
   const groups = new Map<string, ReportGroup<T>>();
   for (const observation of observations) {
-    const basis = listingFor(observation, byId);
-    const key = basis.source_url
-      ? JSON.stringify([basis.source_url, basis.source_slug, basis.value, basis.source_value ?? null,
-        basis.source_value == null ? basis.content ?? null : null, basis.extraction_method ?? null])
-      : `observation:${basis.id}`;
+    const capture = observation.capture_group;
+    const key = capture?.id
+      ? JSON.stringify(['capture', capture.id, capture.captured_at, capture.record_count])
+      : observation.source_url
+        ? JSON.stringify(['page', observation.source_url, observation.source_slug, observation.value, observation.source_value ?? null,
+          observation.source_value == null ? observation.content ?? null : null, observation.extraction_method ?? null])
+        : `observation:${observation.id}`;
     const group = groups.get(key);
-    const capturedAt = nativePage(basis) ? basis.observed_at : null;
     if (!group) {
-      groups.set(key, { report: observation, repeats: [], capturedAt });
-      continue;
-    }
-    const first = listingFor(group.report, byId);
-    if (capturedAt !== group.capturedAt || first.source_capture_sha256 !== basis.source_capture_sha256) group.capturedAt = null;
-    if (observation.id === preferredId || (group.report.id !== preferredId && first.id === observation.id)) {
+      groups.set(key, { report: observation, repeats: [], capturedAt: null });
+    } else if (observation.id === preferredId || (group.report.id !== preferredId && observation.id === capture?.id)) {
       group.repeats.unshift(group.report);
       group.report = observation;
     } else group.repeats.push(observation);
+  }
+  for (const group of groups.values()) {
+    const capture = group.report.capture_group;
+    if (capture?.id && group.repeats.length && capture.record_count === group.repeats.length + 1
+      && Number.isFinite(Date.parse(capture.captured_at))) group.capturedAt = capture.captured_at;
   }
   return Array.from(groups.values());
 }
