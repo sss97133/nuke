@@ -57,6 +57,8 @@ CREATE FUNCTION public.family_price_index_read(p_brand text, p_family_key text) 
 \i supabase/migrations/20261204224300_vehicle_sale_read_review.sql
 \i supabase/migrations/20261204233300_vehicle_sale_read_one_row_a_sale.sql
 \i supabase/migrations/20261204233300_vehicle_sale_read_one_row_a_sale.sql
+\i supabase/migrations/20261223120000_sale_read_members_hash_join.sql
+\i supabase/migrations/20261223120000_sale_read_members_hash_join.sql
 
 -- ---------------------------------------------------------------------------------------------- fixture
 -- Family "Rondo" of brand Testa. Subject: a 1965 "Rondo 327 4-Speed", manual. The sale fact says 47,000 on
@@ -615,4 +617,25 @@ BEGIN
   RESET ROLE;
 END
 $t$;
+-- a large family answers inside the statement timeout (20261223120000). The planner sees one row per brand and family on
+-- both sides, as it does live; a nested loop over 15,000 members and 15,000 cars does not finish in the time allowed.
+CREATE INDEX ON public.mv_family_sales (brand, family_key, sale_date);
+CREATE INDEX ON public.vehicles (lower(make), year) INCLUDE (id) WHERE is_public AND deleted_at IS NULL;
+INSERT INTO public.vehicles (id, make, model, year)
+SELECT md5('bulk' || i)::uuid, 'Bulk', 'Mass', 1960 + i % 40 FROM generate_series(1, 15000) i
+UNION ALL SELECT md5('other' || i)::uuid, 'Other' || i, 'One', 1970 FROM generate_series(1, 3000) i;
+INSERT INTO public.mv_family_sales (vehicle_id, brand, family_key, model, year, source, usd, sale_date)
+SELECT v.id, v.make, CASE v.make WHEN 'Bulk' THEN 'mass' ELSE v.make END, v.model, v.year, 'bat',
+       10000 + row_number() OVER (ORDER BY v.id), date '2025-01-01'
+  FROM public.vehicles v WHERE v.make = 'Bulk' OR v.make LIKE 'Other%';
+ANALYZE public.vehicles; ANALYZE public.mv_family_sales;
+SET statement_timeout = '4s';
+DO $t$
+DECLARE n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.sale_read_fold_members(md5('bulk1')::uuid, 'Bulk', 'mass', '2024-01-01', '2026-01-01', 1961, 2, false);
+  IF n <> 14999 THEN RAISE EXCEPTION 'large family: % members, expected 14999', n; END IF;
+END
+$t$;
+RESET statement_timeout;
 SELECT 'ok' AS vehicle_sale_read;
