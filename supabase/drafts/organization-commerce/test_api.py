@@ -206,6 +206,10 @@ def shopify_checks():
     assert state()['outcome']=='awaiting_confirmation',state()
     assert deliver(60,5,'09:01:00','8002')['result']=='superseded'
     assert state()['outcome']=='awaiting_confirmation'
+    # A provider check during a queued write can confirm the expected
+    # quantity, even though the newly requested quantity differs.
+    assert read_at(97,8002,5,'09:01:00')=='baseline'
+    assert state()['outcome']=='awaiting_confirmation'
     ops=get(owner,"/shopify_operations")
     assert len(ops)==1 and ops[0]['state']=='pending'
     assert get(other_manager,'/shopify_operations')==[]
@@ -229,8 +233,10 @@ def shopify_checks():
     assert job['expected']==5 and job['quantity']==4 and job['attempt']==1
     assert job['operationId']==ops[0]['id'] and job['locationId']=='8002'
     sql("update commerce.shopify_operations set lease_until=now()-interval '1 second'")
+    assert deliver(98,5,'09:01:01','8002')['result']=='baseline'
     retry=lease(1)
     assert retry==dict(job,attempt=2)
+    ok("A fresh baseline observation preserved the queued adjustment and a retry reused its original expected count and operation ID.")
     receipt=dict(p_operation_id=job['operationId'],p_attempt=1,p_result='applied')
     blocked(worker,'POST','/rpc/finish_shopify_operation',receipt,(409,))
     # No external request. The adapter has to validate an exact matching

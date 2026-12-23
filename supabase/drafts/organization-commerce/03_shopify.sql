@@ -68,7 +68,7 @@ create table commerce_private.deliveries(
  inventory_id uuid not null references commerce.shopify_links,
  snapshot_started_at timestamptz,
  available int not null, observed_at timestamptz not null, received_at timestamptz not null default clock_timestamp(),
- result text not null check(result in ('applied','unchanged','matched','disputed','superseded','oversold','ambiguous','invalid_unit')),
+ result text not null check(result in ('applied','unchanged','matched','baseline','disputed','superseded','oversold','ambiguous','invalid_unit')),
  stock_revision bigint not null,
  primary key(connection_id,delivery_id),
  foreign key(inventory_id,stock_revision) references commerce.inventory_events(inventory_id,revision)
@@ -199,7 +199,15 @@ begin
    result_code:=case when p_available<>seen.available or seen.result='ambiguous' then 'ambiguous' else 'superseded' end;
  elsif p_available<0 then result_code:='oversold';
  elsif i.asset_id is not null and p_available>1 then result_code:='invalid_unit';
- elsif l.authority='local' then result_code:=case when i.quantity=p_available then 'matched' else 'disputed' end;
+ elsif l.authority='local' then
+   -- The provider can still confirm the expected quantity while a new
+   -- count is queued. It has not confirmed the requested quantity yet.
+   result_code:=case
+     when i.quantity=p_available then 'matched'
+     when exists(select from commerce.shopify_operations op where op.inventory_id=i.id
+          and op.revision=i.revision and op.state in ('pending','sending')
+          and op.expected_quantity=p_available) then 'baseline'
+     else 'disputed' end;
  elsif i.quantity=p_available then result_code:='unchanged';
  else
    perform set_config('commerce.observed_at',p_observed_at::text,true);
@@ -219,11 +227,13 @@ language plpgsql security definer set search_path=pg_catalog as $$
 declare op commerce.shopify_operations%rowtype; link commerce.shopify_links%rowtype;
 begin
  select o.* into op from commerce.shopify_operations o join commerce.shopify_links l on l.inventory_id=o.inventory_id
+ cross join lateral commerce_private.latest_level(o.inventory_id) d
  where l.connection_id=p_connection_id and l.authority='local'
   and (o.state='pending' or (o.state='sending' and o.lease_until<clock_timestamp()))
   and commerce_private.connected(l.connection_id,o.organization_id,true)
   and commerce_private.mapping_current(l)
-  and commerce_private.agreed(commerce_private.latest_level(o.inventory_id),o.revision-1,o.expected_quantity)
+  and (commerce_private.agreed(d,o.revision-1,o.expected_quantity)
+       or (d.result='baseline' and d.stock_revision=o.revision and d.available=o.expected_quantity))
  order by o.created_at,o.id limit 1 for update of o skip locked;
  if not found then return null; end if;
  select * into strict link from commerce.shopify_links where inventory_id=op.inventory_id;
@@ -290,7 +300,7 @@ language sql stable security definer set search_path=pg_catalog as $$
         when op.state in ('ambiguous','rejected','stale') then 'review'
         when commerce_private.agreed(d,i.revision,i.quantity) then
           case when op.state in ('pending','sending') then 'review' else 'matched' end
-        when d.stock_revision<i.revision then 'awaiting_confirmation'
+        when d.result='baseline' or d.stock_revision<i.revision then 'awaiting_confirmation'
         else d.result end,i.revision,d.delivery_id,d.snapshot_started_at
  from commerce.inventory i join commerce.shopify_links l on i.id=l.inventory_id
  left join commerce.shopify_operations op on op.inventory_id=i.id and op.revision=i.revision
