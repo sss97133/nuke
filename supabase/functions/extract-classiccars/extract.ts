@@ -1,6 +1,7 @@
 // Pure parser for classiccars.com listing pages. No LLM. The page carries a schema.org "car" block (its JSON has raw
 // newlines inside strings, so it is parsed leniently), an attribute panel of label/value spans, the title with the
 // place ("For Sale: 1991 Chevrolet 1500 in Preston, Mississippi") and the photo folder of the listing.
+import { withoutPadding } from "../_shared/paddedSerial.ts";
 
 export interface ClassicCarsExtracted {
   listing_id: string;
@@ -80,7 +81,7 @@ export function extractFromHtml(html: string, url: string): ClassicCarsExtracted
     year: Number.isFinite(year) ? year : null,
     make: clean(car.brand),
     model: clean(car.model),
-    vin: clean(car.vehicleIdentificationNumber) ?? clean(attributes["VIN"]),
+    vin: withoutPadding(clean(car.vehicleIdentificationNumber) ?? clean(attributes["VIN"]), year),
     price: numeric(offers.price),
     mileage: numeric(car.mileageFromOdometer?.value ?? attributes["Odometer"]),
     location: place,
