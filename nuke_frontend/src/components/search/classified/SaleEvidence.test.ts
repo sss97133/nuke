@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { otherSales } from './otherSales';
+import { otherSales, tenYearWindow } from './otherSales';
 
 const sourceUrl = 'https://bringatrailer.com/listing/1989-example-1/';
 const sale = {
@@ -8,7 +8,7 @@ const sale = {
   unitSource:sourceUrl, conditionEvidence:'unknown' as const,
 };
 const receipt = {
-  eligible:[sale], currency:'USD', knowledge_mode:'retrospective' as const, minimum_sales:5,
+  subject:{vehicle_id:'subject'}, eligible:[sale], currency:'USD', knowledge_mode:'retrospective' as const, minimum_sales:5,
   cohort:{key:'example',label:'Example',basis:'exact_recorded_year_model_context',complete:true},
   coverage:{member_rows:47,complete:true}, event_from:'2010-01-01', event_before:'2026-12-01',
   evidence_as_of:'2026-12-09T12:00:00Z', computed_at:'2026-12-09T12:00:05Z',
@@ -30,5 +30,18 @@ describe('sale evidence for a current ask',()=>{
       expect(otherSales({...receipt,eligible:[{...sale,...patch}]},'subject')).toEqual([]);
     }
     expect(otherSales({...receipt,eligible:[sale,{...sale,amount:9000}]},'subject')).toEqual([]);
+  });
+});
+
+describe('sale lookback', () => {
+  it('uses the last valid February date and keeps the original evidence clocks intact', () => {
+    const event_before = '2024-02-29T23:59:59.765432Z';
+    expect(tenYearWindow({...receipt,event_before})).toEqual({
+      from:'2014-02-28T00:00:00Z',before:event_before,known:receipt.evidence_as_of,
+      cohort:'example',basis:receipt.cohort.basis,
+    });
+  });
+  it('chooses the calendar day in UTC', () => {
+    expect(tenYearWindow({...receipt,event_before:'2024-12-31T23:20:00-03:00'}).from).toBe('2015-01-01T00:00:00Z');
   });
 });
