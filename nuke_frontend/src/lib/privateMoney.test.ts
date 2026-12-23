@@ -11,7 +11,8 @@ import { VEHICLE_POPUP_COLUMNS } from '../components/popups/vehiclePopupColumns'
 // or returns every column after a write fails for every visitor. This scans the web's source for
 // such reads so a new one fails CI instead of the page.
 const PRIVATE: Record<string, readonly string[]> = {
-  vehicles: [...VEHICLE_PRIVATE_COLUMNS, ...VEHICLE_OWNER_PII_COLUMNS, ...VEHICLE_PLATE_COLUMNS],
+  // description: the listing text as captured. Pages read it through vehicle_descriptions_read (lib/vehicleDescriptions).
+  vehicles: [...VEHICLE_PRIVATE_COLUMNS, ...VEHICLE_OWNER_PII_COLUMNS, ...VEHICLE_PLATE_COLUMNS, 'description'],
   organization_vehicles: ORGANIZATION_VEHICLE_PRIVATE_COLUMNS,
   ownership_transfers: OWNERSHIP_TRANSFER_PRIVATE_COLUMNS,
 };
