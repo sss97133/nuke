@@ -149,7 +149,8 @@ export function vinOf(a: Record<string, string>): { vin: string | null; modern: 
 /**
  * The VIN one dealer template prints in the description ("Vehicle Original VIN : WP0..."), for a listing whose VIN field
  * says nothing. Only that label counts, only a 17-character VIN or, on a car before 1981, a chassis number linkVin
- * accepts, and only when the text gives exactly one: a loose VIN in prose can be a donor's or another car's. Measured 2026-12-23: 59 of 327 sampled listings with an empty VIN field had it.
+ * accepts, and only when the text gives exactly one: a loose VIN in prose can be a donor's or another car's.
+ * Measured 2026-12-23: 59 of 327 sampled listings with an empty VIN field had it.
  */
 export function labelledVin(text: string, year?: number | null): { vin: string | null; modern: boolean } {
   const found = new Set([...text.matchAll(/\bVehicle Original VIN\s*:\s*([A-Z0-9]+)(?![A-Z0-9]|[*./-][A-Z0-9])/gi)].map((m) => m[1].toUpperCase()));
