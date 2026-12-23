@@ -178,6 +178,7 @@ Deno.test("another vehicle already holds the VIN: it stays a claim on the observ
   );
   equal([seen[0].fields.vin, seen[0].fields.vin_claim], [undefined, "CKY145Z123456"]);
   equal(seen[0].rawData.vin_held_by, OTHER);
+  equal(seen[0].evidenceOnly, { vin: "CKY145Z123456" });
   equal(landing.vin, "held_elsewhere");
   equal(landing.observation, "written");
 });

@@ -46,6 +46,7 @@ Deno.test("a lot lands as one dated observation at the source's own trust", asyn
 Deno.test("a chassis number another profile holds never reaches the update", async () => {
   const w = world({}, "other"); const r = await w.land([result, detail]);
   eq(w.wrote[0].fields.vin, undefined); eq(w.wrote[0].rawData.vin_held_by, "other"); eq(r.vin_held_by, "other");
+  eq(w.wrote[0].evidenceOnly, { vin: "138678K100001" });
 });
 Deno.test("a full profile is left alone", async () => {
   const w = world({ interior_color: "Red", vin: "X", mileage: 5 }); await w.land([result, detail]); eq(w.wrote.length, 0);

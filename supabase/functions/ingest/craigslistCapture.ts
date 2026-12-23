@@ -309,6 +309,7 @@ export async function landCraigslistCapture(
         vehicleId,
         source: { platform: "craigslist", url: listingUrl, ...(capture.post_id ? { sourceIdentifier: capture.post_id } : {}) },
         fields,
+        ...(typeof heldBy === "string" ? { evidenceOnly: { vin: a.vin } } : {}),
         // A vehicle created from this page already holds these columns. A matched one may disagree: keep the full
         // comparison there, so a different value is quarantined instead of passing unseen.
         ...(args.isNewVehicle ? { testimonyOnly: COLUMNS_WRITTEN_AT_CREATION } : {}),
