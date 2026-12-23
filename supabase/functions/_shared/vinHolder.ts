@@ -173,6 +173,18 @@ export async function writeWithoutHeldVin<R extends { error: { message?: string 
   return { result: await write(rest), heldBy };
 }
 
+/**
+ * The other vehicle that keeps this VIN off `vehicleId`'s column, as enforce_vin_uniqueness counts it: any row whose status is
+ * not merged, deleted ones and rows without a status included. A live one is named first. Throws on a failed read.
+ */
+export async function vinBlocker(db: Db, vehicleId: string, vin: string): Promise<{ id: string; deleted: boolean } | null> {
+  const { data, error } = await db.from('vehicles').select(COLUMNS).eq('vin', vin).neq('id', vehicleId).limit(25);
+  if (error) throw new Error(`vin lookup failed: ${text(error)}`);
+  const rows = ((data ?? []) as Row[]).filter((r) => r.status !== 'merged');
+  const row = rows.find((r) => !isDeleted(r)) ?? rows[0];
+  return row ? { id: row.id, deleted: isDeleted(row) } : null;
+}
+
 /** writeObservation options for a withheld VIN: kept as testimony and as evidence on this car, never written to its column. */
 export const heldVinObservation = (vin: string | null | undefined) => vin ? { testimonyOnly: ['vin'], evidenceOnly: { vin } } : {};
 

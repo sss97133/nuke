@@ -28,7 +28,7 @@ import { ingestWireResistanceReference, WIRE_RESISTANCE_MODE, WIRE_RESISTANCE_ME
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.3";
-import { normalizeListingUrl, normalizeVin } from "../_shared/urlNormalization.ts";
+import { normalizeVin } from "../_shared/urlNormalization.ts";
 import { FINANCIAL_EVIDENCE_MODE, financialActor, ingestFinancialEvidence } from "./financialEvidence.ts";
 import { requireWriteAuth, authenticateWriter } from "../_shared/writeGuard.ts";
 import { checkRateLimit, getClientIp } from "../_shared/rateLimit.ts";
@@ -50,7 +50,8 @@ import { RETAINED_LISTING_DRAIN_MODE, drainRetainedListingProperties, RetainedBa
 import { drainBatSaleQueue } from "../batch-extract-snapshots/batSaleQueue.ts";
 import { RETAINED_IDENTITY_MODE, retainedIdentitySelector, ingestRetainedIdentity, retainedIdentityStore, RetainedIdentityConflict } from "./retainedIdentity.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { findVinHolder } from "../_shared/vinHolder.ts";
+import { findVinHolder, reportDeletedTarget, vehicleState } from "../_shared/vinHolder.ts";
+import { urlVehicle } from "./urlVehicle.ts";
 import { HISTORICAL_ASK_MODE, HISTORICAL_ASK_PROFILE } from "./historicalAsks.ts";
 import { HISTORICAL_ASK_METHOD, historicalAskStore, ingestHistoricalAsk, HistoricalAskRefusal } from "./historicalAskIntake.ts";
 import { REPORTED_LABOR_MODE, REPORTED_LABOR_METHOD, ingestReportedLabor, ReportedLaborRefusal } from "./reportedLaborHours.ts";
@@ -1226,7 +1227,7 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     let vehicleId = input.vehicle_id;
     let vehicleMatchConfidence = 1.0;
     let vehicleMatchSignals: Record<string, unknown> = {};
-    let deletedHolder: string | null = null;
+    let deletedHolder: string | null = null, deletedLot: string | null = null, lookupFailed: string | null = null;
 
     if (!vehicleId && input.vehicle_hints) {
       const hints = input.vehicle_hints;
@@ -1237,6 +1238,7 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
         if (cleanVin) {
           const holder = await findVinHolder(supabase, cleanVin);
           if (holder.kind === "deleted") deletedHolder = holder.id; // never the car: the URL below may still name a live one
+          if (holder.kind === "error") lookupFailed = `vin lookup: ${holder.message}`;
           if (holder.kind === "live") {
             vehicleId = holder.id;
             vehicleMatchConfidence = 0.99;
@@ -1245,78 +1247,22 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
         }
       }
 
-      // Try URL match — first normalized, then exact (for listings we've seen before)
+      // Try URL match: the platform's listing id, then the exact and normalized event URL (for listings we've seen before)
       if (!vehicleId && hints.url) {
-        const normUrl = normalizeListingUrl(hints.url);
-
-        // Try canonical listing ID match against vehicles.listing_url and discovery_url
-        if (normUrl?.canonicalListingId) {
-          // Extract the platform-specific ID pattern to match against existing URLs
-          const listingIdPart = normUrl.canonicalListingId.split(":")[1];
-          const { data: urlMatches } = await supabase
-            .from("vehicles")
-            .select("id, listing_url, discovery_url")
-            .or(`listing_url.ilike.%${listingIdPart}%,discovery_url.ilike.%${listingIdPart}%`)
-            .not("status", "in", "(merged,deleted)")
-            .limit(5);
-
-          if (urlMatches?.length === 1) {
-            vehicleId = urlMatches[0].id;
-            vehicleMatchConfidence = 0.95;
-            vehicleMatchSignals = { normalized_url_match: true, canonical_id: normUrl.canonicalListingId };
-          } else if (urlMatches && urlMatches.length > 1) {
-            // Multiple matches — pick the one with exact canonical listing ID match
-            for (const m of urlMatches) {
-              const mNormListing = normalizeListingUrl(m.listing_url);
-              const mNormDiscovery = normalizeListingUrl(m.discovery_url);
-              if (
-                mNormListing?.canonicalListingId === normUrl.canonicalListingId ||
-                mNormDiscovery?.canonicalListingId === normUrl.canonicalListingId
-              ) {
-                vehicleId = m.id;
-                vehicleMatchConfidence = 0.95;
-                vehicleMatchSignals = { normalized_url_match: true, canonical_id: normUrl.canonicalListingId };
-                break;
-              }
-            }
-          }
-        }
-
-        // Fall back to exact URL match in vehicle_events
-        if (!vehicleId) {
-          const { data: urlMatch } = await supabase
-            .from("vehicle_events")
-            .select("vehicle_id")
-            .eq("source_url", hints.url)
-            .not("vehicle_id", "is", null)
-            .maybeSingle();
-
-          if (urlMatch?.vehicle_id) {
-            vehicleId = urlMatch.vehicle_id;
-            vehicleMatchConfidence = 0.95;
-            vehicleMatchSignals = { exact_url_match: true };
-          }
-        }
-
-        // Also try normalized URL match in vehicle_events
-        if (!vehicleId && normUrl?.normalized && normUrl.normalized !== hints.url) {
-          const { data: normUrlMatch } = await supabase
-            .from("vehicle_events")
-            .select("vehicle_id")
-            .eq("source_url", normUrl.normalized)
-            .not("vehicle_id", "is", null)
-            .maybeSingle();
-
-          if (normUrlMatch?.vehicle_id) {
-            vehicleId = normUrlMatch.vehicle_id;
-            vehicleMatchConfidence = 0.90;
-            vehicleMatchSignals = { normalized_event_url_match: true };
-          }
+        const byUrl = await urlVehicle(supabase, hints.url);
+        deletedLot = byUrl.deleted;
+        lookupFailed ??= byUrl.failed;
+        if (byUrl.id) {
+          vehicleId = byUrl.id;
+          vehicleMatchConfidence = byUrl.confidence;
+          vehicleMatchSignals = byUrl.signals;
         }
       }
 
-      // Try year/make/model fuzzy match (lower confidence). Never when the VIN names a deleted vehicle: any other car is a guess.
-      if (!vehicleId && !deletedHolder && hints.year && hints.make) {
+      // Try year/make/model fuzzy match (lower confidence). Never when the VIN or the URL names a deleted vehicle, or when
+      // the vehicle they name could not be checked: any other car is a guess.
+      if (!vehicleId && !deletedHolder && !deletedLot && !lookupFailed && hints.year && hints.make) {
+        // Deleted rows still count toward "several candidates", so leaving them out never makes a guess look unique.
         const { data: fuzzyMatches } = await supabase
           .from("vehicles")
           .select("id")
@@ -1325,9 +1271,16 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
           .limit(5);
 
         if (fuzzyMatches?.length === 1) {
-          vehicleId = fuzzyMatches[0].id;
-          vehicleMatchConfidence = 0.60;
-          vehicleMatchSignals = { fuzzy_match: true, year: hints.year, make: hints.make };
+          const only = await vehicleState(supabase, fuzzyMatches[0].id);
+          if (only.kind === "live") {
+            vehicleId = only.id;
+            vehicleMatchConfidence = 0.60;
+            vehicleMatchSignals = { fuzzy_match: true, year: hints.year, make: hints.make };
+          } else if (only.kind === "error") {
+            lookupFailed = `vehicle check: ${only.message}`;
+          } else {
+            vehicleMatchSignals = { reason: "only_candidate_is_deleted", candidate_vehicle_id: fuzzyMatches[0].id };
+          }
         } else if (fuzzyMatches && fuzzyMatches.length > 1) {
           // Multiple matches - leave unresolved for manual review
           vehicleMatchSignals = {
@@ -1338,11 +1291,17 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
         }
       }
 
-      // A URL match may still land on the deleted holder: leave the observation unresolved and say who holds the VIN.
-      if (deletedHolder && (!vehicleId || vehicleId === deletedHolder)) {
-        vehicleId = undefined;
+      // Nothing live was found: leave the observation unresolved and say why.
+      if (!vehicleId && (deletedHolder || deletedLot || lookupFailed)) {
         vehicleMatchConfidence = 0;
-        vehicleMatchSignals = { ...vehicleMatchSignals, reason: "vin_held_by_deleted_vehicle", vin_held_by_vehicle_id: deletedHolder };
+        vehicleMatchSignals = {
+          ...vehicleMatchSignals,
+          reason: deletedHolder ? "vin_held_by_deleted_vehicle" : deletedLot ? "lot_on_deleted_vehicle" : "vehicle_lookup_failed",
+          ...(deletedHolder ? { vin_held_by_vehicle_id: deletedHolder } : {}),
+          ...(deletedLot ? { deleted_vehicle_id: deletedLot } : {}),
+          ...(lookupFailed ? { lookup_error: lookupFailed.slice(0, 200) } : {}),
+        };
+        if (deletedLot && hints.url) await reportDeletedTarget(supabase, { url: hints.url, raised_by: "ingest-observation", vehicle_id: deletedLot });
       }
     }
 

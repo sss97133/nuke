@@ -51,3 +51,13 @@ Deno.test("a chassis number another profile holds never reaches the update", asy
 Deno.test("a full profile is left alone", async () => {
   const w = world({ interior_color: "Red", vin: "X", mileage: 5 }); await w.land([result, detail]); eq(w.wrote.length, 0);
 });
+Deno.test("a chassis number a deleted profile holds is withheld and filed for a decision; a dry run files nothing", async () => {
+  const { fakeVehicleDb } = await import("./fakeVehicleDb.ts");
+  for (const dryRun of [false, true]) {
+    const db = fakeVehicleDb([{ id: "car" }, { id: "dead", vin: "138678K100001", status: null, deleted_at: "2026-03-10T00:00:00Z" }]);
+    const wrote: any[] = [];
+    const r = await landStatedFields(db.client as any, "car", [result, detail], { writer: "test", dryRun, write: async (_db: any, o: any) => { wrote.push(o); return { errors: [] } as any; } } as any);
+    eq([r.vin_held_by, r.fields.vin], ["dead", undefined]);
+    eq(db.revisions().map((x: any) => x.p_detail.reason), dryRun ? [] : ["vin_held_by_deleted_vehicle"]);
+  }
+});

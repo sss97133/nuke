@@ -84,7 +84,7 @@ function world(w: World = {}) {
         return { data: [{ id: "event-1", metadata: { source_observed_at: w.existingEventSeen } }] };
       case "vehicles":
         if (c.ops.some((o) => o[0] === "update")) return {};
-        if (selectOf(c) === "id") return w.holderLookupFails ? { error: { message: "boom" } } : { data: w.vinHolder ? [{ id: w.vinHolder }] : [] };
+        if (op(c, "neq")) return w.holderLookupFails ? { error: { message: "boom" } } : { data: w.vinHolder ? [{ id: w.vinHolder }] : [] };
         return { data: row };
       case "field_evidence":
         return { data: [{ id: "evidence-1" }] };
@@ -198,7 +198,7 @@ Deno.test("the vehicle's own row is never reported as another holder", async () 
     { supabase: w.client, writeObservation: () => Promise.resolve({ observationId: "o1", gapFilled: [], confirmed: [], conflicted: [], evidenceIds: [], errors: [] }) },
     { vehicleId: VEHICLE, listingUrl: URL1, capture: classic(), written: WRITTEN },
   );
-  const lookup = w.calls.find((c) => c.table === "vehicles" && selectOf(c) === "id");
+  const lookup = w.calls.find((c) => c.table === "vehicles" && op(c, "neq"));
   assert(lookup, "the holder lookup ran");
   equal(op(lookup, "neq"), ["id", VEHICLE]);
   equal(op(lookup, "eq"), ["vin", "CKY145Z123456"]);

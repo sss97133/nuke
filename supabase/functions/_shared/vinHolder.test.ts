@@ -83,3 +83,16 @@ Deno.test('writeWithoutHeldVin retries only for a deleted holder, once, without 
   assertEquals(await insert([live], { vin: VIN, year: 1993 }), [true, null, []]);
   assertEquals(await insert([], { vin: VIN, year: 1993 }), [false, null, [{ vin: VIN, year: 1993 }]]);
 });
+
+Deno.test('vinBlocker counts what the trigger counts: deleted rows and rows without a status, never a merged one or the vehicle itself', async () => {
+  const { vinBlocker } = await import('./vinHolder.ts');
+  const V = '1FAFP42X62F212138', gone = { deleted_at: '2026-03-10T00:00:00Z' };
+  const ask = async (rows: Record<string, unknown>[], failRead?: string) => await vinBlocker(fakeVehicleDb(rows as any, { failRead }).client, 'me', V);
+  assertEquals(await ask([{ id: 'me', vin: V }]), null);
+  assertEquals(await ask([{ id: 'm', vin: V, status: 'merged', ...gone }]), null);
+  assertEquals(await ask([{ id: 'd', vin: V, ...gone }]), { id: 'd', deleted: true });
+  assertEquals(await ask([{ id: 'd', vin: V, ...gone }, { id: 'l', vin: V }]), { id: 'l', deleted: false });
+  let threw = false;
+  try { await ask([], 'timeout'); } catch { threw = true; }
+  assertEquals(threw, true);
+});

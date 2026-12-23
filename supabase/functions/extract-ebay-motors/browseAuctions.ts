@@ -27,6 +27,8 @@ import { vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-ebay-motors:browse-auctions");
 import { BrowseClient, ItemGone, QuotaExceeded, CATEGORY_CARS_TRUCKS, type SearchSummary } from "./browseApi.ts";
 import { listingKey, yearOf, type EbayItem } from "./browseMap.ts";
+import { onLiveVehicles } from "./liveEpisodes.ts";
+import { reportDeletedTarget } from "../_shared/vinHolder.ts";
 import { emptyReport, heldKeys, landItem, PLATFORM, pool, type Report } from "./browseSweep.ts";
 import { admitAuctionSnapshot, snapshotFields, type SnapshotWriter, type SnapshotReceipt } from "./auctionSnapshot.ts";
 import { quotaDay } from "./partsFinder.ts";
@@ -154,7 +156,7 @@ async function heldRows(supabase: any, keys: string[], deadline?: number): Promi
 }
 
 interface EpisodeRow { vehicle_id: string; source_listing_id: string; source_url: string; event_status: string; metadata: Record<string, unknown> | null; ended_at: string | null; sold_at: string | null; identity_check?: string | null; source_suspect?: string[] | null }
-async function heldEpisodes(sb: any, keys: string[], deadline?: number, includeUntrusted = false): Promise<Map<string, EpisodeRow[]>> {
+async function heldEpisodes(sb: any, keys: string[], deadline?: number, includeUntrusted = false, onDeleted?: Map<string, string>): Promise<Map<string, EpisodeRow[]>> {
   const out = new Map<string, EpisodeRow[]>();
   for (let i = 0; i < keys.length; i += 100) {
     if (deadline != null && Date.now() >= deadline) throw Error("replay episode deadline");
@@ -163,7 +165,11 @@ async function heldEpisodes(sb: any, keys: string[], deadline?: number, includeU
     if (deadline != null) query = query.abortSignal(AbortSignal.timeout(Math.max(1, Math.min(10000, deadline - Date.now()))));
     const r = await query;
     if (r.error) throw new Error(`held episodes read failed: ${r.error.message}`);
-    for (const e of (r.data ?? []) as EpisodeRow[]) {
+    // An episode on a deleted vehicle is no episode to write to; onDeleted names it by listing.
+    const { live, dead } = await onLiveVehicles(sb, (r.data ?? []) as EpisodeRow[],
+      deadline == null ? undefined : () => AbortSignal.timeout(Math.max(1, Math.min(10000, deadline - Date.now()))));
+    for (const d of dead) onDeleted?.set(d.episode.source_listing_id, d.vehicleId);
+    for (const e of live) {
       if (!includeUntrusted && (e.identity_check === "mismatch" || e.source_suspect?.includes("vehicle_id"))) continue;
       if (!includeUntrusted && (!e.vehicle_id || !itemUrls(e.source_listing_id).includes(e.source_url))) continue;
       out.set(e.source_listing_id, [...(out.get(e.source_listing_id) ?? []), e]);
@@ -257,7 +263,11 @@ export async function auctions(supabase: any, client: BrowseClient, o: AuctionOp
     const snap = new Set<string>();
     for (let i = 0; i < keys.length; i += 100) for (const k of await heldKeys(supabase, keys.slice(i, i + 100))) snap.add(k);
     const rows = await heldRows(supabase, keys);
-    const episodes = await heldEpisodes(supabase, keys);
+    const onDeleted = new Map<string, string>();
+    const episodes = await heldEpisodes(supabase, keys, undefined, false, onDeleted);
+    if (!o.dryRun) for (const [k, vehicle_id] of onDeleted) {
+      if (!episodes.has(k) && !rows.has(k)) await reportDeletedTarget(supabase, { url: seen.get(k)!.itemWebUrl ?? itemUrls(k)[0], raised_by: "extract-ebay-motors", vehicle_id });
+    }
     const live: Record<string, unknown>[] = [];
     const unheld: SearchSummary[] = [];
     let snapshotAttempts = 0, admissionStopped = false;
@@ -366,8 +376,8 @@ export async function auctions(supabase: any, client: BrowseClient, o: AuctionOp
         if (episodeClosed(episode)) { a.held_terminal++; continue; }
         if (!episodeChanged(episode, s)) { a.unchanged++; continue; }
         if (!o.dryRun) await capture(episode.vehicle_id, episode.source_url, s, episode.metadata?.auction_observation_id);
-      } else if (own.length > 1 || linked.length > 1 || rows.has(k) || snap.has(k)) {
-        a.held_elsewhere++;                            // linked to another source's vehicle, a blip, or two rows: not this writer's
+      } else if (own.length > 1 || linked.length > 1 || rows.has(k) || snap.has(k) || onDeleted.has(k)) {
+        a.held_elsewhere++;                            // linked to another source's vehicle, a blip, two rows, or a deleted vehicle: not this writer's
       } else {
         unheld.push(s);
         if (isVintage(s)) a.unheld.vintage++; else a.unheld.other++;
