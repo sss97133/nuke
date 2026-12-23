@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { HeaderPopover } from '../../components/vehicle/HeaderPopover';
 import type { AuctionPulse } from './types';
-import type { relistedResult } from './relistedResult';
+import type { classifiedAsk, relistedResult } from './relistedResult';
 import type { TimelineReadState } from './loadVehicleData';
 import { isAuctionPresentation, hasFreshAuctionFeed, AUCTION_FEED_FRESH_MS } from './buildAuctionPulse';
 import type { ContributionDay } from './useContributionDays';
@@ -48,7 +48,31 @@ export function selectProfileActivity(vehicleId: string, events: ActivityEvent[]
   return { live, latest, sourceAt: Number.isFinite(sourceTime) ? sourceAt : null };
 }
 
-export default function ProfileActivity({ vehicleId, trackerClose, events, pulse, days, readState, open, onToggle, onClose, boundaryRef }: {
+type Offer = NonNullable<ReturnType<typeof classifiedAsk>>;
+
+/** Show the observed prices with the ad they came from. The currency field
+ * for these listings is empty, so never add a dollar sign here. */
+export function ClassifiedEvidence({ offer, link = false }: { offer: Offer; link?: boolean }) {
+  const local = (at: string) => new Date(at).toLocaleString('en-US', {
+    month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  });
+  return <section className="vp-ask-history" aria-label="Craigslist price history">
+    <strong>Craigslist · {offer.post}</strong>
+    <p>{offer.removed ? 'The ad was gone when checked on' : 'Ad seen on'} <time dateTime={offer.checked}>{local(offer.checked)}</time>.
+      {offer.removed && ' Sale outcome unknown.'}</p>
+    <p>Asking prices when observed · Currency unrecorded</p>
+    <ol>{offer.reports.map(r => <li key={r.id}>
+      <time dateTime={r.at}>{local(r.at)}</time>
+      <strong>{r.amount.toLocaleString('en-US')}</strong>
+    </li>)}</ol>
+    {link && <a className="vp-header-history" href={offer.url} target="_blank" rel="noopener noreferrer">
+      {offer.removed ? 'Original link · removed' : 'View on Craigslist'} ↗
+    </a>}
+  </section>;
+}
+
+export default function ProfileActivity({ vehicleId, offer, trackerClose, events, pulse, days, readState, open, onToggle, onClose, boundaryRef }: {
+  offer?: Offer | null;
   trackerClose?: ReturnType<typeof relistedResult>;
   vehicleId: string; events: ActivityEvent[]; pulse: AuctionPulse | null; days?: ContributionDay[]; readState?: TimelineReadState;
   open: boolean; onToggle: () => void; onClose: () => void; boundaryRef: React.RefObject<HTMLDivElement | null>;
@@ -81,7 +105,11 @@ export default function ProfileActivity({ vehicleId, trackerClose, events, pulse
   const auction = auctionDiscussionUrl(activity.latest?.auctionUrl);
   const kind = activity.latest?.event_type;
   const action = result ? 'Closed' : kind === 'bid' ? 'Bid' : kind === 'comment' ? (auction ? 'Auction post' : 'Comment') : 'Active';
-  const label = activity.live ? 'Live' : at ? `${action} ${elapsedActivity(at, now)}` : incomplete ? 'Activity unavailable' : 'Activity undated';
+  const source = !activity.live && !result ? offer : null;
+  const checked = source && new Date(source.checked).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const adLabel = source?.removed ? `Ad gone by ${checked}`
+    : source && source.reports.length > 1 ? `Price history · ${source.reports.length}` : `Ad seen · ${checked}`;
+  const label = activity.live ? 'Live' : source ? adLabel : at ? `${action} ${elapsedActivity(at, now)}` : incomplete ? 'Activity unavailable' : 'Activity undated';
   const utc = at && new Date(at).toISOString();
   const day = utc?.slice(0, 10);
   const search = auction ? '?auction=' + encodeURIComponent(auction) : '';
@@ -91,8 +119,9 @@ export default function ProfileActivity({ vehicleId, trackerClose, events, pulse
     <button ref={trigger} type="button" className="vp-profile-activity" data-tone={tone} aria-label={`Explore activity: ${label}`} aria-haspopup="dialog" aria-expanded={open} onClick={onToggle}>
       <span aria-hidden="true">●</span> {label}
     </button>
-    {open && <HeaderPopover open title="Activity" align="right" width={440} onClose={() => { onClose(); trigger.current?.focus(); }} dismissBoundaryRef={boundaryRef}>
+    {open && <HeaderPopover open title={source ? 'Listing history' : 'Activity'} align="right" width={440} onClose={() => { onClose(); trigger.current?.focus(); }} dismissBoundaryRef={boundaryRef}>
       <div className="vp-financial-panel">
+        {source && <ClassifiedEvidence offer={source} link />}
         {activity.live ? <><h3>Live auction · {pulse?.platform}</h3>
           <p>Recorded close: <time dateTime={pulse?.end_date ?? undefined}>{pulse?.end_date}</time></p>
           {pulse?.listing_url && /^https:\/\//i.test(pulse.listing_url) && <a href={pulse.listing_url} target="_blank" rel="noreferrer">Open auction source ↗</a>}</>
@@ -102,7 +131,7 @@ export default function ProfileActivity({ vehicleId, trackerClose, events, pulse
         </> : activity.latest ? <><h3>{activity.latest.title || activity.latest.event_type?.replace(/_/g, ' ') || 'Recorded activity'}</h3>
           <p><time dateTime={at}>{day}{auction && utc && ` · ${utc.slice(11, 19)} UTC`}</time></p>
           <a href={`/vehicle/${vehicleId}/day/${day}${search}`} onClick={onClose}>View this day’s evidence →</a>
-        </> : <p>No dated activity is available in the visible records.</p>}
+        </> : !source && <p>No dated activity is available in the visible records.</p>}
         {incomplete && !activity.live && <p>Some activity reads are pending or unavailable. The visible record may not be the latest activity.</p>}
       </div>
     </HeaderPopover>}

@@ -4,7 +4,7 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import ProfileIdentity from './ProfileIdentity';
 import { HeaderPriceClaim } from './HeaderPriceClaim';
 import { cancelledListing } from './cancelledListing';
-import { pairedResult, relistedResult } from './relistedResult';
+import { classifiedAsk, pairedResult, relistedResult } from './relistedResult';
 import { EngineIdentity } from '../../components/common/MakeIdentity';
 import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
 import { zipAreaRequest } from '../../components/map/zipAreaGeometry';
@@ -21,7 +21,7 @@ import { isAuctionPresentation } from './buildAuctionPulse';
 import { useProfileDocument } from './profileDocument';
 import { displayPriceLabel, type ListingDisplayContext } from './canonicalDisplayName';
 import ProfileFinancials from './ProfileFinancials';
-import ProfileActivity from './ProfileActivity';
+import ProfileActivity, { ClassifiedEvidence } from './ProfileActivity';
 import { useContributionDays } from './useContributionDays';
 import { useAuctionCommentStats } from '../../hooks/useAuctionComments';
 import type { AuctionPulse } from './types';
@@ -217,6 +217,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const doc = useProfileDocument(vehicle?.id, false, listing);
   const close = relistedResult(doc, vehicle, auctionPulse);
   const paired = hasLiveStack || close ? null : pairedResult(doc, vehicle);
+  const offer = hasLiveStack || paired || close ? null : classifiedAsk(doc, vehicle);
   const priceOwnedByLiveStack = hasLiveStack && !close;
   const hasLocationToken = doc?.sections.some(section => section.kind === 'strip'
     && (section.facets.some(facet => facet.dimension === 'location') || section.gaps?.some(gap => gap.dimension === 'location')));
@@ -478,6 +479,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         claim={priceProjection.claim}
         format={() => priceProjection.priceText}
         extra={<>
+          {offer && <ClassifiedEvidence offer={offer} />}
           {provenanceNote && !isPublicViewer && <Text role="caption">{provenanceNote}</Text>}
           {priceLotId && <PrefetchLink className="k-body" to={`/stacks/order-book/${vehicle.id}?lot=${priceLotId}`}>Open auction stack →</PrefetchLink>}
         </>}
@@ -489,7 +491,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   return <>
     <div ref={sticky} className="vp-header-sticky">
       <Masthead result={<div className="vp-header-departments">
-        <ProfileActivity trackerClose={close && vehicle.id !== close.car ? close : null}
+        <ProfileActivity offer={offer} trackerClose={close && vehicle.id !== close.car ? close : null}
           vehicleId={vehicle.id} events={timelineEvents ?? []} pulse={close && auctionPulse ? { ...auctionPulse, listing_status: 'ended' } : auctionPulse} days={contributionDays} readState={timelineReadState}
           open={activityOpen} onToggle={() => { setFinancialOpen(false); setLiveOpen(false); setActiveFacet(null); setListingOpen(false); setZipOpen(false); setActivityOpen(current => !current); }}
           onClose={() => setActivityOpen(false)} boundaryRef={sticky} />

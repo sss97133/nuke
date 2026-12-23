@@ -1200,6 +1200,20 @@
 .vehicle-profile-page .vp-header-listing a { color: inherit; text-decoration: none; }
 .vehicle-profile-page .vp-header-result button.vp-header-listing__mark,
 .vehicle-profile-page .vp-header-listing a.vp-header-listing__mark { min-height: 44px; color: var(--link); }
+/* This same price history also opens in the phone's portalled dialog. */
+.vp-ask-history { min-width: 0; overflow-wrap: anywhere; font: var(--text-callout)/1.5 var(--font-family); color: var(--text); }
+.vp-ask-history ol { margin: 0; padding: 0; list-style: none; }
+.vp-ask-history li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding-block: 6px;
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.vp-ask-history p { margin: 8px 0; color: var(--text-secondary); }
 /* The mobile header dialog renders in a portal outside .vehicle-profile-page. */
 a.vp-header-history {
   display: flex;

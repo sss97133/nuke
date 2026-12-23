@@ -3,6 +3,8 @@ import React, { act } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { classifiedAsk } from './relistedResult';
+import { priceForProfile, type PriceFacts } from './hooks/useVehiclePriceFacts';
 import type { ProfileRead } from './profileDocument';
 const fixture = vi.hoisted(() => ({ vehicle: {} as Record<string, unknown>, pulse: null as Record<string, unknown> | null, read: null as ProfileRead | null,
   auctionRows: [] as any[], eventRows: [] as any[], locationRows: [] as any[], request: vi.fn(), gallery: vi.fn(), mobile: false, publicViewer: false }));
@@ -104,6 +106,68 @@ function priceSource(vehicleId: string, url: string | null) {
   if (masthead.kind === 'masthead' && masthead.price) { masthead.price.source.url = url; masthead.price.observed_at = null; }
   fixture.read = read;
 }
+function classifiedFixture(removed: boolean) {
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88111';
+  const url = 'https://www.craigslist.org/view/d/example-car/AaBb123';
+  const first = { id: 'a0b14222-7d82-4a46-9eb3-4629c8b88112', observed_at: '2026-09-11T13:15:00Z', amount: 4000 };
+  const old = { id: 'a0b14222-7d82-4a46-9eb3-4629c8b88113', observed_at: '2026-09-03T19:00:00Z', amount: 6500 };
+  const checked_at = '2026-09-12T19:00:00Z';
+  priceSource(car, url);
+  fixture.vehicle.listing_url = url.replace('www.', '');
+  fixture.publicViewer = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead') throw Error('missing fixture');
+  head.priceLabel = (removed ? 'Last ask' : 'Asking') + ' · currency unrecorded';
+  head.price = { value: first.amount, unit: '', observed_at: first.observed_at, trust: 0.5,
+    source: { kind: 'listing', method: 'ask', url, id: first.id, label: 'CRAIGSLIST' },
+    qualification: removed ? { role: 'Last observed ask', limitation: 'The ad was removed. Sale outcome unknown.' } : null };
+  const form = { kind: 'classified_ask', method: 'craigslist_ask_v1', vehicle_id: car, url, post_id: '9123456789',
+    event_id: 'a0b14222-7d82-4a46-9eb3-4629c8b88114', checked_at, status: removed ? 'removed' : 'seen',
+    http_status: removed ? 410 : null, reports: [first, old] };
+  head.header_form = form;
+  return { car, head, form };
+}
+
+it.each([true, false])('opens the dated Craigslist reports and keeps the amount separate from the page check (removed %s)', async removed => {
+  const { car, form } = classifiedFixture(removed);
+  const fact = { vehicle_id: car, price_kind: 'ask', price_amount: 4000, source_url: fixture.vehicle.listing_url,
+    platform: 'craigslist', outcome: 'for_sale', price_as_of: '2026-09-01T04:00:00Z' } as PriceFacts;
+  const qualified = priceForProfile(fact, fixture.read);
+  if (removed) expect(qualified).toBeNull();
+  else expect(qualified?.price_as_of).toBe(form.reports[0].observed_at);
+  expect(priceForProfile({ ...fact, price_amount: 6500 }, fixture.read)).toBeNull();
+  expect(priceForProfile({ ...fact, price_kind: 'sold' }, fixture.read)?.price_kind).toBe('sold');
+  await render();
+  const button = host.querySelector<HTMLButtonElement>('.vp-profile-activity')!;
+  expect(button.textContent).toContain(removed ? 'Ad gone by' : 'Price history · 2');
+  await act(async () => button.click());
+  const history = document.body.querySelector('.vp-ask-history')!;
+  expect(history.querySelector('a')?.href).toBe(form.url);
+  expect(history.querySelector('p time')?.getAttribute('dateTime')).toBe(form.checked_at);
+  expect(history.textContent?.includes('Sale outcome unknown')).toBe(removed);
+  expect(Array.from(history.querySelectorAll('li strong')).map(el => el.textContent)).toEqual(['4,000', '6,500']);
+  expect(history.querySelector('li time')?.getAttribute('dateTime')).toBe(form.reports[0].observed_at);
+  await act(async () => button.click());
+  await openPrice();
+  expect(document.body.querySelector('.vp-ask-history')?.textContent).toContain('6,500');
+  expect(document.body.textContent).not.toContain('$4,000');
+});
+
+it('rejects a different subject, stale price, borrowed date, wrong report or ambiguous removal', () => {
+  const { car, head, form } = classifiedFixture(true);
+  const subject = { id: car, listing_url: form.url.replace('www.', '') };
+  for (const change of [{ vehicle_id: 'other' }, { post_id: 'text' }, { url: form.url.toLowerCase() },
+    { http_status: 503 }, { status: 'seen' }, { checked_at: 'invalid' }, { checked_at: '2028-01-02T18:00:00Z' },
+    { checked_at: form.reports[0].observed_at }, { reports: [form.reports[0], form.reports[0]] },
+    { reports: [{ ...form.reports[0], amount: 3999 }] }, { reports: [form.reports[1]] }]) {
+    head.header_form = { ...form, ...change };
+    expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  }
+  head.header_form = form;
+  expect(classifiedAsk(fixture.read, { ...subject, listing_url: form.url.toLowerCase() })).toBeNull();
+  expect(classifiedAsk(fixture.read, subject)?.removed).toBe(true);
+});
+
 const auction = (source_url = 'https://bringatrailer.com/listing/x', extra = {}) => ({ vehicle_id: 'v-1', source_url,
   lot_number: 'EXACT-LOT', auction_end_date: '2025-02-03T04:05:06Z', broadcast_video_url: 'https://www.youtube.com/watch?v=exact_video',
   broadcast_timestamp_start: 125, broadcast_timestamp_end: 180, ...extra });
