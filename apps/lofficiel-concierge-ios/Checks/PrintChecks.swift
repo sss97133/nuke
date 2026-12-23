@@ -65,6 +65,12 @@ import Foundation
         precondition(roles("Chloé Genevaux et un sac en cuir, CHLOÉ.","Chloe",["Chloé Genevaux"]) == [.other,.piece])
         precondition(roles("Maison Saint Laurent. Saint Laurent Productions.","Saint Laurent") == [.house,.other])
         precondition(roles("Tee-shirt by See by Chloé.","Chloe") == [.other])
+        precondition(roles("Son ami Yves Saint Laurent. Maison de couture Yves Saint Laurent.","YSL") == [.other,.house])
+        precondition(roles("Arrivée chez Chloé en tant que directrice. En vente chez Chloé.","Chloe") == [.house,.retail])
+        precondition(roles("Combinaison ajourée en tissu stretch, Marque par Anne Smith.","Marque",
+                           ["Marque par Anne Smith"]) == [.piece])
+        let separate = M.PrintName("Marque").readings("Robe, Marque par Anne Smith.",related:["Marque par Anne Smith"])
+        precondition(separate.first?.role == .other)
         precondition(roles("Hermès Logistics delivers a dress by Hermès.").last == .piece)
         precondition(roles("Hermès Logistics delivers a dress by Hermès.").first == .other)
     }
@@ -108,6 +114,12 @@ import Foundation
             tags:[["slug":"a","page_number":3,"brand":"Aurora Groupement","page_id":"a3"]],
             pieces:[],name:M.PrintName("Aurora"))
         precondition(conflict.pages.first?.primaryRole == .other)
+        let typed = M.collect(shelf:books,text:[[
+            "publication_id":"a","page_number":6,"id":"a6",
+            "extracted_text":"Saint-Laurent-du-Var. Lunettes de soleil en métal, SAINT LAURENT.",
+            "places":[["name":"Saint-Laurent-du-Var"]],"brands":[["name":"SAINT LAURENT"]]]],
+            tags:[],pieces:[],name:M.PrintName("YSL"))
+        precondition(typed.pages.first?.roles == [.other,.piece])
         let orphan = M.collect(shelf:books,text:[],tags:[],pieces:[
             ["publication_id":"b","page_number":"3","brand_name":"Hermes","category":"dress","product_name":"Robe en soie",
              "credit":"Robe en soie, HERMÈS."],

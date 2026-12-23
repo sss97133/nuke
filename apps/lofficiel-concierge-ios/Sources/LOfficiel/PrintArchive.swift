@@ -77,7 +77,7 @@ extension MagazineService {
         // Cap very broad requests, explicitly reporting a partial result.
         let limit = URLQueryItem(name:"limit", value:"500")
         async let text = try? restGET("publication_pages", timeout:8, query:[
-            .init(name:"select", value:"publication_id,id,page_number,page_type,extracted_text,brands:spatial_tags->brands,businesses:spatial_tags->businesses,people:spatial_tags->people_mentioned"),
+            .init(name:"select", value:"publication_id,id,page_number,page_type,extracted_text,brands:spatial_tags->brands,businesses:spatial_tags->businesses,people:spatial_tags->people_mentioned,places:spatial_tags->locations"),
             .init(name:"publication_id", value:ids), .init(name:"extracted_text", value:match),
             .init(name:"order", value:"publication_id,page_number"), limit])
         async let tags = try? restGET("mag_brand_page_facts", timeout:8, query:[
@@ -113,17 +113,18 @@ extension MagazineService {
                 return row["brand"] as? String
             }
             neighbors += garments.compactMap { $0["brand_name"] as? String }
-            for field in ["brands","businesses","people"] {
-                for tag in printRow?[field] as? [[String:Any]] ?? [] where tag["suspect"] as? Bool != true {
-                    if let title = tag["name"] as? String { neighbors.append(title) }
+            func titles(_ field:String) -> [String] {
+                (printRow?[field] as? [[String:Any]] ?? []).compactMap {
+                    $0["suspect"] as? Bool == true ? nil : $0["name"] as? String
                 }
             }
-            let active = (printRow?["brands"] as? [[String:Any]] ?? []).contains {
-                $0["suspect"] as? Bool != true && name.forms.contains(normalized($0["name"] as? String))
-            }
+            let brands = titles("brands")
+            let active = brands.contains { name.forms.contains(normalized($0)) }
+            neighbors += brands + titles("businesses")
             let body = printRow?["extracted_text"] as? String ?? ""
             let pageType = printRow?["page_type"] as? String ?? ""
             var readings = name.readings(body,pageType:pageType,related:neighbors,
+                                         people:titles("people"),places:titles("places"),
                                          supported:active || !tags.isEmpty || !owned.isEmpty)
             let printed = !readings.isEmpty
             // A garment is a separate witness. Never substitute its words

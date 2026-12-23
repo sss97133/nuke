@@ -67,10 +67,12 @@ extension MagazineService {
         /// One decision per occurrence, even when two meanings share a page.
         /// Nil context, conflicts and index-only matches do not earn a brand credit.
         func readings(_ text:String, pageType:String = "", related:[String] = [],
-                      supported:Bool = false) -> [Reading] {
+                      people:[String] = [], places:[String] = [], supported:Bool = false) -> [Reading] {
             let words = text.split { !$0.isLetter && !$0.isNumber }
             let tokens = words.map { normalized(String($0)) }
-            let neighbors = longer + related.map { normalized($0) }.filter { !forms.contains($0) }
+            let neighbors = related.map { normalized($0) }.filter { !forms.contains($0) }
+            let persons = people.map { normalized($0) }
+            let locations = places.map { normalized($0) }
             var decisions:[Reading] = []
             var i = 0
             while i < tokens.count {
@@ -94,7 +96,7 @@ extension MagazineService {
                 let garmentWords = withoutTitle.count == prefix.count ? left :
                     normalized(withoutTitle).components(separatedBy:" ")
                 let rightGap = end < hi ? text[words[end-1].endIndex..<words[end].startIndex] : ""
-                let (role,why) = classify(left,right,phrase,neighbors,pageType,supported,
+                let (role,why) = classify(left,right,phrase,neighbors,persons,locations,pageType,supported,
                                          garmentWords:garmentWords,joined:rightGap.allSatisfy { $0 == " " })
                 decisions.append(.init(role:role,reason:why,excerpt:excerpt))
                 i = end
@@ -103,7 +105,8 @@ extension MagazineService {
         }
 
         private func classify(_ left:[String],_ right:[String],_ phrase:[String],_ neighbors:[String],
-                              _ pageType:String,_ supported:Bool,garmentWords:[String],joined:Bool) -> (Role,String) {
+                              _ persons:[String],_ locations:[String],_ pageType:String,
+                              _ supported:Bool,garmentWords:[String],joined:Bool) -> (Role,String) {
             let before = " " + left.joined(separator:" ")
             let after = right.joined(separator:" ") + " "
             func follows(_ clues:[String]) -> Bool { clues.contains { before.hasSuffix(" " + $0) } }
@@ -117,13 +120,27 @@ extension MagazineService {
             }
             let combined = left + phrase + right
             // Only a longer name that overlaps this exact span can conflict.
-            let conflict = neighbors.contains { other in
+            func overlaps(_ other:String) -> Bool {
                 let full = other.components(separatedBy:" ")
                 guard full.count > phrase.count else { return false }
                 let first = max(0,left.count + phrase.count - full.count)
                 return (first...left.count).contains { combined[$0...].starts(with:full) }
             }
-            if conflict || follows(["see by"]) || precedes(["logistics","capital","shipping","courier","parcel","bank","productions",
+            if persons.contains(where:overlaps) || follows(["son ami","son amie","her friend","his friend"]) {
+                return (.other,"The words here refer to a person.")
+            }
+            if locations.contains(where:overlaps) {
+                return (.other,"This is part of a place name.")
+            }
+            let exact = phrase.joined(separator:" ")
+            let conflict = neighbors.contains { title in
+                guard overlaps(title) else { return false }
+                // A byline can be part of a longer index tag. Require the
+                // house itself as a separate source and an actual local credit.
+                let byline = [" by "," par "].contains { title.hasPrefix(exact + $0) }
+                return !byline || !supported
+            }
+            if conflict || longer.contains(where:overlaps) || follows(["see by"]) || precedes(["logistics","capital","shipping","courier","parcel","bank","productions",
                                      "holdings","foundation","university","airlines","transport","hotel","resort",
                                      "beach club","restaurant","insurance","investment","group","express","gmbh","ltd","inc","llc"]) ||
                 follows(["hotel","restaurant","bank","hotel de","fondation","banque"]) {
@@ -133,6 +150,12 @@ extension MagazineService {
                         "by photographer","photo by","interview with","interview de","monsieur","madame"]) ||
                 precedes(["was born","est ne","est nee","is a photographer","a grandi","the designer was"]) {
                 return (.other,"The surrounding words refer to a person.")
+            }
+            if pageType != "directory", supported || catalogued,
+               follows(["creative director at","creative director of","arrivee chez","directrice artistique chez",
+                        "directeur artistique chez","maison de couture","fashion house","design houses"]) ||
+                (follows(["chez","at"]) && precedes(["en tant que directrice","en tant que directeur","as creative director"])) {
+                return (.house,"A fashion house or a role at the house is named here.")
             }
             if pageType == "directory" || follows(["at","chez","next to","sold at","au magasin","au sein de la boutique","near","beside","opposite","a cote de",
                                                  "face a","en vente chez","available from","sold by","stockist",
@@ -156,7 +179,7 @@ extension MagazineService {
                 "serviette","towel","notebook","carnet","raquettes","assiette","assiettes","bridge","perfume","beachwear"]
             let links:Set<String> = ["by","par","de","d","en","in","leather","cotton","silk","cuir","soie","laine",
                 "coton","lin","metal","maille","or","argent","vermeil","longue","a","pain","et","and","plage",
-                "une","piece","facon","cordage","ancre","cm","twill","jersey","polyamide","elasthanne","imprimee","mousseline","compensees","raphia"]
+                "soleil","tissu","stretch","ajouree","ajoure","une","piece","facon","cordage","ancre","cm","twill","jersey","polyamide","elasthanne","imprimee","mousseline","compensees","raphia"]
             let adjacent = garmentWords.suffix(12).reversed().drop(while:{ links.contains($0) || Int($0) != nil }).first
             let following = right.dropFirst().joined(separator:" ") + " "
             let anotherMaker = neighbors.contains { !$0.isEmpty && following.hasPrefix($0 + " ") }
