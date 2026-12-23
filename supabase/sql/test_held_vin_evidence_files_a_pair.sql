@@ -5,8 +5,6 @@
 --     evidence, another field, or two vehicles proposed before in either direction;
 --   * a second source for the same VIN files nothing more; a failure while filing never loses the evidence row;
 --   * the call by vehicle does the same for evidence already stored, at most 500 a call; service_role only.
--- guardrail-allow(center-key-fk): merge_proposals: stand-in for a live table, its foreign keys are not under test
--- guardrail-allow(center-key-fk): field_evidence: stand-in for a live table, its foreign keys are not under test
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%'
@@ -24,12 +22,12 @@ CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE 
 END $$;
 
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year int, make text, vin text, status text DEFAULT 'active',
-  deleted_at timestamptz, merged_into_vehicle_id uuid);
+  deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles(id));
 CREATE UNIQUE INDEX vehicles_vin ON public.vehicles (vin) WHERE status IS DISTINCT FROM 'merged';
-CREATE TABLE public.field_evidence (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, field_name text NOT NULL,
+CREATE TABLE public.field_evidence (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), field_name text NOT NULL,
   proposed_value text NOT NULL, source_type text NOT NULL, status text DEFAULT 'pending', created_at timestamptz DEFAULT now(),
   UNIQUE (vehicle_id, field_name, source_type, proposed_value));
-CREATE TABLE public.merge_proposals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_a_id uuid NOT NULL, vehicle_b_id uuid NOT NULL,
+CREATE TABLE public.merge_proposals (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_a_id uuid NOT NULL REFERENCES public.vehicles(id), vehicle_b_id uuid NOT NULL REFERENCES public.vehicles(id),
   detection_source text NOT NULL, ai_decision text NOT NULL, status text DEFAULT 'pending', match_tier int, confidence numeric,
   ai_verified boolean, human_verified boolean, proposed_by text, evidence jsonb, UNIQUE (vehicle_a_id, vehicle_b_id));
 
