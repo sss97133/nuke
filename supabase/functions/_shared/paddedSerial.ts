@@ -23,7 +23,7 @@ const FAMILIES: [RegExp, number, number][] = [
 export function withoutPadding(vin: string | null | undefined, year: number | null | undefined): string | null {
   if (!vin) return null;
   const v = vin.replace(/[\s-]/g, "").toUpperCase();
-  if (v.length !== 17 || !v.startsWith("0000")) return vin;
+  if (!v.startsWith("0000") || (v.length !== 17 && vin.trim().length !== 17)) return vin;
   const bare = v.replace(/^0+/, "");
   if (year == null || /[IOQ]/.test(bare)) return null;
   if (year === 1970 && /^[A-Z]\d{2}[A-Z]\d{6}$/.test(bare)) return `0${bare}`; // a 1970 Ford serial itself starts with 0
