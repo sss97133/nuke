@@ -35,7 +35,7 @@ function SaleResults({ row }: {row: Listing}) {
   const {sales, total} = data;
   return <>
     {controls}
-    <p role="status">{sales.length ? sales.length + (sales.length === 1 ? ' qualifying sale' : ' qualifying sales') : 'No qualifying sales'}. Nuke has {total.toLocaleString('en-US')} {total === 1 ? 'record' : 'records'} for this year, make and model.
+    <p role="status">{sales.length ? sales.length + (sales.length === 1 ? ' qualifying sale' : ' qualifying sales') : 'No qualifying sales from Bring a Trailer'}. Nuke has {total.toLocaleString('en-US')} {total === 1 ? 'record' : 'records'} for this year, make and model across sources.
       {sales.length > 4 && ' Showing the latest four.'}</p>
     {sales.slice(0,4).map(s => <div key={s.sourceKey} className="cb-sale">
       {s.vehicleId ? <Link to={'/vehicle/' + s.vehicleId}>{price(s.amount!)}</Link> : <strong>{price(s.amount!)}</strong>}
