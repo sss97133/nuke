@@ -10,6 +10,10 @@ import { fetchVehicleImages } from '../../../lib/fetchVehicleImages';
 import { SaleEvidence } from './SaleEvidence';
 import { isPosted, mileageLabel, odometerNotes, price, priceConflict, sourcePage, timeLabel, type Listing } from './criteria';
 
+// One metadata request after a gesture covers a full classified gallery
+// plus earlier photographs retained from the same vehicle.
+const cardPhotoLimit = 32;
+
 const safePhoto = (url: string | null) => url && /^https:\/\/[a-z0-9.-]+\//i.test(url) ? url : null;
 
 // Use the folded cover immediately. Request the existing screened gallery
@@ -26,31 +30,34 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
   const failed = useRef(new Set<string>());
   const inFlight = useRef(false);
 
-  const more = useCallback(async (advance: boolean) => {
+  const more = useCallback(async (direction: -1 | 0 | 1) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setStatus('busy');
     try {
       const images = await fetchVehicleImages(row.vehicle_id,'image_url,large_url,medium_url,thumbnail_url,variants,storage_path',
-        {maxRows:16, count:false, timeoutMs:7500, includeMismatchFilter:true});
+        {maxRows:cardPhotoLimit, count:false, timeoutMs:7500, includeMismatchFilter:true});
       const all = [cover,...images.map(i => safePhoto(resolveVehicleImageUrl(i)))];
       const result = [...new Set(all.filter((s):s is string => !!s && !failed.current.has(s)))];
-      setPictures(result); setAt(advance && result.length > 1 ? 1 : 0); setStatus('ready');
+      setPictures(result);
+      const fromCover = result.length > 1 && result[0] === cover;
+      setAt(fromCover && direction ? (direction < 0 ? result.length - 1 : 1) : 0);
+      setStatus('ready');
     } catch { setStatus('error'); }
     finally { inFlight.current = false; }
   },[row.vehicle_id, cover]);
   useEffect(() => {
     if (cover || !container.current || status !== 'idle') return;
-    if (typeof IntersectionObserver !== 'function') { void more(false); return; }
+    if (typeof IntersectionObserver !== 'function') { void more(0); return; }
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) { observer.disconnect(); void more(false); }
+      if (entry.isIntersecting) { observer.disconnect(); void more(0); }
     }, {rootMargin:'180px'});
     observer.observe(container.current);
     return () => observer.disconnect();
   }, [cover,more,status]);
-  function move(delta: number) {
+  function move(delta: -1 | 1) {
     if (status === 'busy') return;
-    if (pictures.length < 2) { if (status !== 'ready') void more(true); return; }
+    if (pictures.length < 2) { if (status !== 'ready') void more(delta); return; }
     setAt(i => (i + delta + pictures.length) % pictures.length);
   }
 
@@ -68,7 +75,7 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
         loading={first || at>0 || !!shown ? 'eager' : 'lazy'} onLoad={() => setShown(current)} onError={() => {
           failed.current.add(current);
           setPictures(p => p.filter(s => s !== current)); setAt(0);
-          if (status === 'idle') void more(false);
+          if (status === 'idle') void more(0);
         }}/> : <span className="cb-empty-photo"><ImageOff size={23} />
           {status === 'busy' ? 'Checking gallery…' : 'Photo unavailable'}</span>}
     </Link>
@@ -77,7 +84,7 @@ function ListingPhoto({ row, title, first }: {row: Listing; title: string; first
       <span aria-live="polite">{at+1} / {pictures.length}</span>
       <button aria-label={'Next photo of ' + title} onClick={() => move(1)}><ChevronRight size={18}/></button>
     </div> : status === 'ready' ? <Link className="cb-photo-label" to={'/vehicle/' + row.vehicle_id}>View record</Link>
-      : <button className="cb-photo-label" onClick={() => void more(true)} disabled={status==='busy'}
+      : <button className="cb-photo-label" onClick={() => void more(1)} disabled={status==='busy'}
         aria-label={'View gallery for ' + title}><Images size={17} />{status==='busy' ? 'Checking…' : status==='error' ? 'Retry' : 'Photos'}</button>}
   </div>;
 }
