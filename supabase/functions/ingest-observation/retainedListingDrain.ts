@@ -4,6 +4,14 @@ import { RETAINED_PROPERTY_MODES } from "./retainedInterior.ts";
 export const RETAINED_LISTING_DRAIN_MODE = "retained_listing_property_drain_v1";
 export const RETAINED_LISTING_DRAIN_LIMIT = 120;
 const ADMISSION_CONCURRENCY = 2;
+/** A full scheduled batch may take one more 120-item claim in the same invocation. The bound is edge CPU
+ * (2,000 ms per isolate), spent on the SDK client and per request. Two rounds with one shared client and
+ * batched completion cost less than one round did with a client, hash read and completion call per item
+ * in a local run (2026-12-23); the edge runtime itself is not yet measured.
+ * Raise it only on measured isolate CPU (function_logs, event shutdown, cpu_time_used). */
+export const RETAINED_LISTING_DRAIN_ROUNDS = 2;
+/** Completions per finish_retained_listing_properties call (about 25 ms of Postgres time each). */
+export const RETAINED_LISTING_FINISH_BATCH = 20;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const PROPERTY_KEYS: Record<string, string> = {
   "514cacd3-82b4-4330-b3df-e292612ee718": "interior_color",
@@ -25,6 +33,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 /** Successful, qualified DB inputs live only for one bounded service drain.
  * Admission and completion still prove current custody in Postgres. */
 export class RetainedBatchLookups {
+  /** The admissions' SDK client, built by the first of them. */
+  client: unknown = null;
   private rows = new Map<string, any>();
   private inFlight = new Map<string, Promise<any>>();
   private bytes = 0;
@@ -88,21 +98,27 @@ async function drainListingBatch(req: Request, limit: number, db: any, admit: Ad
   const started = Date.now(), worker = `retained-listing:${crypto.randomUUID()}`;
   const call = (name: string, args: Record<string, unknown>) => db.rpc(name, args)
     .abortSignal(AbortSignal.timeout(Math.max(1, Math.min(5000, 55000 - (Date.now() - started)))));
-  const claimed = await call("claim_retained_listing_properties", { p_worker: worker, p_limit: limit });
-  if (claimed.error || !Array.isArray(claimed.data)) {
-    return json({ success: false, error: "listing_work_unavailable", writes: 0, model_calls: 0 }, 503);
-  }
-  const rows = claimed.data, keys = new Set();
-  if (rows.length > limit || rows.some((row: any) => {
-    const property = PROPERTY_KEYS[row?.property_id];
-    const expected = property ? `retained_listing_${property}_v1` : null;
-    const key = `${row?.source_observation_id}:${row?.property_id}`;
-    if (!UUID.test(row?.source_observation_id ?? "") || expected === null || row.mode !== expected ||
-      !RETAINED_PROPERTY_MODES.includes(row.mode) || keys.has(key)) return true;
-    keys.add(key);return false;
-  })) return json({ success: false, error: "invalid_claimed_listing_work", writes: 0, model_calls: 0 }, 503);
+  const keys = new Set<string>();
+  const claim = async (): Promise<{ rows: any[] } | { error: string }> => {
+    const claimed = await call("claim_retained_listing_properties", { p_worker: worker, p_limit: limit });
+    if (claimed.error || !Array.isArray(claimed.data)) return { error: "listing_work_unavailable" };
+    const rows = claimed.data;
+    if (rows.length > limit || rows.some((row: any) => {
+      const property = PROPERTY_KEYS[row?.property_id];
+      const expected = property ? `retained_listing_${property}_v1` : null;
+      const key = `${row?.source_observation_id}:${row?.property_id}`;
+      if (!UUID.test(row?.source_observation_id ?? "") || expected === null || row.mode !== expected ||
+        !RETAINED_PROPERTY_MODES.includes(row.mode) || keys.has(key)) return true;
+      keys.add(key);return false;
+    })) return { error: "invalid_claimed_listing_work" };
+    return { rows };
+  };
+  const first = await claim();
+  if ("error" in first) return json({ success: false, error: first.error, writes: 0, model_calls: 0 }, 503);
   const lookups = new RetainedBatchLookups();
-  const summary = { claimed: rows.length, stored: 0, writes: 0, duplicates: 0, recovered_after_timeout: 0, recovered_after_delay: 0, refused: 0,
+  // One deadline for every admission of this drain, so they can share one SDK client.
+  const admissionSignal = AbortSignal.any([req.signal, AbortSignal.timeout(Math.max(1, 40000 - (Date.now() - started)))]);
+  const summary = { claimed: 0, rounds: 0, stored: 0, writes: 0, duplicates: 0, recovered_after_timeout: 0, recovered_after_delay: 0, refused: 0,
     retries: 0, deferred: 0, completion_failures: 0, model_calls: 0, provider_calls: 0,
     // Counts describe failed operations, not unique items or a historical root
     // cause. A failed done CAS and its failed retry can both be represented.
@@ -116,7 +132,7 @@ async function drainListingBatch(req: Request, limit: number, db: any, admit: Ad
       status = "retry";
       try {
         const response = await admit(new Request(req.url, { method: "POST", headers: req.headers,
-          signal: AbortSignal.any([req.signal, AbortSignal.timeout(40000 - (Date.now() - started))]),
+          signal: admissionSignal,
           body: JSON.stringify({ mode: row.mode, source_observation_id: row.source_observation_id }) }), lookups);
         const body = await response.json();
         if (response.status === 200 && body.success === true && UUID.test(body.observation_id ?? "") &&
@@ -132,47 +148,85 @@ async function drainListingBatch(req: Request, limit: number, db: any, admit: Ad
         } else summary.failure_stages.admission_receipt++;
       } catch { status = "retry";summary.failure_stages.admission_exception++; }
     }
-    if (Date.now() - started >= 55000) {
-      summary.completion_failures++;summary.failure_stages.completion_budget++;return;
-    }
-    try {
-      let finished = await call("finish_retained_listing_property", { p_source: row.source_observation_id,
-        p_property: row.property_id, p_worker: worker, p_status: status, p_result: result });
-      if (finished.error || finished.data !== true) {
-        summary.completion_failures++;
-        if (finished.error) summary.failure_stages.completion_rpc++;
-        else summary.failure_stages.completion_custody++;
-        // A successful HTTP acknowledgement is not persisted custody proof.
-        // If its lease remains ours, retry instead of falsely marking done.
-        if (status === "done" && Date.now() - started < 50000) {
-          finished = await call("finish_retained_listing_property", { p_source: row.source_observation_id,
-            p_property: row.property_id, p_worker: worker, p_status: "retry", p_result: null });
-          if (!finished.error && finished.data === true) summary.retries++;
-          else summary.failure_stages.completion_retry++;
-        }
-        return;
-      }
-      if (status === "done") {
-        summary.stored++;
-        // A matched receipt proves custody but cannot identify which request committed it.
-        if (recovered) {
-          summary.recovered_after_timeout++;
-          if (delayed) summary.recovered_after_delay++;
-        }
-        else if (duplicate) summary.duplicates++;
-        else summary.writes++;
-      }
-      else if (status === "refused") summary.refused++;
-      else if (status === "deferred") summary.deferred++;
-      else summary.retries++;
-    } catch { summary.completion_failures++;summary.failure_stages.completion_exception++; }
+    completions.push({ source: row.source_observation_id, property: row.property_id, status, result,
+      duplicate, recovered, delayed });
+    if (completions.length >= RETAINED_LISTING_FINISH_BATCH) await flush();
   };
-  // Overlap at most two source admissions within the existing per-drain
-  // attempt and time budgets. Every result still requires its own custody CAS.
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(ADMISSION_CONCURRENCY, rows.length) }, async () => {
-    while (next < rows.length) await process(rows[next++]);
-  }));
-  return json({ success: summary.completion_failures === 0, mode: RETAINED_LISTING_DRAIN_MODE,
-    ...summary, input_lookups: lookups.stats(), duration_ms: Date.now() - started });
+  type Completion = { source: string; property: string; status: string; result: string | null;
+    duplicate: boolean; recovered: boolean; delayed: boolean };
+  let completions: Completion[] = [];
+  // One answer per item, in order: true (persisted), false (custody or lease refused), null (that item errored).
+  const finish = (items: Completion[], status?: string) => call("finish_retained_listing_properties", { p_worker: worker,
+    p_items: items.map(item => ({ source: item.source, property: item.property, status: status ?? item.status,
+      result: status ? null : item.result })) });
+  const flush = async () => {
+    const items = completions;
+    completions = [];
+    if (items.length === 0) return;
+    if (Date.now() - started >= 55000) {
+      summary.completion_failures += items.length;summary.failure_stages.completion_budget += items.length;return;
+    }
+    let unproved: Completion[];
+    try {
+      const finished = await finish(items);
+      const answered = !finished.error && Array.isArray(finished.data) && finished.data.length === items.length;
+      unproved = items.filter((item, i) => {
+        if (answered && finished.data[i] === true) { count(item);return false; }
+        summary.completion_failures++;
+        if (answered && finished.data[i] === false) summary.failure_stages.completion_custody++;
+        else summary.failure_stages.completion_rpc++;
+        return item.status === "done";
+      });
+    } catch {
+      summary.completion_failures += items.length;summary.failure_stages.completion_exception += items.length;return;
+    }
+    // A successful HTTP acknowledgement is not persisted custody proof.
+    // If its lease remains ours, retry instead of falsely marking done.
+    if (unproved.length === 0 || Date.now() - started >= 50000) return;
+    try {
+      const retried = await finish(unproved, "retry");
+      unproved.forEach((_, i) => {
+        if (!retried.error && retried.data?.[i] === true) summary.retries++;
+        else summary.failure_stages.completion_retry++;
+      });
+    } catch { summary.failure_stages.completion_exception += unproved.length; }
+  };
+  const count = (item: Completion) => {
+    if (item.status === "done") {
+      summary.stored++;
+      // A matched receipt proves custody but cannot identify which request committed it.
+      if (item.recovered) {
+        summary.recovered_after_timeout++;
+        if (item.delayed) summary.recovered_after_delay++;
+      }
+      else if (item.duplicate) summary.duplicates++;
+      else summary.writes++;
+    }
+    else if (item.status === "refused") summary.refused++;
+    else if (item.status === "deferred") summary.deferred++;
+    else summary.retries++;
+  };
+  let rows = first.rows, stopped: string | null = null;
+  while (true) {
+    const roundStarted = Date.now();
+    summary.rounds++;summary.claimed += rows.length;
+    // Overlap at most two source admissions within the existing per-drain
+    // attempt and time budgets. Every result still requires its own custody CAS.
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(ADMISSION_CONCURRENCY, rows.length) }, async () => {
+      while (next < rows.length) await process(rows[next++]);
+    }));
+    await flush();
+    // Another claim only for the full scheduled batch, after a clean full round, when a round
+    // as long as this one still ends before admissions stop. The claim re-runs its own load guard.
+    if (limit !== RETAINED_LISTING_DRAIN_LIMIT || rows.length < limit || summary.rounds >= RETAINED_LISTING_DRAIN_ROUNDS ||
+      summary.completion_failures + summary.retries + summary.deferred > 0 || req.signal.aborted ||
+      Date.now() - started + (Date.now() - roundStarted) >= 35000) break;
+    const more = await claim().catch(() => ({ error: "listing_work_unavailable" }));
+    if ("error" in more) { stopped = more.error;break; }
+    if (more.rows.length === 0) break;
+    rows = more.rows;
+  }
+  return json({ success: summary.completion_failures === 0 && stopped === null, mode: RETAINED_LISTING_DRAIN_MODE,
+    ...summary, ...(stopped ? { error: stopped } : {}), input_lookups: lookups.stats(), duration_ms: Date.now() - started });
 }

@@ -77,10 +77,10 @@ Deno.test("admitted work keeps the slot until the queue verifies completion", as
     calls.push(name);
     return { abortSignal: async () => {
       if (name === "claim_retained_listing_properties") return { data: [item], error: null };
-      if (name === "finish_retained_listing_property") {
+      if (name === "finish_retained_listing_properties") {
         started.resolve();
         await finish.promise;
-        return { data: true, error: null };
+        return { data: [true], error: null };
       }
       return { data: [], error: null };
     } };

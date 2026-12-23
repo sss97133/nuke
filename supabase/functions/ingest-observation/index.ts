@@ -288,9 +288,10 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  let retainedListingBudget = false, retainedSaleBudget = false, historicalAskBudget = false;
+  // An in-process listing admission is bounded from its first request, whichever admission built the shared client.
+  let retainedListingBudget = batchLookups !== null, retainedSaleBudget = false, historicalAskBudget = false;
   let nativeDiagnostics: BatLiveDiagnostics | undefined;
-  const supabase = createClient(
+  const sdk = () => createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
     projectSecretKey() ?? "",
     {
@@ -323,6 +324,10 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       },
     }
   );
+  // One client serves a whole in-process drain: building one per item was the largest single share of its CPU.
+  // Its fetch keeps the first admission's signal and time limits, which every admission of that drain shares.
+  const supabase = (batchLookups?.client ?? sdk()) as ReturnType<typeof sdk>;
+  if (batchLookups) batchLookups.client = supabase;
 
   try {
     let input: ObservationInput = await req.json();
@@ -1178,7 +1183,13 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       if (ecr || archivedSale?.ok || retainedVin?.ok) query = query.eq("source_id",source.id).eq("source_identifier",input.source_identifier!).eq("kind",input.kind);
       return query.maybeSingle().returns<Record<string, unknown> | null>();
     };
-    const { data: existing, error: replayError } = await replayQuery();
+    // The in-process listing drain almost never replays a stored claim, so it goes straight to the insert:
+    // the hash covers the identifier (mode and capture id), so an equal hash is an equal unique_observation key
+    // (source, identifier, kind, hash). The index refuses a second copy and the 23505 branch below
+    // answers with the stored row. Every other caller still reads first.
+    const insertFirst = batchLookups !== null && retainedSourceId !== null && Boolean(input.source_identifier) &&
+      input.extraction_method === RETAINED_INTERIOR_METHOD;
+    const { data: existing, error: replayError } = insertFirst ? { data: null, error: null } : await replayQuery();
     if ((ecr || input.source_vehicle_event_id && archivedSale?.ok || retainedVin?.ok || retainedReportedWork || component) && replayError) {
       return new Response(JSON.stringify({ error: "Typed sale replay unavailable" }),
         { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -1434,7 +1445,7 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
         ...(input.source_comment_id ? { source_comment_id: input.source_comment_id } : {}),
         ...(input.rank ? { rank: input.rank } : {})
       })
-      .select()
+      .select(insertFirst ? "id" : "*")
       .maybeSingle();
 
     if (insertError) {
