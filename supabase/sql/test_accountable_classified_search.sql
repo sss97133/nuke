@@ -16,7 +16,8 @@ CREATE TABLE scenarios AS
          ELSE 'https://local.craigslist.org/cto/d/heading/'||(8123450+i)||'.html' END AS url,
     CASE WHEN i IN (2,3) THEN '9123456' ELSE (8123450+i)::text END AS native,
     CASE WHEN i IN (2,3) THEN 5500 ELSE 6500 END AS ask, false AS changed, NULL::text AS wording,
-    NULL::text AS fault, NULL::text AS ad, NULL::int AS lagged
+    NULL::text AS fault, NULL::text AS ad, NULL::int AS lagged, NULL::int AS reading,
+    NULL::int AS meter, NULL::int AS listed, NULL::text AS meter_flag
   FROM generate_series(1,28) AS g(i);
 
 -- Model feed inputs with read-only projections of a single synthetic scenario
@@ -48,7 +49,7 @@ CREATE VIEW vehicles AS SELECT car AS id, CASE WHEN i=26 THEN 'Runs strong' END 
   CASE WHEN fault='vehicle_price' THEN 2500 ELSE ask END::numeric AS asking_price FROM scenarios;
 
 CREATE VIEW vehicle_valuation_feed AS SELECT car AS vehicle_id,CASE WHEN i>=25 THEN 1999 ELSE 1989 END AS year,'Ford'::text AS make,'Test 4x4'::text AS model,
-  NULL::text AS "trim", NULL::int AS mileage, coalesce(lagged, ask)::numeric AS display_price, ask::numeric AS asking_price,
+  NULL::text AS "trim", reading::int AS mileage, coalesce(lagged, ask)::numeric AS display_price, ask::numeric AS asking_price,
   true AS is_for_sale, 'available'::text AS sale_status, source AS discovery_source, NULL::text AS city,
   CASE WHEN i=1 THEN 'MO' ELSE 'AZ' END AS state, NULL::text AS listing_location,
   CASE WHEN i NOT IN (2,3) THEN 'https://img.example/photo.jpg' END AS primary_image_url, i NOT IN (2,3) AS has_photos,
@@ -89,13 +90,32 @@ CREATE VIEW vehicle_observations AS
     fault='withdrawn' AS is_superseded,
     CASE WHEN fault='subject' THEN 'user' ELSE 'vehicle' END AS subject_type,
     CASE WHEN fault='subject_id' THEN md5('other')::uuid END AS subject_id,
-    jsonb_build_object('listing_asking_price', CASE WHEN fault='price' THEN 8500 ELSE ask END)
+    NULL::uuid AS property_id, 0.9::numeric AS confidence_score,
+    jsonb_build_object('raw',jsonb_build_object('post_id',native,'attributes',jsonb_build_object(
+      'odometer',meter,'odometer_raw',meter::text,
+      'odometer_broken',coalesce(meter_flag IN ('broken','both','untrusted'),false),
+      'odometer_rolled_over',coalesce(meter_flag IN ('rolled','both'),false),
+      'raw',jsonb_strip_nulls(jsonb_build_object(
+        'auto_miles',CASE WHEN meter_flag IS DISTINCT FROM 'invalid' THEN meter::text END,
+        'odometer_broken',CASE WHEN meter_flag IN ('broken','both') THEN 'odometer broken'
+                               WHEN meter_flag='untrusted' THEN 'other seller text' END,
+        'odometer_rolled_over',CASE WHEN meter_flag IN ('rolled','both') THEN 'odometer rolled over' END))))) AS extraction_metadata,
+    jsonb_build_object('mileage',listed,'listing_asking_price', CASE WHEN fault='price' THEN 8500 ELSE ask END)
       || CASE fault WHEN 'private' THEN '{"private":true}'::jsonb
                     WHEN 'nested' THEN '{"subject_type":"user"}'::jsonb ELSE '{}'::jsonb END AS structured_data,
     CASE WHEN fault='late' THEN now() ELSE now()-interval '2 hours' END AS observed_at,
     CASE WHEN fault='future' THEN now()+interval '1 hour' ELSE now() END AS ingested_at,
     ad AS content_text
   FROM scenarios WHERE fault IS NOT NULL AND fault<>'missing';
+-- Model the existing retained witness contract, including an unconfirmed
+-- attribute. Only this fixture writes the synthetic source labels.
+CREATE FUNCTION public.retained_craigslist_odometer_witness(p public.vehicle_observations)
+RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN p.extraction_metadata#>>'{raw,attributes,raw,auto_miles}' IS NOT NULL THEN
+    jsonb_build_object('value',p.extraction_metadata#>'{raw,attributes,odometer}',
+      'odometer_broken',p.extraction_metadata#>'{raw,attributes,odometer_broken}',
+      'odometer_rolled_over',p.extraction_metadata#>'{raw,attributes,odometer_rolled_over}') END
+$$;
 CREATE VIEW marketplace_listings AS
   SELECT car AS vehicle_id, NULL::text AS title, NULL::text AS description, NULL::text AS url,
     NULL::timestamptz AS first_seen_at, NULL::timestamptz AS removed_at, NULL::jsonb AS raw_scrape_data,
@@ -131,7 +151,7 @@ UPDATE scenarios SET changed=true;
 -- Before changing the plan, keep the exact saved and direct results as anon.
 SET ROLE anon;
 CREATE TEMP TABLE saved_before AS SELECT * FROM public.run_saved_vehicle_search('cheap-running-5k-7k',100,0);
-CREATE TEMP TABLE any_year_before AS SELECT * FROM public.search_vehicles_in_band(
+CREATE TEMP TABLE any_year_before AS SELECT *, ARRAY[]::text[] AS odometer_phrases FROM public.search_vehicles_in_band(
     5000,7000,ARRAY['craigslist','facebook_marketplace'],NULL,NULL,NULL,true,true,80,0,NULL,'rank',false,NULL,false);
 RESET ROLE;
 
@@ -142,6 +162,8 @@ RESET ROLE;
 \ir ../migrations/20261223034444_classified_current_seller_text.sql
 \ir ../migrations/20261223045311_classified_price_snapshot.sql
 \ir ../migrations/20261223045311_classified_price_snapshot.sql
+\ir ../migrations/20261223055626_classified_odometer_qualification.sql
+\ir ../migrations/20261223055626_classified_odometer_qualification.sql
 -- Even a caller otherwise using generic plans should see the identical
 -- results across changes of scope. The local mode must leave with the reader.
 SET plan_cache_mode = force_generic_plan;
@@ -492,6 +514,63 @@ BEGIN
   UPDATE scenarios SET fault=NULL, wording=NULL, ad=NULL WHERE i=1;
 END $$;
 
+-- A checkbox on the same captured ad must remain visible alongside a
+-- repair or seller caveat. A reading alone cannot rebut a broken odometer.
+UPDATE scenarios SET reading=79069, fault='current', listed=79069, meter=79069,
+  ad='Runs and drives. Body and interior is rough. Asking $6,500.' WHERE i=1;
+REFRESH MATERIALIZED VIEW public.mv_vehicle_search_feed;
+DO $$
+DECLARE r record; a record; reason text;
+BEGIN
+  FOR a IN SELECT * FROM (VALUES
+    (NULL::text, 'Body and interior is rough.', '{}'::text[],79069,'Body and interior is rough'),
+    ('broken', 'Body and interior is rough.', ARRAY['odometer broken'],NULL,'Body and interior is rough'),
+    ('rolled', 'Needs brakes.', ARRAY['odometer rolled over'],NULL,'Needs brakes'),
+    ('both', 'Price firm.',ARRAY['odometer broken','odometer rolled over'],NULL,NULL),
+    ('broken', 'The true mileage is unknown.',ARRAY['odometer broken','true mileage is unknown'],NULL,NULL),
+    (NULL, 'Total mileage unknown, reads 92k on the dash.',ARRAY['Total mileage unknown, reads 92k on the dash'],NULL,NULL),
+    (NULL, 'The odometer number is a pure guess as the car is at the shop.',ARRAY['odometer number is a pure guess'],NULL,NULL),
+    (NULL, 'Odometer reads 117, 693 approx.',ARRAY['Odometer reads 117, 693 approx'],NULL,NULL),
+    (NULL, 'Odometer reads 117694 approx.',ARRAY['Odometer reads 117694 approx'],NULL,NULL),
+    (NULL, 'Mileage: TMU, true mileage unknown.',ARRAY['Mileage: TMU'],NULL,NULL),
+    (NULL, 'Odometer has rolled over.',ARRAY['Odometer has rolled over'],NULL,NULL),
+    (NULL, 'Engine mileage unknown.', '{}'::text[],79069,NULL),
+    (NULL, 'Mileage unknown on the replacement engine.', '{}'::text[],79069,NULL),
+    (NULL, 'Mileage has not rolled over. Engine swap history unknown.', '{}'::text[],79069,NULL),
+    (NULL, 'New tires and great gas mileage. Odometer is not broken.', '{}'::text[],79069,NULL)
+  ) AS z(flag,body,notes,expected,caution) LOOP
+    UPDATE scenarios SET meter_flag=a.flag, ad='Runs and drives. '||a.body WHERE i=1;
+    SET LOCAL ROLE anon;
+    SELECT * INTO STRICT r FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1960,1991,NULL,true,false,30,0,'MO','rank',false,NULL,true);
+    ASSERT r.mileage IS NOT DISTINCT FROM a.expected AND r.odometer_phrases=a.notes
+      AND r.concern_phrase IS NOT DISTINCT FROM a.caution AND r.driving_phrase='Runs and drives'
+      AND r.display_price=6500 AND r.total_count=1, a.body;
+    RESET ROLE;
+  END LOOP;
+  -- Keep the original API callable, including its qualified mileage column.
+  UPDATE scenarios SET meter_flag='broken',ad='Runs and drives.' WHERE i=1;
+  SET LOCAL ROLE anon;
+  SELECT * INTO STRICT r FROM public.run_saved_vehicle_search('cheap-running-5k-7k',100,0)
+    WHERE vehicle_id=md5('car1')::uuid;
+  ASSERT r.mileage IS NULL;
+  RESET ROLE;
+
+  FOREACH reason IN ARRAY ARRAY['missing','withdrawn','private','moved','post','price','mismatch','invalid','wrong_feed','untrusted'] LOOP
+    UPDATE scenarios SET
+      fault=CASE WHEN reason IN ('mismatch','invalid','wrong_feed','untrusted') THEN 'current' ELSE reason END,
+      meter_flag=CASE WHEN reason IN ('invalid','untrusted') THEN reason WHEN reason IN ('mismatch','wrong_feed') THEN NULL ELSE 'broken' END,
+      meter=CASE WHEN reason='mismatch' THEN 50000 ELSE 79069 END,
+      listed=CASE WHEN reason='wrong_feed' THEN 80000 ELSE 79069 END WHERE i=1;
+    SET LOCAL ROLE anon;
+    SELECT * INTO STRICT r FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1960,1991,NULL,false,false,30,0,'MO','rank',false,NULL,false);
+    ASSERT r.mileage IS NULL AND cardinality(r.odometer_phrases)=0, reason;
+    RESET ROLE;
+  END LOOP;
+END $$;
+UPDATE scenarios SET reading=NULL, listed=NULL, meter=NULL, meter_flag=NULL, ad=NULL, fault=NULL WHERE i=1;
+
 -- Simulate independent refreshes. The valuation fold sees the current ask
 -- before the clean-price snapshot catches up. Do not query the network.
 UPDATE scenarios SET ask=4000, lagged=6500, fault='current',
@@ -554,6 +633,8 @@ BEGIN
 END $$;
 
 RESET plan_cache_mode;
+\ir ../rollbacks/20261223055626_classified_odometer_qualification_down.sql
+\ir ../rollbacks/20261223055626_classified_odometer_qualification_down.sql
 \ir ../rollbacks/20261223045311_classified_price_snapshot_down.sql
 \ir ../rollbacks/20261223045311_classified_price_snapshot_down.sql
 \ir ../rollbacks/20261223034444_classified_current_seller_text_down.sql
