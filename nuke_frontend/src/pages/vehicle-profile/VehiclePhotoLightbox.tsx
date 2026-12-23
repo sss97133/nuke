@@ -17,9 +17,12 @@ import { createPortal } from 'react-dom';
 import { publicResearchVehicleId, useResearchPhotoIntent } from '../../hooks/useResearchProfileOpen';
 import { useAuthContext } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
+import { fetchVehicleImages } from '../../lib/fetchVehicleImages';
+import { ViewerReadInvalidatedError } from '../../lib/viewerScopedInflight';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { isBatHosted } from './auctionSequence';
 import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
+import './VehiclePhotoLightbox.css';
 
 const OPEN_EVENT = 'nuke:vehicle-photo-open';
 const DAY_EVENT = 'nuke:vehicle-day-open';
@@ -48,7 +51,7 @@ export function highlightVehicleDays(days: string[] | null): void {
 }
 export const VEHICLE_DAYS_HIGHLIGHT_EVENT = DAYS_HIGHLIGHT_EVENT;
 
-interface PhotoTarget { id?: string; url?: string; recordLoad?: (id: string) => void }
+interface PhotoTarget { id?: string; url?: string; anchorId?: string; recordLoad?: (id: string) => void }
 
 interface PhotoRow {
   id: string;
@@ -57,11 +60,60 @@ interface PhotoRow {
   source: string | null;
 }
 
+// Presentation only. Repeated copies of an external listing URL should take
+// one step. Keep the precise record a citation opened, the complete URL (even
+// its query), different sources and timestamps, and every personal capture.
+function photoSequence(records: PhotoRow[]) {
+  const links = new Map<string, number>();
+  const frames: PhotoRow[] = [];
+  const counts: number[] = [];
+  const byId = new Map<string, { row: PhotoRow; index: number }>();
+  for (const row of records) {
+    const listing = row.source === 'bat_import' || row.source === 'external_import';
+    const key = listing && /^https?:\/\/[^/\s]/i.test(row.image_url)
+      ? JSON.stringify([row.source, row.taken_at, row.image_url]) : null;
+    let index = key ? links.get(key) : undefined;
+    if (index === undefined) {
+      index = frames.length;
+      frames.push(row);
+      counts.push(0);
+      if (key) links.set(key, index);
+    }
+    counts[index]++;
+    byId.set(row.id, { row, index });
+  }
+  return { frames, counts, byId };
+}
+
 function renderUrl(url: string, width: number, quality = 80): string {
   const marker = '/storage/v1/object/public/';
   const idx = url.indexOf(marker);
   if (idx < 0) return url;
   return `${url.slice(0, idx)}/storage/v1/render/image/public/${url.slice(idx + marker.length).split('?')[0]}?width=${width}&quality=${quality}&resize=contain`;
+}
+
+// Media can fail independently of the index. Keep the source link and the
+// rest of the vehicle navigable. A retry rerequests only this display image.
+function PhotoFrame({ url, loaded }: { url: string; loaded: (image: HTMLImageElement) => void }) {
+  const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  return (
+    <>
+      {status === 'loading' && (
+        <img src={renderUrl(url, 64, 40)} alt="" aria-hidden className="vp-photo-preview"
+          onError={event => { event.currentTarget.hidden = true; }} />
+      )}
+      {status === 'failed' ? (
+        <div className="vp-photo-failure">
+          <span role="status">Image didn’t load.</span>
+          <button onClick={() => setStatus('loading')}>Reload image</button>
+        </div>
+      ) : (
+        <img src={renderUrl(url, 1260)} alt=""
+          onLoad={event => { setStatus('loaded'); loaded(event.currentTarget); }}
+          onError={() => setStatus('failed')} />
+      )}
+    </>
+  );
 }
 
 function setPhotoParam(id: string | null): void {
@@ -81,18 +133,6 @@ const SOURCE_LABELS: Record<string, string> = {
   bat_import: 'BAT LISTING',
 };
 
-const mono: React.CSSProperties = { fontFamily: "'Courier New', Courier, monospace" };
-
-const railLabel: React.CSSProperties = {
-  fontFamily: 'Arial, sans-serif',
-  fontSize: 8,
-  fontWeight: 700,
-  letterSpacing: '0.12em',
-  color: '#888',
-};
-
-const railValue: React.CSSProperties = { ...mono, fontSize: 10, color: '#eee', lineHeight: 1.5 };
-
 // Per-vehicle photo index cache (id-ordered by taken_at) for prev/next.
 const photoIndexCache = new Map<string, PhotoRow[]>();
 // Per-image vision atoms cache.
@@ -100,22 +140,30 @@ const atomsCache = new Map<string, Record<string, unknown> | null>();
 
 const VehiclePhotoLightbox: React.FC = () => {
   const { vehicleId, vehicle } = useVehicleProfile();
-  const { user } = useAuthContext();
+  const { user, loading: viewerPending } = useAuthContext();
   const cacheKey = JSON.stringify([user?.id ?? null, vehicleId]);
   const beginPhoto = useResearchPhotoIntent(publicResearchVehicleId(vehicleId, vehicle));
   const [target, setTarget] = useState<PhotoTarget | null>(null);
   const activeTarget = useRef<PhotoTarget | null>(null);
-  const [photoIndex, setPhotoIndex] = useState<{ key: string; rows: PhotoRow[] } | null>(null);
-  const rows = photoIndex?.key === cacheKey ? photoIndex.rows : null;
-  const setRows = useCallback((data: PhotoRow[]) => setPhotoIndex({ key: cacheKey, rows: data }), [cacheKey]);
+  const [photoIndex, setPhotoIndex] = useState<{
+    key: string;
+    rows: PhotoRow[];
+    status: 'pending' | 'partial' | 'complete';
+    request?: PhotoTarget;
+  } | null>(null);
+  const [direct, setDirect] = useState<{ key: string; request: PhotoTarget; row: PhotoRow } | null>(null);
+  const sequence = !viewerPending && photoIndex?.key === cacheKey && (!photoIndex.request || photoIndex.request === target) ? photoIndex : null;
+  const records = sequence?.rows;
+  const album = useMemo(() => records && photoSequence(records), [records]);
+  const rows = album?.frames;
+  const complete = sequence?.status === 'complete';
   const choose = useCallback((next: PhotoTarget, manual: boolean) => {
     if (manual) next.recordLoad = beginPhoto();
     activeTarget.current = next;
     setTarget(next);
   }, [beginPhoto]);
-  const [readOutcome, setReadOutcome] = useState<{ target: { id?: string; url?: string }; vehicleId: string; outcome: 'unavailable' | 'empty' } | null>(null);
-  const [atoms, setAtoms] = useState<Record<string, unknown> | null>(null);
-  const [fullLoaded, setFullLoaded] = useState(false);
+  const [readOutcome, setReadOutcome] = useState<{ target: PhotoTarget; key: string; outcome: 'unavailable' | 'empty' } | null>(null);
+  const [atomRead, setAtomRead] = useState<{ key: string; value: Record<string, unknown> | null } | null>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
 
   // ── Open via custom event or ?photo= on mount ──
@@ -166,39 +214,52 @@ const VehiclePhotoLightbox: React.FC = () => {
     if (target?.url && photoId) setPhotoParam(photoId);
   }, [target, photoId]);
 
-  // ── Photo index for the vehicle (one light query, cached) ──
+  // Read only the four index columns, in capture order, through the gallery's
+  // viewer-scoped admission and paging. A preview is never a finished index.
   useEffect(() => {
-    if (!target || !vehicleId || rows) return;
+    if (!target || !vehicleId || viewerPending) return;
     const cached = photoIndexCache.get(cacheKey);
-    if (cached) { setRows(cached); return; }
+    if (cached) {
+      setPhotoIndex({ key: cacheKey, rows: cached, status: 'complete' });
+      return;
+    }
     let cancelled = false;
-    Promise.resolve(supabase
-      .from('vehicle_images')
-      .select('id, image_url, taken_at, source')
-      .eq('vehicle_id', vehicleId)
-      .not('is_duplicate', 'is', true)
-      .not('image_url', 'is', null)
-      .order('taken_at', { ascending: true, nullsFirst: false })
-      .limit(3000))
-      .then(({ data, error }) => {
+    let first: PhotoRow[] | undefined;
+    fetchVehicleImages<PhotoRow>(vehicleId, 'id, image_url, taken_at, source', {
+      order: 'oldest', fresh: true, requireComplete: true,
+      onFirstPage: page => {
         if (cancelled) return;
-        if (error || !Array.isArray(data)) {
-          setReadOutcome({ target, vehicleId, outcome: 'unavailable' });
-          return;
-        }
-        photoIndexCache.set(cacheKey, data as PhotoRow[]);
-        setRows(data as PhotoRow[]);
-      }).catch(() => {
-        if (!cancelled) setReadOutcome({ target, vehicleId, outcome: 'unavailable' });
-      });
+        first = page.rows;
+        setPhotoIndex({ key: cacheKey, rows: page.rows, status: 'pending', request: target });
+      },
+    }).then(data => {
+      if (cancelled) return;
+      // Concurrent inserts can push the same row onto two offset pages.
+      if (new Set(data.map(row => row.id)).size !== data.length) throw new Error('Overlapping photo pages.');
+      photoIndexCache.set(cacheKey, data);
+      setPhotoIndex({ key: cacheKey, rows: data, status: 'complete' });
+    }).catch(error => {
+      if (cancelled) return;
+      if (first && !(error instanceof ViewerReadInvalidatedError)) {
+        setPhotoIndex({ key: cacheKey, rows: first, status: 'partial', request: target });
+      } else {
+        setPhotoIndex(null);
+        setReadOutcome({ target, key: cacheKey, outcome: 'unavailable' });
+      }
+    });
     return () => { cancelled = true; };
-  }, [target, vehicleId, rows, cacheKey, setRows]);
+  }, [target, vehicleId, cacheKey, viewerPending]);
 
-  // If the requested id isn't in the (REST-capped) index, fetch that single
-  // row and merge it in — an id-open must never render an empty viewer.
+  const selected = photoId ? album?.byId.get(photoId) : undefined;
+  const index = selected?.index ?? -1;
+  const copies = complete && album && index >= 0 ? album.counts[index] : 0;
+
+  const settled = sequence?.status === 'partial' || complete;
+
+  // A directly cited record can be readable independently of the gallery.
+  // Keep the existing vehicle-bound lookup isolated from the navigation cache.
   useEffect(() => {
-    if (!rows || !target?.id || !vehicleId) return;
-    if (rows.some(r => r.id === target.id)) return;
+    if (!settled || !target?.id || !vehicleId || index >= 0) return;
     let cancelled = false;
     Promise.resolve(supabase
       .from('vehicle_images')
@@ -206,33 +267,32 @@ const VehiclePhotoLightbox: React.FC = () => {
       .eq('id', target.id)
       .eq('vehicle_id', vehicleId)
       .maybeSingle())
-      .then(({ data, error }: { data: PhotoRow | null; error: unknown }) => {
+      .then(({ data, error }) => {
         if (cancelled) return;
-        if (error || (data !== null && !data?.image_url)) {
-          setReadOutcome({ target, vehicleId, outcome: 'unavailable' });
-          return;
+        if (error || (data !== null && (!data?.image_url || data.id !== target.id))) {
+          setReadOutcome({ target, key: cacheKey, outcome: 'unavailable' });
+        } else if (!data) {
+          setReadOutcome({ target, key: cacheKey, outcome: 'empty' });
+        } else {
+          setDirect({ request: target, key: cacheKey, row: data as PhotoRow });
         }
-        if (!data) { setReadOutcome({ target, vehicleId, outcome: 'empty' }); return; }
-        const merged = [...rows, data as PhotoRow].sort((a, b) =>
-          String(a.taken_at || '9999').localeCompare(String(b.taken_at || '9999')));
-        photoIndexCache.set(cacheKey, merged);
-        setRows(merged);
       }).catch(() => {
-        if (!cancelled) setReadOutcome({ target, vehicleId, outcome: 'unavailable' });
+        if (!cancelled) setReadOutcome({ target, key: cacheKey, outcome: 'unavailable' });
       });
     return () => { cancelled = true; };
-  }, [rows, target, vehicleId, cacheKey, setRows]);
+  }, [settled, target, vehicleId, index, cacheKey]);
 
-  const index = useMemo(() => (rows && photoId ? rows.findIndex(r => r.id === photoId) : -1), [rows, photoId]);
-  const current = index >= 0 && rows ? rows[index] : null;
+  const current = selected?.row ??
+    (!viewerPending && direct?.key === cacheKey && direct.request === target ? direct.row : null);
+  const atomsKey = current ? JSON.stringify([cacheKey, current.id]) : null;
+  const atoms = atomRead?.key === atomsKey ? atomRead?.value : null;
 
   // ── Vision atoms for the current frame (cheap single-row query; omit when empty) ──
   useEffect(() => {
-    if (!current) { setAtoms(null); return; }
-    const cached = atomsCache.get(JSON.stringify([cacheKey, current.id]));
-    if (cached !== undefined) { setAtoms(cached); return; }
+    if (!current || !atomsKey) return;
+    const cached = atomsCache.get(atomsKey);
+    if (cached !== undefined) { setAtomRead({ key: atomsKey, value: cached }); return; }
     let cancelled = false;
-    setAtoms(null);
     supabase
       .from(VEHICLE_IMAGES_READ)
       .select('ai_scan_metadata')
@@ -241,17 +301,40 @@ const VehiclePhotoLightbox: React.FC = () => {
       .then(({ data }: { data: { ai_scan_metadata?: { byok_deep_analysis?: Record<string, unknown> } } | null }) => {
         if (cancelled) return;
         const byok = data?.ai_scan_metadata?.byok_deep_analysis || null;
-        atomsCache.set(JSON.stringify([cacheKey, current.id]), byok);
-        setAtoms(byok);
+        atomsCache.set(atomsKey, byok);
+        setAtomRead({ key: atomsKey, value: byok });
       });
     return () => { cancelled = true; };
-  }, [current?.id, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [current?.id, atomsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = useCallback((dir: -1 | 1) => {
-    if (!rows || index < 0) return;
+    if (!complete || !rows || index < 0) return;
     const next = rows[index + dir];
-    if (next) { choose({ id: next.id }, true); setPhotoParam(next.id); setFullLoaded(false); }
-  }, [rows, index, choose]);
+    if (!next) return;
+    // Going back to the opening photo restores the exact record and its readings.
+    const anchorId = target?.anchorId ?? photoId ?? undefined;
+    const id = anchorId && album?.byId.get(anchorId)?.index === index + dir ? anchorId : next.id;
+    choose({ id, anchorId }, true);
+    setPhotoParam(id);
+  }, [complete, rows, index, choose, target, photoId, album]);
+
+  // Match the listing card's horizontal swipe. Leave multi-touch and zoomed panning to the browser.
+  const touch = useRef<{ x: number; y: number; id: number; target: PhotoTarget } | null>(null);
+  const onTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    const point = event.touches[0];
+    touch.current = complete && target && event.target === event.currentTarget && event.touches.length === 1 &&
+      (window.visualViewport?.scale ?? 1) <= 1
+      ? { x: point.clientX, y: point.clientY, id: point.identifier, target } : null;
+  };
+  const onTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
+    const start = touch.current;
+    touch.current = null;
+    const point = event.changedTouches[0];
+    if (!start || start.target !== target || event.touches.length || point?.identifier !== start.id ||
+        (window.visualViewport?.scale ?? 1) > 1) return;
+    const dx = point.clientX - start.x;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > 2 * Math.abs(point.clientY - start.y)) go(dx > 0 ? -1 : 1);
+  };
 
   // ── Keyboard: ESC closes, arrows navigate ──
   useEffect(() => {
@@ -267,36 +350,35 @@ const VehiclePhotoLightbox: React.FC = () => {
 
   // ── Preload neighbors so arrows feel instant ──
   useEffect(() => {
-    if (!rows || index < 0) return;
+    if (!complete || !rows || index < 0) return;
     for (const n of [rows[index - 1], rows[index + 1]]) {
       if (n?.image_url) { const img = new Image(); img.src = renderUrl(n.image_url, 1260); }
     }
-  }, [rows, index]);
-
-  useEffect(() => { setFullLoaded(false); }, [photoId]);
+  }, [complete, rows, index]);
 
   if (!target) return null;
   // URL-opens that don't resolve to an index row still get a viewer on the
   // raw URL (minimal rail) — never a dead click.
-  const stageUrl = (index >= 0 && rows ? rows[index].image_url : null) || target.url || null;
+  const stageUrl = current?.image_url || target.url || null;
   if (!stageUrl) {
     // A fresh open (including the same id) must not inherit an ended request's status.
-    const outcome = readOutcome?.target === target && readOutcome.vehicleId === vehicleId ? readOutcome.outcome : null;
+    const outcome = !viewerPending && readOutcome?.target === target && readOutcome.key === cacheKey ? readOutcome.outcome : null;
     const status = outcome === 'unavailable' ? 'Photo could not be read.' : outcome === 'empty' ? 'No photo available in this read.' : 'Reading photo…';
     return createPortal(
-      <div ref={backdropRef} role="dialog" aria-modal="true" aria-label="Photo viewer"
-        onClick={(e) => { if (e.target === backdropRef.current) close(); }}
-        style={{ position: 'fixed', inset: 0, zIndex: 10050, background: 'rgba(0,0,0,0.92)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div role="status" style={railValue}>{status}</div>
+      <div ref={backdropRef} className="vp-photo-viewer vp-photo-status" role="dialog" aria-modal="true" aria-label="Photo viewer"
+        onClick={(e) => { if (e.target === backdropRef.current) close(); }}>
+        <div role="status">{status}</div>
         <button onClick={close} aria-label="Close photo viewer"
-          style={{ position: 'absolute', top: 10, right: 10, width: 30, height: 30, background: 'rgba(0,0,0,0.55)', color: '#fff', border: '2px solid rgba(255,255,255,0.2)', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>✕</button>
+          className="vp-photo-control vp-photo-close">✕</button>
       </div>, document.body,
     );
   }
 
   // Day membership (for the "PART OF" link) from the cached index.
   const dayStr = current?.taken_at ? String(current.taken_at).slice(0, 10) : null;
-  const dayCount = dayStr && rows ? rows.filter(r => String(r.taken_at || '').slice(0, 10) === dayStr).length : 0;
+  const single = complete && !!current && rows?.length === 0;
+  const dayCount = single ? 1 : dayStr && complete && index >= 0 && rows
+    ? rows.filter(r => String(r.taken_at || '').slice(0, 10) === dayStr).length : 0;
   const takenLabel = current?.taken_at
     ? new Date(current.taken_at).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     : null;
@@ -316,116 +398,104 @@ const VehiclePhotoLightbox: React.FC = () => {
   return createPortal(
     <div
       ref={backdropRef}
+      className="vp-photo-viewer"
       onClick={(e) => { if (e.target === backdropRef.current) close(); }}
       role="dialog"
       aria-modal="true"
       aria-label="Photo viewer"
-      style={{
-        position: 'fixed', inset: 0, zIndex: 10050,
-        background: 'rgba(0,0,0,0.92)',
-        display: 'flex', flexDirection: 'row',
-      }}
     >
       {/* Stage */}
-      <div style={{ position: 'relative', flex: 1, minWidth: 0 }} onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
-        {/* instant low-res layer */}
-        {!fullLoaded && (
-          <img
-            src={renderUrl(stageUrl, 64, 40)}
-            alt="" aria-hidden
-            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', filter: 'blur(8px)', pointerEvents: 'none' }}
-          />
-        )}
-        <img
-          key={photoId || stageUrl}
-          src={renderUrl(stageUrl, 1260)}
-          alt=""
-          onLoad={event => {
-            if (activeTarget.current !== target) return;
-            setFullLoaded(true);
-            if (current && event.currentTarget.naturalWidth > 0) target.recordLoad?.(current.id);
-          }}
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', pointerEvents: 'none' }}
-        />
+      <div className="vp-photo-stage"
+        onClick={(e) => { if (e.target === e.currentTarget) close(); }}
+        onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={() => { touch.current = null; }}>
+        <PhotoFrame key={JSON.stringify([cacheKey, photoId, stageUrl])} url={stageUrl}
+          loaded={image => {
+            if (activeTarget.current === target && current && image.naturalWidth > 0) target.recordLoad?.(current.id);
+          }} />
         {/* Prev / Next */}
-        {rows && index > 0 && (
+        {complete && rows && index > 0 && (
           <button onClick={() => go(-1)} aria-label="Previous photo"
-            style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', width: 36, height: 36, background: 'rgba(0,0,0,0.55)', color: '#fff', border: '2px solid rgba(255,255,255,0.2)', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
+            className="vp-photo-control vp-photo-prev">
             {'<'}
           </button>
         )}
-        {rows && index >= 0 && index < rows.length - 1 && (
+        {complete && rows && index >= 0 && index < rows.length - 1 && (
           <button onClick={() => go(1)} aria-label="Next photo"
-            style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', width: 36, height: 36, background: 'rgba(0,0,0,0.55)', color: '#fff', border: '2px solid rgba(255,255,255,0.2)', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
+            className="vp-photo-control vp-photo-next">
             {'>'}
           </button>
         )}
+        {sequence && !complete && (
+          <div className="vp-photo-position">
+            <span role="status">{settled ? 'Photo sequence incomplete.' : 'Reading more photos…'}</span>
+            {settled && (
+              <button onClick={() => choose({ ...target }, false)}>
+                Retry
+              </button>
+            )}
+          </div>
+        )}
         {/* Counter */}
-        {rows && index >= 0 && (
-          <div style={{ ...mono, position: 'absolute', top: 10, left: 10, fontSize: 9, color: '#bbb', background: 'rgba(0,0,0,0.55)', padding: '2px 6px' }}>
-            {index + 1} / {rows.length}
+        {complete && rows && (index >= 0 || single) && (
+          <div className="vp-photo-position">
+            {single ? 1 : index + 1} / {single ? 1 : rows.length}
           </div>
         )}
         <button onClick={close} aria-label="Close photo viewer"
-          style={{ position: 'absolute', top: 10, right: 10, width: 30, height: 30, background: 'rgba(0,0,0,0.55)', color: '#fff', border: '2px solid rgba(255,255,255,0.2)', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+          className="vp-photo-control vp-photo-close">
           ✕
         </button>
       </div>
 
-      {/* Evidence rail */}
-      <div style={{
-        width: 240, flexShrink: 0, borderLeft: '2px solid #333',
-        background: '#111', padding: '14px 12px', overflowY: 'auto',
-        display: window.innerWidth < 700 ? 'none' : 'block',
-      }}>
+      {/* The same evidence and original link stay with a photo on narrow screens. */}
+      <div className="vp-photo-rail">
         {takenLabel && (
-          <div style={{ marginBottom: 10 }}>
-            <div style={railLabel}>{isImportClock ? 'IMPORT CLOCK' : 'TAKEN'}</div>
-            <div style={railValue}>{takenLabel}</div>
-            {isImportClock && <div style={railValue}>Capture time unknown.</div>}
+          <div className="vp-photo-clock">
+            <div className="vp-photo-key">{isImportClock ? 'IMPORT CLOCK' : 'TAKEN'}</div>
+            <div>{takenLabel}</div>
+            {isImportClock && <div>Capture time unknown.</div>}
           </div>
         )}
         {sourceLabel && (
-          <div style={{ marginBottom: 10 }}>
-            <div style={railLabel}>SOURCE</div>
-            <div style={railValue}>{sourceLabel}</div>
+          <div className="vp-photo-source">
+            <div className="vp-photo-key">SOURCE</div>
+            <div>{sourceLabel}</div>
+            {copies > 1 && <div className="vp-photo-copies">{copies} records share this URL</div>}
           </div>
         )}
         {dayStr && dayCount > 0 && (
-          <div style={{ marginBottom: 10 }}>
-            <div style={railLabel}>PART OF</div>
+          <div className="vp-photo-day">
+            <div className="vp-photo-key">PART OF</div>
             <button
               onClick={() => { close(); openVehicleDay(dayStr); }}
-              style={{ ...railValue, background: 'none', border: 'none', borderBottom: '1px solid #555', cursor: 'pointer', padding: 0, textAlign: 'left' }}
             >
               {dayStr} — {dayCount} PHOTO{dayCount === 1 ? '' : 'S'}
             </button>
           </div>
         )}
         {vehicleLabel && (
-          <div style={{ marginBottom: 10 }}>
-            <div style={railLabel}>VEHICLE</div>
-            <div style={railValue}>{vehicleLabel.toUpperCase()}</div>
+          <div className="vp-photo-secondary">
+            <div className="vp-photo-key">VEHICLE</div>
+            <div>{vehicleLabel.toUpperCase()}</div>
           </div>
         )}
         {atomEntries.length > 0 && (
-          <div style={{ marginBottom: 10 }}>
-            <div style={railLabel}>VISION ATOMS</div>
+          <div className="vp-photo-secondary">
+            <div className="vp-photo-key">VISION ATOMS</div>
             {atomEntries.map(([k, val]) => (
-              <div key={k} style={{ marginTop: 4 }}>
-                <div style={{ ...railLabel, fontSize: 7, color: '#666' }}>{k}</div>
-                <div style={{ ...railValue, fontSize: 9 }}>{val}</div>
+              <div key={k} className="vp-photo-atom">
+                <div className="vp-photo-key">{k}</div>
+                <div>{val}</div>
               </div>
             ))}
           </div>
         )}
         {stageUrl && (
-          <div style={{ marginTop: 14 }}>
+          <div className="vp-photo-original">
             <a
               href={stageUrl}
               target="_blank"
               rel="noopener noreferrer"
-              style={{ ...railLabel, color: '#bbb', textDecoration: 'none', border: '1px solid #444', padding: '3px 6px', display: 'inline-block' }}
             >
               ORIGINAL ↗
             </a>
