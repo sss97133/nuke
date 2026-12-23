@@ -23,7 +23,7 @@ ALTER TABLE public.merge_proposals ADD COLUMN detection_source text, ADD COLUMN 
   ADD COLUMN identity_evidence jsonb, ADD COLUMN executed_at timestamptz;
 ALTER TABLE public.vehicle_merge_proposals ADD COLUMN match_reasoning jsonb, ADD COLUMN ai_summary text, ADD COLUMN recommended_primary uuid,
   ADD COLUMN recommendation_reason text;
-CREATE TABLE public.field_evidence (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, field_name text, proposed_value text,
+CREATE TABLE public.field_evidence (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE CASCADE, field_name text, proposed_value text,
   source_type text, status text DEFAULT 'pending', supporting_signals jsonb, created_at timestamptz DEFAULT now());
 CREATE TABLE public.superseded_rows (source_table text, row_id uuid, row_data jsonb, asserted_by text, source jsonb, reason text);
 CREATE TABLE public.canonical_makes (canonical_name text, display_name text);
