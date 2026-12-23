@@ -1519,6 +1519,57 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["All matches"].exists)
     }
 
+    func testGuestAccessToPrint() {
+        tap("Search the island")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:4))
+        field.tap()
+        field.typeText("Hermes")
+        XCTAssertTrue(app.staticTexts["archive.count"].firstMatch.waitForExistence(timeout:5))
+        let research = app.descendants(matching:.any)["archive.research"].firstMatch
+        XCTAssertTrue(research.waitForExistence(timeout:15))
+        research.tap()
+        let login = app.buttons.matching(NSPredicate(format:"label == 'Sign in'")).firstMatch
+        XCTAssertTrue(login.waitForExistence(timeout:4))
+        XCTAssertFalse(app.staticTexts["Index coverage"].firstMatch.exists)
+        capture("Guest can read print")
+        login.tap()
+        XCTAssertTrue(app.staticTexts["Continue with email"].firstMatch.waitForExistence(timeout:6) || app.buttons["Continue with email"].firstMatch.exists)
+        capture("Existing sign in")
+        tap("Done")
+        XCTAssertTrue(app.staticTexts["archive.count"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertEqual(field.value as? String,"Hermes")
+    }
+
+    func testPrintIndexDuringRefresh() {
+        app.terminate()
+        app.launchEnvironment["LOFFICIEL_DEBUG_OFFLINE"] = "1"
+        app.launch()
+        tap("Search the island")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:4))
+        field.tap()
+        field.typeText("Hermes")
+        let count = app.staticTexts["archive.count"].firstMatch
+        XCTAssertTrue(count.waitForExistence(timeout:4))
+        XCTAssertTrue(count.label.contains("44 pages"))
+        XCTAssertTrue(app.staticTexts["archive.saved"].firstMatch.waitForExistence(timeout:3))
+        XCTAssertTrue(app.buttons["Try again"].firstMatch.waitForExistence(timeout:4))
+        XCTAssertFalse(app.descendants(matching:.any)["archive.research"].firstMatch.exists)
+        capture("Brand results")
+        tap("Riviera")
+        XCTAssertTrue(count.label.contains("17 pages"))
+        let first = app.buttons["archive.page.lofficiel-riviera-01.73"].firstMatch
+        XCTAssertTrue(first.wait(for:\.isHittable,toEqual:true,timeout:6))
+        first.tap()
+        XCTAssertTrue(app.staticTexts["p. 73"].firstMatch.waitForExistence(timeout:5))
+        tap("reader.close")
+        XCTAssertEqual(field.value as? String,"Hermes")
+        tap("St Barth")
+        XCTAssertTrue(count.label.contains("27 pages"))
+        capture("St Barth results")
+    }
+
     func testSearchInsidePrint() {
         tap("Search the island")
         let field = app.searchFields.firstMatch

@@ -28,6 +28,7 @@ extension MagazineService {
     struct Archive {
         var pages: [Appearance] = []
         var incomplete = false
+        var savedOn:String?
         var issueCount: Int { Set(pages.map(\.issue.storyCanon)).count }
     }
 
@@ -55,15 +56,15 @@ extension MagazineService {
         let match = "imatch." + pattern
         // Cap very broad requests, explicitly reporting a partial result.
         let limit = URLQueryItem(name:"limit", value:"500")
-        async let text = try? restGET("publication_pages", query:[
+        async let text = try? restGET("publication_pages", timeout:8, query:[
             .init(name:"select", value:"publication_id,page_number"),
             .init(name:"publication_id", value:ids), .init(name:"extracted_text", value:match),
             .init(name:"order", value:"publication_id,page_number"), limit])
-        async let tags = try? restGET("mag_brand_page_facts", query:[
+        async let tags = try? restGET("mag_brand_page_facts", timeout:8, query:[
             .init(name:"select", value:"slug,page_number,brand,is_ad"),
             .init(name:"slug", value:slugs), .init(name:"brand", value:match),
             .init(name:"order", value:"slug,page_number,brand"), limit])
-        async let pieces = try? restGET("garments", query:[
+        async let pieces = try? restGET("garments", timeout:8, query:[
             .init(name:"select", value:"publication_id:attributes->>publication_id,page_number:attributes->>page_number,category"),
             .init(name:"attributes->>publication_id", value:ids), .init(name:"brand_name",value:match),
             .init(name:"order", value:"id"), limit])
@@ -93,9 +94,13 @@ extension MagazineService {
                                           caption:old?.caption ?? (row["category"] as? String),placements:placements)
             }
         }
+        return groupPages(Array(matches.values),incomplete:partial)
+    }
+
+    fileprivate static func groupPages(_ matches:[Appearance],incomplete:Bool = false) -> Archive {
         // Keep separate covers. Repeated interior pages across cover
         // variants count once. Prefer the copy carrying the printed words.
-        let grouped = Dictionary(grouping:matches.values) { hit in
+        let grouped = Dictionary(grouping:matches) { hit in
             hit.page == 1 ? hit.id : "\(hit.issue.storyCanon):\(hit.page)"
         }
         let pages = grouped.values.compactMap { group -> Appearance? in
@@ -115,7 +120,7 @@ extension MagazineService {
             if $0.page != $1.page { return $0.page < $1.page }
             return $0.id < $1.id
         }
-        return Archive(pages:pages,incomplete:partial)
+        return Archive(pages:pages,incomplete:incomplete)
     }
 }
 
@@ -133,12 +138,64 @@ extension MagazineService {
               let item = printPattern(credit.product ?? "") else { return Archive() }
         let books = try await issues().filter { $0.storyCanon != issue.storyCanon }
         guard !books.isEmpty else { return Archive() }
-        let rows = try await restGET("garments",query:[
+        let rows = try await restGET("garments",timeout:8,query:[
             .init(name:"select",value:"publication_id:attributes->>publication_id,page_number:attributes->>page_number,category"),
             .init(name:"attributes->>publication_id",value:"in.(\(books.map(\.id).joined(separator:",")))"),
             .init(name:"brand_name",value:"imatch.^" + maker + "$"),
             .init(name:"product_name",value:"imatch.^" + item + "$"),
             .init(name:"order",value:"id"),.init(name:"limit",value:"500")])
         return collect(shelf:books,text:[],tags:[],pieces:rows)
+    }
+}
+
+extension MagazineService {
+    /// Public page pointers only. Live results replace them, even for zero
+    /// matches. A missing term here never means the live archive is empty.
+    struct BrandIndex: Decodable {
+        let date:String
+        let books:[Issue]
+        let printed,indexed:[String:[String:[Int]]]
+
+        static let bundled:Self? = {
+            guard let url = Bundle.main.url(forResource:"BrandPages",withExtension:"json",subdirectory:"GuideFolio"),
+                  let bytes = try? Data(contentsOf:url) else { return nil }
+            return try? JSONDecoder().decode(Self.self,from:bytes)
+        }()
+
+        func find(_ term:String,allowed:[Issue]?) -> Archive? {
+            let name = normalized(term)
+            guard indexed[name] != nil else { return nil }
+            let eligible = (allowed ?? books).filter { book in
+                ownedPublishers.contains(book.publisher) &&
+                    books.contains { $0.id == book.id && $0.slug == book.slug }
+            }
+            let copies = Dictionary(eligible.map { ($0.slug,$0) },uniquingKeysWith:{ first,_ in first })
+            var hits:[String:Appearance] = [:]
+            for (inPrint,source) in [(true,printed[name]),(false,indexed[name])] {
+                for (slug,pages) in source ?? [:] {
+                    guard let book = copies[slug] else { continue }
+                    for page in pages where page > 0 && page <= book.pageCount {
+                        let key = slug + "." + String(page)
+                        let prior = hits[key]
+                        hits[key] = Appearance(issue:book,page:page,inPrint:inPrint || prior?.inPrint == true,
+                                               indexed:!inPrint,caption:nil)
+                    }
+                }
+            }
+            guard !hits.isEmpty else { return nil }
+            var result = groupPages(Array(hits.values))
+            result.savedOn = date
+            return result
+        }
+    }
+}
+
+extension MagazineService.Archive {
+    func preferComplete(_ saved:Self?) -> Self {
+        guard incomplete, let saved else { return self }
+        // A failed source can still leave live matches absent from the snapshot.
+        var result = MagazineService.groupPages(pages + saved.pages,incomplete:true)
+        result.savedOn = saved.savedOn
+        return result
     }
 }

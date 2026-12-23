@@ -16,6 +16,7 @@ struct GuideSearch: View {
         let term: String
         let shelf: [MagazineService.Issue]
         let attempt: Int
+        let checked: Bool
     }
 
     private func searchResults(_ term:String) -> [GuideEvent] {
@@ -32,7 +33,7 @@ struct GuideSearch: View {
         let term = search.trimmingCharacters(in:.whitespacesAndNewlines)
         // One-off dates across the island are more useful here than a long
         // run of identical dinner shifts. A query still finds every date.
-        let lookup = Lookup(term:term,shelf:store.issues,attempt:attempt)
+        let lookup = Lookup(term:term,shelf:store.issues,attempt:attempt,checked:store.shelfChecked)
         let searchPrint = MagazineService.printPattern(term) != nil
         let result = archiveTerm == term ? archive : nil
         let matches = searchResults(term)
@@ -94,9 +95,10 @@ struct GuideSearch: View {
                 }
                 if searchPrint {
                     if let result {
-                        if result.incomplete || store.shelfError {
+                        if result.incomplete {
                             VStack(alignment:.leading,spacing:8) {
-                                Text(result.pages.isEmpty ? "The archive couldn’t be searched." : "Only part of the archive was searched.")
+                                Text(result.savedOn != nil ? "Couldn’t refresh the full index." :
+                                     result.pages.isEmpty ? "The archive couldn’t be searched." : "Only part of the archive was searched.")
                                 Button("Try again") { attempt += 1 }.buttonStyle(.bordered)
                             }.font(.subheadline).padding(.vertical,12)
                         }
@@ -118,23 +120,25 @@ struct GuideSearch: View {
             .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.immediately)
             .task(id:lookup) {
-                archive = nil
-                guard searchPrint else { return }
+                guard searchPrint else { archive = nil; return }
+                let saved = MagazineService.BrandIndex.bundled?.find(term,allowed:lookup.checked ? lookup.shelf : nil)
+                guard !Task.isCancelled else { return }
+                archiveTerm = term
+                archive = saved
                 do {
                     try await Task.sleep(for:.milliseconds(280))
-                    if !lookup.shelf.contains(where:{ $0.publisher == "lofficiel_riviera" }) || store.shelfError {
+                    if !lookup.checked || store.shelfError {
                         await store.fetchShelf()
                         try Task.checkCancellation()
-                        if lookup.shelf != store.issues { return }
+                        if lookup.shelf != store.issues || lookup.checked != store.shelfChecked { return }
+                        if store.shelfError { throw URLError(.resourceUnavailable) }
                     }
                     let found = try await MagazineService.archive(term,shelf:lookup.shelf)
                     try Task.checkCancellation()
-                    archiveTerm = term
-                    archive = found
+                    archive = found.preferComplete(saved)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    archiveTerm = term
-                    archive = .init(incomplete:true)
+                    archive = MagazineService.Archive(incomplete:true).preferComplete(saved)
                 }
             }
             .fullScreenCover(item:$printPage) { hit in

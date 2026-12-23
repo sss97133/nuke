@@ -5,11 +5,39 @@ import Foundation
     typealias M = MagazineService
     typealias R = ArchiveResearch
 
-    static func main() {
+    static func main() throws {
+        try savedIndex()
         let pages = search()
         access(pages)
         wardrobe()
-        print("Passed archive, issue variants, independent research tools, wearer, layer, print direction and runway checks.")
+        print("Passed saved index, live precedence, archive, issue variants, independent research tools, wearer, layer, print direction and runway checks.")
+    }
+
+    static func savedIndex() throws {
+        let path = URL(fileURLWithPath:"Resources/GuideFolio/BrandPages.json")
+        let index = try JSONDecoder().decode(M.BrandIndex.self,from:Data(contentsOf:path))
+        let found = index.find("Hermes",allowed:nil)!
+        let other = index.find("HERMÈS",allowed:index.books)!
+        precondition(found.pages.map(\.id) == other.pages.map(\.id))
+        precondition(found.pages.count == 44 && found.issueCount == 12 && found.savedOn == index.date)
+        precondition(found.pages.filter(\.inPrint).count == 40)
+        precondition(found.pages.allSatisfy { $0.placements.isEmpty })
+        let subset = index.books.filter { $0.publisher == "lofficiel_riviera" }
+        let riviera = index.find("Hermès",allowed:subset)!
+        precondition(riviera.pages.count == 17 && riviera.issueCount == 5)
+        precondition(index.find("Hermes",allowed:[]) == nil)
+        precondition(index.find("Unknown archived search term",allowed:nil) == nil)
+        precondition(index.find("Louis Vuitton",allowed:nil)!.pages.count > 100)
+        let offline = M.Archive(incomplete:true).preferComplete(found)
+        precondition(offline.incomplete && offline.pages.count == 44 && offline.savedOn == index.date)
+        let additional = found.pages.first { $0.issue.publisher != "lofficiel_riviera" }!
+        let partial = M.Archive(pages:[additional, riviera.pages[0]],incomplete:true).preferComplete(riviera)
+        precondition(partial.pages.count == 18 && partial.incomplete && partial.savedOn == index.date)
+        precondition(partial.pages.contains { $0.id == additional.id })
+        let empty = M.Archive().preferComplete(found)
+        precondition(empty.pages.isEmpty && empty.savedOn == nil && !empty.incomplete)
+        let live = M.Archive(pages:[additional]).preferComplete(found)
+        precondition(live.pages.count == 1 && live.savedOn == nil)
     }
 
     static func search() -> [M.Appearance] {

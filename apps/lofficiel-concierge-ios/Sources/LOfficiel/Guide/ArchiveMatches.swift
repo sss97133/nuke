@@ -31,7 +31,12 @@ struct ArchiveMatches: View {
                     Text("Riviera").tag("lofficiel_riviera")
                 }.pickerStyle(.segmented)
             }
-            if !archive.incomplete && pages.contains(where: { $0.placements.contains { $0.brand == MagazineService.normalized(term) } }) {
+            if let date = archive.savedOn {
+                Text("Saved index · " + date + " · Uncached scans need a connection.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("archive.saved")
+            }
+            if !archive.incomplete && archive.savedOn == nil && pages.contains(where: { $0.placements.contains { $0.brand == MagazineService.normalized(term) } }) {
                 PrintResearch(term:term,pages:pages)
                     .id(publisher)
             }
@@ -50,7 +55,11 @@ struct ArchiveMatches: View {
                                                 CachedAsyncImage(url:MagazineService.pageRenderURL(
                                                     slug:hit.issue.slug,page:hit.page,width:240)) { image in
                                                     image.resizable().scaledToFit()
-                                                } placeholder: { ProgressView().controlSize(.small) }
+                                                } placeholder: {
+                                                    if archive.savedOn != nil {
+                                                        Image(systemName:"doc.text").foregroundStyle(.secondary)
+                                                    } else { ProgressView().controlSize(.small) }
+                                                }
                                             }
                                         Text("p. \(hit.page)").font(.subheadline.weight(.medium))
                                         Text(hit.source).font(.caption).foregroundStyle(.secondary)
@@ -65,6 +74,9 @@ struct ArchiveMatches: View {
                     }
                 }
             }
+        }
+        .onChange(of:Set(archive.pages.map(\.issue.publisher))) { _,editions in
+            if !editions.contains(publisher) { publisher = "" }
         }
     }
 
@@ -116,12 +128,19 @@ struct BrandArchive: View {
                 .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { showing = false } }
                 .task(id:retry) {
-                    result = nil
+                    let known = model.shelf.contains { $0.publisher == "lofficiel_riviera" }
+                    var saved = MagazineService.BrandIndex.bundled?.find(name,allowed:known ? model.shelf : nil)
+                    result = saved
                     do {
                         let books = try await MagazineService.issues()
+                        try Task.checkCancellation()
+                        saved = MagazineService.BrandIndex.bundled?.find(name,allowed:books)
+                        result = saved
                         let archive = try await MagazineService.archive(name,shelf:books)
-                        if !Task.isCancelled { result = archive }
-                    } catch { if !Task.isCancelled { result = .init(incomplete:true) } }
+                        if !Task.isCancelled { result = archive.preferComplete(saved) }
+                    } catch {
+                        if !Task.isCancelled { result = MagazineService.Archive(incomplete:true).preferComplete(saved) }
+                    }
                 }
             }
         }
