@@ -82,7 +82,7 @@ export type Measure = {
 /** Fewer measured peers than this and a percentile is not shown. Equal to the stacks' MIN_DISTRIBUTION; a test keeps them equal. */
 export const RANK_FLOOR = 5;
 
-export type IdentityTokens = { primary: VehicleIdentityToken[]; differentiators: VehicleIdentityToken[] };
+export type IdentityTokens = { primary: VehicleIdentityToken[]; differentiators: VehicleIdentityToken[]; listedAs?: string };
 
 /** The vehicle's newest listing submission, as vehicle_listing_state serves it: a tied viewer gets the stage and clocks,
  *  anyone else only a live or sold listing. Never a price. */

@@ -82,6 +82,37 @@ afterEach(async () => { await act(async () => root.unmount()); client.clear(); h
 const render = async () => { await act(async () => root.render(<QueryClientProvider client={client}><ProfileHeader priceLotId="lot-1" /></QueryClientProvider>));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); };
 const renderLoaded = render;
+
+it('shows the original listing title and its source when the make or model opens', async () => {
+  const title = 'Original-Owner 1966 Ford Mustang';
+  const url = 'https://bringatrailer.com/listing/1966-ford-mustang-9';
+  fixture.vehicle.listing_title = title;
+  fixture.vehicle.listing_url = url;
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  await render();
+  const heading = host.querySelector('h1')!;
+  expect(heading.getAttribute('aria-label')).toBe('1966 Ford Mustang');
+  expect(heading.textContent).not.toContain('Original-Owner');
+  for (const field of ['Ford', 'Mustang']) {
+    const button = heading.querySelector(`button[aria-label="Explore ${field} in this profile"]`) as HTMLButtonElement;
+    expect(button).not.toBeNull();
+    await act(async () => button.click());
+    const detail = document.querySelector('[role="dialog"]')!;
+    expect(detail.textContent).toContain('Listing title');
+    expect(detail.textContent).toContain(title);
+    expect(detail.querySelector('a')?.getAttribute('href')).toBe(url);
+    expect(detail.querySelector('[data-dimension]')?.getAttribute('data-dimension')).toBe(field === 'Ford' ? 'make' : 'model');
+    await act(async () => button.click());
+  }
+  fixture.vehicle.listing_url = 'https://bringatrailer.com.example.invalid/listing/other';
+  await render();
+  await act(async () => (heading.querySelector('button[aria-label="Explore Ford in this profile"]') as HTMLButtonElement).click());
+  const detail = document.querySelector('[role="dialog"]')!;
+  expect(detail.textContent).toContain(title);
+  expect(detail.querySelector('a')).toBeNull();
+});
+
 const openPrice = () => act(() => (host.querySelector('.k-masthead__result button.k-claim__value') as HTMLButtonElement).click());
 it('opens the replica marker on the existing cited trim items', async () => {
   fixture.vehicle = { id: 'v-1', year: 1973, make: 'Pontiac', model: 'Firebird', trim: 'TRANS AM', is_replica: true, listing_kind: 'vehicle' };

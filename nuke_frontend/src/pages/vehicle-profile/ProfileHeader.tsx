@@ -213,6 +213,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     batListingTitle: vehicle.bat_listing_title,
     description: vehicle.description,
     bodyStyle: vehicle.body_style,
+    color: vehicle.color,
     auctionOutcome: vehicle.auction_outcome,
     reserveStatus: vehicle.reserve_status,
     saleStatus: vehicle.sale_status,
@@ -463,8 +464,17 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   // One identity string per car, and the live bid cited to the one listing that states it.
   const cancellation = doc.vehicle_id === vehicle.id && !priceOwnedByLiveStack && !masthead.price && !masthead.listing
     ? cancelledListing(masthead.header_form, vehicle.listing_url) : null;
+  const listedAs = doc.vehicle_id === vehicle.id && vehicle.listing_kind !== 'non_vehicle_item'
+    ? publicText(masthead.identity?.listedAs) : null;
+  const titleUrl = listedAs && listedAs === listing?.listingTitle?.trim()
+    && /^https:\/\/bringatrailer[.]com\/listing\/[a-z0-9-]+\/?$/.test(vehicle.listing_url ?? '')
+    ? vehicle.listing_url : null;
   const headerTitle = isPublicViewer && vehicle.listing_kind !== 'non_vehicle_item'
-    ? publicIdentity({ ...vehicle, listing_title: publicText((vehicle as { listing_title?: string | null }).listing_title) }) : title;
+    ? publicIdentity(listedAs ? {
+      year: masthead.year, make: masthead.make, model: masthead.model,
+      series: masthead.identity.differentiators.find(token => token.kind === 'series')?.value,
+      trim: masthead.identity.differentiators.find(token => token.kind === 'trim')?.value,
+    } : { ...vehicle, listing_title: publicText(vehicle.listing_title) }) : title;
   const liveBidFact = auctionPulse ? publicFact({ label: 'Current bid', amount: auctionPulse.current_bid, currency: auctionCurrency,
     platform: auctionPulse.platform, sourceUrl: auctionPulse.listing_url, asOf: auctionPulse.source_observed_at ?? null }) : null;
   // The native closing message supplies both currency and event day. The
@@ -581,6 +591,11 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         {masthead.listing.url && <a className="k-body" href={masthead.listing.url} target="_blank" rel="noreferrer">Open on {LISTING_VENUES[masthead.listing.platform] ?? masthead.listing.platform} ↗</a>}
       </HeaderPopover>}
       {activeFacet && <HeaderPopover open onClose={() => setActiveFacet(null)} title={activeFacet.value} width={560} dismissBoundaryRef={sticky}>
+        {listedAs && (activeFacet.dimension === 'make' || activeFacet.dimension === 'model') && <div>
+          <Text role="label">Listing title</Text>
+          {titleUrl ? <a href={titleUrl} className="vp-header-history k-body" target="_blank" rel="noopener noreferrer">{listedAs} ↗</a>
+            : <Text role="body" as="p">{listedAs}</Text>}
+        </div>}
         <React.Suspense fallback={<p role="status">Reading line items…</p>}>
           <HeaderTokenItems key={`${vehicle.id}:${activeFacet.dimension}`} vehicleId={vehicle.id} dimension={activeFacet.dimension} items={masthead.token_items} isReplica={vehicle.is_replica === true} />
         </React.Suspense>

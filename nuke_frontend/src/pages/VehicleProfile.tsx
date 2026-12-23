@@ -100,7 +100,7 @@ const VehicleProfileInner: React.FC = () => {
   }, [vehicle?.id, showDetails]);
 
   // PAGE TITLE MANAGEMENT
-  usePageTitle(() => getVehicleTitle(vehicle));
+  usePageTitle(() => getVehicleTitle(vehicle, headerRead.data));
 
   // URL-driven claim flow fallback: /vehicle/:id?claim=1 opens the ownership modal
   // This makes "Claim this vehicle" work even if onClick handlers are flaky on some devices.
