@@ -5,6 +5,8 @@
 -- the remaining restrictive read policies, and the three views as #5398 left them (md5 of pg_get_viewdef checked).
 -- Functions marked "live" are the production text; functions marked "stand-in" hold the lines the patch replaces, spelled as in the
 -- live body (those bodies are up to 100 KB). Every name and number is invented (555-01xx).
+-- Production's service_role bypasses row security (pg_roles, 2026-12-23); a fresh server's does not until it is told to.
+ALTER ROLE service_role BYPASSRLS;
 ALTER TABLE public.vehicle_observations
   ADD COLUMN IF NOT EXISTS vehicle_match_confidence numeric(3,2), ADD COLUMN IF NOT EXISTS vehicle_match_signals jsonb,
   ADD COLUMN IF NOT EXISTS ingested_at timestamptz, ADD COLUMN IF NOT EXISTS source_identifier text, ADD COLUMN IF NOT EXISTS observer_id uuid,
