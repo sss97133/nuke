@@ -1537,7 +1537,13 @@ final class GuideProofTests: XCTestCase {
         XCTAssertEqual(field.value as? String,"Hermes")
         tap("St Barth")
         let dress = app.buttons["archive.page.lofficiel-stbarth-27.96"].firstMatch
-        for _ in 0..<7 where !dress.isHittable { app.swipeUp(velocity:.slow) }
+        // The default application swipe starts inside the keyboard on
+        // compact phones. Drag from the results, as a reader would.
+        for _ in 0..<8 where !dress.isHittable {
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.54))
+                .press(forDuration:0.04,thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.2)),
+                       withVelocity:.slow,thenHoldForDuration:0.08)
+        }
         XCTAssertTrue(dress.isHittable)
         capture("St Barth citations")
         dress.tap()

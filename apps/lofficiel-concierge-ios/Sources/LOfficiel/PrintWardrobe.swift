@@ -102,6 +102,17 @@ extension MagazineService {
 }
 
 extension MagazineService.GarmentCredit {
+    /// Selection can precede the shop response. Keep the chosen photograph
+    /// and reference while resolving the current record's exact product links.
+    func refreshingShop(in page:MagazineService.PageEntities?) -> Self {
+        guard let recordID, let current = page?.credits.first(where:{
+            $0.recordID == recordID && $0.printedPage == printedPage
+        }) else { return self }
+        var copy = self
+        copy.shop = current.shop
+        return copy
+    }
+
     fileprivate var strength: Int {
         if recordID != nil { return 4 }
         if !imageOnly { return 3 }
@@ -183,13 +194,17 @@ extension MagazineService.PageEntities {
             let exact = lines.filter { part in
                 let words = " " + MagazineService.normalized(part) + " "
                 let house = " " + MagazineService.normalized(brand) + " "
+                // Only an adjacent maker can confirm an item. Allow a short,
+                // known material phrase between them, never another garment,
+                // a conjunction or an arbitrary span from a multi-brand line.
+                let materials = [""," en soie"," en cuir"," en vermeil"," en coton"," en lin",
+                                 " en laine"," en maille"," in silk"," in leather"," in cotton"]
                 return labels.contains { label in
-                    words.contains(" " + label + house) ||
-                        (words.hasSuffix(house) && words.contains(" " + label + " ") && part.filter { $0 == "," }.count <= 1)
+                    materials.contains { words.contains(" " + label + $0 + house) }
                 }
             }
             let line = exact.count == 1 ? exact[0].trimmingCharacters(in:.whitespacesAndNewlines) : nil
-            var target = MagazineService.PrintDirection.target(name,text:text,page:page)
+            var target = line == nil ? nil : MagazineService.PrintDirection.target(name,text:text,page:page)
             if target == nil, let brand, line != nil, lines.count == 1 {
                 target = MagazineService.PrintDirection.target(brand,text:text,page:page)
             }

@@ -104,5 +104,21 @@ import Foundation
         var mismatch = M.PageEntities(printText:"Visor, HOUSE.")
         mismatch.readWardrobe(["garments_visible":[["garment":"bracelet","brand":"House"]]],page:1)
         precondition(mismatch.wardrobe.first?.imageOnly == true && !M.canCompare(mismatch.wardrobe[0]))
+        var mixed = M.PageEntities(printText:"Robe DIOR et chaussures HERMÈS. Boucles d’oreilles en vermeil, HOUSE.")
+        mixed.readWardrobe(["garments_visible":[["garment":"dress","brand":"Hermès"],
+            ["garment":"shoes","brand":"Hermès"],["garment":"earrings","brand":"House"]]],page:8)
+        precondition(mixed.wardrobe.map(\.imageOnly) == [true,false,false])
+        precondition(mixed.wardrobe[0].citation == nil && mixed.wardrobe[0].targetPage == nil)
+
+        var selected = matched[0]
+        selected.recordID = "credit"
+        var enriched = selected
+        enriched.shop = [.init(productId:"product",productName:"Pleated dress",price:nil,
+                               currency:"EUR",image:nil,orgId:"shop",url:"https://example.org")]
+        var other = enriched
+        other.recordID = "other"
+        let current = selected.refreshingShop(in:.init(credits:[other,enriched]))
+        precondition(current.shop == enriched.shop && current.targetPage == 7 && current.reference == ref)
+        precondition(selected.refreshingShop(in:.init(credits:[other])).shop.isEmpty)
     }
 }

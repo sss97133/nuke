@@ -380,14 +380,16 @@ struct AnalystDock: View {
         case .story:  storyBody
         case .cover:  coverBody
         case .entity: entityBody
-        case .piece(let c): PieceDetail(issue:issue,page:c.printedPage,credit:c,
-                                        photograph: c.targetPage.flatMap { model.book(slug:issue.slug,page:$0) == nil ? nil : $0 } ?? c.printedPage,
-                                        onMatch: { model.jump(to:$0.page,single:true,in:$0.issue) },
-                                        onRead: { model.jump(to:c.printedPage,single:true) },
-                                        onPhoto: { model.jump(to:c.targetPage ?? c.printedPage,single:true) },
-                                        onBrand: { openEntity("brand", c.brand) },
-                                        onEnquire: { go(.inquiry(kind:"piece",subject:pieceSubject(c),page:c.printedPage)) },
-                                        onShop: { onOpenBoutique($0.orgId, c.brand ?? "The boutique") })
+        case .piece(let selected):
+            let c = selected.refreshingShop(in:model.entities[selected.printedPage])
+            let photo = c.targetPage.flatMap { model.book(slug:issue.slug,page:$0) == nil ? nil : $0 } ?? c.printedPage
+            PieceDetail(issue:issue,page:c.printedPage,credit:c,photograph:photo,
+                        onMatch: { model.jump(to:$0.page,single:true,in:$0.issue) },
+                        onRead: { model.jump(to:c.printedPage,single:true) },
+                        onPhoto: { model.jump(to:photo,single:true) },
+                        onBrand: { openEntity("brand",c.brand) },
+                        onEnquire: { go(.inquiry(kind:"piece",subject:pieceSubject(c),page:c.printedPage)) },
+                        onShop: { onOpenBoutique($0.orgId,c.brand ?? "The boutique") })
         case .inquiry(let kind,let subject,let page): InquiryForm(subjectKind:kind,subject:subject,slug:issue.slug,page:page ?? model.spreadPages.first ?? model.page)
         }
     }
