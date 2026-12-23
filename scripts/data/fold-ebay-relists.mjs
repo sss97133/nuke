@@ -79,6 +79,19 @@ async function judge(pairs) {
 
 const tally = {};
 const count = (k, n = 1) => { tally[k] = (tally[k] ?? 0) + n; };
+
+/** An answer that is not JSON (a bare quote mark in a reason) comes back the same way every time: ask in halves, and leave the
+ *  one pair that still cannot be read unanswered, so it never stops the pairs after it. */
+async function judgeReadable(pairs) {
+  try { return await judge(pairs); } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;
+    count('unreadable answers');
+    if (pairs.length < 2) return { model: '', answers: [] };
+    const half = Math.ceil(pairs.length / 2);
+    const a = await judgeReadable(pairs.slice(0, half)), b = await judgeReadable(pairs.slice(half));
+    return { model: a.model || b.model, answers: [...a.answers, ...b.answers] };
+  }
+}
 let left = opt('batches', 1);
 
 async function reader() {
@@ -87,7 +100,7 @@ async function reader() {
     for (const [why, n] of Object.entries(undecided)) count(`left apart: ${why}`, n);
     if (merged) count('already merged', merged);
     if (!pairs.length) { if (!merged && !Object.keys(undecided).length) { left = 0; keepPlace('done'); return; } keepPlace(after); continue; }
-    const { model, answers } = await judge(pairs);
+    const { model, answers } = await judgeReadable(pairs);
     count('unanswered', pairs.length - answers.length);
     for (const a of answers) {
       if (!apply || a.decision !== 'MERGE') console.log(a[SET.id], a.decision, a.confidence, a.reasoning);
