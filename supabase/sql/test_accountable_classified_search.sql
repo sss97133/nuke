@@ -15,7 +15,8 @@ CREATE TABLE scenarios AS
          WHEN i = 1 THEN 'https://www.craigslist.org/view/d/heading/ABcdEf123'
          ELSE 'https://local.craigslist.org/cto/d/heading/'||(8123450+i)||'.html' END AS url,
     CASE WHEN i IN (2,3) THEN '9123456' ELSE (8123450+i)::text END AS native,
-    CASE WHEN i IN (2,3) THEN 5500 ELSE 6500 END AS ask, false AS changed, NULL::text AS wording
+    CASE WHEN i IN (2,3) THEN 5500 ELSE 6500 END AS ask, false AS changed, NULL::text AS wording,
+    NULL::text AS fault, NULL::text AS ad
   FROM generate_series(1,28) AS g(i);
 
 -- Model feed inputs with read-only projections of a single synthetic scenario
@@ -61,10 +62,39 @@ CREATE VIEW vehicle_events AS SELECT episode AS id, car AS vehicle_id, source AS
   CASE WHEN changed AND i=13 THEN now() END AS sold_at, now() AS created_at,
   CASE WHEN changed AND i=20 THEN 9000 ELSE ask END::numeric AS current_price,
   'listing'::text AS event_type, CASE WHEN changed AND i=12 THEN 'ended' ELSE 'active' END AS event_status,
-  NULL::jsonb AS metadata FROM scenarios;
+  CASE WHEN fault IS NOT NULL THEN jsonb_build_object(
+    'observation_id', CASE fault WHEN 'moved' THEN md5('wrong')::uuid::text WHEN 'bad_pointer' THEN 'bad'
+                      WHEN 'lost' THEN NULL ELSE md5('report'||i)::uuid::text END,
+    'snapshot_id', md5('new-snapshot')::uuid) END AS metadata FROM scenarios;
 CREATE VIEW classified_asks_live AS SELECT car AS vehicle_id, episode AS event_id, source AS source_platform,
-  ask::numeric AS current_price,'2026-12-01 10:00+00'::timestamptz-interval '1 minute'*i AS witnessed_at,
+  ask::numeric AS current_price,CASE WHEN fault IS NOT NULL THEN now()-interval '1 minute'
+    ELSE '2026-12-01 10:00+00'::timestamptz-interval '1 minute'*i END AS witnessed_at,
+  CASE WHEN fault IS NOT NULL AND fault<>'lost' THEN md5('report'||i)::uuid END AS observation_id,
   CASE WHEN changed AND i=19 THEN now() ELSE now()+interval '1 day' END AS live_until FROM scenarios;
+-- Stored cards may point at a reused report on a later capture of the same words.
+CREATE VIEW classified_ask_sources AS SELECT 'craigslist'::text AS source_platform,
+  true AS admitted, md5('craigslist')::uuid AS observation_source_id;
+CREATE FUNCTION observation_is_public(text,jsonb) RETURNS boolean LANGUAGE sql AS $$
+  SELECT NOT ($2 ? 'private')
+$$;
+CREATE VIEW vehicle_observations AS
+  SELECT md5('report'||i)::uuid AS id,
+    CASE WHEN fault='car' THEN md5('other')::uuid ELSE car END AS vehicle_id,
+    CASE WHEN fault='platform' THEN md5('other')::uuid ELSE md5('craigslist')::uuid END AS source_id,
+    CASE WHEN fault='url' THEN lower(url) ELSE url END AS source_url,
+    CASE WHEN fault='post' THEN '8123400' ELSE native END AS source_identifier,
+    CASE WHEN fault='kind' THEN 'comment' ELSE 'listing' END AS kind,
+    CASE WHEN fault='method' THEN 'manual' ELSE 'html_parse' END AS extraction_method,
+    fault='withdrawn' AS is_superseded,
+    CASE WHEN fault='subject' THEN 'user' ELSE 'vehicle' END AS subject_type,
+    CASE WHEN fault='subject_id' THEN md5('other')::uuid END AS subject_id,
+    jsonb_build_object('listing_asking_price', CASE WHEN fault='price' THEN 8500 ELSE ask END)
+      || CASE fault WHEN 'private' THEN '{"private":true}'::jsonb
+                    WHEN 'nested' THEN '{"subject_type":"user"}'::jsonb ELSE '{}'::jsonb END AS structured_data,
+    CASE WHEN fault='late' THEN now() ELSE now()-interval '2 hours' END AS observed_at,
+    CASE WHEN fault='future' THEN now()+interval '1 hour' ELSE now() END AS ingested_at,
+    ad AS content_text
+  FROM scenarios WHERE fault IS NOT NULL AND fault<>'missing';
 CREATE VIEW marketplace_listings AS
   SELECT car AS vehicle_id, NULL::text AS title, NULL::text AS description, NULL::text AS url,
     NULL::timestamptz AS first_seen_at, NULL::timestamptz AS removed_at, NULL::jsonb AS raw_scrape_data,
@@ -86,7 +116,8 @@ $$;
 CREATE FUNCTION craigslist_post_id(u text) RETURNS text LANGUAGE sql AS $$
   SELECT substring(u FROM '/([0-9]{6,12})\.html$')
 $$;
-GRANT SELECT ON vehicles, vehicle_events, classified_asks_live, vehicle_saved_searches TO anon;
+GRANT SELECT ON vehicles, vehicle_events, classified_asks_live, vehicle_saved_searches,
+  classified_ask_sources, vehicle_observations TO anon;
 INSERT INTO vehicle_saved_searches VALUES ('cheap-running-5k-7k',5000,7000,ARRAY['craigslist','facebook_marketplace'],1960,1991,NULL,true,true);
 
 
@@ -106,6 +137,8 @@ RESET ROLE;
 \ir ../migrations/20261222203328_plan_classified_search_by_filter.sql
 \ir ../migrations/20261223025051_classified_repair_evidence.sql
 \ir ../migrations/20261223025051_classified_repair_evidence.sql
+\ir ../migrations/20261223034444_classified_current_seller_text.sql
+\ir ../migrations/20261223034444_classified_current_seller_text.sql
 -- Even a caller otherwise using generic plans should see the identical
 -- results across changes of scope. The local mode must leave with the reader.
 SET plan_cache_mode = force_generic_plan;
@@ -380,7 +413,85 @@ BEGIN
   UPDATE scenarios SET wording = NULL WHERE i=25;
 END $$;
 
+-- Once the event cites a capture, a different record cannot provide its
+-- operating claim. Keep a price-only result available for unfiltered browsing.
+DO $$
+DECLARE c text; r record;
+BEGIN
+  UPDATE scenarios SET wording='Runs well. I drive it to work. Asking $8,500 firm.',
+    ad='Runs and drives. Asking $7,100. Needs front tires.', fault='current' WHERE i=1;
+  SET LOCAL ROLE anon;
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(
+    5000,7000,NULL,1960,1991,NULL,true,false,30,0,'MO','rank',false,NULL,true);
+  IF r.condition_field IS DISTINCT FROM 'vehicle_observations.content_text'
+    OR r.running_phrase IS DISTINCT FROM 'Runs and drives' OR r.driving_phrase IS DISTINCT FROM 'Runs and drives'
+    OR r.negotiation_phrase IS DISTINCT FROM 'Asking $7,100' OR r.concern_phrase IS DISTINCT FROM 'Needs front tires'
+    OR r.needs_work IS NOT TRUE OR r.display_price IS DISTINCT FROM 6500 OR r.condition_text_present IS NOT TRUE
+    THEN RAISE EXCEPTION 'Stale seller terms or wrong source %', r; END IF;
+  IF EXISTS (SELECT FROM public.search_vehicles_in_band(
+    5000,7000,NULL,1960,1991,NULL,true,true,30,0,'MO','rank',false,NULL,true))
+    THEN RAISE EXCEPTION 'Newly disclosed repair disappeared'; END IF;
+  RESET ROLE;
+  UPDATE scenarios SET ad='Does not run. Price firm.' WHERE i=1;
+  SET LOCAL ROLE anon;
+  IF EXISTS (SELECT FROM public.search_vehicles_in_band(
+    5000,7000,NULL,1960,1991,NULL,true,false,30,0,'MO','rank',false,NULL,false))
+    THEN RAISE EXCEPTION 'Obsolete running evidence'; END IF;
+  RESET ROLE;
+  UPDATE scenarios SET wording='Does not run.', ad='Runs and drives.' WHERE i=1;
+  SET LOCAL ROLE anon;
+  SELECT * INTO STRICT r FROM public.search_vehicles_in_band(
+    5000,7000,NULL,1960,1991,NULL,true,false,30,0,'MO','rank',false,NULL,true);
+  IF r.condition_field IS DISTINCT FROM 'vehicle_observations.content_text' OR r.concern_phrase IS NOT NULL
+    THEN RAISE EXCEPTION 'Retried snapshot did not retain its report'; END IF;
+  RESET ROLE;
+  -- One price is attached to the pair. Another amount can apply to one car.
+  FOREACH c IN ARRAY ARRAY[
+    'Two roadsters for sale. Will sell them separately. Silver $4,500. Blue $2,500. Package deal: $6500.',
+    'Pair or separate ($6,500 OBO for both). Two coupes.',
+    'Both cars available. Package deal - $6,500.00.'
+  ] LOOP
+    UPDATE scenarios SET ad='Runs and drives. '||c WHERE i=1;
+    SET LOCAL ROLE anon;
+    IF EXISTS (SELECT FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1960,1991,NULL,true,false,30,0,'MO','rank',false,NULL,true))
+      THEN RAISE EXCEPTION 'Pair price presented as a single offer %', c; END IF;
+    RESET ROLE;
+  END LOOP;
+  FOREACH c IN ARRAY ARRAY[
+    'Parts on the side for sale or package deal. Spare rear end and springs.',
+    'Both cars run. $6500 for the grey one or $11,000 for both.',
+    'Pair or separate. Package deal: $65000. Car alone $6500.',
+    'Both vehicles available. Package deal $6,500.50.'
+  ] LOOP
+    UPDATE scenarios SET ad='Runs and drives. '||c WHERE i=1;
+    SET LOCAL ROLE anon;
+    IF NOT EXISTS (SELECT FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1960,1991,NULL,true,false,30,0,'MO','rank',false,NULL,true))
+      THEN RAISE EXCEPTION 'Lost a distinct asking price %', c; END IF;
+    RESET ROLE;
+  END LOOP;
+  FOREACH c IN ARRAY ARRAY['car','platform','url','post','kind','method','withdrawn','subject','subject_id',
+                            'nested','price','private','late','future','missing','moved','bad_pointer','lost','empty'] LOOP
+    UPDATE scenarios SET fault=c, wording='Runs well. I drive it to work. Asking $8,500.',
+      ad=CASE WHEN c<>'empty' THEN 'Runs and drives. Needs brakes. Asking $6,800.' END WHERE i=1;
+    SET LOCAL ROLE anon;
+    SELECT * INTO STRICT r FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1960,1991,NULL,false,false,30,0,'MO','rank',false,NULL,false);
+    IF r.running_phrase IS NOT NULL OR r.condition_field IS NOT NULL OR r.driving_phrase IS NOT NULL
+      OR r.negotiation_phrase IS NOT NULL OR r.concern_phrase IS NOT NULL OR r.condition_text_present IS NOT FALSE
+      THEN RAISE EXCEPTION 'Claim borrowed from unverified capture %', c; END IF;
+    IF EXISTS (SELECT FROM public.search_vehicles_in_band(
+      5000,7000,NULL,1960,1991,NULL,true,false,30,0,'MO','rank',false,NULL,true))
+      THEN RAISE EXCEPTION 'Stale offer qualified for driving with %', c; END IF;
+    RESET ROLE;
+  END LOOP;
+  UPDATE scenarios SET fault=NULL, wording=NULL, ad=NULL WHERE i=1;
+END $$;
+
 RESET plan_cache_mode;
+\ir ../rollbacks/20261223034444_classified_current_seller_text_down.sql
+\ir ../rollbacks/20261223034444_classified_current_seller_text_down.sql
 \ir ../rollbacks/20261223025051_classified_repair_evidence_down.sql
 \ir ../rollbacks/20261223025051_classified_repair_evidence_down.sql
 \ir ../rollbacks/20261222203328_plan_classified_search_by_filter_down.sql
