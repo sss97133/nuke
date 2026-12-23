@@ -2,7 +2,9 @@ import { assertEquals } from "jsr:@std/assert@1";
 import { hintedVehicle } from "./hintedVehicle.ts";
 
 type Row = { id: string; year?: number; make?: string; model?: string; vin?: string; deleted_at?: string | null; merged_into_vehicle_id?: string | null; status?: string };
-const like = (p: string) => new RegExp("^" + p.replace(/\\(.)|([%])|([.*+?^${}()|[\]])/g, (_, esc, pct, re) => esc ? esc.replace(/[.*+?^${}()|[\]]/g, "\\$&") : pct ? ".*" : `\\${re}`) + "$", "i");
+const literal = (c: string) => c.replace(/[\\.*+?^${}()|[\]]/g, "\\$&");
+// Postgres LIKE as a pattern: a backslash makes the next character literal, % is anything, the rest is itself.
+const like = (p: string) => new RegExp("^" + p.replace(/\\([^])|([^])/g, (_, esc, ch) => esc ? literal(esc) : ch === "%" ? ".*" : literal(ch)) + "$", "i");
 function db(rows: Row[], error: { message: string } | null = null) {
   return {
     from: () => {
