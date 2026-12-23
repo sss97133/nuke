@@ -12,16 +12,19 @@ CREATE TABLE public.vin_revert_guard_log (id bigint GENERATED ALWAYS AS IDENTITY
   blocked_at timestamptz NOT NULL DEFAULT now(), kind text NOT NULL);
 \ir ../migrations/20261223180000_vehicles_refuse_word_vin.sql
 \ir ../migrations/20261223180000_vehicles_refuse_word_vin.sql
+\ir ../migrations/20261224080000_vehicles_refuse_padded_vin.sql
+\ir ../migrations/20261224080000_vehicles_refuse_padded_vin.sql
 
 DO $$
 DECLARE v text;
 BEGIN
   FOREACH v IN ARRAY ARRAY['ROADART','SEEMS','/','-AND-FORK/','None','WAUZZZ','SLDNBS','FL26S22BOS','W67BOS','M5.1BOS',
-                           'BILLOFSALEM11','NOVINSTK7788','NOTITLEGRB15716'] LOOP
+                           'BILLOFSALEM11','NOVINSTK7788','NOTITLEGRB15716',
+                           '0000138570F131004','00000000000306096','11111111111111111','12345671234567812','1234567891011','123456789IIUU'] LOOP
     ASSERT public.vin_is_word(v), v || ' should be refused';
   END LOOP;
   FOREACH v IN ARRAY ARRAY['1G1YY22P0R5100001','194677S100001','12','DB4/1/R','AM300/1234','WP0ZZZ91ZDS100001','A208Q17325',
-                           'SMTD54HF5PTBA7993','NO1234','118TBAF25MRC79628','','  '] LOOP
+                           'SMTD54HF5PTBA7993','NO1234','118TBAF25MRC79628','00867S108306','0001234','11111','10912345678901','11304412345672','','  '] LOOP
     ASSERT NOT public.vin_is_word(v), v || ' should be kept';
   END LOOP;
   ASSERT NOT public.vin_is_word(NULL), 'null is not a word';
@@ -46,4 +49,12 @@ RESET app.vin_revert_ok;
 DO $$ BEGIN ASSERT (SELECT vin FROM vehicles WHERE make = 'blank') = 'SEEMS', 'a sanctioned restore passes'; END $$;
 UPDATE vehicles SET vin = 'WASVERY' WHERE make = 'blank';
 DO $$ BEGIN ASSERT (SELECT vin FROM vehicles WHERE make = 'blank') IS NULL, 'a word does not survive as the kept value'; END $$;
+SET app.vin_revert_ok = 'on';
+INSERT INTO vehicles(make, vin) VALUES ('padded', '0000138570F131004');
+RESET app.vin_revert_ok;
+UPDATE vehicles SET vin = '0000138570F131004' WHERE make = 'padded';
+DO $$ BEGIN ASSERT (SELECT vin FROM vehicles WHERE make = 'padded') = '0000138570F131004', 'repeating a stored padded value does not blank it'; END $$;
+UPDATE vehicles SET vin = '138570F131004' WHERE make = 'padded';
+UPDATE vehicles SET vin = '0000138570F131004' WHERE make = 'padded';
+DO $$ BEGIN ASSERT (SELECT vin FROM vehicles WHERE make = 'padded') = '138570F131004', 'the corrected serial is kept over its padded form'; END $$;
 \echo ok

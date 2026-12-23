@@ -2,13 +2,14 @@
 // this maps that reading to batch-extract-snapshots' field names. Checked on 80 stored pages, 2026-12-22.
 import { extractFromHtml } from "../extract-classiccars/extract.ts";
 import { isPlaceholderMileage } from "../_shared/odometer.ts";
+import { withoutPadding } from "../_shared/paddedSerial.ts";
 import { redactContact } from "../extract-ebay-motors/deletedMembers.ts";
 
 /** A chassis number, or null. Dealers put their stock number in the VIN field ("AMS38085", "AAH-3813") and pad or mask it
  * ("0000000000CBL0454", "HS1-30L577AAAAAAA", "18379XXXX"). vehicle_parse_repair_queue removes the stock numbers; this must
  * not put them back. A 1981 or later car carries a 17-character VIN; an older one any chassis number that passes. */
 export function chassisNumber(raw: string | null, year: number | null, stockNumber: string | null = null): string | null {
-  const v = (raw ?? "").trim().toUpperCase();
+  const v = (withoutPadding(raw, year) ?? "").trim().toUpperCase();
   if (!v || !/\d/.test(v)) return null;
   const bare = (s: string) => s.replace(/[^A-Z0-9]/g, "").replace(/^0+/, "");
   if (stockNumber && bare(v) === bare(stockNumber.toUpperCase())) return null;

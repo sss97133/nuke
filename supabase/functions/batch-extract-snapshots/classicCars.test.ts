@@ -13,6 +13,7 @@ Deno.test("a stock number, padding or a mask is not a chassis number", () => {
 Deno.test("a real VIN and an older chassis number are kept", () => {
   assertEquals(chassisNumber("1gchk23u73f123456", 2003), "1GCHK23U73F123456");
   assertEquals(chassisNumber("194675S115330", 1965), "194675S115330");
+  assertEquals(chassisNumber("0000138570F131004", 1970), "138570F131004");
   assertEquals(chassisNumber("H54K002560", 1954), "H54K002560");
 });
 Deno.test("the stored page fills specs; the ask is never a sale price and the trim is never a body style", () => {
