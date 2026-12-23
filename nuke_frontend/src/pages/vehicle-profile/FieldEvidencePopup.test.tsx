@@ -196,8 +196,8 @@ describe('canonical value -> attributed observation', () => {
       { ...base, id: 'local-other-value', value: 'OTHER-VIN' }, { ...base, id: 'local-other-page', source_url: 'https://example.com/relisting' });
     const html = render();
     expect(html.match(/SOURCE REPORT · /g)?.length).toBe(4);
-    expect(html).toContain('Same claim captured 16 times from this page');
-    expect(html).toContain('one source claim, not corroboration');
+    expect(html).toContain('16 records from this page');
+    expect(html).toContain('repeat one source claim');
     for (let n = 0; n < 16; n++) expect(html).toContain(`Inspect observation local-capture-${n}`);
     for (const id of ['local-other-quote', 'local-other-value', 'local-other-page']) expect(html).toContain(`Inspect observation ${id}`);
   });
@@ -208,7 +208,7 @@ describe('canonical value -> attributed observation', () => {
     const html = renderToStaticMarkup(<FieldEvidencePopup vehicleId="local-vehicle" field="engine_displacement_l" label="DISPLACEMENT" value="2.5 L" />);
     expect(html.indexOf('Inspect observation local-resolved')).toBeLessThan(html.indexOf('RESOLVED REPORT'));
     expect(html.indexOf('RESOLVED REPORT')).toBeLessThan(html.indexOf('Inspect observation local-first'));
-    expect(html).toContain('Same claim captured 2 times from this page');
+    expect(html).toContain('2 records from this page');
   });
   it('preserves optional deployed clocks and method without deriving a resolution', () => {
     Object.assign(fixture.provenance.data.observations[0], { ingested_at: '2026-10-03T13:00:00Z', extraction_method: 'structured_import' });
@@ -360,9 +360,79 @@ it('shows the reported field, publisher and saved date from separate eBay listin
   expect(html).toContain('eBay Motors');
   expect(html).toContain('source-logos/ebay_motors.png');
   expect(html).toContain('2026-12-03T10:45:48Z');
-  expect(html).toContain('2 captures of this report');
+  expect(html).toContain('2 records from this page');
   expect(html).toContain('https://www.ebay.com/itm/267855024964');
   expect(html).not.toContain('@font-face');
+});
+
+describe('multiple readings of a retained listing page', () => {
+  const page = {
+    id: 'listing', kind: 'listing', source_slug: 'barrett-jackson', source_url: 'https://barrett-jackson.com/test',
+    ingested_at: '2026-10-30T10:00:00Z', observed_at: '2026-03-30T13:20:00Z',
+    extraction_method: 'retained_native_fields_v1', source_capture_sha256: 'a'.repeat(64), value: 'White',
+  };
+  const earlier = { ...page, id: 'earlier', ingested_at: '2026-10-29T10:00:00Z' };
+  const field = {
+    id: 'field', kind: 'specification', source_slug: page.source_slug, source_url: page.source_url, value: 'White',
+    source_observation_id: page.id, source_observed_at: page.observed_at, source_recorded_at: page.ingested_at,
+    source_extraction_method: page.extraction_method, independent_source: false,
+    extraction_method: 'retained_listing_property_projection_v1',
+    observed_at: page.ingested_at, ingested_at: '2026-12-23T12:00:00Z',
+  };
+  const citations = (rows: unknown[]) => {
+    fixture.provenance.data.observations = rows;
+    return renderToStaticMarkup(<FieldEvidencePopup vehicleId="local-vehicle" field="interior_color" label="Interior color"
+      value="White" presentation="citations" />);
+  };
+  it('dates the page once and exposes all saved records even when the derived reading arrives first', () => {
+    const html = citations([field, earlier, page]);
+    expect(html.match(/<article /g)).toHaveLength(1);
+    expect(html).toContain('3 records from one capture');
+    expect(html).toContain(`Captured <time dateTime="${page.observed_at}"`);
+    expect(html).toContain('Field reading');
+    expect(html.match(/>White</g)).toHaveLength(1);
+    for (const row of [field, earlier, page]) {
+      expect(html).toContain(`/observation/${row.id}"`);
+      expect(html).toContain(`dateTime="${row.ingested_at}"`);
+    }
+  });
+  it('keeps later captures and different bytes distinct from a single capture', () => {
+    for (const change of [{ observed_at: '2026-04-02T10:30:00Z' }, { source_capture_sha256: 'b'.repeat(64) },
+      { source_capture_sha256: null }, { source_capture_sha256: 'bad' }, { observed_at: null }]) {
+      const html = citations([page, { ...earlier, ...change }]);
+      expect(html).toContain('2 records from this page');
+      expect(html).not.toContain('from one capture');
+      expect(html).not.toContain('Captured <time');
+    }
+  });
+  it('preserves a conflicting quote and refuses ambiguous links', () => {
+    for (const change of [{ source_value: 'Black' }, { source_url: 'https://example.com/another' }, { value: 'Blue' },
+      { source_slug: 'other' }, { source_observed_at: null }, { source_recorded_at: field.ingested_at },
+      { source_observation_id: 'other' }, { observed_at: page.observed_at }, { independent_source: true },
+      { source_extraction_method: null }, { source_capture_sha256: 'd'.repeat(64) }]) {
+      expect(citations([page, { ...field, ...change }]).match(/<article /g)).toHaveLength(2);
+    }
+    expect(citations([page, { ...field, source_value: 'Black' }])).toContain('Black');
+    expect(citations([field])).not.toContain('Captured <time');
+  });
+  it('keeps the field reading and its limitations available when the listing is shown first', () => {
+    fixture.provenance.data.observations = [page, { ...field, content: 'Recorded field reading.', source_value: page.value }];
+    const html = render();
+    expect(html).toContain('2 records from one capture');
+    expect(html).toContain('Recorded field reading.');
+    expect(html).toContain('not an independent confirmation');
+    expect(html).toContain(field.source_recorded_at);
+  });
+  it('keeps the resolved field first and the underlying record inspectable in the full report', () => {
+    fixture.provenance.data.observations = [page, { ...field, source_value: page.value }];
+    fixture.provenance.data.canonical = { status: 'resolved', value: 'White', observation_id: field.id };
+    const html = render();
+    expect(html.match(/SOURCE REPORT · /g)).toHaveLength(1);
+    expect(html).toContain('2 records from one capture');
+    expect(html.indexOf('Inspect observation field')).toBeLessThan(html.indexOf('Inspect observation listing'));
+    expect(html).toContain('Inspect observation field');
+    expect(html).toContain('Inspect observation listing');
+  });
 });
 
 it('keeps the source reachable without quoting a page title as a missing field reading', () => {

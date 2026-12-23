@@ -179,6 +179,14 @@
 .field-citations .field-citations__reported-value { font-size: var(--text-headline); font-weight: 650; margin: 10px 0 0; }
 .field-citations__actions { gap: 0 18px; }
 .field-citations__actions a { margin: 0; }
+.field-citations__records summary {
+  cursor: pointer; color: var(--link); min-height: 44px; padding-block: 10px;
+}
+.field-citations__records a {
+  display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap;
+  margin: 0; padding-block: 6px; border-top: 1px solid var(--border);
+}
+.field-citations__records > small { display: block; margin-bottom: 6px; }
 
 .field-correction-receipt { padding: 16px; margin-bottom: 20px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .field-correction-receipt h3 { margin: 16px 0 4px; font-size: var(--text-body); }
