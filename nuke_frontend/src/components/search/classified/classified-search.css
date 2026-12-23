@@ -81,8 +81,11 @@
 .cb-sales summary { font-weight:560; color:var(--accent); font-size:var(--cb-mid); }
 .cb-sale { min-height:44px; border-bottom:var(--cb-line); font-size:var(--cb-mid); }
 .cb-sale a:first-child { font-weight:600; }
+.cb-sale a:last-child { justify-content:flex-end; }
 .cb-sales-copy p { margin:7px 0; }
-.cb-market,.cb-sale a { min-height:44px; font-size:var(--cb-mid); }
+.cb-window { margin-bottom:8px; }
+.cb-search .cb-window button { flex:1; }
+.cb-market,.cb-sale a { min-width:44px; min-height:44px; font-size:var(--cb-mid); }
 .cb-links { margin:5px 0 1px; gap:4px; font-size:var(--cb-mid); font-weight:600; }
 .cb-links a { min-height:44px; gap:6px; }
 .cb-links img { border-radius:4px; }
