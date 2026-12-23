@@ -138,7 +138,7 @@ const photoIndexCache = new Map<string, PhotoRow[]>();
 // Per-image vision atoms cache.
 const atomsCache = new Map<string, Record<string, unknown> | null>();
 
-const VehiclePhotoLightbox: React.FC = () => {
+const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss }) => {
   const { vehicleId, vehicle } = useVehicleProfile();
   const { user, loading: viewerPending } = useAuthContext();
   const cacheKey = JSON.stringify([user?.id ?? null, vehicleId]);
@@ -190,13 +190,15 @@ const VehiclePhotoLightbox: React.FC = () => {
     const next = param ? { id: param } : null;
     activeTarget.current = next;
     setTarget(next);
-  }, []);
+    if (!next) onDismiss?.();
+  }, [onDismiss]);
 
   const close = useCallback(() => {
     activeTarget.current = null;
     setTarget(null);
     setPhotoParam(null);
-  }, []);
+    onDismiss?.();
+  }, [onDismiss]);
 
   // Resolve URL-opens to an id once the index is available.
   const photoId = useMemo(() => {
