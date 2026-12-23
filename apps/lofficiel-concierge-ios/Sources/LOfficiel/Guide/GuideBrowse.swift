@@ -7,6 +7,16 @@ struct GuideSearch: View {
     @State private var search = ""
     @State private var reading: MagazineService.Issue?
     @State private var pin: IslandPin?
+    @State private var printPage: MagazineService.Appearance?
+    @State private var archive: MagazineService.Archive?
+    @State private var archiveTerm = ""
+    @State private var attempt = 0
+
+    private struct Lookup: Equatable {
+        let term: String
+        let shelf: [MagazineService.Issue]
+        let attempt: Int
+    }
 
     private func searchResults(_ term:String) -> [GuideEvent] {
         let now = store.now
@@ -22,6 +32,9 @@ struct GuideSearch: View {
         let term = search.trimmingCharacters(in:.whitespacesAndNewlines)
         // One-off dates across the island are more useful here than a long
         // run of identical dinner shifts. A query still finds every date.
+        let lookup = Lookup(term:term,shelf:store.issues,attempt:attempt)
+        let searchPrint = MagazineService.printPattern(term) != nil
+        let result = archiveTerm == term ? archive : nil
         let matches = searchResults(term)
         let places = term.isEmpty ? [] : live.pins.filter {
             $0.kind != .event && ($0.name + " " + ($0.area ?? "")).localizedStandardContains(term)
@@ -79,13 +92,54 @@ struct GuideSearch: View {
                         Divider()
                     }
                 }
-                if matches.isEmpty && issues.isEmpty && places.isEmpty {
-                    if term.isEmpty { Text("Search the programme, places or issues.").foregroundStyle(.secondary) }
+                if searchPrint {
+                    if let result {
+                        if result.incomplete || store.shelfError {
+                            VStack(alignment:.leading,spacing:8) {
+                                Text(result.pages.isEmpty ? "The archive couldn’t be searched." : "Only part of the archive was searched.")
+                                Button("Try again") { attempt += 1 }.buttonStyle(.bordered)
+                            }.font(.subheadline).padding(.vertical,12)
+                        }
+                        if !result.pages.isEmpty {
+                            ArchiveMatches(archive:result,term:term) { printPage = $0 }
+                                .id(lookup.term).padding(.vertical,18)
+                        }
+                    } else {
+                        ProgressView("Searching the magazine…").padding(.vertical,18)
+                    }
+                }
+                if matches.isEmpty && issues.isEmpty && places.isEmpty &&
+                    (!searchPrint || (result?.pages.isEmpty == true && result?.incomplete == false && !store.shelfError)) {
+                    if term.isEmpty { Text("Search the programme, places, brands and magazine pages.").foregroundStyle(.secondary) }
                     else { ContentUnavailableView.search(text:term) }
                 }
             }.padding(.horizontal,Edition.margin)
-        }.background(Color.roomBackground).searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Artist, venue, date or issue")
+        }.background(Color.roomBackground).searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Brand, artist, place or issue")
             .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.immediately)
+            .task(id:lookup) {
+                archive = nil
+                guard searchPrint else { return }
+                do {
+                    try await Task.sleep(for:.milliseconds(280))
+                    if !lookup.shelf.contains(where:{ $0.publisher == "lofficiel_riviera" }) || store.shelfError {
+                        await store.fetchShelf()
+                        try Task.checkCancellation()
+                        if lookup.shelf != store.issues { return }
+                    }
+                    let found = try await MagazineService.archive(term,shelf:lookup.shelf)
+                    try Task.checkCancellation()
+                    archiveTerm = term
+                    archive = found
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    archiveTerm = term
+                    archive = .init(incomplete:true)
+                }
+            }
+            .fullScreenCover(item:$printPage) { hit in
+                ReaderView(issue:hit.issue,initialPage:hit.page,shelf:store.issues,exactPage:true)
+            }
             .fullScreenCover(item:$reading) { ReaderView(issue:$0,shelf:store.issues) }
             .sheet(item:$pin) { value in UnitDossier(pin:value,onShowOnMap:{ chosen in
                 pin = nil; store.directoryPin = chosen; store.returnTo(.map)

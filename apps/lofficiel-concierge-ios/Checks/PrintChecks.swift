@@ -1,0 +1,108 @@
+// swiftc Sources/LOfficiel/{Config,MagazineService,PrintArchive,PrintWardrobe,ArchiveResearch}.swift Checks/PrintChecks.swift -o /tmp/PrintChecks
+import Foundation
+
+@main struct PrintChecks {
+    typealias M = MagazineService
+    typealias R = ArchiveResearch
+
+    static func main() {
+        let pages = search()
+        access(pages)
+        wardrobe()
+        print("Passed archive, issue variants, independent research tools, wearer, layer, print direction and runway checks.")
+    }
+
+    static func search() -> [M.Appearance] {
+        precondition(M.printPattern("Hermes") == M.printPattern("HERMÈS"))
+        precondition(M.printPattern("A.*(x)") == M.printPattern("a x"))
+        precondition(M.printPattern("**") == nil && M.printPattern(String(repeating:"A",count:81)) == nil)
+        func issue(_ id:String,_ publisher:String = "lofficiel_stbarth") -> M.Issue {
+            .init(id:id,slug:id,title:id,publisher:publisher,pageCount:20,issueNumber:"#3",date:"2025-01-01",season:nil,year:2025)
+        }
+        let books = [issue("a"),issue("b"),issue("c","lofficiel_riviera")]
+        let a = M.collect(shelf:books,text:[["publication_id":"a","page_number":7],
+            ["publication_id":"a","page_number":1],["publication_id":"b","page_number":1]],
+            tags:[["slug":"b","page_number":7,"brand":"Hermès","is_ad":false],
+                  ["slug":"c","page_number":7,"brand":"Hermes","is_ad":true],
+                  ["slug":"a","page_number":8,"brand":"Hermès Beauty","is_ad":false]],pieces:[])
+        precondition(a.pages.count == 5 && a.issueCount == 2 && !a.incomplete)
+        let both = a.pages.first { $0.id == "a.7" }!
+        precondition(both.indexed && both.inPrint && both.placements.first?.publicationID == "b")
+        let incomplete = M.collect(shelf:books,text:nil,tags:[["slug":"excluded","page_number":6]],
+                                    pieces:[["publication_id":"b","page_number":"3","category":"dress"]])
+        precondition(incomplete.incomplete && incomplete.pages.map(\.id) == ["b.3"])
+        return a.pages
+    }
+
+    static func access(_ pages:[M.Appearance]) {
+        let house = R.Brand(brand_name:"Hermès",brand_organization_id:"maison")
+        func role(_ organization:String,_ key:String,_ user:String = "me",status:String = "active",
+                  from:String? = nil,to:String? = nil) -> R.Membership {
+            .init(user_id:user,business_id:organization,status:status,permissions:[key],start_date:from,end_date:to)
+        }
+        func run(_ roles:[R.Membership],_ brands:[R.Brand]? = nil) -> [R.Tool:R.Summary] {
+            R.summarize(pages,term:"Hermes",user:"me",day:"2026-12-22",roles:roles,brands:brands ?? [house],
+                        publications:[.init(id:"b",organization_id:"one"),.init(id:"c",organization_id:"two")])
+        }
+        let key = "magazine.brand.coverage.read"
+        let allowed = role("maison",key)
+        precondition(run([]).isEmpty)
+        precondition(run([allowed],[]).isEmpty)
+        precondition(run([allowed],[house,.init(brand_name:"HERMES",brand_organization_id:"other")]).isEmpty)
+        precondition(run([role("stockist",key),role("maison","director"),role("maison",key,"other"),
+                          role("maison",key,status:"inactive"),role("maison",key,from:"2026-12-23"),
+                          role("maison",key,to:"2026-12-21")]).isEmpty)
+        let reports = run([allowed,role("two","magazine.publisher.placement.read")])
+        precondition(reports[.coverage]?.pages == 2 && reports[.coverage]?.issues == 2)
+        precondition(reports[.placement]?.ad == 1 && reports[.placement]?.editorial == 0)
+        let publisher = run([role("one","magazine.publisher.placement.read")])
+        precondition(publisher[.coverage] == nil && publisher[.placement]?.editorial == 1 && publisher[.placement]?.ad == 0)
+        precondition(run([allowed])[.placement] == nil && run([]).isEmpty)
+    }
+
+    static func wardrobe() {
+        let people:[[String:Any]] = [
+            ["bbox":[0.0,0.0,0.6,1.0],"name":"First","wearing":[["garment":"dress","brand":"House"],
+                ["garment":"boots"],["garment":"necklace"],["garment":"omit","suspect":true]]],
+            ["bbox":[0.5,0.0,1.0,1.0],"name":"Second","wearing":[["garment":"jacket"]]],
+            ["bbox":[0,0,1,1],"name":"Third","suspect":true,"wearing":[["garment":"quarantined"]]]
+        ]
+        let garments:[[String:Any]] = [["garment":"purse","worn_by":"First","bbox":[0.1,0.35,0.2,0.55]],
+                                        ["garment":"quarantined","worn_by":"Third"]]
+        var page = M.PageEntities()
+        page.readWardrobe(["people_in_image":people,"garments_visible":garments],page:4)
+        precondition(page.wardrobe.count == 5 && page.subjects.count == 2)
+        func look(_ x:CGFloat,_ y:CGFloat) -> M.Look {
+            M.look(at:.init(x:x,y:y),page:4,pages:[4:page],vision:nil)
+        }
+        precondition(look(0.3,0.16).pieces.first?.product == "necklace")
+        precondition(look(0.3,0.5).pieces.first?.product == "dress")
+        precondition(look(0.3,0.95).pieces.first?.product == "boots")
+        precondition(look(0.15,0.5).pieces.first?.product == "purse")
+        precondition(look(0.9,0.5).pieces.map(\.product) == ["jacket"])
+        precondition(look(0.55,0.5).pieces.isEmpty && look(0.55,0.5).other.count == 5)
+        precondition(M.look(at:nil,page:4,pages:[4:page],vision:nil).pieces.isEmpty)
+        let sentence = "Hat HOUSE. Opposite page — Pleated dress HOUSE. Previous page — Shoes HOUSE."
+        precondition(M.PrintDirection.target("Pleated dress",text:sentence,page:6) == 7)
+        precondition(M.PrintDirection.target("Shoes",text:sentence,page:6) == 5)
+        precondition(M.PrintDirection.target("Hat",text:sentence,page:6) == 6)
+        precondition(M.PrintDirection.target("dress",text:"dress. opposite page — dress.",page:6) == nil)
+        precondition(M.PrintDirection.target("Robe",text:"CI-CONTRE : Robe HOUSE.",page:7) == 6)
+        var source = M.PageEntities(printText:sentence,pageID:"witness")
+        source.readWardrobe(["garments_visible":[["garment":"Pleated dress","brand":"House"],
+                                                 ["garment":"hat","brand":"House"]]],page:6)
+        let url = URL(string:"https://example.org")!
+        let ref = RunwayReference(brand:"House",item:"Pleated dress",collection:"Cruise",credit:"Source",
+                                  look:3,image:url,source:url,pageWitness:"witness",
+                                  printedWords:"Opposite page — Pleated dress HOUSE",appearances:[])
+        let pages = [6:source,7:M.PageEntities()]
+        let matched = M.look(at:nil,page:7,pages:pages,vision:nil,references:[ref]).pieces
+        precondition(matched.count == 1 && matched[0].printedPage == 6 && matched[0].targetPage == 7)
+        precondition(matched[0].reference?.visual == true && M.canCompare(matched[0]))
+        source.pageID = "another"
+        precondition(!ref.supports(matched[0],source:source))
+        var mismatch = M.PageEntities(printText:"Visor, HOUSE.")
+        mismatch.readWardrobe(["garments_visible":[["garment":"bracelet","brand":"House"]]],page:1)
+        precondition(mismatch.wardrobe.first?.imageOnly == true && !M.canCompare(mismatch.wardrobe[0]))
+    }
+}

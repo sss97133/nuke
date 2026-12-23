@@ -236,8 +236,8 @@ struct AnalystDock: View {
                         VStack(alignment:.leading,spacing:4) {
                             Text(name).font(Edition.title).foregroundStyle(Color.roomInk)
                                 .fixedSize(horizontal:false,vertical:true)
-                            if let e = entity, e.total > 0 {
-                                Text(kind == "brand" ? brandStats(e) : footprintLine(e))
+                            if let e = entity, kind != "brand", e.total > 0 {
+                                Text(footprintLine(e))
                                     .font(.footnote).foregroundStyle(Color.roomInkSoft)
                             }
                         }
@@ -381,7 +381,10 @@ struct AnalystDock: View {
         case .cover:  coverBody
         case .entity: entityBody
         case .piece(let c): PieceDetail(issue:issue,page:c.printedPage,credit:c,
+                                        photograph: c.targetPage.flatMap { model.book(slug:issue.slug,page:$0) == nil ? nil : $0 } ?? c.printedPage,
+                                        onMatch: { model.jump(to:$0.page,single:true,in:$0.issue) },
                                         onRead: { model.jump(to:c.printedPage,single:true) },
+                                        onPhoto: { model.jump(to:c.targetPage ?? c.printedPage,single:true) },
                                         onBrand: { openEntity("brand", c.brand) },
                                         onEnquire: { go(.inquiry(kind:"piece",subject:pieceSubject(c),page:c.printedPage)) },
                                         onShop: { onOpenBoutique($0.orgId, c.brand ?? "The boutique") })
@@ -854,6 +857,9 @@ struct AnalystDock: View {
         if isPerson {
             personAnalytics
         } else {
+            if case .entity(_,let name) = route {
+                BrandArchive(name:name,model:model).id(name)
+            }
             let mine = entityImagePagesInIssue
             if !mine.isEmpty {
                 section("In this issue") {
@@ -884,13 +890,6 @@ struct AnalystDock: View {
                 concierge("Talk to the concierge about \(name)", kind: "brand", subject: name)
             }
         }
-    }
-
-    private func brandStats(_ e: MagazineService.EntitySummary) -> String {
-        var parts = [pluralize(e.total, "appearance"), pluralize(e.issues, "issue")]
-        if let ed = e.editorial, ed > 0 { parts.append("\(ed) editorial") }
-        if let ads = e.ads, ads > 0 { parts.append(pluralize(ads, "ad")) }
-        return parts.joined(separator: " · ")
     }
 
     // An extracted passage can cross columns, credits and page furniture.
@@ -1576,7 +1575,10 @@ private struct PieceDetail: View {
     let issue: MagazineService.Issue
     let page: Int
     let credit: MagazineService.GarmentCredit
+    let photograph: Int
+    var onMatch: (MagazineService.Appearance) -> Void
     var onRead: () -> Void
+    var onPhoto: () -> Void
     var onBrand: () -> Void
     var onEnquire: () -> Void
     var onShop: (MagazineService.ShopLink) -> Void = { _ in }
@@ -1601,16 +1603,32 @@ private struct PieceDetail: View {
                         Spacer(minLength:0)
                         Image(systemName:"chevron.right").font(.footnote)
                     }.frame(minHeight:44).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).accessibilityIdentifier("piece.brand")
             }
+            if credit.brand == nil { Text(credit.creditName).font(Edition.title) }
             if let detail = credit.detail { Text(detail).font(.body) }
-            Button { Haptics.select(); onRead() } label: {
-                VStack(alignment:.leading,spacing:9) {
-                    CachedAsyncImage(url:MagazineService.pageURL(slug:issue.slug,page:page)) { image in
+            if let quote = credit.citation {
+                Text(quote).font(.subheadline).foregroundStyle(Color.roomInkSoft)
+                    .accessibilityIdentifier("piece.credit")
+            } else if credit.imageOnly {
+                Text("Image annotation · p. \(page)").font(.footnote).foregroundStyle(Color.roomInkSoft)
+            }
+            if let reference = credit.reference {
+                RunwayComparison(reference:reference,issue:issue,page:photograph,onRead:onPhoto)
+            } else {
+                Text("No collection or runway look linked.").font(.footnote).foregroundStyle(Color.roomInkSoft)
+            }
+            if credit.reference == nil {
+                Button(action:onPhoto) {
+                    CachedAsyncImage(url:MagazineService.pageURL(slug:issue.slug,page:photograph)) { image in
                         image.resizable().scaledToFit()
                     } placeholder: { Color.roomHairline.frame(height:270) }
+                }.buttonStyle(.plain).accessibilityLabel("View photograph · p. \(photograph)")
+            }
+            Button { Haptics.select(); onRead() } label: {
+                VStack(alignment:.leading,spacing:9) {
                     HStack {
-                        Text("View printed credit · p. \(page)").font(.subheadline)
+                        Text(credit.imageOnly ? "View photograph · p. \(page)" : "View printed credit · p. \(page)").font(.subheadline)
                         Spacer()
                         Image(systemName:"arrow.up.right")
                     }.frame(minHeight:44)
@@ -1618,6 +1636,9 @@ private struct PieceDetail: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("reader.piece.page")
+            if MagazineService.canCompare(credit) {
+                OtherCredits(credit:credit,issue:issue,open:onMatch).id(credit.id)
+            }
             // The exact piece — real products in a house-run boutique (the closed
             // loop). Leads over the "on request" facade because it's concrete.
             if !credit.shop.isEmpty {
@@ -1630,14 +1651,15 @@ private struct PieceDetail: View {
             }
             Divider()
             let existing = closet.items.first {
-                $0.slug == issue.slug && $0.page == page && $0.product == (credit.product ?? credit.category ?? "Look")
+                $0.slug == issue.slug && $0.page == photograph && $0.brand == credit.brand &&
+                    $0.product == (credit.product ?? credit.category ?? "Look")
             }
             GlassEffectContainer(spacing:12) {
                 HStack(spacing:12) {
                     Button {
                         Haptics.select()
                         if let existing { closet.remove(existing) }
-                        else { closet.save(credit,issue:issue,page:page) }
+                        else { closet.save(credit,issue:issue,page:photograph) }
                     } label: {
                         Label(existing == nil ? "Save" : "Saved",systemImage:existing == nil ? "bookmark" : "bookmark.fill")
                             .frame(maxWidth:.infinity,minHeight:44)

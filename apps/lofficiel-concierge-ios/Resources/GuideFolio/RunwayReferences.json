@@ -1,0 +1,30 @@
+[
+  {
+    "brand":"Hermès", "item":"dress", "collection":"Resort 2019", "look":22,
+    "pageWitness":"6fb3e580-e2b4-4642-aede-997c63337693", "printedWords":"Robe en soie, HERMÈS",
+    "source":"https://www.vogue.com/fashion-shows/resort-2019/hermes/slideshow/collection#22",
+    "image":"https://assets.vogue.com/photos/68a484583e96326a5f735621/master/w_360,c_limit/00022-hermes-resort-2019-credit-indigital-model-isilda-moreira.jpg",
+    "credit":"Vogue Runway · Yannis Vlamos / Indigital.tv",
+    "appearances":[]
+  },
+  {
+    "brand":"Zimmermann", "item":"Rebellion Corded Gown", "collection":"Cruise 2026 · Twisted Romance", "look":7,
+    "source":"https://www.zimmermann.com/us/runway-cruise-rtw-2026",
+    "image":"https://www.zimmermann.com/media/wysiwyg/ZIM_CRUISE-26_RUNWAY_4x5_7.jpg",
+    "credit":"Zimmermann",
+    "appearances":[{"title":"Alycia Debnam-Carey · Zimmermann, The Guest Edit, Spring 2026","source":"https://www.zimmermann.com/en-eu/spring-rtw-2026-the-guest-edit"}]
+  },
+  {
+    "brand":"Zimmermann", "item":"Rebellion Frayed Mini Dress", "collection":"Cruise 2026 · Twisted Romance", "look":27,
+    "source":"https://www.zimmermann.com/making-of-c26-look-27",
+    "image":"https://www.zimmermann.com/media/wysiwyg/ZIM_CRUISE-26_RUNWAY_4x5_27.jpg",
+    "credit":"Zimmermann",
+    "appearances":[{"title":"Maddi Waterhouse · Zimmermann, The Guest Edit, Spring 2026","source":"https://www.zimmermann.com/en-eu/spring-rtw-2026-the-guest-edit"}]
+  },
+  {
+    "brand":"Zimmermann", "item":"Rebellion Filigree Mini Dress", "collection":"Cruise 2026 · Twisted Romance", "look":36,
+    "source":"https://www.zimmermann.com/making-of-c26-look-36",
+    "image":"https://www.zimmermann.com/media/wysiwyg/ZIM_CRUISE-26_RUNWAY_4x5_36.jpg",
+    "credit":"Zimmermann", "appearances":[]
+  }
+]

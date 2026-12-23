@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct ClosetItem: Identifiable, Codable, Hashable {
-    var id: String                 // stable: slug#page#product (or boutique#product)
+    var id: String                 // stable: slug#page#brand#product (or boutique#product)
     var product: String
     var brand: String?
     var slug: String               // "" for a boutique product (no source spread)
@@ -28,8 +28,11 @@ final class Closet: ObservableObject {
 
     func save(_ credit: MagazineService.GarmentCredit, issue: MagazineService.Issue, page: Int) {
         let product = credit.product ?? credit.category ?? "Look"
-        let id = "\(issue.slug)#\(page)#\(product)".lowercased()
-        guard !items.contains(where: { $0.id == id }) else { return }   // idempotent
+        let id = "\(issue.slug)#\(page)#\(credit.brand ?? "")#\(product)".lowercased()
+        // Previous saves used a shorter identifier. Match their fields too.
+        guard !items.contains(where: {
+            $0.id == id || ($0.slug == issue.slug && $0.page == page && $0.brand == credit.brand && $0.product == product)
+        }) else { return }
         items.insert(ClosetItem(id: id, product: product, brand: credit.brand, slug: issue.slug,
                                 issueTitle: issue.title, page: page, savedAt: .now), at: 0)
         persist()
