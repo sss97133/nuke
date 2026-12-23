@@ -164,8 +164,8 @@ RESET ROLE;
 \ir ../migrations/20261223045311_classified_price_snapshot.sql
 \ir ../migrations/20261223055626_classified_odometer_qualification.sql
 \ir ../migrations/20261223055626_classified_odometer_qualification.sql
-\ir ../migrations/20261223113726_classified_quoted_band_index.sql
-\ir ../migrations/20261223113726_classified_quoted_band_index.sql
+\ir ../migrations/20261223113726_classified_search_price_index.sql
+\ir ../migrations/20261223113726_classified_search_price_index.sql
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_index
@@ -647,8 +647,8 @@ BEGIN
 END $$;
 
 RESET plan_cache_mode;
-\ir ../rollbacks/20261223113726_classified_quoted_band_index_down.sql
-\ir ../rollbacks/20261223113726_classified_quoted_band_index_down.sql
+\ir ../rollbacks/20261223113726_classified_search_price_index_down.sql
+\ir ../rollbacks/20261223113726_classified_search_price_index_down.sql
 DO $$
 BEGIN
   IF to_regclass('public.mv_vehicle_search_feed_quoted_band_idx') IS NOT NULL

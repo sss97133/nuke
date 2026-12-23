@@ -1,7 +1,7 @@
 -- Search by the same price the card can display. For requests including
 -- Craigslist the custom plan reduces quote.ad_ask to this CASE. The existing
 -- display_price index still serves requests that exclude Craigslist.
--- Revert with supabase/rollbacks/20261223113726_classified_quoted_band_index_down.sql
+-- Revert with supabase/rollbacks/20261223113726_classified_search_price_index_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '1s';
 SET LOCAL statement_timeout = '15s';
