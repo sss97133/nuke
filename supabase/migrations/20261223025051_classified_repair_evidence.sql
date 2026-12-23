@@ -9,7 +9,7 @@ DO $patch$
 DECLARE
   target regprocedure := 'public.search_vehicles_in_band(numeric, numeric, text[], integer, integer, text, boolean, boolean, integer, integer, text, text, boolean, timestamptz, boolean)'::regprocedure;
   initial constant text := '516ca07eb33c90f0788cef54a59cab36';
-  expected constant text := '2c66e9ce263e603aef5929ef0c4e90e3';
+  expected constant text := '04eb74dbcfec9d0e87e8549ebb4150f6';
   original text;
   replacement text;
   previous_acl aclitem[];
@@ -53,18 +53,31 @@ BEGIN
         '(?:seems to )?loses? fuel pressure|fails emissions|'
         '(?:speedometer|odometer|(?:front |rear )?gas tank) (?:just went out|'
         'stopped working|not working|doesn[''’]?t work|does not work)|'
+        '(?:just |currently )removed (?:the )?intake manifold(?! and (?:replaced|reinstalled))|'
+        'seat[ -]?belt (?:isn[''’]?t|is not) working(?: right now)?|wipers need re-?installation|'
+        'windshield is cracked|cracked windshield|(?:leaf spring|(?:one )?leaflet) is broke(?:n)?(?: on the inside)?|'
         '(?:must|should) be (?:towed|trailered)|(?:bad|worn|slipping) (?:clutch|transmission)|'
         'hard to put in gear|clutch is worn|project (?:truck|car|vehicle)|'
         'running(?: and driving)? project|(?:not|isn[''’]?t) road[ -]?worthy|'
         'prone to stalling|overheats|no brakes|parts only|for parts|non[ -]?running|'
         'does not (?:drive|run|start)'
         ')\y') AS repair,
-      substring(reported.words FROM '(?i)\y('
+      coalesce(substring(reported.words FROM '(?i)\y(odometer (?:shows|reads) [0-9,]+ (?:miles )?\(rolled over\))'),
+        substring(reported.words FROM '(?i)\y('
+        'no title|salvage title|rebuilt title|bill of sale only|not currently registered|'
+        '(?:after sitting )?(?:does )?smoke at start[ -]?up(?: and clears out)?|(?:slight )?idle sway'
+        ')\y'),
+        substring(reported.words FROM '(?i)\y('
         '(?:body(?: and interior)?|interior|paint) (?:(?:is|are) )?rough|'
-        '(?:has (?:some )?)?rust (?:on|in) (?:the )?(?:body|frame|floor|rockers?|fenders?)|'
-        'has (?:some )?rust|no title|salvage title|rebuilt title|bill of sale only|'
+        '(?:has |has some |a little )?rust (?:on|in) (?:the )?(?:body|frame|floor|rockers?|(?:front |rear )?fenders?)|'
+        'has (?:some )?rust'
+        ')\y'),
+        substring(reported.words FROM '(?i)\y('
+        '(?:very )?(?:little|minimal|some) rust(?: spots)?|rusty(?: in spots)?|'
+        'tires are old(?: but in good shape)?|(?:age-related |normal )?cosmetic (?:issues|damage|wear)|'
+        'seats are not in good shape|no power steering|'
         'needs? (?:new )?paint'
-        ')\y') AS caution,
+        ')\y')) AS caution,
 $phrases$
     || substring(original FROM strpos(original, '      ad.words ~*')
         FOR strpos(original, '    WHERE ep.page_id IS NOT NULL') - strpos(original, '      ad.words ~*'))
@@ -84,17 +97,22 @@ $phrases$
         '(?:(?:visible|known|major|body|frame|surface|small|bad|minor) )?'
         '(?:rust|(?:oil|transmission|fluid|coolant|fuel|exhaust(?: manifold)?|'
         '(?:rear )?differential|(?:valve cover )?gasket) leaks?|'
-        'leaks?|(?:running (?:and driving )?)?project|for parts|parts only|salvage title|rebuilt title|'
+        'cracked windshield|smoke at start[ -]?up|leaks?|cosmetic (?:damage|wear|issues)|'
+        '(?:running (?:and driving )?)?project|for parts|parts only|salvage title|rebuilt title|'
         'hard to put in gear|prone to stalling)|'
         '(?:oil|transmission|fluid|coolant|fuel|exhaust(?: manifold)?|'
         '(?:rear )?differential|(?:valve cover )?gasket) leaks? '
         '(?:(?:was|were|(?:has|have) (?:already )?been|is) )?(?:(?:now|fully|already) )?'
         '(?:fixed|repaired|resolved|addressed)|'
-        'no title (?:issues?|problems?)|no brakes (?:needed|issues?)|has (?:a )?rust[ -]free'
+        '(?:fixed|replaced|repaired) (?:a |the )?cracked windshield|'
+        'no (?:title|power steering) (?:issues?|problems?|leaks?)|no brakes (?:needed|issues?)|has (?:a )?rust[ -]free'
         ')\y', '|', 'g') AS words OFFSET 0
     ) reported
 $mask$
     || substring(original FROM strpos(original, '    WHERE ep.page_id IS NOT NULL'));
+  -- Retain the frequency attached to a first-person driving claim.
+  replacement := replace(replacement, '(?: to work| daily| every day)?',
+    '(?: to work)?(?: daily| every day| occasionally| every once in a while)?');
   IF md5(replacement) IS DISTINCT FROM expected THEN
     RAISE EXCEPTION 'Unexpected repair evidence body';
   END IF;

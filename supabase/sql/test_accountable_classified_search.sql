@@ -257,7 +257,34 @@ BEGIN
     ('No rust on frame. Transmission leak.', 'Transmission leak', true),
     ('No coolant leaks. Has rust in the floor.', 'Has rust in the floor', false),
     ('No brake issues. Travel ready.', NULL, false),
-    ('Needs no repairs.', NULL, false)
+    ('Needs no repairs.', NULL, false),
+    ('I just removed the intake manifold.', 'just removed the intake manifold', true),
+    ('Just removed the intake manifold and reinstalled it.', NULL, false),
+    ('Seatbelt isn''t working right now.', 'Seatbelt isn''t working right now', true),
+    ('No cracked windshield.', NULL, false),
+    ('Replaced the cracked windshield.', NULL, false),
+    ('No power steering issues.', NULL, false),
+    ('No smoke at start up.', NULL, false),
+    ('Mileage has not rolled over.', NULL, false),
+    ('Windshield is cracked.', 'Windshield is cracked', true),
+    ('Cracked windshield.', 'Cracked windshield', true),
+    ('Wipers need re-installation.', 'Wipers need re-installation', true),
+    ('Leaf spring is broken.', 'Leaf spring is broken', true),
+    ('Odometer shows 12,345 miles (rolled over).', 'Odometer shows 12,345 miles (rolled over)', false),
+    ('Tires are old but in good shape.', 'Tires are old but in good shape', false),
+    ('No power steering.', 'No power steering', false),
+    ('Slight idle sway.', 'Slight idle sway', false),
+    ('Age-related cosmetic wear.', 'Age-related cosmetic wear', false),
+    ('Some rust spots.', 'Some rust spots', false),
+    ('After sitting does smoke at start up and clears out.', 'After sitting does smoke at start up and clears out', false),
+    ('Not currently registered.', 'Not currently registered', false),
+    ('Very little rust.', 'Very little rust', false),
+    ('No cosmetic damage.', NULL, false),
+    ('No power steering leaks.', NULL, false),
+    ('Normal cosmetic wear for the age.', 'Normal cosmetic wear', false),
+    ('Some rust but does smoke at start up and clears out.', 'does smoke at start up and clears out', false),
+    ('Very little rust. Some rust on the fenders.', 'rust on the fenders', false),
+    ('No rust on frame. Normal cosmetic wear.', 'Normal cosmetic wear', false)
   ) AS sample(ad, quote, repair) LOOP
     UPDATE scenarios SET wording = 'Runs and drives. ' || example.ad WHERE i=25;
     SET LOCAL ROLE anon;
@@ -276,6 +303,15 @@ BEGIN
     IF included=example.repair THEN RAISE EXCEPTION 'Wrong repair filter result on %', example.ad; END IF;
     RESET ROLE;
   END LOOP;
+  UPDATE scenarios SET wording = 'Runs well. I drive it to work every once in a while.' WHERE i=25;
+  SET LOCAL ROLE anon;
+  SELECT * INTO STRICT result FROM public.search_vehicles_in_band(
+    5000,7000,NULL,1999,1999,NULL,true,true,30,0,NULL,'rank',false,NULL,true)
+    WHERE vehicle_id=md5('car25')::uuid;
+  IF result.driving_phrase IS DISTINCT FROM 'I drive it to work every once in a while' THEN
+    RAISE EXCEPTION 'Lost the driving frequency';
+  END IF;
+  RESET ROLE;
   UPDATE scenarios SET wording = NULL WHERE i=25;
 END $$;
 

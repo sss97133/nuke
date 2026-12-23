@@ -7,7 +7,7 @@ SET LOCAL statement_timeout = '9s';
 DO $patch$
 DECLARE
   target regprocedure := 'public.search_vehicles_in_band(numeric, numeric, text[], integer, integer, text, boolean, boolean, integer, integer, text, text, boolean, timestamptz, boolean)'::regprocedure;
-  initial constant text := '2c66e9ce263e603aef5929ef0c4e90e3';
+  initial constant text := '04eb74dbcfec9d0e87e8549ebb4150f6';
   expected constant text := '516ca07eb33c90f0788cef54a59cab36';
   original text;
   replacement text;
@@ -37,6 +37,9 @@ $phrases$
         FOR strpos(original, '    CROSS JOIN LATERAL (
       -- Mask just') - strpos(original, '      ad.words ~*'))
     || substring(original FROM strpos(original, '    WHERE ep.page_id IS NOT NULL'));
+  -- Retain the frequency attached to a first-person driving claim.
+  replacement := replace(replacement, '(?: to work)?(?: daily| every day| occasionally| every once in a while)?',
+    '(?: to work| daily| every day)?');
   IF md5(replacement) IS DISTINCT FROM expected THEN
     RAISE EXCEPTION 'Unexpected repair evidence body';
   END IF;
