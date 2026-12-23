@@ -70,9 +70,11 @@ async function land(c: Row, car: Row, s: Row) {
   if (apply) {
     const r = await writeObservation(db, {
       writer: "backfill-mecum-stated-vin", vehicleId: c.id, fields: held ? {} : { vin }, ...(held ? { evidenceOnly: { vin } } : {}),
-      observationKind: "specification", extractionMethod: "mecum_stated_vin_v1", observedAt: c.fetched_at, sourceSnapshotId: c.snap,
+      observationKind: "specification", extractionMethod: "mecum_stated_vin_v1", observedAt: c.fetched_at,
+      // A merge leaves snapshot-keyed rows behind and refuses a duplicate that holds one, so a held car names its page in raw.
+      ...(held ? {} : { sourceSnapshotId: c.snap }),
       source: { platform: "mecum", url: c.url, trustScore: 0.8, sourceIdentifier: `stated-vin:${mecumLotKey(c.url)}` },
-      citationExcerpt: `VIN / Serial: ${s.vin}`, rawData: { vin_as_printed: s.vin, title: s.title, ...(held ? { vin, vin_held_by: other[0].id } : {}) },
+      citationExcerpt: `VIN / Serial: ${s.vin}`, rawData: { vin_as_printed: s.vin, snapshot_id: c.snap, title: s.title, ...(held ? { vin, vin_held_by: other[0].id } : {}) },
     });
     if (r.errors.length) throw new Error(r.errors[0]);
     if (r.evidenceIds.length) add("evidence_rows", r.evidenceIds.length);
