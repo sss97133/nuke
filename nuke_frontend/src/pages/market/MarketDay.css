@@ -1,0 +1,44 @@
+/* Today's market: the verdict, the day as it goes by, the last 30 days. Type is the kit's; this file is layout and colour. */
+.market-day {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
+  gap: 8px 24px;
+  align-items: center;
+  padding: 14px 16px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.market-day--pending { min-height: 132px; }
+.market-day__read { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.market-day__word { margin: 0; }
+.market-day--up .market-day__word, .market-day--up_slight .market-day__word { color: var(--success); }
+.market-day--down .market-day__word, .market-day--down_slight .market-day__word { color: var(--error); }
+.market-day__basis { color: var(--text-secondary); }
+
+.market-day__day { min-width: 0; }
+.market-day__track { display: block; width: 100%; height: 72px; }
+.market-day__usual { stroke: var(--text-disabled); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.market-day__line { fill: none; stroke: var(--text); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.market-day__line--up, .market-day__line--up_slight { stroke: var(--success); }
+.market-day__line--down, .market-day__line--down_slight { stroke: var(--error); }
+.market-day__lot { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.market-day__lot--met { stroke: var(--success); }
+.market-day__lot--unmet { stroke: var(--error); }
+.market-day__lot--no_reserve { stroke: var(--text-disabled); }
+.market-day__lot--open, .market-day__lot--open_no_reserve { stroke: var(--border); }
+.market-day__now { stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.market-day__clocks { display: flex; justify-content: space-between; color: var(--text-secondary); }
+
+.market-day__past { grid-column: 1 / -1; display: flex; align-items: center; gap: 3px; color: var(--text-secondary); }
+.market-day__square { width: 10px; height: 10px; background: var(--border); flex: none; }
+.market-day__square--up, .market-day__square--up_slight { background: var(--success); }
+.market-day__square--down, .market-day__square--down_slight { background: var(--error); }
+/* A day inside ordinary wobble keeps its side at reduced strength. */
+.market-day__square--up_slight, .market-day__square--down_slight { opacity: 0.35; }
+.market-day__past .k-caption { margin-left: 6px; }
+
+@media (max-width: 640px) {
+  .market-day { grid-template-columns: 1fr; padding: 12px; }
+  .market-day__square { width: 8px; height: 8px; gap: 2px; }
+}
