@@ -13,7 +13,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { maskOwnerMoney } from "../_shared/ownerMoney.ts";
 import { requestedVin } from "./vinRequest.ts";
 import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
-import { textForReader, vehicleReader } from "../_shared/vehicleReader.ts";
+import { jsonForReader, textForReader, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -194,6 +194,15 @@ Deno.serve(reportUsage(async (req) => {
       }
     }
 
+    // Only what is returned is masked: the first observation of each kind and the two extractions.
+    const kinds = Object.keys(observations);
+    const [insights, extracted, ...masked] = await jsonForReader(supabase, reader, [
+      commentDiscoveriesResult.data?.raw_extraction ?? null,
+      descriptionDiscoveriesResult.data?.raw_extraction ?? null,
+      ...kinds.map((k) => observations[k].structured_data),
+    ]);
+    kinds.forEach((k, i) => { observations[k] = { ...observations[k], structured_data: masked[i] }; });
+
     // Owner money is owner-only (#1164): the owner and the service role keep purchase_price, every other API
     // key gets null.
     const response = {
@@ -216,9 +225,9 @@ Deno.serve(reportUsage(async (req) => {
             sentiment_score: commentDiscoveriesResult.data.sentiment_score,
             comment_count: commentDiscoveriesResult.data.comment_count,
             data_quality: commentDiscoveriesResult.data.data_quality_score,
-            insights: commentDiscoveriesResult.data.raw_extraction,
+            insights,
           } : null,
-          description: descriptionDiscoveriesResult.data?.raw_extraction || null,
+          description: extracted || null,
         },
       },
     };
