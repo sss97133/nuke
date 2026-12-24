@@ -37,14 +37,27 @@ struct GuideSearch: View {
         let searchPrint = MagazineService.printPattern(term) != nil
         let result = archiveTerm == term ? archive : nil
         let matches = searchResults(term)
+        let directory = term.isEmpty ? [] : store.search(term)
+        let known = Set(directory.map { IslandPlace.plain($0.name) })
         let places = term.isEmpty ? [] : live.pins.filter {
-            $0.kind != .event && ($0.name + " " + ($0.area ?? "")).localizedStandardContains(term)
+            $0.kind != .event && ($0.name + " " + ($0.area ?? "")).localizedStandardContains(term) &&
+            !known.contains(IslandPlace.plain($0.name))
         }
         let issues = term.isEmpty ? [] : store.issues.filter {
             $0.searchCredit.localizedStandardContains(term)
         }
         ScrollView {
             LazyVStack(alignment:.leading,spacing:0) {
+                if term.isEmpty { IslandKinds() }
+                if !directory.isEmpty {
+                    Eyebrow("Places").padding(.vertical,14)
+                    ForEach(directory) { place in
+                        Button { store.follow(.place(place)) } label: {
+                            PlaceRow(place:place,next:store.upcoming(at:place).first)
+                        }.buttonStyle(.plain).accessibilityIdentifier("place." + place.id)
+                        Divider()
+                    }
+                }
                 if !matches.isEmpty {
                     Eyebrow(term.isEmpty ? "Coming up on the island" : "Programme").padding(.vertical,14)
                     ForEach(matches) { event in
@@ -81,7 +94,7 @@ struct GuideSearch: View {
                     }
                 }
                 if !places.isEmpty {
-                    Eyebrow("Places").padding(.vertical,14)
+                    Eyebrow(directory.isEmpty ? "Places":"More places").padding(.vertical,14)
                     ForEach(places) { place in
                         Button { pin = place } label: {
                             HStack {
@@ -110,7 +123,7 @@ struct GuideSearch: View {
                         ProgressView("Searching the magazine…").padding(.vertical,18)
                     }
                 }
-                if matches.isEmpty && issues.isEmpty && places.isEmpty &&
+                if matches.isEmpty && issues.isEmpty && places.isEmpty && directory.isEmpty &&
                     (!searchPrint || (result?.pages.isEmpty == true && result?.incomplete == false && !store.shelfError)) {
                     if term.isEmpty { Text("Search the programme, places, brands and magazine pages.").foregroundStyle(.secondary) }
                     else { ContentUnavailableView.search(text:term) }
