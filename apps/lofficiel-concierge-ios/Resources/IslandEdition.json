@@ -1,7 +1,7 @@
 {
   "version": 1,
   "checked": "2026-12-24",
-  "revision": 2026122406,
+  "revision": 2026122407,
   "cover": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-81.jpg",
   "bay": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-87.jpg",
   "places": [
@@ -268,14 +268,20 @@
       "area": "Gustavia",
       "orgId": "162ba8e0-f587-400b-9e74-7c4998b80fe7",
       "address": "2 rue des Dinzey, Gustavia",
-      "instagram": "barrystbarth"
+      "instagram": "barrystbarth",
+      "latitude": 17.8946664,
+      "longitude": -62.8491389,
+      "mapSource": "https://www.directory-saintbarth.com/fr/recherche?q=BARRY%20CLUB"
     },
     {
       "id": "barry-roof",
       "name": "Barry Rooftop",
       "area": "Gustavia",
       "address": "2 rue des Dinzey, Gustavia",
-      "instagram": "barrystbarth"
+      "instagram": "barrystbarth",
+      "latitude": 17.8946664,
+      "longitude": -62.8491389,
+      "mapSource": "https://www.directory-saintbarth.com/fr/recherche?q=BARRY%20CLUB"
     },
     {
       "id": "pablo",
@@ -339,7 +345,10 @@
       "area": "Grand Cul-de-Sac",
       "address": "Le Barthélemy Hotel & Spa, Grand Cul-de-Sac",
       "orgId": "c6904a66-405b-41c8-af76-b77d6b3fe4af",
-      "instagram": "lebarthelemy_stbarth"
+      "instagram": "lebarthelemy_stbarth",
+      "latitude": 17.9080481,
+      "longitude": -62.8013062,
+      "mapSource": "https://www.openstreetmap.org/search?query=Le%20Barth%C3%A9lemy%20Hotel%20Saint-Barth%C3%A9lemy"
     },
     {
       "id": "cine-ajoe",
@@ -380,6 +389,106 @@
       "id": "nao-riviera",
       "name": "NAŌ Riviera",
       "area": "Saint-Jean"
+    },
+    {
+      "id": "modjo",
+      "name": "Modjo",
+      "area": "Saint-Jean",
+      "orgId": "cb95f317-9164-4eb4-92aa-a9fac616e771",
+      "latitude": 17.9011919,
+      "longitude": -62.8333172,
+      "address": "Centre Vaval, Saint-Jean",
+      "mapSource": "https://www.openstreetmap.org/node/13408481724"
+    },
+    {
+      "id": "amis",
+      "name": "Amis St. Barth",
+      "area": "Grand Cul-de-Sac",
+      "orgId": "006c61fa-2203-4f7e-96dc-803d17c8e44c",
+      "latitude": 17.9080481,
+      "longitude": -62.8013062,
+      "address": "Le Barthélemy Hotel & Spa, Grand Cul-de-Sac",
+      "instagram": "lebarthelemy_stbarth",
+      "mapSource": "https://www.openstreetmap.org/search?query=Le%20Barth%C3%A9lemy%20Hotel%20Saint-Barth%C3%A9lemy"
+    },
+    {
+      "id": "barthelemy",
+      "name": "Le Barthélemy",
+      "area": "Grand Cul-de-Sac",
+      "orgId": "f8bcccc7-d452-40f4-b4aa-dc5b5c210704",
+      "latitude": 17.9080481,
+      "longitude": -62.8013062,
+      "address": "Le Barthélemy Hotel & Spa, Grand Cul-de-Sac",
+      "instagram": "lebarthelemy_stbarth",
+      "mapSource": "https://www.openstreetmap.org/search?query=Le%20Barth%C3%A9lemy%20Hotel%20Saint-Barth%C3%A9lemy"
+    },
+    {
+      "id": "manapany",
+      "name": "Hotel Manapany",
+      "area": "Anse des Cayes",
+      "orgId": "ee38eb72-309f-41b1-a136-fa01f4f27af2",
+      "address": "Anse des Cayes",
+      "instagram": "hotelmanapany"
+    },
+    {
+      "id": "solis",
+      "name": "Solis at Hotel Christopher",
+      "area": "Pointe Milou",
+      "address": "Hotel Christopher, Pointe Milou",
+      "latitude": 17.9136288,
+      "longitude": -62.8170989,
+      "mapSource": "https://www.openstreetmap.org/search?query=Hotel%20Christopher%20Saint-Barth%C3%A9lemy"
+    },
+    {
+      "id": "christina-o",
+      "name": "Christina O",
+      "area": "Gustavia",
+      "address": "Aboard the yacht, Gustavia harbour"
+    },
+    {
+      "id": "clic",
+      "name": "CLIC",
+      "area": "Gustavia",
+      "orgId": "2741f557-280d-4129-897e-3958b3134beb",
+      "address": "Rue de la République, Gustavia"
+    },
+    {
+      "id": "kinugawa",
+      "name": "Kinugawa",
+      "area": "Saint-Jean",
+      "address": "Route de Saint-Jean"
+    },
+    {
+      "id": "black-ginger",
+      "name": "Black Ginger",
+      "area": "Gustavia",
+      "orgId": "3fd76781-9ccc-44de-92c6-bb9a24ecb8ac",
+      "instagram": "blackgingersbh",
+      "address": "Rue Samuel Fahlberg, Gustavia"
+    },
+    {
+      "id": "cream",
+      "name": "Cream",
+      "area": "Gustavia"
+    },
+    {
+      "id": "la-casina",
+      "name": "La Casina",
+      "area": "Saint-Jean",
+      "address": "Centre Vaval, Saint-Jean"
+    },
+    {
+      "id": "le-repaire",
+      "name": "Le Repaire",
+      "area": "Gustavia",
+      "orgId": "6b5787ea-d1a0-49c8-8ee8-ce93e5800d3d",
+      "address": "Rue de la République, Gustavia"
+    },
+    {
+      "id": "sb-market",
+      "name": "Saint-Barth Market",
+      "area": "Gustavia",
+      "address": "Rue du Général-de-Gaulle, Gustavia"
     }
   ],
   "programmes": [
@@ -651,6 +760,7 @@
       "title": "Saturdance",
       "days": [
         "2026-12-19",
+        "2026-12-26",
         "2027-01-09",
         "2027-01-16"
       ],
@@ -675,7 +785,11 @@
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "more": [
+        "https://stbarthexperience.com/events/nikki-beach-saturdance-amazing-sundays-et-monday-cure"
+      ],
+      "check": "One local listing gives the 26 December date. Confirm it with Nikki Beach."
     },
     {
       "id": "sundays",
@@ -3951,7 +4065,8 @@
       "venue": "casa-coloniale",
       "title": "Live music at Casa Coloniale",
       "days": [
-        "2026-12-15"
+        "2026-12-15",
+        "2026-12-29"
       ],
       "period": "evening",
       "tags": [
@@ -3966,7 +4081,7 @@
         "https://www.casacoloniale.com/"
       ],
       "take": "Tapas by the port. Ask who’s playing.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "arawak-collage",
@@ -3999,7 +4114,8 @@
       "venue": "toiny",
       "title": "Aqua Nite",
       "days": [
-        "2026-12-16"
+        "2026-12-16",
+        "2026-12-30"
       ],
       "period": "evening",
       "tags": [
@@ -4021,7 +4137,7 @@
         "instagram": "hotelletoinystbarth"
       },
       "check": "19:30 is dinner time. Ask when the show begins.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "dune-3",
@@ -4683,6 +4799,918 @@
           "countSource": "https://www.instagram.com/destragarcia/"
         }
       ]
+    },
+    {
+      "id": "solis-festive",
+      "venue": "solis",
+      "title": "Festive week at Solis",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "unknown",
+      "tags": [
+        "lunch",
+        "dinner"
+      ],
+      "description": "Solis opens its festive week at Pointe Milou. No Christmas Eve menu has been published.",
+      "source": "https://www.saintbarth.com/christmas-eve-st-barths-2026/",
+      "basis": "reported",
+      "start": "12:00",
+      "end": "22:00",
+      "check": "Ask the hotel for the Christmas Eve menu and price.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "anglican-carols",
+      "venue": "anglican",
+      "title": "Nine Lessons and Carols",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "culture",
+        "celebration"
+      ],
+      "description": "A Christmas Eve carol service in English at the Anglican church in Gustavia.",
+      "source": "https://www.saintbarth.com/christmas-eve-st-barths-2026/",
+      "basis": "reported",
+      "start": "18:30",
+      "noTable": true,
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "modjo-saisonniers",
+      "venue": "modjo",
+      "title": "Noël des Saisonniers",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "El Coch plays the seasonal workers’ Christmas at Modjo, with La Cantina.",
+      "source": "https://stbarthexperience.com/events/modjo-noel-des-saisonniers-x-la-cantina-avec-el-coch",
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true,
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "El Coch"
+        }
+      ],
+      "noTable": true,
+      "check": "The entry price is not published. Ask the club.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "cantina-copains",
+      "venue": "cantina",
+      "title": "Noël des copains",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "celebration"
+      ],
+      "description": "La Cantina and Modjo share a Christmas Eve on the Gustavia waterfront, with Alex on the line-up.",
+      "source": "https://stbarthexperience.com/events/la-cantina-noel-des-copains-x-modjo-avec-alex",
+      "basis": "reported",
+      "artists": [
+        {
+          "name": "Alex"
+        }
+      ],
+      "check": "Ask La Cantina for the start time.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "toiny-thursday-eve",
+      "venue": "toiny",
+      "title": "Thursday Beach Extravaganza",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "evening",
+      "tags": [
+        "beach",
+        "music",
+        "sunset"
+      ],
+      "description": "Le Toiny’s weekly Thursday on the beach is listed for Christmas Eve, starting as the sun sets.",
+      "source": "https://stbarthexperience.com/events/le-toiny-beach-extravaganza-du-jeudi",
+      "basis": "reported",
+      "check": "No time is given for the 24th. Confirm with Le Toiny that it runs tonight.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "manapany-christmas",
+      "venue": "manapany",
+      "title": "Christmas Day lobster barbecue",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "celebration",
+        "beach"
+      ],
+      "description": "A lobster barbecue lunch in Anse des Cayes on Christmas Day.",
+      "source": "https://www.saintbarth.com/event/christmas-day-lobster-barbecue-at-hotel-manapany/",
+      "basis": "reported",
+      "start": "12:00",
+      "end": "15:00",
+      "price": 110,
+      "check": "The hotel sells no day pass that day.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "arawak-golden",
+      "venue": "arawak",
+      "title": "Golden DJ Set",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "sunset"
+      ],
+      "description": "A late-afternoon DJ set at Arawak Café in Gustavia. The DJ is not named.",
+      "source": "https://stbarthexperience.com/events/arawak-cafe-golden-dj-set-chaque-vendredi",
+      "basis": "reported",
+      "start": "16:30",
+      "end": "19:30",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "casa-chicas",
+      "venue": "casa-coloniale",
+      "title": "Las Chicas",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "music"
+      ],
+      "description": "Friday dinner at Casa Coloniale with a set menu and complimentary champagne.",
+      "source": "https://stbarthexperience.com/events/casa-coloniale-las-chicas-chaque-vendredi",
+      "basis": "reported",
+      "start": "19:00",
+      "end": "00:00",
+      "price": 69,
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "modjo-summer-hits",
+      "venue": "modjo",
+      "title": "Summer Hits 2000 Vol. 3",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "The third Summer Hits 2000 night, with Axel KV.",
+      "source": "https://stbarthexperience.com/events/modjo-summer-hits-2000-vol-3-avec-axel-kv",
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true,
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "Axel KV"
+        }
+      ],
+      "noTable": true,
+      "check": "The entry price is not published. Ask the club.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "airelles-rum",
+      "venue": "guanahani",
+      "title": "Rum tasting at Pélican Bar",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "relaxed",
+        "sunset"
+      ],
+      "description": "A rum tasting at the Pélican Bar in Grand Cul-de-Sac.",
+      "source": "https://www.saintbarth.com/whats-happening-st-barths/",
+      "basis": "reported",
+      "start": "18:00",
+      "end": "20:00",
+      "check": "The price is not published. Ask the hotel.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "arawak-sunset-music",
+      "venue": "arawak",
+      "title": "Saturday live music",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "live"
+      ],
+      "description": "Sunset Music Group plays Arawak Café in Gustavia.",
+      "source": "https://stbarthexperience.com/events/arawak-cafe-saturday-live-music-chaque-samedi",
+      "basis": "reported",
+      "start": "18:00",
+      "end": "20:00",
+      "artists": [
+        {
+          "name": "Sunset Music Group"
+        }
+      ],
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "barthelemy-film-hoppers",
+      "venue": "barthelemy",
+      "title": "Cinema Under the Stars: Hoppers",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "family",
+        "beach",
+        "relaxed"
+      ],
+      "description": "An open-air film on the beach at Grand Cul-de-Sac.",
+      "source": "https://lebarthelemyhotel.com/en/happenings",
+      "start": "19:30",
+      "end": "22:00",
+      "noTable": true,
+      "check": "Ask the hotel whether the screening is open to visitors.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "modjo-caribbean-velvet",
+      "venue": "modjo",
+      "title": "Caribbean Velvet",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "T Krys plays the Caribbean Velvet night at Modjo.",
+      "source": "https://stbarthexperience.com/events/modjo-caribbean-velvet-avec-t-krys",
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true,
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "T Krys"
+        }
+      ],
+      "noTable": true,
+      "check": "The entry price is not published. Ask the club.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "cantina-caribbean",
+      "venue": "cantina",
+      "title": "Caribbean Party",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "dance"
+      ],
+      "description": "El Coch plays the Caribbean Party on the Gustavia waterfront.",
+      "source": "https://stbarthexperience.com/events/caribbean-party-avec-el-coch-a-la-cantina",
+      "basis": "reported",
+      "artists": [
+        {
+          "name": "El Coch"
+        }
+      ],
+      "check": "Ask La Cantina for the start time.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "amis-lunch",
+      "venue": "amis",
+      "title": "Live music lunch",
+      "days": [
+        "2026-12-27",
+        "2027-01-01",
+        "2027-01-02",
+        "2027-01-03"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "music",
+        "live",
+        "relaxed"
+      ],
+      "description": "Lunch by the water at Grand Cul-de-Sac, with Betty Loop singing.",
+      "source": "https://lebarthelemyhotel.com/en/happenings",
+      "start": "12:00",
+      "end": "16:00",
+      "artists": [
+        {
+          "name": "Betty Loop"
+        }
+      ],
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "airelles-chefs-table",
+      "venue": "guanahani",
+      "title": "Chef’s Table on the sand",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "beach"
+      ],
+      "description": "A chef’s table on the sand at Grand Cul-de-Sac.",
+      "source": "https://www.saintbarth.com/whats-happening-st-barths/",
+      "basis": "reported",
+      "start": "19:00",
+      "price": 490,
+      "priceNote": "Wine included.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "modjo-groovy",
+      "venue": "modjo",
+      "title": "Sunday Groovy Society",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "Axel KV and Clara play back to back at Modjo.",
+      "source": "https://stbarthexperience.com/events/modjo-sunday-groovy-society-axel-kv-b2b-clara",
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true,
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "Axel KV"
+        },
+        {
+          "name": "Clara"
+        }
+      ],
+      "noTable": true,
+      "check": "The entry price is not published. Ask the club.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "arawak-latino",
+      "venue": "arawak",
+      "title": "Latino Monday",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "DJ Elouan plays Latin music at Arawak Café in Gustavia.",
+      "source": "https://stbarthexperience.com/events/salsa-a-l-arawak",
+      "basis": "reported",
+      "start": "19:00",
+      "end": "21:00",
+      "artists": [
+        {
+          "name": "DJ Elouan"
+        }
+      ],
+      "check": "A beginners’ class at 19:15 is €20 with one drink. Entry to the night is not priced.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "abyss-lobster",
+      "venue": "abyss",
+      "title": "Monday Lobster Club",
+      "days": [
+        "2026-12-28"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "relaxed"
+      ],
+      "description": "Fresh lobster by the lagoon, sold by weight at €8 per 100 g.",
+      "source": "https://stbarthexperience.com/events/abyss-the-monday-lobster-club",
+      "basis": "reported",
+      "check": "Ask the restaurant for the seating time.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "clic-gearon",
+      "venue": "clic",
+      "title": "Tierney Gearon: The Collection",
+      "days": [
+        "2026-12-29"
+      ],
+      "period": "evening",
+      "tags": [
+        "culture"
+      ],
+      "description": "Photographer Tierney Gearon signs her book at CLIC in Gustavia.",
+      "source": "https://stbarthexperience.com/events/clic-dedicace-de-tierney-gearon-the-collection",
+      "basis": "reported",
+      "start": "18:00",
+      "end": "20:00",
+      "noTable": true,
+      "check": "Entry terms are not stated. Ask the gallery.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "barthelemy-film-narnia",
+      "venue": "barthelemy",
+      "title": "Cinema Under the Stars: The Chronicles of Narnia",
+      "days": [
+        "2026-12-29"
+      ],
+      "period": "evening",
+      "tags": [
+        "family",
+        "beach",
+        "relaxed"
+      ],
+      "description": "An open-air film on the beach at Grand Cul-de-Sac.",
+      "source": "https://lebarthelemyhotel.com/en/happenings",
+      "start": "19:30",
+      "end": "22:00",
+      "noTable": true,
+      "check": "Ask the hotel whether the screening is open to visitors.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "christina-o-before",
+      "venue": "christina-o",
+      "title": "The Night Before",
+      "days": [
+        "2026-12-30"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "Kaz James plays aboard the yacht Christina O. VIP tables for eight are €20,000, with tender transfers included.",
+      "source": "https://stbarthexperience.com/events/christina-o-the-night-before-soiree-dj-a-bord",
+      "basis": "reported",
+      "start": "21:00",
+      "end": "02:00",
+      "artists": [
+        {
+          "name": "Kaz James"
+        }
+      ],
+      "check": "The seller of the tables is the only source.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "solis-nye-lunch",
+      "venue": "solis",
+      "title": "Sunset Club New Year’s Eve lunch",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "music",
+        "sunset",
+        "celebration"
+      ],
+      "description": "A long lunch from 13:00 to sunset at Pointe Milou, with Omawav, DJ Valentina and The Caviar Lady.",
+      "source": "https://www.saintbarth.com/event/sunset-club-new-years-eve-lunch-at-solis-hotel-christopher/",
+      "basis": "reported",
+      "start": "13:00",
+      "artists": [
+        {
+          "name": "Omawav"
+        },
+        {
+          "name": "DJ Valentina"
+        }
+      ],
+      "check": "Booking required. The menu is à la carte and its prices are not published.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "manapany-nye",
+      "venue": "manapany",
+      "title": "New Year’s Eve beach buffet",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "live",
+        "beach",
+        "celebration"
+      ],
+      "description": "A beach buffet with live music in Anse des Cayes.",
+      "source": "https://www.saintbarth.com/event/new-years-eve-beach-buffet-at-hotel-manapany/",
+      "basis": "reported",
+      "start": "19:00",
+      "end": "00:00",
+      "price": 170,
+      "check": "Booking required, paid in advance.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "christina-o-nye",
+      "venue": "christina-o",
+      "title": "La Belle Époque",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "live",
+        "celebration"
+      ],
+      "description": "A black-tie New Year’s Eve aboard the yacht Christina O in Gustavia harbour, with a live band and a DJ. Tender transfers are included.",
+      "source": "https://stbarthexperience.com/events/christina-o-reveillon-la-belle-epoque",
+      "basis": "reported",
+      "start": "19:30",
+      "steps": [
+        [
+          "19:30",
+          "Champagne reception"
+        ],
+        [
+          "21:00",
+          "Dinner"
+        ]
+      ],
+      "check": "The seller of the tables is the only source. Ask for the current price.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "arawak-nye",
+      "venue": "arawak",
+      "title": "New Year’s Eve with Idillio",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "music",
+        "celebration"
+      ],
+      "description": "Idillio plays Arawak Café in Gustavia before midnight.",
+      "source": "https://stbarthexperience.com/events/arawak-cafe-soiree-du-nouvel-an-avec-idillio",
+      "basis": "reported",
+      "start": "21:00",
+      "end": "23:00",
+      "artists": [
+        {
+          "name": "Idillio"
+        }
+      ],
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "chez-margaux-nye",
+      "venue": "kinugawa",
+      "title": "Chez Margaux New Year’s Eve",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "celebration"
+      ],
+      "description": "Darren Dzienciol hosts Chez Margaux at Kinugawa on the Saint-Jean road.",
+      "source": "https://stbarthexperience.com/events/chez-margaux-reveillon-du-nouvel-an-de-darren-dzienciol",
+      "basis": "reported",
+      "start": "23:00",
+      "check": "One page says by invitation and another says open to all. Confirm before you go.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "black-ginger-nye",
+      "venue": "black-ginger",
+      "title": "Thai New Year’s Eve dinner",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration"
+      ],
+      "description": "A festive Thai menu in Gustavia.",
+      "source": "https://stbarthexperience.com/events/black-ginger-reveillon-a-la-thailandaise",
+      "basis": "reported",
+      "price": 150,
+      "check": "Ask the restaurant for the seating time.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "casa-havana",
+      "venue": "casa-coloniale",
+      "title": "Havana Dinner",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration"
+      ],
+      "description": "New Year’s Eve dinner at Casa Coloniale, with a bottle of Veuve Clicquot La Grande Dame for each table.",
+      "source": "https://stbarthexperience.com/events/casa-coloniale-reveillon-havana-dinner",
+      "basis": "reported",
+      "price": 350,
+      "check": "Ask the restaurant for the seating time.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "cream-nye",
+      "venue": "cream",
+      "title": "New Year’s Eve dinner",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration"
+      ],
+      "description": "A New Year’s Eve dinner at Cream in Gustavia, which opened in November.",
+      "source": "https://stbarthexperience.com/events/cream-diner-du-reveillon-du-nouvel-an",
+      "basis": "reported",
+      "check": "The time and price are not published. Ask the restaurant.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "casina-nye",
+      "venue": "la-casina",
+      "title": "La Prima Notte",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration"
+      ],
+      "description": "New Year’s Eve dinner at La Casina in Saint-Jean.",
+      "source": "https://stbarthexperience.com/events/la-casina-reveillon-la-prima-notte",
+      "basis": "reported",
+      "price": 180,
+      "priceNote": "A glass of Prosecco included.",
+      "check": "Ask the restaurant for the seating time.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "repaire-nye",
+      "venue": "le-repaire",
+      "title": "Saint-Sylvestre menu",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration"
+      ],
+      "description": "A set menu with a view of the harbour fireworks in Gustavia.",
+      "source": "https://www.saintbarth.com/new-years-eve-prices-st-barths/",
+      "basis": "reported",
+      "price": 199,
+      "check": "Ask the restaurant for the seating time.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "modjo-nye",
+      "venue": "modjo",
+      "title": "New Year 2027",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music",
+        "celebration"
+      ],
+      "description": "Modjo opens its New Year party at 02:00, two hours into the new year.",
+      "source": "https://stbarthexperience.com/events/modjo-new-year-2027",
+      "basis": "reported",
+      "noTable": true,
+      "check": "Doors open at 02:00 on 1 January. The entry price is not published.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "manapany-new-year",
+      "venue": "manapany",
+      "title": "New Year’s Day lunch",
+      "days": [
+        "2027-01-01"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "relaxed"
+      ],
+      "description": "An à la carte lunch in Anse des Cayes on New Year’s Day.",
+      "source": "https://www.saintbarth.com/event/new-years-day-lunch-at-hotel-manapany/",
+      "basis": "reported",
+      "start": "12:00",
+      "end": "15:00",
+      "check": "Booking required.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "modjo-hits",
+      "venue": "modjo",
+      "title": "Hits Night",
+      "days": [
+        "2027-01-01"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "Asselin plays Modjo’s Hits Night.",
+      "source": "https://stbarthexperience.com/events/modjo-hits-night-avec-asselin",
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true,
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "Asselin"
+        }
+      ],
+      "noTable": true,
+      "check": "The entry price is not published. Ask the club.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "modjo-shatta",
+      "venue": "modjo",
+      "title": "Shatta Therapy",
+      "days": [
+        "2027-01-02"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "El Coch plays Shatta Therapy at Modjo.",
+      "source": "https://stbarthexperience.com/events/modjo-shatta-therapy-avec-el-coch",
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true,
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "El Coch"
+        }
+      ],
+      "noTable": true,
+      "check": "The entry price is not published. Ask the club.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "sb-market-january",
+      "venue": "sb-market",
+      "title": "First Sunday market",
+      "days": [
+        "2027-01-03"
+      ],
+      "period": "day",
+      "tags": [
+        "culture",
+        "relaxed",
+        "family"
+      ],
+      "description": "A Sunday morning market on rue du Général-de-Gaulle in Gustavia.",
+      "source": "https://stbarthexperience.com/events/marche-de-saint-barth-du-3-janvier",
+      "basis": "reported",
+      "start": "08:00",
+      "end": "12:00",
+      "noTable": true,
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "petite-closing",
+      "venue": "petite",
+      "title": "Closing Festive Week",
+      "days": [
+        "2027-01-03"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music",
+        "dinner"
+      ],
+      "description": "Nomis and Double You play the closing night, with Kamron in support.",
+      "source": "https://stbarthexperience.com/events/la-petite-plage-nomis-et-double-you",
+      "basis": "reported",
+      "start": "19:00",
+      "end": "02:00",
+      "artists": [
+        {
+          "name": "Nomis"
+        },
+        {
+          "name": "Double You"
+        },
+        {
+          "name": "Kamron"
+        }
+      ],
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "bagatelle-tropicana",
+      "venue": "bagatelle",
+      "title": "Club Tropicana XV",
+      "days": [
+        "2027-01-03"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music"
+      ],
+      "description": "Nico de Andrea plays Bagatelle’s Club Tropicana night in Gustavia.",
+      "source": "https://stbarthexperience.com/events/bagatelle-club-tropicana-xv",
+      "basis": "reported",
+      "start": "19:30",
+      "artists": [
+        {
+          "name": "Nico de Andrea"
+        }
+      ],
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "modjo-house",
+      "venue": "modjo",
+      "title": "Sunday House Society",
+      "days": [
+        "2027-01-03"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "Modjo opens at midnight at the end of the last festive Sunday.",
+      "source": "https://stbarthexperience.com/events/modjo-sunday-house-society",
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true,
+      "end": "05:00",
+      "noTable": true,
+      "check": "The entry price is not published. Ask the club.",
+      "checked": "2026-12-24"
     }
   ]
 }
