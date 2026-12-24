@@ -1091,6 +1091,7 @@ enum FixtureBackend {
     // MARK: Writers (receipt-shaped answers)
 
     private static func writer(_ name: String, _ args: [String: Any]) -> (Int, Data) {
+        if scenario == LiveBoardScaleFixtures.scenario, let board = LiveBoardScaleFixtures.respond(name) { return (200, board) }
         switch name {
         case "disconnect_assistant": return AgentFixtures.disconnect(args)
         case "set_photo_reading": return AgentFixtures.setPhotoReading(args)
