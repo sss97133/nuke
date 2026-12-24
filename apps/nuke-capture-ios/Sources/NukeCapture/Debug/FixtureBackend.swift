@@ -328,7 +328,7 @@ enum FixtureBackend {
         "listing_work_plan_read", "open_requirements_read", "provider_profile_read", "provider_job_record_read",
         "compute_vehicle_investment_proof", "vehicle_testimony_summary", "resolve_vehicle_identity_marks",
         // Cited identity artwork is an invoker-rights reader, not testimony intake.
-        "vehicle_identity_artwork", "vehicle_identity_artwork_batch",
+        "vehicle_identity_artwork", "vehicle_identity_artwork_batch", "work_order_activity_read_batch",
         "my_contact_requests", "contact_thread_read", "my_signature_queue", "my_work_orders", "my_identity_read",
         "work_order_statement_read", "facility_read", "my_vouches_read", "user_org_relations",
         // The vehicle screen's Comment summary section: a stable read-only SQL function, never a write.

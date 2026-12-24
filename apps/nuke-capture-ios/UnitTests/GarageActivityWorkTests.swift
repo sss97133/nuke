@@ -30,7 +30,7 @@ final class GarageActivityWorkTests: XCTestCase {
         let vehicle = GarageVehicle(vehicle_id: vehicleId, year: 1967, make: "Ford", model: "Mustang", trim_name: nil, image_url: nil,
                                     current_value: nil, image_count: 0, relationship: "owner")
         let activity = try JobReaders.decode(JobActivity.self, from: Data(feedJSON.utf8))
-        let events = GarageActivityBuild.jobEvents(workOrder: try order(vehicleId), activity: activity,
+        let events = GarageActivityBuild.jobEvents(workOrder: try order(vehicleId), events: activity.events,
                                                    vehicles: GarageActivityVehicles([vehicle]), now: now)
         XCTAssertEqual(events.map(\.headline), ["Paint job moved to In progress"])
         XCTAssertEqual(events.first?.kind, .work)
@@ -41,7 +41,7 @@ final class GarageActivityWorkTests: XCTestCase {
 
     func testAJobWithNoVehicleIsNotTiedToTheGarage() throws {
         let activity = try JobReaders.decode(JobActivity.self, from: Data(feedJSON.utf8))
-        XCTAssertTrue(GarageActivityBuild.jobEvents(workOrder: try order(nil), activity: activity,
+        XCTAssertTrue(GarageActivityBuild.jobEvents(workOrder: try order(nil), events: activity.events,
                                                     vehicles: GarageActivityVehicles([]), now: now).isEmpty)
     }
 }

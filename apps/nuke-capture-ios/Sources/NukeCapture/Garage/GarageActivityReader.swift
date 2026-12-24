@@ -2,7 +2,7 @@
 //
 // Every source is a table or reader the app already calls (see GarageActivity.swift). A source that
 // fails is named so the screen can say what is missing; only all of them failing is a failed read.
-// No writes, no new RPC.
+// No writes.
 
 import Foundation
 import Supabase
@@ -13,9 +13,10 @@ enum GarageActivityReader {
     /// Photos, timeline events, comments, listings and jobs.
     static let sourceCount = 5
     static let chunkSize = 40
-    /// Work orders whose activity is read per refresh. The server lists them by id, not by recency.
-    static let workOrderLimit = 10
-    /// Job activity reads on their way at once: there is no batch reader, and the rest of the open needs the connection.
+    /// Jobs listed per refresh, all read in one request. The server lists them by id, not by recency.
+    static let workOrderLimit = 25
+    /// Jobs read one by one while the server has no batch reader, and how many of those reads are on their way at once.
+    static let singleReadLimit = 10
     static let jobReadsAtOnce = 5
 
     static func iso(_ date: Date) -> String {
@@ -129,15 +130,41 @@ enum GarageActivityReader {
     }
 
     private static func jobEvents(_ ids: Set<String>, _ v: GarageActivityVehicles, _ since: Date, _ now: Date) async -> [GarageActivityEvent]? {
-        guard case .loaded(let mine) = await JobReaders.myWorkOrders(limit: 25) else { return nil }
-        let orders = Array(mine.rows.filter { row in row.vehicleId.map { ids.contains($0.lowercased()) } ?? false }.prefix(workOrderLimit))
+        guard case .loaded(let mine) = await JobReaders.myWorkOrders(limit: workOrderLimit) else { return nil }
+        let orders = mine.rows.filter { row in row.vehicleId.map { ids.contains($0.lowercased()) } ?? false }
         let sinceISO = iso(since)
-        // One job that cannot be read makes the jobs source incomplete; say so rather than show a partial list as whole.
-        guard let reads = await readAll(orders, atOnce: jobReadsAtOnce, { order -> JobActivity? in
-            guard case .loaded(let activity) = await ActivityReaders.read(workOrderId: order.workOrderId, since: sinceISO) else { return nil }
-            return activity
-        }) else { return nil }
-        return reads.flatMap { GarageActivityBuild.jobEvents(workOrder: $0, activity: $1, vehicles: v, now: now) }
+        guard let reads = await jobReads(
+            orders, id: \.workOrderId,
+            batch: { await ActivityReaders.readBatch(workOrderIds: $0, since: sinceISO) },
+            single: { await ActivityReaders.read(workOrderId: $0, since: sinceISO) }) else { return nil }
+        return reads.flatMap { GarageActivityBuild.jobEvents(workOrder: $0, events: $1, vehicles: v, now: now) }
+    }
+
+    /// Each job with its events: one request for all of them, or one per job for the first few while the server has
+    /// no batch reader (the app can reach the phone before the migration does). Any other failure is a failed read.
+    /// One job that cannot be read makes the jobs source incomplete; say so rather than show a partial list as whole.
+    static func jobReads<Order: Sendable>(
+        _ orders: [Order], id: @escaping @Sendable (Order) -> String,
+        batch: ([String]) async -> JobLoad<JobActivityBatch>,
+        single: @escaping @Sendable (String) async -> JobLoad<JobActivity>
+    ) async -> [(Order, [JobActivity.Event])]? {
+        guard !orders.isEmpty else { return [] }
+        switch await batch(orders.map(id)) {
+        case .loaded(let answer):
+            var out: [(Order, [JobActivity.Event])] = []
+            for order in orders {
+                guard let events = answer.events[id(order).lowercased()] else { return nil }
+                out.append((order, events))
+            }
+            return out
+        case .refused(let why) where why.kind == .readerPending:
+            return await readAll(Array(orders.prefix(singleReadLimit)), atOnce: jobReadsAtOnce) { order in
+                guard case .loaded(let activity) = await single(id(order)) else { return nil }
+                return activity.events
+            }
+        default:
+            return nil
+        }
     }
 
     /// Reads every item, at most `atOnce` at a time. The first one that fails ends it: no further reads are sent.

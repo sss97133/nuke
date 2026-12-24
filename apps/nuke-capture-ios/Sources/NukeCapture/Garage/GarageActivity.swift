@@ -5,7 +5,7 @@
 //
 //   photos      vehicle_images, by taken_at (the camera clock). A photo with no taken_at, and a listing
 //               import (whose taken_at is the import clock), is not placed on the timeline.
-//   work        my_work_orders -> work_order_activity_read, each event at its own `at` clock.
+//   work        my_work_orders -> work_order_activity_read_batch, each event at its own `at` clock.
 //   timeline    vehicle_timeline_events, at event_date. Photo-derived types are left out (the photos
 //               above already count them), so one photo is never two events.
 //   comments    auction_comments, at posted_at.
@@ -359,10 +359,10 @@ enum GarageActivityBuild {
 
     /// A job's own events at their own clocks. Evidence photos are left to the photo source, and an
     /// event with no readable title is dropped.
-    static func jobEvents(workOrder: JobRow, activity: JobActivity, vehicles: GarageActivityVehicles,
+    static func jobEvents(workOrder: JobRow, events: [JobActivity.Event], vehicles: GarageActivityVehicles,
                           now: Date) -> [GarageActivityEvent] {
         guard let vid = workOrder.vehicleId?.lowercased(), !vid.isEmpty else { return [] }
-        return activity.events.compactMap { event in
+        return events.compactMap { event in
             guard event.kind != "evidence", let at = JobClock.date(event.at),
                   at <= now.addingTimeInterval(GarageActivityFeed.futureTolerance),
                   let title = NukeDisplay.text(event.title) else { return nil }
