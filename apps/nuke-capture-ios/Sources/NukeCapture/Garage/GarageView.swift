@@ -205,7 +205,7 @@ struct GarageView: View {
             async let feed: Void = activity.refresh(vehicles: vehicles)
             await early
             let ids = vehicles.map(\.vehicle_id)
-            if Set(ids) != Set(shown) { await readSquares(ids) }
+            if ids.isEmpty { apply(.loaded([:])) } else if Set(ids) != Set(shown) { await readSquares(ids) }
             if case .loaded(let rows) = await live { liveByVehicle = rows.byGarageVehicle() }
             await feed
         }
