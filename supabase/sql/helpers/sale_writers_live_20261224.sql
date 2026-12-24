@@ -1,4 +1,6 @@
 -- The live sale writer and its guards (pg_get_functiondef on prod 2026-12-24), verbatim, with their triggers. For contracts.
+-- guardrail-allow(center-key-fk): sale_correction_context.vehicle_id: test copy of the live table
+-- guardrail-allow(center-key-fk): vehicle_events.vehicle_id: disposable test fixture
 CREATE TABLE public.sale_correction_context(txid bigint NOT NULL, vehicle_id uuid NOT NULL, run_id text, source_ref text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE public.vehicle_events(id uuid PRIMARY KEY, vehicle_id uuid, sold_at timestamptz, ended_at timestamptz, price_verification text,
   event_status text, final_price numeric, hammer_price numeric, sale_truth_role text, currency_code text);

@@ -17,6 +17,9 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
 END $$;
+-- guardrail-allow(center-key-fk): vehicles.merged_into_vehicle_id: disposable test fixture
+-- guardrail-allow(center-key-fk): vehicle_observations.vehicle_id: disposable test fixture
+-- guardrail-allow(center-key-fk): auction_events.vehicle_id: disposable test fixture
 CREATE TABLE public.vehicles(
   id uuid PRIMARY KEY,
   sale_price integer, sale_status text, auction_outcome text, reserve_status text,
@@ -68,7 +71,8 @@ INSERT INTO vehicles (id, year, sale_price, sale_date, sale_status, is_for_sale,
   (pg_temp.u(15), 1972, NULL, NULL, NULL, false, 'https://other.example/15'),               -- the lot is a 1970
   (pg_temp.u(16), 1985, NULL, NULL, NULL, false, 'https://other.example/16'),               -- the lot has another VIN
   (pg_temp.u(17), 1986, 12000, '2025-02-02', 'sold', false, NULL),                          -- price corrected away
-  (pg_temp.u(18), 1987, NULL, NULL, NULL, false, NULL);                               -- relisted, not sold since
+  (pg_temp.u(18), 1987, NULL, NULL, NULL, false, NULL),
+  (pg_temp.u(19), 1988, NULL, NULL, 'not_sold', false, 'https://www.house.example/lot/20/');                               -- relisted, not sold since
 UPDATE vehicles SET merged_into_vehicle_id = pg_temp.u(8), status = 'merged' WHERE id = pg_temp.u(9);
 
 SELECT pg_temp.sold(1, 1, '2025-05-17', 209000);
@@ -91,6 +95,8 @@ UPDATE auction_events SET raw_data = '{"listing_details":{"vin":"BBB222"}}' WHER
 UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_price","original":"99000","corrected":"12000","asserted_by":"someone"}]}' WHERE id = pg_temp.u(17);
 INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, winning_bid, gross_price, auction_end_date, created_at)
 VALUES ('30000000-0000-0000-0000-000000000002', pg_temp.u(18), 'barrett-jackson', 'https://bj.example/x', 'sold', 5000, 5000, '2025-03-03', '2025-03-03 12:00Z');
+SELECT pg_temp.sold(20, 19, '2025-02-02', 44000);
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_status","original":"sold","corrected":"not_sold","asserted_by":"someone"}]}' WHERE id = pg_temp.u(19);
 -- an importer writes as service_role, which cannot touch the queue itself
 GRANT INSERT, SELECT, UPDATE ON public.auction_events TO service_role;
 SET ROLE service_role;
@@ -101,7 +107,7 @@ RESET ROLE;
 CREATE FUNCTION pg_temp.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
 CREATE TRIGGER zz_refuse BEFORE UPDATE ON public.vehicles FOR EACH ROW WHEN (OLD.year = 1982) EXECUTE FUNCTION pg_temp.refuse();
 
-SELECT pg_temp.ok('every sold lot queued its car, the unsold one did not', (SELECT count(*) = 22 FROM vehicle_sale_carry_queue));
+SELECT pg_temp.ok('every sold lot queued its car, the unsold one did not', (SELECT count(*) = 23 FROM vehicle_sale_carry_queue));
 SELECT pg_temp.ok('tick runs', (public.vehicle_sale_carry_tick(100, 0) ->> 'status') = 'ok');
 SELECT pg_temp.ok('sale on another listing', pg_temp.car(1) = '209000|2025-05-17|sold');
 SELECT pg_temp.ok('newer sale replaces the older', pg_temp.car(2) = '95000|2026-11-02|sold');
@@ -118,7 +124,8 @@ SELECT pg_temp.ok('a lower newer sale is written', pg_temp.car(13) = '55000|2025
 SELECT pg_temp.ok('relisted keeps its status', pg_temp.car(14) = '20000|2024-02-02|available');
 SELECT pg_temp.ok('lot of another year held', pg_temp.car(15) = '-|-|-' AND pg_temp.held(15) = 'held_lot_names_another_year');
 SELECT pg_temp.ok('lot of another VIN held', pg_temp.car(16) = '-|-|-' AND pg_temp.held(16) = 'held_lot_names_another_vin');
-SELECT pg_temp.ok('a corrected-away price stays away', pg_temp.car(17) = '12000|2025-02-02|sold' AND pg_temp.held(17) = 'held_price_was_corrected_away');
+SELECT pg_temp.ok('a corrected-away price stays away', pg_temp.car(17) = '12000|2025-02-02|sold' AND pg_temp.held(17) = 'held_sale_was_corrected_away');
+SELECT pg_temp.ok('a lot corrected to not sold stays not sold', pg_temp.car(19) = '-|-|not_sold' AND pg_temp.held(19) = 'held_sale_was_corrected_away');
 SELECT pg_temp.ok('a load day is not a sale day', pg_temp.car(18) = '-|-|-' AND pg_temp.held(18) = 'held_sale_day_is_load_day');
 SELECT pg_temp.ok('the correction cites the lot', (SELECT provenance_metadata::text LIKE '%auction_events/20000000-0000-0000-0000-000000000001%' FROM vehicles WHERE id = pg_temp.u(1)));
 

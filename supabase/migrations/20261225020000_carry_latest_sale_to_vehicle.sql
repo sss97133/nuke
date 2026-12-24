@@ -24,13 +24,14 @@ BEGIN;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '30s';
 
+-- guardrail-allow(center-key-fk): vehicle_sale_carry_queue.vehicle_id: rows live for minutes and copy auction_events.vehicle_id, which has the key; a second check on every sold lot buys nothing
 CREATE TABLE IF NOT EXISTS public.vehicle_sale_carry_queue (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   vehicle_id uuid NOT NULL,
   reason text NOT NULL,
   queued_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS public.vehicle_sale_carry_held (
-  vehicle_id uuid PRIMARY KEY,
+  vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id) ON DELETE CASCADE,
   event_id uuid,
   verdict text NOT NULL,
   detail jsonb,
@@ -110,13 +111,17 @@ AS $function$
       WHEN j.sale_date IS NULL AND j.sale_price IS NOT NULL AND NOT j.same_price
         AND (j.sale_status = 'sold' OR j.auction_outcome = 'sold') THEN 'held_undated_sale_other_price'
       WHEN j.source = 'barrett-jackson' AND j.sold_on = j.loaded_on THEN 'held_sale_day_is_load_day'
-      -- somebody already moved this car off this price, or cleared it, with a source: that stands
+      -- somebody already moved this car off this price, or said this lot did not sell, with a source: that stands
+      -- (a 1970 Chevelle recorded sold at Mecum that Mecum's own index lists as bid goes on)
       WHEN EXISTS (
         SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(j.provenance_metadata -> 'sale_provenance_corrections') = 'array'
                                                 THEN j.provenance_metadata -> 'sale_provenance_corrections' ELSE '[]'::jsonb END) c
-        WHERE c ->> 'field' = 'sale_price' AND c ->> 'asserted_by' IS DISTINCT FROM 'vehicle_sale_carry_tick'
-          AND CASE WHEN c ->> 'original' ~ '^[0-9]+([.][0-9]+)?$' THEN abs((c ->> 'original')::numeric - j.winning_bid) <= 1 END)
-        AND NOT j.same_price THEN 'held_price_was_corrected_away'
+        WHERE c ->> 'asserted_by' IS DISTINCT FROM 'vehicle_sale_carry_tick' AND (
+          (c ->> 'field' = 'sale_price' AND NOT j.same_price
+            AND CASE WHEN c ->> 'original' ~ '^[0-9]+([.][0-9]+)?$' THEN abs((c ->> 'original')::numeric - j.winning_bid) <= 1 END)
+          OR (c ->> 'field' IN ('sale_status', 'auction_outcome') AND c ->> 'original' = 'sold' AND c ->> 'corrected' IS DISTINCT FROM 'sold'
+            AND j.sale_status IS DISTINCT FROM 'sold'
+            AND regexp_replace(lower(coalesce(j.listing_url, '')), '^https?://(www[.])?|/+$', '', 'g') = regexp_replace(lower(coalesce(j.source_url, '')), '^https?://(www[.])?|/+$', '', 'g')))) THEN 'held_sale_was_corrected_away'
       -- a lot on another page than the car's own must not name another car
       WHEN regexp_replace(lower(coalesce(j.listing_url, '')), '^https?://(www[.])?|/+$', '', 'g')
            <> regexp_replace(lower(coalesce(j.source_url, '')), '^https?://(www[.])?|/+$', '', 'g') THEN CASE
