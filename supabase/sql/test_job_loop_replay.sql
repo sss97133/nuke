@@ -456,6 +456,8 @@ ALTER TABLE public.work_order_payments ADD COLUMN IF NOT EXISTS amount numeric,
 \ir ../migrations/20261121231500_correct_work_order_vehicle_writer.sql
 \echo REPLAY 20261213033608_provider_photo_evidence_grain.sql
 \ir ../migrations/20261213033608_provider_photo_evidence_grain.sql
+\echo REPLAY 20261224235000_work_order_list_row_states.sql
+\ir ../migrations/20261224235000_work_order_list_row_states.sql
 -- Plan check and final state.
 \set replay_problems `scripts/ci/job-loop-replay-check.sh | tr '\n' ' '`
 SELECT t_assert(btrim(:'replay_problems') = '', 'replay plan covers the build in filename order: ' || COALESCE(NULLIF(btrim(:'replay_problems'), ''), 'ok'));
