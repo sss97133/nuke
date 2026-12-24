@@ -89,6 +89,7 @@ final class UploadQueueTests: XCTestCase {
         await retries.finish()
         XCTAssertEqual(q.storedCount(userID: "u"), 0, "the wake waits until nothing is owed")
         XCTAssertEqual(requests, 3)
+        XCTAssertEqual(retries.tally.take(), ["started": 1, "drained": 1])
     }
 
     @MainActor
@@ -102,6 +103,7 @@ final class UploadQueueTests: XCTestCase {
         await retries.finish()
         XCTAssertEqual(requests, 1)
         XCTAssertEqual(q.storedCount(userID: "u"), 2, "a failed read proves nothing")
+        XCTAssertEqual(retries.tally.take(), ["started": 1, "no_progress": 1])
     }
 
     @MainActor
@@ -122,12 +124,13 @@ final class UploadQueueTests: XCTestCase {
         wake.cancel()
         await wake.value
         XCTAssertEqual(requests, 1)
+        XCTAssertEqual(retries.tally.take(), ["started": 1, "cancelled": 1])
         XCTAssertEqual(q.storedCount(userID: "u"), 2)
     }
 
     func testPassTallyCountsEveryTriggerUntilAReportTakesIt() {
-        var tally = SyncPassTally()
-        tally.count(.recentUploads); tally.count(.recentUploads); tally.count(.libraryChange)
+        var tally = ReportTally()
+        for t in [SyncTrigger.recentUploads, .recentUploads, .libraryChange] { tally.count(t.rawValue) }
         XCTAssertEqual(tally.take(), ["recent_uploads": 2, "library_change": 1])
         XCTAssertEqual(tally.take(), [:])
     }

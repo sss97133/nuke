@@ -284,16 +284,24 @@ enum UploadResponseClass: Equatable {
 final class StoredRowRetries {
     private var running = Set<String>()
     private var current: Task<Void, Never>?
+    /// started, then one of drained, no_progress or cancelled; `gated` is a wake that was not allowed to try.
+    var tally = ReportTally()
 
     @discardableResult
     func schedule(userID: String, next: @escaping () -> UploadItem?,
                   retry: @escaping (UploadItem) async -> Bool) -> Task<Void, Never>? {
         guard !running.contains(userID), let first = next() else { return nil }
         running.insert(userID)
+        tally.count("started")
         let task = Task(priority: .utility) {
             defer { running.remove(userID) }
-            var item = first
-            while await retry(item), !Task.isCancelled, let another = next() { item = another }
+            var item: UploadItem? = first
+            var progressed = true
+            while progressed, !Task.isCancelled, let turn = item {
+                progressed = await retry(turn)
+                item = progressed && !Task.isCancelled ? next() : nil
+            }
+            tally.count(Task.isCancelled ? "cancelled" : progressed ? "drained" : "no_progress")
         }
         current = task
         return task
@@ -472,8 +480,12 @@ final class BackgroundUploader: NSObject, ObservableObject {
                 guard let self else { return false }
                 let owed = self.state.storedCount(userID: userID)
                 await self.retryStoredRows(item)
-                return self.state.storedCount(userID: userID) < owed
+                let settled = owed - self.state.storedCount(userID: userID)
+                if settled > 0 { self.storedRetries.tally.count("rows_settled", by: settled) }
+                return settled > 0
             })
+        } else if retryStored, state.storedCount(userID: userID) > 0 {
+            storedRetries.tally.count("gated")
         }
         sendCopies()
         publish()
@@ -533,6 +545,9 @@ final class BackgroundUploader: NSObject, ObservableObject {
         }
         persist()
     }
+
+    var storedOwed: Int { SupabaseService.currentUserId.map { state.storedCount(userID: $0) } ?? 0 }
+    func takeStoredRetryTally() -> [String: Int] { storedRetries.tally.take() }
 
     /// Resume, then wait for the stored rows to settle. A background task must call this before it reads
     /// `queuedCount` or reports itself done: iOS suspends the app at that point, mid-settlement.

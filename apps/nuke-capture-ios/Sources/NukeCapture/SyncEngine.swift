@@ -303,7 +303,7 @@ final class SyncEngine: ObservableObject {
         PHPhotoLibrary.shared().register(observer)
         changeObserver = observer
 
-        await sync()
+        await sync(trigger: .open)
         // A backfill interrupted by an app kill (or a pause) left its queue
         // persisted — pick it back up.
         await resumeBackfillIfNeeded()
@@ -427,7 +427,7 @@ final class SyncEngine: ObservableObject {
     /// failures (the BGAppRefreshTask handler reports this to the system via
     /// setTaskCompleted(success:)).
     @discardableResult
-    func sync(trigger: SyncTrigger = .open) async -> Bool {
+    func sync(trigger: SyncTrigger) async -> Bool {
         guard !isSyncing else { return false }
         guard await PhotoSharing.shared.allowsLibrary() else { return true }
         guard !isSyncing else { return false }  // another pass may have started while the server answered
@@ -440,7 +440,7 @@ final class SyncEngine: ObservableObject {
             return false
         }
         isSyncing = true
-        passTally.count(trigger)
+        passTally.count(trigger.rawValue)
         lastError = nil
         // Leaving the app no longer ends the pass at once: iOS grants about 30 s more, enough to finish
         // the original being read and hand it to the background uploader. The remainder waits for the
@@ -545,7 +545,7 @@ final class SyncEngine: ObservableObject {
             // Pending originals cost no new byte work. A full window of stored rows must
             // not consume every foreground slot on each open.
             if let pending = BackgroundUploader.shared.pendingOutcome(assetID: asset.localIdentifier, userID: userId) {
-                if case .queued = pending { queuedForUpload += 1 } else { alreadySettled += 1 }
+                if case .queued = pending { queuedForUpload += 1 } else { gates["other_account_pending", default: 0] += 1 }
                 continue
             }
             let budget = lowPower ? Config.lowPowerRecentBudget : Config.foregroundBackfillBudget
@@ -689,11 +689,13 @@ final class SyncEngine: ObservableObject {
     // coordinates, file names or photo ids leave the phone in it. At most one row a minute.
     private var lastReportAt: Date?
     /// What started each pass since the last report: most passes fall inside the minute and send no row.
-    private var passTally = SyncPassTally()
+    private var passTally = ReportTally()
     private func report(_ event: String, _ counts: [String: Int], extra: [String: Any]) {
         if let last = lastReportAt, Date().timeIntervalSince(last) < 60 { return }
         lastReportAt = Date()
         let passes = passTally.take()
+        let uploader = BackgroundUploader.shared
+        let storedRetries = uploader.takeStoredRetryTally()
         let p = ProcessInfo.processInfo
         var props: [String: AnyJSON] = counts.mapValues { .integer($0) }
         props["build"] = .string(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")
@@ -705,6 +707,10 @@ final class SyncEngine: ObservableObject {
         props["sites"] = .integer(SiteStore.shared.sites.count)
         props["backfill_queue"] = .integer(backfillRemaining)
         props["passes"] = .object(passes.mapValues { .integer($0) })
+        // Photos on the server whose row this phone has not confirmed, and how the retries for them went
+        // since the last report. `started` above the sum of the ends: iOS suspended one, or one is running.
+        props["stored_owed"] = .integer(uploader.storedOwed)
+        props["stored_retries"] = .object(storedRetries.mapValues { .integer($0) })
         for (k, v) in extra {
             if let s = v as? String { props[k] = .string(s) }
             else if let d = v as? [String: Int] { props[k] = .object(d.mapValues { .integer($0) }) }
@@ -1661,9 +1667,10 @@ enum SyncTrigger: String {
     case recentUploads = "recent_uploads"
 }
 
-struct SyncPassTally {
+/// Counts kept between reports, because most passes send no row.
+struct ReportTally {
     private var counts: [String: Int] = [:]
-    mutating func count(_ trigger: SyncTrigger) { counts[trigger.rawValue, default: 0] += 1 }
+    mutating func count(_ key: String, by n: Int = 1) { counts[key, default: 0] += n }
     /// The counts since the last call, which start over.
     mutating func take() -> [String: Int] { defer { counts = [:] }; return counts }
 }
