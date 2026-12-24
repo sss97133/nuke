@@ -7,7 +7,7 @@
 --
 -- WHAT. Same rules, same order, same ids. Two walks of idx_auction_events_end_date, back and ahead from now(), each
 -- stop at the limit, and the nearest of both are kept. A lot whose car has a nearer lot in the window is passed over,
--- so a car counts once, at its nearest lot. vehicles is probed last of the eligibility checks. No new index.
+-- so a car counts once, at its nearest lot. No new index.
 --
 -- MEASURED, production, read-only, 2026-12-24 18:16Z to 18:22Z (EXPLAIN ANALYZE, BUFFERS; 8 kB blocks):
 --   limit 150                 first run (partly cold)              repeat (warm)
@@ -20,9 +20,10 @@
 -- the 7,300 lots cost 30,564 blocks (2.7 s, 3,442 read): more than the figure above, under half of the old pick.
 --
 -- BUDGET. Runtime 45 s -> 30 s: the slowest success was 21.5 s with the old pick. Failure rate stays 0.10. The window
--- goes from 1 hour to 6 and the minimum from 3 runs to 10, because at 6 runs an hour a 1-hour window holds at most 6
--- finished runs and one failure is already 17%; from 10 runs on, one failure is within 0.10 and two are not (until 20).
--- This does not hide the pause: 2 failures in 11 runs is 18% and would still have breached.
+-- goes from 1 hour to 3 and the minimum from 3 runs to 10, because at 6 runs an hour a 1-hour window holds at most 6
+-- finished runs and as few as 3, where one failure is 33%. job_governor_tick counts whole clock hours, so 3 hours
+-- hold 12 to 17 runs: one failure passes, two breach. The pause would still have happened: 2 of 11 runs is 18%.
+-- The cost: after a resume the first verdict waits for 10 runs in whole hours, 100 minutes or more, instead of 3.
 --
 -- NO auction_close_yield. The job prices lots before they close, and the rule (30 minutes before an end to 15 after)
 -- covered 286 of its 1,008 slots in the 7 days to 2026-12-24 18:00Z (28%), mostly 17Z to 21Z, when most lots end. None
@@ -134,8 +135,8 @@ BEGIN
   SELECT * INTO g FROM public.job_registry WHERE jobname = target FOR UPDATE;
   -- Only the budget this was measured against is replaced, so a replay or a later budget is left alone.
   IF NOT FOUND OR g.max_runtime_ms <> 45000 OR g.failure_window <> interval '1 hour' THEN RETURN; END IF;
-  PERFORM public.job_registry_set_budget(target, 30000, 6, 0.10, interval '6 hours', 0.05,
-    'pricing-v2-score-auction-lots: 9 succeeded runs on 2026-12-24 took 8.0 to 21.5 s with the old pick, 2 timed out at 55 s in it (cron.job_run_details). Pick now 11,913 blocks, 129 ms warm; 12,152 blocks, 4,549 read, 3.5 s partly cold; was 71,647 (EXPLAIN ANALYZE, 2026-12-24). 6 h window and 10 runs minimum: at 6 runs an hour one failure in a 1 h window is 17%.',
+  PERFORM public.job_registry_set_budget(target, 30000, 6, 0.10, interval '3 hours', 0.05,
+    'pricing-v2-score-auction-lots: 9 succeeded runs on 2026-12-24 took 8.0 to 21.5 s with the old pick, 2 timed out at 55 s in it (cron.job_run_details). Pick now 11,913 blocks, 129 ms warm; 12,152 blocks, 4,549 read, 3.5 s partly cold; was 71,647 (EXPLAIN ANALYZE, 2026-12-24). 3 h window (12 to 17 runs) and 10 runs minimum: one failure passes, two breach.',
     actor, false, 10);
   -- Resume this pause only: never a human hold or a later pause.
   IF g.status = 'paused_by_governor' AND g.paused_at = timestamptz '2026-12-24 14:30:00.779737+00' THEN

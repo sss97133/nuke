@@ -60,7 +60,7 @@ DO $$
 DECLARE g public.job_registry%ROWTYPE;
 BEGIN
   SELECT * INTO STRICT g FROM job_registry;
-  IF g.status <> 'active' OR g.max_runtime_ms <> 30000 OR g.failure_window <> interval '6 hours' OR g.min_runs_for_rate <> 10
+  IF g.status <> 'active' OR g.max_runtime_ms <> 30000 OR g.failure_window <> interval '3 hours' OR g.min_runs_for_rate <> 10
      OR g.max_failure_rate <> 0.10 THEN RAISE EXCEPTION 'budget or resume wrong: %', g; END IF;
   IF has_function_privilege('anon', 'public.pricing_v2_score_auction_lots(integer)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.pricing_v2_score_auction_lots(integer)', 'EXECUTE')
