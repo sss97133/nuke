@@ -13,6 +13,7 @@ CREATE TABLE public.monitored_auctions (id uuid PRIMARY KEY DEFAULT gen_random_u
 CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_url text);
 CREATE TABLE public.external_auction_bids (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), auction_event_id uuid,
   bidder_username text, bid_amount numeric, superseded_by uuid);
+-- guardrail-allow(center-key-fk): auction_comments.vehicle_id: disposable fixture, the check only counts rows by created_at
 CREATE TABLE public.auction_comments (vehicle_id uuid, created_at timestamptz);
 CREATE TABLE public.job_assay_readings (jobname text PRIMARY KEY, reading jsonb, assayed_at timestamptz, elapsed_ms integer,
   attempted_at timestamptz, attempt_error text, refresh_every interval NOT NULL, fresh_for interval NOT NULL,
