@@ -20,7 +20,8 @@
 --   221,147 links   452,045 / 1,195 ms  ->  79,910 / 829 ms
 --   192,740 links   164,869 /   580 ms  -> 124,779 / 543 ms
 --     2,012 links 3,152,344 / 3,364 ms  ->  31,028 / 220 ms
--- A first read from disk of the largest organization can still take several seconds.
+-- With an empty cache the largest organizations still took about 11 s (16,000-18,000 blocks from disk), past the 10 s limit;
+-- the next call took 0.2-0.3 s. Most of that is vehicles_total, which reads the vehicles behind up to 10,001 links.
 --
 -- Undo: supabase/sql/revert_20261225010000_org_page_visible_vehicles_first.sql
 -- Contract: supabase/sql/test_org_page_visible_vehicles_first.sql
