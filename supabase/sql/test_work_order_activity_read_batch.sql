@@ -2,6 +2,8 @@
 -- work_order_activity_read_batch against work_order_activity_read, job by job, over the golden-path job (every event kind)
 -- plus a second job on another vehicle, a private job, a missing job, an empty array and an array over the cap.
 \ir test_work_order_activity_read.sql
+-- Production grants every new function in public to anon; the migration has to take that away by name.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
 \ir ../migrations/20261224214500_work_order_activity_read_batch.sql
 
 -- Job 1 is the golden-path job (its vehicle is private again here). Job 2 has a vehicle of its own, open to everyone.
