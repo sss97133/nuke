@@ -30,7 +30,7 @@ CREATE TYPE public.observation_kind AS ENUM ('listing', 'sale_result', 'comment'
   'media', 'splice', 'ownership', 'work_record');
 CREATE TABLE public.vehicle_identity_marks (id uuid);
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz, user_id uuid, owner_id uuid, uploaded_by uuid);
-CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid,
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id),
   kind public.observation_kind NOT NULL, structured_data jsonb, source_id uuid, extraction_method text, submitted_by_user_id uuid);
 
 -- The two files as text, and the definitions inside them.
@@ -45,8 +45,8 @@ CREATE TABLE public.t_main AS
 DO $start$
 DECLARE r record;
 BEGIN
-  IF (SELECT count(*) FROM public.t_live) <> 58 OR (SELECT count(*) FROM public.t_main) <> 57 THEN
-    RAISE EXCEPTION 'expected 58 recorded and 57 earlier definitions, read % and %',
+  IF (SELECT count(*) FROM public.t_live) <> 56 OR (SELECT count(*) FROM public.t_main) <> 55 THEN
+    RAISE EXCEPTION 'expected 56 recorded and 55 earlier definitions, read % and %',
       (SELECT count(*) FROM public.t_live), (SELECT count(*) FROM public.t_main);
   END IF;
   FOR r IN SELECT def FROM public.t_main LOOP EXECUTE r.def; END LOOP;
@@ -249,18 +249,18 @@ END $check$;
 :axle_words
 :axle_printed
 CREATE TABLE public.receipts (id int PRIMARY KEY, vendor_name text, receipt_date date, is_superseded boolean, duplicate_of int);
-CREATE TABLE public.receipt_vehicle_links (vehicle_id uuid, receipt_id int, status text, retired_at timestamptz, page_date date);
-CREATE TABLE public.receipt_items (id uuid DEFAULT gen_random_uuid(), receipt_id int, description text, part_number text,
+CREATE TABLE public.receipt_vehicle_links (vehicle_id uuid REFERENCES public.vehicles(id), receipt_id int REFERENCES public.receipts(id), status text, retired_at timestamptz, page_date date);
+CREATE TABLE public.receipt_items (id uuid DEFAULT gen_random_uuid(), receipt_id int REFERENCES public.receipts(id), description text, part_number text,
   total_price numeric, hours numeric, line_date date, performer text);
 CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, user_id uuid);
 CREATE TABLE public.image_scan_rules_compiled (surface text, rules text[]);
 ALTER TABLE public.vehicle_observations ADD observed_at timestamptz, ADD is_superseded boolean, ADD superseded_by uuid;
 -- Read by vehicle_user_has_access, empty here.
 CREATE TABLE public.admin_users (user_id uuid, is_active boolean);
-CREATE TABLE public.ownership_verifications (vehicle_id uuid, user_id uuid, status text);
-CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid, user_id uuid, granted_by uuid, is_active boolean, role text);
-CREATE TABLE public.vehicle_contributors (vehicle_id uuid, user_id uuid, status text, role text);
-CREATE TABLE public.organization_vehicles (vehicle_id uuid, organization_id uuid, relationship_type text, status text, linked_by_user_id uuid);
+CREATE TABLE public.ownership_verifications (vehicle_id uuid REFERENCES public.vehicles(id), user_id uuid, status text);
+CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid REFERENCES public.vehicles(id), user_id uuid, granted_by uuid, is_active boolean, role text);
+CREATE TABLE public.vehicle_contributors (vehicle_id uuid REFERENCES public.vehicles(id), user_id uuid, status text, role text);
+CREATE TABLE public.organization_vehicles (vehicle_id uuid REFERENCES public.vehicles(id), organization_id uuid, relationship_type text, status text, linked_by_user_id uuid);
 CREATE TABLE public.organization_contributors (organization_id uuid, user_id uuid, status text, role text);
 CREATE FUNCTION public.image_scan_rules(text) RETURNS text[] LANGUAGE sql STABLE AS $$ SELECT ARRAY['x'] $$;
 CREATE FUNCTION public.image_scan_metadata_for_viewer(m jsonb, p_user uuid, p_vehicle uuid, p_rules text[]) RETURNS jsonb LANGUAGE sql STABLE AS
@@ -315,21 +315,35 @@ END $check$;
 SELECT v.is_public, origin, axle_type, count(*) FROM public.vehicles v, public.vehicle_axle_type_evidence(v.id) GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
 
 -- 5. The undo restores the start, and refuses a changed function.
-ALTER FUNCTION public.vehicle_price_facts(uuid[]) SET work_mem = '5MB';
+ALTER FUNCTION public.viewer_identity_bridge(uuid) SET work_mem = '5MB';
 \set ON_ERROR_STOP off
 \ir revert_20261224235630_record_live_app_readers.sql
 \set ON_ERROR_STOP on
 ROLLBACK;
-ALTER FUNCTION public.vehicle_price_facts(uuid[]) RESET work_mem;
+ALTER FUNCTION public.viewer_identity_bridge(uuid) RESET work_mem;
 DO $check$ BEGIN
   IF EXISTS (SELECT FROM public.t_now n JOIN public.t_recorded r USING (fn) WHERE n.def IS DISTINCT FROM r.def) THEN
     RAISE EXCEPTION 'the undo wrote before it stopped';
   END IF;
 END $check$;
+-- The batch reader stays while another function calls it, as production's vehicle_price_facts does, and goes when none does.
+CREATE FUNCTION public.t_caller() RETURNS bigint LANGUAGE sql STABLE AS
+  $$ SELECT count(*) FROM public.vehicle_sale_price_untrusted_read_batch(ARRAY[]::uuid[]) $$;
 \ir revert_20261224235630_record_live_app_readers.sql
 DO $check$ BEGIN
-  IF EXISTS (SELECT FROM public.t_now n JOIN public.t_start s USING (fn) WHERE n.def IS DISTINCT FROM s.def) THEN
+  IF EXISTS (SELECT FROM public.t_now n JOIN public.t_start s USING (fn)
+              WHERE n.def IS DISTINCT FROM s.def AND fn <> 'public.vehicle_sale_price_untrusted_read_batch(uuid[])') THEN
     RAISE EXCEPTION 'the undo did not restore the earlier definitions';
+  END IF;
+  IF to_regprocedure('public.vehicle_sale_price_untrusted_read_batch(uuid[])') IS NULL THEN
+    RAISE EXCEPTION 'the undo dropped a reader that is still called';
+  END IF;
+END $check$;
+DROP FUNCTION public.t_caller();
+\ir revert_20261224235630_record_live_app_readers.sql
+DO $check$ BEGIN
+  IF to_regprocedure('public.vehicle_sale_price_untrusted_read_batch(uuid[])') IS NOT NULL THEN
+    RAISE EXCEPTION 'the undo kept a reader that nothing calls';
   END IF;
 END $check$;
 \echo 'record_live_app_readers contract passed'
