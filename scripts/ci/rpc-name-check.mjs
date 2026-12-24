@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Does every database function the code calls exist on production, with arguments it accepts?
-// PostgREST answers a call to a name it cannot find with 404 after a slow search for similar names. On 2026-12-24
-// one missing name, called about 1,350 times a day, stalled the API in bursts (#5496).
+// A call to a missing name, or with arguments no overload takes, would fail with 404. On 2026-12-24 one missing name,
+// called about 1,350 times a day, also stalled the API in bursts (#5496).
 //
 //   node scripts/ci/rpc-name-check.mjs [--live rows.json] [--write-accepted FILE]
 //
@@ -45,11 +45,11 @@ export function judge(calls, live) {
   const add = (key, why, c) => { const b = bad.get(key) ?? { key, why, sites: [] }; b.sites.push(`${c.file}:${c.line}`); bad.set(key, b); };
   for (const c of calls) {
     const o = live.get(c.name);
-    if (!o) { add(c.name, 'no such function', c); continue; }
+    if (!o) { add(c.name, 'call would fail: no such function', c); continue; }
     // An overload with an unnamed argument takes the whole body, so names prove nothing there.
     if (!c.args || o.some((x) => x.unnamed || (c.args.every((a) => x.inputs.includes(a)) && x.required.every((a) => c.args.includes(a))))) continue;
     const takes = o.map((x) => `(${x.inputs.map((a) => (x.required.includes(a) ? a : `${a}?`)).join(', ')})`).join(' or ');
-    add(`${c.name}(${[...c.args].sort().join(',')})`, `no overload takes these arguments; it takes ${takes}`, c);
+    add(`${c.name}(${[...c.args].sort().join(',')})`, `call would fail: no overload takes these arguments; it takes ${takes}`, c);
   }
   return bad;
 }

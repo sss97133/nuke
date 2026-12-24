@@ -1,40 +1,40 @@
 # Calls that would fail on production, known on 2026-12-24 and left as they are. Read by rpc-name-check.mjs.
 # Columns: function (or function(arguments) when no overload takes them), reason. None was called in the 24 h of
 # edge_logs before the list was written. Remove a line when the call or the function is fixed.
-admin_delete_stream_action	migration 20251215190000 creates it, but it is not on production
-admin_delete_stream_action_pack	migration 20251215190000 creates it, but it is not on production
-admin_upsert_stream_action	migration 20251215190000 creates it, but it is not on production
-admin_upsert_stream_action_pack	migration 20251215190000 creates it, but it is not on production
-apply_extraction_to_specs	migration 20251122_extraction_backend creates it, but it is not on production
-approve_title_transfer	migration 20250128_title_transfer_protection_system creates it, but it is not on production
-award_discovery_points	no migration creates it
-calculate_deposit_amount	migration 20251122_bid_deposit_system creates it, but it is not on production
-create_cashflow_deal	migration 20260112100000 creates it, but it is not on production
-dispute_title_transfer	migration 20250128_title_transfer_protection_system creates it, but it is not on production
-exec_sql	no migration creates it; nlq-sql also names it as a fallback after execute_sql
-fund_cashflow_deal	migration 20260112100000 creates it, but it is not on production
-generate_vehicle_confirmation_questions	migration 20250128_vehicle_confirmation_system creates it, but it is not on production
-get_all_tables	no migration creates it
-get_auction_recommendations	no migration creates it
-get_bat_dom_health_field_breakdown	migration 20251216000010 creates it, but it is not on production
-get_listing_payment_summary	migration 20251122_bid_deposit_system creates it, but it is not on production
-get_pending_work_approvals	migration 20251202000001 creates it, but it is not on production
-get_photo_date_summary	no migration creates it
-get_queue_summary	no migration creates it
-get_table_details	no migration creates it
-get_vehicle_claim_status	migration 20251205_ensure_vehicles_claimable creates it, but it is not on production
-get_vehicle_documents	migration 20251122_user_reference_library creates it, but it is not on production
-increment	no migration creates it
-increment_extension_count	no migration creates it; runs only when a lot is extended, and the caller expects it may be missing
-queue_analysis	migration 20250130_create_analysis_queue creates it, but it is not on production
-queue_content_extraction	migration 20251202_intelligent_content_extraction_system creates it, but it is not on production
-record_device_tags	deliberate: the caller is behind a flag that is off by default (DeviceTags.swift)
-respond_to_vehicle_question	migration 20250128_vehicle_confirmation_system creates it, but it is not on production
-respond_to_work_approval	migration 20250125000015 creates it, but it is not on production
-submit_comparable	no migration creates it
-submit_data_gap_evidence	migration 20260113000002 creates it, but it is not on production
-tip_live_stream	migration 20251215000003 creates it, but it is not on production
-update_timeline_vehicle_id	no migration creates it
-update_vehicle_status_metadata	no migration creates it
-upsert_source_favicon(p_domain,p_favicon_url,p_metadata,p_source_name,p_source_type)	the live function takes p_url, not p_domain, and has no p_metadata
-vote_on_comparable	no migration creates it
+admin_delete_stream_action	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251215190000 creates it
+admin_delete_stream_action_pack	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251215190000 creates it
+admin_upsert_stream_action	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251215190000 creates it
+admin_upsert_stream_action_pack	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251215190000 creates it
+apply_extraction_to_specs	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251122_extraction_backend creates it
+approve_title_transfer	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20250128_title_transfer_protection_system creates it
+award_discovery_points	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+calculate_deposit_amount	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251122_bid_deposit_system creates it
+create_cashflow_deal	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20260112100000 creates it
+dispute_title_transfer	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20250128_title_transfer_protection_system creates it
+exec_sql	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it; nlq-sql also names it as a fallback after execute_sql
+fund_cashflow_deal	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20260112100000 creates it
+generate_vehicle_confirmation_questions	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20250128_vehicle_confirmation_system creates it
+get_all_tables	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+get_auction_recommendations	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+get_bat_dom_health_field_breakdown	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251216000010 creates it
+get_listing_payment_summary	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251122_bid_deposit_system creates it
+get_pending_work_approvals	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251202000001 creates it
+get_photo_date_summary	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+get_queue_summary	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+get_table_details	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+get_vehicle_claim_status	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251205_ensure_vehicles_claimable creates it
+get_vehicle_documents	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251122_user_reference_library creates it
+increment	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+increment_extension_count	no function, 0 calls in 24 h to 2026-12-24 22:59Z; only in sync-live-auction, which no schedule calls (BaT extensions are counted by ingest_bat_live_events)
+queue_analysis	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20250130_create_analysis_queue creates it
+queue_content_extraction	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251202_intelligent_content_extraction_system creates it
+record_device_tags	no function, 0 calls in 24 h to 2026-12-24 22:59Z; deliberate: the caller is behind a flag that is off by default (DeviceTags.swift)
+respond_to_vehicle_question	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20250128_vehicle_confirmation_system creates it
+respond_to_work_approval	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20250125000015 creates it
+submit_comparable	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+submit_data_gap_evidence	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20260113000002 creates it
+tip_live_stream	no function, 0 calls in 24 h to 2026-12-24 22:59Z; migration 20251215000003 creates it
+update_timeline_vehicle_id	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+update_vehicle_status_metadata	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
+upsert_source_favicon(p_domain,p_favicon_url,p_metadata,p_source_name,p_source_type)	call would fail, 0 calls in 24 h to 2026-12-24 22:59Z; the live function takes p_url and has an empty body, so matching it would store nothing
+vote_on_comparable	no function, 0 calls in 24 h to 2026-12-24 22:59Z; no migration creates it
