@@ -7,7 +7,7 @@ DO $guard$
 DECLARE v_md5 text;
 BEGIN
   SELECT md5(prosrc) INTO v_md5 FROM pg_proc WHERE oid = to_regprocedure('public.get_user_garage(uuid)');
-  IF v_md5 IS NULL OR v_md5 NOT IN ('ae7e66646077fca80f3bae2eb25eec2f', '0846f45c83bb12201ee55d6cd4f6546c') THEN
+  IF v_md5 IS NULL OR v_md5 NOT IN ('713a093f302de77d7bd3eba70e0d3f94', '0846f45c83bb12201ee55d6cd4f6546c') THEN
     RAISE EXCEPTION 'get_user_garage(uuid) has a body this undo was not written from (md5 %)', coalesce(v_md5, 'missing');
   END IF;
 END $guard$;

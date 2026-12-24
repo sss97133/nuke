@@ -2,17 +2,20 @@
 --
 -- Defect: the "documenting" branch walks (user_id, created_at) and visits the row of each recent photo to learn whether it is filed on
 --   a vehicle. For the measured owner 6,054 of 6,561 rows were not, so 4,633 table pages were touched to keep 507 photos on 8 cars.
--- Change: idx_vehicle_images_user_sync already carries vehicle_id and created_at. The cars come from that index alone, then the newest
---   photo that is not superseded is read per car through idx_vehicle_images_created_at (vehicle_id, created_at DESC).
+-- Change: idx_vehicle_images_user_sync already carries vehicle_id and created_at. The cars, with this account's newest photo time on
+--   each, come from that index alone. The newest photo that is not superseded is then read per car through
+--   idx_vehicle_images_created_at, starting at that time, so newer photos from other accounts on the same car are not read.
 --   Rows, order, columns, language, volatility, security, settings, owner and grants stay. No index and no table is changed.
 -- Measured on production 2026-12-24, read only, EXPLAIN (ANALYZE, BUFFERS), generic plan, whole function body, all pages in memory:
---   that owner                          8,603 blocks -> 5,305 (the branch 6,252 -> 2,954, of which 843 are heap fetches)
+--   that owner                          8,603 blocks -> 5,049 (the branch 6,252 -> 2,694, of which 853 are heap fetches)
 --   1,875 older photos, none recent       990 blocks -> 1,033: the index walk covers all of an account's photos, not 60 days of them
 --   other accounts and a stranger          37-53 blocks -> within 8 of that
---   time in memory                      no gain: median 17.5 ms -> 22.8 ms, fastest 15.2 ms -> 15.5 ms, 14 runs each
---   The gain is pages not read from disk. Each shape was seen cold once, on different date ranges, so that gain is an estimate:
---   old shape 4,033 pages read in 2,267 ms, new shape 2,358 pages read in 1,044 ms.
--- Same rows in the same order in one snapshot for every account with photos and an unknown id, each as itself and as a stranger.
+--   time in memory                      no gain: fastest of 14 runs 15.8 ms -> 14.8 ms, medians 22.7 and 29.1 ms, both noisy
+--   The gain is pages not read from disk, and it is an estimate: the old walk over two other 60-day ranges read 4,033 pages in 2.3 s
+--   and 4,208 pages in 2.5 s when they were not in memory; the new branch touches at most 2,694 in all.
+--   Heap fetches rise as this account's rows are updated between vacuums (every 10,000 dead rows; 9,804 when measured).
+-- Same rows in the same order in one snapshot for every account with photos and an unknown id, each as itself and as a stranger. The
+--   branch alone also agrees on four older date ranges, which hold superseded photos and ties on the newest time.
 -- Refuses a body it was not written from; a replay changes nothing.
 -- Undo: supabase/sql/revert_20261224234000_garage_photo_branch.sql
 -- Contract: supabase/sql/test_garage_photo_branch.sql
@@ -25,7 +28,7 @@ DO $guard$
 DECLARE v_md5 text;
 BEGIN
   SELECT md5(prosrc) INTO v_md5 FROM pg_proc WHERE oid = to_regprocedure('public.get_user_garage(uuid)');
-  IF v_md5 IS NULL OR v_md5 NOT IN ('0846f45c83bb12201ee55d6cd4f6546c', 'ae7e66646077fca80f3bae2eb25eec2f') THEN
+  IF v_md5 IS NULL OR v_md5 NOT IN ('0846f45c83bb12201ee55d6cd4f6546c', '713a093f302de77d7bd3eba70e0d3f94') THEN
     RAISE EXCEPTION 'get_user_garage(uuid) has a body this migration was not written from (md5 %)', coalesce(v_md5, 'missing');
   END IF;
 END $guard$;
@@ -45,9 +48,10 @@ BEGIN
   -- The vehicles this account filed a photo on in the last 60 days, from idx_vehicle_images_user_sync alone: most of an account's
   -- photos are not filed on a vehicle, and reading each one's row to learn that was most of this function's reads.
   recent AS MATERIALIZED (
-    SELECT DISTINCT vi.vehicle_id FROM vehicle_images vi
+    SELECT vi.vehicle_id, max(vi.created_at) newest FROM vehicle_images vi
       WHERE vi.user_id=p_user_id AND vi.vehicle_id IS NOT NULL AND vi.created_at >= now() - interval '60 days'
         AND (SELECT is_own FROM viewer)
+      GROUP BY vi.vehicle_id
   ),
   -- prec = precedence when one vehicle is reached by several routes (lower wins).
   --   1 owner | 2 previously_owned | 3 consigned (significant non-owner role) | 4 documenting (own photos / work in last 60d)
@@ -69,6 +73,7 @@ BEGIN
     UNION ALL SELECT r.vehicle_id, 4, p.created_at FROM recent r CROSS JOIN LATERAL (
       SELECT vi.created_at FROM vehicle_images vi
         WHERE vi.vehicle_id=r.vehicle_id AND vi.user_id=p_user_id AND vi.created_at >= now() - interval '60 days'
+          AND vi.created_at <= r.newest -- start at this account's own newest photo, past newer ones from other accounts
           AND coalesce(vi.is_superseded,false)=false
         ORDER BY vi.created_at DESC LIMIT 1) p
     UNION ALL SELECT ws.vehicle_id, 4, max(ws.session_date)::timestamptz FROM work_sessions ws

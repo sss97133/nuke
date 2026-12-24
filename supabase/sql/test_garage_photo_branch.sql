@@ -141,18 +141,19 @@ BEGIN
     RAISE EXCEPTION 'grants, owner, settings, mode or signature changed: %', (SELECT jsonb_object_agg(stage, rest) FROM public.t_shape);
   END IF;
   SELECT string_agg(md5, ' ' ORDER BY stage) INTO v FROM public.t_shape;
-  IF v <> 'ae7e66646077fca80f3bae2eb25eec2f 0846f45c83bb12201ee55d6cd4f6546c ae7e66646077fca80f3bae2eb25eec2f' THEN RAISE EXCEPTION 'bodies: %', v; END IF;
+  IF v <> '713a093f302de77d7bd3eba70e0d3f94 0846f45c83bb12201ee55d6cd4f6546c 713a093f302de77d7bd3eba70e0d3f94' THEN RAISE EXCEPTION 'bodies: %', v; END IF;
   IF has_function_privilege('anon', 'public.get_user_garage(uuid)', 'EXECUTE') THEN RAISE EXCEPTION 'anon may call it'; END IF;
 END $$;
 
--- The car list needs no column outside the covering index, and the newest photo per car stops at one row.
+-- The car list needs no column outside the covering index; the newest photo per car starts at the account's own newest and stops at one row.
 VACUUM ANALYZE public.vehicle_images;
 DO $$
 DECLARE p text;
 BEGIN
   SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
   p := public.t_plan(replace(public.t_sources_sql(), 'p_user_id', quote_literal(public.u(1)) || '::uuid') || 'SELECT * FROM src');
-  IF p !~ 'Index Only Scan using idx_vehicle_images_user_sync' OR p !~ 'Limit\s+->  Index Scan using idx_vehicle_images_created_at' THEN
+  IF p !~ 'Index Only Scan using idx_vehicle_images_user_sync' OR p !~ 'Limit\s+->  Index Scan using idx_vehicle_images_created_at'
+     OR p !~ 'Index Cond: \([^\n]*created_at <= r\.newest' THEN
     RAISE EXCEPTION 'photo reads: %', (SELECT string_agg(l, E'\n') FROM regexp_split_to_table(p, E'\n') l WHERE l ~ 'vehicle_images|Limit');
   END IF;
 END $$;
