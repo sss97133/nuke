@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Land vessels heard around St Barth, their fixes and what is reported about them through the sanctioned
-public.island_land_vessel* writers (migration 20261224180000).
+public.island_land_vessel* writers (migrations 20261224180000 and 20261224200000).
 
   dotenvx run -q -- python3 -I scripts/island/land_stbarth_vessels.py <data_dir>              # new polls and tracks
   dotenvx run -q -- python3 -I scripts/island/land_stbarth_vessels.py <data_dir> --dry-run    # parse, count
@@ -10,7 +10,8 @@ public.island_land_vessel* writers (migration 20261224180000).
 <data_dir> is the private download folder (nothing from it is committed). Inputs, relative to it:
   sea/ais/polls.jsonl + sea/ais/raw/<box>_<stamp>.json.gz   hourly reads (ais_poll.py)
   sea/ais/tracks/<mmsi>_{recent,prior}.json.gz              archive of one vessel (ais_tracks.py)
-  yacht_owners/vessel_claims.csv                            imo, kind, value, wording, source_*, retracted_reason
+  yacht_owners/vessel_claims.csv                            imo or vessel_key, kind, value, wording, source_*, retracted_reason
+  yacht_owners/vessel_profiles.json                         one object per profile page, keys as island.vessel_profile
 Landed files are remembered in sea/ais/landed.txt (not used with --psql).
 
 From a track only the fixes near the island land, plus the one fix on each side of a run: that is what proves a
@@ -83,7 +84,7 @@ def track_rows(body, doc):
 
 def parse(data, done):
     ais = os.path.join(data, 'sea/ais')
-    docs, out = Docs(data), collections.OrderedDict(reads=[], vessels=[], positions=[], claims=[])
+    docs, out = Docs(data), collections.OrderedDict(reads=[], vessels=[], positions=[], claims=[], profiles=[])
     files, newest, last_fix = [], {}, {}
     with open(os.path.join(ais, 'polls.jsonl')) as f:
         polls = [json.loads(line) for line in f if line.strip()]
@@ -115,10 +116,15 @@ def parse(data, done):
     out['positions'] = list(last_fix.values())
     claims = os.path.join(data, 'yacht_owners/vessel_claims.csv')
     if os.path.exists(claims):
-        doc = docs.key('yacht_owners/vessel_claims.csv', 'Published claims about vessels, by IMO number')
+        doc = docs.key('yacht_owners/vessel_claims.csv', 'Published claims about vessels, by hull number')
         with open(claims, newline='') as f:
             for r in csv.DictReader(f):
                 out['claims'].append(dict({k: v or None for k, v in r.items()}, document_id=doc))
+    profiles = os.path.join(data, 'yacht_owners/vessel_profiles.json')
+    if os.path.exists(profiles):
+        doc = docs.key('yacht_owners/vessel_profiles.json', 'Facts read from published yacht profile pages')
+        with open(profiles) as f:
+            out['profiles'] = [dict(r, document_id=doc) for r in json.load(f)]
     return docs, out, files
 
 
@@ -144,7 +150,8 @@ def main():
         for o in v:
             o['document_id'] = ids.get(o['document_id'])
     for name, fn in (('reads', 'island_land_vessel_reads'), ('vessels', 'island_land_vessels'),
-                     ('positions', 'island_land_vessel_positions'), ('claims', 'island_land_vessel_claims')):
+                     ('positions', 'island_land_vessel_positions'), ('claims', 'island_land_vessel_claims'),
+                     ('profiles', 'island_land_vessel_profiles')):
         tot = collections.Counter()
         for b in batches(out[name], max_n=1000):
             tot.update(api.call(fn, b) or {})
