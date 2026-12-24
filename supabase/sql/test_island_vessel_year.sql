@@ -1,4 +1,4 @@
--- Contract: a yacht's days and seasons at St Barth (20261224234500). Run in a fresh database.
+-- Contract: a yacht's days and seasons at St Barth (20261224235100). Run in a fresh database.
 \set ON_ERROR_STOP on
 DO $$
 DECLARE r text;
@@ -22,7 +22,7 @@ SELECT NULL::timestamptz AS booking_event_landed_at, NULL::timestamptz AS calend
        NULL::timestamptz AS unit_observation_observed_at, NULL::timestamptz AS pulse_created_at, NULL::timestamptz AS fact_computed_at;
 \ir ../migrations/20261224180000_island_vessels.sql
 \ir ../migrations/20261224200000_island_vessel_profiles.sql
-\ir ../migrations/20261224234500_island_vessel_year.sql
+\ir ../migrations/20261224235100_island_vessel_year.sql
 
 BEGIN;
 CREATE TEMP TABLE doc AS SELECT gen_random_uuid() AS id;

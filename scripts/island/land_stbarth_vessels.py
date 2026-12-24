@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Land vessels heard around St Barth, their fixes and what is reported about them through the sanctioned
-public.island_land_vessel* writers (migrations 20261224180000, 20261224200000 and 20261224234500).
+public.island_land_vessel* writers (migrations 20261224180000, 20261224200000 and 20261224235100).
 
   dotenvx run -q -- python3 -I scripts/island/land_stbarth_vessels.py <data_dir>              # new polls and tracks
   dotenvx run -q -- python3 -I scripts/island/land_stbarth_vessels.py <data_dir> --dry-run    # parse, count
