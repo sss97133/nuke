@@ -28,7 +28,15 @@ const metrics = { exports: {} };
 vm.runInNewContext(compile(readFileSync(new URL('../supabase/functions/_shared/extractionMetrics.ts', import.meta.url), 'utf8')),
   { exports: metrics.exports, module: metrics, crypto: webcrypto, Date, console });
 
+const replyFirstSource = compile(readFileSync(new URL('../supabase/functions/_shared/replyFirst.ts', import.meta.url), 'utf8'));
+
 export function fixture(options = {}) {
+  // The runtime's keep-alive hook: tests hold the work and wait for it themselves.
+  const background = [], errors = [];
+  const reply = { exports: {} };
+  vm.runInNewContext(replyFirstSource, { exports: reply.exports, module: reply, Response,
+    console: { error: (...args) => { errors.push(args.map(String).join(' ')); } },
+    EdgeRuntime: { waitUntil: work => { background.push(work); } } });
   const feed = { id: '00000000-0000-4000-8000-000000000001', source_slug: 'bat', display_name: 'Synthetic feed',
     feed_url: 'https://source.invalid/feed', enabled: true, poll_interval_minutes: 60,
     search_criteria: { fetch_strategy: 'rss_direct_ingest' }, ...options.feed };
@@ -127,6 +135,7 @@ export function fixture(options = {}) {
     if (url.pathname === '/rest/v1/listing_feeds') {
       if (method === 'GET') {
         feedReadCount++;
+        await options.beforeFeedRead?.();
         if (options.feedReadFailureAt === feedReadCount) return Response.json({ code: 'FIXTURE', message: 'metadata unavailable' }, { status: 500 });
         let selected = feeds.filter(row => row.enabled);
         const source = url.searchParams.get('source_slug'), id = url.searchParams.get('id');
@@ -262,7 +271,7 @@ export function fixture(options = {}) {
       if (name.endsWith('/kslCards.ts')) return { parseKslSearchCards: () => [] };
       if (name === './cardPriority.ts') return cardPriority;
       if (name === './taste.ts') return taste;
-      if (name.endsWith('/cards.ts')) return { runCraigslistCards: async () => { throw new Error('unexpected card run'); } };
+      if (name.endsWith('/cards.ts')) return { runCraigslistCards: options.cards ?? (async () => { throw new Error('unexpected card run'); }) };
       if (name === './mccormick.ts') return { pollMcCormick: async () => { throw new Error('unexpected McCormick source'); } };
       if (name === './collectingCars.ts') return collectingCars;
       if (name === './collectingCarsHistory.ts') return ccHistory.exports;
@@ -270,7 +279,8 @@ export function fixture(options = {}) {
       if (name.endsWith('/yearFilter.ts')) return { splitByYear };
       if (name.endsWith('/firecrawlGate.ts')) return { firecrawlGate: () => ({ allow: async () => true, record: async () => {} }), ALLOWANCE_EXHAUSTED: 'allowance_deferred: test' };
       if (name.endsWith('/extractionMetrics.ts')) return metrics.exports;
-      if (name.endsWith('/writeGuard.ts')) return { requireWriteAuth: async () => null, requireAdminOrService: async () => null };
+      if (name.endsWith('/replyFirst.ts')) return reply.exports;
+      if (name.endsWith('/writeGuard.ts')) return { requireWriteAuth: async () => null, requireAdminOrService: async () => options.denied ?? null };
       if (name.endsWith('/supabaseKeys.ts')) return { projectSecretKey: () => 'synthetic-service-key' };
       if (name.endsWith('/normalizeVehicle.ts')) return { isGarbageMake: () => false };
       if (name.endsWith('/urlNormalization.ts')) return { extractCraigslistCanonicalUrls: () => [] };
@@ -280,7 +290,7 @@ export function fixture(options = {}) {
       throw new Error(`Unexpected feed import ${name}`);
     },
   });
-  return { calls, stored, queued, snapshots, targets, db, feed, advance,
+  return { background, errors, calls, stored, queued, snapshots, targets, db, feed, advance,
     async poll() { return module.exports.pollFirecrawlHtmlFeed(db, feed, ledger.createIntakeBudget(ledger.intakeThrottle({}), Date.now())); },
     async request(body = {}) { const response = await serve(new Request('https://fixture.invalid/poll-listing-feeds', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -1413,4 +1423,50 @@ test('native non-car classification is retained as skipped and does not refetch 
  assert.equal(row.vehicle_id,null); assert.equal(row.error_message,null); assert.equal(row.next_attempt_at,null); assert.equal(row.failure_category,null);
  const calls=f.calls.filter(c=>c.path==='/functions/v1/ingest'&&c.method==='POST').length;
  await f.poll(); assert.equal(f.calls.filter(c=>c.path==='/functions/v1/ingest'&&c.method==='POST').length,calls);
+});
+
+test('background: 202 names the open receipt before any feed is read, then the run closes it as completed', async () => {
+  let release; const held = new Promise(resolve => { release = resolve; });
+  const f = fixture({ beforeFeedRead: () => held }), result = await f.request({ background: true });
+  assert.equal(result.status, 202);
+  assert.deepEqual(Object.keys(result.body).sort(), ['accepted', 'background', 'receipt_id', 'success']);
+  assert.equal(f.stored.get(result.body.receipt_id).status, 'running');
+  assert.equal(f.calls.filter(c => c.path === '/feed' || c.path === '/functions/v1/ingest').length, 0);
+  assert.equal(f.background.length, 1);
+  release(); await f.background[0];
+  assert.equal(f.stored.get(result.body.receipt_id).status, 'completed');
+  assert.equal(f.calls.filter(c => c.path === '/functions/v1/ingest').length, 1);
+  assert.deepEqual(f.errors, []);
+});
+test('background: a failure after the 202 closes the receipt as failed and is logged', async () => {
+  const f = fixture({ feedReadFailureAt: 1 }), result = await f.request({ background: true });
+  assert.equal(result.status, 202);
+  await f.background[0];
+  const run = f.stored.get(result.body.receipt_id);
+  assert.equal(run.status, 'failed'); assert(JSON.stringify(run).includes('worker_failed'));
+  assert.equal(f.errors.length, 1); assert(f.errors[0].startsWith('[background-run] failed after 202 poll-listing-feeds HTTP 500: '));
+});
+test('background: what fails before the run is on record still answers 500, and a refused caller is still refused', async () => {
+  for (const [options, body] of [[{}, { batch_size: 101 }], [{ runInsertError: true }, {}]]) {
+    const f = fixture(options), result = await f.request({ ...body, background: true });
+    assert.equal(result.status, 500); assert.equal(result.body.success, false); assert.equal(f.background.length, 0);
+  }
+  const f = fixture({ denied: Response.json({ error: 'refused' }, { status: 403 }) });
+  assert.equal((await f.request({ background: true })).status, 403);
+  assert.equal(f.background.length, 0); assert.equal(f.calls.length, 0);
+});
+test('without background: true the caller gets the full answer and nothing is left running', async () => {
+  for (const body of [{}, { background: false }, { background: 'true' }, { background: 1 }]) {
+    const f = fixture(), result = await f.request(body);
+    assert.equal(result.status, 200); assert.equal(f.background.length, 0);
+    assert.equal(result.body.feeds_selected, 1); assert.equal(result.body.results.length, 1);
+    assert.equal(f.stored.get(result.body.receipt_id).status, 'completed');
+  }
+  const f = fixture({ feedReadFailureAt: 1 }), result = await f.request();
+  assert.equal(result.status, 500); assert.equal([...f.stored.values()][0].status, 'failed');
+});
+test('the cards action has no receipt, so it answers when done even with the flag', async () => {
+  const f = fixture({ cards: async () => ({ status: 'ok', landed: 3 }) }), result = await f.request({ action: 'cards', background: true });
+  assert.equal(result.status, 200); assert.deepEqual(result.body, { status: 'ok', landed: 3 });
+  assert.equal(f.background.length, 0); assert.equal(f.stored.size, 0);
 });

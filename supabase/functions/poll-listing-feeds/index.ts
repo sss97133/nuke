@@ -13,6 +13,7 @@
  *   { "feed_id": "uuid" }      -- poll a specific feed
  *   { "batch_size": 10 }       -- how many feeds to poll (default: 10)
  *   { "force": true }          -- ignore poll interval, poll now
+ *   { "background": true }     -- answer 202 with the receipt_id once the run is on record, then poll
  *
  * Fetch strategies:
  *   - Default: fetch feed_url directly and parse RSS/Atom XML.
@@ -34,6 +35,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { firecrawlGate, ALLOWANCE_EXHAUSTED } from "../_shared/firecrawlGate.ts";
+import { replyFirst, wantsBackground } from "../_shared/replyFirst.ts";
 import { archiveFetch, isAwsWafChallengeHtml, isGarbageHtml } from "../_shared/archiveFetch.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
 import { readGatewayBrowserCapture } from "../_shared/gatewayCapture.ts";
@@ -1274,7 +1276,6 @@ Deno.serve(async (req) => {
   }
 
   const startTime = Date.now();
-  let runReceipt: Awaited<ReturnType<typeof createIntakeRunReceipt>> | undefined;
 
   try {
     const supabase = createClient(
@@ -1330,7 +1331,28 @@ Deno.serve(async (req) => {
     if (!Number.isInteger(batchSize) || batchSize < 0 || batchSize > 100) throw new Error("batch_size must be an integer from 0 to 100");
     batchSize = Math.min(batchSize, throttle.max_feeds);
     const budget = createIntakeBudget(throttle, startTime);
-    runReceipt = await createIntakeRunReceipt(supabase, startTime);
+    const runReceipt = await createIntakeRunReceipt(supabase, startTime);
+    const work = () => pollFeeds({ supabase, startTime, throttle, budget, runReceipt, batchSize, source, excludeSource, feedId, force });
+    // {"background": true}: the run is on record, so answer now; pollFeeds closes that receipt either way.
+    if (wantsBackground(body)) {
+      return await replyFirst("poll-listing-feeds", work, { receipt_id: runReceipt.id }, corsHeaders);
+    }
+    return await work();
+  } catch (error: any) {
+    return await failedAnswer(error);
+  }
+});
+
+// ─── One run ───────────────────────────────────────────────────────
+
+type RunReceipt = Awaited<ReturnType<typeof createIntakeRunReceipt>>;
+
+/** One polling run, from its open receipt to its answer. Never throws: a failure closes the receipt as failed. */
+async function pollFeeds({ supabase, startTime, throttle, budget, runReceipt, batchSize, source, excludeSource, feedId, force }: {
+  supabase: any; startTime: number; throttle: ReturnType<typeof intakeThrottle>; budget: ReturnType<typeof createIntakeBudget>;
+  runReceipt: RunReceipt; batchSize: number; source: string | null; excludeSource: string | null; feedId: string | null; force: boolean;
+}): Promise<Response> {
+  try {
     if (!throttle.enabled || batchSize === 0 || throttle.max_ingests === 0) {
       await runReceipt.select([], true, throttle);
       await runReceipt.finish('throttled', 'controls_zero');
@@ -1702,17 +1724,22 @@ Deno.serve(async (req) => {
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (error: any) {
-    if (runReceipt) {
-      try { await runReceipt.finish('failed', 'worker_failed'); }
-      catch { console.error('[poll-feeds] intake progress unavailable; source work stopped'); }
-    }
-    console.error("[poll-feeds] Error:", error);
-    return new Response(
-      JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-    );
+    return await failedAnswer(error, runReceipt);
   }
-});
+}
+
+/** The 500 answer for a failed request; a run already on record is closed as failed first. */
+async function failedAnswer(error: unknown, runReceipt?: RunReceipt): Promise<Response> {
+  if (runReceipt) {
+    try { await runReceipt.finish('failed', 'worker_failed'); }
+    catch { console.error('[poll-feeds] intake progress unavailable; source work stopped'); }
+  }
+  console.error("[poll-feeds] Error:", error);
+  return new Response(
+    JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }),
+    {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    }
+  );
+}

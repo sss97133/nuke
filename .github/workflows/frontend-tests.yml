@@ -768,6 +768,10 @@ jobs:
           deno-version: v2.x
       - name: Verify the poller ledger. Complete means data landed, and failed rows retry on a schedule
         run: deno test --allow-read supabase/functions/poll-listing-feeds/ledger.test.ts supabase/functions/poll-listing-feeds/kslCards.test.ts supabase/functions/poll-listing-feeds/yearFilter.test.ts supabase/functions/poll-listing-feeds/collectingCars.test.ts
+      - name: Verify a background call answers 202 first, does the same work after, and never loses a failure
+        run: |
+          deno test --node-modules-dir=none supabase/functions/_shared/replyFirst.test.ts
+          deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/extract-bonhams-typesense/background.test.ts
       - name: Verify Craigslist public fetch stops access denials without a renderer or immediate retry
         run: |
           deno test supabase/functions/poll-listing-feeds/feedFetch.test.ts

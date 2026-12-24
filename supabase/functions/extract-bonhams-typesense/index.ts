@@ -53,6 +53,7 @@ import { parseBonhamsSpecs } from "../extract-bonhams/specBlock.ts";
 import { statedLot } from "../extract-bonhams/statedLot.ts";
 import { extractBonhamsHighlights, isBonhamsNonVehicleLot, parseSellerAssessment } from "../extract-bonhams/lotPage.ts";
 import { archiveFetch } from "../_shared/archiveFetch.ts";
+import { replyFirst, wantsBackground } from "../_shared/replyFirst.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { ART_DEPARTMENTS, ART_LOT_METHOD, artDepartmentFilter, artLotFromDoc, assetTypeForDepartment } from "./artLot.ts";
@@ -381,6 +382,12 @@ function lotToExtraction(doc: BonhamsDoc, ctx: LandContext): Record<string, unkn
 
 // ─── HTTP handler ─────────────────────────────────────────────────────────────
 
+const MODES = ["departments", "art_census", "art_land", "car_census", "stats", "land", "reland", "sale_roster", "upcoming", "settle", "search", "ingest", "archive"];
+
+function unknownMode(mode: unknown): Response {
+  return okJson({ success: false, error: `Unknown mode: ${mode}. Use "search", "ingest", "archive", "land" or "stats".` }, 400);
+}
+
 Deno.serve(async (req) => {
   // Writes are never anonymous: service key, signed-in user, or nothing (P0.2, 2026-09-27).
   const denied = await requireWriteAuth(req);
@@ -392,8 +399,20 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  // Read before any answer goes out: the request may not be readable afterwards.
+  const body = await req.json().catch(() => ({}));
+  const authorization = req.headers.get("authorization") ?? "";
+  // {"background": true}: answer 202, then run the mode. This function has no run receipt; a failure after the 202 is logged.
+  if (wantsBackground(body)) {
+    const { mode = "search" } = body;
+    if (!MODES.includes(mode)) return unknownMode(mode);
+    return await replyFirst("extract-bonhams-typesense", () => runMode(body, authorization), { mode }, corsHeaders);
+  }
+  return await runMode(body, authorization);
+});
+
+async function runMode(body: any, authorization: string): Promise<Response> {
   try {
-    const body = await req.json().catch(() => ({}));
     const {
       mode = "search",
       query = "*",
@@ -727,7 +746,7 @@ Deno.serve(async (req) => {
       for (let i = 0; i < lots.length; i += 50) {
         const landRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/extract-bonhams`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: req.headers.get("authorization") ?? "" },
+          headers: { "Content-Type": "application/json", Authorization: authorization },
           body: JSON.stringify({ action: "land_lots", lots: lots.slice(i, i + 50), observed_at: observedAt }),
         });
         landOk = landOk && landRes.ok;
@@ -769,7 +788,7 @@ Deno.serve(async (req) => {
       const lots = found.filter((h) => h.document?.title).map((h) => lotToExtraction(h.document, { observedAt }));
       const landRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/extract-bonhams`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: req.headers.get("authorization") ?? "" },
+        headers: { "Content-Type": "application/json", Authorization: authorization },
         body: JSON.stringify({ action: "land_lots", lots, observed_at: observedAt }),
       });
       return okJson({ success: landRes.ok, mode: "reland", asked: ids.length, found: found.length, lander: await landRes.json().catch(() => ({ error: `HTTP ${landRes.status}` })) });
@@ -897,7 +916,7 @@ Deno.serve(async (req) => {
       for (let i = 0; i < lots.length; i += 50) {
         const landRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/extract-bonhams`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: req.headers.get("authorization") ?? "" },
+          headers: { "Content-Type": "application/json", Authorization: authorization },
           body: JSON.stringify({ action: "land_lots", lots: lots.slice(i, i + 50), observed_at: observedAt }),
         });
         reports.push(await landRes.json().catch(() => ({ error: `HTTP ${landRes.status}` })));
@@ -979,7 +998,7 @@ Deno.serve(async (req) => {
       for (let i = 0; i < lots.length; i += 50) {
         const landRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/extract-bonhams`, { // guardrail-allow: raw-fetch (own lander, not a page)
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: req.headers.get("authorization") ?? "" },
+          headers: { "Content-Type": "application/json", Authorization: authorization },
           body: JSON.stringify({ action: "land_lots", lots: lots.slice(i, i + 50), observed_at: observedAt }),
         });
         lander.push(await landRes.json().catch(() => ({ error: `HTTP ${landRes.status}` })));
@@ -1264,11 +1283,11 @@ Deno.serve(async (req) => {
       });
     }
 
-    return okJson({ success: false, error: `Unknown mode: ${mode}. Use "search", "ingest", "archive", "land" or "stats".` }, 400);
+    return unknownMode(mode);
 
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unknown error";
     console.error("[bonhams-typesense] Fatal error:", message);
     return okJson({ success: false, error: message }, 500);
   }
-});
+}
