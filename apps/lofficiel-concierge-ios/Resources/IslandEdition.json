@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "checked": "2026-12-16",
-  "revision": 2026121603,
+  "checked": "2026-12-24",
+  "revision": 2026122406,
   "cover": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-81.jpg",
   "bay": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-87.jpg",
   "places": [
@@ -13,7 +13,8 @@
       "latitude": 17.903466,
       "longitude": -62.833249,
       "address": "Saint-Jean Bay",
-      "mapSource": "https://www.gypsea-stbarth.com/contact"
+      "mapSource": "https://www.gypsea-stbarth.com/contact",
+      "instagram": "gypsea_stbarth"
     },
     {
       "id": "hotel",
@@ -23,7 +24,8 @@
       "latitude": 17.91627,
       "longitude": -62.8628,
       "address": "Colombier Hill",
-      "mapSource": "https://www.gypsea-stbarth.com/contact"
+      "mapSource": "https://www.gypsea-stbarth.com/contact",
+      "instagram": "gypsea_stbarth"
     },
     {
       "id": "nikki",
@@ -33,7 +35,8 @@
       "latitude": 17.902611,
       "longitude": -62.835139,
       "address": "Baie de Saint-Jean",
-      "mapSource": "https://nikkibeach.com/saint-barth/"
+      "mapSource": "https://nikkibeach.com/saint-barth/",
+      "instagram": "nikkibeachsaintbarth"
     },
     {
       "id": "toiny",
@@ -43,7 +46,8 @@
       "latitude": 17.89968,
       "longitude": -62.79783,
       "address": "Anse de Toiny",
-      "mapSource": "https://letoiny.com/"
+      "mapSource": "https://letoiny.com/",
+      "instagram": "hotelletoinystbarth"
     },
     {
       "id": "nao",
@@ -53,7 +57,8 @@
       "latitude": 17.90333,
       "longitude": -62.83866,
       "address": "Baie de Saint-Jean",
-      "mapSource": "https://www.directory-saintbarth.com/en/card/nao-beach"
+      "mapSource": "https://www.directory-saintbarth.com/en/card/nao-beach",
+      "instagram": "naobeachstbarths"
     },
     {
       "id": "pearl",
@@ -122,7 +127,8 @@
       "latitude": 17.895157,
       "longitude": -62.849307,
       "address": "24 rue Samuel Fahlberg, Gustavia",
-      "mapSource": "https://bagatelle.com/venues/st-barths/contact/"
+      "mapSource": "https://bagatelle.com/venues/st-barths/contact/",
+      "instagram": "bagatellestbarths"
     },
     {
       "id": "petite",
@@ -132,7 +138,8 @@
       "latitude": 17.895863,
       "longitude": -62.848636,
       "address": "Rue du Bord de Mer, Gustavia",
-      "mapSource": "https://www.restaurant-lapetiteplage.com/saint-barthelemy/saint-barth-mentions-legales"
+      "mapSource": "https://www.restaurant-lapetiteplage.com/saint-barthelemy/saint-barth-mentions-legales",
+      "instagram": "lapetiteplagestbarthelemy"
     },
     {
       "id": "bonito",
@@ -142,7 +149,8 @@
       "latitude": 17.8955719,
       "longitude": -62.847434,
       "address": "Rue Lubin Brin, Gustavia",
-      "mapSource": "https://www.bonitosbh.com/"
+      "mapSource": "https://www.bonitosbh.com/",
+      "instagram": "bonitostbarth"
     },
     {
       "id": "beefbar",
@@ -152,7 +160,8 @@
       "latitude": 17.8943052,
       "longitude": -62.8472927,
       "address": "Fouquet’s, rue des Normands, Gustavia",
-      "mapSource": "https://www.hotelsbarriere.com/en/collection-fouquet-s/saint-barth/restaurants-and-bars/beefbar"
+      "mapSource": "https://www.hotelsbarriere.com/en/collection-fouquet-s/saint-barth/restaurants-and-bars/beefbar",
+      "instagram": "beefbar_stbarth"
     },
     {
       "id": "pres",
@@ -162,7 +171,8 @@
       "latitude": 17.8965501,
       "longitude": -62.8515885,
       "address": "33 rue Jeanne d’Arc, Gustavia",
-      "mapSource": "https://www.bardespres.com/saint-barth/"
+      "mapSource": "https://www.bardespres.com/saint-barth/",
+      "instagram": "bardespres.stbarth"
     },
     {
       "id": "sella",
@@ -172,7 +182,8 @@
       "latitude": 17.9049409,
       "longitude": -62.8534108,
       "address": "Plage de Public",
-      "mapSource": "https://sellasaintbarth.com/en/"
+      "mapSource": "https://sellasaintbarth.com/en/",
+      "instagram": "sellastbarth"
     },
     {
       "id": "guerite",
@@ -201,7 +212,8 @@
       "address": "1 rue Jeanne d’Arc, Gustavia",
       "latitude": 17.895806,
       "longitude": -62.850556,
-      "mapSource": "https://www.openstreetmap.org/way/1315482819"
+      "mapSource": "https://www.openstreetmap.org/way/1315482819",
+      "instagram": "lecafestbarth"
     },
     {
       "id": "museum",
@@ -211,13 +223,15 @@
       "latitude": 17.898265,
       "longitude": -62.852138,
       "address": "2 rue de Pitea, La Pointe, Gustavia",
-      "mapSource": "https://museesstbarth.com/fr/page/wall-house-index"
+      "mapSource": "https://museesstbarth.com/fr/page/wall-house-index",
+      "instagram": "musee_wallhouse"
     },
     {
       "id": "space",
       "name": "Space Gallery",
       "area": "Gustavia",
-      "address": "Carré d’Or, Gustavia"
+      "address": "Carré d’Or, Gustavia",
+      "instagram": "spacegallerystbarth"
     },
     {
       "id": "cave",
@@ -226,7 +240,8 @@
       "address": "5 rue du Bord de Mer, Gustavia",
       "latitude": 17.896983,
       "longitude": -62.849146,
-      "mapSource": "https://st-barth.shop/en/commerces/19-52-la-cave-du-port-franc"
+      "mapSource": "https://st-barth.shop/en/commerces/19-52-la-cave-du-port-franc",
+      "instagram": "lacaveduportfranc"
     },
     {
       "id": "sail",
@@ -235,7 +250,8 @@
       "address": "Plage de Public, Saint-Barthélemy",
       "latitude": 17.9035,
       "longitude": -62.852525,
-      "mapSource": "https://www.saint-barths.com/en/places/activities/saint-barth-yacht-club"
+      "mapSource": "https://www.saint-barths.com/en/places/activities/saint-barth-yacht-club",
+      "instagram": "saintbarthyachtclub"
     },
     {
       "id": "guanahani",
@@ -251,13 +267,15 @@
       "name": "Barry Club",
       "area": "Gustavia",
       "orgId": "162ba8e0-f587-400b-9e74-7c4998b80fe7",
-      "address": "2 rue des Dinzey, Gustavia"
+      "address": "2 rue des Dinzey, Gustavia",
+      "instagram": "barrystbarth"
     },
     {
       "id": "barry-roof",
       "name": "Barry Rooftop",
       "area": "Gustavia",
-      "address": "2 rue des Dinzey, Gustavia"
+      "address": "2 rue des Dinzey, Gustavia",
+      "instagram": "barrystbarth"
     },
     {
       "id": "pablo",
@@ -267,7 +285,8 @@
       "latitude": 17.8965314,
       "longitude": -62.8487898,
       "address": "15 rue du Bord de Mer, Gustavia",
-      "mapSource": "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+      "mapSource": "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/",
+      "instagram": "pablo.saint.barth"
     },
     {
       "id": "parade",
@@ -319,7 +338,8 @@
       "name": "Abyss at Le Barthélemy",
       "area": "Grand Cul-de-Sac",
       "address": "Le Barthélemy Hotel & Spa, Grand Cul-de-Sac",
-      "orgId": "c6904a66-405b-41c8-af76-b77d6b3fe4af"
+      "orgId": "c6904a66-405b-41c8-af76-b77d6b3fe4af",
+      "instagram": "lebarthelemy_stbarth"
     },
     {
       "id": "cine-ajoe",
@@ -355,6 +375,11 @@
       "latitude": 17.902039,
       "longitude": -62.846198,
       "mapSource": "https://st-barth.shop/fr/evenements/rencontre-du-pere-noel-et-marche-de-noel-e1b2e5da"
+    },
+    {
+      "id": "nao-riviera",
+      "name": "NAŌ Riviera",
+      "area": "Saint-Jean"
     }
   ],
   "programmes": [
@@ -553,7 +578,7 @@
       "price": 85,
       "start": "11:00",
       "take": "A long family brunch above the bay.",
-      "checked": "2026-12-16",
+      "checked": "2026-12-24",
       "priceNote": "Includes a hot drink and a juice. Brunch is separate from the Day Spa and Day Pass offers."
     },
     {
@@ -695,8 +720,7 @@
         "2026-12-30",
         "2026-12-31",
         "2027-01-02",
-        "2027-01-03",
-        "2027-01-04"
+        "2027-01-03"
       ],
       "period": "day",
       "tags": [
@@ -718,7 +742,7 @@
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "mosimann",
@@ -735,14 +759,23 @@
       ],
       "description": "A two-hour afternoon set on Saint-Jean Beach. It overlaps the wider Black Coffee programme at Gyp Sea.",
       "source": "https://nikkibeach.com/saint-barth/happenings/",
-      "start": "16:00",
-      "end": "18:00",
+      "start": "16:30",
+      "end": "18:30",
       "take": "Two hours by the sea, then on to dinner.",
       "host": {
         "name": "Nikki Beach",
         "instagram": "nikkibeachsaintbarth"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Mosimann",
+          "instagram": "mosimann",
+          "followers": 2000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/mosimann/"
+        }
+      ]
     },
     {
       "id": "new-year-lunch",
@@ -796,7 +829,16 @@
         "https://www.gypsea-stbarth.com/news-agenda/whomadewho-super-island"
       ],
       "take": "Open the week with a hybrid set on the sand.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "WhoMadeWho",
+          "instagram": "whomadewho",
+          "followers": 356000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/whomadewho/"
+        }
+      ]
     },
     {
       "id": "super-black-coffee",
@@ -822,7 +864,16 @@
         "https://www.gypsea-stbarth.com/news-agenda/black-coffee-super-island"
       ],
       "take": "Deep house in daylight.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Black Coffee",
+          "instagram": "realblackcoffee",
+          "followers": 5000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/realblackcoffee/"
+        }
+      ]
     },
     {
       "id": "super-fisher",
@@ -847,7 +898,16 @@
         "https://www.gypsea-stbarth.com/news-agenda/fisher-super-island"
       ],
       "take": "Give the afternoon over to dancing.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "FISHER",
+          "instagram": "followthefishtv",
+          "followers": 3000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/followthefishtv/"
+        }
+      ]
     },
     {
       "id": "super-dj-tennis-kaz-james",
@@ -872,7 +932,23 @@
         "https://www.gypsea-stbarth.com/news-agenda/dj-tennis-kaz-james-super-island"
       ],
       "take": "Two DJs, back to back before the big night.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Kaz James",
+          "instagram": "kazjames",
+          "followers": 88000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/kazjames/"
+        },
+        {
+          "name": "DJ Tennis",
+          "instagram": "djtennis",
+          "followers": 209000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/djtennis/"
+        }
+      ]
     },
     {
       "id": "super-peggy-gou",
@@ -889,7 +965,7 @@
         "disco",
         "celebration"
       ],
-      "description": "House, disco and techno for a group that wants to spend New Year’s Eve dancing on Saint-Jean Bay.",
+      "description": "House, disco and techno for a group that wants to spend New Year’s Eve dancing on Saint-Jean Bay. Most table areas showed as sold out online on 24 December. Ask what is left.",
       "source": "https://superisland.fr/artist/peggy-gou",
       "start": "20:00",
       "minTable": 4,
@@ -898,7 +974,16 @@
         "https://www.gypsea-stbarth.com/news-agenda/peggy-gou-super-island"
       ],
       "take": "Dance into January.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Peggy Gou",
+          "instagram": "peggygou_",
+          "followers": 5000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/peggygou_/"
+        }
+      ]
     },
     {
       "id": "super-moojo-villanova-matteo-diop",
@@ -923,7 +1008,30 @@
         "https://www.gypsea-stbarth.com/news-agenda/moojo-villanova-matteo-diop-super-island"
       ],
       "take": "For the friends still keen to dance on the first.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-15",
+      "artists": [
+        {
+          "name": "Moojo",
+          "instagram": "moojo.ofc",
+          "followers": 77000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/moojo.ofc/"
+        },
+        {
+          "name": "Villanova",
+          "instagram": "villanova_music",
+          "followers": 48000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/villanova_music/"
+        },
+        {
+          "name": "Matteo Diop",
+          "instagram": "matteodiop",
+          "followers": 12000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/matteodiop/"
+        }
+      ]
     },
     {
       "id": "super-miguelle-tons",
@@ -948,7 +1056,16 @@
         "https://www.gypsea-stbarth.com/news-agenda/miguelle-tons-super-island"
       ],
       "take": "One last afternoon on the festival beach.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-15",
+      "artists": [
+        {
+          "name": "Miguelle & Tons",
+          "instagram": "miguelleandtons",
+          "followers": 76000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/miguelleandtons/"
+        }
+      ]
     },
     {
       "id": "toiny-nye",
@@ -985,7 +1102,7 @@
         "name": "Le Toiny",
         "instagram": "hotelletoinystbarth"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "nikki-nye",
@@ -1033,7 +1150,16 @@
         "url": "https://nikkibeach.com/saint-barth/wp-content/uploads/sites/5/2026/10/STB-NYE-MENU-IG-STORY.pdf",
         "checked": "2026-12-15"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "HUGEL",
+          "instagram": "hugelthug",
+          "followers": 3000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/hugelthug/"
+        }
+      ]
     },
     {
       "id": "no-chichi",
@@ -1059,7 +1185,7 @@
         "url": "https://www.pearlbeachstbarth.com/s/PEARL-2027-New-Year.pdf",
         "checked": "2026-12-15"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "music-festival-8",
@@ -1388,7 +1514,7 @@
       "article": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
       "articleTitle": "Drawing, Matter and Gravity · Coco Dolle",
       "take": "Read our interview, then see Venet on paper.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "venet-week",
@@ -1442,7 +1568,7 @@
       "article": "https://www.lofficielstbarth.com/art/bernar-venet-drawing-matter-and-gravity",
       "articleTitle": "Drawing, Matter and Gravity · Coco Dolle",
       "take": "Read our interview, then see Venet on paper.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "space-winter",
@@ -1492,7 +1618,7 @@
         "https://spacegallerystbarth.com/contact"
       ],
       "take": "Slip in between stops in Carré d’Or.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "space-opening",
@@ -1512,7 +1638,7 @@
       "end": "20:00",
       "noTable": true,
       "take": "Start the evening with the winter show.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "bonito",
@@ -1568,7 +1694,49 @@
         "name": "Bonito",
         "instagram": "bonitostbarth"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "notes": [
+        {
+          "day": "2026-12-26",
+          "checked": "2026-12-24",
+          "name": "Bonito",
+          "instagram": "bonitostbarth",
+          "source": "https://stbarthexperience.com/events/bonito-festive-season",
+          "detail": "Reported line-up: live Cuban music, Al Sax and Chesster. Music times not published."
+        },
+        {
+          "day": "2026-12-27",
+          "checked": "2026-12-24",
+          "name": "Bonito",
+          "instagram": "bonitostbarth",
+          "source": "https://stbarthexperience.com/events/bonito-festive-season",
+          "detail": "Reported line-up: Cuban music, Al Sax and Sushupe. Music times not published."
+        },
+        {
+          "day": "2026-12-28",
+          "checked": "2026-12-24",
+          "name": "Bonito",
+          "instagram": "bonitostbarth",
+          "source": "https://stbarthexperience.com/events/bonito-festive-season",
+          "detail": "Reported line-up: an international guest, not yet named. Music times not published."
+        },
+        {
+          "day": "2026-12-29",
+          "checked": "2026-12-24",
+          "name": "Bonito",
+          "instagram": "bonitostbarth",
+          "source": "https://stbarthexperience.com/events/bonito-festive-season",
+          "detail": "Reported line-up: Al Sax and Sushupe. Music times not published."
+        },
+        {
+          "day": "2026-12-30",
+          "checked": "2026-12-24",
+          "name": "Bonito",
+          "instagram": "bonitostbarth",
+          "source": "https://stbarthexperience.com/events/bonito-festive-season",
+          "detail": "Reported line-up: Al Sax and ChinoNegro. Music times not published."
+        }
+      ]
     },
     {
       "id": "ti-cabaret",
@@ -1616,7 +1784,7 @@
       "article": "https://www.lofficielstbarth.com/night/the-story-of-le-ti",
       "articleTitle": "The story of Le Ti",
       "take": "Stay after the show to dance.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "beefbar",
@@ -1697,7 +1865,7 @@
       "more": [
         "https://beefbar.com/st-barth/"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "beefbar-saturday",
@@ -1748,7 +1916,7 @@
       ],
       "occurrenceKey": "beefbar",
       "check": "Check sunset service with the hotel. Its Saturday timetable starts at 18:00.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "pres",
@@ -1798,7 +1966,7 @@
         "name": "Bar des Prés",
         "instagram": "bardespres.stbarth"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "zuma",
@@ -1852,7 +2020,7 @@
         "url": "https://www.zumarestaurant.com/en/saint-barth/menu",
         "checked": "2026-12-15"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "piano",
@@ -1921,7 +2089,7 @@
           }
         ]
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "zuma-nye",
@@ -1940,10 +2108,14 @@
       "description": "A DJ and live percussion accompany dinner in Gustavia. Ask the restaurant about the time and terms of each seating.",
       "source": "https://www.zumarestaurant.com/en/saint-barth/whats-on/new-years-eve-at-zuma-saint-barth",
       "more": [
-        "https://stbarthexperience.com/events/zuma-reveillon-du-nouvel-an"
+        "https://stbarthexperience.com/events/zuma-reveillon-du-nouvel-an",
+        "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up"
       ],
       "take": "A dinner with percussion and a DJ.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "price": 980,
+      "fromPrice": true,
+      "check": "The price comes from a 3 December report. Zuma has not published it."
     },
     {
       "id": "sail",
@@ -1971,7 +2143,7 @@
       ],
       "noTable": true,
       "take": "Watch from shore or ask the club about racing.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "guerite-guetta",
@@ -1991,9 +2163,22 @@
       "basis": "reported",
       "more": [
         "https://stbarthexperience.com/events/la-guerite-festival",
-        "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
+        "https://stbarthexperience.com/events/la-guerite-festival-david-guetta"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "16:00",
+      "end": "22:00",
+      "check": "The hours come from one local listing. Confirm them with the beach club.",
+      "artists": [
+        {
+          "name": "David Guetta",
+          "instagram": "davidguetta",
+          "followers": 12000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/davidguetta/"
+        }
+      ]
     },
     {
       "id": "guerite-adriatique",
@@ -2013,9 +2198,22 @@
       "basis": "reported",
       "more": [
         "https://stbarthexperience.com/events/la-guerite-festival",
-        "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
+        "https://stbarthexperience.com/events/la-guerite-festival-adriatique"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "16:00",
+      "end": "22:00",
+      "check": "The hours come from one local listing. Confirm them with the beach club.",
+      "artists": [
+        {
+          "name": "Adriatique",
+          "instagram": "adriatique",
+          "followers": 1000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/adriatique/"
+        }
+      ]
     },
     {
       "id": "guerite-anotr",
@@ -2035,9 +2233,22 @@
       "basis": "reported",
       "more": [
         "https://stbarthexperience.com/events/la-guerite-festival",
-        "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
+        "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
+        "https://stbarthexperience.com/events/la-guerite-festival-anotr"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "16:00",
+      "end": "22:00",
+      "check": "The hours come from one local listing. Confirm them with the beach club.",
+      "artists": [
+        {
+          "name": "ANOTR",
+          "instagram": "anotr",
+          "followers": 694000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/anotr/"
+        }
+      ]
     },
     {
       "id": "guerite-rufus",
@@ -2046,7 +2257,7 @@
       "days": [
         "2026-12-31"
       ],
-      "period": "unknown",
+      "period": "evening",
       "tags": [
         "music",
         "dance",
@@ -2061,7 +2272,28 @@
         "https://stbarthexperience.com/events/la-guerite-festival",
         "https://rufusdusol.com/djsets"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "20:30",
+      "steps": [
+        [
+          "20:30",
+          "Dinner"
+        ],
+        [
+          "23:00",
+          "Club tables"
+        ]
+      ],
+      "check": "The times come from a local listing. Another report has the DJ set from 21:00.",
+      "artists": [
+        {
+          "name": "RÜFÜS DU SOL",
+          "instagram": "rufusdusol",
+          "followers": 3000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/rufusdusol/"
+        }
+      ]
     },
     {
       "id": "guerite-carlita",
@@ -2112,7 +2344,16 @@
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Marten Lou",
+          "instagram": "martenlou",
+          "followers": 103000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/martenlou/"
+        }
+      ]
     },
     {
       "id": "nao-jamie-jones",
@@ -2141,7 +2382,16 @@
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Jamie Jones",
+          "instagram": "jamiejonesmusic",
+          "followers": 840000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/jamiejonesmusic/"
+        }
+      ]
     },
     {
       "id": "nao-martinez",
@@ -2170,7 +2420,16 @@
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "The Martinez Brothers",
+          "instagram": "themartinezbros",
+          "followers": 918000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/themartinezbros/"
+        }
+      ]
     },
     {
       "id": "nao-kaytranada",
@@ -2199,7 +2458,16 @@
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Kaytranada",
+          "instagram": "kaytranada",
+          "followers": 2000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/kaytranada/"
+        }
+      ]
     },
     {
       "id": "petite-cedric",
@@ -2250,7 +2518,16 @@
           }
         ]
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Cedric Gervais",
+          "instagram": "cedricgervais",
+          "followers": 480000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/cedricgervais/"
+        }
+      ]
     },
     {
       "id": "petite-bedouin",
@@ -2301,7 +2578,16 @@
           }
         ]
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Bedouin",
+          "instagram": "bedouin_official",
+          "followers": 258000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/bedouin_official/"
+        }
+      ]
     },
     {
       "id": "petite-elvis",
@@ -2352,7 +2638,16 @@
           }
         ]
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Elvis Guetta",
+          "instagram": "elvisguetta",
+          "followers": 136000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/elvisguetta/"
+        }
+      ]
     },
     {
       "id": "petite-martinez",
@@ -2403,7 +2698,16 @@
           }
         ]
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "The Martinez Brothers",
+          "instagram": "themartinezbros",
+          "followers": 918000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/themartinezbros/"
+        }
+      ]
     },
     {
       "id": "petite-shimza",
@@ -2454,7 +2758,16 @@
           }
         ]
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Shimza",
+          "instagram": "shimza.dj",
+          "followers": 1000000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/shimza.dj/"
+        }
+      ]
     },
     {
       "id": "petite-massuma",
@@ -2487,7 +2800,18 @@
       },
       "check": "DJ set time unconfirmed.",
       "end": "02:00",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "price": 950,
+      "fromPrice": true,
+      "artists": [
+        {
+          "name": "Massuma",
+          "instagram": "massuma",
+          "followers": 53000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/massuma/"
+        }
+      ]
     },
     {
       "id": "petite-ruckus",
@@ -2538,7 +2862,16 @@
           }
         ]
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-15",
+      "artists": [
+        {
+          "name": "DJ Ruckus",
+          "instagram": "djruckusofficial",
+          "followers": 123000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/djruckusofficial/"
+        }
+      ]
     },
     {
       "id": "petite-arodes",
@@ -2589,7 +2922,16 @@
           }
         ]
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-15",
+      "artists": [
+        {
+          "name": "Arodes",
+          "instagram": "arodes_ofc",
+          "followers": 120000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/arodes_ofc/"
+        }
+      ]
     },
     {
       "id": "bagatelle-white",
@@ -2605,15 +2947,26 @@
         "music",
         "celebration"
       ],
-      "description": "Part of Bagatelle’s reported anniversary programme in Gustavia. Ask which dinner service includes the party.",
+      "description": "The Avener plays Bagatelle’s all-white “White After Christmas” night in Gustavia. Ask which dinner service includes the party.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
         "https://stbarthexperience.com/events/bagatelle-white-party",
-        "https://bagatelle.com/venues/st-barths/"
+        "https://bagatelle.com/venues/st-barths/",
+        "https://www.journaldesaintbarth.com/fr/actualites/culture-loisirs/hugel-david-guetta-black-coffee-la-bataille-des-dj-pour-la-festive-202612231638.html"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
-      "checked": "2026-12-15"
+      "check": "Another report gives 19:00. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-24",
+      "start": "19:30",
+      "artists": [
+        {
+          "name": "The Avener",
+          "instagram": "theavenermusic",
+          "followers": 53000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/theavenermusic/"
+        }
+      ]
     },
     {
       "id": "bagatelle-jack",
@@ -2636,8 +2989,18 @@
         "https://stbarthexperience.com/events/bagatelle-jack-e",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
-      "checked": "2026-12-15"
+      "check": "Another report gives 19:00. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-24",
+      "start": "19:30",
+      "artists": [
+        {
+          "name": "Jack-E",
+          "instagram": "djjack.e",
+          "followers": 40000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/djjack.e/"
+        }
+      ]
     },
     {
       "id": "bagatelle-nico",
@@ -2660,8 +3023,9 @@
         "https://stbarthexperience.com/events/bagatelle-nico-bernardini",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
-      "checked": "2026-12-15"
+      "check": "Another report gives 19:00. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-24",
+      "start": "19:30"
     },
     {
       "id": "bagatelle-greg",
@@ -2684,8 +3048,18 @@
         "https://stbarthexperience.com/events/bagatelle-greg-cerrone",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
-      "checked": "2026-12-15"
+      "check": "Another report gives 19:00. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-24",
+      "start": "19:30",
+      "artists": [
+        {
+          "name": "Greg Cerrone",
+          "instagram": "gregcerrone",
+          "followers": 22000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/gregcerrone/"
+        }
+      ]
     },
     {
       "id": "bagatelle-wild",
@@ -2708,8 +3082,9 @@
         "https://stbarthexperience.com/events/bagatelle-into-the-wild",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
-      "checked": "2026-12-15"
+      "check": "Another report gives 19:00. Ask Bagatelle for the arrival time.",
+      "checked": "2026-12-24",
+      "start": "19:30"
     },
     {
       "id": "bagatelle-voyage",
@@ -2732,8 +3107,9 @@
         "https://stbarthexperience.com/events/bagatelle-le-grand-voyage",
         "https://bagatelle.com/venues/st-barths/"
       ],
-      "check": "Reports give 19:00 and 19:30. Ask Bagatelle for the arrival time.",
-      "checked": "2026-12-15"
+      "check": "Another report gives 19:00, and tables from €3,900 for two. Confirm both with Bagatelle.",
+      "checked": "2026-12-24",
+      "start": "19:30"
     },
     {
       "id": "ti-nye",
@@ -2760,7 +3136,8 @@
       "article": "https://www.lofficielstbarth.com/night/the-story-of-le-ti",
       "articleTitle": "The story of Le Ti",
       "take": "For a table that wants a show with dinner.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "check": "Reports give 20:00 and 20:30 for arrival. Confirm with the house."
     },
     {
       "id": "lecafe-nye",
@@ -2781,12 +3158,15 @@
         "https://stbarthexperience.com/events/le-cafe-reveillon-du-nouvel-an-a-night-at-le-cafe-studio-31",
         "https://www.lecafe.fr/saint-barthelemy-restaurant"
       ],
-      "check": "One report gives 20:00. Confirm the seating time.",
+      "check": "One report gives 20:00 and the price. Confirm the seating time.",
       "host": {
         "name": "Le Café",
         "instagram": "lecafestbarth"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "20:00",
+      "price": 890,
+      "fromPrice": true
     },
     {
       "id": "sella-nye",
@@ -2808,7 +3188,7 @@
         "https://sellasaintbarth.com/"
       ],
       "take": "Ask for seats at the counter.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "airelles-salt-sound",
@@ -2830,7 +3210,7 @@
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
       "noTable": true,
       "take": "Tapas and a live set with your feet in the sand.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "airelles-white",
@@ -2873,10 +3253,15 @@
       "description": "For a family gathering over a candlelit dinner. Ask for the pool deck or the dining room when enquiring.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
       "more": [
-        "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2026-12-24&lang=en"
+        "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2026-12-24&lang=en",
+        "https://www.saintbarth.com/christmas-eve-st-barths-2026/"
       ],
       "take": "Ask for a family table by the pool.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "18:30",
+      "price": 180,
+      "priceNote": "Children €60.",
+      "check": "Time and price come from the hotel’s advert, as reported on 23 December. Ask whether tables remain."
     },
     {
       "id": "airelles-christmas",
@@ -2891,10 +3276,17 @@
         "celebration",
         "relaxed"
       ],
-      "description": "A Christmas buffet on the Grand Cul-de-Sac side of the island. Check the lunch seating with the hotel.",
+      "description": "A Christmas buffet with Père Noël on the Grand Cul-de-Sac side of the island. Check the lunch seating with the hotel.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
       "take": "Gather the family for a lagoon-side buffet.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "12:30",
+      "price": 250,
+      "priceNote": "Children €80.",
+      "more": [
+        "https://www.saintbarth.com/christmas-dinner-lunch-st-barths-2026/"
+      ],
+      "check": "Time and price come from the hotel’s programme, as reported on 12 December."
     },
     {
       "id": "airelles-gatsby",
@@ -2912,7 +3304,7 @@
       "description": "A 1920s theme with stage performances and music by the beach. Ask about access, dinner arrangements and dress before committing.",
       "source": "https://airelles.com/en/destination/saint-barthelemy/festivites-saint-barthelemy",
       "take": "Go all in on the twenties by the beach.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "airelles-brunch",
@@ -3043,12 +3435,14 @@
       "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 26 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
-        "https://www.barrysbh.com/club/"
+        "https://www.barrysbh.com/club/",
+        "https://festive.barrysbh.com/"
       ],
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "end": "05:00"
     },
     {
       "id": "barry-guy-gerber",
@@ -3067,12 +3461,25 @@
       "more": [
         "https://guygerber.bandcamp.com/track/no-distance-original-mix",
         "https://ra.co/labels/11007",
-        "https://www.barrysbh.com/club/"
+        "https://www.barrysbh.com/club/",
+        "https://festive.barrysbh.com/"
       ],
       "artwork": "https://festive.barrysbh.com/photos/guy-gerber.jpg",
-      "check": "Barry advertises the night of 26 December. Check the exact set time and arrival with the club.",
+      "check": "Doors open at midnight at the end of 26 December. Ask the club about the set time.",
       "series": "Barry Festive",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "00:00",
+      "nextDay": true,
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "Guy Gerber",
+          "instagram": "guygerber",
+          "followers": 213000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/guygerber/"
+        }
+      ]
     },
     {
       "id": "barry-deep-dish",
@@ -3089,12 +3496,23 @@
       "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 28 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
-        "https://www.barrysbh.com/club/"
+        "https://www.barrysbh.com/club/",
+        "https://festive.barrysbh.com/"
       ],
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "Deep Dish",
+          "instagram": "deepdish",
+          "followers": 112000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/deepdish/"
+        }
+      ]
     },
     {
       "id": "barry-nic-fanciulli",
@@ -3111,12 +3529,23 @@
       "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 29 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
-        "https://www.barrysbh.com/club/"
+        "https://www.barrysbh.com/club/",
+        "https://festive.barrysbh.com/"
       ],
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "Nic Fanciulli",
+          "instagram": "nicfanciulli",
+          "followers": 272000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/nicfanciulli/"
+        }
+      ]
     },
     {
       "id": "barry-louie-vega",
@@ -3133,12 +3562,23 @@
       "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 30 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
-        "https://www.barrysbh.com/club/"
+        "https://www.barrysbh.com/club/",
+        "https://festive.barrysbh.com/"
       ],
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "Louie Vega",
+          "instagram": "louievega",
+          "followers": 344000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/louievega/"
+        }
+      ]
     },
     {
       "id": "barry-claptone",
@@ -3155,12 +3595,23 @@
       "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 31 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
-        "https://www.barrysbh.com/club/"
+        "https://www.barrysbh.com/club/",
+        "https://festive.barrysbh.com/"
       ],
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "end": "05:00",
+      "artists": [
+        {
+          "name": "Claptone",
+          "instagram": "claptone.official",
+          "followers": 724000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/claptone.official/"
+        }
+      ]
     },
     {
       "id": "barry-nye",
@@ -3178,12 +3629,14 @@
       "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 1 January. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
-        "https://www.barrysbh.com/club/"
+        "https://www.barrysbh.com/club/",
+        "https://festive.barrysbh.com/"
       ],
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "end": "05:00"
     },
     {
       "id": "barry-sempere",
@@ -3227,7 +3680,16 @@
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-15"
+      "checked": "2026-12-15",
+      "artists": [
+        {
+          "name": "Mëstiza",
+          "instagram": "mestiza.music",
+          "followers": 767000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/mestiza.music/"
+        }
+      ]
     },
     {
       "id": "pablo-raf",
@@ -3247,7 +3709,7 @@
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "pablo-villanova",
@@ -3270,7 +3732,23 @@
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
       ],
       "take": "Start the year above the port.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Villanova",
+          "instagram": "villanova_music",
+          "followers": 48000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/villanova_music/"
+        },
+        {
+          "name": "Matteo Diop",
+          "instagram": "matteodiop",
+          "followers": 12000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/matteodiop/"
+        }
+      ]
     },
     {
       "id": "pablo-bernardini",
@@ -3290,7 +3768,7 @@
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "pablo-kitty-cash",
@@ -3310,7 +3788,7 @@
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "pablo-ramyen",
@@ -3328,9 +3806,34 @@
       "source": "https://stbarthexperience.com/events/pablo-festive-week",
       "basis": "reported",
       "more": [
-        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/",
+        "https://stbarthexperience.com/events/pablo-ramyen-villanova-et-matteo-diop"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "22:00",
+      "artists": [
+        {
+          "name": "Villanova",
+          "instagram": "villanova_music",
+          "followers": 48000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/villanova_music/"
+        },
+        {
+          "name": "Matteo Diop",
+          "instagram": "matteodiop",
+          "followers": 12000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/matteodiop/"
+        },
+        {
+          "name": "Ramyen",
+          "instagram": "ramyen",
+          "followers": 32000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/ramyen/"
+        }
+      ]
     },
     {
       "id": "pablo-kaz-james",
@@ -3348,9 +3851,20 @@
       "source": "https://stbarthexperience.com/events/pablo-festive-week",
       "basis": "reported",
       "more": [
-        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
+        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/",
+        "https://stbarthexperience.com/events/pablo-kaz-james"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "22:00",
+      "artists": [
+        {
+          "name": "Kaz James",
+          "instagram": "kazjames",
+          "followers": 88000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/kazjames/"
+        }
+      ]
     },
     {
       "id": "pablo-moojo",
@@ -3371,7 +3885,16 @@
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Moojo",
+          "instagram": "moojo.ofc",
+          "followers": 77000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/moojo.ofc/"
+        }
+      ]
     },
     {
       "id": "carnaval-tambours",
@@ -3569,16 +4092,19 @@
       "period": "evening",
       "tags": [
         "dinner",
-        "celebration"
+        "celebration",
+        "live"
       ],
-      "description": "A Christmas dinner on the lagoon at Grand Cul-de-Sac. Ask the restaurant to confirm the festive menu, seating time and price.",
-      "source": "https://stbarthexperience.com/events/le-barthelemy-diner-de-noel-au-restaurant-abyss",
-      "basis": "reported",
+      "description": "A candlelit Christmas dinner by chef Guillaume Gillan at Grand Cul-de-Sac, with live piano and vocals. Ask the restaurant whether tables remain.",
+      "source": "https://lebarthelemyhotel.com/en/dining/dinner",
       "more": [
-        "https://lebarthelemyhotel.com/en/dining/dinner"
+        "https://stbarthexperience.com/events/le-barthelemy-diner-de-noel-au-restaurant-abyss"
       ],
       "take": "Book Christmas Eve by the lagoon.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "start": "19:00",
+      "end": "22:00",
+      "price": 90
     },
     {
       "id": "nikki-christmas",
@@ -3608,7 +4134,7 @@
         "name": "Nikki Beach",
         "instagram": "nikkibeachsaintbarth"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "bagatelle-christmas",
@@ -3630,7 +4156,7 @@
         "https://bagatelle.com/venues/st-barths/"
       ],
       "take": "Open the festive week in Gustavia.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-24"
     },
     {
       "id": "nao-ameme",
@@ -3660,7 +4186,16 @@
         "name": "NAŌ Beach",
         "instagram": "naobeachstbarths"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "AMÉMÉ",
+          "instagram": "amemedj",
+          "followers": 131000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/amemedj/"
+        }
+      ]
     },
     {
       "id": "langosteria-lunch",
@@ -3708,7 +4243,7 @@
       "start": "12:00",
       "end": "15:30",
       "basis": "hours",
-      "checked": "2026-12-15",
+      "checked": "2026-12-24",
       "article": "https://www.lofficielstbarth.com/food/langosteria-cheval-blanc-st-barth",
       "articleTitle": "A New Market, a Proven Partnership · Yasmine Zouaoui",
       "more": [
@@ -3762,7 +4297,7 @@
       "start": "18:00",
       "end": "23:00",
       "basis": "hours",
-      "checked": "2026-12-15",
+      "checked": "2026-12-24",
       "article": "https://www.lofficielstbarth.com/food/langosteria-cheval-blanc-st-barth",
       "articleTitle": "A New Market, a Proven Partnership · Yasmine Zouaoui",
       "more": [
@@ -3818,7 +4353,7 @@
       "start": "12:00",
       "end": "17:30",
       "basis": "hours",
-      "checked": "2026-12-15",
+      "checked": "2026-12-24",
       "more": [
         "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/"
       ],
@@ -3877,7 +4412,7 @@
       "start": "17:30",
       "end": "20:00",
       "basis": "hours",
-      "checked": "2026-12-15",
+      "checked": "2026-12-24",
       "more": [
         "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/"
       ],
@@ -3902,6 +4437,252 @@
       "checked": "2026-12-15",
       "noTable": true,
       "take": "Come for the makers. Bring the children for Santa."
+    },
+    {
+      "id": "barry-deep",
+      "venue": "barry",
+      "title": "DEEP: Omawav and Terranova",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "evening",
+      "tags": [
+        "dance",
+        "music"
+      ],
+      "description": "Omawav and Terranova take the club through Christmas night in Gustavia, after a warm-up from Sempere.",
+      "source": "https://stbarthexperience.com/events/barry-deep-omawav-et-terranova",
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true,
+      "end": "05:00",
+      "check": "This comes from one local listing. Barry’s own festive page starts on 25 December.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "cabane-eve",
+      "venue": "cabane",
+      "title": "Christmas Eve at La Cabane",
+      "days": [
+        "2026-12-24"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration",
+        "beach"
+      ],
+      "description": "A festive menu with your feet in the sand on Flamands Bay. The time and price are not published.",
+      "source": "https://stbarthexperience.com/events/cheval-blanc-st-barth-reveillon-de-noel-a-la-cabane",
+      "basis": "reported",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "petite-omawav",
+      "venue": "petite",
+      "title": "Omawav",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "dance",
+        "music"
+      ],
+      "description": "Christmas night on the quay in Gustavia, the evening before La Petite Plage begins its Festive Week.",
+      "source": "https://stbarthexperience.com/events/la-petite-plage-omawav",
+      "basis": "reported",
+      "start": "19:00",
+      "end": "02:00",
+      "check": "DJ set time unconfirmed.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "guerite-love-boat",
+      "venue": "guerite",
+      "title": "The Love Boat with DJ Chris",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "day",
+      "tags": [
+        "music",
+        "dance",
+        "beach"
+      ],
+      "description": "DJ Chris plays the beach in Saint-Jean the day before La Guérite’s festival begins. The start time is not published.",
+      "source": "https://stbarthexperience.com/events/la-guerite-beach-the-love-boat",
+      "basis": "reported",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "abyss-feast",
+      "venue": "abyss",
+      "title": "Little Adventures & Festive Feasts",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "family",
+        "relaxed"
+      ],
+      "description": "Dinner for the parents by the lagoon. The children have their own dinner and a film at the Kids Club.",
+      "source": "https://lebarthelemyhotel.com/en/dining/dinner",
+      "start": "19:00",
+      "end": "22:00",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "pablo-tacos",
+      "venue": "pablo",
+      "title": "Tacos Sunday",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "music"
+      ],
+      "description": "Pablo’s weekly taco night above the port of Gustavia. Nico Bernardini is listed for the same evening.",
+      "source": "https://stbarthexperience.com/events/pablo-tacos-sunday-chaque-dimanche",
+      "basis": "reported",
+      "start": "20:00",
+      "end": "02:00",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "abyss-nye",
+      "venue": "abyss",
+      "title": "New Year’s Eve gala buffet",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "live",
+        "celebration"
+      ],
+      "description": "The Betty Loop trio plays through a lagoon-side buffet of grilled lobster and Wagyu beef.",
+      "source": "https://lebarthelemyhotel.com/en/dining/dinner",
+      "start": "19:00",
+      "end": "01:00",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "nao-riviera-nye",
+      "venue": "nao-riviera",
+      "title": "New Year’s Eve at NAŌ Riviera",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration",
+        "beach"
+      ],
+      "description": "A five-course dinner by the sea on Saint-Jean Bay, then a party and fireworks. The price is not published.",
+      "source": "https://stbarthexperience.com/events/nao-riviera-reveillon-du-nouvel-an",
+      "basis": "reported",
+      "start": "21:00",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "beefbar-nye",
+      "venue": "beefbar",
+      "title": "Disco Ball",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "disco",
+        "live",
+        "celebration"
+      ],
+      "description": "A sharing menu with live saxophone above Gustavia harbour. There is one seating, and arrival is flexible.",
+      "source": "https://www.saintbarth.com/new-years-eve-prices-st-barths/",
+      "basis": "reported",
+      "price": 980,
+      "priceNote": "Includes one glass of champagne. Other drinks are extra.",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "pres-nye",
+      "venue": "pres",
+      "title": "Midnight Blossom",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "celebration"
+      ],
+      "description": "Bar des Prés serves its New Year’s Eve menu in Gustavia. The seating time is not published.",
+      "source": "https://stbarthexperience.com/events/bar-des-pres-reveillon-midnight-blossom",
+      "basis": "reported",
+      "price": 590,
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "bonito-nye",
+      "venue": "bonito",
+      "title": "New Year’s Eve with DJ Moretti",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "dinner",
+        "music",
+        "celebration"
+      ],
+      "description": "An extended set from DJ Moretti above the harbour. The restaurant opens at 18:00. The music time is not published.",
+      "source": "https://stbarthexperience.com/events/bonito-festive-season",
+      "basis": "reported",
+      "checked": "2026-12-24"
+    },
+    {
+      "id": "gustavia-nye-concert",
+      "venue": "wall",
+      "title": "Tabou Combo and Destra",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "live",
+        "music",
+        "dance",
+        "celebration",
+        "family"
+      ],
+      "description": "A free open-air concert outside the Hôtel de la Collectivité at La Pointe.",
+      "source": "https://stbarthexperience.com/events/fetes-du-jour-de-l-an",
+      "basis": "reported",
+      "start": "21:00",
+      "walkIn": true,
+      "more": [
+        "https://www.journaldesaintbarth.com/fr/actualites/culture-loisirs/hugel-david-guetta-black-coffee-la-bataille-des-dj-pour-la-festive-202612231638.html"
+      ],
+      "check": "The 21:00 start comes from one local listing.",
+      "checked": "2026-12-24",
+      "artists": [
+        {
+          "name": "Destra",
+          "instagram": "destragarcia",
+          "followers": 749000,
+          "counted": "2026-12-24",
+          "countSource": "https://www.instagram.com/destragarcia/"
+        }
+      ]
     }
   ]
 }

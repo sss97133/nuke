@@ -15,19 +15,18 @@ import Foundation
         checkTimeline(rows)
         let portraits = rows.filter(\.hasBarryPortrait)
         precondition(portraits.count == 1 && portraits[0].id == "barry-guy-gerber@2026-12-26")
-        precondition(portraits[0].programme.start == nil && portraits[0].programme.nextDay == nil)
+        precondition(portraits[0].programme.start == "00:00" && portraits[0].openingDay == "2026-12-27")
         precondition(portraits[0].programme.basis == nil && portraits[0].programme.source.host == "festive.barrysbh.com")
-        precondition(!portraits[0].finished(IslandDay.clock("2026-12-26","23:15")!))
-        precondition(EventClock.read(portraits[0],IslandDay.clock("2026-12-16","20:00")!).title == "In 10 days · Set time unconfirmed")
-        precondition(EventClock.read(portraits[0],IslandDay.clock("2026-12-26","23:15")!).title == "Today · Set time unconfirmed")
-        precondition(portraits[0].finished(IslandDay.clock("2026-12-27","00:01")!))
+        precondition(EventClock.read(portraits[0],IslandDay.clock("2026-12-26","23:15")!).title == "Doors in 45m")
+        precondition(!portraits[0].finished(IslandDay.clock("2026-12-27","00:01")!))
+        precondition(portraits[0].finished(IslandDay.clock("2026-12-27","05:00")!))
         func mapped(_ day: String) -> [GuideEvent] {
             rows.filter { $0.day == day && $0.place.latitude != nil && $0.place.longitude != nil }
         }
         let xmas = MapProgrammeSummary(events:mapped("2026-12-25"),day:"2026-12-25",today:"2026-12-15",evening:false)
-        precondition(xmas.count == 4 && xmas.listings == 4 && xmas.accessibility == "Christmas Day, 4 places on map")
+        precondition(xmas.count == 5 && xmas.listings == 5 && xmas.accessibility == "Christmas Day, 5 places on map")
         let eve = MapProgrammeSummary(events:mapped("2026-12-31"),day:"2026-12-31",today:"2026-12-15",evening:false)
-        precondition(eve.count == 13 && eve.listings == 14 && eve.detail == "13 places on map · 14 listings")
+        precondition(eve.count == 16 && eve.listings == 17 && eve.detail == "16 places on map · 17 listings")
         let room = MapProgrammeSummary(events:[mapped("2026-12-31").first { $0.place.area == "Gustavia" }!],day:"2026-12-31",today:"2026-12-31",evening:true)
         precondition(room.accessibility == "Gustavia · Tonight, 1 place on map")
         precondition(MapProgrammeSummary(events:[],day:portraits[0].day,today:portraits[0].day,evening:false).detail == "No places on this map")
@@ -134,7 +133,7 @@ import Foundation
         precondition(preview.place.id == "tropical" && preview.programme.basis == "reported" && preview.hour == "18:00")
         precondition(preview.finished(IslandDay.clock(current,"21:00")!))
         precondition(evening.first { $0.place.id == "casa-coloniale" }?.programme.start == nil)
-        precondition(n.first { $0.programme.id == "bagatelle-voyage" }?.programme.start == nil)
+        precondition(n.first { $0.programme.id == "bagatelle-voyage" }?.programme.start == "19:30")
         precondition(rows.filter { $0.day == "2026-12-27" && $0.place.id == "nao" }.map(\.hour) == ["11:00"])
         let insecure = String(decoding:raw,as:UTF8.self).replacingOccurrences(of:"https:",with:"http:")
         let document = try JSONSerialization.jsonObject(with:raw) as! [String:Any]
@@ -163,7 +162,7 @@ import Foundation
         precondition(EventClock.read(pablo,IslandDay.clock("2026-12-31","23:59")!).title == "Tomorrow · Time to confirm")
         precondition(EventClock.read(pablo,IslandDay.clock(concert.day,"01:00")!).title == "Today · Time to confirm")
         precondition(PartyPrice.estimate(concert,people:3)?.total == 339)
-        precondition(PartyPrice.estimate(pick("petite-massuma@2026-12-31"),people:3) == nil)
+        precondition(PartyPrice.estimate(pick("petite-massuma@2026-12-31"),people:3)?.total == 2850)
         precondition(PartyPrice.estimate(pick("beefbar@2026-12-15"),people:3)?.total == 330)
         precondition(PartyPrice.estimate(concert,people:0) == nil && PartyPrice.estimate(concert,people:41) == nil)
         var draft = GuideBrief(from:date,through:date,people:2)
@@ -261,7 +260,9 @@ import Foundation
         precondition(item("pres").phase(IslandDay.clock("2026-12-16","01:00")!) == .ended)
         let late = rows.first { $0.id == "barry-nye@2026-12-31" }!
         precondition(late.phase(IslandDay.clock("2026-12-31","23:59")!) == .scheduled)
-        precondition(late.phase(IslandDay.clock("2027-01-01","00:05")!) == .started)
+        // The listing gained a 05:00 close on 24 Dec, so past midnight it is in its window.
+        precondition(late.phase(IslandDay.clock("2027-01-01","00:05")!) == .inWindow)
+        precondition(late.phase(IslandDay.clock("2027-01-01","05:00")!) == .ended)
     }
 
     static func checkRetry(now: Date) throws {

@@ -39,7 +39,7 @@ struct EventClock: Equatable {
             let time = phase == .intermission ? IslandDay.clock(event.openingDay,p.breakEnd) : event.start
             let seconds = (time ?? now).timeIntervalSince(now)
             let span = interval(seconds)
-            let kind = phase == .intermission ? "Reopens" : event.place.id == "petite" ? "Party" :
+            let kind = phase == .intermission ? "Reopens" : event.hasBarryPortrait ? "Doors" : event.place.id == "petite" ? "Party" :
                 event.isParty ? "Festival" : p.basis == "hours" ? "Opens" : "Starts"
             let text = (p.basis == "reported" ? "Reported · " : "") + kind + " in " + span
             return Self(seconds <= 7200 ? .soon : seconds <= 86400 ? .today:.later,
