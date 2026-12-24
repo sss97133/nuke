@@ -2,11 +2,16 @@
 // Which open pull request holds which file, and which agent wrote it. Five agents (Claude, Codex, Cursor, Grok, Muse)
 // push to this repo; none of them signs up for work on a board, so the claims are read from open PRs instead.
 //
-// Two modes (workflow .github/workflows/pr-surfaces.yml):
+// Before you change a file, ask GitHub who holds it (live, no database):
+//   GH_TOKEN=$(gh auth token) node scripts/ci/pr-surfaces.mjs list <path> [<path>...]   every open PR that changes it
+//   GH_TOKEN=$(gh auth token) node scripts/ci/pr-surfaces.mjs list                      files held by more than one lineage
+//
+// Workflow modes (.github/workflows/pr-surfaces.yml):
 //   comment  On a PR event: lists the files this PR shares with open PRs of another lineage and keeps one marker
 //            comment on the PR up to date. Warns only; never fails. Needs GH_TOKEN, PR, GITHUB_REPOSITORY.
-//   sync     Every 10 minutes from main: reloads public.agent_work_surfaces through agent_work_surfaces_sync()
-//            (migration 20261202093700). Needs GH_TOKEN, GITHUB_REPOSITORY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+//   sync     By hand only (workflow_dispatch; #4555 removed the 10-minute schedule to cut database load): reloads public.agent_work_surfaces through agent_work_surfaces_sync()
+//            (migration 20261202093700). The views over it raise an error once the last sync is over 30 minutes old.
+//            Needs GH_TOKEN, GITHUB_REPOSITORY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
 //
 // A stack is not a collision: two PRs are one lineage when one's base branch is the other's head, both sit on the
 // same non-main base, or they share a commit (a branch cut from another agent branch). stack_key is the lowest PR
@@ -14,7 +19,6 @@
 //
 //   GH_TOKEN=... GITHUB_REPOSITORY=owner/name PR=<n> node scripts/ci/pr-surfaces.mjs comment
 //   GH_TOKEN=... GITHUB_REPOSITORY=owner/name SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... node scripts/ci/pr-surfaces.mjs sync
-//   node scripts/ci/pr-surfaces.mjs list    (prints v_surface_contention's rows from GitHub alone; GH_TOKEN only)
 
 import { openPrs, githubGql } from './migration-versions-vs-open-prs.mjs';
 
@@ -106,6 +110,12 @@ export function contention(prs) {
     .sort((a, b) => b.prs.length - a.prs.length || a.surface.localeCompare(b.surface));
 }
 
+/** Every open PR that changes each path, one holder included: a file one PR holds is not contended but is taken. */
+export function holders(paths, prs) {
+  const rows = surfaceRows(prs);
+  return paths.map((surface) => ({ surface, prs: rows.filter((r) => r.surface === surface).sort((a, b) => a.pr_number - b.pr_number) }));
+}
+
 export function commentBody(self, overlaps, { maxRows = 30 } = {}) {
   if (!overlaps.length) {
     return `${MARKER}\n**Shared files:** none. No other open PR outside this one's stack touches the files it changes.`;
@@ -123,7 +133,7 @@ export function commentBody(self, overlaps, { maxRows = 30 } = {}) {
     lines.push(`| \`${o.surface}\` | ${o.others.map((x) => `#${x.pr} (${x.agent || 'unknown'})`).join(', ')} |`);
   }
   if (overlaps.length > maxRows) lines.push(`| … ${overlaps.length - maxRows} more | |`);
-  lines.push('', 'Live list for every agent: `select * from v_surface_contention` (refreshed every 10 minutes).');
+  lines.push('', 'Live list for every agent: `GH_TOKEN=$(gh auth token) node scripts/ci/pr-surfaces.mjs list <path>`.');
   return lines.join('\n');
 }
 
@@ -156,11 +166,11 @@ async function upsertComment(token, repo, pr, body, hadOverlaps) {
   return (await rest(token, 'POST', `/repos/${repo}/issues/${pr}/comments`, { body })).html_url;
 }
 
-export async function main(mode, env = process.env, log = console) {
-  const repo = String(env.GITHUB_REPOSITORY || '');
+export async function main(mode, env = process.env, log = console, paths = [], gql = null) {
+  const repo = String(env.GITHUB_REPOSITORY || (mode === 'list' ? 'sss97133/nuke' : ''));
   const [owner, name] = repo.split('/');
-  if (!owner || !name || !env.GH_TOKEN) { log.error('::error::GH_TOKEN and GITHUB_REPOSITORY are required'); return 1; }
-  const prs = await openPrs(githubGql(env.GH_TOKEN), owner, name, { detail: true });
+  if (!owner || !name || !(gql || env.GH_TOKEN)) { log.error('::error::GH_TOKEN and GITHUB_REPOSITORY are required'); return 1; }
+  const prs = await openPrs(gql || githubGql(env.GH_TOKEN), owner, name, { detail: true });
 
   if (mode === 'comment') {
     const self = Number(env.PR);
@@ -203,7 +213,18 @@ export async function main(mode, env = process.env, log = console) {
   }
 
   if (mode === 'list') {
-    for (const c of contention(prs)) log.log(`${c.prs.length}\t${c.surface}\t${c.prs.map((n, i) => `#${n}(${c.agents[i]})`).join(' ')}`);
+    const read = `read from GitHub ${new Date().toISOString()}, ${prs.length} open PRs`;
+    if (paths.length) {
+      for (const h of holders(paths, prs)) {
+        const who = h.prs.map((r) => `#${r.pr_number}(${r.agent || '?'}, ${r.branch})`).join(' ');
+        log.log(`${h.surface}\t${who || 'no open PR changes this file'}`);
+      }
+      log.log(read);
+      return 0;
+    }
+    const shared = contention(prs);
+    for (const c of shared) log.log(`${c.prs.length}\t${c.surface}\t${c.prs.map((n, i) => `#${n}(${c.agents[i]})`).join(' ')}`);
+    log.log(`${shared.length} files held by more than one lineage; ${read}`);
     return 0;
   }
 
@@ -212,5 +233,5 @@ export async function main(mode, env = process.env, log = console) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  process.exit(await main(process.argv[2]));
+  process.exit(await main(process.argv[2], process.env, console, process.argv.slice(3)));
 }
