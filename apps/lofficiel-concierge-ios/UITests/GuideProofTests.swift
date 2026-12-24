@@ -923,9 +923,9 @@ final class GuideProofTests: XCTestCase {
         capture("Yacht, owner and position")
         app.navigationBars.buttons.firstMatch.tap()
         // A yacht with a profile page: photos with their credit, the yard, the charter rate.
-        let known = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Katharine'")).firstMatch
+        let known = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Lemon Tree'")).firstMatch
         for _ in 0..<12 where !known.isHittable { app.swipeUp() }
-        guard known.isHittable else { throw XCTSkip("Katharine has left the island") }
+        guard known.isHittable else { throw XCTSkip("Lemon Tree has left the island") }
         known.tap()
         XCTAssertTrue(app.descendants(matching:.any)["vessel.photos"].firstMatch.waitForExistence(timeout:5))
         XCTAssertTrue(app.staticTexts["Photos: YachtCharterFleet"].firstMatch.exists)
