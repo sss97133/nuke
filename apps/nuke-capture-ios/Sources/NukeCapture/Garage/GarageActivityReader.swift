@@ -16,7 +16,7 @@ enum GarageActivityReader {
     /// Work orders whose activity is read per refresh. The server lists them by id, not by recency.
     static let workOrderLimit = 10
     /// Job activity reads on their way at once: there is no batch reader, and the rest of the open needs the connection.
-    static let jobReadsAtOnce = 3
+    static let jobReadsAtOnce = 5
 
     static func iso(_ date: Date) -> String {
         let f = ISO8601DateFormatter()
