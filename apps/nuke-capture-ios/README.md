@@ -103,7 +103,12 @@ Standing rules the code carries:
   beside the bytes is inserted then. The row is never inserted before the bytes: the analysis trigger fires on
   INSERT only, so a placeholder row would never be analyzed. The pass itself holds a UIKit background task, so
   leaving the app finishes the original in hand. Three wake-ups: the refresh task, the charging backfill task,
-  and `ag.nuke.capture.recent` (network, no charger) booked whenever a pass leaves recent work behind. Only a
+  and `ag.nuke.capture.recent` (network, no charger) booked whenever a pass leaves recent work behind. The
+  refresh and recent tasks settle every stored row the server confirms before they end
+  (`BackgroundUploader.resumeAndSettle`); a row it does not confirm stays queued. In `ios_sync_pass`,
+  `already_settled` is photos skipped by id (nothing read), `deduped` is a server answer, and `passes` counts
+  what started each pass since the last report; `stored_owed` is rows this phone has not confirmed and
+  `stored_retries` is how the retries for them ended. Only a
   photo's own failures count toward its three attempts (`SyncEngine.countsAgainstThePhoto`); a network, server or
   storage-quota failure retries free, and `Config.failedAttemptsEpoch` clears attempts an older rule counted.
   The Shortcuts door: opening `ag.nuke.capture://sync` runs a pass. Owner recipe, set up once on the phone:
