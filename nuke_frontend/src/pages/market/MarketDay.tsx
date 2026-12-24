@@ -10,6 +10,9 @@ import './MarketDay.css';
 // viewer watch the day go by. The verdict is market_day_read()'s; this draws it and its basis.
 
 const WORD: Record<DayState, string> = { up: 'Good day', up_slight: 'Slightly up', down_slight: 'Slightly down', down: 'Bad day', normal: 'Flat day', early: 'Too early to call', unknown: 'No reading' };
+// The one-word answer. The reader's state decides it; the page never does.
+const COLOUR: Record<DayState, string> = { up: 'Green.', up_slight: 'Green.', down_slight: 'Red.', down: 'Red.', normal: 'Flat.', early: 'Too early.', unknown: 'No reading.' };
+const DEGREE: Record<DayState, string> = { up: 'Well above a usual day.', up_slight: 'Slightly above a usual day.', down_slight: 'Slightly below a usual day.', down: 'Well below a usual day.', normal: 'A usual day.', early: 'Too few lots have closed to call it.', unknown: '' };
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const of100 = (share: number) => Math.round(share * 100);
@@ -131,22 +134,35 @@ export default function MarketDay() {
   const prior = before ? lastDay(d) : null;
   // Before the first close the day has no verdict: the page leads with the last finished day and counts down.
   const shown: DayState = closed ? d.state : prior ? prior.p.state : 'early';
-  const word = closed ? WORD[d.state] : prior ? `${prior.name}: ${WORD[prior.p.state].toLowerCase()}`
-    : d.lots.length === 0 ? 'No auctions close today' : `${d.lots.length} auctions close today`;
-  const count = closed ? `${d.met} of ${closed} reserves met so far` : prior ? `${prior.p.met} of ${prior.p.met + prior.p.unmet} reserves met` : '';
-  const usual = d.usualShare != null ? `On a usual ${d.weekday || 'day'}, ${of100(d.usualShare)} of 100 lots with a reserve sell.` : '';
-  const today = d.lots.length === 0 ? 'No auctions close today.'
-    : before && first ? `Today: ${d.lots.length} close, first ${first > now ? `in ${left(first - now)}` : `at ${clock(first)}`}.`
-    : open > 0 ? `${open} still open${d.noReserveSold > 0 ? `, ${d.noReserveSold} sold at no reserve` : ''}.`
-    : `All ${d.lots.length} closed${d.noReserveSold > 0 ? `, ${d.noReserveSold} at no reserve` : ''}.`;
+  const none = d.lots.length === 0 && !prior;
+  const when = closed ? 'Today so far' : prior ? `Last finished day · ${prior.name}` : 'Today';
+  const count = closed ? `${d.met} of ${closed} lots with a reserve sold.` : prior ? `${prior.p.met} of ${prior.p.met + prior.p.unmet} lots with a reserve sold.` : '';
+  const usual = d.usualShare != null ? `A usual ${d.weekday || 'day'}: ${of100(d.usualShare)} of 100.` : '';
   const houses = d.houses.map((h) => `${h.label} ${h.lots}`).join(' · ');
   return (
     <section className={`market-day market-day--${shown}`} aria-label="Today's market">
       <div className="market-day__read">
-        <Text role="figure" as="h2" className="market-day__word">{word}</Text>
-        {count && <Text role="measure">{count}</Text>}
-        <Text role="caption" className="market-day__basis">{[today, usual].filter(Boolean).join(' ')}</Text>
-        {houses && <Text role="caption" className="market-day__basis">{houses}</Text>}
+        <Text role="caption" className="market-day__when">{when}</Text>
+        <h2 className="market-day__word">{none ? 'No auctions today.' : closed || prior ? COLOUR[shown] : 'Not yet.'}</h2>
+        {(closed > 0 || prior) && <Text role="body" className="market-day__degree">{DEGREE[shown]} {count}</Text>}
+        {d.lots.length > 0 && (
+          <div className="market-day__countdown">
+            {before && first && first > now ? (
+              <>
+                <Text role="caption">Today's first close in</Text>
+                <span className="market-day__clock">{left(first - now)}</span>
+                <Text role="caption">{d.lots.length} lots · {clock(first)} to {last ? clock(last) : ''} · {usual}</Text>
+              </>
+            ) : (
+              <>
+                <Text role="caption">{open > 0 ? 'Still open' : 'All closed'}</Text>
+                <span className="market-day__clock">{open > 0 ? open : d.lots.length}</span>
+                <Text role="caption">{d.noReserveSold > 0 ? `${d.noReserveSold} more sold at no reserve · ` : ''}{usual}</Text>
+              </>
+            )}
+            {houses && <Text role="caption">{houses}</Text>}
+          </div>
+        )}
       </div>
       <div className="market-day__day">
         <DayTrack d={d} now={now} />

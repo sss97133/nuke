@@ -2559,6 +2559,10 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         </button>
       </div>}
 
+      {/* ─── TODAY: the front of the site. Good or bad day, the countdown, the day as it goes by (market_day_read).
+          It sits above the map's own bar: the map is the year, this is the day. ─── */}
+      {atMarketDoor && <MarketDay />}
+
       {/* ─── BREADCRUMB / NAVIGATION BAR ─── (one row on a desktop; on a phone the caption and the view switch wrap
           to a second row instead of being clipped) */}
       <div
@@ -2709,8 +2713,6 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         {atRoot && displaySwitch}
       </div>
 
-      {/* ─── TODAY: good, bad or normal day, and the day as it goes by (market_day_read) ─── */}
-      {atMarketDoor && <MarketDay />}
 
       {isNarrow && (!atRoot || phoneList) && <section className="home-phone-browse" aria-label="Browse vehicles">
         {!atRoot && <div className="home-phone-browse-actions">
