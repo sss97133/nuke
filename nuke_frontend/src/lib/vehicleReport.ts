@@ -2,6 +2,8 @@
 // Recorded sale amounts come only from vehicle_events sold rows that pass the
 // same filters as get_make_model_terminal (sold, verified, not duplicate, USD
 // or fx_to_usd). vehicles.sale_price and nuke_estimate never appear as prices.
+// The one asking price shown is the listing event's buy_now_price — a fixed
+// price the seller named — labelled as asking; a bid is never shown as asking.
 // Empty fields and failed reads are omitted rather than invented.
 
 import type { FacePage } from './discoveryFace';
@@ -58,6 +60,7 @@ export type VehicleIdentity = {
   mileage: number | null;
   city: string | null;
   state: string | null;
+  listing_location: string | null;
   description: string | null;
   listing_url: string | null;
   primary_image_url: string | null;
@@ -69,6 +72,8 @@ export type VehicleReport = {
   path: string;
   url: string;
   sales: VehicleSale[] | null;
+  listing: VehicleListing | null;
+  images: string[];
   cohort: CohortReport | null;
   comps: CohortComp[];
 };
@@ -127,6 +132,90 @@ export function parseVehicleSales(rows: unknown[] | null): VehicleSale[] | null 
   }).slice(0, VEHICLE_SALE_LIMIT);
 }
 
+export type VehicleListing = {
+  platform: string | null;
+  source_url: string | null;
+  status: string | null;
+  asking_price: number | null;
+  posted_at: string | null;
+};
+
+const LISTING_PLATFORM_LABELS: Record<string, string> = {
+  facebook_marketplace: 'Facebook Marketplace',
+  craigslist: 'Craigslist',
+  ebay: 'eBay',
+  ebay_motors: 'eBay Motors',
+  bring_a_trailer: 'Bring a Trailer',
+  bringatrailer: 'Bring a Trailer',
+  bat: 'Bring a Trailer',
+  mecum: 'Mecum',
+  cars_and_bids: 'Cars & Bids',
+  pcarmarket: 'PCarMarket',
+  hemmings: 'Hemmings',
+  autotrader: 'AutoTrader',
+};
+
+export function listingPlatformLabel(platform: string | null): string | null {
+  if (!platform) return null;
+  const known = LISTING_PLATFORM_LABELS[platform.toLowerCase()];
+  if (known) return known;
+  return platform === platform.toLowerCase()
+    ? displayToken(platform.replace(/_/g, ' '))
+    : platform;
+}
+
+/**
+ * The vehicle's listing, from its vehicle_events listing rows (newest first).
+ * The asking price is buy_now_price only — the fixed price the seller named —
+ * and only in USD: current_price is a bid on auction rows and is never read
+ * here, and a non-USD asking price is omitted rather than shown as dollars.
+ * An active listing wins over an ended one; among peers, one carrying an
+ * asking price wins. Posted date: started_at, else the listing_posted_at the
+ * writer stamped in metadata, else the event's created_at.
+ */
+export function parseVehicleListing(rows: unknown[] | null): VehicleListing | null {
+  if (!rows) return null;
+  const events = rows.map(obj).filter((r): r is J => r != null);
+  if (!events.length) return null;
+  const statusOf = (r: J) => str(r.event_status)?.toLowerCase() ?? null;
+  const askingOf = (r: J): number | null => {
+    const price = num(r.buy_now_price);
+    if (price == null || price <= 0) return null;
+    const currency = (str(r.currency_code) ?? 'USD').toUpperCase();
+    return currency === 'USD' ? price : null;
+  };
+  const postedOf = (r: J): string | null => {
+    const meta = obj(r.metadata);
+    return dayOf(str(r.started_at) ?? (meta ? str(meta.listing_posted_at) : null) ?? str(r.created_at));
+  };
+  const active = events.filter((r) => statusOf(r) === 'active');
+  const pool = active.length ? active : events;
+  const chosen = pool.find((r) => askingOf(r) != null) ?? pool[0];
+  const url = str(chosen.source_url);
+  return {
+    platform: str(chosen.source_platform),
+    source_url: url && isSafeHttpUrl(url) ? url : null,
+    status: statusOf(chosen),
+    asking_price: askingOf(chosen),
+    posted_at: postedOf(chosen),
+  };
+}
+
+/** Gallery order: the vehicles row's primary photo first, then the vehicle's
+ * image rows in the order the caller fetched them. Duplicates and non-http
+ * URLs are dropped; the list is capped so a page stays a page. */
+export function parseGallery(primary: string | null, imageRows: unknown[] | null): string[] {
+  const out: string[] = [];
+  const push = (u: string | null) => {
+    if (u && isSafeHttpUrl(u) && !out.includes(u)) out.push(u);
+  };
+  push(primary);
+  if (imageRows) {
+    for (const row of imageRows) push(str(obj(row)?.image_url ?? null));
+  }
+  return out.slice(0, 12);
+}
+
 export function parseVehicleIdentity(row: unknown): VehicleIdentity | null {
   const r = obj(row);
   const id = str(r?.id);
@@ -156,6 +245,7 @@ export function parseVehicleIdentity(row: unknown): VehicleIdentity | null {
     mileage: num(r?.mileage),
     city: str(r?.city),
     state: str(r?.state),
+    listing_location: str(r?.listing_location),
     description: str(r?.description),
     listing_url: listing && isSafeHttpUrl(listing) ? listing : null,
     primary_image_url: str(r?.primary_image_url),
@@ -163,17 +253,25 @@ export function parseVehicleIdentity(row: unknown): VehicleIdentity | null {
   };
 }
 
-export function parseVehicleReport(vehicle: unknown, salesRows: unknown[] | null, terminal: unknown): VehicleReport | null {
+export function parseVehicleReport(
+  vehicle: unknown,
+  salesRows: unknown[] | null,
+  terminal: unknown,
+  listingRows: unknown[] | null = null,
+  imageRows: unknown[] | null = null,
+): VehicleReport | null {
   const identity = parseVehicleIdentity(vehicle);
   if (!identity) return null;
   const path = `/vehicle/${identity.id}`;
   const sales = parseVehicleSales(salesRows);
+  const listing = parseVehicleListing(listingRows);
+  const images = parseGallery(identity.primary_image_url, imageRows);
   const canCohort = identity.year != null && identity.make && identity.model;
   const cohort = canCohort && terminal != null
     ? parseCohortTerminal(identity.make as string, identity.model as string, identity.year as number, terminal)
     : null;
   const comps = cohort ? recentComps(cohort.comps).filter((c) => c.vehicle_id !== identity.id) : [];
-  return { identity, path, url: `${SITE}${path}`, sales, cohort, comps };
+  return { identity, path, url: `${SITE}${path}`, sales, listing, images, cohort, comps };
 }
 
 export function vehicleSaleAnswer(report: VehicleReport): string {
@@ -265,7 +363,37 @@ function factRows(v: VehicleIdentity): [string, string][] {
   if (v.series) rows.push(['Series', v.series]);
   if (v.mileage != null) rows.push(['Mileage', `${Math.round(v.mileage).toLocaleString('en-US')} miles`]);
   if (v.city && v.state) rows.push(['Location', `${v.city}, ${v.state}`]);
+  else if (v.listing_location) rows.push(['Location', v.listing_location]);
   return rows;
+}
+
+function renderPhotos(report: VehicleReport): string {
+  const [first, ...rest] = report.images;
+  if (!first) return '';
+  const main = `<p><img src="${escapeHtml(first)}" alt="${escapeHtml(report.identity.label)}"></p>`;
+  if (!rest.length) return main;
+  const more = rest.map((u) => `<img src="${escapeHtml(u)}" alt="">`).join(' ');
+  return `${main}<p>${more}</p>`;
+}
+
+function renderListing(report: VehicleReport): string {
+  const { identity, listing } = report;
+  if (!listing) return '';
+  const platform = listingPlatformLabel(listing.platform);
+  const facts: string[] = [];
+  if (listing.asking_price != null) facts.push(`Asking price ${money(listing.asking_price)}`);
+  if (platform) facts.push(`Listed on ${platform}`);
+  const where = identity.city && identity.state ? `${identity.city}, ${identity.state}` : identity.listing_location;
+  if (where) facts.push(where);
+  if (listing.posted_at) facts.push(`Listed ${listing.posted_at}`);
+  if (listing.status && listing.status !== 'active') facts.push(`Status ${listing.status}`);
+  const url = listing.source_url ?? identity.listing_url;
+  const link = url
+    ? `<p><a href="${escapeHtml(url)}">View the listing${platform ? ` on ${escapeHtml(platform)}` : ''}</a></p>`
+    : '';
+  if (!facts.length && !link) return '';
+  const heading = listing.status == null || listing.status === 'active' ? 'Current listing' : 'Listing';
+  return `<section><h2>${heading}</h2>${facts.length ? `<p>${escapeHtml(facts.join(' · '))}</p>` : ''}${link}</section>`;
 }
 
 function renderSales(report: VehicleReport): string {
@@ -320,20 +448,30 @@ export function fixtureMoney(report: VehicleReport): number[] {
   const out: number[] = [];
   const add = (n: number | null | undefined) => { if (n != null) out.push(Math.round(n)); };
   for (const s of report.sales ?? []) add(s.price);
+  if (report.listing) add(report.listing.asking_price);
   if (report.cohort) add(report.cohort.price.median);
   for (const c of report.comps) add(c.sale_price);
   return out;
 }
 
-export function buildVehicleReport(vehicle: unknown, salesRows: unknown[] | null, terminal: unknown = null): FacePage | null {
-  const report = parseVehicleReport(vehicle, salesRows, terminal);
+export function buildVehicleReport(
+  vehicle: unknown,
+  salesRows: unknown[] | null,
+  terminal: unknown = null,
+  listingRows: unknown[] | null = null,
+  imageRows: unknown[] | null = null,
+): FacePage | null {
+  const report = parseVehicleReport(vehicle, salesRows, terminal, listingRows, imageRows);
   if (!report) return null;
   const { identity } = report;
   const last = report.sales?.[0];
+  const asking = report.listing?.asking_price != null
+    ? `Asking price ${money(report.listing.asking_price)}${listingPlatformLabel(report.listing.platform) ? ` on ${listingPlatformLabel(report.listing.platform)}` : ''}. `
+    : '';
   const title = `${identity.label} | Nuke`;
   const description = last
     ? `${identity.label} on Nuke. Last recorded sale ${money(last.price)}${last.sold_date ? ` on ${last.sold_date}` : ''}.`
-    : `${identity.label} on Nuke. Recorded sale amounts appear when a sold, verified event is on the ledger.`;
+    : `${identity.label} on Nuke. ${asking}Recorded sale amounts appear when a sold, verified event is on the ledger.`;
   const saleQ = `What did this ${identity.label} sell for?`;
   const worthQ = `What is a ${identity.year && identity.make && identity.model ? `${identity.year} ${identity.make} ${identity.model}` : identity.label} worth?`;
   const rows = factRows(identity);
@@ -341,9 +479,10 @@ export function buildVehicleReport(vehicle: unknown, salesRows: unknown[] | null
     ? `<dl>${rows.map(([k, x]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(x)}</dd>`).join('')}</dl>`
     : '';
   const blurb = identity.description ? `<p>${escapeHtml(identity.description.slice(0, 1200))}</p>` : '';
-  const listing = identity.listing_url
+  const listingSection = renderListing(report);
+  const listing = listingSection || (identity.listing_url
     ? `<p><a href="${escapeHtml(identity.listing_url)}">Listing source</a></p>`
-    : '';
+    : '');
   const updated = identity.updated_at
     ? `<p>Record last updated ${escapeHtml(dayOf(identity.updated_at) ?? 'unknown')}. This is the record clock, not a sale date.</p>`
     : '';
@@ -351,6 +490,7 @@ export function buildVehicleReport(vehicle: unknown, salesRows: unknown[] | null
     `<main><article>` +
     `<nav><a href="${SITE}/">Nuke</a>${identity.year && identity.make && identity.model ? ` · <a href="${SITE}${cohortPath(identity.make, identity.model, identity.year)}">Cohort</a>` : ''} · <a href="${SITE}/valuation">Recorded sale prices</a></nav>` +
     `<h1>${escapeHtml(identity.label)}</h1>` +
+    renderPhotos(report) +
     facts +
     blurb +
     listing +
