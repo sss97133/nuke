@@ -911,9 +911,31 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout:5))
         capture("Yacht list")
         row.tap()
-        XCTAssertTrue(app.staticTexts["Last heard here"].firstMatch.waitForExistence(timeout:5))
-        XCTAssertTrue(app.staticTexts["As published. This doesn’t say who is aboard."].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching:.any)["vessel.sheet"].firstMatch.waitForExistence(timeout:5))
+        Thread.sleep(forTimeInterval:2)
         capture("Yacht with a reported owner")
+        // The words that keep the claim honest and the time that keeps the position honest.
+        for words in ["As published. This doesn’t say who is aboard.","Last heard here"] {
+            let line = app.staticTexts[words].firstMatch
+            for _ in 0..<5 where !line.exists { app.swipeUp() }
+            XCTAssertTrue(line.exists,words)
+        }
+        capture("Yacht, owner and position")
+        app.navigationBars.buttons.firstMatch.tap()
+        // A yacht with a profile page: photos with their credit, the yard, the charter rate.
+        let known = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Katharine'")).firstMatch
+        for _ in 0..<12 where !known.isHittable { app.swipeUp() }
+        guard known.isHittable else { throw XCTSkip("Katharine has left the island") }
+        known.tap()
+        XCTAssertTrue(app.descendants(matching:.any)["vessel.photos"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["Photos: YachtCharterFleet"].firstMatch.exists)
+        Thread.sleep(forTimeInterval:3)
+        capture("Yacht profile, photos")
+        app.swipeUp()
+        capture("Yacht profile, facts")
+        XCTAssertTrue(app.descendants(matching:.any)["vessel.rate"].firstMatch.waitForExistence(timeout:3))
+        app.swipeUp()
+        capture("Yacht profile, toys and position")
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
         app.launch()
         XCTAssertTrue(app.buttons["map.scope"].firstMatch.waitForExistence(timeout:6))
