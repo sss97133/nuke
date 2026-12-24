@@ -3,7 +3,7 @@
 // held back every other scheduled call. Without the flag nothing changes: the caller waits for the real answer.
 //
 // After the 202 nobody reads the work's own answer, so a failed one (thrown, non-2xx, or success:false) is logged
-// under one fixed marker. Closing a run receipt is the work's own job.
+// under one fixed marker. The run's extraction_runs row is opened by the caller of this and closed by the work.
 
 declare const EdgeRuntime: { waitUntil(work: Promise<unknown>): void } | undefined;
 

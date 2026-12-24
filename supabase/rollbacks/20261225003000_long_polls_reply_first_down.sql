@@ -1,4 +1,5 @@
--- Reverts 20261225003000: takes "background": true out of the same seven cron commands. The functions still
+-- Reverts 20261225003000: takes "background": true out of the same seven cron commands
+-- and puts bonhams-upcoming-roster back at minute 20. The functions still
 -- accept calls without the flag and answer them in full. A command that is neither form stops the whole script.
 SET lock_timeout = '2s';
 SET statement_timeout = '10s';
@@ -10,6 +11,7 @@ DECLARE
   plain text;    -- the command as read from cron.job on 2026-12-24
   flagged text;  -- the same command with the flag
   wanted text;
+  at text;       -- the schedule it ends with
 BEGIN
   FOR t IN SELECT * FROM (VALUES
       ('poll-craigslist', '{"source": "craigslist", "batch_size": 100}', '9f2165848ec8313157934e6c7fecffe8'),
@@ -27,17 +29,24 @@ BEGIN
     IF md5(plain) <> t.plain_md5 OR flagged = plain OR j.command NOT IN (plain, flagged) THEN
       RAISE EXCEPTION 'cron job % does not hold the command this migration was written for; read it again first', t.jobname;
     END IF;
+    at := j.schedule;
+    IF t.jobname = 'bonhams-upcoming-roster' THEN
+      IF j.schedule NOT IN ('20 * * * *', '14 * * * *') THEN
+        RAISE EXCEPTION 'cron job % does not hold the schedule this migration was written for; read it again first', t.jobname;
+      END IF;
+      at := '20 * * * *';
+    END IF;
     wanted := plain;
-    CONTINUE WHEN j.command = wanted;
-    PERFORM cron.alter_job(job_id := j.jobid, command := wanted);
-    IF NOT EXISTS (SELECT FROM cron.job c WHERE c.jobid = j.jobid AND c.jobname = j.jobname AND c.schedule = j.schedule
+    CONTINUE WHEN j.command = wanted AND j.schedule = at;
+    PERFORM cron.alter_job(job_id := j.jobid, schedule := at, command := wanted);
+    IF NOT EXISTS (SELECT FROM cron.job c WHERE c.jobid = j.jobid AND c.jobname = j.jobname AND c.schedule = at
                    AND c.active = j.active AND c.command = wanted) THEN
-      RAISE EXCEPTION 'cron job % changed in more than its command', t.jobname;
+      RAISE EXCEPTION 'cron job % did not end as this migration wrote it', t.jobname;
     END IF;
     INSERT INTO public.ops_cron_change_log(jobid, jobname, change, reason, revert_sql)
-    VALUES (j.jobid, j.jobname, 'body loses "background": true',
+    VALUES (j.jobid, j.jobname, 'body loses "background": true' || CASE WHEN at <> j.schedule THEN format('; schedule %s -> %s', j.schedule, at) ELSE '' END,
       'Rollback of 20261225003000: the caller waits for the full answer again.',
-      format('SELECT cron.alter_job(job_id := %s, command := %L);', j.jobid, j.command));
+      format('SELECT cron.alter_job(job_id := %s, schedule := %L, command := %L);', j.jobid, j.schedule, j.command));
   END LOOP;
 END
 $mig$;

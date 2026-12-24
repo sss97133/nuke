@@ -59,6 +59,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { ART_DEPARTMENTS, ART_LOT_METHOD, artDepartmentFilter, artLotFromDoc, assetTypeForDepartment } from "./artLot.ts";
 import { advance, landedAnything, startFrom, type WalkCursor } from "./landCursor.ts";
 import { bonhamsLotOutcome } from "./lotOutcome.ts";
+import { openRunReceipt } from "./runReceipt.ts";
 import { readSale, salesInWindow } from "./saleRoster.ts";
 
 // ─── Typesense API config ─────────────────────────────────────────────────────
@@ -416,12 +417,23 @@ Deno.serve(async (req) => {
   // Read before any answer goes out: the request may not be readable afterwards.
   const body = await req.json().catch(() => ({}));
   const authorization = req.headers.get("authorization") ?? "";
-  // {"background": true}: answer 202, then run the mode. This function has no run receipt; a failure after the 202 is logged.
+  // {"background": true}: open a run receipt, answer 202 with its id, run the mode, close the receipt with how it ended.
   if (wantsBackground(body)) {
     const { mode = "search" } = body;
     const refused = refusedBody(mode, body);
     if (refused) return refused;
-    return await replyFirst("extract-bonhams-typesense", () => runMode(body, authorization), { mode }, corsHeaders);
+    let receipt: Awaited<ReturnType<typeof openRunReceipt>>;
+    try {
+      receipt = await openRunReceipt(createClient(Deno.env.get("SUPABASE_URL") ?? "", projectSecretKey() ?? ""), mode);
+    } catch (error) {
+      // No row, no work: a run nobody could see fail does not start.
+      return okJson({ success: false, error: error instanceof Error ? error.message : String(error) }, 500);
+    }
+    return await replyFirst("extract-bonhams-typesense", async () => {
+      const answer = await runMode(body, authorization);
+      await receipt.close(answer);
+      return answer;
+    }, { mode, receipt_id: receipt.id }, corsHeaders);
   }
   return await runMode(body, authorization);
 });

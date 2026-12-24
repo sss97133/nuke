@@ -3,7 +3,10 @@
 -- The logs show pg_net sending nothing new until the slowest request in its batch has answered. poll-listing-feeds takes about 100 s and
 -- extract-bonhams-typesense up to 118 s (2026-12-24, function logs, 24 h), so every other scheduled call waited behind
 -- them. Both functions now take "background": true: answer 202 at once, then do the work. This adds that flag to the
--- body of the seven active jobs that call them for listings. Schedule, timeout and the rest of each command stay.
+-- body of the seven active jobs that call them for listings. Timeout and the rest of each command stay.
+--
+-- One schedule moves: bonhams-upcoming-roster from minute 20 to minute 14. At :20 it ran over bonhams-typesense-land,
+-- which starts at :19 and takes up to 118 s. No other Bonhams caller starts between :11 and :17.
 --
 -- Migrations run before functions deploy. The functions live before this one read named body keys only, so they ignore
 -- the flag and answer in full as before.
@@ -20,6 +23,7 @@ DECLARE
   plain text;    -- the command as read from cron.job on 2026-12-24
   flagged text;  -- the same command with the flag
   wanted text;
+  at text;       -- the schedule it ends with
 BEGIN
   FOR t IN SELECT * FROM (VALUES
       ('poll-craigslist', '{"source": "craigslist", "batch_size": 100}', '9f2165848ec8313157934e6c7fecffe8'),
@@ -37,17 +41,24 @@ BEGIN
     IF md5(plain) <> t.plain_md5 OR flagged = plain OR j.command NOT IN (plain, flagged) THEN
       RAISE EXCEPTION 'cron job % does not hold the command this migration was written for; read it again first', t.jobname;
     END IF;
+    at := j.schedule;
+    IF t.jobname = 'bonhams-upcoming-roster' THEN
+      IF j.schedule NOT IN ('20 * * * *', '14 * * * *') THEN
+        RAISE EXCEPTION 'cron job % does not hold the schedule this migration was written for; read it again first', t.jobname;
+      END IF;
+      at := '14 * * * *';
+    END IF;
     wanted := flagged;
-    CONTINUE WHEN j.command = wanted;
-    PERFORM cron.alter_job(job_id := j.jobid, command := wanted);
-    IF NOT EXISTS (SELECT FROM cron.job c WHERE c.jobid = j.jobid AND c.jobname = j.jobname AND c.schedule = j.schedule
+    CONTINUE WHEN j.command = wanted AND j.schedule = at;
+    PERFORM cron.alter_job(job_id := j.jobid, schedule := at, command := wanted);
+    IF NOT EXISTS (SELECT FROM cron.job c WHERE c.jobid = j.jobid AND c.jobname = j.jobname AND c.schedule = at
                    AND c.active = j.active AND c.command = wanted) THEN
-      RAISE EXCEPTION 'cron job % changed in more than its command', t.jobname;
+      RAISE EXCEPTION 'cron job % did not end as this migration wrote it', t.jobname;
     END IF;
     INSERT INTO public.ops_cron_change_log(jobid, jobname, change, reason, revert_sql)
-    VALUES (j.jobid, j.jobname, 'body gains "background": true',
+    VALUES (j.jobid, j.jobname, 'body gains "background": true' || CASE WHEN at <> j.schedule THEN format('; schedule %s -> %s', j.schedule, at) ELSE '' END,
       'The call held every other pg_net request until it answered (up to 118 s). Now it answers 202 and works on.',
-      format('SELECT cron.alter_job(job_id := %s, command := %L);', j.jobid, j.command));
+      format('SELECT cron.alter_job(job_id := %s, schedule := %L, command := %L);', j.jobid, j.schedule, j.command));
   END LOOP;
 END
 $mig$;
