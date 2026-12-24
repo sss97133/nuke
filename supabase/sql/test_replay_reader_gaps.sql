@@ -138,6 +138,21 @@ SELECT pg_temp.ok('a second run writes nothing', state = pg_temp.state()) FROM k
 \ir revert_20261222232200_profile_read_forced_plan.sql
 SELECT pg_temp.ok('nor do the undo files', state = pg_temp.state()) FROM kept WHERE label = 'end';
 
+-- 6b. 20261225011700 on production's body: the edit, a second run, the undo.
+CREATE FUNCTION pg_temp.profile_meta() RETURNS text LANGUAGE sql AS
+  $$SELECT concat_ws('|', proconfig, provolatile, prosecdef, proacl, proowner, prolang)
+      FROM pg_proc WHERE oid = 'public.vehicle_profile_read(uuid)'::regprocedure$$;
+INSERT INTO kept SELECT 'profile meta', pg_temp.profile_meta();
+\ir ../migrations/20261225011700_profile_read_direct_close_plans_fast.sql
+SELECT pg_temp.ok('the direct-close edit gives the expected body', pg_temp.at('vehicle_profile_read', '79805aee'));
+SELECT pg_temp.ok('with the same settings, volatility, owner and grants', state = pg_temp.profile_meta()) FROM kept WHERE label = 'profile meta';
+INSERT INTO kept SELECT 'direct close', pg_temp.state();
+\ir ../migrations/20261225011700_profile_read_direct_close_plans_fast.sql
+SELECT pg_temp.ok('a second run of it writes nothing', state = pg_temp.state()) FROM kept WHERE label = 'direct close';
+\ir revert_20261225011700_profile_read_direct_close_plans_fast.sql
+SELECT pg_temp.ok('its undo restores the earlier body', pg_temp.at('vehicle_profile_read', 'adb5e191')
+  AND state = pg_temp.profile_meta()) FROM kept WHERE label = 'profile meta';
+
 -- 7. A body no file knows is refused, and left as it is.
 CREATE OR REPLACE FUNCTION public.vehicle_profile_read(p_vehicle_id uuid) RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb';
 CREATE OR REPLACE FUNCTION public.get_effective_observations(p_vehicle_id uuid, p_min_effective_confidence numeric DEFAULT 0.10, p_kinds text[] DEFAULT NULL::text[])
@@ -165,7 +180,12 @@ SELECT :'LAST_ERROR_MESSAGE' AS e5 \gset
 \ir ../migrations/20261223235930_readers_ready_for_text_by_id.sql
 SELECT :'LAST_ERROR_MESSAGE' AS e6 \gset
 \set LAST_ERROR_MESSAGE ''
+\ir ../migrations/20261225011700_profile_read_direct_close_plans_fast.sql
+ROLLBACK;
+SELECT :'LAST_ERROR_MESSAGE' LIKE '%is not the body this file edits%' AS e7 \gset
+\set LAST_ERROR_MESSAGE ''
 \set ON_ERROR_STOP on
+SELECT pg_temp.ok('the direct-close edit refuses a body it does not know', :'e7');
 SELECT pg_temp.ok('six files refuse a body they do not know', count(*) = 6)
   FROM unnest(ARRAY[:'e1', :'e2', :'e3', :'e4', :'e5', :'e6']) e
  -- A file with a second block ends on the aborted transaction the refusal left.
