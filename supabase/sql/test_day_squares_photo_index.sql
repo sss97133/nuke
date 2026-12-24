@@ -1,4 +1,4 @@
--- PG17, empty disposable dm_refinement_* database only. Proves 20261224234500_day_squares_photo_index.sql:
+-- PG17, empty disposable dm_refinement_* database only. Proves 20261224235930_day_squares_photo_index.sql:
 -- the squares are what the old reader gave, for an owner, a stranger, no session and the service role, before and after a photo is
 -- moved, superseded, marked duplicate, rejected, mismatched, re-dated or given a camera record; the photo part is an index-only
 -- scan; nobody but the owner can run the ungated helper; without the index, or on an unknown body, it refuses; the undo restores.
@@ -76,7 +76,7 @@ INSERT INTO public.receipt_vehicle_links SELECT pg_temp.v(1 + n % 40), pg_temp.v
 VACUUM (ANALYZE) public.vehicle_images;
 
 -- The old reader, kept beside the new one under another name as the reference.
-\ir revert_20261224234500_day_squares_photo_index.sql
+\ir revert_20261224235930_day_squares_photo_index.sql
 DO $$ BEGIN
   EXECUTE replace(pg_get_functiondef('public.get_vehicle_contribution_days_batch(uuid[])'::regprocedure), 'get_vehicle_contribution_days_batch', 'squares_before');
   IF (SELECT md5(prosrc) FROM pg_proc WHERE proname = 'squares_before') <> '02c2c4c4bf1c74b19db5a06661595ab3' THEN
@@ -90,7 +90,7 @@ CREATE TABLE public.before_catalog AS SELECT proacl::text, proowner, prosecdef, 
 
 -- Without the index it refuses and changes nothing.
 \set ON_ERROR_STOP off
-\ir ../migrations/20261224234500_day_squares_photo_index.sql
+\ir ../migrations/20261224235930_day_squares_photo_index.sql
 ROLLBACK;
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -99,8 +99,8 @@ END $$;
 
 \ir build_idx_vehicle_images_activity_day.sql
 VACUUM (ANALYZE) public.vehicle_images;
-\ir ../migrations/20261224234500_day_squares_photo_index.sql
-\ir ../migrations/20261224234500_day_squares_photo_index.sql
+\ir ../migrations/20261224235930_day_squares_photo_index.sql
+\ir ../migrations/20261224235930_day_squares_photo_index.sql
 
 CREATE PROCEDURE pg_temp.same(p_when text) LANGUAGE plpgsql AS $$
 DECLARE c text; ids uuid[] := ARRAY(SELECT pg_temp.v(n) FROM generate_series(0, 41) n); d int; k int; want int;
@@ -198,9 +198,9 @@ BEGIN;
 CREATE OR REPLACE FUNCTION public.vehicle_image_taken_at_is_load_time(p_taken_at timestamptz, p_created_at timestamptz, p_exif jsonb)
   RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$ select false $$;
 COMMIT;
-\ir revert_20261224234500_day_squares_photo_index.sql
+\ir revert_20261224235930_day_squares_photo_index.sql
 \set ON_ERROR_STOP off
-\ir ../migrations/20261224234500_day_squares_photo_index.sql
+\ir ../migrations/20261224235930_day_squares_photo_index.sql
 ROLLBACK;
 \set ON_ERROR_STOP on
 DO $$ BEGIN

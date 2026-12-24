@@ -15,7 +15,7 @@
 -- for the index (115 of 28,528 sampled); 0 of 439 sampled rows updated in the last 32 h did.
 -- Order: the index is built first, by hand: supabase/sql/build_idx_vehicle_images_activity_day.sql. This refuses without it.
 -- Refuses a body it was not written from; a replay changes nothing.
--- Undo: supabase/sql/revert_20261224234500_day_squares_photo_index.sql
+-- Undo: supabase/sql/revert_20261224235930_day_squares_photo_index.sql
 -- Contract: supabase/sql/test_day_squares_photo_index.sql
 
 BEGIN;

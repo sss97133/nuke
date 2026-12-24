@@ -1,4 +1,4 @@
--- Pre-build of the index 20261224234500_day_squares_photo_index.sql reads. Run by hand, before that migration merges,
+-- Pre-build of the index 20261224235930_day_squares_photo_index.sql reads. Run by hand, before that migration merges,
 -- outside a transaction and not while auctions close: vehicle_images is over 2M rows (62 GB), so this scans the whole
 -- heap twice. It blocks no reads or writes. If it is interrupted it leaves an INVALID index: drop that CONCURRENTLY
 -- and run this again.

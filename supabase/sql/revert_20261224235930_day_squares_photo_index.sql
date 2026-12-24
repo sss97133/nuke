@@ -1,4 +1,4 @@
--- Undo of 20261224234500_day_squares_photo_index.sql: the reader's body as it was live on 2026-12-24, then the helper goes.
+-- Undo of 20261224235930_day_squares_photo_index.sql: the reader's body as it was live on 2026-12-24, then the helper goes.
 -- The index stays and is harmless; to remove it too: DROP INDEX CONCURRENTLY public.idx_vehicle_images_activity_day;
 BEGIN;
 SET LOCAL lock_timeout = '3s';
