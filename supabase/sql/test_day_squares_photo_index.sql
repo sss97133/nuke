@@ -1,7 +1,7 @@
 -- PG17, empty disposable dm_refinement_* database only. Proves 20261224235930_day_squares_photo_index.sql:
 -- the squares are what the old reader gave, for an owner, a stranger, no session and the service role, before and after a photo is
 -- moved, superseded, marked duplicate, rejected, mismatched, re-dated or given a camera record; the photo part is an index-only
--- scan; nobody but the owner can run the ungated helper; without the index, or on an unknown body, it refuses; the undo restores.
+-- scan; nobody but the owner can run the ungated helper; with the index missing, invalid or different, or on an unknown body, it refuses; the undo restores.
 -- Run: scripts/ci/run-db-contracts.sh test_day_squares_photo_index.sql
 -- ALLOW_RAW_TESTIMONY_WRITE: invented rows in an empty disposable PG17 database, never production.
 \set ON_ERROR_STOP on
@@ -97,7 +97,28 @@ DO $$ BEGIN
   IF to_regprocedure('public.vehicle_photo_activity_days(uuid[])') IS NOT NULL THEN RAISE EXCEPTION 'applied without its index'; END IF;
 END $$;
 
+-- Nor over an index of that name with another definition.
+CREATE INDEX idx_vehicle_images_activity_day ON public.vehicle_images (vehicle_id, taken_at);
+\set ON_ERROR_STOP off
+\ir ../migrations/20261224235930_day_squares_photo_index.sql
+ROLLBACK;
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF to_regprocedure('public.vehicle_photo_activity_days(uuid[])') IS NOT NULL THEN RAISE EXCEPTION 'applied over another index'; END IF;
+END $$;
+DROP INDEX public.idx_vehicle_images_activity_day;
+
 \ir build_idx_vehicle_images_activity_day.sql
+-- Nor while the index is invalid, as an interrupted concurrent build leaves it. Only that flag differs from the run that applies.
+UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'public.idx_vehicle_images_activity_day'::regclass;
+\set ON_ERROR_STOP off
+\ir ../migrations/20261224235930_day_squares_photo_index.sql
+ROLLBACK;
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF to_regprocedure('public.vehicle_photo_activity_days(uuid[])') IS NOT NULL THEN RAISE EXCEPTION 'applied over an invalid index'; END IF;
+END $$;
+UPDATE pg_index SET indisvalid = true WHERE indexrelid = 'public.idx_vehicle_images_activity_day'::regclass;
 VACUUM (ANALYZE) public.vehicle_images;
 \ir ../migrations/20261224235930_day_squares_photo_index.sql
 \ir ../migrations/20261224235930_day_squares_photo_index.sql
