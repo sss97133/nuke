@@ -11,6 +11,10 @@ import QuartzCore
 
 enum LiveBoardScaleFixtures {
     static let scenario = "live-scale"
+    /// Three Bring a Trailer lots beside five from two other houses (one of them also on Bring a Trailer's board).
+    /// NUKE_FIXTURE_HOUSES=fail refuses the second read; =slow answers it after four seconds;
+    /// NUKE_FIXTURE_BAT=fail refuses the first.
+    static let twoHouses = "live-two-houses"
     private static let makes = ["PORSCHE", "FORD", "CHEVROLET", "BMW", "MERCEDES-BENZ", "TOYOTA", "FERRARI", "JAGUAR",
                                 "LAND ROVER", "DODGE", "ALFA ROMEO", "VOLKSWAGEN", "HONDA", "NISSAN", "CADILLAC"]
     private static let models = ["Coupe", "Convertible", "Sedan", "Pickup", "Wagon", "Roadster", "Targa"]
@@ -25,9 +29,52 @@ enum LiveBoardScaleFixtures {
         FrameGapLog.startIfAsked()
         switch name {
         case "market_pulse_live": return bat(count("NUKE_FIXTURE_BAT_LOTS", 1_100))
-        case "market_pulse_live_houses": return houses(count("NUKE_FIXTURE_HOUSE_LOTS", 0))
         default: return nil
         }
+    }
+
+    /// The second read in any scenario: an empty board unless the scenario has one, so no other test meets a failure.
+    static func respondHouses(_ scenario: String) -> (Int, Data) {
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_HOUSES"] == "fail" { return refused }
+        switch scenario {
+        case Self.scenario: return (200, houses(count("NUKE_FIXTURE_HOUSE_LOTS", 0)))
+        case twoHouses: return (200, twoHouseBoard())
+        default: return (200, houses(0))
+        }
+    }
+
+    static func respondTwoHouses(_ name: String) -> (Int, Data)? {
+        guard name == "market_pulse_live" else { return nil }
+        return ProcessInfo.processInfo.environment["NUKE_FIXTURE_BAT"] == "fail" ? refused : (200, bat(3))
+    }
+
+    private static let refused = (400, Data(#"{"code":"fixture_read_error","message":"fixture read failed","details":null,"hint":null}"#.utf8))
+
+    /// Two houses in the reader's own shape: pounds, euros, dollars, a lot with no bid, a house the board leaves out,
+    /// and one lot id Bring a Trailer's `bat(3)` also lists.
+    static func twoHouseBoard(now: Date = Date()) -> Data {
+        let iso = ISO8601DateFormatter()
+        func at(_ hours: Double) -> String { iso.string(from: now.addingTimeInterval(hours * 3_600)) }
+        func row(_ id: String, _ year: Int, _ make: String, _ model: String, _ bid: Any, _ ends: Double,
+                 _ noReserve: Bool, _ url: String, _ house: String, _ currency: Any) -> [Any] {
+            [id, year, make, model, bid, at(ends), at(-0.05), at(-30), "https://fixture.nuke.invalid/lots/\(id)/cover.jpg",
+             noReserve, url, "\(year) \(make) \(model)", house, currency]
+        }
+        let cc = "https://collectingcars.com/for-sale/fixture-", pc = "https://www.pcarmarket.com/auction/fixture-"
+        let rows: [[Any]] = [
+            row("00000000-0000-4000-9000-000000000001", 1973, "Jaguar", "E-Type", 41_500, 0.05, false, cc + "1", "collecting-cars", "GBP"),
+            row("00000000-0000-4000-9000-000000000002", 1989, "Porsche", "911", 62_000, 0.1, true, pc + "2", "pcarmarket", "USD"),
+            row("00000000-0000-4000-9000-000000000003", 1991, "Lancia", "Delta", 38_250, 5, false, cc + "3", "collecting-cars", "eur"),
+            row("00000000-0000-4000-9000-000000000004", 2004, "Porsche", "Boxster", NSNull(), 30, false, pc + "4", "pcarmarket", NSNull()),
+            row("00000000-0000-4000-8000-000000000002", 1961, "Ford", "Convertible", 9_000, 40, false, pc + "5", "pcarmarket", "USD"),
+            row("00000000-0000-4000-9000-000000000006", 1970, "Ford", "Escort", 12_000, 50, false, "https://fixture.nuke.invalid/6", "off-board-house", "GBP"),
+        ]
+        func house(_ slug: String, _ label: String, _ lots: Int, _ onBoard: Bool) -> [String: Any] {
+            ["house": slug, "label": label, "lots": lots, "read_at": at(0), "on_board": onBoard]
+        }
+        return json(["columns": houseColumns, "auctions": rows,
+                     "houses": [house("collecting-cars", "Collecting Cars", 2, true), house("pcarmarket", "PCARMARKET", 3, true),
+                                house("off-board-house", "Off board", 1, false)]])
     }
 
     private static func json(_ value: Any) -> Data { (try? JSONSerialization.data(withJSONObject: value)) ?? Data("{}".utf8) }

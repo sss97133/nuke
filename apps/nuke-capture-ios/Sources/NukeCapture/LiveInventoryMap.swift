@@ -4,8 +4,8 @@
 // by their open lots; inside a brand box its decades are cells, each keeping its area down to the
 // smallest, so a brand reads as a distribution (one decade dominating, a long tail). Boxes too small
 // to identify keep their area as cells inside one combined box instead of vanishing into a count.
-// The map and the list beneath it are one population: the board as market_pulse_live recorded it,
-// never a second read. Tap a brand to narrow the list to it; tap a decade to narrow further.
+// The map and the list beneath it are one population: the open lots LiveBoardView holds
+// (Bring a Trailer's board and the other houses'), never a read of its own. Tap a brand to narrow the list to it; tap a decade to narrow further.
 
 import SwiftUI
 

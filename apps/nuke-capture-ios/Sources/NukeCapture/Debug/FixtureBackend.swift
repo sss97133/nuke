@@ -405,6 +405,7 @@ enum FixtureBackend {
     static func respond(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url, url.host == baseURL.host else { return (404, Data()) }
         let path = url.path
+        if path == "/rest/v1/rpc/market_pulse_live_houses" { return LiveBoardScaleFixtures.respondHouses(scenario) }
         if scenario == "listing-venue",
            let key = ProcessInfo.processInfo.environment["NUKE_FIXTURE_LISTING_VENUE"],
            let sample = CardListingVenueFixture(rawValue: key), let response = sample.response(path: path) {
@@ -1091,6 +1092,7 @@ enum FixtureBackend {
     // MARK: Writers (receipt-shaped answers)
 
     private static func writer(_ name: String, _ args: [String: Any]) -> (Int, Data) {
+        if scenario == LiveBoardScaleFixtures.twoHouses, let board = LiveBoardScaleFixtures.respondTwoHouses(name) { return board }
         if scenario == LiveBoardScaleFixtures.scenario, let board = LiveBoardScaleFixtures.respond(name) { return (200, board) }
         switch name {
         case "disconnect_assistant": return AgentFixtures.disconnect(args)
@@ -1341,6 +1343,12 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
             return
         }
         let (status, data) = FixtureBackend.respond(request)
+        if request.url?.lastPathComponent == "market_pulse_live_houses",
+           ProcessInfo.processInfo.environment["NUKE_FIXTURE_HOUSES"] == "slow" {
+            // Off the loading thread: a sleep here would hold the first board back too.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 4) { [self] in deliver(status: status, data: data) }
+            return
+        }
         if status == -1 {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return

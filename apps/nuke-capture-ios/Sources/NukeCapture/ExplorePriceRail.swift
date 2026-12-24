@@ -134,6 +134,7 @@ struct ExplorePriceRail: Equatable {
     static func make(item: ExploreFeedItem, estimate: FinishEstimate?, fresh: Bool) -> ExplorePriceRail {
         switch item.kind {
         case .classified: return cohort(ask: item.amount, position: item.position)
+        case .live where item.house != nil: return .plain(caption: nil)
         case .live: return projected(bid: item.amount, estimate: estimate, fresh: fresh)
         }
     }
@@ -536,7 +537,8 @@ struct ExploreWhyContent: View {
                     } footer: {
                         if let footer = displayedWhy.footer { Text(footer) }
                     }
-                    if why.item.kind == .live {
+                    // The comparable-lots reader is Bring a Trailer's; the other houses' lots carry no verdict.
+                    if why.item.kind == .live, why.item.house == nil {
                         Section("Comparable lots") {
                             switch loadedKey == readKey ? analogs : .loading {
                             case .loading:
@@ -615,7 +617,7 @@ struct ExploreWhyContent: View {
         readGeneration = generation
         loadedKey = readKey
         episode = nil
-        guard why.item.kind == .live, !why.item.liveStatusUnavailable, let id = why.item.lotId else { return }
+        guard why.item.kind == .live, why.item.house == nil, !why.item.liveStatusUnavailable, let id = why.item.lotId else { return }
         analogs = .loading
         let url = why.item.link?.absoluteString
         let useExact = why.estimate == nil && url.flatMap(EpisodeFinish.canonicalListing) != nil

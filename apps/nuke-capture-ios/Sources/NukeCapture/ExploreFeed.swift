@@ -77,10 +77,14 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var qualifiers: [ListingQualifier] = []
     /// The matching offer only. A vehicle-level title can describe another sale.
     var offerTitleStatus: String? = nil
+    /// The currency the amount is recorded in; only a live lot of another auction house names one.
+    var currency = "USD"
+    /// The auction house on a lot of the second live read; nil on a Bring a Trailer lot and on every ask.
+    var house: String? = nil
 
     var displayedAmount: String {
         if kind == .live, (amount ?? 0) <= 0 { return "Amount unavailable" }
-        return LiveBoardView.bidNumber(amount)
+        return LiveMoney.text(amount, currency: currency)
     }
 
     /// The vehicle id a live lot's finish estimate is keyed by (the card id without its "live:" prefix).
@@ -162,13 +166,14 @@ struct ExploreFeedItem: Identifiable, Equatable {
 
     static func from(_ lot: LiveAuction) -> ExploreFeedItem {
         let link = lot.listingUrl.flatMap(URL.init(string:))
-        let source: String
+        var source: String
         switch ExploreCardDrill.host(link)?.lowercased() {
         case nil, "bringatrailer.com": source = "Bring a Trailer"
         case "carsandbids.com": source = "Cars & Bids"
         case let host?: source = host
         }
-        return ExploreFeedItem(id: "live:" + lot.id, kind: .live, title: lot.headline, image: lot.imageUrl,
+        if let name = lot.houseName { source = name }
+        var item = ExploreFeedItem(id: "live:" + lot.id, kind: .live, title: lot.headline, image: lot.imageUrl,
                         amount: lot.currentBid, amountLabel: "Current bid", endsAt: lot.endsAtDate,
                         source: source, location: nil, facts: lot.noReserve ? "No reserve" : nil,
                         seen: nil, vehicleId: lot.vehicleUUID, year: lot.year, make: lot.make, model: lot.model,
@@ -180,6 +185,9 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         listingTitle: lot.title,
                         noReserve: lot.noReserve,
                         band: lot.band)
+        item.house = lot.house
+        item.currency = lot.currency
+        return item
     }
 
     static func from(_ row: AskRow) -> ExploreFeedItem {
@@ -270,9 +278,11 @@ enum ExploreFeedPaging {
 
     /// An omitted lot may have an extension that has not reached the board. Keep it available for a
     /// later refresh, but mark its current status unknown until that source returns it again.
-    static func reconcileLive(_ items: [ExploreFeedItem], current: [String: ExploreFeedItem]) -> [ExploreFeedItem] {
+    /// `covers` limits the pass to the lots the read answers for: one house's read says nothing about another's.
+    static func reconcileLive(_ items: [ExploreFeedItem], current: [String: ExploreFeedItem],
+                              covers: (ExploreFeedItem) -> Bool = { _ in true }) -> [ExploreFeedItem] {
         items.map { item in
-            guard item.kind == .live else { return item }
+            guard item.kind == .live, covers(item) else { return item }
             if let fresh = current[item.id], fresh.canShowInBrowse { return fresh }
             var unavailable = item
             unavailable.liveStatusUnavailable = true
@@ -305,6 +315,9 @@ private struct BrowseFeed: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var finds = ExploreFinds()
     @State private var findTask: Task<Void, Never>?
+    /// The other auction houses' read, joining a feed that is already on screen.
+    @State private var houseTask: Task<Void, Never>?
+    @State private var housesFailed = false
 
     @State private var live: [ExploreFeedItem] = []
     @State private var classified: [ExploreFeedItem] = []
@@ -587,7 +600,7 @@ private struct BrowseFeed: View {
                             // Squeezed: more cards on the screen, each the printed card at the cell's width.
                             ExploreBrowseRows(columns: browseColumns, items: feed, breaks: browseBreaks) { idx, item in
                                 ExploreBrowseCell(item: item,
-                                                  finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
+                                                  finish: finish?.currentEstimate(for: item, now: estimateClock),
                                                   finishFresh: finish?.fresh == true, onOpen: openProfile)
                                     .exploreBrowseAnchor(item.id, columns: browseColumns, in: browseAnchors)
                                     .onAppear {
@@ -607,8 +620,8 @@ private struct BrowseFeed: View {
                                 VStack(spacing: NukeSpace.md) {
                                     plate(at: idx)
                                     ExplorePagerCard(item: item, position: idx,
-                                                     hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
-                                                     finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
+                                                     hasBidReading: !item.liveStatusUnavailable && item.house == nil && lots[item.id] != nil,
+                                                     finish: finish?.currentEstimate(for: item, now: estimateClock),
                                                      finishFresh: finish?.fresh == true,
                                                      onDrill: openDrill, onOpenProfile: openProfile,
                                                      onOpenDiscussion: { discussion = $0 }, onChoice: choose,
@@ -704,27 +717,46 @@ private struct BrowseFeed: View {
             if abs(now.timeIntervalSince(estimateClock)) >= 60 {
                 estimateClock = now
                 if let open = why, open.item.kind == .live, open.estimate != nil,
-                   open.item.lotId.flatMap({ finish?.currentEstimate(for: $0, bid: open.item.amount, now: now) }) == nil {
+                   finish?.currentEstimate(for: open.item, now: now) == nil {
                     why = ExploreWhy(item: open.item, estimate: nil, fresh: false)
                 }
             }
             guard ExploreClock.needsRefresh(feed, now: now) else { continue }
-            guard let board = try? await LiveBoard.fetch(maxAge: 15), !Task.isCancelled,
-                  !reloading, !loadingMore else { continue }
-            let byId = Dictionary(board.auctions.map { ("live:" + $0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let current = byId.mapValues(ExploreFeedItem.from)
-            liveAll = ExploreFeedPaging.reconcileLive(liveAll, current: current)
-            live = ExploreFeedPaging.reconcileLive(live, current: current)
-            feed = ExploreFeedPaging.reconcileLive(feed, current: current)
-            if let open = drill, let refreshed = ExploreFeedPaging.reconcileLive([open.item], current: current).first {
-                drill = ExploreCardDrill(kind: open.kind, item: refreshed)
-            }
-            if let open = why, open.item.kind == .live,
-               let refreshed = ExploreFeedPaging.reconcileLive([open.item], current: current).first {
-                let estimate = refreshed.lotId.flatMap { finish?.currentEstimate(for: $0, bid: refreshed.amount, now: now) }
-                why = ExploreWhy(item: refreshed, estimate: estimate, fresh: estimate != nil)
-            }
-            for (key, lot) in byId where lots[key] != nil { lots[key] = lot }
+            // Each house read refreshes its own lots only; a read that fails leaves its lots as they were.
+            async let batRead = try? LiveBoard.fetch(maxAge: 15)
+            let otherHouses = feed.contains { $0.house != nil }
+            async let houseRead = otherHouses ? try? LiveHouses.fetch(maxAge: 15) : nil
+            let (bat, houses) = await (batRead, houseRead)
+            guard !Task.isCancelled, !reloading, !loadingMore else { continue }
+            if let bat { refreshLive(bat.auctions, now: now) { $0.house == nil } }
+            if let houses { refreshLive(houses.auctions, now: now) { $0.house != nil } }
+        }
+    }
+
+    private func refreshLive(_ board: [LiveAuction], now: Date, covers: @escaping (ExploreFeedItem) -> Bool) {
+        // Only the lots this feed holds are mapped to cards; the two boards list about 3,000.
+        var held = Set((liveAll + live + feed).lazy.filter { $0.kind == .live && covers($0) }.map(\.id))
+        for item in [drill?.item, why?.item].compactMap({ $0 }) where item.kind == .live && covers(item) { held.insert(item.id) }
+        guard !held.isEmpty else { return }
+        var current: [String: ExploreFeedItem] = [:]
+        for lot in board {
+            let key = "live:" + lot.id
+            guard held.contains(key), current[key] == nil else { continue }
+            current[key] = ExploreFeedItem.from(lot)
+            if lots[key] != nil { lots[key] = lot }
+        }
+        func reconcile(_ items: [ExploreFeedItem]) -> [ExploreFeedItem] {
+            ExploreFeedPaging.reconcileLive(items, current: current, covers: covers)
+        }
+        liveAll = reconcile(liveAll)
+        live = reconcile(live)
+        feed = reconcile(feed)
+        if let open = drill, covers(open.item), let refreshed = reconcile([open.item]).first {
+            drill = ExploreCardDrill(kind: open.kind, item: refreshed)
+        }
+        if let open = why, open.item.kind == .live, covers(open.item), let refreshed = reconcile([open.item]).first {
+            let estimate = finish?.currentEstimate(for: refreshed, now: now)
+            why = ExploreWhy(item: refreshed, estimate: estimate, fresh: estimate != nil)
         }
     }
 
@@ -788,7 +820,12 @@ private struct BrowseFeed: View {
 
     private var footer: String {
         var parts: [String] = []
-        if !live.isEmpty { parts.append("Bids are Bring a Trailer's recorded bids, in US dollars — not sold prices.") }
+        if live.contains(where: { $0.house != nil }) {
+            parts.append("Bids are each auction house's recorded bids, in that house's currency — not sold prices.")
+        } else if !live.isEmpty {
+            parts.append("Bids are Bring a Trailer's recorded bids, in US dollars — not sold prices.")
+        }
+        if housesFailed { parts.append("Other auction houses couldn't load.") }
         if !classified.isEmpty || !finds.inserted.isEmpty { parts.append("An asking price is what the seller listed when we saw it, not a sale.") }
         return parts.joined(separator: " ")
     }
@@ -806,7 +843,7 @@ private struct BrowseFeed: View {
     }
 
     private func openWhy(_ item: ExploreFeedItem) {
-        let estimate = item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount) }
+        let estimate = finish?.currentEstimate(for: item)
         why = ExploreWhy(item: item, estimate: estimate, fresh: estimate != nil)
         engaged(item, kind: .press)
     }
@@ -828,6 +865,7 @@ private struct BrowseFeed: View {
         // response must never appear under the private-seller chip or vice versa.
         generation += 1
         findTask?.cancel()
+        houseTask?.cancel()
         loaded = false
         tuning = new
         new.save(viewer: viewer)
@@ -939,6 +977,7 @@ private struct BrowseFeed: View {
     private func load(bypassCache: Bool = false) async {
         guard sameViewer else { return }
         findTask?.cancel()
+        houseTask?.cancel()
         generation += 1
         let gen = generation
         reloading = true
@@ -954,6 +993,8 @@ private struct BrowseFeed: View {
         let askTarget = bypassCache ? ExploreFeedPaging.refreshAskPage : ExploreFeedPaging.askPage
         let askFillPages = bypassCache ? ExploreFeedFreshness.refreshAskFillPages : 1
         async let l = Self.readLive(bypassCache: bypassCache, enabled: !tune.ebayPrivate)
+        // The other houses' read starts now and joins later: the first page never waits for it.
+        let houseRead = tune.ebayPrivate ? nil : Task { await LiveHouses.readCards(bypassCache: bypassCache) }
         // Read cabinets beside live auctions. Private seller results have their own cursor.
         let cabs = tune.ebayPrivate ? [] : (try? await CardCabinets.read(hours: ExploreFeedPaging.askHours)) ?? []
         guard !Task.isCancelled, gen == generation, sameViewer else { return }
@@ -1020,6 +1061,8 @@ private struct BrowseFeed: View {
         if ExploreFinds.canRead(tune, enabled: useActivity) {
             findTask = Task(priority: .utility) { await readSuggestions(tune, generation: gen) }
         }
+        housesFailed = false
+        if let houseRead { houseTask = Task { await joinHouses(houseRead, generation: gen) } }
         // With no visible first-page cards, no card can trigger prefetch. Continue
         // through the same bounded empty-page search used while scrolling.
         if feed.isEmpty && hasMore { await loadMore() }
@@ -1033,6 +1076,50 @@ private struct BrowseFeed: View {
         guard !Task.isCancelled, gen == generation, sameViewer else { return }
         estimateClock = ServerClock.now()
         finish = board
+    }
+
+    /// The other houses' lots, added behind the cards already on screen. Bring a Trailer's row wins a lot both list.
+    private func joinHouses(_ read: Task<Result<[(item: ExploreFeedItem, lot: LiveAuction)], Error>, Never>,
+                            generation gen: Int) async {
+        let result = await read.value
+        // A page being assembled holds its place in liveAll; join between pages.
+        while loadingMore, !Task.isCancelled, gen == generation { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !Task.isCancelled, gen == generation, sameViewer else { return }
+        guard case .success(let rows) = result else { housesFailed = true; return }
+        let new = rows.filter { lots[$0.item.id] == nil }
+        guard !new.isEmpty else { return }
+        for row in new { lots[row.item.id] = row.lot }
+        appendRaw(new.map(\.item))
+        let shown = impressions.shownIds
+        let cursor = impressions.ingestCursor
+        let incoming = ExploreFeedFreshness.ordered(tuning.apply(new.map(\.item)), shown: shown, cursor: cursor)
+        guard !incoming.isEmpty else { return }
+        let ended = !hasMore
+        liveBoard = ExploreFeedFreshness.ordered(liveBoard + incoming, shown: shown, cursor: cursor)
+        if let cabinet {
+            // This cabinet's lots mix into what is left of it; lots of a cabinet already walked past follow, under
+            // their own cabinet; a later cabinet takes its own from liveBoard when the walk gets there.
+            let here = CardCabinets.live(incoming, cabinet: cabinet, in: cabinets)
+            let start = CardCabinets.start(picked: cabinetPick, in: cabinets) ?? cabinet
+            let passed = CardCabinets.walk.drop { $0 != start }.prefix { $0 != cabinet }
+            liveAll = ExploreFeedFreshness.appendPage(existing: liveAll, shownCount: liveShown, incoming: here,
+                                                      shown: shown, cursor: cursor)
+            for item in here { cabinetOf[item.id] = cabinet }
+            for c in passed {
+                let shelf = CardCabinets.live(incoming, cabinet: c, in: cabinets)
+                for item in shelf { cabinetOf[item.id] = c }
+                liveAll += shelf
+            }
+            cabinets = CardCabinets.reaching(unshelved: CardCabinets.live(incoming, cabinet: 0, in: cabinets).count, in: cabinets)
+        } else {
+            liveAll = ExploreFeedFreshness.appendPage(existing: liveAll, shownCount: liveShown, incoming: incoming,
+                                                      shown: shown, cursor: cursor)
+        }
+        // The last card is already on screen and will not ask for a page again.
+        if hasMore, ended || feed.isEmpty {
+            caughtUp = false
+            await loadMore()
+        }
     }
 
     /// The next page: the next slice of unseen lots and the next page of unseen asks, assembled

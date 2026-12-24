@@ -37,6 +37,12 @@ struct LiveAuction: Decodable, Identifiable {
     /// band on the row; the phone does the same.
     struct Band: Equatable { let p10: Double; let p50: Double; let p90: Double; let tier: String; let comps: Int }
     let band: Band?
+    /// The auction house on a market_pulse_live_houses row; nil on a Bring a Trailer row, which names none.
+    let house: String?
+    /// The house's name as shown; set by LiveHouses from the read's own house list.
+    var houseName: String? = nil
+    /// The currency the bid is recorded in. Bring a Trailer runs every auction in US dollars.
+    let currency: String
 
     /// One row is a positional array; a value whose type drifted is read as missing, never
     /// as a reason to drop the whole board (the web coerces with Number()).
@@ -70,9 +76,11 @@ struct LiveAuction: Decodable, Identifiable {
             if let b = try? c.decode(Bool.self) { return b }
             skip(); return false
         }
+        let houseRow = decoder.userInfo[.houseRows] as? Bool == true
         id = try c.decode(String.self)
         year = int()
-        make = str()
+        let rowMake = str()
+        make = houseRow ? rowMake?.uppercased() : rowMake   // the web uppercases these too
         model = str()
         currentBid = num()
         endsAt = str()
@@ -82,6 +90,16 @@ struct LiveAuction: Decodable, Identifiable {
         noReserve = bool()
         listingUrl = str()
         title = str()
+        if houseRow {
+            house = str()
+            currency = LiveMoney.code(str())
+            band = nil
+            endsAtDate = ProfileClock.date(endsAt)
+            listedAtDate = ProfileClock.date(listedAt)
+            return
+        }
+        house = nil
+        currency = "USD"
         let p10 = num(), p50 = num(), p90 = num(), tier = str(), comps = int()
         if let p10, let p50, let p90 { band = Band(p10: p10, p50: p50, p90: p90, tier: tier ?? "", comps: comps ?? 0) } else { band = nil }
         endsAtDate = ProfileClock.date(endsAt)
@@ -215,11 +233,13 @@ struct LiveBoard: Decodable {
     /// Lots still open at `now`, the web's count (`endsAt > now`): a lot that closed since the
     /// last poll is not an open lot, and neither is one with no recorded end time (the web's
     /// `Date.parse(null) > now` is false).
-    func open(at now: Date) -> [LiveAuction] {
+    func open(at now: Date) -> [LiveAuction] { Self.open(auctions, at: now) }
+
+    static func open(_ lots: [LiveAuction], at now: Date) -> [LiveAuction] {
         #if DEBUG
         let now = CardListingVenueFixture.replayTime ?? now
         #endif
-        return auctions.filter { lot in
+        return lots.filter { lot in
             guard let end = lot.endsAtDate else { return false }
             return end > now
         }
@@ -228,16 +248,20 @@ struct LiveBoard: Decodable {
     /// The population line (fleet-relative reporting): how many open lots, the record clock
     /// and what it is, the source read time's absence, and a lag warning when it applies.
     func coverageSentence(at now: Date) -> String {
+        (["\(open(at: now).count.formatted()) open lots"] + recordParts(at: now)).joined(separator: " · ")
+    }
+
+    /// The record clock and its caveats, without the lot count.
+    func recordParts(at now: Date) -> [String] {
         let clock = syncedAtDate.map { d -> String in
             let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
             f.dateFormat = "MMM d, HH:mm"
             return f.string(from: d) + "Z"
         } ?? "clock missing"
-        var parts = ["\(open(at: now).count.formatted()) open lots",
-                     "record updated \(clock) by a writer · source read time unavailable"]
+        var parts = ["record updated \(clock) by a writer · source read time unavailable"]
         if let d = syncedAtDate, now.timeIntervalSince(d) > Self.staleAfter { parts.append("recent record writes are behind") }
         if skippedRows > 0 { parts.append("\(skippedRows) rows unreadable, skipped") }
-        return parts.joined(separator: " · ")
+        return parts
     }
 
     // One read per 30 seconds across lens switches, as the web caches it (useMarketPulse staleTime).
@@ -351,6 +375,15 @@ struct FinishBoard: Equatable {
               let bid, bid.isFinite, bid > 0, let estimatedBid = estimate.bidAtEstimate,
               estimatedBid.isFinite, estimatedBid == bid else { return nil }
         return estimate
+    }
+
+    /// The other houses' lots carry no estimate on the phone: their rows show no band and no verdict.
+    func currentEstimate(for lot: LiveAuction, now: Date = ServerClock.now()) -> FinishEstimate? {
+        lot.house == nil ? currentEstimate(for: lot.id, bid: lot.currentBid, now: now) : nil
+    }
+    func currentEstimate(for item: ExploreFeedItem, now: Date = ServerClock.now()) -> FinishEstimate? {
+        guard item.house == nil, let id = item.lotId else { return nil }
+        return currentEstimate(for: id, bid: item.amount, now: now)
     }
 
     static func decode(_ data: Data) -> FinishBoard {
@@ -1225,7 +1258,7 @@ enum LiveAuctionWindow: String, CaseIterable, Identifiable {
 /// The web's BID_BUCKETS/bidBucket: current USD bids, never sale prices or estimates.
 /// A recorded zero belongs under $10,000; absent, negative and nonfinite bids stay unrecorded.
 enum LiveBidRange: String, CaseIterable, Identifiable {
-    case all, under10k, from10kTo25k, from25kTo50k, from50kTo100k, over100k, unrecorded
+    case all, under10k, from10kTo25k, from25kTo50k, from50kTo100k, over100k, otherCurrency, unrecorded
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -1235,6 +1268,7 @@ enum LiveBidRange: String, CaseIterable, Identifiable {
         case .from25kTo50k: return "$25,000–49,999"
         case .from50kTo100k: return "$50,000–99,999"
         case .over100k: return "$100,000+"
+        case .otherCurrency: return "Other currency"
         case .unrecorded: return "Unrecorded"
         }
     }
@@ -1246,7 +1280,12 @@ enum LiveBidRange: String, CaseIterable, Identifiable {
         if bid < 100_000 { return .from50kTo100k }
         return .over100k
     }
-    func includes(_ lot: LiveAuction) -> Bool { self == .all || Self.bucket(lot.currentBid) == self }
+    /// A recorded bid in pounds, euros or any other currency has no place in a dollar range.
+    static func range(of lot: LiveAuction) -> Self {
+        let range = bucket(lot.currentBid)
+        return range == .unrecorded || lot.currency == "USD" ? range : .otherCurrency
+    }
+    func includes(_ lot: LiveAuction) -> Bool { self == .all || Self.range(of: lot) == self }
 }
 
 enum LiveAuctionOrder: String, CaseIterable, Identifiable {
@@ -1256,7 +1295,13 @@ enum LiveAuctionOrder: String, CaseIterable, Identifiable {
     func sorted(_ lots: [LiveAuction]) -> [LiveAuction] {
         switch self {
         case .ending: return lots.sorted { ($0.endsAtDate ?? .distantFuture) < ($1.endsAtDate ?? .distantFuture) }
-        case .bid: return lots.sorted { ($0.currentBid ?? 0) > ($1.currentBid ?? 0) }
+        // Dollars first, then each other currency on its own: amounts in two currencies are never compared.
+        case .bid: return lots.sorted { a, b in
+            let (x, y) = (a.currentBid ?? 0, b.currentBid ?? 0)
+            if a.currency == b.currency || x <= 0 || y <= 0 { return x > y }
+            if a.currency == "USD" || b.currency == "USD" { return a.currency == "USD" }
+            return a.currency < b.currency
+        }
         case .newest: return lots.sorted { ($0.listedAtDate ?? .distantPast) > ($1.listedAtDate ?? .distantPast) }
         }
     }
@@ -1298,21 +1343,33 @@ struct LiveBoardView: View {
     /// The clock the board is read against; set when a read lands so one evaluation shares it.
     @State private var now = Date()
 
-    /// The web's population: lots still open now (`endsAt > now`), ending soonest first.
-    private var openLots: [LiveAuction] { board?.open(at: now) ?? [] }
+    /// The other houses' last good read. Merged with `board`, never in place of it.
+    @State private var houses: LiveHouses?
+    /// Said beside the counts when one of the two reads failed, so a total never passes for the whole market.
+    @State private var missingNote: String?
+    /// Every open lot under the filters, worked out by `rebuild` (LiveSelection).
+    @State private var selection: LiveSelection?
 
-    private var scopedLots: [LiveAuction] {
-        openLots
-            .filter { filterMake == nil || LiveInventory.make($0) == filterMake }
-            .filter { filterDecade == nil || LiveInventory.decade($0) == filterDecade }
+    private var filter: LiveSelection.Filter {
+        .init(make: filterMake, decade: filterDecade, window: auctionWindow, range: bidRange, order: auctionOrder)
     }
 
-    private var windowedLots: [LiveAuction] { scopedLots.filter { auctionWindow.includes($0, at: now) } }
-    private var lots: [LiveAuction] { auctionOrder.sorted(windowedLots.filter(bidRange.includes)) }
-    // Map and supporting rows share the same window and bid range. Make/decade
-    // selection narrows the rows; the map keeps the other makes available to select.
-    private var mappedLots: [LiveAuction] {
-        openLots.filter { auctionWindow.includes($0, at: now) && bidRange.includes($0) }
+    private func rebuild() {
+        guard board != nil || houses?.auctions.isEmpty == false else { selection = nil; return }
+        let merged = LiveHouses.merge(bat: board?.auctions ?? [], houses: houses?.auctions ?? [])
+        selection = LiveSelection(open: LiveBoard.open(merged, at: now), filter: filter, finish: finishBoard, now: now)
+    }
+
+    /// The population line: every open lot, each house's share when there is more than one, and the record clock.
+    private func coverage(_ selection: LiveSelection) -> String {
+        var parts = ["\(selection.openCount.formatted()) open lots"]
+        if selection.houseCounts.contains(where: { $0.name != LiveHouses.name("bringatrailer") }) {
+            parts += selection.houseCounts.map { "\($0.name) \($0.count.formatted())" }
+        }
+        parts += board?.recordParts(at: now) ?? []
+        if let skipped = houses?.skippedRows, skipped > 0 { parts.append("\(skipped) other-house rows unreadable, skipped") }
+        if let missingNote { parts.append(missingNote) }
+        return parts.joined(separator: " · ")
     }
 
     private var filterLine: String? {
@@ -1323,11 +1380,10 @@ struct LiveBoardView: View {
     /// The web's head line: the board's current bids against the same hour a week ago, only on
     /// the whole board (the baseline is board-wide), "≈" when the week-ago reading was rebuilt.
     private var weekAgoLine: String? {
-        guard filterMake == nil, let board, let wk = board.weekAgo, let before = wk.bids, before > 0 else { return nil }
-        let nowBids = openLots.reduce(0.0) { $0 + ($1.currentBid ?? 0) }
-        let pct = (nowBids - before) / before * 100
+        guard filterMake == nil, let selection, let board, let wk = board.weekAgo, let before = wk.bids, before > 0 else { return nil }
+        let pct = (selection.batBids - before) / before * 100
         let signed = (pct >= 0 ? "+" : "") + LedgerMap.oneDecimal(pct) + "%"
-        return "vs same time last week \(wk.source == "archive" ? "≈" : "")\(signed) from \(Self.bidNumber(before, compact: true))"
+        return "\(selection.houseCounts.count > 1 ? "Bring a Trailer " : "")vs same time last week \(wk.source == "archive" ? "≈" : "")\(signed) from \(Self.bidNumber(before, compact: true))"
     }
 
     /// The web's bidNumber: BaT runs every auction in US dollars and reports the bid as one (#1061).
@@ -1351,7 +1407,7 @@ struct LiveBoardView: View {
 
     var body: some View {
         Group {
-            if let board {
+            if let selection {
                 List {
                     // The confirmed-sales map lives once, full screen, in Explore → Trends (GlassTreemap.swift).
                     Section {
@@ -1376,9 +1432,9 @@ struct LiveBoardView: View {
                             HStack {
                                 Picker("Auction window", selection: $auctionWindow) {
                                     ForEach(LiveAuctionWindow.allCases.filter { window in
-                                        window == .all || window == auctionWindow || scopedLots.contains(where: { window.includes($0, at: now) })
+                                        window == .all || window == auctionWindow || selection.windowCounts[window] != nil
                                     }) { window in
-                                        Text("\(window.rawValue) (\(scopedLots.filter { window.includes($0, at: now) }.count))").tag(window)
+                                        Text("\(window.rawValue) (\(selection.windowCounts[window] ?? 0))").tag(window)
                                     }
                                 }
                                 .pickerStyle(.menu)
@@ -1395,21 +1451,21 @@ struct LiveBoardView: View {
                             Picker("Current bid (USD)", selection: $bidRange) {
                                 ForEach(LiveBidRange.allCases) { range in
                                     Text(range.label).tag(range)
-                                        .disabled(range != .all && range != bidRange && !windowedLots.contains(where: range.includes))
+                                        .disabled(range != .all && range != bidRange && !selection.ranges.contains(range))
                                 }
                             }
                             .pickerStyle(.menu)
                             RootedValueView(label: "Open lots in selection",
-                                value: "\(lots.count.formatted()) of \(windowedLots.count.formatted())",
+                                value: "\(selection.lots.count.formatted()) of \(selection.windowedCount.formatted())",
                                 status: .recorded,
                                 decay: "Selection checked " + now.formatted(date: .abbreviated, time: .shortened))
-                            Text("Current bids in US dollars, not sold prices or valuations. Unrecorded bids stay separate from recorded zero.")
+                            Text("Current bids in each house's own currency, not sold prices or valuations. Unrecorded bids stay separate from recorded zero.")
                                 .font(.caption2).foregroundStyle(.secondary)
                         }
                         // The board drawn as the web draws it: brands as boxes, decades inside.
                         Section {
                             DisclosureGroup("Browse live auctions by make") {
-                                LiveInventoryMapView(lots: mappedLots) { make, decade in
+                                LiveInventoryMapView(lots: selection.mapped) { make, decade in
                                     if filterMake != make { bidRange = .all } // the web clears the bid lens on a make change
                                     filterMake = make; filterDecade = decade
                                 }
@@ -1429,16 +1485,16 @@ struct LiveBoardView: View {
                                     .listRowBackground(Color.clear)
                             }
                         } header: {
-                            Text(board.coverageSentence(at: now))
+                            Text(coverage(selection))
                                 .font(.caption2.monospaced())
                                 .textCase(nil)
                         }
                         Section {
-                            if lots.isEmpty {
+                            if selection.lots.isEmpty {
                                 Text("No open lots in this selection. Choose another current bid range or auction window.")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
-                            ForEach(lots) { lot in
+                            ForEach(selection.lots) { lot in
                                 if let uuid = lot.vehicleUUID {
                                     NavigationLink(value: VehicleHeaderRow(id: uuid, year: lot.year, make: lot.make,
                                                                            model: lot.model, trim: nil, primary_image_url: lot.imageUrl,
@@ -1460,20 +1516,15 @@ struct LiveBoardView: View {
                                     .font(.caption2.monospaced())
                                     .textCase(nil)
                                 Spacer(minLength: 4)
-                                if let fb = finishBoard {
-                                    let count = board.auctions.reduce(into: 0) { count, lot in
-                                        if fb.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now)) != nil { count += 1 }
-                                    }
-                                    if count > 0 {
-                                        Text("\(count.formatted()) finish est.")
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
-                                            .textCase(nil)
-                                    }
+                                if selection.estimates > 0 {
+                                    Text("\(selection.estimates.formatted()) finish est.")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .textCase(nil)
                                 }
                             }
                         } footer: {
-                            Text("Bring a Trailer runs every auction in US dollars; bids are as the board recorded them. Similar cars sold is the 10th–90th percentile of comparable recorded sales, shown with 20 or more; Est. is a live finish estimate with its 80% interval (low–high). Tap the tag for the reading and comparable sales.")
+                            Text("Bids are as the board recorded them, in each house's own currency; Bring a Trailer and PCarMarket run in US dollars. Similar cars sold is the 10th–90th percentile of comparable recorded sales, shown with 20 or more; Est. is a live finish estimate with its 80% interval (low–high). Tap the tag for the reading and comparable sales.")
                         }
 
                     case .calendar:
@@ -1487,8 +1538,8 @@ struct LiveBoardView: View {
                 .sheet(item: $reading) { lot in
                     HeatReadingSheet(
                         lot: lot,
-                        heat: LiveBoardView.showsHeatVerdict ? lot.heat(curve: board.curve, at: now) : nil,
-                        finishEstimate: finishBoard?.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now)),
+                        heat: LiveBoardView.showsHeatVerdict ? lot.heat(curve: board?.curve, at: now) : nil,
+                        finishEstimate: finishBoard?.currentEstimate(for: lot, now: ServerClock.now(now)),
                         now: now
                     )
                 }
@@ -1521,6 +1572,7 @@ struct LiveBoardView: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
+        .onChange(of: filter) { rebuild() }
         .onChange(of: subLens) {
             Task { await loadSubLensIfNeeded() }
         }
@@ -1718,27 +1770,47 @@ struct LiveBoardView: View {
         }
     }
 
-    /// One read of the board. A failed refresh never wipes a board already on screen.
+    /// Two reads side by side. Bring a Trailer's board is on screen as soon as it lands; the other houses join when
+    /// theirs does. A failed refresh never wipes what is already on screen, and neither read can fail the other.
     private func load() async {
+        async let bTask = LiveBoard.fetch()
+        async let fTask = FinishBoard.fetch()
+        async let hTask = LiveHouses.fetch()
+        var failure: Error?
         do {
-            async let bTask = LiveBoard.fetch()
-            async let fTask = FinishBoard.fetch()
             let (b, fb) = try await (bTask, fTask)
             board = b
             if let fb { finishBoard = fb }
             now = Date()
             loadError = false
+            rebuild()
             #if DEBUG
             // Screenshot loop: NUKE_DEBUG_LIVE_READING=1 opens the reading of the first lot running
             // hot or cold once the board lands (DEBUG only, never ships).
             if ProcessInfo.processInfo.environment["NUKE_DEBUG_LIVE_READING"] == "1", reading == nil,
-               let first = lots.first(where: { ($0.heat(curve: board?.curve, at: now)?.state ?? .inLine) != .inLine }) {
+               let first = selection?.lots.first(where: { ($0.heat(curve: board?.curve, at: now)?.state ?? .inLine) != .inLine }) {
                 reading = first
             }
             #endif
         } catch {
-            if board == nil { loadError = true; loadErrorDetail = (error as? BoardContract.Mismatch)?.errorDescription ?? ReadFailure.text(error) }
+            failure = error
             NSLog("NukeCapture live board read failed: %@", String(describing: error))
+        }
+        do {
+            houses = try await hTask
+            missingNote = board == nil ? "Bring a Trailer is unavailable. Totals cover the other houses shown." : nil
+        } catch {
+            NSLog("NukeCapture other houses read failed: %@", String(describing: error))
+            if Task.isCancelled { return }
+            missingNote = houses == nil ? "Other houses are unavailable. Totals cover Bring a Trailer only."
+                                        : "Other houses could not refresh; their lots are from an earlier read."
+        }
+        guard !Task.isCancelled else { return }
+        now = Date()
+        rebuild()
+        if let failure, selection == nil {
+            loadError = true
+            loadErrorDetail = (failure as? BoardContract.Mismatch)?.errorDescription ?? ReadFailure.text(failure)
         }
     }
 
@@ -1765,18 +1837,23 @@ struct LiveBoardView: View {
 
     /// An auction on the board: the bid beside its label, the countdown, comparable sales and the finish estimate.
     @ViewBuilder private func row(_ lot: LiveAuction) -> some View {
-        let est = finishBoard?.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now))
+        let est = finishBoard?.currentEstimate(for: lot, now: ServerClock.now(now))
         let bid: Double? = lot.currentBid.flatMap { $0.isFinite ? $0 : nil }
         NukeVehicleCard(size: .board, photoURL: Self.heroURL(lot.imageUrl), maxPixel: Self.heroMaxPixel,
                         name: lot.headline, year: lot.year, make: lot.make, model: lot.model,
                         price: bid.map { NukeCardPrice(label: lot.noReserve ? "Bid · no reserve" : "Bid",
-                                                       amount: Self.bidNumber($0)) },
+                                                       amount: LiveMoney.text($0, currency: lot.currency)) },
                         vehicleId: lot.vehicleUUID?.uuidString,
                         live: CardFoilLive.strength(endsAt: lot.endsAtDate, now: ServerClock.now(now))) {
             HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
                 if bid == nil {
                     Text(lot.noReserve ? "No bids yet · no reserve" : "No bids yet")
                         .font(.subheadline).foregroundStyle(.secondary)
+                }
+                if selection?.houseCounts.count ?? 0 > 1 || lot.house != nil {
+                    Text(lot.houseName ?? LiveHouses.name("bringatrailer"))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityIdentifier("live-lot-house")
                 }
                 Spacer(minLength: 0)
                 if let ends = lot.endsAtDate {
@@ -1812,8 +1889,8 @@ struct LiveBoardView: View {
 
     /// Warm the next few heroes so they are decoded before they scroll in.
     private func prefetch(after lot: LiveAuction) {
-        guard let i = lots.firstIndex(where: { $0.id == lot.id }) else { return }
-        let next = lots.dropFirst(i + 1).prefix(3).compactMap { Self.heroURL($0.imageUrl) }
+        guard let selection else { return }
+        let next = selection.after(lot, count: 3).compactMap { Self.heroURL($0.imageUrl) }
         let px = Self.heroMaxPixel
         for url in next where RemoteImageCache.shared.cached(url, maxPixel: px) == nil {
             Task(priority: .utility) { _ = await RemoteImageCache.shared.image(url, maxPixel: px) }
@@ -1849,7 +1926,7 @@ struct HeatReadingSheet: View {
                     VehiclePopupIdentity(item: .from(lot))
                     VStack(alignment: .leading, spacing: 10) {
                         if showsCurrentBid {
-                            line("Current bid", LiveBoardView.bidNumber(lot.currentBid))
+                            line("Current bid", LiveMoney.text(lot.currentBid, currency: lot.currency))
                             if let close = lot.endsAtDate {
                                 Text(LiveBoardView.remaining(close, now: now)).font(.subheadline).foregroundStyle(.secondary)
                             }
