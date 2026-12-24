@@ -910,16 +910,21 @@ const VehicleDossierPanel: React.FC = () => {
                 if (field === 'vin' && !displayValue) displayValue = 'Unknown';
                 let fieldLabel = FIELD_LABELS[field] || field.toUpperCase().replace(/_/g, ' ');
                 if (field === 'sale_price' && close?.prior) {
-                  const { value, on, url } = close.prior;
-                  const earlier = formatMeasure(value, 'USD') + ' · ' + day(on);
-                  return <FieldRow key={field} field={field} label="PRIOR SALE" displayValue={earlier}
+                  const { value, on, url, unverified } = close.prior;
+                  const amount = formatMeasure(value, 'USD');
+                  const date = day(on);
+                  return <FieldRow key={field} field={field} label="PRIOR SALE"
+                    displayValue={amount + ' · ' + date + (unverified ? ' · Unverified' : '')}
                     group={undefined} isMod={false} isOpen={false} onToggle={() => undefined}
                     retainedClaimTooltip="Inspect the earlier sale" onValueClick={() => {
                       closeBid.current?.();
-                      const id = openPopup(<Rows title="Earlier sale">
-                        <Row label="Sold" role="measure">{earlier}</Row>
-                        <Row label="Source"><a href={url} target="_blank" rel="noopener noreferrer">Original listing ↗</a></Row>
-                      </Rows>, 'Prior sale evidence', Math.min(480, window.innerWidth - 24), false);
+                      const id = openPopup(<div className="k-section">
+                        <Rows title={date}>
+                          <Row label={unverified ? 'Reported' : 'Sold'} role="measure">{amount}</Row>
+                          {unverified && <Row label="Basis">Hammer price unverified</Row>}
+                          <Row label="Source"><a className="k-claim__link" href={url} target="_blank" rel="noopener noreferrer">Original listing ↗</a></Row>
+                        </Rows>
+                      </div>, 'Prior sale', Math.min(480, window.innerWidth - 24), false);
                       closeBid.current = () => closePopup(id);
                     }} />;
                 }
