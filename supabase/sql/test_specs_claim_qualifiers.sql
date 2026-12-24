@@ -2,6 +2,7 @@
 --
 -- One car has a typed make claim that carries all six qualifiers the live edit dropped, plus one that was never dropped.
 -- Checked: production's definition loses exactly those six keys; the migration returns each of them, each checked by name;
+-- contact details leave source_value and source_subject_label and nothing else in them changes;
 -- a call without typed claims answers the same before and after; the grants, settings and comment stay; the 20261012013813 definition
 -- is accepted; a second run writes nothing; a changed function stops the file; the undo restores production's definition.
 \set ON_ERROR_STOP on
@@ -41,17 +42,37 @@ CREATE FUNCTION public.observation_is_public(p_kind public.observation_kind, p_d
 CREATE FUNCTION public.retained_vehicle_record_property_bindings(p_record jsonb) RETURNS jsonb
   LANGUAGE sql STABLE AS $$ SELECT '[]'::jsonb $$;
 
+-- The redactor and its rules as production has them. Its other two functions read tables this fixture does not have.
+SET check_function_bodies = off;
+\ir helpers/contact_redactor_live_20261223.sql
+RESET check_function_bodies;
+
 INSERT INTO public.vehicles (id, is_public, year, make) VALUES
   ('10000000-0000-4000-8000-000000000001', true, 1969, 'Chevrolet'),
-  ('10000000-0000-4000-8000-000000000002', true, 1970, 'Ford');
+  ('10000000-0000-4000-8000-000000000002', true, 1970, 'Ford'),
+  ('10000000-0000-4000-8000-000000000003', true, 1971, 'Example');
 INSERT INTO public.observation_properties VALUES
-  ('20000000-0000-4000-8000-000000000001', 'core', 'make', 'string', NULL, now(), NULL);
+  ('20000000-0000-4000-8000-000000000001', 'core', 'make', 'string', NULL, now(), NULL),
+  ('20000000-0000-4000-8000-000000000002', 'core', 'model', 'string', NULL, now(), NULL),
+  ('20000000-0000-4000-8000-000000000003', 'core', 'vin', 'string', NULL, now(), NULL),
+  ('20000000-0000-4000-8000-000000000004', 'core', 'year', 'integer', NULL, now(), NULL);
 -- ALLOW_RAW_TESTIMONY_WRITE: a made-up row in a disposable database
 INSERT INTO public.vehicle_observations (id, vehicle_id, property_id, kind, structured_data) VALUES
   ('30000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
    'specification', '{"make": "Chevrolet", "claim_role": "source_claim", "source_value": "1969 Chevy Example",
      "normalization_version": "example_v1", "source_subject_label": "Chevy Example", "source_make_label": "Chevy",
-     "model_label_scope": "example_scope", "identity_resolution_status": "unverified"}');
+     "model_label_scope": "example_scope", "identity_resolution_status": "unverified"}'),
+  -- The third car: contact details in ad text, an ordinary sentence, a ten-digit VIN and a number.
+  ('30000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000002',
+   'specification', '{"model": "Coupe", "source_value": "Coupe, call (202) 555-0143 or write seller@example.com today",
+     "source_subject_label": "Example Coupe 202-555-0143"}'),
+  ('30000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001',
+   'specification', '{"make": "Example", "source_value": "This 1971 Example coupe shows 45,000 miles",
+     "source_subject_label": "Example coupe"}'),
+  ('30000000-0000-4000-8000-000000000004', '10000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000003',
+   'specification', '{"vin": "1234567890", "source_value": "1234567890"}'),
+  ('30000000-0000-4000-8000-000000000005', '10000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000004',
+   'specification', '{"year": 1971, "source_value": 71}');
 
 -- The 20261012013813 definition, word for word.
 CREATE OR REPLACE FUNCTION public.get_vehicle_specs(p_vehicle_ids uuid[],p_include_typed_claims boolean DEFAULT false) RETURNS SETOF jsonb
@@ -120,6 +141,10 @@ CREATE FUNCTION pg_temp.answers(p_claims boolean) RETURNS jsonb LANGUAGE sql AS 
     '10000000-0000-4000-8000-000000000002']::uuid[], p_claims) x $$;
 CREATE FUNCTION pg_temp.qualifiers() RETURNS jsonb LANGUAGE sql AS $$
   SELECT pg_temp.answers(true)->0->'typed_claims'->0->'qualifiers' $$;
+-- One qualifier of the third car's claim on a property.
+CREATE FUNCTION pg_temp.ad(p_property text, p_key text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT c->'qualifiers'->p_key FROM public.get_vehicle_specs(ARRAY['10000000-0000-4000-8000-000000000003']::uuid[], true) x,
+    jsonb_array_elements(x->'typed_claims') c WHERE c->>'property_key' = p_property $$;
 -- Everything about the function but its body, and the catalog row's version.
 CREATE FUNCTION pg_temp.outside() RETURNS text LANGUAGE sql AS $$
   SELECT concat_ws('|', proacl, proconfig, prosecdef, provolatile, obj_description(oid)) FROM pg_proc
@@ -153,6 +178,20 @@ SELECT pg_temp.ok('identity_resolution_status is returned', pg_temp.qualifiers()
 SELECT pg_temp.ok('the rest of the answer with claims is what 20261012013813 gave', pg_temp.answers(true) = :'main_true'::jsonb);
 SELECT pg_temp.ok('answers without claims are the same', pg_temp.answers(false) = :'main_false'::jsonb);
 SELECT pg_temp.ok('grants, settings and comment are kept', pg_temp.outside() = :'outside');
+
+-- Contact details leave the two fields that quote an ad; anything else comes back as it was stored, with its JSON type.
+SELECT pg_temp.ok('phone and email leave source_value', pg_temp.ad('model', 'source_value')
+  = '"Coupe, call [contact through Nuke] or write [contact through Nuke] today"'::jsonb);
+SELECT pg_temp.ok('a phone leaves source_subject_label', pg_temp.ad('model', 'source_subject_label')
+  = '"Example Coupe [contact through Nuke]"'::jsonb);
+SELECT pg_temp.ok('an ordinary sentence is unchanged', pg_temp.ad('make', 'source_value')
+  = '"This 1971 Example coupe shows 45,000 miles"'::jsonb AND pg_temp.ad('make', 'source_subject_label') = '"Example coupe"'::jsonb);
+SELECT pg_temp.ok('a ten-digit VIN is unchanged', pg_temp.ad('vin', 'source_value') = '"1234567890"'::jsonb);
+SELECT pg_temp.ok('a number stays a number', pg_temp.ad('year', 'source_value') = '71'::jsonb);
+SELECT pg_temp.ok('a claim without a label gets no key', pg_temp.ad('year', 'source_subject_label') IS NULL);
+UPDATE public.contact_redaction_rules SET enabled = false;
+SELECT pg_temp.ok('with no enabled rule the ad text is withheld', pg_temp.ad('model', 'source_value') IS NULL);
+UPDATE public.contact_redaction_rules SET enabled = true;
 
 -- 3. A second run writes nothing.
 SELECT pg_temp.version() AS version \gset

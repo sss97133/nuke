@@ -23,7 +23,7 @@ BEGIN
 END $swap$;
 
 SELECT pg_temp.swap_definition('public.get_vehicle_specs(uuid[],boolean)',
-  '5696924d560f00f7da873f34763f413e',
+  '2ac67a971fb35763f0ceb40bf5d70211',
   'c10affc706ad088fe015c2adc6d615d0', $before$
 CREATE OR REPLACE FUNCTION public.get_vehicle_specs(p_vehicle_ids uuid[], p_include_typed_claims boolean DEFAULT false)
  RETURNS SETOF jsonb

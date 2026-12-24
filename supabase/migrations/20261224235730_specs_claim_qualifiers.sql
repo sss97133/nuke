@@ -7,6 +7,10 @@
 -- vehicle identity is unverified. This is production's definition with the six keys back, in their old place. The half
 -- without claims is unchanged, and so are the split, the settings, the grants and the comment.
 --
+-- It differs from 20261012013813 in one way: email addresses and phone numbers are taken out of source_value and
+-- source_subject_label with public.jsonb_redact_contact, as get_vehicle_specs(uuid) does for the description. Both are cut
+-- from listing text and can be whole sentences. A source_value equal to the claim's own value is returned as it is.
+--
 -- It accepts production's definition or the one 20261012013813 made. Anything else stops the file.
 -- Contract: supabase/sql/test_specs_claim_qualifiers.sql. Undo: supabase/sql/revert_20261224235730_specs_claim_qualifiers.sql.
 BEGIN;
@@ -33,7 +37,7 @@ END $swap$;
 
 SELECT pg_temp.swap_definition('public.get_vehicle_specs(uuid[],boolean)',
   'c10affc706ad088fe015c2adc6d615d0 4f3a61ee07255116f7292f2e6bde190f',
-  '5696924d560f00f7da873f34763f413e', $patched$
+  '2ac67a971fb35763f0ceb40bf5d70211', $patched$
 CREATE OR REPLACE FUNCTION public.get_vehicle_specs(p_vehicle_ids uuid[], p_include_typed_claims boolean DEFAULT false)
  RETURNS SETOF jsonb
  LANGUAGE plpgsql
@@ -104,8 +108,14 @@ BEGIN
      'claim_role',c.structured_data->'claim_role','source_profile',c.structured_data->'source_profile',
      'observed_at_basis',c.structured_data->'observed_at_basis','source_event_time_status',c.structured_data->'source_event_time_status',
      'source_recorded_at',c.structured_data->'source_recorded_at','source_observed_at',c.structured_data->'source_observed_at',
-     'source_value',c.structured_data->'source_value','normalization_version',c.structured_data->'normalization_version',
-     'source_subject_label',c.structured_data->'source_subject_label','source_make_label',c.structured_data->'source_make_label',
+     -- The source's own words, cut from an ad, so contact details are taken out. A quote that is the value itself is
+     -- left alone: the value is returned beside it, and a ten-digit VIN looks like a phone number to the redactor.
+     'source_value',CASE WHEN c.structured_data->'source_value'=c.structured_data->r.property_key THEN c.structured_data->'source_value'
+      ELSE public.jsonb_redact_contact(jsonb_build_object('source_value',c.structured_data->'source_value'))->'source_value' END,
+     'normalization_version',c.structured_data->'normalization_version',
+     'source_subject_label',CASE WHEN c.structured_data ? 'source_subject_label' THEN
+      public.jsonb_redact_contact(jsonb_build_object('source_subject_label',c.structured_data->'source_subject_label'))->'source_subject_label' END,
+     'source_make_label',c.structured_data->'source_make_label',
      'model_label_scope',c.structured_data->'model_label_scope','identity_resolution_status',c.structured_data->'identity_resolution_status',
      'factory_configuration_status',c.structured_data->'factory_configuration_status','current_configuration_status',c.structured_data->'current_configuration_status',
      'independent_source',c.structured_data->'independent_source','reported_precision_miles',c.structured_data->'reported_precision_miles',
