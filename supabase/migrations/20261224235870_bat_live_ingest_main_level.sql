@@ -17,23 +17,13 @@ BEGIN;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '30s';
 SET LOCAL search_path = "$user", public, extensions;  -- pg_get_functiondef's text, and so its md5, depends on this
-DO $level$
-DECLARE
-  target constant regprocedure := 'public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure;
-  previous constant text := '982ba9f16f9538e0e0dec379f21bcf97';
-  wanted constant text := '2984020e4ddb4d72864a405d53c43bda';
-  before_fn pg_proc;
-BEGIN
-  SELECT * INTO STRICT before_fn FROM pg_proc WHERE oid = target;
-  IF md5(before_fn.prosrc) IN (wanted, '53c996994733b2edeffff610be1d3bf6') THEN RETURN; END IF;
-  IF md5(before_fn.prosrc) <> previous THEN
-    RAISE EXCEPTION 'ingest_bat_live_events is not a body this file knows (md5 %)', md5(before_fn.prosrc);
-  END IF;
-  EXECUTE $body$CREATE OR REPLACE FUNCTION public.ingest_bat_live_events(p_frames jsonb, p_heartbeats jsonb DEFAULT '[]'::jsonb)
+-- The body is defined in this session's temporary schema, then copied to public only when public still has main's.
+CREATE FUNCTION pg_temp.ingest_bat_live_events(p_frames jsonb, p_heartbeats jsonb DEFAULT '[]'::jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
  SET search_path TO 'pg_catalog', 'public', 'extensions'
  SET plan_cache_mode TO 'force_generic_plan'
+-- house-ok: ingest job for one house; it lands BaT's live frames, service_role only
 AS $function$
 DECLARE
   f jsonb; raw jsonb; c jsonb; m public.monitored_auctions; v public.vehicles;
@@ -457,9 +447,23 @@ BEGIN
   END IF;
   RETURN jsonb_build_object('recorded',recorded,'duplicates',duplicates,'heartbeats',jsonb_array_length(p_heartbeats));
 END;
-$function$
-$body$;
-  -- house-ok: ingest job for one house; it lands BaT's live frames, service_role only
+$function$;
+DO $level$
+DECLARE
+  target constant regprocedure := 'public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure;
+  previous constant text := '982ba9f16f9538e0e0dec379f21bcf97';
+  wanted constant text := '2984020e4ddb4d72864a405d53c43bda';
+  before_fn pg_proc;
+  new_def constant text := regexp_replace(pg_get_functiondef('pg_temp.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),
+    '^CREATE OR REPLACE FUNCTION pg_temp\w*\.', 'CREATE OR REPLACE FUNCTION public.');
+BEGIN
+  DROP FUNCTION pg_temp.ingest_bat_live_events(jsonb,jsonb);
+  SELECT * INTO STRICT before_fn FROM pg_proc WHERE oid = target;
+  IF md5(before_fn.prosrc) IN (wanted, '53c996994733b2edeffff610be1d3bf6') THEN RETURN; END IF;
+  IF md5(before_fn.prosrc) <> previous THEN
+    RAISE EXCEPTION 'ingest_bat_live_events is not a body this file knows (md5 %)', md5(before_fn.prosrc);
+  END IF;
+  EXECUTE new_def;
   IF NOT EXISTS (
     SELECT FROM pg_proc p WHERE p.oid = target AND md5(p.prosrc) = wanted
       AND md5(pg_get_functiondef('public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure)) = '1e37a85a4d5aeac2a1cfdba6bae76282'
