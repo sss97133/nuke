@@ -2,10 +2,12 @@
 --
 -- The starting state is each function's last migrated definition, taken from the undo file. Checked: a changed function
 -- stops the migration and nothing is written; the migration leaves exactly the recorded definitions; a second run, which
--- is production's case, writes no catalog row; 26 bodies hold the migrated query word for word; the undo restores the
--- start and keeps two later patches; and vehicle_facet_norm and image_scan_metadata_for_viewer answer the same.
--- Not run here: the 35 bodies that read production tables. They are created with check_function_bodies off, so this
--- proves neither that their SQL runs nor that the 10 other rewritten ones answer the same.
+-- is production's case, writes no catalog row; 24 bodies hold the migrated query word for word; the undo restores the
+-- start and keeps two later patches; and vehicle_facet_norm and image_scan_metadata_for_viewer answer the same;
+-- and get_make_model_terminal opens the cohort that was asked for, a 1969 Malibu, where the older text opens Chevelle.
+-- Not run here: the 29 bodies that read production tables. They are created with check_function_bodies off, so this
+-- proves neither that their SQL runs nor that the 7 other rewritten ones answer the same.
+-- get_make_model_terminal_by_subject runs only as far as the stored page a visitor gets.
 \set ON_ERROR_STOP on
 SELECT current_database() LIKE 'dm_refinement_%' AS disposable \gset
 \if :disposable
@@ -44,9 +46,9 @@ CREATE TABLE public.t_main AS
 DO $start$
 DECLARE r record;
 BEGIN
-  IF (SELECT count(*) FROM public.t_live) <> 37 OR (SELECT count(*) FROM public.t_main) <> 37
+  IF (SELECT count(*) FROM public.t_live) <> 33 OR (SELECT count(*) FROM public.t_main) <> 33
      OR EXISTS (SELECT fn FROM public.t_live EXCEPT SELECT fn FROM public.t_main) THEN
-    RAISE EXCEPTION 'expected 37 recorded and the same 37 earlier definitions, read % and %',
+    RAISE EXCEPTION 'expected 33 recorded and the same 33 earlier definitions, read % and %',
       (SELECT count(*) FROM public.t_live), (SELECT count(*) FROM public.t_main);
   END IF;
   FOR r IN SELECT def FROM public.t_main LOOP EXECUTE r.def; END LOOP;
@@ -91,7 +93,7 @@ DO $check$ BEGIN
   END IF;
 END $check$;
 
--- 4. Every function but the 11 rewritten ones holds its migrated query word for word: only a wrapper and the plan
+-- 4. Every function but the 9 rewritten ones holds its migrated query word for word: only a wrapper and the plan
 -- setting are new.
 DO $check$
 DECLARE r record; n int := 0;
@@ -106,23 +108,21 @@ BEGIN
   LOOP
     IF r.head_is <> r.head_was THEN RAISE EXCEPTION '% changed a setting or its signature', r.fn; END IF;
     CONTINUE WHEN r.fn IN (
-      'public.bat_seller_profile(text,integer)',
       'public.get_vehicle_specs(uuid[],boolean,jsonb)',
       'public.image_scan_metadata_for_viewer(jsonb,uuid,uuid,image_scan_rule[])',
-      'public.market_pulse_live()',
-      'public.market_pulse_live_build()',
       'public.receipt_work_judgment_qualification(uuid)',
       'public.receipt_work_lines(uuid,integer,integer)',
       'public.vehicle_card_face_live(uuid[])',
       'public.vehicle_facet_items(uuid,text)',
       'public.vehicle_facet_observation_ids(uuid)',
-      'public.vehicle_machine_shop_lines(uuid)');
+      'public.vehicle_machine_shop_lines(uuid)',
+      'public.get_make_model_terminal(text,text,integer,text)');
     n := n + 1;
     IF position(r.query IN r.body) = 0 OR length(r.body) - length(r.query) > 130 THEN
       RAISE EXCEPTION '% changed more than its wrapper', r.fn;
     END IF;
   END LOOP;
-  IF n <> 26 THEN RAISE EXCEPTION 'expected 26 wrapped readers, read %', n; END IF;
+  IF n <> 24 THEN RAISE EXCEPTION 'expected 24 wrapped readers, read %', n; END IF;
 END $check$;
 
 -- 5. Same answers. The migrated versions are loaded beside the live ones, in schema before.
@@ -190,7 +190,45 @@ BEGIN
   END IF;
 END $viewers$;
 
--- 6. The undo restores the start, and keeps what two later migrations patched into the live bodies.
+-- 6. get_make_model_terminal opens the cohort that was asked for. Chevelle lists malibu as an alias and comes first.
+CREATE TABLE public.canonical_models (make text, canonical_model text, aliases text[]);
+CREATE TABLE public.make_model_profiles (subject_id uuid PRIMARY KEY, canonical_make text, canonical_model text, grain text,
+  year integer, year_start integer);
+CREATE TABLE public.make_model_terminal_snapshot (subject_id uuid PRIMARY KEY REFERENCES public.make_model_profiles(subject_id),
+  payload jsonb, computed_at timestamptz);
+INSERT INTO public.canonical_models VALUES ('Chevrolet', 'Chevelle', ARRAY['chevelle malibu', 'malibu']), ('Chevrolet', 'Malibu', ARRAY['malibu']);
+INSERT INTO public.make_model_profiles VALUES
+  ('00000000-0000-4000-8000-0000000000c1', 'CHEVROLET', 'Chevelle', 'year', 1969, NULL),
+  ('00000000-0000-4000-8000-0000000000c2', 'CHEVROLET', 'Malibu', 'year', 1969, NULL),
+  ('00000000-0000-4000-8000-0000000000c3', 'CHEVROLET', 'Chevelle', 'year', 1970, NULL);
+INSERT INTO public.make_model_terminal_snapshot
+  SELECT subject_id, jsonb_build_object('resolved', true, 'page', canonical_model || ' ' || year), now() FROM public.make_model_profiles;
+DO $before$ BEGIN
+  EXECUTE regexp_replace((SELECT def FROM public.t_main WHERE fn LIKE 'public.get_make_model_terminal(%'), 'FUNCTION public\.', 'FUNCTION before.');
+END $before$;
+DO $cohort$
+DECLARE r record; v_now jsonb; v_was jsonb;
+BEGIN
+  PERFORM set_config('test.role', 'anon', false);
+  FOR r IN SELECT * FROM (VALUES
+    ('Malibu', 1969, 'Malibu 1969', 'Chevelle 1969'),          -- the case the rewrite is for
+    ('malibu', 1969, 'Malibu 1969', 'Chevelle 1969'),
+    ('Chevelle', 1969, 'Chevelle 1969', 'Chevelle 1969'),
+    ('Chevelle Malibu', 1969, 'Chevelle 1969', 'Chevelle 1969'), -- an alias still opens its model
+    ('Malibu', 1970, 'Chevelle 1970', 'Chevelle 1970'),        -- no Malibu cohort that year: the alias answers
+    ('Malibu', 1971, NULL, NULL), ('Nova', 1969, NULL, NULL)) x(model, year, page, page_was) LOOP
+    v_now := public.get_make_model_terminal('Chevrolet', r.model, r.year);
+    v_was := before.get_make_model_terminal('Chevrolet', r.model, r.year);
+    IF v_now ->> 'page' IS DISTINCT FROM r.page OR v_was ->> 'page' IS DISTINCT FROM r.page_was
+       OR (v_now ->> 'resolved')::boolean IS DISTINCT FROM (r.page IS NOT NULL)
+       OR v_now #>> '{cohort,model}' IS DISTINCT FROM (CASE WHEN r.page IS NOT NULL AND lower(r.model) = 'malibu' AND r.year = 1969 THEN 'Malibu'
+                                                          WHEN r.page IS NOT NULL THEN 'Chevelle' END) THEN
+      RAISE EXCEPTION '% %: opens %, the older text %', r.year, r.model, v_now, v_was;
+    END IF;
+  END LOOP;
+END $cohort$;
+
+-- 7. The undo restores the start, and keeps what two later migrations patched into the live bodies.
 \ir revert_20261224235830_record_more_live_app_readers.sql
 DO $check$ BEGIN
   IF EXISTS (SELECT FROM public.t_now n JOIN public.t_start s USING (fn) WHERE n.def IS DISTINCT FROM s.def) THEN

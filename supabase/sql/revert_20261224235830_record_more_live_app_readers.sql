@@ -1,5 +1,6 @@
 -- Undo 20261224235830_record_more_live_app_readers: put back the last definition each function had in supabase/migrations.
 -- This gives up the faster plans now live on production; the migration itself writes nothing there.
+-- It also puts back the get_make_model_terminal that opens Chevelle for a 1969 Malibu and counts lots that did not sell.
 -- Two carry what later migrations patched into the live body: get_vehicle_specs(uuid) keeps the contact redaction of
 -- 20261222235000 and vehicle_card_face_live keeps the description read of 20261224030000.
 -- retained_projection_input_fps_v and retained_projection_verdicts_for only lose their plan setting and wrapper.
@@ -282,92 +283,6 @@ AS $function$
 $function$
 $main$);
 
-SELECT pg_temp.swap_definition('public.bat_seller_profile(text,integer)', '6457294e425ce7c96a80932e7c34503e', '5cafbc151df0cdf3d1314643595a806a', $main$
-CREATE OR REPLACE FUNCTION public.bat_seller_profile(p_handle text, p_limit integer DEFAULT 60)
- RETURNS jsonb
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
- SET statement_timeout TO '10s'
-AS $function$
-  WITH mine AS MATERIALIZED (
-    SELECT DISTINCT e.vehicle_id,
-           regexp_replace(regexp_replace(e.source_url, '#.*$', ''), '/+$', '') AS k
-    FROM public.auction_events e
-    WHERE e.source = 'bat' AND e.seller_name = p_handle AND e.source_url IS NOT NULL AND e.vehicle_id IS NOT NULL
-  ), elig AS MATERIALIZED (
-    SELECT v.id, v.year, v.make, v.model, v.primary_image_url
-    FROM public.vehicles v
-    WHERE v.id IN (SELECT vehicle_id FROM mine)
-      AND v.is_public IS TRUE AND v.deleted_at IS NULL
-      AND coalesce(v.status, '') NOT IN ('deleted', 'merged', 'rejected', 'duplicate')
-      AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
-  ), sib AS MATERIALIZED (
-    SELECT e.vehicle_id, e.outcome, e.auction_end_date, e.total_bids, e.seller_name,
-           coalesce(e.winning_bid, e.high_bid) AS amt,
-           regexp_replace(regexp_replace(e.source_url, '#.*$', ''), '/+$', '') AS k
-    FROM public.auction_events e
-    WHERE e.source = 'bat' AND e.vehicle_id IN (SELECT id FROM elig) AND e.source_url IS NOT NULL
-  ), listing AS MATERIALIZED (
-    SELECT m.k, m.vehicle_id,
-           bool_or(s.outcome = 'sold' AND s.amt > 0) AS sold,
-           bool_or(s.outcome IN ('no_sale', 'reserve_not_met')) AS not_sold,
-           coalesce(max(s.amt) FILTER (WHERE s.outcome = 'sold' AND s.amt > 0 AND s.seller_name = p_handle),
-                    max(s.amt) FILTER (WHERE s.outcome = 'sold' AND s.amt > 0)) AS price,
-           max(s.auction_end_date) AS ends_at,
-           max(s.total_bids) AS bids
-    FROM (SELECT DISTINCT ON (k) k, vehicle_id FROM mine
-          WHERE vehicle_id IN (SELECT id FROM elig) ORDER BY k, vehicle_id) m
-    JOIN sib s ON s.vehicle_id = m.vehicle_id AND s.k = m.k
-    GROUP BY m.k, m.vehicle_id
-  ), cls AS MATERIALIZED (
-    SELECT l.k, l.vehicle_id, l.price, l.ends_at, l.bids, e.year, e.make, e.model, e.primary_image_url,
-           CASE WHEN l.sold THEN 'sold'
-                WHEN l.ends_at > now() AND NOT l.not_sold THEN 'live'
-                WHEN l.not_sold THEN 'not_sold'
-                ELSE 'unresolved' END AS status
-    FROM listing l JOIN elig e ON e.id = l.vehicle_id
-  ), agg AS (
-    SELECT count(*) AS listings,
-           count(*) FILTER (WHERE status = 'sold') AS sold,
-           count(*) FILTER (WHERE status = 'not_sold') AS not_sold,
-           count(*) FILTER (WHERE status = 'live') AS live,
-           count(*) FILTER (WHERE status = 'unresolved') AS unresolved,
-           percentile_cont(0.5) WITHIN GROUP (ORDER BY price) FILTER (WHERE status = 'sold') AS median_sold,
-           avg(price) FILTER (WHERE status = 'sold') AS avg_sold,
-           max(price) FILTER (WHERE status = 'sold') AS max_sold,
-           min(price) FILTER (WHERE status = 'sold') AS min_sold,
-           sum(price) FILTER (WHERE status = 'sold') AS total_sold_usd,
-           min(ends_at) AS first_listing, max(ends_at) FILTER (WHERE status <> 'live') AS last_listing
-    FROM cls
-  ), agg12 AS (
-    SELECT count(*) FILTER (WHERE status IN ('sold', 'not_sold')) AS closed,
-           count(*) FILTER (WHERE status = 'sold') AS sold,
-           count(*) FILTER (WHERE status = 'not_sold') AS not_sold,
-           percentile_cont(0.5) WITHIN GROUP (ORDER BY price) FILTER (WHERE status = 'sold') AS median_sold,
-           avg(price) FILTER (WHERE status = 'sold') AS avg_sold
-    FROM cls WHERE ends_at >= now() - interval '12 months' AND ends_at < now()
-  )
-  SELECT jsonb_build_object(
-    'handle', p_handle,
-    'all_time', (SELECT jsonb_build_object(
-        'listings', listings, 'sold', sold, 'not_sold', not_sold, 'live', live, 'unresolved', unresolved,
-        'sell_through', CASE WHEN sold + not_sold > 0 THEN round(sold::numeric / (sold + not_sold), 4) END,
-        'median_sold', median_sold, 'avg_sold', round(avg_sold), 'max_sold', max_sold, 'min_sold', min_sold,
-        'total_sold_usd', total_sold_usd, 'first_listing', first_listing, 'last_listing', last_listing) FROM agg),
-    'last_12m', (SELECT jsonb_build_object(
-        'closed', closed, 'sold', sold, 'not_sold', not_sold,
-        'sell_through', CASE WHEN sold + not_sold > 0 THEN round(sold::numeric / (sold + not_sold), 4) END,
-        'median_sold', median_sold, 'avg_sold', round(avg_sold)) FROM agg12),
-    'listings', coalesce((SELECT jsonb_agg(jsonb_build_object(
-        'vehicle_id', vehicle_id, 'url', k, 'year', year, 'make', make, 'model', model,
-        'image_url', primary_image_url, 'status', status, 'price', price, 'ends_at', ends_at, 'bids', bids)
-        ORDER BY (status = 'live') DESC, ends_at DESC NULLS LAST, vehicle_id)
-      FROM (SELECT * FROM cls ORDER BY (status = 'live') DESC, ends_at DESC NULLS LAST, vehicle_id
-            LIMIT greatest(1, least(coalesce(p_limit, 60), 200))) t), '[]'::jsonb));
-$function$
-$main$);
-
 SELECT pg_temp.swap_definition('public.card_lot_engagement(uuid[])', '9358814b5011bb2bab9dcd4d96ab81ec', 'f7c1decf44ab8bf3224f2eb70114f3a7', $main$
 CREATE OR REPLACE FUNCTION public.card_lot_engagement(p_vehicle_ids uuid[])
  RETURNS TABLE(vehicle_id uuid, bids integer, bids_24h integer, bidders integer, comments integer, comments_24h integer, questions integer, seller_replies integer, last_posted_at timestamp with time zone, thread_read_at timestamp with time zone, views integer, watchers integer, watch_rate numeric, page_basis text, page_read_at timestamp with time zone)
@@ -481,6 +396,179 @@ BEGIN
   RETURN coalesce(v_sub IN (v_x.user_id, v_x.owner_id, v_x.uploaded_by), false)
       OR coalesce(public.vehicle_user_has_access(p_vehicle, v_sub), false);
 END
+$function$
+$main$);
+
+SELECT pg_temp.swap_definition('public.get_make_model_terminal(text,text,integer,text)', 'd4c95236b6e551b588f5fc2600bb2675', '9ed4f320a408d48e76a3c866d1fa3047', $main$
+CREATE OR REPLACE FUNCTION public.get_make_model_terminal(p_make text, p_model text, p_year integer DEFAULT NULL::integer, p_grain text DEFAULT 'year'::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_subject uuid; v_ids uuid[]; v_count int; v_canon_model text;
+  v_price jsonb; v_flow jsonb; v_sentiment jsonb; v_production jsonb;
+  v_survival jsonb; v_comps jsonb; v_dealers jsonb; v_cited jsonb; v_points jsonb;
+BEGIN
+  -- Alias resolution can change the model, never the make or year. Skip
+  -- the alias scan if the make and year cannot resolve to a subject.
+  IF p_grain <> 'year' OR EXISTS (
+    SELECT FROM public.make_model_profiles
+    WHERE lower(canonical_make) = lower(p_make) AND year = p_year AND grain = 'year'
+  ) THEN
+    SELECT cm.canonical_model INTO v_canon_model FROM public.canonical_models cm
+    WHERE lower(cm.make) = lower(p_make)
+      AND (lower(cm.canonical_model) = lower(p_model) OR lower(p_model) = ANY (SELECT lower(a) FROM unnest(cm.aliases) a))
+    LIMIT 1;
+    v_canon_model := COALESCE(v_canon_model, p_model);
+
+    SELECT subject_id INTO v_subject FROM public.make_model_profiles
+     WHERE lower(canonical_make) = lower(p_make) AND lower(canonical_model) = lower(v_canon_model)
+       AND grain = p_grain AND (p_grain <> 'year' OR year = p_year) LIMIT 1;
+  END IF;
+  IF v_subject IS NULL THEN
+    RETURN jsonb_build_object('resolved', false,
+      'note', 'No make_model subject registered yet — call register_make_model_subject(). Absence is an intake gap, not a market verdict.');
+  END IF;
+
+  -- The existing public resolver applies the same word/alias and year rule
+  -- with public, undeleted, non-part visibility inside the covering probe.
+  -- terminal_snapshot_v1: a visitor reads the stored envelope; the service role and the refresh assemble it.
+  IF coalesce(auth.role(), 'service_role') <> 'service_role'
+     AND coalesce(current_setting('app.terminal_recompute', true), '') <> '1' THEN
+    DECLARE v_snap jsonb; v_at timestamptz;
+    BEGIN
+      SELECT s.payload, s.computed_at INTO v_snap, v_at
+        FROM public.make_model_terminal_snapshot s WHERE s.subject_id = v_subject AND s.payload IS NOT NULL;
+      IF v_snap IS NOT NULL THEN
+        RETURN v_snap || jsonb_build_object(
+          'cohort', jsonb_build_object('make', p_make, 'model', COALESCE(v_canon_model, p_model), 'year', p_year, 'grain', p_grain),
+          'assembled_at', v_at);
+      END IF;
+    END;
+  END IF;
+
+  SELECT array_agg(cm.vehicle_id) INTO v_ids
+  FROM public.cohort_members_public(v_subject) cm;
+  v_count := COALESCE(array_length(v_ids, 1), 0);
+
+  -- One cohort event read. Sellers count all their events and take a median
+  -- over sold events. Only the four sale blocks use the verified USD filter.
+  WITH events AS MATERIALIZED (
+    SELECT ve.vehicle_id, ve.seller_identifier, ve.event_status, ve.final_price,
+           ve.price_verification, ve.sale_truth_role, ve.currency_code, ve.fx_to_usd,
+           ve.sold_at, ve.ended_at, ve.created_at, ve.source_platform, ve.source_url
+    FROM public.vehicle_events ve WHERE ve.vehicle_id = ANY (v_ids)
+  ), sales AS MATERIALIZED (
+    SELECT ve.vehicle_id, ve.source_platform, ve.source_url, ve.created_at,
+           COALESCE(ve.sold_at, ve.ended_at) AS sold_date,
+           CASE WHEN coalesce(upper(ve.currency_code), 'USD') = 'USD' THEN ve.final_price
+                ELSE round(ve.final_price * ve.fx_to_usd) END AS price
+    FROM events ve
+    WHERE ve.final_price IS NOT NULL AND ve.final_price > 0
+      AND ve.price_verification IS DISTINCT FROM 'unverified' AND ve.price_verification IS DISTINCT FROM 'contradicted'
+      AND ve.sale_truth_role IS DISTINCT FROM 'duplicate' AND ve.event_status = 'sold'
+      AND (coalesce(upper(ve.currency_code), 'USD') = 'USD' OR ve.fx_to_usd IS NOT NULL)
+  ), details AS MATERIALIZED (
+    SELECT s.*, v.mileage, v.year, v.make, v.model, v.trim, v.primary_image_url
+    FROM sales s JOIN public.vehicles v ON v.id = s.vehicle_id
+    WHERE v.is_public AND v.deleted_at IS NULL AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
+  )
+  SELECT
+    (SELECT jsonb_build_object('populated', count(*) > 0, 'source', 'vehicle_events.final_price (sold, USD via fx_to_usd)',
+           'method', 'cohort_aggregate', 'n', count(*),
+           'median', percentile_cont(0.5) WITHIN GROUP (ORDER BY price),
+           'p25', percentile_cont(0.25) WITHIN GROUP (ORDER BY price),
+           'p75', percentile_cont(0.75) WITHIN GROUP (ORDER BY price),
+           'min', min(price), 'max', max(price), 'currency', 'USD', 'observed_at', now())
+     FROM sales),
+    (SELECT jsonb_build_object('populated', count(*) > 0, 'source', 'vehicle_events', 'method', 'quarterly_flow',
+           'series', COALESCE(jsonb_agg(jsonb_build_object('quarter', q, 'sales', n, 'median_price', med) ORDER BY q), '[]'::jsonb))
+     FROM (
+       SELECT date_trunc('quarter', sold_date) AS q, count(*) AS n,
+              percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS med
+       FROM sales WHERE sold_date IS NOT NULL GROUP BY 1
+     ) quarters),
+    -- Price points include undated sales, with the original created_at fallback.
+    (SELECT jsonb_build_object('populated', count(*) > 0, 'source', 'vehicle_events.final_price (uncapped per-sale)',
+           'n', count(*), 'n_dated', count(sold_date),
+           'points', COALESCE(jsonb_agg(jsonb_build_object('vehicle_id', vehicle_id, 'price', price,
+             'date', COALESCE(sold_date, created_at)::date, 'date_exact', sold_date IS NOT NULL,
+             'source', source_platform, 'miles', mileage, 'url', source_url) ORDER BY price), '[]'::jsonb))
+     FROM details),
+    -- Comps remain uncapped and require a sale or end clock.
+    (SELECT jsonb_build_object('populated', count(*) > 0, 'source', 'vehicle_events (cohort sold)', 'n', count(*),
+           'rows', COALESCE(jsonb_agg(jsonb_build_object('vehicle_id', vehicle_id, 'year', year, 'make', make,
+             'model', model, 'trim', trim, 'sale_price', price, 'miles', mileage, 'platform', source_platform,
+             'sold_date', sold_date, 'listing_url', source_url, 'image_url', primary_image_url)
+             ORDER BY price DESC NULLS LAST), '[]'::jsonb))
+     FROM details WHERE sold_date IS NOT NULL),
+    (SELECT jsonb_build_object('populated', count(*) > 0, 'source', 'vehicle_events.seller_identifier', 'method', 'top_sellers_in_cohort',
+           'top', COALESCE(jsonb_agg(jsonb_build_object('seller', seller_identifier, 'events', n, 'median_price', med) ORDER BY n DESC), '[]'::jsonb))
+     FROM (
+       SELECT ve.seller_identifier, count(*) AS n,
+              percentile_cont(0.5) WITHIN GROUP (ORDER BY CASE WHEN coalesce(upper(ve.currency_code), 'USD') = 'USD'
+                THEN ve.final_price ELSE round(ve.final_price * ve.fx_to_usd) END) FILTER (WHERE ve.event_status = 'sold') AS med
+       FROM events ve WHERE ve.seller_identifier IS NOT NULL AND ve.seller_identifier <> ''
+       GROUP BY ve.seller_identifier ORDER BY count(*) DESC LIMIT 10
+     ) dealers)
+  INTO v_price, v_flow, v_points, v_comps, v_dealers;
+
+  SELECT jsonb_build_object('populated', count(cd.sentiment_score) > 0, 'source', 'comment_discoveries',
+           'method', 'cohort_avg', 'avg_sentiment_score', avg(cd.sentiment_score), 'n', count(cd.sentiment_score), 'observed_at', now())
+    INTO v_sentiment FROM public.comment_discoveries cd WHERE cd.vehicle_id = ANY (v_ids);
+
+  SELECT jsonb_build_object(
+           'populated', count(*) FILTER (WHERE cited) > 0,
+           'source', 'vehicle_production_data',
+           'total_produced', max(total_produced) FILTER (WHERE cited),
+           'min_produced', min(total_produced) FILTER (WHERE cited),
+           'max_produced', max(total_produced) FILTER (WHERE cited),
+           'rarity_level', (array_agg(rarity_level ORDER BY total_produced DESC) FILTER (WHERE cited))[1],
+           'verified', bool_or(cited),
+           'source_url', (array_agg(source_url ORDER BY total_produced DESC) FILTER (WHERE cited))[1],
+           'n_cited', count(*) FILTER (WHERE cited),
+           'has_uncited_claims', COALESCE(bool_or(NOT cited), false))
+    INTO v_production FROM (
+      SELECT vp.total_produced, vp.rarity_level, vp.source_url,
+             (vp.source_url IS NOT NULL AND COALESCE(vp.quarantined, false) = false) AS cited
+      FROM public.vehicle_production_data vp
+      WHERE lower(vp.make) = lower(p_make)
+        AND (lower(vp.model) = lower(v_canon_model) OR lower(vp.model) = lower(p_model))
+        AND vp.year = p_year
+    ) q;
+
+  SELECT jsonb_build_object('populated', sre.survival_rate IS NOT NULL, 'source', 'survival_rate_estimates',
+           'survival_rate', sre.survival_rate, 'estimated_surviving', sre.estimated_surviving,
+           'confidence', sre.confidence_score, 'floor_known_members', v_count,
+           'note', 'survival_rate_estimates is sparse; member count is a lower-bound floor, not the estimate.')
+    INTO v_survival FROM public.survival_rate_estimates sre
+  WHERE lower(sre.make) = lower(p_make) AND lower(sre.model) = lower(p_model)
+    AND COALESCE(p_year, sre.year_start) BETWEEN sre.year_start AND sre.year_end LIMIT 1;
+
+  -- projection_event has no read policy: only the service role (and direct database sessions) ever saw these
+  -- rows. Running as definer must not widen that, so cited fields stay empty for everyone else.
+  IF coalesce(auth.role(), 'service_role') = 'service_role' THEN
+    SELECT jsonb_agg(public.project_attribute(v_subject, attr) ORDER BY attr) INTO v_cited FROM (
+      SELECT DISTINCT request_envelope->>'attribute' AS attr FROM public.projection_event
+      WHERE request_envelope->>'subject_id' = v_subject::text AND request_envelope->>'subject_kind' = 'make_model' AND retracted_at IS NULL) a;
+  END IF;
+
+  RETURN jsonb_build_object('resolved', true, 'subject_id', v_subject,
+    'cohort', jsonb_build_object('make', p_make, 'model', COALESCE(v_canon_model, p_model), 'year', p_year, 'grain', p_grain),
+    'cohort_count', jsonb_build_object('populated', v_count > 0, 'value', v_count, 'source', 'cohort_members'),
+    'price_distribution', COALESCE(v_price, jsonb_build_object('populated', false)),
+    'price_points', COALESCE(v_points, jsonb_build_object('populated', false)),
+    'market_flow', COALESCE(v_flow, jsonb_build_object('populated', false)),
+    'sentiment', COALESCE(v_sentiment, jsonb_build_object('populated', false)),
+    'dealer_flow', COALESCE(v_dealers, jsonb_build_object('populated', false)),
+    'production', COALESCE(v_production, jsonb_build_object('populated', false)),
+    'survival', COALESCE(v_survival, jsonb_build_object('populated', false, 'floor_known_members', v_count)),
+    'comps', COALESCE(v_comps, jsonb_build_object('populated', false)),
+    'cited_fields', COALESCE(v_cited, '[]'::jsonb),
+    'note', 'Cohort terminal: live aggregates ASSEMBLED from substrate + curated fields PROJECTED. populated=false is an intake gap.');
+END;
 $function$
 $main$);
 
@@ -1722,367 +1810,6 @@ END
 $function$
 $main$);
 
-SELECT pg_temp.swap_definition('public.market_pulse_live()', 'e783a154d33be2649639d000f679fc7b', 'de56af582143673c3099795a9cee87dd', $main$
-CREATE OR REPLACE FUNCTION public.market_pulse_live()
- RETURNS jsonb
- LANGUAGE sql
- STABLE
- SET search_path TO 'public', 'pg_temp'
- SET statement_timeout TO '10s'
-AS $function$WITH recent_native AS MATERIALIZED (
- SELECT DISTINCT o.vehicle_id FROM public.vehicle_observations o
- WHERE o.ingested_at>statement_timestamp()-interval '30 minutes'
-   AND o.extraction_method='bat_public_live_v1' AND o.source_identifier LIKE 'public-live:%'
-   AND NOT coalesce(o.is_superseded,false)
-), native AS MATERIALIZED (
- SELECT DISTINCT ON(v.id) v.id,coalesce(bound.year,v.year) AS year,
-   CASE WHEN bound.id IS NOT NULL THEN bound.make ELSE coalesce(cm.canonical_name,v.make) END make,
-   coalesce(bound.model,v.model) model,coalesce(bound.title,v.title) title,
-   coalesce(bound.created_at,v.created_at) listed_at,coalesce(bound.primary_image_url,v.primary_image_url) image_url,
-   e.source_url listing_url,coalesce(bound.sale_status,v.sale_status) sale_status,
-   coalesce(((CASE WHEN bound.id IS NOT NULL THEN bound.origin_metadata ELSE v.origin_metadata END)->>'no_reserve')::boolean,false) no_reserve,
-   e.id auction_event_id,e.outcome,e.high_bid native_bid,e.auction_end_date ends_at,
-   EXISTS(SELECT 1 FROM public.auction_events_canonical closed
-     WHERE closed.vehicle_id=v.id AND closed.source='bat'
-       AND closed.source_url IN(rtrim(e.source_url,'/'),rtrim(e.source_url,'/')||'/')
-       AND closed.outcome IN('sold','reserve_not_met','cancelled')) has_terminal,
-   o.id observation_id,o.observed_at source_observed_at,o.ingested_at,
-   receipt.received_at received_at,
-   CASE WHEN bound.id IS NOT NULL THEN jsonb_build_object('source_url',e.source_url,
-     'monitor_vehicle_id',bound.id,'native_post_id',o.structured_data->>'native_post_id',
-     'year',bound.year,'make',bound.make,'model',bound.model,'title',bound.title,
-     'basis','admitted_relisted_lot_binding') END source_listing_claims,
-   CASE WHEN bound.id IS NOT NULL THEN jsonb_build_object('year',v.year,'make',v.make,'model',v.model,'title',v.title) END canonical_identity
- FROM recent_native recent JOIN public.vehicles v ON v.id=recent.vehicle_id
- JOIN public.auction_events_canonical e ON e.vehicle_id=v.id AND e.source='bat'
- -- The event names its live observation: read it by primary key (OFFSET 0 keeps the planner from scanning
- -- every recent observation of the vehicle and filtering on id).
- JOIN LATERAL (SELECT o.id,o.vehicle_id,o.kind,o.source_id,o.source_url,o.source_identifier,o.extraction_method,
-     o.is_superseded,o.observed_at,o.ingested_at,o.structured_data,o.vehicle_match_signals
-   FROM public.vehicle_observations o
-   WHERE o.id=CASE WHEN pg_input_is_valid(e.raw_data#>>'{live_stream,observation_id}','uuid')
-     THEN (e.raw_data#>>'{live_stream,observation_id}')::uuid END AND o.vehicle_id=v.id
-   OFFSET 0) o ON true
- CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid(o.structured_data->>'received_at','timestamp with time zone')
-   THEN (o.structured_data->>'received_at')::timestamptz END received_at) receipt
- LEFT JOIN LATERAL (
-   SELECT locator.id,locator.year,locator.make,locator.model,locator.title,
-     locator.created_at,locator.primary_image_url,locator.sale_status,locator.origin_metadata
-   FROM public.vehicles locator
-   WHERE locator.id=CASE WHEN pg_input_is_valid(o.vehicle_match_signals->>'monitor_vehicle_id','uuid')
-       THEN (o.vehicle_match_signals->>'monitor_vehicle_id')::uuid END
-     AND locator.id<>v.id AND locator.is_public AND locator.deleted_at IS NULL
-     AND locator.listing_kind IS DISTINCT FROM 'non_vehicle_item'
-     AND o.vehicle_match_signals->>'binding_resolved_by'='lot_slug'
-     AND o.vehicle_match_signals->>'source_url_match'='true'
-     AND o.source_id='4cdc735c-f117-42f2-889f-ba33805639a5'::uuid
-     AND locator.origin_metadata->>'source'='bat_auctions_page'
-     AND locator.origin_metadata->>'external_id' ~ '^[1-9][0-9]{3,}$'
-     AND locator.origin_metadata->>'external_id'=o.structured_data->>'native_post_id'
-     AND locator.listing_url IN(rtrim(o.source_url,'/'),rtrim(o.source_url,'/')||'/')
-     AND EXISTS(SELECT 1 FROM public.vehicle_events episode WHERE episode.vehicle_id=v.id
-       AND episode.source_platform='bat' AND episode.event_type='auction'
-       AND (e.outcome<>'live' OR episode.event_status IN('active','live'))
-       AND episode.source_url IN(rtrim(o.source_url,'/'),rtrim(o.source_url,'/')||'/'))
-     AND NOT EXISTS(SELECT 1 FROM public.vehicle_events other_episode
-       WHERE lower(substring(other_episode.source_url,'bringatrailer\.com/listing/([^/?#]+)'))
-         =lower(substring(o.source_url,'bringatrailer\.com/listing/([^/?#]+)'))
-       AND other_episode.source_platform='bat'
-       AND other_episode.source_url IN(rtrim(o.source_url,'/'),rtrim(o.source_url,'/')||'/')
-       AND other_episode.vehicle_id IS DISTINCT FROM v.id)
-     AND NOT EXISTS(SELECT 1 FROM public.auction_events other_lot
-       WHERE lower(substring(other_lot.source_url,'bringatrailer\.com/listing/([^/?#]+)'))
-         =lower(substring(o.source_url,'bringatrailer\.com/listing/([^/?#]+)'))
-       AND other_lot.source_url IN(rtrim(o.source_url,'/'),rtrim(o.source_url,'/')||'/')
-       AND other_lot.vehicle_id IS DISTINCT FROM v.id)
- OFFSET 0
- ) bound ON true
- LEFT JOIN public.canonical_makes cm ON cm.id=v.canonical_make_id
- WHERE o.ingested_at>statement_timestamp()-interval '30 minutes'
-   AND o.extraction_method='bat_public_live_v1' AND o.source_identifier LIKE 'public-live:%'
-   AND NOT coalesce(o.is_superseded,false) AND o.structured_data->>'projection_error' IS NULL
-   AND public.observation_is_public(o.kind,o.structured_data)
-   AND v.is_public AND v.deleted_at IS NULL AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
-   AND e.source_url ~ '^https://bringatrailer[.]com/listing/[^/?#]+/?$'
-   AND rtrim(o.source_url,'/')=rtrim(e.source_url,'/')
-   AND (bound.id IS NOT NULL OR (
-     e.source_url IN(rtrim(v.listing_url,'/'),rtrim(v.listing_url,'/')||'/')
-     AND v.origin_metadata->>'source'='bat_auctions_page'
-     AND v.origin_metadata->>'external_id' ~ '^[1-9][0-9]{3,}$'
-     AND v.origin_metadata->>'external_id'=o.structured_data->>'native_post_id'))
-   AND e.outcome IN('live','sold','reserve_not_met','cancelled')
-   AND isfinite(receipt.received_at) AND receipt.received_at<=statement_timestamp()+interval '1 minute'
-   AND receipt.received_at>statement_timestamp()-interval '30 minutes'
-   AND (e.outcome<>'live' OR (
-     CASE WHEN pg_input_is_valid((CASE WHEN bound.id IS NOT NULL THEN bound.origin_metadata ELSE v.origin_metadata END)->>'last_sync','timestamp with time zone')
-       THEN receipt.received_at>((CASE WHEN bound.id IS NOT NULL THEN bound.origin_metadata ELSE v.origin_metadata END)->>'last_sync')::timestamptz ELSE true END
-     AND CASE WHEN pg_input_is_valid(e.raw_data#>>'{source_read,at}','timestamp with time zone')
-       THEN receipt.received_at>(e.raw_data#>>'{source_read,at}')::timestamptz OR (
-         bound.id IS NOT NULL AND receipt.received_at=(e.raw_data#>>'{source_read,at}')::timestamptz
-         AND e.raw_data->>'extractor'='extract-bat-core'
-         AND e.raw_data#>>'{source_read,clock_version}'='1'
-         AND e.raw_data#>>'{source_read,bid_amount_version}'='1'
-         AND e.raw_data#>'{source_read,bid_amount}'=to_jsonb(e.high_bid)
-         AND e.raw_data->>'listing_url' IN(rtrim(e.source_url,'/'),rtrim(e.source_url,'/')||'/')) ELSE true END))
- ORDER BY v.id,receipt.received_at DESC,o.ingested_at DESC,o.id
-)
-,
- base AS MATERIALIZED (
-   -- The last snapshot whatever its age: the refresh replaces it every five minutes and lots that ended since
-   -- drop below. The reader builds only when no snapshot row exists.
-   SELECT b.p,coalesce(b.c0,public.market_pulse_live_identity_candidates(b.p)) c
-   FROM (SELECT coalesce(s.payload,public.market_pulse_live_build()) p,s.identity_candidates c0
-     FROM (SELECT 1) one LEFT JOIN public.market_pulse_live_snapshot s ON s.id=1 OFFSET 0) b
- ), native_rows AS (
-   SELECT n.id,jsonb_build_array(n.id,n.year,n.make,n.model,
-     CASE WHEN n.native_bid>=0 AND n.native_bid<'Infinity'::numeric THEN n.native_bid END,
-     n.ends_at,n.received_at,n.listed_at,n.image_url,n.no_reserve,n.listing_url,n.title,
-     hp.predicted_low,hp.predicted_hammer,hp.predicted_high,hp.price_tier,hp.comp_count) a
-   FROM native n LEFT JOIN LATERAL (
-     SELECT predicted_low,predicted_hammer,predicted_high,price_tier,comp_count FROM public.hammer_predictions h
-     WHERE h.vehicle_id=n.id AND h.model_version=31 ORDER BY h.predicted_at DESC LIMIT 1
-   ) hp ON true
-   WHERE n.outcome='live' AND NOT n.has_terminal AND n.sale_status='auction_live' AND n.ends_at>now()
- ), auction_refs AS MATERIALIZED (
- -- The snapshot's lots expanded once, for the per-candidate presentation test below.
- SELECT a->>0 vehicle_ref, rtrim(a->>10,'/') lot_url FROM base CROSS JOIN LATERAL jsonb_array_elements(p->'auctions') a
-), stable_inventory AS MATERIALIZED (
- SELECT DISTINCT (a->>0)::uuid locator_id, rtrim(a->>10,'/') lot_url
- FROM base CROSS JOIN LATERAL jsonb_array_elements(p->'auctions') a
- WHERE (a->>5)::timestamptz>now() AND pg_input_is_valid(a->>0,'uuid')
- AND a->>10 ~ '^https://bringatrailer[.]com/listing/[^/?#]+/?$'
-), stable_candidates AS MATERIALIZED (
- -- Found per lot by market_pulse_live_identity_candidates when the snapshot was built; read here, with the two
- -- clocks re-checked, for the lots still open.
- SELECT i.locator_id,i.lot_url,(x->>2)::uuid canonical_vehicle_id,(x->>3)::uuid episode_id,
-  (x->>4)::uuid auction_event_id,(x->>5)::uuid observation_id
- FROM base CROSS JOIN LATERAL jsonb_array_elements(base.c) x
- JOIN stable_inventory i ON i.locator_id=(x->>0)::uuid AND i.lot_url=x->>1
- WHERE (x->>6)::timestamptz>now() AND (x->>7)::timestamptz>now()
-) , stable_links AS MATERIALIZED (
- SELECT candidate.*,CASE WHEN EXISTS(SELECT 1 FROM stable_inventory other
-   WHERE other.lot_url=candidate.lot_url AND other.locator_id<>candidate.locator_id)
- THEN 'ambiguous_inventory_locator' WHEN EXISTS(
-   SELECT 1 FROM auction_refs other
-   WHERE other.vehicle_ref=candidate.canonical_vehicle_id::text
-    AND other.lot_url IS DISTINCT FROM candidate.lot_url)
-   OR EXISTS(SELECT 1 FROM stable_candidates other
-    WHERE other.canonical_vehicle_id=candidate.canonical_vehicle_id AND other.lot_url<>candidate.lot_url)
-   OR EXISTS(SELECT 1 FROM native_rows other
-    WHERE other.id=candidate.canonical_vehicle_id AND rtrim(other.a->>10,'/')<>candidate.lot_url)
- THEN 'multiple_lot_presentations' END refusal_reason
- FROM stable_candidates candidate
-), rows AS (
-   SELECT CASE WHEN link.canonical_vehicle_id IS NOT NULL AND link.refusal_reason IS NULL
-     THEN jsonb_set(a,'{0}',to_jsonb(link.canonical_vehicle_id::text)) ELSE a END
-     -- Slot 17, the hot/cold verdict, is retired (owner review 2026-10-24): no reader takes it.
-     - 17 a
-   FROM base CROSS JOIN LATERAL jsonb_array_elements(p->'auctions') a
-   LEFT JOIN stable_links link ON link.locator_id::text=a->>0 AND link.lot_url=rtrim(a->>10,'/')
-     WHERE (a->>5)::timestamptz>now() AND NOT EXISTS(SELECT 1 FROM native n WHERE rtrim(n.listing_url,'/')=rtrim(a->>10,'/'))
-   UNION ALL SELECT a FROM native_rows
- )
- SELECT jsonb_set((p - 'backtest')||CASE WHEN jsonb_typeof(p->'columns')='array'
-     THEN jsonb_build_object('columns',(p->'columns')-'heat') ELSE '{}'::jsonb END,'{auctions}',coalesce((SELECT jsonb_agg(a ORDER BY (a->>5)::timestamptz) FROM rows),'[]'::jsonb))
-   ||jsonb_build_object('native_state',coalesce((SELECT jsonb_object_agg(n.id::text,jsonb_build_object(
-     'observation_id',n.observation_id,'auction_event_id',n.auction_event_id,'received_at',n.received_at,
-     'ingested_at',n.ingested_at,'source_observed_at',n.source_observed_at,'basis','canonical_native_fold','currency','USD','source_listing_claims',n.source_listing_claims,'canonical_identity',n.canonical_identity))
-     FROM native n JOIN native_rows r ON r.id=n.id),'{}'::jsonb))
-   ||jsonb_build_object('identity_links',coalesce((SELECT jsonb_object_agg(link.lot_url,
-     CASE WHEN link.refusal_reason='ambiguous_inventory_locator' THEN jsonb_build_object('applied',false,'refusal_reason',link.refusal_reason) ELSE jsonb_build_object('locator_vehicle_id',link.locator_id,'canonical_vehicle_id',link.canonical_vehicle_id,
-       'episode_id',link.episode_id,'auction_event_id',link.auction_event_id,'observation_id',link.observation_id,
-       'basis','retained_native_current_episode','applied',link.refusal_reason IS NULL,'refusal_reason',link.refusal_reason) END)
-     FROM stable_links link WHERE NOT EXISTS(SELECT 1 FROM native n WHERE rtrim(n.listing_url,'/')=link.lot_url)),'{}'::jsonb))
- FROM base
- $function$
-$main$);
-
-SELECT pg_temp.swap_definition('public.market_pulse_live_build()', '50f75319ddf3896f5d1b0515fda0fcf2', 'af3bc346d8e86bf0bd42c6f4d22e5e6b', $main$
-CREATE OR REPLACE FUNCTION public.market_pulse_live_build()
- RETURNS jsonb
- LANGUAGE sql
- STABLE
- SET search_path TO 'public'
-AS $function$
-  WITH live AS (
-    SELECT v.id,
-           v.year,
-           COALESCE(cm.canonical_name, v.make) AS make,
-           v.model,
-           (CASE WHEN v.platform_source = 'bringatrailer' THEN COALESCE(v.high_bid, v.sale_price) ELSE v.high_bid END) AS current_bid,
-           v.auction_end_date::timestamptz AS ends_at,
-           v.updated_at,
-           v.created_at AS listed_at,
-           v.primary_image_url AS image_url,
-           COALESCE((v.origin_metadata->>'no_reserve')::boolean, false) AS no_reserve,
-           v.listing_url,
-           v.title,
-           hp.predicted_low AS band_p10,
-           hp.predicted_hammer AS band_p50,
-           hp.predicted_high AS band_p90,
-           hp.price_tier AS band_tier,
-           hp.comp_count AS band_comps
-    FROM public.vehicles v
-    LEFT JOIN public.canonical_makes cm ON cm.id = v.canonical_make_id
-    LEFT JOIN LATERAL (
-      SELECT h.predicted_low, h.predicted_hammer, h.predicted_high, h.price_tier, h.comp_count
-      FROM public.hammer_predictions h
-      WHERE h.vehicle_id = v.id AND h.model_version = 31
-      ORDER BY h.predicted_at DESC LIMIT 1
-    ) hp ON true
-    WHERE v.is_public AND v.deleted_at IS NULL
-      AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
-      AND v.sale_status = 'auction_live'
-      AND (v.platform_source = 'bringatrailer' OR (
-        /* canonical-bat-episode-v1 */
-        v.listing_url ~ '^https://bringatrailer[.]com/listing/[^/?#]+/?$'
-        AND v.origin_metadata->>'platform' = 'bringatrailer'
-        AND v.origin_metadata->>'source' = 'bat_auctions_page'
-        -- last_sync advances on changed scalar state only; it proves identity, not read freshness.
-        AND CASE WHEN pg_input_is_valid(v.origin_metadata->>'last_sync', 'timestamp with time zone')
-          THEN (v.origin_metadata->>'last_sync')::timestamptz <= now()+interval '1 minute'
-          ELSE false END
-        AND EXISTS (
-          SELECT 1 FROM public.vehicle_events current_episode
-          WHERE current_episode.vehicle_id=v.id AND current_episode.source_platform='bat'
-            AND current_episode.event_status IN ('active','live')
-            AND rtrim(current_episode.source_url,'/')=rtrim(v.listing_url,'/'))
-      ))
-      AND v.auction_end_date IS NOT NULL
-      AND v.auction_end_date::timestamptz > now()
-  )
-  SELECT jsonb_build_object(
-    -- The payload's version and the name of each slot of an auctions row, in order. Both clients read the
-    -- rows by position; a slot added or moved without bumping these fails their decode loudly instead of
-    -- shifting a bid into a year. supabase/sql/test_market_pulse_live_columns.sql pins them.
-    'v', 3,
-    'columns', jsonb_build_array(
-      'id', 'year', 'make', 'model', 'current_bid', 'ends_at', 'updated_at', 'listed_at',
-      'image_url', 'no_reserve', 'listing_url', 'title',
-      'band_p10', 'band_p50', 'band_p90', 'band_tier', 'band_comps', 'heat'),
-    -- The verdict's three numbers and the track record behind the sentence, from the same read.
-    'thresholds', public.heat_thresholds(),
-    'backtest', COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
-               'horizon_hours', horizon_hours, 'label', label, 'hot_above', hot_above, 'cold_below', cold_below,
-               'n_hot', n_hot, 'n_cold', n_cold, 'run_at', run_at, 'population', population,
-               'lots_sold', lots_sold, 'source', source) ORDER BY horizon_hours DESC)
-      FROM public.v_heat_tag_backtest), '[]'::jsonb),
-    'synced_at', (SELECT max(updated_at) FROM live),
-    'source', 'Bring a Trailer live auctions page, read every 15 minutes by sync-live-auctions',
-    -- Median share of the final price that sold BaT cars had bid at each hours-left mark, by price tier of the
-    -- band middle (a <$25k, b <$50k, c <$100k, d $100k+); 36,700 sales ending 2025-09-26..2026-09-26.
-    'curve', public.bid_curve_v31(),
-    'baseline', (
-      WITH idx AS (SELECT id FROM public.market_indexes WHERE index_code = 'BAT-LIVE-BIDS'),
-      hr AS (SELECT to_char(date_trunc('hour', now()) AT TIME ZONE 'UTC', 'HH24') AS now_hh,
-                    date_trunc('hour', now() - interval '7 days') AS wk_t),
-      wk AS (
-        SELECT v.components_snapshot->'hourly'->to_char(hr.wk_t AT TIME ZONE 'UTC', 'HH24') AS snap,
-               COALESCE(v.calculation_metadata->'sources'->>to_char(hr.wk_t AT TIME ZONE 'UTC', 'HH24'),
-                        v.calculation_metadata->>'source') AS source
-        FROM public.market_index_values v, idx, hr
-        WHERE v.index_id = idx.id AND v.value_date = (hr.wk_t AT TIME ZONE 'UTC')::date
-      ),
-      same_hour AS (
-        SELECT v.value_date, (v.components_snapshot->'hourly'->hr.now_hh->>'bids')::numeric AS bids
-        FROM public.market_index_values v, idx, hr
-        WHERE v.index_id = idx.id
-          AND v.value_date >= (now() AT TIME ZONE 'UTC')::date - 84
-          AND v.value_date < (now() AT TIME ZONE 'UTC')::date
-          AND extract(dow FROM v.value_date) = extract(dow FROM (now() AT TIME ZONE 'UTC')::date)
-      )
-      SELECT jsonb_build_object(
-        'week_ago', (SELECT jsonb_build_object('at', snap->>'at', 'bids', (snap->>'bids')::numeric, 'n', (snap->>'n')::int,
-                                               'by_make', snap->'by_make', 'source', source)
-                     FROM wk WHERE snap IS NOT NULL),
-        'same_hour', (SELECT jsonb_build_object('hour_utc', (SELECT now_hh FROM hr), 'weekday_utc', to_char(now() AT TIME ZONE 'UTC', 'FMDay'),
-                                                'low', min(bids), 'high', max(bids), 'weeks', count(*), 'first_day', min(value_date),
-                                                'readings', jsonb_agg(jsonb_build_array(value_date, bids) ORDER BY value_date))
-                      FROM same_hour WHERE bids IS NOT NULL)
-      )
-    ),
-    'auctions', COALESCE((
-      SELECT jsonb_agg(jsonb_build_array(
-               id, year, make, model, current_bid, ends_at, updated_at, listed_at,
-               image_url, no_reserve, listing_url, title,
-               band_p10, band_p50, band_p90, band_tier, band_comps,
-               public.heat_of(current_bid::float8, band_p50::float8, band_tier, ends_at, now()))
-             ORDER BY ends_at)
-      FROM live), '[]'::jsonb)
-  );
-$function$
-$main$);
-
-SELECT pg_temp.swap_definition('public.market_pulse_live_identity_candidates(jsonb)', 'a9edae061b50bcc488266a10280347b8', 'e31f2275282581788f5ed90ed471cbe7', $main$
-CREATE OR REPLACE FUNCTION public.market_pulse_live_identity_candidates(p_payload jsonb)
- RETURNS jsonb
- LANGUAGE sql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-WITH base AS MATERIALIZED (SELECT p_payload p), stable_inventory AS MATERIALIZED (
- SELECT DISTINCT (a->>0)::uuid locator_id, rtrim(a->>10,'/') lot_url
- FROM base CROSS JOIN LATERAL jsonb_array_elements(p->'auctions') a
- WHERE (a->>5)::timestamptz>now() AND pg_input_is_valid(a->>0,'uuid')
- AND a->>10 ~ '^https://bringatrailer[.]com/listing/[^/?#]+/?$'
-), stable_episodes AS MATERIALIZED (
- -- The lot's single current episode on another vehicle, found before the locator is read: most lots have none.
- SELECT i.locator_id,i.lot_url,ep.id episode_id,ep.vehicle_id episode_vehicle_id,ep.ended_at episode_ended_at
- FROM stable_inventory i
- CROSS JOIN LATERAL (
-  SELECT ep.id,ep.vehicle_id,ep.ended_at FROM public.vehicle_events ep
-  WHERE ep.source_platform='bat' AND ep.event_type='auction' AND ep.event_status IN('active','live')
-   AND ep.sold_at IS NULL AND ep.duplicate_of_event_id IS NULL AND ep.ended_at>now()
-   AND ep.source_url IN(i.lot_url,i.lot_url||'/') AND ep.vehicle_id<>i.locator_id
-   AND NOT EXISTS(SELECT 1 FROM public.vehicle_events other WHERE other.source_platform='bat'
-    AND other.event_type='auction' AND other.event_status IN('active','live') AND other.sold_at IS NULL
-    AND other.duplicate_of_event_id IS NULL AND other.source_url IN(i.lot_url,i.lot_url||'/') AND other.id<>ep.id)
-  OFFSET 0
- ) ep
-), stable_candidates AS MATERIALIZED (
- SELECT i.locator_id,i.lot_url,c.id canonical_vehicle_id,i.episode_id,e.id auction_event_id,witness.id observation_id,
-  i.episode_ended_at,e.auction_end_date
- FROM stable_episodes i
- JOIN public.vehicles locator ON locator.id=i.locator_id
- JOIN public.vehicles c ON c.id=i.episode_vehicle_id
- CROSS JOIN LATERAL (
-  SELECT e.id,e.auction_end_date FROM public.auction_events_canonical e
-  WHERE e.vehicle_id=c.id AND e.source='bat' AND e.source_url IN(i.lot_url,i.lot_url||'/')
-   AND e.outcome='live' AND e.auction_end_date>now()
-   AND NOT EXISTS(SELECT 1 FROM public.auction_events_canonical other
-    WHERE other.source='bat' AND other.source_url IN(i.lot_url,i.lot_url||'/') AND other.id<>e.id)
-  OFFSET 0
- ) e
- CROSS JOIN LATERAL (
-  SELECT o.id FROM public.vehicle_observations o
-  WHERE o.vehicle_id=c.id AND o.kind='bid'
-   AND o.source_id='4cdc735c-f117-42f2-889f-ba33805639a5'::uuid
-   AND o.source_url IN(i.lot_url,i.lot_url||'/') AND o.extraction_method='bat_public_live_v1'
-   AND o.source_identifier LIKE 'public-live:%' AND NOT coalesce(o.is_superseded,false)
-   AND o.structured_data->>'projection_error' IS NULL AND public.observation_is_public(o.kind,o.structured_data)
-   AND NOT (coalesce(o.structured_data,'{}'::jsonb) @> ANY(ARRAY(SELECT s.structured_match
-     FROM public.vehicle_observation_private_shapes s WHERE s.active)))
-   AND o.structured_data->>'native_post_id'=locator.origin_metadata->>'external_id'
-   AND o.vehicle_match_signals->>'monitor_vehicle_id'=locator.id::text
-   AND o.vehicle_match_signals->>'binding_resolved_by'='lot_slug'
-   AND o.vehicle_match_signals->>'source_url_match'='true'
-  LIMIT 1
- ) witness
- WHERE locator.is_public AND locator.deleted_at IS NULL AND locator.merged_into_vehicle_id IS NULL
-  AND locator.listing_kind IS DISTINCT FROM 'non_vehicle_item'
-  AND locator.origin_metadata->>'source'='bat_auctions_page'
-  AND locator.origin_metadata->>'external_id' ~ '^[1-9][0-9]{3,}$'
-  AND locator.listing_url IN(i.lot_url,i.lot_url||'/')
-  AND c.is_public AND c.deleted_at IS NULL AND c.merged_into_vehicle_id IS NULL
-  AND c.listing_kind IS DISTINCT FROM 'non_vehicle_item'
-)
-SELECT coalesce(jsonb_agg(jsonb_build_array(c.locator_id,c.lot_url,c.canonical_vehicle_id,c.episode_id,
-   c.auction_event_id,c.observation_id,c.episode_ended_at,c.auction_end_date) ORDER BY c.lot_url,c.locator_id),'[]'::jsonb)
-FROM stable_candidates c
-$function$
-$main$);
-
 SELECT pg_temp.swap_definition('public.market_sources_public_board(jsonb)', '32b9c624af36e342854105cfab5eb9c0', '118e9858efaa72bd0c6a749629957070', $main$
 CREATE OR REPLACE FUNCTION public.market_sources_public_board(p_board jsonb)
  RETURNS jsonb
@@ -2781,221 +2508,6 @@ AS $function$
   FROM ranked k
   WHERE k.twin_rank = 1 AND NOT k.is_subject
     AND (k.in_span OR NOT coalesce(p_span_only, false))
-$function$
-$main$);
-
-SELECT pg_temp.swap_definition('public.treemap_family_sales(text,text,integer)', '10ef12206d36b9986c2ca3560bf47ea5', '8dc7a5fb64b4910e5397490a01a8f9c3', $main$
-CREATE OR REPLACE FUNCTION public.treemap_family_sales(p_brand text, p_family_key text, p_limit integer DEFAULT 12000)
- RETURNS jsonb
- LANGUAGE sql
- STABLE
- SET search_path TO 'public'
-AS $function$
-  WITH target_keys AS (
-    SELECT p_family_key AS family_key
-    UNION
-    SELECT DISTINCT m.family_key
-    FROM public.mv_family_market m
-    WHERE m.brand = p_brand
-      AND EXISTS (
-        SELECT 1
-        FROM public.mv_family_market u
-        WHERE u.brand = p_brand
-          AND u.family_key = p_family_key
-          AND u.family = 'Pickup'
-      )
-      AND (
-        (p_brand = 'Chevrolet' AND m.family IN (
-          'Pickup', '3100', '3600', '3800', 'Apache', 'Cameo',
-          'C10', 'K10', 'C20', 'K20', 'C30', 'K30',
-          'C1500', 'K1500', '454 SS', 'C2500', 'K2500', 'C3500', 'K3500', '3500',
-          'S10', 'S-10 Pickup', 'Colorado', 'Avalanche', 'SSR', 'LUV', 'Silverado'
-        ))
-        OR (p_brand = 'GMC' AND m.family IN (
-          'Pickup', 'C1500', 'K1500', 'Sierra', 'Syclone',
-          'Sonoma', 'S15 Pickup', 'C2500', 'K2500', 'C3500', 'K3500', 'Canyon', 'Hummer EV Pickup'
-        ))
-        OR (p_brand = 'Ford' AND m.family IN (
-          'Pickup', 'F-1', 'F-100', 'F-150', 'F-250', 'F-350', 'F-450', 'Ranger'
-        ))
-      )
-  ),
-  raw_w AS (
-    SELECT s.vehicle_id, s.sale_date, s.usd, s.source, s.year, s.model, s.family_key
-    FROM public.mv_family_sales s
-    JOIN target_keys tk ON tk.family_key = s.family_key
-    WHERE s.brand = p_brand
-      AND s.sale_date > current_date - 1826
-      AND s.sale_date <= current_date
-    UNION
-    SELECT s.vehicle_id, s.sale_date, s.usd, s.source, s.year, s.model, s.family_key
-    FROM public.mv_family_sales s
-    WHERE p_brand IN ('Chevrolet', 'GMC')
-      AND s.brand = p_brand
-      AND s.sale_date > current_date - 1826
-      AND s.sale_date <= current_date
-      AND (
-        (
-          p_brand = 'Chevrolet'
-          AND EXISTS (
-            SELECT 1 FROM public.mv_family_market u
-            WHERE u.brand = p_brand AND u.family_key = p_family_key AND u.family = 'Silverado'
-          )
-          AND s.model ILIKE '%silverado%'
-        )
-        OR (
-          p_brand = 'GMC'
-          AND EXISTS (
-            SELECT 1 FROM public.mv_family_market u
-            WHERE u.brand = p_brand AND u.family_key = p_family_key AND u.family = 'Sierra'
-          )
-          AND s.model ILIKE '%sierra%'
-        )
-      )
-  ),
-  step1 AS (
-    SELECT DISTINCT ON (
-      s.usd,
-      s.source,
-      COALESCE(s.year, 0),
-      CASE
-        WHEN s.source = 'Barrett-Jackson'
-          AND v.primary_image_url IS NOT NULL
-          AND btrim(v.primary_image_url) <> ''
-        THEN 'bj-img:' || lower(regexp_replace(btrim(v.primary_image_url), '\?.*$', ''))
-        WHEN s.source IN ('Bring a Trailer', 'Mecum', 'Bonhams')
-          OR to_char(s.sale_date, 'MM-DD') <> '01-01'
-        THEN 'dt:' || s.sale_date::text
-        ELSE 'id:' || s.vehicle_id::text
-      END
-    )
-      s.vehicle_id,
-      s.sale_date,
-      s.usd,
-      s.source,
-      s.year,
-      -- Enrich model string with series / trim / body_style / listing_title when raw model lacks those tokens
-      btrim(
-        COALESCE(NULLIF(btrim(s.model), ''), NULLIF(btrim(v.model), ''), '')
-        || CASE
-             WHEN v.series IS NOT NULL AND btrim(v.series) <> ''
-                  AND position(lower(btrim(v.series)) in lower(COALESCE(s.model, ''))) = 0
-             THEN ' ' || btrim(v.series)
-             ELSE ''
-           END
-        || CASE
-             WHEN v.trim IS NOT NULL AND btrim(v.trim) <> ''
-                  AND position(lower(btrim(v.trim)) in lower(COALESCE(s.model, '') || ' ' || COALESCE(v.series, ''))) = 0
-             THEN ' ' || btrim(v.trim)
-             ELSE ''
-           END
-        || CASE
-             WHEN v.body_style IS NOT NULL AND btrim(v.body_style) <> ''
-                  AND lower(btrim(v.body_style)) NOT IN ('truck', 'pickup', 'car', 'cars', 'other', 'subcompact cars', 'compact cars')
-                  AND position(lower(btrim(v.body_style)) in lower(COALESCE(s.model, '') || ' ' || COALESCE(v.series, '') || ' ' || COALESCE(v.trim, ''))) = 0
-             THEN ' ' || btrim(v.body_style)
-             ELSE ''
-           END
-        || CASE
-             WHEN COALESCE(v.listing_title, v.title) IS NOT NULL
-                  AND length(COALESCE(s.model, '')) <= 18
-             THEN ' · ' || btrim(COALESCE(v.listing_title, v.title))
-             ELSE ''
-           END
-      ) AS model,
-      -- model_text_decode_v1 (20261210093300): the badge keyed from the model text of a family with a trim vocabulary;
-      -- '' = decoded and unbadged, NULL = not decoded or no vocabulary for the family
-      -- 20261210094100: the badge from the name (model_name_decodes) first, else from the sale's own text
-      -- (vehicle_model_text_decodes: model, series, trim, listing title); a tribute word in either holds it ('')
-      CASE WHEN d.curated THEN
-        CASE WHEN d.badge_held_by IS NOT NULL OR vx.badge_held_by IS NOT NULL THEN ''
-             ELSE coalesce(d.trim_label, vx.trim_label, '') END
-      END AS trim_badge,
-      d.sub_model,
-      v.vin,
-      v.primary_image_url
-    FROM raw_w s
-    LEFT JOIN public.vehicles v ON v.id = s.vehicle_id
-    LEFT JOIN public.vehicle_model_text_decodes vx ON vx.vehicle_id = s.vehicle_id
-    LEFT JOIN public.model_name_decodes d
-      ON d.brand = p_brand AND d.family_key = s.family_key AND d.model_key = lower(btrim(COALESCE(s.model, '')))
-    ORDER BY
-      s.usd DESC,
-      s.source,
-      COALESCE(s.year, 0),
-      CASE
-        WHEN s.source = 'Barrett-Jackson'
-          AND v.primary_image_url IS NOT NULL
-          AND btrim(v.primary_image_url) <> ''
-        THEN 'bj-img:' || lower(regexp_replace(btrim(v.primary_image_url), '\?.*$', ''))
-        WHEN s.source IN ('Bring a Trailer', 'Mecum', 'Bonhams')
-          OR to_char(s.sale_date, 'MM-DD') <> '01-01'
-        THEN 'dt:' || s.sale_date::text
-        ELSE 'id:' || s.vehicle_id::text
-      END,
-      (v.primary_image_url IS NOT NULL AND btrim(v.primary_image_url) <> '') DESC,
-      (v.vin IS NOT NULL AND length(btrim(v.vin)) >= 5) DESC,
-      s.sale_date DESC,
-      s.vehicle_id
-  ),
-  deduped AS (
-    SELECT DISTINCT ON (
-      s.source,
-      s.sale_date,
-      s.usd,
-      COALESCE(s.year, 0),
-      CASE
-        WHEN s.vin IS NOT NULL AND length(btrim(s.vin)) >= 5
-        THEN 'vin:' || upper(btrim(s.vin))
-        WHEN s.primary_image_url IS NOT NULL
-          AND btrim(s.primary_image_url) <> ''
-          AND s.primary_image_url !~* '(placeholder|default|no[-_]?image|blank)'
-        THEN 'img:' || lower(regexp_replace(btrim(s.primary_image_url), '\?.*$', ''))
-        ELSE 'id:' || s.vehicle_id::text
-      END
-    )
-      s.vehicle_id,
-      s.sale_date,
-      s.usd,
-      s.source,
-      s.year,
-      s.model,
-      s.trim_badge,
-      s.sub_model
-    FROM step1 s
-    ORDER BY
-      s.source,
-      s.sale_date,
-      s.usd,
-      COALESCE(s.year, 0),
-      CASE
-        WHEN s.vin IS NOT NULL AND length(btrim(s.vin)) >= 5
-        THEN 'vin:' || upper(btrim(s.vin))
-        WHEN s.primary_image_url IS NOT NULL
-          AND btrim(s.primary_image_url) <> ''
-          AND s.primary_image_url !~* '(placeholder|default|no[-_]?image|blank)'
-        THEN 'img:' || lower(regexp_replace(btrim(s.primary_image_url), '\?.*$', ''))
-        ELSE 'id:' || s.vehicle_id::text
-      END,
-      (s.primary_image_url IS NOT NULL AND btrim(s.primary_image_url) <> '') DESC,
-      s.vehicle_id
-  ),
-  page AS (
-    SELECT *
-    FROM deduped
-    ORDER BY sale_date DESC, vehicle_id
-    LIMIT LEAST(GREATEST(p_limit, 1), 15000)
-  )
-  SELECT jsonb_build_object(
-    'n', (SELECT count(*) FROM deduped),
-    'returned', (SELECT count(*) FROM page),
-    'truncated', (SELECT count(*) FROM deduped) > (SELECT count(*) FROM page),
-    'window_from', current_date - 1825,
-    'rows', COALESCE((
-      SELECT jsonb_agg(jsonb_build_array(vehicle_id, sale_date, usd, source, year, model, trim_badge, sub_model) ORDER BY sale_date DESC, vehicle_id)
-      FROM page
-    ), '[]'::jsonb)
-  );
 $function$
 $main$);
 
