@@ -11,7 +11,7 @@
 --   gets no reading they could not get before. The source tests that accept or reject a pick are not touched.
 --   One addition: id is the last sort key. Two readings equal on rank, confidence and time had no fixed winner before.
 -- Columns, order, owner, options, grants and comment stay. No table, index or function changes.
--- Undo: supabase/rollbacks/20261225003000_vehicle_canonical_rank_once_down.sql
+-- Undo: supabase/rollbacks/20261225004700_vehicle_canonical_rank_once_down.sql
 -- Contract: supabase/sql/test_vehicle_canonical_rank_once.sql
 
 BEGIN;

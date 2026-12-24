@@ -1,4 +1,4 @@
--- Undo 20261225003000: puts back the definition read from production on 2026-12-24. Refuses any other definition.
+-- Undo 20261225004700: puts back the definition read from production on 2026-12-24. Refuses any other definition.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '30s';
@@ -13,7 +13,7 @@ DECLARE
   b    int;
 BEGIN
   IF md5(d) = was THEN RETURN; END IF;  -- a replay
-  IF md5(d) <> now_ THEN RAISE EXCEPTION 'vehicle_canonical is not the definition 20261225003000 left'; END IF;
+  IF md5(d) <> now_ THEN RAISE EXCEPTION 'vehicle_canonical is not the definition 20261225004700 left'; END IF;
 
   a := position(E',\n            array_agg(o.id ORDER BY' IN d);
   b := position(' AS ranked_ids' IN d);

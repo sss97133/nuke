@@ -1,7 +1,7 @@
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
 -- Empty disposable PG17 only, as a superuser, from the repo root:
 --   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_canonical_rank_once -f this-file.sql
--- Proves 20261225003000_vehicle_canonical_rank_once.sql: same rows to every caller, work per reading not per pair.
+-- Proves 20261225004700_vehicle_canonical_rank_once.sql: same rows to every caller, work per reading not per pair.
 -- Every id below is invented.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -90,8 +90,8 @@ SET ROLE authenticated; SET request.jwt.claims = '{"sub":"0b000000-0000-0000-000
 SELECT t_rows() AS signed_before \gset
 RESET ROLE; RESET request.jwt.claims;
 
-\ir ../migrations/20261225003000_vehicle_canonical_rank_once.sql
-\ir ../migrations/20261225003000_vehicle_canonical_rank_once.sql
+\ir ../migrations/20261225004700_vehicle_canonical_rank_once.sql
+\ir ../migrations/20261225004700_vehicle_canonical_rank_once.sql
 
 SELECT t_ok('columns, owner, options, grants and comment unchanged', t_shape(), :'shape_before');
 SELECT t_ok('owner role: same rows, every column', t_rows(), :'owner_before');
@@ -124,8 +124,8 @@ SET enable_seqscan = off;
 SELECT t_rows() AS many_after, t_work() AS work_after \gset
 SELECT t_ok('400 photos: rows handled grow with the readings, not their square', (:work_after < 400 * 100)::text, 'true');
 
-\ir ../rollbacks/20261225003000_vehicle_canonical_rank_once_down.sql
-\ir ../rollbacks/20261225003000_vehicle_canonical_rank_once_down.sql
+\ir ../rollbacks/20261225004700_vehicle_canonical_rank_once_down.sql
+\ir ../rollbacks/20261225004700_vehicle_canonical_rank_once_down.sql
 SELECT t_ok('undo restores the production definition', md5(pg_get_viewdef('public.vehicle_canonical'::regclass)), '67717086c75029049ffd87680d0b9fdc');
 SELECT t_ok('undo keeps columns, owner, options, grants and comment', t_shape(), :'shape_before');
 SELECT t_ok('400 photos: the earlier view returns the same rows', t_rows(), :'many_after');
@@ -138,7 +138,7 @@ CREATE OR REPLACE VIEW public.vehicle_canonical AS SELECT vehicle_id, property_i
   confidence_score, observed_at, source_id, kind, rank, changeset_id, NULL::text AS discriminator_value FROM vehicle_observations OFFSET 0;
 SELECT md5(pg_get_viewdef('public.vehicle_canonical'::regclass)) AS other \gset
 \set ON_ERROR_STOP off
-\ir ../migrations/20261225003000_vehicle_canonical_rank_once.sql
+\ir ../migrations/20261225004700_vehicle_canonical_rank_once.sql
 ROLLBACK;
 \set ON_ERROR_STOP on
 SELECT t_ok('a definition it was not written from is left alone', md5(pg_get_viewdef('public.vehicle_canonical'::regclass)), :'other');
