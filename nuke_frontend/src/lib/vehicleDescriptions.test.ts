@@ -31,6 +31,19 @@ it('throws for a list and answers null for one optional description', async () =
   expect(await readVehicleDescription('v1')).toBeNull();
 });
 
+it('stops waiting for one optional description after waitMs, and reads through the client it is given', async () => {
+  vi.useFakeTimers();
+  try {
+    const client = { rpc: vi.fn(() => new Promise(() => {})) };
+    const pending = readVehicleDescription('v1', { client: client as any, waitMs: 2000 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await pending).toBeNull();
+    expect(client.rpc).toHaveBeenCalledOnce();
+    expect(rpc).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
 it('no browser code selects vehicles.description', () => {
   const src = join(__dirname, '..');
   const offenders: string[] = [];
