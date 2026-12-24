@@ -61,7 +61,7 @@ final class UploadQueueTests: XCTestCase {
         let first = try XCTUnwrap(q.nextStoredRetry(userID: "u", inFlight: ["busy"]))
         XCTAssertEqual(first.assetID, "0")
         let batch = q.storedReceiptBatch(startingWith: first, inFlight: ["busy"])
-        XCTAssertEqual(batch.map(\.assetID), (0..<8).map(String.init))
+        XCTAssertEqual(batch.map(\.assetID), (0..<24).map(String.init))
         XCTAssertTrue(q.storedReceiptBatch(startingWith: first, inFlight: ["0"]).isEmpty)
         XCTAssertEqual(q.nextStoredRetry(userID: "u", inFlight: ["busy"])?.assetID, "1")
         XCTAssertTrue(q.complete(first, currentUserID: "u", dayKey: "day"))

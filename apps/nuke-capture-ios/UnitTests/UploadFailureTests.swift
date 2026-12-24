@@ -357,7 +357,7 @@ extension UploadFailureTests {
             let row = try capture(client, asset: "fixture/\(i)")
             q.enqueue(try storedItem(row))
         }
-        for _ in 0..<12 {
+        for _ in 0..<4 {
             q = try JSONDecoder().decode(UploadQueueState.self, from: JSONEncoder().encode(q))
             let first = try XCTUnwrap(q.nextStoredRetry(userID: account, inFlight: []))
             let batch = q.storedReceiptBatch(startingWith: first, inFlight: [])
