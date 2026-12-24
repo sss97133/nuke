@@ -1,4 +1,4 @@
-import { retainedEndedCapture, sameLotEvent, unqueuedPage, batchFromTargets, repeatRetry, repeatRevision, reviseCab } from "./targets.ts";
+import { retainedEndedCapture, sameLotEvent, unqueuedPage, batchFromTargets, repeatRetry, repeatRevision, recaptureCab, reviseCab } from "./targets.ts";
 
 const eq = (a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
 
@@ -327,4 +327,26 @@ Deno.test("a repeat revision honors the claimed vehicle, digest and snapshot wit
     }
     eq(sent, []);
   } finally { globalThis.fetch = original; }
+});
+
+Deno.test("a due lot with an ended page on file is read from that page, and a refusal leaves a revision item instead of a silent retry", async () => {
+  const url = "https://carsandbids.com/auctions/AbC12345/1988-bmw-m3", old = globalThis.fetch;
+  const run = async (status: number, out: unknown) => {
+    const sent: any[] = [], revisions: any[] = [];
+    globalThis.fetch = ((_: unknown, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return Promise.resolve(new Response(JSON.stringify(out), { status }));
+    }) as typeof fetch;
+    const db = { ...client({ data: [{ id: "snap-1" }], error: null }, { calls: [] }), rpc: (name: string, a: unknown) => { revisions.push([name, a]); return Promise.resolve({ error: null }); } };
+    try { return { ...await recaptureCab(db, "https://db.test", "key", "fc", { urls: [url] }) as any, sent, revisions }; } finally { globalThis.fetch = old; }
+  };
+  const good = await run(200, { success: true, snapshot_id: "snap-1", vehicle_id: "car", result: { outcome: "sold" } });
+  eq([good.success, good.sent, good.revisions.length], [true, [{ url, retained_only: true, retained_snapshot_id: "snap-1" }], 0]);
+  eq([good.results[0].fetched, good.results[0].cache_hit, good.results[0].result], [false, true, { outcome: "sold" }]);
+  const held = await run(409, { success: false, refused: "listing_conflict", error: "C&B close conflicts with a dated sale", vehicle_id: "other-car" });
+  eq([held.success, held.revisions.length, held.revisions[0][0]], [false, 1, "record_revision_item"]);
+  const r = held.revisions[0][1];
+  eq([r.p_url, r.p_reason, r.p_next_action, r.p_snapshot_id, r.p_vehicle_id], [url, "unlinked_capture", "wait", "snap-1", null]);
+  const broke = await run(500, { success: false, error: "duplicate key value violates unique constraint" });
+  eq([broke.revisions[0][1].p_reason, broke.revisions[0][1].p_next_action], ["duplicate_key", "relink"]);
 });

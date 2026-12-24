@@ -547,9 +547,35 @@ export async function recaptureCab(supabase: any, supabaseUrl: string, key: stri
     if (remaining <= minBalance) return { success: true, stopped: "credit_floor_reached", remaining, min_balance: minBalance, results: [] };
   }
   const results: Record<string, unknown>[] = [];
+  // Reads one ended page through the extractor. A page it refuses leaves a revision item: without one the lot stays "live"
+  // with a capture on file, and cab_close_read_due hands it back every five minutes.
+  const read = async (url: string, page: Record<string, unknown>) => {
+    let status = 0, out: any = {};
+    try {
+      const res = await fetch(`${supabaseUrl}/functions/v1/extract-cars-and-bids-core`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, apikey: key },
+        body: JSON.stringify({ url, ...page }), signal: AbortSignal.timeout(90_000),
+      });
+      status = res.status;
+      out = await res.json().catch(() => ({}));
+    } catch (e) { out = { error: String((e as Error)?.message ?? e) }; }
+    const answer = { extract_status: status, snapshot_id: out.snapshot_id ?? null, result: out.result ?? null, vehicle_id: out.vehicle_id ?? null, refused: out.refused ?? null };
+    if (status === 410 || (status >= 200 && status < 300 && out.success !== false)) return answer;
+    const error = `extract ${status}: ${out.error ?? "failed"}`.slice(0, 300);
+    // 409 = whose car this is, is in dispute: nothing to refetch, and the disputed vehicle is not attached.
+    const k = status === 409 ? { reason: "unlinked_capture", next: "wait" } : classifyFailure(error);
+    const problem = await recordRevision(supabase, {
+      url, missing: ["result"], reason: k.reason, next: k.next, raisedBy: "extract-cars-and-bids-core:recapture",
+      snapshotId: out.snapshot_id ?? (page.retained_snapshot_id as string | undefined) ?? null, detail: { error, refused: out.refused ?? null },
+    });
+    return { ...answer, error, ...(problem ? { revision_error: problem } : {}) };
+  };
   for (const url of urls) {
     const retained = await retainedEndedCapture(supabase, url);
-    if (retained) { results.push({ url, fetched: false, cache_hit: true, snapshot_id: retained }); continue; } // an ended capture is final: no credit
+    if (retained) { // an ended capture is final: read the page on file, no credit
+      results.push({ url, fetched: false, cache_hit: true, ...await read(url, { retained_only: true, retained_snapshot_id: retained }), snapshot_id: retained });
+      continue;
+    }
     const fc = await firecrawlScrape(
       { url, formats: ["html", "markdown"], onlyMainContent: false, waitFor: 2500, actions: DEEP_ACTIONS },
       { apiKey: firecrawlApiKey, freshV2: true, timeoutMs: 45_000, maxAttempts: 1 },
@@ -562,13 +588,9 @@ export async function recaptureCab(supabase: any, supabaseUrl: string, key: stri
       if (next === "wait" || next === "refetch") break;
     } else {
       const html = fc.data?.html ?? "";
-      const res = await fetch(`${supabaseUrl}/functions/v1/extract-cars-and-bids-core`, {
-        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, apikey: key },
-        body: JSON.stringify({ url, html, markdown: fc.data?.markdown ?? "", recapture: true }), signal: AbortSignal.timeout(90_000),
-      });
-      const out = await res.json().catch(() => ({}));
-      if (res.status === 410) { results.push({ url, fetched: true, status: 404, gone: true, snapshot_id: out.snapshot_id ?? null }); await sleep(2000); continue; }
-      results.push({ url, fetched: true, status: 200, extract_status: res.status, snapshot_id: out.snapshot_id ?? null, result: out.result ?? null, vehicle_id: out.vehicle_id ?? null, refused: out.refused ?? null });
+      const got = await read(url, { html, markdown: fc.data?.markdown ?? "", recapture: true });
+      if (got.extract_status === 410) { results.push({ url, fetched: true, status: 404, gone: true, snapshot_id: got.snapshot_id }); await sleep(2000); continue; }
+      results.push({ url, fetched: true, status: 200, ...got });
     }
     await sleep(2000);
   }
