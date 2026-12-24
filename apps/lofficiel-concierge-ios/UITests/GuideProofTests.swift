@@ -942,6 +942,51 @@ final class GuideProofTests: XCTestCase {
         XCTAssertFalse(app.buttons["map.yachts"].firstMatch.exists)
     }
 
+    /// The year, the winters with their pages, and the charter request, which is opened and never sent.
+    func testAYachtShowsItsYearItsWintersAndTheCharterRequest() throws {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launch()
+        let chip = app.buttons["map.yachts"].firstMatch
+        guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
+        chip.tap()
+        let sort = app.buttons["yachts.sort"].firstMatch
+        XCTAssertTrue(sort.waitForExistence(timeout:5))
+        sort.tap()
+        capture("Yacht list, sort menu")
+        app.buttons["Most winters here"].firstMatch.tap()
+        sort.tap()
+        app.buttons["For charter only"].firstMatch.tap()
+        let row = app.buttons.matching(NSPredicate(format:"label CONTAINS 'winters at St Barth'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout:5))
+        Thread.sleep(forTimeInterval:2)
+        capture("For charter, most winters first")
+        row.tap()
+        let year = app.descendants(matching:.any)["vessel.year"].firstMatch
+        for _ in 0..<5 where !year.isHittable { app.swipeUp() }
+        XCTAssertTrue(year.isHittable)
+        capture("Yacht, last 365 days")
+        let winters = app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH 'At least'")).firstMatch
+        for _ in 0..<3 where !winters.isHittable { app.swipeUp() }
+        winters.tap()
+        Thread.sleep(forTimeInterval:1)
+        capture("Yacht, winters with their pages")
+        let ask = app.buttons["vessel.ask"].firstMatch
+        for _ in 0..<6 where !ask.isHittable { app.swipeUp() }
+        XCTAssertTrue(ask.isHittable)
+        ask.tap()
+        XCTAssertTrue(app.buttons["yacht.request.send"].firstMatch.waitForExistence(timeout:5))
+        capture("Charter request, not sent")
+        app.buttons["Close"].firstMatch.tap()
+        let map = app.buttons["vessel.map"].firstMatch
+        XCTAssertTrue(map.wait(for:\.isHittable,toEqual:true,timeout:5))
+        map.tap()
+        XCTAssertTrue(app.buttons["map.vessel"].firstMatch.waitForExistence(timeout:6))
+        Thread.sleep(forTimeInterval:4)
+        capture("The yacht among its neighbours")
+    }
+
     func testVenueMarksSurviveTheYachtLayer() throws {
         app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
