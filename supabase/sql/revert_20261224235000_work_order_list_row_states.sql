@@ -11,7 +11,7 @@ BEGIN
     RAISE EXCEPTION 'public.work_order_list_row has a body this undo was not written from (md5 %)', coalesce(v_md5, 'missing');
   END IF;
   SELECT md5(prosrc) INTO v_md5 FROM pg_proc WHERE oid = to_regprocedure('public.work_order_job_path_states(uuid)');
-  IF v_md5 IS NOT NULL AND v_md5 <> '8b5d60adb70654a064c335841f915d08' THEN
+  IF v_md5 IS NOT NULL AND v_md5 <> '7a47a931703882bbdfa760199ddca471' THEN
     RAISE EXCEPTION 'public.work_order_job_path_states has a body this undo was not written from (md5 %)', v_md5;
   END IF;
 END $guard$;

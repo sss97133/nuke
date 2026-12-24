@@ -13,6 +13,7 @@
 --   list rows      19,450 pages -> 14,051 pages (means of 2 runs); 479 ms -> 278 ms (medians of 5 later runs)
 --   equality       stages 28 of 28; whole list rows 112 of 112 (28 jobs, 4 slot sets)
 --   No production job has a quote, invoice, start, completion or attached photo yet; the contract covers those (12,288 versions of one job, once).
+-- A later change to a source body must change the copy too: test_job_loop_replay.sql pins the sources at the end of the replay.
 -- Limit: the saving shrinks for a job that has those rows, because the readers then run.
 -- Refuses a body it was not written from, including the job path and overlays the stage rules come from. A replay changes nothing.
 -- Undo: supabase/sql/revert_20261224235000_work_order_list_row_states.sql
@@ -30,7 +31,7 @@ BEGIN
     RAISE EXCEPTION 'public.work_order_list_row has a body this migration was not written from (md5 %)', coalesce(v_md5, 'missing');
   END IF;
   SELECT md5(prosrc) INTO v_md5 FROM pg_proc WHERE oid = to_regprocedure('public.work_order_job_path_states(uuid)');
-  IF v_md5 IS NOT NULL AND v_md5 <> '8b5d60adb70654a064c335841f915d08' THEN
+  IF v_md5 IS NOT NULL AND v_md5 <> '7a47a931703882bbdfa760199ddca471' THEN
     RAISE EXCEPTION 'public.work_order_job_path_states has a body this migration was not written from (md5 %)', v_md5;
   END IF;
   -- The stage rules below are copied from these bodies. If one has changed, the copy must change first.
@@ -63,7 +64,7 @@ AS $function$
 -- Each stage's state, gaps and inconsistencies, exactly as read_work_order_job_path returns them, without the detail a list
 -- does not show. The expressions are that function's own. A helper that only reports on its own table's rows is called only
 -- when this job has such rows; its result for a job without them is written beside the check.
--- A change to read_work_order_job_path or its overlays needs the same change here: the migration guard and test_work_order_list_row_states.sql pin them.
+-- A change to read_work_order_job_path or its overlays needs the same change here: test_job_loop_replay.sql pins them.
 DECLARE
   w public.work_orders%ROWTYPE;
   r jsonb := '{"requirements":[],"fulfillments":[],"specification_summaries":[]}'::jsonb;
