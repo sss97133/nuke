@@ -12,6 +12,8 @@
 --   stage states   13,361 pages -> 7,599 pages (means of 2 runs)
 --   list rows      19,450 pages -> 14,051 pages (means of 2 runs); 479 ms -> 278 ms (medians of 5 later runs)
 --   equality       stages 28 of 28; whole list rows 112 of 112 (28 jobs, 4 slot sets)
+--   repeated later that day, warm, same session, 12 passes each, one signed-in owner's 28 rows, counter cost taken off:
+--     7,702 -> 3,704 pages; 441 -> 223 ms (medians). First pass in a session 15,458 -> 10,036 pages. Same rows, order, stages, gaps.
 --   No production job has a quote, invoice, start, completion or attached photo yet; the contract covers those (12,288 versions of one job, once).
 -- A later change to a source body must change the copy too: test_job_loop_replay.sql pins the sources at the end of the replay.
 -- Limit: the saving shrinks for a job that has those rows, because the readers then run.
