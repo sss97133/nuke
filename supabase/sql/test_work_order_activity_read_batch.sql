@@ -82,3 +82,18 @@ RESET ROLE;
 SELECT t_assert(NOT has_function_privilege('anon','work_order_activity_read_batch(uuid[],timestamptz,integer)','EXECUTE')
   AND has_function_privilege('authenticated','work_order_activity_read_batch(uuid[],timestamptz,integer)','EXECUTE')
   AND has_function_privilege('service_role','work_order_activity_read_batch(uuid[],timestamptz,integer)','EXECUTE'), 'grants: signed-in and service only');
+
+-- Only the reader's own refusal becomes available=false. Any other failure, another 42501 included, fails the request.
+CREATE FUNCTION t_sqlstate(q text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; RETURN 'none'; EXCEPTION WHEN OTHERS THEN RETURN SQLSTATE || ' ' || SQLERRM; END $$;
+BEGIN;
+CREATE OR REPLACE FUNCTION public.work_order_activity_read(p_work_order_id uuid, p_since timestamptz DEFAULT NULL, p_limit integer DEFAULT 50)
+RETURNS jsonb LANGUAGE plpgsql STABLE AS $$ BEGIN
+  IF p_work_order_id = 'e7400000-0000-0000-0000-000000000001' THEN RAISE EXCEPTION 'reader broke' USING ERRCODE = '22012'; END IF;
+  RAISE EXCEPTION 'permission denied for table t' USING ERRCODE = '42501';
+END $$;
+SELECT t_as('e7000000-0000-0000-0000-0000000000c1');
+SELECT t_assert(t_sqlstate($q$SELECT work_order_activity_read_batch('{e7400000-0000-0000-0000-000000000001}')$q$) = '22012 reader broke',
+  'an error in the reader is not reported as an unavailable job');
+SELECT t_assert(t_sqlstate($q$SELECT work_order_activity_read_batch('{e7400000-0000-0000-0000-0000000000b2}')$q$) = '42501 permission denied for table t',
+  'a lost grant is not reported as an unavailable job');
+ROLLBACK;
