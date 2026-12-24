@@ -10,10 +10,6 @@ import './MarketDay.css';
 // viewer watch the day go by. The verdict is market_day_read()'s; this draws it and its basis.
 
 const WORD: Record<DayState, string> = { up: 'Good day', up_slight: 'Slightly up', down_slight: 'Slightly down', down: 'Bad day', normal: 'Flat day', early: 'Too early to call', unknown: 'No reading' };
-const W = 600;
-const H = 72;
-const TOP = 6;
-const BASE = 50;
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const of100 = (share: number) => Math.round(share * 100);
@@ -72,26 +68,50 @@ function ClosingNext({ lots, houses, now, readAt }: { lots: LiveAuction[]; house
   );
 }
 
-/** The day as it goes by: reserves met so far against the usual share, each lot a mark on its closing time. */
+const SQ = 10; // one lot
+const GAP = 2;
+const LINE_H = 36; // the band the running share is drawn in
+const BUCKETS = [1, 2, 5, 10, 15, 30, 60, 120];
+
+/** The day as it goes by. Every lot is one square standing on its closing time; it fills in as it closes (green met
+ *  its reserve, red did not, grey sold at no reserve, hollow still open). Above the squares, the share of reserves met
+ *  so far against the usual share for the day. */
 function DayTrack({ d, now }: { d: Day; now: number }) {
   if (d.lots.length < 2) return null;
   const first = d.lots[0].ends;
   const last = d.lots[d.lots.length - 1].ends;
-  const span = Math.max(last - first, 60_000);
-  const x = (ms: number) => Math.min(W, Math.max(0, ((ms - first) / span) * W));
+  const spanMin = Math.max(1, (last - first) / 60_000);
+  const bucketMin = BUCKETS.find((b) => spanMin / b <= 44) ?? 240;
+  const bucket = bucketMin * 60_000;
+  const cols = Math.floor((last - first) / bucket) + 1;
+  const stacks: number[] = new Array(cols).fill(0);
+  const cells = d.lots.map((lot) => {
+    const col = Math.min(cols - 1, Math.floor((lot.ends - first) / bucket));
+    const row = stacks[col]++;
+    return { lot, col, row };
+  });
+  const tall = Math.max(...stacks);
+  const step = SQ + GAP;
+  const W = cols * step - GAP;
+  const H = LINE_H + 6 + tall * step;
+  const x = (ms: number) => Math.min(W, Math.max(0, ((ms - first) / (cols * bucket)) * (W + GAP)));
   // The line's scale is the share itself, 20% to 100%: the usual share sits where it is, not at a made-up middle.
-  const y = (share: number) => TOP + (1 - Math.min(1, Math.max(0, (share - 0.2) / 0.8))) * (BASE - TOP);
+  const y = (share: number) => 4 + (1 - Math.min(1, Math.max(0, (share - 0.2) / 0.8))) * (LINE_H - 8);
   const line = runningShare(d.lots).slice(4);
   const path = line.map((p, i) => `${i ? 'L' : 'M'}${x(p.ends).toFixed(1)} ${y(p.share).toFixed(1)}`).join(' ');
+  const end = line[line.length - 1];
   return (
-    <svg className="market-day__track" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
+    <svg className="market-day__track" viewBox={`0 0 ${W} ${H}`} style={{ aspectRatio: `${W} / ${H}` }} role="img"
       aria-label={`Today's auctions in closing order: ${d.met} met reserve, ${d.unmet} did not, ${d.noReserveSold} sold at no reserve, ${d.upcoming + d.upcomingNoReserve} still open`}>
       {d.usualShare != null && <line className="market-day__usual" x1={0} x2={W} y1={y(d.usualShare)} y2={y(d.usualShare)} />}
+      {d.usualShare != null && <text className="market-day__usual-label" x={W} y={y(d.usualShare) - 3} textAnchor="end">usual {of100(d.usualShare)} of 100</text>}
       {path && <path className={`market-day__line market-day__line--${d.state}`} d={path} />}
-      {d.lots.map((lot, i) => (
-        <line key={i} className={`market-day__lot market-day__lot--${lot.result}`} x1={x(lot.ends)} x2={x(lot.ends)}
-          y1={lot.result === 'unmet' ? BASE + 9 : lot.result === 'met' ? BASE + 2 : BASE + 6}
-          y2={lot.result === 'met' ? BASE + 9 : lot.result === 'unmet' ? BASE + 16 : BASE + 12} />
+      {end && <circle className={`market-day__dot market-day__line--${d.state}`} cx={x(end.ends)} cy={y(end.share)} r={2.5} />}
+      {cells.map(({ lot, col, row }, i) => (
+        <rect key={i} className={`market-day__lot market-day__lot--${lot.result}`} x={col * step + 0.5} y={H - (row + 1) * step + GAP + 0.5}
+          width={SQ - 1} height={SQ - 1}>
+          <title>{`${clock(lot.ends)} · ${lot.result === 'met' ? 'reserve met' : lot.result === 'unmet' ? 'reserve not met' : lot.result === 'no_reserve' ? 'sold at no reserve' : lot.result === 'open_no_reserve' ? 'open, no reserve' : 'open'}`}</title>
+        </rect>
       ))}
       {now > first && now < last && <line className="market-day__now" x1={x(now)} x2={x(now)} y1={0} y2={H} />}
     </svg>
@@ -133,7 +153,11 @@ export default function MarketDay() {
         {first != null && last != null && d.lots.length > 1 && (
           <div className="market-day__clocks">
             <Text role="caption">{clock(first)}</Text>
-            <Text role="caption">reserve met above · not met below</Text>
+            <Text role="caption" className="market-day__key">
+              one square per lot at its closing time ·
+              <i className="market-day__lot--met" /> met reserve <i className="market-day__lot--unmet" /> did not
+              <i className="market-day__lot--no_reserve" /> no reserve, sold <i className="market-day__lot--open" /> open
+            </Text>
             <Text role="caption">{clock(last)}</Text>
           </div>
         )}

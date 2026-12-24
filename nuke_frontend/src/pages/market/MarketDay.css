@@ -17,16 +17,20 @@
 .market-day__basis { color: var(--text-secondary); }
 
 .market-day__day { min-width: 0; }
-.market-day__track { display: block; width: 100%; height: 72px; }
+.market-day__track { display: block; width: 100%; height: auto; }
+.market-day__usual-label { font: 600 7px var(--font-mono, ui-monospace, monospace); fill: var(--text-secondary); }
+.market-day__dot { stroke: none; fill: currentColor; }
 .market-day__usual { stroke: var(--text-disabled); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 .market-day__line { fill: none; stroke: var(--text); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.market-day__line--up, .market-day__line--up_slight { stroke: var(--success); }
-.market-day__line--down, .market-day__line--down_slight { stroke: var(--error); }
-.market-day__lot { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.market-day__lot--met { stroke: var(--success); }
-.market-day__lot--unmet { stroke: var(--error); }
-.market-day__lot--no_reserve { stroke: var(--text-disabled); }
-.market-day__lot--open, .market-day__lot--open_no_reserve { stroke: var(--border); }
+.market-day__line--up, .market-day__line--up_slight { stroke: var(--success); color: var(--success); }
+.market-day__line--down, .market-day__line--down_slight { stroke: var(--error); color: var(--error); }
+.market-day__lot { stroke-width: 1; vector-effect: non-scaling-stroke; stroke: transparent; }
+.market-day__lot--met { fill: var(--success); background: var(--success); }
+.market-day__lot--unmet { fill: var(--error); background: var(--error); }
+.market-day__lot--no_reserve { fill: var(--text-disabled); background: var(--text-disabled); }
+.market-day__lot--open, .market-day__lot--open_no_reserve { fill: transparent; stroke: var(--text-disabled); box-shadow: inset 0 0 0 1px var(--text-disabled); }
+.market-day__key { display: inline-flex; flex-wrap: wrap; gap: 0 5px; align-items: center; justify-content: center; }
+.market-day__key i { width: 8px; height: 8px; display: inline-block; margin-left: 5px; }
 .market-day__now { stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .market-day__clocks { display: flex; justify-content: space-between; color: var(--text-secondary); }
 
