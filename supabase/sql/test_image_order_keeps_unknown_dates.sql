@@ -19,7 +19,9 @@ BEGIN
   END LOOP;
 END $roles$;
 
-CREATE TABLE public.vehicle_images (id int PRIMARY KEY, vehicle_id uuid, taken_at timestamptz, created_at timestamptz,
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY);
+INSERT INTO public.vehicles VALUES ('a0000000-0000-4000-8000-000000000001'), ('a0000000-0000-4000-8000-000000000002');
+CREATE TABLE public.vehicle_images (id int PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), taken_at timestamptz, created_at timestamptz,
   updated_at timestamptz, is_document boolean, is_duplicate boolean, is_primary boolean, "position" int);
 CREATE FUNCTION public.seed() RETURNS void LANGUAGE sql AS $$
   TRUNCATE public.vehicle_images;
