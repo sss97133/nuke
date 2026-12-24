@@ -21,13 +21,14 @@ CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS
 
 -- Only the columns the four functions read.
 CREATE TYPE public.vision_gate_status AS ENUM ('approved', 'rejected');
-CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid, structured_data jsonb, observed_at timestamptz,
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY);
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles, structured_data jsonb, observed_at timestamptz,
   submitted_by_user_id uuid, subject_type text, subject_id uuid, extraction_method text, is_superseded boolean, content_text text);
-CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, vehicle_id uuid, user_id uuid, image_url text,
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles, user_id uuid, image_url text,
   vision_gate_status public.vision_gate_status, is_superseded boolean, is_duplicate boolean, is_document boolean,
   image_vehicle_match_status text, taken_at timestamptz, created_at timestamptz DEFAULT now());
 CREATE TABLE public.timeline_events (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id uuid, event_type text, source text,
-  data_source text, metadata jsonb, merged_from_vehicle_id uuid, event_date date, created_at timestamptz);
+  data_source text, metadata jsonb, merged_from_vehicle_id uuid REFERENCES public.vehicles, event_date date, created_at timestamptz);
 CREATE INDEX ON public.timeline_events (user_id);
 CREATE INDEX ON public.timeline_events (event_date);
 CREATE VIEW public.vehicle_timeline_events AS SELECT id, user_id, event_type, event_date FROM public.timeline_events;
@@ -47,6 +48,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role
 
 -- u(1) owns records, u(2) worked 20 days ago, u(3) has none.
 CREATE FUNCTION public.u(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
+INSERT INTO public.vehicles VALUES (public.u(11)), (public.u(12));
 -- Twelve images; 2 to 9 each break one part of the cover rule, 1, 10, 11 and 12 are good.
 INSERT INTO public.vehicle_images
 SELECT public.u(100 + n), public.u(CASE WHEN n = 2 THEN 12 ELSE 11 END), public.u(CASE WHEN n = 3 THEN 2 ELSE 1 END), 'img' || n,
