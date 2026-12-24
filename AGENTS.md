@@ -368,7 +368,9 @@ scripts/ci/merge-when-green.sh <n>
 ```
 
 Not `gh pr checks --watch`: it returns at once when Actions has not registered a check yet, and reads as green
-(2026-12-02: #4285 merged untested that way). The script waits for the Actions checks to exist and settle.
+(2026-12-02: #4285 merged untested that way). The script waits for the Actions checks to exist and settle,
+and holds a green PR while the train's `HALT` file exists or the PR carries `hold` (`MERGE_THROUGH_HALT=1` for the PR that
+fixes a red deploy).
 
 Never `gh pr merge --auto`: main has no required status checks, so it merges before CI runs. A green PR
 left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `ag.nuke.merge-train` every
