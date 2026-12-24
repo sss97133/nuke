@@ -13,6 +13,7 @@ END $$;
 CREATE SCHEMA net;
 CREATE TABLE public.live_auction_sources (id uuid PRIMARY KEY, slug text UNIQUE, scraping_config jsonb DEFAULT '{}',
   last_successful_sync timestamptz, consecutive_failures integer DEFAULT 0, health_status text, last_sync_error text);
+-- guardrail-allow(center-key-fk): vehicles.merged_into_vehicle_id: disposable fixture, the function only reads it
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), high_bid numeric, auction_end_date text,
   listing_url text, sale_status text, platform_source text, origin_metadata jsonb DEFAULT '{}', status text,
   deleted_at timestamptz, merged_into_vehicle_id uuid);
@@ -28,15 +29,18 @@ CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(
 CREATE VIEW public.auction_events_canonical AS SELECT * FROM public.auction_events WHERE duplicate_of IS NULL;
 CREATE TABLE public.auction_comments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   vehicle_id uuid REFERENCES public.vehicles (id), source_url text);
+-- guardrail-allow(center-key-fk): vehicle_events.merged_from_vehicle_id: disposable fixture, the function only reads it
 CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   vehicle_id uuid REFERENCES public.vehicles (id), source_platform text, source_url text, event_type text,
   merged_from_vehicle_id uuid, duplicate_of_event_id uuid, event_status text, ended_at timestamptz, sold_at timestamptz, current_price numeric, updated_at timestamptz);
 CREATE TABLE public.observation_sources (id uuid PRIMARY KEY, slug text);
+-- guardrail-allow(center-key-fk): vehicle_observations.merged_from_vehicle_id: disposable fixture, the function only reads it
 CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id),
   source_id uuid, kind text, extraction_method text, is_superseded boolean, structured_data jsonb,
   vehicle_match_signals jsonb, source_url text, merged_from_vehicle_id uuid, raw_source_ref text, auction_event_id uuid);
 CREATE TABLE public.listing_page_snapshots (id uuid PRIMARY KEY, platform text, success boolean, http_status integer,
   listing_url text, fetched_at timestamptz);
+-- guardrail-allow(center-key-fk): auction_event_duplicate_mark.vehicle_id: disposable fixture, the function only reads it
 CREATE TABLE public.auction_event_duplicate_mark (event_id uuid, duplicate_of uuid, vehicle_id uuid, source text,
   canonical_listing_url text, run_id text, retired_at timestamptz);
 CREATE TABLE public.superseded_rows (source_table text, row_id uuid, row_data jsonb, source jsonb, restored_at timestamptz);
