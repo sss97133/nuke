@@ -23,15 +23,15 @@ CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS
 -- Only the columns the reader uses.
 CREATE TYPE public.vision_gate_status AS ENUM ('pending', 'approved', 'rejected_personal', 'rejected_misattributed', 'review_needed');
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz, user_id uuid, owner_id uuid, uploaded_by uuid);
-CREATE TABLE public.vehicle_images (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, vehicle_id uuid, taken_at timestamptz,
+CREATE TABLE public.vehicle_images (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), taken_at timestamptz,
   created_at timestamptz, exif_data jsonb, is_duplicate boolean, is_superseded boolean, vision_gate_status public.vision_gate_status,
   image_vehicle_match_status text, pad text);
 CREATE INDEX vehicle_images_taken_date ON public.vehicle_images (vehicle_id, taken_at) WHERE taken_at IS NOT NULL;
-CREATE TABLE public.work_sessions (vehicle_id uuid, session_date date, status text, session_type text, owner_confirmed_at timestamptz);
-CREATE TABLE public.timeline_events (vehicle_id uuid, event_date date, event_type text, source text, data_source text, metadata jsonb,
-  merged_from_vehicle_id uuid, created_at timestamptz);
+CREATE TABLE public.work_sessions (vehicle_id uuid REFERENCES public.vehicles(id), session_date date, status text, session_type text, owner_confirmed_at timestamptz);
+CREATE TABLE public.timeline_events (vehicle_id uuid REFERENCES public.vehicles(id), event_date date, event_type text, source text, data_source text, metadata jsonb,
+  merged_from_vehicle_id uuid REFERENCES public.vehicles(id), created_at timestamptz);
 CREATE TABLE public.receipts (id uuid PRIMARY KEY, is_superseded boolean, duplicate_of uuid);
-CREATE TABLE public.receipt_vehicle_links (vehicle_id uuid, receipt_id uuid, status text, retired_at timestamptz, page_date date);
+CREATE TABLE public.receipt_vehicle_links (vehicle_id uuid REFERENCES public.vehicles(id), receipt_id uuid REFERENCES public.receipts(id), status text, retired_at timestamptz, page_date date);
 CREATE FUNCTION public.vehicle_user_has_access(p_vehicle_id uuid, p_user_id uuid) RETURNS boolean LANGUAGE sql STABLE AS
   $$ SELECT false $$;
 -- Stand-in: this change does not touch the event rule.
