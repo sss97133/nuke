@@ -296,7 +296,7 @@ export function MapCallouts({ items, onPick, windowLabel, floor, clock = '', inv
   const shown = order ? order.flatMap((kind) => items.filter((item) => item.kind === kind)) : items;
   return (
     <div className={`map-callouts${invite ? ' map-callouts--invite' : ''}`} aria-label="What moved most">
-      <span className="map-callouts__window">{invite ? 'Open one. The map is that market. ' : ''}{windowLabel ?? 'last 12 months against the 12 before'}{floor ? ` · ${floor}` : ''}{clock}</span>
+      <span className="map-callouts__window">{invite ? 'The year, by make: ' : ''}{windowLabel ?? 'last 12 months against the 12 before'}{floor ? ` · ${floor}` : ''}{clock}</span>
       {shown.map((c) => (
         <button key={c.kind} type="button" className={`map-callouts__item map-callouts__item--${c.kind}`} onClick={() => onPick(c.name)}>
           <span className="map-callouts__label">{CALLOUT_LABEL[c.kind]}</span>
