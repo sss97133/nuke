@@ -192,19 +192,31 @@ struct GarageView: View {
     private func load() async {
         async let counted = GarageReaders.unorganizedPhotos()
         // The cars saved from the last good read go up at once, with their saved time in the footer; the live
-        // read below replaces them (garage, cars, then the day squares and activity take several round trips).
+        // read below replaces them (the garage read takes several round trips).
         if garage == nil { showSaved() }
+        // The saved cars' squares do not wait for the garage read, which only changes them when the cars changed.
+        let shown = (garage?.vehicles ?? []).map(\.vehicle_id)
+        async let early: Void = readSquares(shown)
         async let titles = TitleBackedOwnership.approvedTitleVehicleIds(userId: userId)
         await loadGarage()
         if let t = await titles { titleIds = t }
         if let vehicles = garage?.vehicles {
-            async let read = GarageTimelineReader.read(ids: vehicles.map(\.vehicle_id))
             async let live = LiveListingReader.load(account: userId)
-            await activity.refresh(vehicles: vehicles)
-            apply(await read)
+            async let feed: Void = activity.refresh(vehicles: vehicles)
+            await early
+            let ids = vehicles.map(\.vehicle_id)
+            if Set(ids) != Set(shown) { await readSquares(ids) }
             if case .loaded(let rows) = await live { liveByVehicle = rows.byGarageVehicle() }
+            await feed
         }
         photos = await counted
+    }
+
+    private func readSquares(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        let read = await GarageTimelineReader.read(ids: ids)
+        guard !Task.isCancelled else { return }
+        apply(read)
     }
 
     /// A failed re-read keeps the squares already drawn; the axis is the whole garage's, never the search's.

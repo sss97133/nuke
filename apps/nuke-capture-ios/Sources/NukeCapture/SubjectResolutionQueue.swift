@@ -3,7 +3,7 @@ import CryptoKit
 
 /// Retry bookkeeping, never a local vehicle or subject model. The protected server read owns
 /// profile membership. Source hashes prevent repeat work on unchanged acknowledged bytes.
-struct SubjectResolutionQueue: Codable {
+struct SubjectResolutionQueue: Codable, Equatable {
     static let method = "visual_subjects_v1"
     static let maxAttempts = 3
     struct Upload: Codable, Equatable {
@@ -73,15 +73,20 @@ struct SubjectResolutionQueue: Codable {
     }
 
     mutating func preserveAcknowledgements(from newer: SubjectResolutionQueue) {
+        guard uploads != newer.uploads else { return }
+        let theirs = Dictionary(newer.uploads.map { ($0.sourceHash, $0) }, uniquingKeysWith: { first, _ in first })
         for index in uploads.indices where uploads[index].privacyReceipt == nil {
-            if let receipt = newer.uploads.first(where: { $0.sourceHash == uploads[index].sourceHash })?.privacyReceipt,
+            if let receipt = theirs[uploads[index].sourceHash]?.privacyReceipt,
                receipt.source_sha256 == uploads[index].sourceHash { uploads[index].privacyReceipt = receipt }
         }
-        for upload in newer.uploads where !finishedHashes.contains(upload.sourceHash)
-            && !uploads.contains(where: { $0.sourceHash == upload.sourceHash }) {
-            uploads.append(upload)
-        }
+        var known = Set(finishedHashes).union(uploads.map(\.sourceHash))
+        for upload in newer.uploads where known.insert(upload.sourceHash).inserted { uploads.append(upload) }
     }
+
+    /// Everything but the uploads, which are stored one row each (QueueRowStore).
+    var head: SubjectResolutionQueue { var copy = self; copy.uploads = []; return copy }
+    init() {}
+    init(head: SubjectResolutionQueue, uploads: [Upload]) { self = head; self.uploads = uploads }
 
     /// A lone fresh photo may use protected server context. A contextless photo is held after
     /// the server's pre-inference refusal until another due source arrives; it is never polled
