@@ -55,6 +55,13 @@ struct CommentSummary: Decodable {
     struct PriceSentiment: Decodable {
         let community_view: String?
         let overall: String?
+        private enum Keys: String, CodingKey { case community_view, overall }
+        init(from decoder: Decoder) throws {
+            // Older summaries hold other keys and types here; an odd one must not cost the page its quotes.
+            let c = try? decoder.container(keyedBy: Keys.self)
+            community_view = try? c?.decode(String.self, forKey: .community_view)
+            overall = try? c?.decode(String.self, forKey: .overall)
+        }
     }
 
     let comment_count: Int?

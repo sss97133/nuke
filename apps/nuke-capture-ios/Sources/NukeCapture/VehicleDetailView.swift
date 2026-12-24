@@ -2647,7 +2647,7 @@ struct VehicleDetailView: View {
                 images = page; reachedEnd = false
                 switch VehicleGalleryCount.afterFirstPage(page.count, pageSize: Self.galleryPageSize) {
                 case .known(let n): galleryTotal = n; galleryCountRequest = nil
-                case .ask: galleryCountRequest = request
+                case .ask: galleryTotal = nil; galleryCountRequest = request
                 }
             } else {
                 images.append(contentsOf: page)

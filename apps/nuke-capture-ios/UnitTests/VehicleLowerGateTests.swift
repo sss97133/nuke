@@ -170,4 +170,18 @@ final class VehicleLowerGateTests: XCTestCase {
         XCTAssertTrue(query.contains { $0.name == "vehicles.or" && $0.value?.contains("listing_kind.neq.non_vehicle_item") == true }, "\(query)")
         XCTAssertTrue(query.first { $0.name == "select" }?.value?.contains("vehicles!inner(id)") == true)
     }
+
+    /// The shapes stored by the older writers (made-up text): each must still decode, never blank the page.
+    func testEveryStoredShapeOfTheCommentRowDecodes() throws {
+        let rows = #"""
+        [{"comment_count":4,"key_quotes":[{"quote":"q","significance":"s"}],"community_concerns":[{"quote":"c","red_flag":"r"}],
+          "expert_insights":[{"description":"d","type":"t"}],"price_sentiment":{"concerns":["x"],"perceived_value":"v"},"comments_analyzed":null},
+         {"comment_count":4,"key_quotes":["q"],"community_concerns":[],"expert_insights":["i"],"price_sentiment":{"overall":{"view":"x"}}},
+         {"comment_count":4,"key_quotes":[{"significance":"s"},{"quote":"q"}],"community_concerns":null,"expert_insights":null,"price_sentiment":"fair"},
+         {"comment_count":4,"key_quotes":["q"],"price_sentiment":null}]
+        """#
+        let decoded = try JSONDecoder().decode([CommentSummary].self, from: Data(rows.utf8))
+        XCTAssertEqual(decoded.map { $0.quotes.map(\.quote) }, [["q"], ["q"], ["q"], ["q"]])
+        XCTAssertEqual(decoded.map(\.concerns), [[], [], [], []])
+    }
 }
