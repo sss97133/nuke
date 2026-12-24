@@ -1,13 +1,18 @@
--- Record 45 live definitions the iPhone app's reads run, so a later change starts from what production runs.
+-- Record 58 live definitions, so a later change starts from what production runs: the ones the iPhone app's reads run,
+-- and the rest of a batch of 18 readers that was moved to plpgsql in one transaction (get_user_garage, the 19th, is not here).
 --
 -- By 2026-12-24 these functions had been edited on production and no migration carried it. A CREATE built from the older
 -- text in this directory would undo that silently. Each definition below is production's, exactly as
--- pg_get_functiondef gives it. Most only move a LANGUAGE sql body into plpgsql with plan_cache_mode =
--- force_generic_plan. vehicle_price_facts also reads the untrusted sale prices once for all its cars, through
--- vehicle_sale_price_untrusted_read_batch, which no migration had created.
+-- pg_get_functiondef gives it, with one exception named next. Most only move a LANGUAGE sql body into plpgsql with
+-- plan_cache_mode = force_generic_plan. vehicle_price_facts also reads the untrusted sale prices once for all its cars,
+-- through vehicle_sale_price_untrusted_read_batch, which no migration had created.
 --
--- On production this writes nothing: a function whose md5 is already the recorded one is skipped. One that still has the
--- last migrated definition is brought to the recorded one. Anything else stops the file.
+-- The exception: vehicle_axle_type_evidence gets back the definer_readers_scan_rules_v1 comment that the live edit
+-- dropped (20261125234700 put it there). Only comment lines are added, so it returns the same rows, but its md5 changes
+-- from ffeda59f44187f0842d3f0beeb635ace to 39c2374ed60ab32a484b26b02f78c831.
+--
+-- On production this rewrites that one function and nothing else: a function whose md5 is already the recorded one is
+-- skipped. One that still has the last migrated definition is brought to the recorded one. Anything else stops the file.
 -- Contract: supabase/sql/test_record_live_app_readers.sql. Undo: supabase/sql/revert_20261224235630_record_live_app_readers.sql.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
@@ -22,7 +27,7 @@ DECLARE
   v_now text := md5(pg_get_functiondef(v_oid));
 BEGIN
   IF v_now = p_to THEN RETURN; END IF;  -- already there: write nothing
-  IF v_now IS DISTINCT FROM p_from THEN
+  IF v_now IS DISTINCT FROM p_from AND NOT coalesce(v_now = ANY (string_to_array(p_from, ' ')), false) THEN
     RAISE EXCEPTION '% changed since this file was written (md5 %)', p_fn, coalesce(v_now, 'missing');
   END IF;
   EXECUTE p_definition;
@@ -159,6 +164,98 @@ DO $grants$ BEGIN
     GRANT EXECUTE ON FUNCTION public.vehicle_sale_price_untrusted_read_batch(uuid[]) TO anon, authenticated, service_role;
   END IF;
 END $grants$;
+
+SELECT pg_temp.swap_definition('public.accounting_activity_runs(uuid,integer)', 'e01e7b2f9aa6232dbaa9895f2608ebf1', '6e7faf1a60ed5b62f9b2cf78f0952ffa', $live$
+CREATE OR REPLACE FUNCTION public.accounting_activity_runs(p_owner_id uuid, p_limit integer DEFAULT 12)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+ SET enable_nestloop TO 'off'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+DECLARE _res jsonb;
+BEGIN
+  SELECT _sub._val INTO _res FROM (
+WITH runs AS MATERIALIZED (
+    SELECT d.id AS document_id, (r.value->>'run_id')::uuid AS run_id, (r.value->>'supersedes_run_id')::uuid AS prior_run_id,
+      (r.value->>'actor_user_id')::uuid AS actor_user_id, r.value->>'key' AS run_key
+    FROM public.financial_documents d
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(d.attributes->'runs', '[]')) r
+    WHERE d.owner_id = p_owner_id AND d.attributes->>'intake_mode' = 'financial_evidence_v1'
+  ), cells AS MATERIALIZED (
+    SELECT x.document_id, x.extraction_run_id, min(x.created_at) AS recorded_at, min(x.extractor) AS method
+    FROM public.financial_document_extractions x
+    WHERE x.owner_id = p_owner_id GROUP BY 1, 2
+  ), recent AS MATERIALIZED (
+    SELECT r.*, c.recorded_at, c.method,
+      coalesce(substring(r.run_key from '^(.*?[-_:.]20[0-9]{6})(?:[-_:.]|$)'),
+        regexp_replace(regexp_replace(coalesce(r.run_key, ''), '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', '', 'gi'),
+          '([-_:.]+(v?[0-9a-f]+)?)+$', '', 'i')) AS family
+    FROM runs r JOIN cells c ON c.document_id = r.document_id AND c.extraction_run_id = r.run_id
+    ORDER BY c.recorded_at DESC LIMIT 300
+  ), marked AS (
+    SELECT *, CASE WHEN lag(recorded_at) OVER w IS NULL OR lag(recorded_at) OVER w < recorded_at - interval '30 minutes'
+                   THEN 1 ELSE 0 END AS starts
+    FROM recent WINDOW w AS (PARTITION BY actor_user_id, family, method ORDER BY recorded_at)
+  ), sessions AS (
+    SELECT *, sum(starts) OVER (PARTITION BY actor_user_id, family, method ORDER BY recorded_at) AS seq FROM marked
+  ), passes AS (
+    SELECT actor_user_id, family, method, seq, min(recorded_at) AS started_at, max(recorded_at) AS ended_at,
+      count(*) AS revisions, count(DISTINCT document_id) AS documents, array_agg(run_id) AS run_ids,
+      (array_agg(document_id ORDER BY recorded_at DESC))[1] AS latest_document_id,
+      bool_or(prior_run_id IS NULL) AS has_first_reading,
+      min(recorded_at) <= (SELECT min(recorded_at) FROM recent) AS partial
+    FROM sessions GROUP BY 1, 2, 3, 4
+    ORDER BY max(recorded_at) DESC LIMIT least(greatest(coalesce(p_limit, 12), 1), 50)
+  ), picked AS MATERIALIZED (
+    SELECT s.document_id, s.run_id, s.prior_run_id, s.actor_user_id, s.family, s.method, s.seq
+    FROM sessions s JOIN passes p USING (actor_user_id, family, method, seq)
+  ), wanted AS MATERIALIZED (
+    SELECT document_id, run_id::text AS run_id FROM picked
+    UNION SELECT document_id, prior_run_id::text FROM picked WHERE prior_run_id IS NOT NULL
+  ), versions AS MATERIALIZED (
+    SELECT l.document_id, l.attributes->>'extraction_run_id' AS run_id, l.attributes->'accounting_record' AS record,
+      md5((l.attributes->'accounting_record')::text) AS fingerprint
+    FROM (SELECT DISTINCT document_id FROM wanted) wd
+    JOIN public.financial_document_lines l ON l.document_id = wd.document_id
+    WHERE l.owner_id = p_owner_id AND l.attributes ? 'accounting_record'
+      AND (l.document_id, l.attributes->>'extraction_run_id') IN (SELECT w.document_id, w.run_id FROM wanted w)
+  ), changed AS (
+    -- A record changed when its new version is not among the prior run's versions (by value).
+    SELECT k.actor_user_id, k.family, k.method, k.seq, n.record
+    FROM picked k
+    JOIN versions n ON n.document_id = k.document_id AND n.run_id = k.run_id::text
+    LEFT JOIN versions o ON o.document_id = k.document_id AND o.run_id = k.prior_run_id::text AND o.fingerprint = n.fingerprint
+    WHERE o.document_id IS NULL
+  ), by_year AS (
+    SELECT actor_user_id, family, method, seq, jsonb_object_agg(year, jsonb_build_object('records', n, 'amount', amount)) AS years,
+      sum(n) AS records_changed
+    FROM (SELECT actor_user_id, family, method, seq, coalesce(record->>'year', 'unknown') AS year, count(*) AS n,
+            sum(abs(CASE WHEN record->>'amount' ~ '^-?[0-9]{1,15}(\.[0-9]{1,6})?$' THEN (record->>'amount')::numeric END))
+              FILTER (WHERE record->>'record_kind' = 'retained_ledger_decision') AS amount
+          FROM changed GROUP BY 1, 2, 3, 4, 5) y
+    GROUP BY 1, 2, 3, 4
+  ), questions AS (
+    SELECT k.actor_user_id, k.family, k.method, k.seq, count(q.id) AS opened
+    FROM picked k JOIN public.financial_review_queue q
+      ON q.owner_id = p_owner_id AND q.document_id = k.document_id AND q.confidence_factors->>'extraction_run_id' = k.run_id::text
+    GROUP BY 1, 2, 3, 4
+  )
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'actor_user_id', p.actor_user_id, 'run_family', nullif(p.family, ''), 'method', p.method,
+      'started_at', p.started_at, 'ended_at', p.ended_at, 'revisions', p.revisions, 'documents', p.documents,
+      'records_changed', coalesce(b.records_changed, 0), 'years', coalesce(b.years, '{}'),
+      'questions_opened', coalesce(q.opened, 0), 'first_reading', p.has_first_reading,
+      'latest_document_id', p.latest_document_id, 'partial', p.partial) ORDER BY p.ended_at DESC), '[]')
+  FROM passes p
+  LEFT JOIN by_year b USING (actor_user_id, family, method, seq)
+  LEFT JOIN questions q USING (actor_user_id, family, method, seq)
+  ) AS _sub(_val);
+  RETURN _res;
+END;
+$function$
+$live$);
 
 SELECT pg_temp.swap_definition('public.cohort_scope_rule(uuid)', 'f20420b5c96048021f05f1165455f7d4', '42642f68ae36e62a0a728ff00d746f9f', $live$
 CREATE OR REPLACE FUNCTION public.cohort_scope_rule(p_subject_id uuid)
@@ -312,6 +409,112 @@ WITH uid AS (SELECT auth.uid() AS id),
   )
   ) AS _sub(_val);
   RETURN _res;
+END;
+$function$
+$live$);
+
+SELECT pg_temp.swap_definition('public.get_first_image_batch(uuid[])', '39cf279282e23b91f03f54f2a8cb11a1', '5db8249f53eb4b8f4ac2e45a37eeb170', $live$
+CREATE OR REPLACE FUNCTION public.get_first_image_batch(vehicle_ids uuid[])
+ RETURNS TABLE(vehicle_id uuid, image_url text)
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+SELECT wanted.vehicle_id, cover.image_url
+  FROM (SELECT DISTINCT unnest(vehicle_ids) AS vehicle_id) wanted
+  CROSS JOIN LATERAL (
+    SELECT admitted.image_url
+    FROM (
+    SELECT vi.id
+    FROM public.vehicle_images_public vi
+    -- The whole-car class (garage_cover_class), read only for an approved frame no cheap reading already places
+    -- elsewhere, so the reading itself is opened for the few frames that can be a whole-car cover.
+    CROSS JOIN LATERAL (
+      SELECT CASE
+        WHEN vi.vision_gate_status::text = 'approved'
+          AND coalesce(vi.vehicle_zone ~ '^ext_' AND vi.vehicle_zone <> 'ext_undercarriage', true)
+          AND coalesce(coalesce(vi.ai_detected_angle, vi.angle) IN ('exterior_three_quarter', 'exterior_front',
+                'exterior_side', 'exterior_rear', 'exterior', 'front_three_quarter', 'front_3quarter',
+                'front_3quarter_driver', 'front_3quarter_passenger', 'side', 'side_profile', 'front', 'rear',
+                'driver_side', 'passenger_side'), true)
+          AND coalesce(vi.image_category ~ '^exterior_body', true)
+        THEN public.vehicle_image_cover_class(vi.id)
+      END AS whole_car
+    ) c
+    WHERE vi.vehicle_id = wanted.vehicle_id
+      AND vi.image_url IS NOT NULL
+      AND vi.is_document IS NOT TRUE
+      AND vi.is_duplicate IS NOT TRUE
+      AND vi.is_superseded IS NOT TRUE
+      AND vi.is_video IS NOT TRUE
+      -- Preserve the existing cover source policy. Native capture relay is
+      -- also a supported supplied-photo path; publication eligibility still
+      -- applies below and source labels never establish ownership.
+      AND coalesce(vi.source, '') NOT IN ('ssd_blast', 'drop-folder', 'hd_archive')
+      AND vi.is_sensitive IS NOT TRUE
+      AND (vi.is_primary = true OR vi.source IN
+        ('iphoto', 'user_upload', 'manual', 'tech_capture', 'photo_auto_sync', 'capture_relay_ios')
+        -- the owner's own cloud import is admitted only as a whole-car frame
+        OR (vi.source = 'dropbox_import' AND c.whole_car IS NOT NULL))
+      AND coalesce(vi.image_vehicle_match_status, '') NOT IN ('mismatch', 'unrelated')
+      AND lower(coalesce(vi.image_medium, '')) NOT IN
+        ('rendering', 'illustration', 'drawing', 'screenshot', 'document', 'logo')
+      AND lower(coalesce(vi.image_category, '')) NOT IN
+        ('documentation', 'document', 'receipt', 'screenshot', 'brochure', 'illustration', 'rendering', 'logo')
+    ORDER BY
+      -- v4: the best whole-car exterior first (lower class is better); a car with none keeps the v3 order below.
+      c.whole_car NULLS LAST,
+      -- The lead angle first, so every card that has one opens on the same view: the front three-quarter from
+      -- the driver's side, then from the other front corner, then a three-quarter view no reading placed at the
+      -- rear. A view reading or a zone reading is display evidence only; it decides no fact about the car.
+      CASE
+        WHEN vi.image_category IN ('interior', 'engine_mechanical', 'undercarriage', 'exterior_detail')
+          OR coalesce(vi.ai_detected_angle, '') LIKE 'interior_%' THEN 9
+        WHEN vi.vehicle_zone = 'ext_front_driver'
+          AND coalesce(vi.ai_detected_angle, vi.angle, 'exterior_three_quarter') IN
+            ('exterior_three_quarter', 'front_three_quarter', 'front_3quarter', 'front_3quarter_driver') THEN 0
+        WHEN vi.vehicle_zone IN ('ext_front_passenger', 'ext_front_3q')
+          AND coalesce(vi.ai_detected_angle, vi.angle, 'exterior_three_quarter') IN
+            ('exterior_three_quarter', 'front_three_quarter', 'front_3quarter', 'front_3quarter_passenger') THEN 1
+        WHEN coalesce(vi.ai_detected_angle, vi.angle) IN
+            ('exterior_three_quarter', 'front_three_quarter', 'front_3quarter', 'front_3quarter_driver', 'front_3quarter_passenger')
+          AND coalesce(vi.vehicle_zone, '') NOT LIKE 'ext_rear%' THEN 2
+        ELSE 9
+      END,
+      -- Without a lead angle, the owner's chosen primary; then the v2 cover order.
+      vi.is_primary DESC NULLS LAST,
+      CASE
+        WHEN vi.image_category IN ('interior', 'engine_mechanical', 'undercarriage', 'exterior_detail')
+          OR coalesce(vi.ai_detected_angle, '') LIKE 'interior_%' THEN 3
+        WHEN vi.ai_detected_angle IN
+          ('exterior_three_quarter', 'front_three_quarter', 'rear_three_quarter',
+           'exterior_front', 'front', 'exterior_side', 'side_profile', 'exterior_rear', 'rear') THEN 0
+        WHEN vi.image_category = 'exterior_body' THEN 1
+        ELSE 2
+      END,
+      vi.is_primary DESC NULLS LAST,
+      vi.photo_quality_score DESC NULLS LAST,
+      vi.taken_at DESC NULLS LAST,
+      vi.created_at DESC NULLS LAST,
+      vi.id
+    -- Rank first, then test admission in order until one cover qualifies.
+    -- OFFSET prevents the gate from being pushed ahead of this ordering.
+    OFFSET 0
+    ) ranked
+    CROSS JOIN LATERAL (
+      SELECT vi.image_url
+      FROM public.vehicle_images_public vi
+      WHERE vi.id = ranked.id AND vi.vehicle_id = wanted.vehicle_id
+        AND vi.vehicle_image_gallery_eligible = true
+      OFFSET 0
+    ) admitted
+    LIMIT 1
+  ) cover
+  ORDER BY wanted.vehicle_id;
 END;
 $function$
 $live$);
@@ -477,6 +680,225 @@ END;
 $function$
 $live$);
 
+SELECT pg_temp.swap_definition('public.held_assets_read(integer)', 'ed01dd7da2d7d3b6c1c25fdd19bcbd9b', 'a61bb2fdbd125176fbc9344f349a620b', $live$
+CREATE OR REPLACE FUNCTION public.held_assets_read(p_limit integer DEFAULT 200)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+ SET "TimeZone" TO 'UTC'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+DECLARE _res jsonb;
+BEGIN
+  SELECT _sub._val INTO _res FROM (
+WITH me AS (SELECT auth.uid() AS uid),
+  lim AS (SELECT greatest(1, least(coalesce(p_limit, 200), 1000)) AS n),
+  mine_claims AS (
+    SELECT o.asset_id, o.id, o.structured_data->>'role' AS role FROM public.asset_observations o, me
+    WHERE me.uid IS NOT NULL AND o.superseded_by IS NULL AND o.extraction_method = 'asset_role_claim_v1'
+      AND o.structured_data->>'party_user_id' = me.uid::text AND o.structured_data->>'claim_state' = 'stated'),
+  base AS (
+    SELECT a.*, public.asset_holder_is(a.id, me.uid) AS held, public.asset_is_legacy_compound(a.attributes) AS legacy
+    FROM public.assets a, me
+    WHERE me.uid IS NOT NULL AND a.status = 'active' AND a.asset_type IN ('artwork', 'automobilia', 'memorabilia', 'publication')
+      AND (a.creator_id = me.uid OR a.owner_id = me.uid OR a.id IN (SELECT asset_id FROM mine_claims)
+           OR EXISTS (SELECT 1 FROM public.asset_observations h WHERE h.asset_id = a.id AND h.kind = 'holding_claim' AND h.superseded_by IS NULL
+                        AND h.structured_data->>'party_user_id' = me.uid::text))),
+  classed AS (
+    SELECT b.*, CASE WHEN b.held THEN 'held'
+                     WHEN NOT b.legacy AND b.attributes->>'identity_basis' = 'photo_proposal' AND b.creator_id = (SELECT uid FROM me) THEN 'documented'
+                     ELSE 'recorded' END AS standing
+    FROM base b),
+  shape AS (
+    SELECT c.id, c.created_at, c.standing, jsonb_strip_nulls(jsonb_build_object(
+      'id', c.id, 'asset_type', c.asset_type, 'title', c.title, 'visibility', c.visibility, 'created_at', c.created_at,
+      'declared', c.attributes->'declared', 'identity_basis', c.attributes->>'identity_basis', 'standing', c.standing,
+      'legacy_compound', CASE WHEN c.legacy THEN true END,
+      'reasons', (SELECT jsonb_agg(DISTINCT r) FROM (
+          SELECT 'legacy_compound' AS r WHERE c.legacy
+          UNION ALL SELECT 'record_origin' WHERE c.creator_id = (SELECT uid FROM me) AND c.standing = 'recorded'
+          UNION ALL SELECT mc.role || ':' || (public.asset_role_claim_status(mc.id)->>'qualification') FROM mine_claims mc WHERE mc.asset_id = c.id
+        ) rr),
+      'my_roles', (SELECT jsonb_agg(jsonb_build_object('role', mc.role, 'claim_id', mc.id, 'qualification', public.asset_role_claim_status(mc.id)->>'qualification') ORDER BY mc.role)
+                   FROM mine_claims mc WHERE mc.asset_id = c.id),
+      'documentation_records', (SELECT count(*) FROM public.asset_observations o WHERE o.asset_id = c.id AND o.kind = 'documentation_record' AND o.superseded_by IS NULL),
+      'presentations', (SELECT count(*) FROM public.asset_observations o WHERE o.asset_id = c.id AND o.kind = 'auction_lot' AND o.superseded_by IS NULL),
+      'photos', (SELECT count(*) FROM public.asset_observations o WHERE o.asset_id = c.id AND o.kind = 'photo_sighting' AND o.superseded_by IS NULL),
+      'public_sale_recorded', EXISTS (SELECT 1 FROM public.asset_observations o WHERE o.asset_id = c.id AND o.kind = 'auction_lot' AND o.superseded_by IS NULL
+                                        AND (o.structured_data->>'hammer_price')::numeric > 0))) AS j
+    FROM classed c),
+  proposed AS (
+    SELECT a.* FROM public.assets a, me WHERE me.uid IS NOT NULL AND a.creator_id = me.uid AND a.status = 'pending' AND a.attributes->>'identity_basis' = 'photo_proposal'),
+  prow AS (
+    SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+      'id', p.id, 'title', p.title, 'kind', p.attributes->'proposal'->>'kind', 'labels', p.attributes->'proposal'->'labels',
+      'photos', (p.attributes->'proposal'->>'photos')::int, 'span_from', p.attributes->'proposal'->>'span_from', 'span_to', p.attributes->'proposal'->>'span_to',
+      'filenames', p.attributes->'proposal'->'filenames', 'labeller', p.attributes->'proposal'->>'labeller', 'proposed_at', p.attributes->>'proposed_at'))
+      ORDER BY (p.attributes->'proposal'->>'span_to')::timestamptz DESC NULLS LAST) AS v
+    FROM (SELECT * FROM proposed ORDER BY (attributes->'proposal'->>'span_to')::timestamptz DESC NULLS LAST LIMIT (SELECT n FROM lim)) p)
+  SELECT CASE WHEN (SELECT uid FROM me) IS NULL THEN NULL ELSE jsonb_build_object(
+    'assets', coalesce((SELECT jsonb_agg(s.j ORDER BY s.created_at DESC) FROM (SELECT * FROM shape WHERE standing = 'held' ORDER BY created_at DESC LIMIT (SELECT n FROM lim)) s), '[]'::jsonb),
+    'total', (SELECT count(*) FROM classed WHERE standing = 'held'),
+    'by_type', coalesce((SELECT jsonb_object_agg(asset_type, n) FROM (SELECT asset_type, count(*) n FROM classed WHERE standing = 'held' GROUP BY 1) t), '{}'::jsonb),
+    'documented', coalesce((SELECT jsonb_agg(s.j ORDER BY s.created_at DESC) FROM (SELECT * FROM shape WHERE standing = 'documented' ORDER BY created_at DESC LIMIT (SELECT n FROM lim)) s), '[]'::jsonb),
+    'documented_total', (SELECT count(*) FROM classed WHERE standing = 'documented'),
+    'recorded', coalesce((SELECT jsonb_agg(s.j ORDER BY s.created_at DESC) FROM (SELECT * FROM shape WHERE standing = 'recorded' ORDER BY created_at DESC LIMIT (SELECT n FROM lim)) s), '[]'::jsonb),
+    'recorded_total', (SELECT count(*) FROM classed WHERE standing = 'recorded'),
+    'proposed', coalesce((SELECT v FROM prow), '[]'::jsonb),
+    'proposed_total', (SELECT count(*) FROM proposed),
+    'as_of', now()) END
+  ) AS _sub(_val);
+  RETURN _res;
+END;
+$function$
+$live$);
+
+SELECT pg_temp.swap_definition('public.identity_vehicle_relation(uuid,uuid,timestamp with time zone,timestamp with time zone)', '1923eff2ec63607f3c39c1225fceb265', 'dbcfbbdf96cc659800442a64f8c0b909', $live$
+CREATE OR REPLACE FUNCTION public.identity_vehicle_relation(p_identity_id uuid, p_vehicle_id uuid, p_at timestamp with time zone DEFAULT now(), p_known_at timestamp with time zone DEFAULT now())
+ RETURNS TABLE(relation text, provisional boolean, evidence_basis text, valid_from_earliest date, valid_from_latest date, valid_to_earliest date, valid_to_latest date, certain_at boolean, possible_at boolean, evidence_table text, evidence_id uuid, derived_from_id uuid, evidence_at timestamp with time zone, known_at timestamp with time zone)
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO ''
+ SET "TimeZone" TO 'UTC'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+WITH sold AS (
+    -- The vehicle's recorded sale chain as known at p_known_at.
+    SELECT ae.auction_end_date AS at
+    FROM public.auction_events_canonical ae
+    WHERE ae.vehicle_id = p_vehicle_id AND ae.outcome = 'sold' AND ae.auction_end_date IS NOT NULL
+      AND ae.created_at <= p_known_at
+  ), ev AS (
+    -- Seller of record on a lot: held the vehicle at the close; acquired after the previous recorded sale.
+    SELECT 'seller'::text AS rel, false AS prov, 'platform_seller_of_record'::text AS basis,
+      (SELECT max(s.at) FROM sold s WHERE s.at < ae.auction_end_date)::date AS vfe,
+      ae.auction_end_date::date AS vfl,
+      ae.auction_end_date::date AS vte,
+      CASE WHEN ae.outcome = 'sold' THEN ae.auction_end_date::date
+           ELSE (SELECT min(s.at) FROM sold s WHERE s.at > ae.auction_end_date)::date END AS vtl,
+      'auction_events'::text AS tbl, ae.id AS eid, NULL::uuid AS dfrom, ae.auction_end_date AS eat, ae.created_at AS kat
+    FROM public.auction_events_canonical ae
+    WHERE ae.vehicle_id = p_vehicle_id AND ae.seller_external_identity_id = p_identity_id
+      AND ae.auction_end_date IS NOT NULL AND ae.created_at <= p_known_at
+    UNION ALL
+    -- Winner of a sold lot: held the vehicle from the close until, at the latest, the next recorded sale.
+    SELECT 'buyer', false, 'platform_winner_of_record',
+      ae.auction_end_date::date, ae.auction_end_date::date, ae.auction_end_date::date,
+      (SELECT min(s.at) FROM sold s WHERE s.at > ae.auction_end_date)::date,
+      'auction_events', ae.id, NULL::uuid, ae.auction_end_date, ae.created_at
+    FROM public.auction_events_canonical ae
+    WHERE ae.vehicle_id = p_vehicle_id AND ae.winning_bidder_external_identity_id = p_identity_id
+      AND ae.outcome = 'sold' AND ae.auction_end_date IS NOT NULL AND ae.created_at <= p_known_at
+    UNION ALL
+    -- A transfer of record. Today every row is seeded from a sold lot; derived_from_id names that lot, so the
+    -- transfer is not a second witness to it.
+    SELECT CASE WHEN ot.from_identity_id = p_identity_id THEN 'transferor' ELSE 'transferee' END,
+      false, 'transfer_of_record',
+      CASE WHEN ot.from_identity_id = p_identity_id
+           THEN (SELECT max(s.at) FROM sold s WHERE s.at < ot.sale_date)::date ELSE ot.sale_date::date END,
+      ot.sale_date::date,
+      ot.sale_date::date,
+      CASE WHEN ot.from_identity_id = p_identity_id
+           THEN ot.sale_date::date ELSE (SELECT min(s.at) FROM sold s WHERE s.at > ot.sale_date)::date END,
+      'ownership_transfers', ot.id, CASE WHEN ot.trigger_table = 'auction_events' THEN ot.trigger_id END,
+      ot.sale_date, ot.created_at
+    FROM public.ownership_transfers ot
+    WHERE ot.vehicle_id = p_vehicle_id AND p_identity_id IN (ot.from_identity_id, ot.to_identity_id)
+      AND ot.sale_date IS NOT NULL AND ot.created_at <= p_known_at
+      AND ot.status::text IS DISTINCT FROM 'cancelled'
+    UNION ALL
+    -- A listing episode keyed to a seller: held the vehicle when the episode ended.
+    SELECT 'listing_seller', false, 'listing_seller_of_record',
+      (SELECT max(s.at) FROM sold s WHERE s.at < coalesce(ve.sold_at, ve.ended_at))::date,
+      coalesce(ve.sold_at, ve.ended_at)::date,
+      coalesce(ve.sold_at, ve.ended_at)::date,
+      CASE WHEN ve.sold_at IS NOT NULL THEN ve.sold_at::date
+           ELSE (SELECT min(s.at) FROM sold s WHERE s.at > ve.ended_at)::date END,
+      'vehicle_events', ve.id, NULL::uuid, coalesce(ve.sold_at, ve.ended_at), ve.created_at
+    FROM public.vehicle_events ve
+    WHERE ve.vehicle_id = p_vehicle_id AND ve.seller_external_identity_id = p_identity_id
+      AND coalesce(ve.sold_at, ve.ended_at) IS NOT NULL AND ve.created_at <= p_known_at
+    UNION ALL
+    -- The identity's own ownership claims: testimony, provisional. A current owner held the vehicle when speaking.
+    -- A past owner, shop, dealer or bystander relation had ended by then; a family relation may still hold.
+    SELECT 'claimed_' || (o.structured_data->>'ownership_relation'), true,
+      'testimony_' || (o.structured_data->>'window_precision'),
+      (o.structured_data->>'window_start_earliest')::date,
+      (o.structured_data->>'window_start_latest')::date,
+      coalesce((o.structured_data->>'window_end_earliest')::date,
+               CASE WHEN o.structured_data->>'ownership_relation' = 'owner_current' THEN o.observed_at::date END,
+               (o.structured_data->>'window_start_latest')::date),
+      coalesce((o.structured_data->>'window_end_latest')::date,
+               CASE WHEN o.structured_data->>'ownership_relation' IN ('owner_past', 'shop', 'dealer', 'bystander')
+                    THEN o.observed_at::date END),
+      'vehicle_observations', o.id, o.source_comment_id, o.observed_at, o.ingested_at
+    FROM public.vehicle_observations o
+    JOIN public.observation_properties p ON p.id = o.property_id AND p.property_key = 'ownership_relation'
+    WHERE o.vehicle_id = p_vehicle_id AND o.observer_id = p_identity_id
+      AND o.structured_data->>'claim_contract' = 'ownership_claim_v1'
+      AND o.ingested_at <= p_known_at
+      AND (coalesce(o.is_superseded, false) = false OR o.superseded_at > p_known_at)
+  )
+  SELECT rel, prov, basis, vfe, vfl, vte, vtl,
+    coalesce(vfl <= vte AND p_at::date BETWEEN vfl AND vte, false),
+    (vfe IS NULL OR p_at::date >= vfe) AND (vtl IS NULL OR p_at::date <= vtl),
+    tbl, eid, dfrom, eat, kat
+  FROM ev
+  ORDER BY eat NULLS LAST, tbl, eid;
+END;
+$function$
+$live$);
+
+SELECT pg_temp.swap_definition('public.image_stage_coverage()', '82f803fd2acf6498be8130784153839f', '1c172ee88b09ab5ccda1fb3e9177febf', $live$
+CREATE OR REPLACE FUNCTION public.image_stage_coverage()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+DECLARE _res jsonb;
+BEGIN
+  SELECT _sub._val INTO _res FROM (
+select jsonb_build_object(
+    'checked_at', now(),
+    'enabled', coalesce((select (config_value ->> 'enabled')::boolean from public.platform_config where config_key = 'image_stage_reconciler'), false),
+    'user_ids', (select config_value -> 'user_ids' from public.platform_config where config_key = 'image_stage_reconciler'),
+    'reconciler', (select coalesce(jsonb_object_agg(lane, jsonb_build_object('cursor_created_at', cursor_created_at, 'last_run_at', last_run_at,
+                      'last_scanned', last_scanned, 'last_enqueued', last_enqueued, 'wrapped_at', wrapped_at)), '{}'::jsonb)
+                     from public.image_stage_reconciler_state),
+    'stages', (select coalesce(jsonb_object_agg(s.stage, jsonb_build_object(
+        'required', s.required, 'required_version', s.required_version, 'contract', s.contract, 'producer', s.producer,
+        'open', (select jsonb_build_object(
+                   'queued', count(*) filter (where w.status = 'queued'),
+                   'claimed', count(*) filter (where w.status = 'claimed'),
+                   'due_now', count(*) filter (where w.status = 'queued' and w.not_before <= now()),
+                   'oldest_queued_at', min(w.created_at) filter (where w.status = 'queued'),
+                   'by_lane', coalesce((select jsonb_object_agg(lane, n) from (select w2.lane, count(*) n from public.image_stage_work w2
+                                         where w2.stage = s.stage and w2.status in ('queued', 'claimed') group by 1) l), '{}'::jsonb),
+                   'by_reason', coalesce((select jsonb_object_agg(reason, n) from (select w3.reason, count(*) n from public.image_stage_work w3
+                                           where w3.stage = s.stage and w3.status in ('queued', 'claimed') group by 1) r), '{}'::jsonb))
+                 from public.image_stage_work w where w.stage = s.stage and w.status in ('queued', 'claimed')),
+        'closed', coalesce((select jsonb_object_agg(status, n) from (select w4.status, count(*) n from public.image_stage_work w4
+                                           where w4.stage = s.stage and w4.status in ('done', 'dropped') group by 1) d), '{}'::jsonb),
+        'current_receipt_by_outcome', coalesce((select jsonb_object_agg(outcome, n) from (select c.outcome, count(*) n from public.image_stage_current c
+                                                where c.stage = s.stage group by 1) o), '{}'::jsonb),
+        'out_of_attempts', (select count(*) from public.image_stage_current c where c.stage = s.stage
+                             and c.outcome in ('unavailable', 'rate_limited') and c.attempt >= s.max_attempts),
+        'receipts_6h', (select count(*) from public.image_stage_receipts r where r.stage = s.stage and r.observed_at > now() - interval '6 hours'),
+        'receipts_24h', (select count(*) from public.image_stage_receipts r where r.stage = s.stage and r.observed_at > now() - interval '24 hours'),
+        'last_receipt_at', (select max(r.observed_at) from public.image_stage_receipts r where r.stage = s.stage))), '{}'::jsonb)
+      from public.image_pipeline_stages s))
+  ) AS _sub(_val);
+  RETURN _res;
+END;
+$function$
+$live$);
+
 SELECT pg_temp.swap_definition('public.job_reader_viewer(text,text[],jsonb,boolean)', '3e8049231e1780cdfdaea6415483a414', '2c770674fae5be335408ae6e7cd45f72', $live$
 CREATE OR REPLACE FUNCTION public.job_reader_viewer(p_context text, p_slots text[], p_bridge jsonb, p_money_visible boolean)
  RETURNS jsonb
@@ -491,6 +913,95 @@ SELECT jsonb_build_object('context', p_context, 'slots', to_jsonb(COALESCE(p_slo
     'money_visible', COALESCE(p_money_visible, false), 'contact_visible', false, 'decided_from', 'auth.uid()',
     'identity_bridge', COALESCE(p_bridge->>'state', 'none'))
   );
+END;
+$function$
+$live$);
+
+SELECT pg_temp.swap_definition('public.keyed_claims_by_part(text,text,uuid)', 'b7d3503b75fcbbb5c0e85602be8475f4', 'e7369411af83a925c3005b78616388fc', $live$
+CREATE OR REPLACE FUNCTION public.keyed_claims_by_part(p_part_key text, p_state_key text DEFAULT NULL::text, p_vehicle_id uuid DEFAULT NULL::uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+DECLARE _res jsonb;
+BEGIN
+  SELECT _sub._val INTO _res FROM (
+WITH want AS MATERIALIZED (
+  -- The requested state resolved once, before any row is read: a condition key, or property=value.
+  SELECT (SELECT ct.descriptor_id FROM public.condition_taxonomy ct WHERE ct.canonical_key=p_state_key) AS descriptor_id,
+   (SELECT p.id FROM public.observation_properties p WHERE position('=' in coalesce(p_state_key,''))>0
+      AND p.property_key=split_part(p_state_key,'=',1)) AS property_id,
+   CASE WHEN position('=' in coalesce(p_state_key,''))>0 THEN split_part(p_state_key,'=',1) END AS property_key,
+   CASE WHEN position('=' in coalesce(p_state_key,''))>0 THEN substr(p_state_key,position('=' in p_state_key)+1) END AS property_value),
+ hits AS MATERIALIZED (
+  -- The containment test is what idx_vobs_structured_data_gin answers; keep it first and literal.
+  -- The state filter is applied here, so the row cap bounds the requested population, not the part's.
+  SELECT o.id,o.vehicle_id,o.descriptor_id,o.property_id,o.structured_data
+  FROM public.vehicle_observations o CROSS JOIN want
+  WHERE nullif(btrim(p_part_key),'') IS NOT NULL
+   AND o.structured_data @> jsonb_build_object('part_key',p_part_key)
+   AND o.is_superseded IS NOT TRUE AND (o.descriptor_id IS NOT NULL OR o.property_id IS NOT NULL)
+   AND o.vehicle_id IS NOT NULL AND (p_vehicle_id IS NULL OR o.vehicle_id=p_vehicle_id)
+   AND (p_state_key IS NULL
+     OR (want.descriptor_id IS NOT NULL AND o.descriptor_id=want.descriptor_id)
+     OR (want.property_id IS NOT NULL AND o.property_id=want.property_id
+         AND o.structured_data->>want.property_key=want.property_value))
+  LIMIT 5000),
+ keyed AS (
+  SELECT h.id,h.vehicle_id,nullif(btrim(h.structured_data->>'part_side'),'') AS part_side,
+   coalesce(ct.canonical_key,p.property_key||'='||coalesce(h.structured_data->>p.property_key,'')) AS state_key,
+   ct.descriptor_type
+  FROM hits h
+  LEFT JOIN public.condition_taxonomy ct ON ct.descriptor_id=h.descriptor_id
+  LEFT JOIN public.observation_properties p ON p.id=h.property_id),
+ witnessed AS (
+  SELECT k.vehicle_id,k.state_key,k.part_side,k.descriptor_type,k.id AS observation_id,i.id AS image_id,i.image_url,
+   CASE WHEN i.taken_at IS NOT NULL AND isfinite(i.taken_at) THEN (i.taken_at AT TIME ZONE 'UTC')::date END AS capture_day
+  FROM keyed k
+  JOIN public.observation_witnesses w ON w.observation_id=k.id
+  JOIN public.vehicle_images i ON i.id=w.image_id AND i.vehicle_id=k.vehicle_id
+  WHERE k.state_key IS NOT NULL AND (p_state_key IS NULL OR k.state_key=p_state_key)
+   AND public.vehicle_image_gallery_eligible(i)),
+ claims AS (
+  -- One claim per vehicle, state, side and capture day. A sighting whose photo has no capture time
+  -- folds with nothing: when it happened relative to the others is unknown, so it stands alone.
+  SELECT vehicle_id,state_key,part_side,min(descriptor_type) AS descriptor_type,capture_day,
+   count(DISTINCT observation_id) AS n_rows,count(DISTINCT image_id) AS n_photos,
+   jsonb_agg(DISTINCT jsonb_build_object('image_id',image_id,'image_url',image_url)) AS photos,
+   jsonb_agg(DISTINCT observation_id) AS observation_ids
+  FROM witnessed
+  GROUP BY vehicle_id,state_key,part_side,capture_day,CASE WHEN capture_day IS NULL THEN observation_id END),
+ per_vehicle AS (
+  SELECT c.vehicle_id,
+   jsonb_agg(jsonb_build_object('state_key',c.state_key,'part_side',c.part_side,'kind',c.descriptor_type,'capture_day',c.capture_day,
+     'rows',c.n_rows,'photo_count',c.n_photos,'photos',c.photos,'observation_ids',c.observation_ids)
+     ORDER BY c.capture_day NULLS LAST,c.state_key,c.part_side NULLS FIRST,c.observation_ids::text) AS claims,
+   (SELECT jsonb_agg(jsonb_build_object('capture_day',d.capture_day,'part_side',d.part_side,'states',d.states)
+       ORDER BY d.capture_day,d.part_side NULLS FIRST)
+     FROM (SELECT c2.capture_day,c2.part_side,jsonb_agg(DISTINCT c2.state_key) AS states FROM claims c2
+       WHERE c2.vehicle_id=c.vehicle_id AND c2.capture_day IS NOT NULL GROUP BY c2.capture_day,c2.part_side) d) AS days,
+   count(DISTINCT c.capture_day) AS n_days,sum(c.n_photos) AS photo_citations
+  FROM claims c GROUP BY c.vehicle_id)
+ SELECT jsonb_build_object(
+  'as_of',statement_timestamp(),'logic_version','keyed_claims_by_part/20261116061000',
+  'part_key',p_part_key,'state_key',p_state_key,
+  'part_in_registry',EXISTS(SELECT 1 FROM public.subject_taxonomy t WHERE t.subject_key=p_part_key AND t.is_active IS NOT FALSE),
+  -- A state is a live condition key, or property=value on a registered property.
+  'state_in_registry',CASE WHEN p_state_key IS NULL THEN NULL ELSE
+     EXISTS(SELECT 1 FROM public.condition_taxonomy ct WHERE ct.canonical_key=p_state_key AND ct.deprecated_at IS NULL)
+     OR EXISTS(SELECT 1 FROM want WHERE want.property_id IS NOT NULL) END,
+  'vehicles',(SELECT count(*) FROM per_vehicle pv JOIN public.vehicles v ON v.id=pv.vehicle_id AND v.deleted_at IS NULL),
+  'claims',(SELECT count(*) FROM claims c JOIN public.vehicles v ON v.id=c.vehicle_id AND v.deleted_at IS NULL),
+  'proven',0,'proven_basis','no store records reader agreement, receipt support or an owner decision on a claim',
+  'limits','part read from structured_data.part_key; at most 5000 keyed rows of the requested part and state per call; photos are gallery-eligible only',
+  'results',coalesce((SELECT jsonb_agg(jsonb_build_object('vehicle_id',pv.vehicle_id,'year',v.year,'make',v.make,'model',v.model,
+     'days_seen',pv.n_days,'days',coalesce(pv.days,'[]'::jsonb),'claims',pv.claims)
+     ORDER BY pv.photo_citations DESC,pv.vehicle_id)
+    FROM per_vehicle pv JOIN public.vehicles v ON v.id=pv.vehicle_id AND v.deleted_at IS NULL),'[]'::jsonb))
+  ) AS _sub(_val);
+  RETURN _res;
 END;
 $function$
 $live$);
@@ -649,6 +1160,104 @@ SELECT to_jsonb(array_remove(ARRAY[
     CASE WHEN p_quote ~* '\y(?:no|not|never|without|unknown|unsure|don[''’]t)\y' THEN 'negation_or_unknown_language' END,
     CASE WHEN p_quote ~* '\y(?:these|those|all\s+of|million[- ]mile|run\s+forever|my\s+other)\y' THEN 'subject_scope_needs_review' END], NULL))
   );
+END;
+$function$
+$live$);
+
+SELECT pg_temp.swap_definition('public.market_day_over_day(integer)', '0946f7e2aa7dbf4367610a92b859a22a', '07c53ac6b49ab57cebf98bd6bf51fecc', $live$
+CREATE OR REPLACE FUNCTION public.market_day_over_day(p_limit integer DEFAULT 10)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+DECLARE _res jsonb;
+BEGIN
+  SELECT _sub._val INTO _res FROM (
+WITH lim AS (SELECT least(greatest(coalesce(p_limit, 10), 1), 50) AS n),
+  hd AS (SELECT max(day) AS d1 FROM public.market_source_days),
+  hp AS (SELECT max(day) AS d0 FROM public.market_source_days, hd WHERE day < hd.d1),
+  last_sale AS (
+    SELECT source AS house, max(sale_date) AS last_sale_date
+    FROM public.mv_family_sales WHERE sale_date <= current_date GROUP BY source
+  ),
+  sold_by_day AS (
+    SELECT source AS house,
+           count(*) FILTER (WHERE sale_date = current_date)     AS today,
+           count(*) FILTER (WHERE sale_date = current_date - 1) AS yesterday,
+           count(*) FILTER (WHERE sale_date = current_date - 2) AS day_before
+    FROM public.mv_family_sales
+    WHERE sale_date BETWEEN current_date - 2 AND current_date
+    GROUP BY source
+  ),
+  houses AS (
+    SELECT coalesce(t.house, t.display_name) AS house,
+           sum(t.map_sales)::bigint AS map_sales, sum(t.map_sales - coalesce(p.map_sales, 0))::bigint AS d_map_sales,
+           sum(t.sales_12m)::bigint AS sales_12m, sum(t.sales_12m - coalesce(p.sales_12m, 0))::bigint AS d_sales_12m,
+           sum(t.landed_lots)::bigint AS landed_lots, sum(t.landed_lots - coalesce(p.landed_lots, 0))::bigint AS d_landed_lots
+    FROM public.market_source_days t
+    CROSS JOIN hd CROSS JOIN hp
+    LEFT JOIN public.market_source_days p ON p.day = hp.d0 AND p.source_slug = t.source_slug
+    WHERE t.day = hd.d1 AND t.house IS NOT NULL
+    GROUP BY 1
+  ),
+  bd AS (SELECT max(day) AS d1 FROM public.market_brand_days),
+  bp AS (SELECT max(day) AS d0 FROM public.market_brand_days, bd WHERE day < bd.d1),
+  brands AS (
+    SELECT t.brand, t.sold, t.sold - p.sold AS d_sold, t.usd - p.usd AS d_usd,
+           t.sold_12m, t.sold_12m - p.sold_12m AS d_sold_12m
+    FROM public.market_brand_days t CROSS JOIN bd CROSS JOIN bp
+    JOIN public.market_brand_days p ON p.day = bp.d0 AND p.brand = t.brand
+    WHERE t.day = bd.d1 AND t.sold IS DISTINCT FROM p.sold
+  ),
+  fd AS (SELECT max(day) AS d1 FROM public.market_family_days),
+  fp AS (SELECT max(day) AS d0 FROM public.market_family_days, fd WHERE day < fd.d1),
+  families AS (
+    SELECT t.brand, t.family_key, t.family, t.sold, t.sold - p.sold AS d_sold,
+           t.measured_sold_12m, t.measured_sold_12m - p.measured_sold_12m AS d_measured_sold_12m
+    FROM public.market_family_days t CROSS JOIN fd CROSS JOIN fp
+    JOIN public.market_family_days p ON p.day = fp.d0 AND p.brand = t.brand AND p.family_key = t.family_key
+    WHERE t.day = fd.d1 AND t.sold IS DISTINCT FROM p.sold
+  ),
+  intake AS (
+    SELECT source_key,
+           sum(records) FILTER (WHERE hour >= date_trunc('day', now()))::bigint AS today,
+           sum(records) FILTER (WHERE hour >= date_trunc('day', now()) - interval '1 day'
+                                  AND hour <  date_trunc('day', now()))::bigint AS yesterday
+    FROM public.market_source_hours
+    WHERE hour >= date_trunc('day', now()) - interval '1 day'
+    GROUP BY source_key
+  )
+  SELECT jsonb_build_object(
+    'as_of', now(),
+    'house_day', (SELECT d1 FROM hd), 'house_prev_day', (SELECT d0 FROM hp),
+    'brand_day', (SELECT d1 FROM bd), 'brand_prev_day', (SELECT d0 FROM bp),
+    'map_refreshed_at', (SELECT max(refreshed_at) FROM public.treemap_refreshes),
+    'houses', coalesce((
+      SELECT jsonb_agg(jsonb_build_object(
+        'house', h.house, 'map_sales', h.map_sales, 'd_map_sales', h.d_map_sales,
+        'sales_12m', h.sales_12m, 'd_sales_12m', h.d_sales_12m,
+        'landed_lots', h.landed_lots, 'd_landed_lots', h.d_landed_lots,
+        'last_sale_date', ls.last_sale_date,
+        'sold_today', coalesce(s.today, 0), 'sold_yesterday', coalesce(s.yesterday, 0), 'sold_day_before', coalesce(s.day_before, 0)
+      ) ORDER BY h.map_sales DESC NULLS LAST)
+      FROM houses h
+      LEFT JOIN last_sale ls ON ls.house = h.house
+      LEFT JOIN sold_by_day s ON s.house = h.house), '[]'::jsonb),
+    'intake', coalesce((
+      SELECT jsonb_agg(jsonb_build_object('source_key', source_key, 'today', coalesce(today, 0), 'yesterday', coalesce(yesterday, 0))
+        ORDER BY coalesce(yesterday, 0) + coalesce(today, 0) DESC)
+      FROM intake), '[]'::jsonb),
+    'brands', coalesce((
+      SELECT jsonb_agg(to_jsonb(b) ORDER BY abs(b.d_sold) DESC, b.brand)
+      FROM (SELECT * FROM brands ORDER BY abs(d_sold) DESC, brand LIMIT (SELECT n FROM lim)) b), '[]'::jsonb),
+    'families', coalesce((
+      SELECT jsonb_agg(to_jsonb(f) ORDER BY abs(f.d_sold) DESC, f.brand, f.family_key)
+      FROM (SELECT * FROM families ORDER BY abs(d_sold) DESC, brand, family_key LIMIT (SELECT n FROM lim)) f), '[]'::jsonb)
+  )
+  ) AS _sub(_val);
+  RETURN _res;
 END;
 $function$
 $live$);
@@ -1153,6 +1762,107 @@ END;
 $function$
 $live$);
 
+SELECT pg_temp.swap_definition('public.read_vehicle_taxonomy_fold(uuid)', 'af468e6880e0dc0d8c3d732ca1df5fd3', 'e18f0cdf98b4265980e6937e0d9f2b01', $live$
+CREATE OR REPLACE FUNCTION public.read_vehicle_taxonomy_fold(p_vehicle_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+ SET statement_timeout TO '5s'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+DECLARE _res jsonb;
+BEGIN
+  SELECT _sub._val INTO _res FROM (
+WITH existing(fold) AS MATERIALIZED (
+ WITH existing AS MATERIALIZED (
+ SELECT coalesce((SELECT jsonb_build_object('vehicle_id',q.vehicle_id,'receipt_id',r.id,'receipt',r.receipt,
+  'computed_at',r.computed_at,'last_verified_at',q.last_verified_at,'last_error',q.last_error,
+  'stale',q.next_due_at IS NOT NULL OR q.last_error IS NOT NULL OR q.last_receipt_id IS NULL
+     OR q.generation<>(SELECT generation FROM public.vehicle_taxonomy_replay_state WHERE id)
+     OR v.deleted_at IS NOT NULL OR v.status IS NOT DISTINCT FROM 'merged'
+     OR EXISTS(SELECT 1 FROM public.vehicle_taxonomy_invalidations WHERE vehicle_id=q.vehicle_id)
+     OR row(v.canonical_body_style,v.canonical_vehicle_type) IS DISTINCT FROM row(r.canonical_body_style,r.canonical_vehicle_type),
+  'canonical_columns_match',r.id IS NOT NULL AND row(v.canonical_body_style,v.canonical_vehicle_type) IS NOT DISTINCT FROM row(r.canonical_body_style,r.canonical_vehicle_type),
+  'factory_reference',jsonb_build_object('status',coalesce(work.status,'not_queued'),
+   'reason',work.last_error,'observation_id',o.id,'ingested_at',o.ingested_at,'verified_at',work.completed_at,
+   'supporting_taxonomy_revision_id',o.source_vin_taxonomy_revision_id::text,
+   'receipt',o.structured_data->'vin_reference_receipt','physical_configuration_verified',false,
+   'stale',work.status IS DISTINCT FROM 'done' OR NOT public.vin_reference_result_matches(r.id,o.id)
+    OR NOT public.vin_reference_is_current(r.id) OR q.next_due_at IS NOT NULL OR q.last_error IS NOT NULL
+    OR q.generation<>(SELECT generation FROM public.vehicle_taxonomy_replay_state WHERE id)
+    OR EXISTS(SELECT 1 FROM public.vehicle_taxonomy_invalidations WHERE vehicle_id=q.vehicle_id)))
+ FROM public.vehicle_taxonomy_recompute_queue q LEFT JOIN public.vehicle_taxonomy_revisions r ON r.id=q.last_receipt_id
+ JOIN public.vehicles v ON v.id=q.vehicle_id LEFT JOIN public.vin_reference_intake_queue work ON work.revision_id=r.id
+ LEFT JOIN public.vehicle_observations o ON o.id=work.observation_id WHERE q.vehicle_id=$1),
+ jsonb_build_object('status','not_queued','stale',true)) AS fold),
+ source AS MATERIALIZED (
+  SELECT fold,fold#>'{factory_reference,receipt}' AS receipt,
+   fold#>>'{factory_reference,receipt,fields,DisplacementL}' AS raw_liters FROM existing
+ ), typed AS MATERIALIZED (
+  SELECT *,CASE WHEN receipt#>'{fields,DisplacementL}' IS NOT NULL
+    AND jsonb_typeof(receipt#>'{fields,DisplacementL}')='string'
+    AND length(raw_liters)<=64 AND raw_liters ~ '^[0-9]+(\.[0-9]+)?$'
+    THEN raw_liters::numeric END AS liters FROM source
+ ), property AS MATERIALIZED (
+  SELECT id FROM public.observation_properties
+  WHERE property_key='engine_displacement_l' AND namespace='core' AND deprecated_at IS NULL
+   AND data_type='numeric' AND unit='liters' AND verification_scope='class'
+   AND cardinality='single' AND applies_to_kinds=ARRAY['specification']::public.observation_kind[]
+ )
+ SELECT CASE WHEN NOT fold ? 'factory_reference' THEN fold ELSE
+  jsonb_set(fold,'{factory_reference,property_projections}',
+   CASE WHEN fold#>'{factory_reference,stale}'='false'::jsonb AND liters>0
+    AND receipt->>'role'='factory_reference'
+    AND receipt->>'method'='protected_retained_vin_reference_v1'
+    AND receipt->'physical_configuration_verified'='false'::jsonb
+    AND EXISTS(SELECT 1 FROM property)
+   THEN jsonb_build_object('engine_displacement_l',jsonb_build_object(
+    'property_id',(SELECT id FROM property),'property_key','engine_displacement_l',
+    'value',liters,'data_type','numeric','unit','liters','verification_scope','class',
+    'claim_role','factory_reference','physical_configuration_verified',false,
+    'source_field','DisplacementL','source_value',raw_liters,
+    'source_observation_id',fold#>'{factory_reference,observation_id}',
+    'supporting_taxonomy_revision_id',fold#>'{factory_reference,supporting_taxonomy_revision_id}',
+    'source_sha256',receipt->'source_sha256','source_recorded_at',receipt->'source_recorded_at',
+    'recorded_clock_basis',receipt->'recorded_clock_basis',
+    'ingested_at',fold#>'{factory_reference,ingested_at}'))
+   ELSE '{}'::jsonb END) END FROM typed
+ ), source AS MATERIALIZED (
+  SELECT fold,fold#>'{factory_reference,receipt}' receipt,
+   fold#>>'{factory_reference,receipt,fields,EngineConfiguration}' raw_configuration FROM existing
+ ), property AS MATERIALIZED (
+  SELECT id FROM public.observation_properties WHERE namespace='core'
+   AND property_key='engine_configuration' AND deprecated_at IS NULL
+   AND data_type='string' AND unit IS NULL AND verification_scope='class'
+   AND cardinality='single' AND applies_to_kinds=ARRAY['specification']::public.observation_kind[]
+ )
+ SELECT CASE WHEN NOT fold ? 'factory_reference' THEN fold ELSE
+  jsonb_set(fold,'{factory_reference,property_projections}',
+   coalesce(fold#>'{factory_reference,property_projections}','{}'::jsonb) ||
+   CASE WHEN fold#>'{factory_reference,stale}'='false'::jsonb
+    AND receipt->>'role'='factory_reference' AND receipt->>'method'='protected_retained_vin_reference_v1'
+    AND receipt->'physical_configuration_verified'='false'::jsonb
+    AND jsonb_typeof(receipt#>'{fields,EngineConfiguration}')='string'
+    AND length(raw_configuration)<=500 AND btrim(raw_configuration)<>''
+    AND raw_configuration !~* '^(N/?A|Not Applicable|Not Available|Not Reported|Unknown|0( - Not Applicable)?)$'
+    AND EXISTS(SELECT 1 FROM property)
+   THEN jsonb_build_object('engine_configuration',jsonb_build_object(
+    'property_id',(SELECT id FROM property),'property_key','engine_configuration',
+    'value',raw_configuration,'data_type','string','unit',NULL,'verification_scope','class',
+    'claim_role','factory_reference','physical_configuration_verified',false,
+    'source_field','EngineConfiguration','source_value',raw_configuration,
+    'source_observation_id',fold#>'{factory_reference,observation_id}',
+    'supporting_taxonomy_revision_id',fold#>'{factory_reference,supporting_taxonomy_revision_id}',
+    'source_sha256',receipt->'source_sha256','source_recorded_at',receipt->'source_recorded_at',
+    'recorded_clock_basis',receipt->'recorded_clock_basis','ingested_at',fold#>'{factory_reference,ingested_at}'))
+   ELSE '{}'::jsonb END) END FROM source
+  ) AS _sub(_val);
+  RETURN _res;
+END;
+$function$
+$live$);
+
 SELECT pg_temp.swap_definition('public.reader_lineage(text)', '1833381721264e1fbfa1e971ab9f563b', '2128d6ee68f908b1bca0b52910f4f29d', $live$
 CREATE OR REPLACE FUNCTION public.reader_lineage(p_agent_model text)
  RETURNS text
@@ -1512,6 +2222,101 @@ END;
 $function$
 $live$);
 
+SELECT pg_temp.swap_definition('public.vehicle_axle_type_evidence(uuid)', '298580be78e779eb45df765ade72d929 ffeda59f44187f0842d3f0beeb635ace', '39c2374ed60ab32a484b26b02f78c831', $live$
+CREATE OR REPLACE FUNCTION public.vehicle_axle_type_evidence(p_vehicle_id uuid)
+ RETURNS TABLE(origin text, item_id uuid, image_id uuid, shop text, day date, axle_type text, printed text, method text)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+WITH v AS (
+    SELECT v.id FROM public.vehicles v
+     WHERE v.id = p_vehicle_id AND v.deleted_at IS NULL
+       AND (v.is_public IS TRUE OR auth.role() = 'service_role' OR (auth.uid() IS NOT NULL AND (v.user_id = auth.uid()
+            OR v.owner_id = auth.uid() OR v.uploaded_by = auth.uid() OR public.vehicle_user_has_access(v.id, auth.uid()))))),
+  -- (a) paper: the cheap words test first, then the placement and the line kind on the few lines that name a type.
+  raw AS MATERIALIZED (
+    SELECT i.id AS item_id, r.vendor_name, i.description, i.part_number, i.total_price, i.hours,
+           i.line_date, l.page_date, r.receipt_date, nullif(btrim(i.performer), '') AS performer,
+           public.axle_type_from_words(i.description) AS ty
+      FROM v
+      JOIN public.receipt_vehicle_links l ON l.vehicle_id = v.id AND l.status = 'linked' AND l.retired_at IS NULL
+      JOIN public.receipts r ON r.id = l.receipt_id AND r.is_superseded IS NOT TRUE AND r.duplicate_of IS NULL
+      JOIN public.receipt_items i ON i.receipt_id = r.id
+     WHERE i.description ~* '(posi|limited|lsd|locker|spool|traction|trac.?lok|sure.?grip|safe.?t|true.?trac|open)'
+       AND public.axle_type_from_words(i.description) IS NOT NULL),
+  paper AS (
+    SELECT w.item_id, w.ty,
+           nullif(left(btrim(public.text_redact_contact(w.vendor_name)), 300), '') AS shop,
+           public.axle_printed_words(w.description) AS printed,
+           coalesce(CASE WHEN w.line_date <= current_date + 1 THEN w.line_date END,
+                    CASE WHEN w.page_date <= current_date + 1 THEN w.page_date END,
+                    CASE WHEN w.receipt_date <= current_date + 1 THEN w.receipt_date END) AS day
+      FROM raw w
+      CROSS JOIN LATERAL (
+        SELECT public.receipt_line_kind(w.description, w.part_number, w.total_price, w.hours, w.line_date, w.performer) AS kind
+      ) k
+     WHERE public.receipt_line_system(w.description) = 'axle'
+       AND (k.kind IN ('labor', 'note')
+            OR (k.kind = 'part'
+                AND w.part_number IS NULL AND lower(w.description) ~
+                  '\y(check and repair|repair|rebuild|install(ation)?|replace|swap|convert(ed)?|labor|set ?up|service)\y'))),
+  -- (b) photos: filter extraction_method BEFORE detoasting structured_data via jsonb_path_exists.
+  ph_cand AS MATERIALIZED (
+    SELECT o.id AS obs_id, o.extraction_method, o.observed_at, o.structured_data
+      FROM v
+      JOIN public.vehicle_observations o
+        ON o.vehicle_id = v.id
+       AND o.extraction_method = 'reviewed_image_analysis_v1'
+       AND o.is_superseded IS NOT TRUE
+       AND o.superseded_by IS NULL),
+  ph AS MATERIALIZED (
+    SELECT o.obs_id, o.extraction_method, o.observed_at, w.printed,
+           CASE WHEN w.src = 'text' THEN 0 ELSE 1 END AS rank, w.ty,
+           CASE WHEN o.structured_data->>'image_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                THEN (o.structured_data->>'image_id')::uuid END AS img
+      FROM ph_cand o
+      CROSS JOIN LATERAL (
+        SELECT 'text' AS src, x->>'text' AS printed, public.axle_type_from_words(x->>'text', false) AS ty
+          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(o.structured_data->'text_regions') = 'array' THEN o.structured_data->'text_regions' ELSE '[]'::jsonb END) x
+        UNION ALL
+        SELECT 'label', x->>'label', public.axle_type_from_words(x->>'label', false)
+          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(o.structured_data->'components_seen') = 'array' THEN o.structured_data->'components_seen' ELSE '[]'::jsonb END) x
+         WHERE x->>'label' ~* 'differential|\ydiff\y|axle|rear.?end|carrier'
+      ) w
+     WHERE jsonb_path_exists(o.structured_data, '$ ? (exists($.components_seen[*] ? (@.label like_regex "differential|\bdiff\b|axle|rear.?end|carrier" flag "i")) && (exists($.text_regions[*] ? (@.text like_regex "limited|posi|lsd|locker|spool|traction|trac.?lok|sure.?grip|safe.?t|true.?trac" flag "i")) || exists($.components_seen[*] ? (@.label like_regex "limited|posi|lsd|locker|spool|traction|trac.?lok|sure.?grip|safe.?t|true.?trac" flag "i"))))')
+       AND w.ty IS NOT NULL),
+  one AS (
+    SELECT DISTINCT ON (coalesce(p.img::text, p.obs_id::text), p.ty) p.*
+      FROM ph p ORDER BY coalesce(p.img::text, p.obs_id::text), p.ty, p.rank, p.obs_id)
+  SELECT 'paper', p.item_id, NULL::uuid, p.shop, p.day, p.ty, p.printed, 'receipt_items'
+    FROM paper p
+  UNION ALL
+  -- definer_readers_scan_rules_v1 (20261125234700): the printed words are a text region (rank 0) or a component label
+  -- of a photo reading, so they reach a caller through the worker under the image rule rows: text regions are withheld
+  -- from a caller who is not the photo's uploader, tied or service_role; a label keeps its words, the plate withheld.
+  SELECT CASE WHEN o.rank = 0 THEN 'photo_text' ELSE 'photo_label' END, o.obs_id, o.img, NULL::text,
+         o.observed_at::date, o.ty,
+         public.axle_printed_words(CASE WHEN o.rank = 0 THEN s.d -> 'text_regions' -> 0 ->> 'text'
+                                        ELSE s.d -> 'components_seen' -> 0 ->> 'label' END),
+         o.extraction_method
+    FROM one o
+    CROSS JOIN LATERAL (
+      SELECT public.image_scan_metadata_for_viewer(
+               jsonb_build_object('byok_deep_analysis', CASE WHEN o.rank = 0
+                 THEN jsonb_build_object('text_regions', jsonb_build_array(jsonb_build_object('text', o.printed)))
+                 ELSE jsonb_build_object('components_seen', jsonb_build_array(jsonb_build_object('label', o.printed))) END),
+               (SELECT vi.user_id FROM public.vehicle_images vi WHERE vi.id = o.img), p_vehicle_id,
+               COALESCE((SELECT c.rules FROM public.image_scan_rules_compiled c WHERE c.surface = 'vehicle_images.ai_scan_metadata'),
+                        public.image_scan_rules('vehicle_images.ai_scan_metadata'))) -> 'byok_deep_analysis' AS d) s;
+END;
+$function$
+$live$);
+
 SELECT pg_temp.swap_definition('public.vehicle_facet_containment_map(text[])', 'b14b9c39e28e4558ad45aabf1aa2319d', 'de5555eef18d83f0df53a58510f98309', $live$
 CREATE OR REPLACE FUNCTION public.vehicle_facet_containment_map(p_vals text[])
  RETURNS TABLE(norm0 text, norm text)
@@ -1674,6 +2479,84 @@ BEGIN
   END IF;
   IF cardinality(kept) = 0 THEN RETURN public.vehicle_facet_norm(p_kind, p_value); END IF;
   RETURN lower(array_to_string(kept, ' '));
+END;
+$function$
+$live$);
+
+SELECT pg_temp.swap_definition('public.vehicle_hold(uuid)', '8e3642bcf285f3ef306fee223f344989', '89a17822473aa119a081c3c5b64c538d', $live$
+CREATE OR REPLACE FUNCTION public.vehicle_hold(p_vehicle_id uuid)
+ RETURNS TABLE(statement_id uuid, vehicle_id uuid, sell_event_id uuid, buy_event_id uuid, bought_on date, sold_on date, buy_usd numeric, sell_usd numeric, spend_usd numeric, statement_kind text, witness_class text, brand text, family_key text, method text, index_buy_usd numeric, index_sell_usd numeric, n_buy integer, n_sell integer, counterfactual_usd numeric, hold_cents numeric, hold_cents_low numeric, hold_cents_high numeric, unmeasured_reason text)
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+WITH st AS (
+    SELECT s.* FROM public.reported_spend_statements s
+     WHERE s.vehicle_id = p_vehicle_id AND s.superseded_by IS NULL AND s.spend_scope <> 'task'
+  ), sp AS (
+    SELECT * FROM public.vehicle_resale_spans(p_vehicle_id)
+  ), pap AS (
+    SELECT p.sell_event_id, max(p.papers) AS papers, max(p.paper_usd) AS paper_usd
+      FROM public.vehicle_paper_spend(p_vehicle_id) p GROUP BY p.sell_event_id
+  ), fam AS (
+    SELECT f.brand, f.family_key FROM public.mv_family_sales f WHERE f.vehicle_id = p_vehicle_id
+     ORDER BY f.sale_date DESC NULLS LAST LIMIT 1
+  ), j AS (
+    SELECT st.id, st.vehicle_id, st.sell_event_id, sp.buy_event_id, sp.bought_on, sp.sold_on, sp.buy_usd, sp.sell_usd,
+           st.low_usd, st.statement_kind, st.witness_class, fam.brand, fam.family_key, sp.usable,
+           ib.index_usd AS ib, ie.index_usd AS ie, ib.n AS nb, ie.n AS ne, ie.lo_usd AS ie_lo, ie.hi_usd AS ie_hi, pk.period_kind AS pkind, ib.edge AS edge,
+           EXISTS (SELECT 1 FROM public.family_price_index x WHERE x.brand = fam.brand AND x.family_key = fam.family_key) AS fitted,
+           (st.statement_kind IS DISTINCT FROM 'total' AND pap.papers > 0 AND pap.paper_usd > 0) IS TRUE AS by_papers,
+           pap.paper_usd
+      FROM st
+      LEFT JOIN sp ON sp.sell_event_id = st.sell_event_id AND (st.since_event_id IS NULL OR st.since_event_id = sp.buy_event_id)
+      LEFT JOIN pap ON pap.sell_event_id = st.sell_event_id AND sp.sell_event_id IS NOT NULL
+      LEFT JOIN fam ON true
+      LEFT JOIN LATERAL (SELECT x.period_kind FROM public.family_price_index x
+                          WHERE x.brand = fam.brand AND x.family_key = fam.family_key
+                          ORDER BY (x.period_kind = 'month') DESC LIMIT 1) pk ON true
+      LEFT JOIN LATERAL (SELECT x.*, (sp.bought_on < x.period_start) AS edge FROM public.family_price_index x
+                          WHERE x.brand = fam.brand AND x.family_key = fam.family_key AND x.period_kind = pk.period_kind
+                            AND x.period_start <= sp.bought_on + CASE pk.period_kind WHEN 'month' THEN 31 ELSE 92 END
+                            AND sp.bought_on < (x.period_start + CASE pk.period_kind WHEN 'month' THEN interval '1 month' ELSE interval '3 months' END)::date
+                          ORDER BY x.period_start LIMIT 1) ib ON true
+      LEFT JOIN LATERAL (SELECT x.* FROM public.family_price_index x
+                          WHERE x.brand = fam.brand AND x.family_key = fam.family_key AND x.period_kind = pk.period_kind
+                            AND x.period_start <= sp.sold_on
+                            AND sp.sold_on < (x.period_start + CASE pk.period_kind WHEN 'month' THEN interval '1 month' ELSE interval '3 months' END)::date
+                          ORDER BY x.period_start DESC LIMIT 1) ie ON true
+  ), r AS (
+    SELECT j.*, CASE WHEN j.by_papers THEN j.paper_usd ELSE j.low_usd END AS spend,
+           CASE
+        WHEN j.usable IS NOT TRUE THEN 'no_usable_span'
+        WHEN j.family_key IS NULL THEN 'no_family'
+        WHEN NOT j.fitted THEN 'family_not_fitted'
+        WHEN j.ib IS NULL OR j.ie IS NULL OR j.ib <= 0 THEN 'index_period_missing'
+        WHEN least(j.nb, j.ne) < 12 THEN 'index_thin'
+      END AS reason
+      FROM j
+  )
+  SELECT r.id, r.vehicle_id, r.sell_event_id, r.buy_event_id, r.bought_on, r.sold_on, r.buy_usd, r.sell_usd, r.spend,
+         r.statement_kind, CASE WHEN r.by_papers THEN 'invoices_itemised' ELSE r.witness_class END, r.brand, r.family_key,
+         ('family_price_index_' || coalesce(r.pkind, 'none') || CASE WHEN r.edge THEN '_first_period' ELSE '' END
+            || CASE WHEN r.by_papers THEN '+invoices_itemised' ELSE '' END),
+         r.ib, r.ie, r.nb, r.ne,
+         CASE WHEN r.reason IS NULL THEN round(r.buy_usd * r.ie / r.ib) END,
+         CASE WHEN r.reason IS NULL AND (r.statement_kind = 'total' OR r.by_papers)
+              THEN round(100 * (r.sell_usd - r.buy_usd * r.ie / r.ib) / NULLIF(r.spend, 0)) END,
+         CASE WHEN r.reason IS NULL AND (r.statement_kind = 'total' OR r.by_papers)
+              THEN round(100 * (r.sell_usd - r.buy_usd * r.ie_hi / r.ib) / NULLIF(r.spend, 0)) END,
+         CASE WHEN r.reason IS NULL AND (r.statement_kind = 'total' OR r.by_papers)
+              THEN round(100 * (r.sell_usd - r.buy_usd * r.ie_lo / r.ib) / NULLIF(r.spend, 0)) END,
+         CASE
+           WHEN r.reason IS NOT NULL THEN r.reason
+           WHEN r.statement_kind IS DISTINCT FROM 'total' AND NOT r.by_papers THEN 'spend_not_a_total'
+         END
+    FROM r;
 END;
 $function$
 $live$);
@@ -2257,6 +3140,101 @@ END;
 $function$
 $live$);
 
+SELECT pg_temp.swap_definition('public.vehicle_profile_evidence(uuid)', '07a56673a0f3f34d92f51a7a82569fce', 'a91bf571a65b7bd433321bf0682e1815', $live$
+CREATE OR REPLACE FUNCTION public.vehicle_profile_evidence(p_vehicle_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+ SET "TimeZone" TO 'UTC'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+DECLARE _res jsonb;
+BEGIN
+  SELECT _sub._val INTO _res FROM (
+WITH img AS (
+  SELECT jsonb_build_object(
+    'rows', count(*),
+    'superseded', count(*) FILTER (WHERE vi.is_superseded),
+    'duplicate', count(*) FILTER (WHERE vi.is_duplicate AND NOT coalesce(vi.is_superseded, false)),
+    'gallery_eligible', count(*) FILTER (WHERE public.vehicle_image_gallery_eligible(vi))
+  ) AS j
+  FROM public.vehicle_images_public vi WHERE vi.vehicle_id = p_vehicle_id
+), gate AS (
+  SELECT coalesce(jsonb_object_agg(k, n), '{}'::jsonb) AS j
+  FROM (SELECT coalesce(vision_gate_status::text, 'none') AS k, count(*) AS n
+        FROM public.vehicle_images_public WHERE vehicle_id = p_vehicle_id AND NOT coalesce(is_superseded, false)
+        GROUP BY 1) q
+), pef AS (
+  SELECT field_name, lower(btrim(value)) AS vnorm,
+         count(DISTINCT image_id) AS n_images,
+         max(confidence) AS best_confidence,
+         (array_agg(value ORDER BY confidence DESC))[1] AS value,
+         (array_agg(quote ORDER BY confidence DESC))[1] AS quote,
+         (array_agg(image_id ORDER BY confidence DESC))[1] AS image_id
+  FROM public.photo_extracted_fields
+  WHERE vehicle_id = p_vehicle_id AND field_name NOT LIKE 'core.%'
+  GROUP BY field_name, lower(btrim(value))
+), pef_ranked AS (
+  SELECT *, row_number() OVER (PARTITION BY field_name ORDER BY n_images DESC, best_confidence DESC) AS rk FROM pef
+), ptl AS (
+  SELECT lower(btrim(text)) AS tnorm, (array_agg(text ORDER BY confidence DESC))[1] AS text,
+         count(DISTINCT image_id) AS n_images, max(confidence) AS best_confidence,
+         (array_agg(image_id ORDER BY confidence DESC))[1] AS image_id
+  FROM public.photo_text_lines WHERE vehicle_id = p_vehicle_id AND btrim(text) <> ''
+  GROUP BY lower(btrim(text))
+), ident AS (
+  SELECT kind::text AS kind, value, source_kind::text AS source_kind, source_url, source_image_id, quote,
+         extractor::text AS extractor, confidence, evidence_class::text AS evidence_class, observed_at
+  FROM public.vehicle_identifiers WHERE vehicle_id = p_vehicle_id AND superseded_at IS NULL
+  ORDER BY confidence DESC NULLS LAST, observed_at DESC LIMIT 25
+), fe AS (
+  SELECT field_name, proposed_value AS value, status::text AS status, source_type, source_confidence AS confidence,
+         extracted_at, extraction_context,
+         row_number() OVER (PARTITION BY field_name, proposed_value ORDER BY extracted_at DESC) AS rn
+  FROM public.field_evidence
+  WHERE vehicle_id = p_vehicle_id AND status::text IN ('accepted', 'pending', 'conflicted')
+), obs AS (
+  SELECT coalesce(jsonb_object_agg(k, n), '{}'::jsonb) AS j
+  FROM (SELECT kind::text AS k, count(*) AS n FROM public.vehicle_observations WHERE vehicle_id = p_vehicle_id GROUP BY 1) q
+), tl AS (
+  SELECT jsonb_build_object(
+    'events', count(*),
+    'pending_analysis', count(*) FILTER (WHERE event_type = 'pending_analysis'),
+    'pending_analysis_note', 'event_type pending_analysis is a placeholder written at photo upload; it is not a record of work or an event'
+  ) AS j
+  FROM public.timeline_events WHERE vehicle_id = p_vehicle_id
+)
+SELECT jsonb_build_object(
+  'version', 1,
+  'images', (SELECT j FROM img) || jsonb_build_object('by_gate', (SELECT j FROM gate)),
+  'photo_evidence', jsonb_build_object(
+    'images_with_fields', (SELECT count(DISTINCT image_id) FROM public.photo_extracted_fields WHERE vehicle_id = p_vehicle_id),
+    'images_described', (SELECT count(DISTINCT image_id) FROM public.image_descriptions WHERE vehicle_id = p_vehicle_id),
+    'fields', coalesce((SELECT jsonb_agg(jsonb_build_object(
+        'field', field_name, 'value', value, 'n_images', n_images, 'best_confidence', best_confidence,
+        'quote', quote, 'image_id', image_id) ORDER BY field_name, rk)
+      FROM pef_ranked WHERE rk <= 3), '[]'::jsonb),
+    'text_lines', jsonb_build_object(
+      'distinct', (SELECT count(*) FROM ptl),
+      'top', coalesce((SELECT jsonb_agg(jsonb_build_object('text', text, 'n_images', n_images,
+          'best_confidence', best_confidence, 'image_id', image_id))
+        FROM (SELECT * FROM ptl ORDER BY n_images DESC, best_confidence DESC LIMIT 30) t), '[]'::jsonb))
+  ),
+  'identifiers', coalesce((SELECT jsonb_agg(to_jsonb(i)) FROM ident i), '[]'::jsonb),
+  'field_evidence', coalesce((SELECT jsonb_agg(jsonb_build_object('field', field_name, 'value', value,
+        'status', status, 'source_type', source_type, 'confidence', confidence, 'extracted_at', extracted_at)
+        ORDER BY field_name, extracted_at DESC)
+      FROM (SELECT * FROM fe WHERE rn = 1 ORDER BY field_name, extracted_at DESC LIMIT 80) f), '[]'::jsonb),
+  'observations_by_kind', (SELECT j FROM obs),
+  'timeline', (SELECT j FROM tl)
+)
+  ) AS _sub(_val);
+  RETURN _res;
+END;
+$function$
+$live$);
+
 SELECT pg_temp.swap_definition('public.vehicle_profile_kind_trust(text)', '30908837fe8500a08b63f871c92f2dbb', '2513bf9f35ff1210fddc5c702d6757ab', $live$
 CREATE OR REPLACE FUNCTION public.vehicle_profile_kind_trust(p_kind text)
  RETURNS numeric
@@ -2399,6 +3377,80 @@ END;
 $function$
 $live$);
 
+SELECT pg_temp.swap_definition('public.vehicle_tie_first_hand_evidence(uuid[],uuid)', '8747685f28bda6f315b47c9e64f319d7', 'd3eb3ecc50820ae56da0b71438928a1a', $live$
+CREATE OR REPLACE FUNCTION public.vehicle_tie_first_hand_evidence(p_vehicle_ids uuid[], p_user_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+DECLARE _res jsonb;
+BEGIN
+  SELECT _sub._val INTO _res FROM (
+SELECT coalesce(jsonb_agg(x.e ORDER BY x.e->>'kind', x.e->>'id'), '[]'::jsonb) FROM (
+    SELECT jsonb_build_object('kind', CASE WHEN ov.status = 'approved' THEN 'ownership_verification' ELSE 'title_document_submitted' END,
+             'table', 'ownership_verifications', 'id', ov.id, 'vehicle_id', ov.vehicle_id, 'status', ov.status,
+             'category', ov.verification_category) AS e
+      FROM public.ownership_verifications ov
+     WHERE ov.vehicle_id = ANY (p_vehicle_ids) AND ov.user_id = p_user_id
+       AND ov.status IN ('approved', 'pending', 'documents_uploaded', 'ai_processing', 'human_review')
+    UNION ALL
+    SELECT jsonb_build_object('kind', 'ownership_period', 'table', 'vehicle_ownerships', 'id', o.id, 'vehicle_id', o.vehicle_id,
+             'role', o.role, 'ownership_type', o.ownership_type, 'is_current', o.is_current)
+      FROM public.vehicle_ownerships o
+     WHERE o.vehicle_id = ANY (p_vehicle_ids) AND o.owner_profile_id = p_user_id AND o.superseded_at IS NULL
+    UNION ALL
+    SELECT jsonb_build_object('kind', 'owner_statement', 'table', 'vehicle_observations', 'id', s.id, 'vehicle_id', s.vehicle_id,
+             'speaker_role', s.structured_data->>'speaker_role')
+      FROM public.vehicle_observations s
+     WHERE s.vehicle_id = ANY (p_vehicle_ids) AND s.submitted_by_user_id = p_user_id AND s.is_superseded IS NOT TRUE
+       AND s.extraction_method = 'vehicle_statement_v1' AND s.structured_data->>'speaker_role' IN ('owner', 'previous_owner')
+    UNION ALL
+    SELECT jsonb_build_object('kind', 'owner_correction', 'table', 'vehicle_observations', 'id', s.id, 'vehicle_id', s.vehicle_id,
+             'roles', s.structured_data->'correction'->'relationship'->'roles')
+      FROM public.vehicle_observations s
+     WHERE s.vehicle_id = ANY (p_vehicle_ids) AND s.submitted_by_user_id = p_user_id AND s.is_superseded IS NOT TRUE
+       AND s.extraction_method = 'garage_owner_correction_v1'
+       AND jsonb_typeof(s.structured_data->'correction'->'relationship'->'roles') = 'array'
+       AND s.structured_data->'correction'->'relationship'->'roles' ?| ARRAY['owner_current', 'owner_past', 'transfer_pending', 'consignment']
+       AND (s.structured_data->'correction'->'relationship'->>'ownership_denied') IS DISTINCT FROM 'true'
+    UNION ALL
+    SELECT jsonb_build_object('kind', 'ownership_paper', 'table', 'vehicle_observations', 'id', s.id, 'vehicle_id', s.vehicle_id,
+             'method', s.extraction_method, 'document_type', s.structured_data->>'document_type')
+      FROM public.vehicle_observations s
+     WHERE s.vehicle_id = ANY (p_vehicle_ids) AND s.kind = 'ownership' AND s.is_superseded IS NOT TRUE
+       AND (s.submitted_by_user_id = p_user_id OR s.submitted_by_user_id IS NULL)
+    UNION ALL
+    SELECT jsonb_build_object('kind', 'title_document', 'table', 'vehicle_documents', 'id', d.id, 'vehicle_id', d.vehicle_id,
+             'document_type', d.document_type)
+      FROM public.vehicle_documents d
+     WHERE d.vehicle_id = ANY (p_vehicle_ids) AND d.uploaded_by = p_user_id
+       AND lower(d.document_type) IN ('title', 'title_document', 'registration', 'registration_card', 'bill_of_sale')
+    UNION ALL
+    SELECT jsonb_build_object('kind', 'own_photos', 'table', 'vehicle_images', 'id', min(i.id::text), 'count', count(*),
+             'first_taken', min(i.taken_at), 'last_taken', max(i.taken_at), 'sources', jsonb_agg(DISTINCT i.source))
+      FROM public.vehicle_images i
+     WHERE i.vehicle_id = ANY (p_vehicle_ids) AND i.user_id = p_user_id
+       AND i.is_superseded IS NOT TRUE AND i.is_duplicate IS NOT TRUE
+       AND (coalesce(i.vision_gate_status::text, '') NOT IN ('rejected_misattributed', 'rejected_personal') OR i.user_confirmed_vehicle IS TRUE)
+       AND (i.source IN ('iphoto', 'iphoto_60d', 'ssd_blast', 'capture_relay_ios', 'hd_archive', 'drop-folder', 'dropbox',
+                         'dropbox_import', 'library_recovery', 'photo_auto_sync', 'owner_capture')
+            OR nullif(btrim(coalesce(i.exif_data->>'Make', i.exif_data->>'make', i.exif_data->>'camera_make',
+                                     i.exif_data->'camera'->>'make')), '') IS NOT NULL)
+    HAVING count(*) > 0
+    UNION ALL
+    SELECT jsonb_build_object('kind', 'work_order', 'table', 'work_orders', 'id', w.id, 'vehicle_id', w.vehicle_id,
+             'status', w.status, 'as', CASE WHEN w.customer_id = p_user_id THEN 'customer' ELSE 'quoted_by' END)
+      FROM public.work_orders w
+     WHERE w.vehicle_id = ANY (p_vehicle_ids) AND (w.customer_id = p_user_id OR w.quoted_by = p_user_id)
+  ) x
+  ) AS _sub(_val);
+  RETURN _res;
+END;
+$function$
+$live$);
+
 SELECT pg_temp.swap_definition('public.vehicle_user_has_access(uuid,uuid)', 'bbb8292084730a1a7d6c56a779769267', '5dcc2640758f8820d21e9c3c6d25b92c', $live$
 CREATE OR REPLACE FUNCTION public.vehicle_user_has_access(p_vehicle_id uuid, p_user_id uuid)
  RETURNS boolean
@@ -2433,6 +3485,100 @@ BEGIN
         AND oc.role IN ('owner', 'co_founder', 'board_member', 'manager', 'employee')))
 );
 END
+$function$
+$live$);
+
+SELECT pg_temp.swap_definition('public.verify_vehicle_claim(uuid,text)', 'b098c72d0717fedc91a40f3bc5cc726f', '2314be208154bd3b539b10cd592e86f7', $live$
+CREATE OR REPLACE FUNCTION public.verify_vehicle_claim(p_vehicle_id uuid, p_claim text)
+ RETURNS TABLE(claim_key text, component text, scope text, verdict text, confidence numeric, support_score numeric, contradict_score numeric, supporting jsonb, contradicting jsonb, excluded jsonb, reference jsonb, note text, logic_version text)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+ SET jit TO 'off'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+WITH d AS (
+  SELECT x.* FROM public.vehicle_claim_definitions x
+   WHERE x.claim_key = p_claim OR p_claim ~* x.alias_pattern OR x.label ILIKE '%' || p_claim || '%'
+   ORDER BY (x.claim_key = p_claim) DESC, (x.make ILIKE (SELECT make FROM public.vehicles WHERE id = p_vehicle_id)) DESC NULLS LAST
+   LIMIT 1),
+comps AS (
+  SELECT c.claim_key, c.component, c.scope, c.required, c.set_closed, c.closed_basis, c.ordinal FROM public.vehicle_claim_components c JOIN d USING (claim_key)
+  UNION ALL SELECT d.claim_key, 'claim_mention', 'testimony', false, false, NULL, 99 FROM d),
+ev AS (SELECT e.* FROM d CROSS JOIN LATERAL public.vehicle_claim_evidence_v1(p_vehicle_id, d.claim_key) e),
+keyed AS (  -- one value per independent origin (an image, else the row), per stance
+  SELECT e.component, e.stance, e.independence_key, max(e.effective_confidence) AS c,
+         bool_or(e.origin_kind IN ('stamped_cast', 'vin_plate', 'record', 'document', 'label')) AS hard
+    FROM ev e WHERE e.stance IN ('supports', 'contradicts') AND e.effective_confidence > 0
+   GROUP BY 1, 2, 3),
+agg AS (
+  SELECT c.claim_key, c.component, c.scope, c.required, c.set_closed, c.closed_basis, c.ordinal,
+         round(1 - coalesce(exp(sum(ln(1 - least(k.c, 0.999))) FILTER (WHERE k.stance = 'supports')), 1), 3) AS s,
+         round(1 - coalesce(exp(sum(ln(1 - least(k.c, 0.999))) FILTER (WHERE k.stance = 'contradicts')), 1), 3) AS x,
+         count(*) FILTER (WHERE k.stance = 'supports' AND k.hard) AS n_hard
+    FROM comps c LEFT JOIN keyed k ON k.component = c.component
+   GROUP BY 1, 2, 3, 4, 5, 6, 7),
+comp_v AS (
+  SELECT a.*,
+         CASE WHEN a.s < 0.05 AND a.x < 0.05 THEN 'unknown'
+              WHEN a.s < 0.05 AND a.x >= 0.3 THEN 'contradicts'
+              WHEN a.s < 0.05 THEN 'unknown'
+              WHEN a.x >= 0.05 THEN 'unknown'
+              WHEN a.scope = 'testimony' THEN 'unknown'
+              WHEN a.n_hard >= 2 AND a.s >= 0.8 THEN 'proven'
+              WHEN a.n_hard >= 1 AND a.s >= 0.5 THEN 'likely'
+              ELSE 'unknown' END AS verdict,
+         CASE WHEN a.s < 0.05 AND a.x < 0.05 THEN 'no evidence for this component'
+              WHEN a.s < 0.05 AND a.x >= 0.3 THEN 'contradicting evidence only'
+              WHEN a.s < 0.05 THEN 'only weak contradicting evidence'
+              WHEN a.x >= 0.05 THEN 'conflicting evidence'
+              WHEN a.scope = 'testimony' THEN 'assertions in text are testimony, not proof'
+              WHEN a.n_hard = 0 THEN 'support is narrative only; no stamped, plate, record, label or document origin'
+              ELSE NULL END AS why
+    FROM agg a),
+comp_rows AS (
+  SELECT cv.claim_key, cv.component, cv.scope, cv.verdict,
+         CASE cv.verdict WHEN 'contradicts' THEN cv.x WHEN 'unknown' THEN greatest(cv.s, cv.x) ELSE cv.s END AS confidence,
+         cv.s, cv.x,
+         (SELECT jsonb_agg(jsonb_build_object('table', e.evidence_table, 'id', e.evidence_id, 'reading_id', e.reading_id, 'image_id', e.image_id,
+                  'identifier', e.identifier, 'origin_kind', e.origin_kind, 'confidence', e.effective_confidence, 'reason', e.stance_reason,
+                  'decodes', e.decodes) ORDER BY e.effective_confidence DESC)
+            FROM ev e WHERE e.component = cv.component AND e.stance = 'supports') AS sup,
+         (SELECT jsonb_agg(jsonb_build_object('table', e.evidence_table, 'id', e.evidence_id, 'reading_id', e.reading_id, 'image_id', e.image_id,
+                  'identifier', e.identifier, 'origin_kind', e.origin_kind, 'confidence', e.effective_confidence, 'reason', e.stance_reason,
+                  'decodes', e.decodes) ORDER BY e.effective_confidence DESC)
+            FROM ev e WHERE e.component = cv.component AND e.stance = 'contradicts') AS con,
+         (SELECT jsonb_agg(jsonb_build_object('table', e.evidence_table, 'id', e.evidence_id, 'reading_id', e.reading_id, 'image_id', e.image_id,
+                  'identifier', e.identifier, 'polarity', e.polarity, 'origin_kind', e.origin_kind, 'stance', e.stance, 'reason', e.stance_reason))
+            FROM ev e WHERE e.component = cv.component AND e.stance IN ('excluded', 'neutral')) AS exc,
+         (SELECT jsonb_agg(jsonb_build_object('identifier', s.identifier, 'years', concat_ws('-', s.year_min, s.year_max), 'meaning', s.meaning,
+                  'citation_url', s.citation_url, 'citation_title', s.citation_title, 'citation_locator', s.citation_locator,
+                  'decode_rule_id', s.decode_rule_id) ORDER BY s.identifier, s.year_min)
+            FROM public.spec_reference_identifiers s WHERE s.component = cv.component AND cv.claim_key = ANY (s.claim_keys)) AS ref,
+         concat_ws('; ', cv.why, CASE WHEN cv.set_closed AND cv.verdict = 'contradicts' THEN 'closed set: ' || cv.closed_basis END) AS note,
+         cv.ordinal, cv.required
+    FROM comp_v cv),
+overall AS (
+  SELECT r.claim_key, 'overall:' || r.scope AS component, r.scope,
+         CASE WHEN bool_or(r.verdict = 'contradicts') THEN 'contradicts'
+              WHEN bool_and(r.verdict = 'proven') FILTER (WHERE r.required) THEN 'proven'
+              WHEN bool_and(r.verdict IN ('proven', 'likely')) FILTER (WHERE r.required) THEN 'likely'
+              ELSE 'unknown' END AS verdict,
+         CASE WHEN bool_or(r.verdict = 'contradicts') THEN max(r.confidence) FILTER (WHERE r.verdict = 'contradicts')
+              ELSE min(r.confidence) FILTER (WHERE r.required) END AS confidence,
+         string_agg(r.component || '=' || r.verdict, ', ' ORDER BY r.ordinal) AS note
+    FROM comp_rows r WHERE r.scope IN ('factory_origin', 'installed_hardware')
+   GROUP BY r.claim_key, r.scope)
+SELECT claim_key, component, scope, verdict, round(confidence, 3), s, x, sup, con, exc, ref, note, 'vehicle_claim_verification_v1'
+  FROM (SELECT claim_key, component, scope, verdict, confidence, s, x, sup, con, exc, ref, note, ordinal AS o FROM comp_rows
+        UNION ALL
+        SELECT claim_key, component, scope, verdict, confidence, NULL, NULL, NULL, NULL, NULL, NULL,
+               'components: ' || note, CASE scope WHEN 'factory_origin' THEN 100 ELSE 101 END FROM overall) z
+ ORDER BY o;
+END;
 $function$
 $live$);
 

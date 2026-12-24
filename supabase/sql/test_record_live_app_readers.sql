@@ -3,7 +3,9 @@
 -- The starting state is each function's last migrated definition, taken from the undo file. Checked: a changed function
 -- stops the migration and nothing is written; the migration leaves exactly the recorded definitions; a second run writes
 -- no catalog row; the undo restores the start; and the rewritten functions that need no production tables give the same
--- answers as the migrated ones. The bodies that read production tables are only created here, not run.
+-- answers as the migrated ones. From production's own state it rewrites one function, to restore a comment. Of the bodies that
+-- read production tables, only the axle reader is run here, on made-up rows; the rest are only created, and 12 of them are
+-- checked to hold the migrated query word for word.
 \set ON_ERROR_STOP on
 SELECT current_database() LIKE 'dm_refinement_%' AS disposable \gset
 \if :disposable
@@ -23,6 +25,7 @@ BEGIN
 END $roles$;
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('test.uid', true), '')::uuid $$;
+CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('test.role', true), '') $$;
 CREATE TYPE public.observation_kind AS ENUM ('listing', 'sale_result', 'comment', 'bid', 'specification', 'condition',
   'media', 'splice', 'ownership', 'work_record');
 CREATE TABLE public.vehicle_identity_marks (id uuid);
@@ -42,8 +45,8 @@ CREATE TABLE public.t_main AS
 DO $start$
 DECLARE r record;
 BEGIN
-  IF (SELECT count(*) FROM public.t_live) <> 45 OR (SELECT count(*) FROM public.t_main) <> 44 THEN
-    RAISE EXCEPTION 'expected 45 recorded and 44 earlier definitions, read % and %',
+  IF (SELECT count(*) FROM public.t_live) <> 58 OR (SELECT count(*) FROM public.t_main) <> 57 THEN
+    RAISE EXCEPTION 'expected 58 recorded and 57 earlier definitions, read % and %',
       (SELECT count(*) FROM public.t_live), (SELECT count(*) FROM public.t_main);
   END IF;
   FOR r IN SELECT def FROM public.t_main LOOP EXECUTE r.def; END LOOP;
@@ -89,6 +92,49 @@ DO $check$ BEGIN
               WHERE n.written_by IS DISTINCT FROM r.written_by OR n.def IS DISTINCT FROM r.def) THEN
     RAISE EXCEPTION 'a second run wrote to pg_proc';
   END IF;
+END $check$;
+
+-- 3b. From production's state on 2026-12-24 (every function recorded but the axle reader, which lacks one comment) it
+-- rewrites the axle reader and nothing else, and only comment lines are added to it.
+DO $live$
+DECLARE d text := (SELECT def FROM public.t_live WHERE fn = 'public.vehicle_axle_type_evidence(uuid)');
+BEGIN
+  d := regexp_replace(d, '  -- definer_readers_scan_rules_v1[^\n]*\n(  --[^\n]*\n)*', '');
+  EXECUTE d;
+  IF md5(pg_get_functiondef('public.vehicle_axle_type_evidence(uuid)'::regprocedure)) <> 'ffeda59f44187f0842d3f0beeb635ace' THEN
+    RAISE EXCEPTION 'without its restored comment the axle reader is not production''s definition';
+  END IF;
+END $live$;
+DROP TABLE public.t_recorded;
+CREATE TABLE public.t_recorded AS SELECT * FROM public.t_now;
+\ir ../migrations/20261224235630_record_live_app_readers.sql
+DO $check$ BEGIN
+  IF (SELECT array_agg(fn) FROM public.t_now n JOIN public.t_recorded r USING (fn) WHERE n.written_by IS DISTINCT FROM r.written_by)
+       IS DISTINCT FROM ARRAY['public.vehicle_axle_type_evidence(uuid)']
+     OR EXISTS (SELECT FROM public.t_now n JOIN public.t_live l USING (fn) WHERE n.def IS DISTINCT FROM l.def) THEN
+    RAISE EXCEPTION 'on production''s state it should rewrite the axle reader only';
+  END IF;
+END $check$;
+DROP TABLE public.t_recorded;
+CREATE TABLE public.t_recorded AS SELECT * FROM public.t_now;
+
+-- 3c. These read production tables, so they are not run here. Their migrated query is inside the recorded body word for
+-- word: only the plpgsql wrapper and the plan setting are new.
+DO $check$
+DECLARE r record; n int := 0;
+BEGIN
+  FOR r IN
+    SELECT fn, btrim(regexp_replace(split_part(m.def, '$function$', 2), '\s+', ' ', 'g'), ' ;') AS query,
+           regexp_replace(split_part(l.def, '$function$', 2), '\s+', ' ', 'g') AS body
+      FROM public.t_main m JOIN public.t_live l USING (fn)
+     WHERE fn ~ '^public\.(accounting_activity_runs|get_first_image_batch|held_assets_read|identity_vehicle_relation|image_stage_coverage|keyed_claims_by_part|market_day_over_day|read_vehicle_taxonomy_fold|vehicle_hold|vehicle_profile_evidence|vehicle_tie_first_hand_evidence|verify_vehicle_claim)\('
+  LOOP
+    n := n + 1;
+    IF position(r.query IN r.body) = 0 OR length(r.body) - length(r.query) > 120 THEN
+      RAISE EXCEPTION '% changed more than its wrapper', r.fn;
+    END IF;
+  END LOOP;
+  IF n <> 12 THEN RAISE EXCEPTION 'expected 12 wrapped readers, read %', n; END IF;
 END $check$;
 
 -- 4. Same answers. The migrated versions are loaded beside the live ones, in schema before.
@@ -195,6 +241,78 @@ DO $check$ BEGIN
     RAISE EXCEPTION 'the description reader returned nothing, so the comparison proves nothing';
   END IF;
 END $check$;
+
+-- The axle reader, old and new, over made-up receipts and photo readings. The two word functions are the migrated ones;
+-- the line kind, line system and photo rules are stand-ins that keep every branch reachable.
+\set axle_words `sed -n '/^CREATE OR REPLACE FUNCTION public.axle_type_from_words/,/^\$\$;/p' supabase/migrations/20261120090000_facet_axle_type_from_evidence.sql`
+\set axle_printed `sed -n '/^CREATE OR REPLACE FUNCTION public.axle_printed_words/,/^\$\$;/p' supabase/migrations/20261120090000_facet_axle_type_from_evidence.sql`
+:axle_words
+:axle_printed
+CREATE TABLE public.receipts (id int PRIMARY KEY, vendor_name text, receipt_date date, is_superseded boolean, duplicate_of int);
+CREATE TABLE public.receipt_vehicle_links (vehicle_id uuid, receipt_id int, status text, retired_at timestamptz, page_date date);
+CREATE TABLE public.receipt_items (id uuid DEFAULT gen_random_uuid(), receipt_id int, description text, part_number text,
+  total_price numeric, hours numeric, line_date date, performer text);
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, user_id uuid);
+CREATE TABLE public.image_scan_rules_compiled (surface text, rules text[]);
+ALTER TABLE public.vehicle_observations ADD observed_at timestamptz, ADD is_superseded boolean, ADD superseded_by uuid;
+-- Read by vehicle_user_has_access, empty here.
+CREATE TABLE public.admin_users (user_id uuid, is_active boolean);
+CREATE TABLE public.ownership_verifications (vehicle_id uuid, user_id uuid, status text);
+CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid, user_id uuid, granted_by uuid, is_active boolean, role text);
+CREATE TABLE public.vehicle_contributors (vehicle_id uuid, user_id uuid, status text, role text);
+CREATE TABLE public.organization_vehicles (vehicle_id uuid, organization_id uuid, relationship_type text, status text, linked_by_user_id uuid);
+CREATE TABLE public.organization_contributors (organization_id uuid, user_id uuid, status text, role text);
+CREATE FUNCTION public.image_scan_rules(text) RETURNS text[] LANGUAGE sql STABLE AS $$ SELECT ARRAY['x'] $$;
+CREATE FUNCTION public.image_scan_metadata_for_viewer(m jsonb, p_user uuid, p_vehicle uuid, p_rules text[]) RETURNS jsonb LANGUAGE sql STABLE AS
+  $$ SELECT CASE WHEN p_user = auth.uid() THEN m ELSE m #- '{byok_deep_analysis,text_regions}' END $$;
+CREATE FUNCTION public.receipt_line_system(d text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT CASE WHEN d ~* 'rear|axle|diff' THEN 'axle' END $$;
+CREATE FUNCTION public.receipt_line_kind(d text, pn text, tp numeric, h numeric, ld date, pf text) RETURNS text LANGUAGE sql IMMUTABLE AS
+  $$ SELECT CASE WHEN h > 0 THEN 'labor' WHEN d ~* 'note' THEN 'note' WHEN tp > 0 THEN 'part' END $$;
+
+INSERT INTO public.vehicles (id, is_public, user_id) VALUES
+  ('a0000000-0000-0000-0000-000000000001', true, 'aaaaaaaa-0000-0000-0000-000000000009'),
+  ('a0000000-0000-0000-0000-000000000002', false, 'aaaaaaaa-0000-0000-0000-000000000009');
+INSERT INTO public.receipts SELECT g, 'Shop ' || g, date '2020-01-01' + g, g = 5, CASE WHEN g = 6 THEN 1 END FROM generate_series(1, 8) g;
+INSERT INTO public.receipt_vehicle_links
+  SELECT v.id, g, CASE WHEN g = 7 THEN 'proposed' ELSE 'linked' END, CASE WHEN g = 8 THEN now() END, CASE WHEN g = 2 THEN date '2021-01-01' END
+    FROM generate_series(1, 8) g, public.vehicles v WHERE v.id::text LIKE 'a0000000%';
+INSERT INTO public.receipt_items (receipt_id, description, part_number, total_price, hours, line_date)
+  SELECT g, d, pn, tp, h, ld
+    FROM generate_series(1, 8) g,
+         unnest(ARRAY['repair rear end posi', 'rear end locker', 'note: open diff in rear', 'open rear cover', 'non-posi rear axle',
+                      'limited slip additive', 'install spool in rear axle', 'posi or open diff rear']) d,
+         (VALUES (NULL, 10, NULL, NULL), ('P1', 10, NULL, date '2019-05-05'), (NULL, 10, 2, date '2999-01-01'), (NULL, NULL, NULL, NULL)) x(pn, tp, h, ld);
+INSERT INTO public.vehicle_images SELECT ('b0000000-0000-0000-0000-00000000000' || g)::uuid,
+  CASE WHEN g % 2 = 0 THEN 'aaaaaaaa-0000-0000-0000-000000000009'::uuid END FROM generate_series(1, 9) g;
+INSERT INTO public.vehicle_observations (vehicle_id, kind, extraction_method, observed_at, is_superseded, superseded_by, structured_data) -- ALLOW_RAW_TESTIMONY_WRITE: fixture rows in a disposable database
+  SELECT v.id, 'condition', CASE WHEN k = 8 THEN 'other_method' ELSE 'reviewed_image_analysis_v1' END,
+         timestamptz '2022-02-02' + g * interval '1 day', k = 7, CASE WHEN k = 9 THEN gen_random_uuid() END, jsonb_strip_nulls(jsonb_build_object(
+           'image_id', CASE WHEN g = 9 THEN 'not-an-id' ELSE 'b0000000-0000-0000-0000-00000000000' || (1 + (g + k) % 8) END,
+           'components_seen', c, 'text_regions', x))
+    FROM public.vehicles v, generate_series(1, 9) g, generate_series(1, 9) k,
+         (VALUES ('[{"label": "rear differential"}]'::jsonb), ('[{"label": "diff cover"}]'), ('[{"label": "limited slip differential"}, {"label": "tire"}]'),
+                 ('[{"label": "locker"}]'), ('[{"label": "axle locker"}, {"label": "posi rear end"}]'), ('{"label": "axle"}'), (NULL)) cs(c),
+         (VALUES ('[{"text": "USE LIMITED SLIP DIFF. LUBE ONLY"}]'::jsonb), ('[{"text": "posi"}, {"text": "locker"}]'), ('[{"text": "gear oil"}]'), ('"posi"'), (NULL)) ts(x)
+   WHERE v.id::text LIKE 'a0000000%';
+DO $before$ BEGIN
+  EXECUTE replace((SELECT def FROM public.t_main WHERE fn = 'public.vehicle_axle_type_evidence(uuid)'),
+                  'FUNCTION public.vehicle_axle_type_evidence(', 'FUNCTION before.vehicle_axle_type_evidence(');
+END $before$;
+\set axle_same 'SELECT (SELECT jsonb_agg(to_jsonb(n) ORDER BY to_jsonb(n)::text) FROM public.vehicle_axle_type_evidence(v.id) n), (SELECT jsonb_agg(to_jsonb(o) ORDER BY to_jsonb(o)::text) FROM before.vehicle_axle_type_evidence(v.id) o) FROM public.vehicles v'
+SET test.uid = '';
+SELECT public.t_same('vehicle_axle_type_evidence, signed out', :'axle_same');
+SET test.role = 'service_role';
+SELECT public.t_same('vehicle_axle_type_evidence, service role', :'axle_same');
+SET test.role = '';
+SET test.uid = 'aaaaaaaa-0000-0000-0000-000000000009';
+SELECT public.t_same('vehicle_axle_type_evidence, owner', :'axle_same');
+DO $check$ BEGIN
+  IF (SELECT count(DISTINCT (origin, axle_type)) FROM public.vehicles v, public.vehicle_axle_type_evidence(v.id)) < 6
+     OR (SELECT count(*) FROM public.vehicle_axle_type_evidence('a0000000-0000-0000-0000-000000000002') WHERE printed IS NOT NULL AND origin = 'photo_text') = 0 THEN
+    RAISE EXCEPTION 'the axle rows do not reach every kind of evidence, so the comparison proves little';
+  END IF;
+END $check$;
+SELECT v.is_public, origin, axle_type, count(*) FROM public.vehicles v, public.vehicle_axle_type_evidence(v.id) GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
 
 -- 5. The undo restores the start, and refuses a changed function.
 ALTER FUNCTION public.vehicle_price_facts(uuid[]) SET work_mem = '5MB';
