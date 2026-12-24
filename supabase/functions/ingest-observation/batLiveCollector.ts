@@ -81,7 +81,8 @@ export async function collectBatLive(targets: BatLiveTarget[], io: BatStreamIO, 
     await io.admit(frames, []);
     for (const f of frames) {
       const target = targets.find(t => t.id === f.monitored_auction_id)!;
-      if (f.event === "comment-added") target.last_comment_id = Math.max(target.last_comment_id, Number(f.data.comment?.id || 0));
+      // Only recovery reads on from the last proven comment. A live one says nothing about those missed before it.
+      if (f.event === "comment-added" && f.transport === "missed_comments") target.last_comment_id = Math.max(target.last_comment_id, Number(f.data.comment?.id || 0));
     }
   });
   const enqueue = (target: BatLiveTarget, event: string, data: Record<string, any>, received: string, transport: BatLiveFrame["transport"]) => {

@@ -582,3 +582,33 @@ Deno.test("transient mixed admission preserves one batch without poison fanout o
   assert.deepEqual(calls, [inputs, inputs], "a prior transient status cannot force per-lot admission");
   assert.equal(queue.pending, 0);
 });
+
+Deno.test("a live comment saved before recovery runs does not hide the older comment missed before it", () => withCollectorClock(async () => {
+  const cursor = { ...target, last_comment_id: 99 }, asked: number[] = [], saved = new Set<number>();
+  let reads = 0;
+  const comment = (id: number) => ({ id, type: "comment", content: `c${id}`, timestamp: 1791136816 + id });
+  const socket: any = { readyState: 1, close() { this.readyState = 3; this.onclose?.(); }, send(raw: string) {
+    const f = JSON.parse(raw);
+    if (f.event === "pusher:subscribe") queueMicrotask(() => this.onmessage({ data: JSON.stringify({
+      event: "pusher_internal:subscription_succeeded", channel: f.data.channel, data: {} }) }));
+    if (f.event === "pusher:ping") queueMicrotask(() => this.onmessage({ data: JSON.stringify({ event: "pusher:pong", data: {} }) }));
+  } };
+  await collectBatLive([cursor], {
+    socket: () => { queueMicrotask(() => {
+      socket.onmessage({ data: JSON.stringify({ event: "pusher:connection_established", data: {} }) });
+      socket.onmessage({ data: JSON.stringify({ event: "comment-added", channel: `post;single;${target.post_id}`,
+        data: { post_id: target.post_id, comment: comment(101) } }) });
+    }); return socket; },
+    admit: async frames => { for (const f of frames) if (f.event === "comment-added") saved.add(Number(f.data.comment.id)); },
+    missed: async t => {
+      // The first read fails, as in an outage; the next one runs after 101 is saved.
+      if (++reads === 1) { await new Promise(resolve => setTimeout(resolve, 2000)); throw new Error("source unavailable"); }
+      asked.push(t.last_comment_id);
+      return { comments: [comment(100), comment(101)].filter(c => c.id > t.last_comment_id),
+        metadata: { post_id: target.post_id, current_numeric: 100, count: 1 } };
+    },
+  }, 100000);
+  assert.equal(asked[0], 99, "recovery asks after the last recovered comment, not the last live one");
+  assert.ok(saved.has(100), "the missed comment is saved");
+  assert.equal(cursor.last_comment_id, 101, "recovered comments move the cursor");
+}));

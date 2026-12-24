@@ -252,4 +252,76 @@ DO $$ BEGIN
   ASSERT current_setting('contract.same')='tt','the repaired body lands the same rows as the live one';
 END $$;
 
+-- 7. 20261224235900: only a recovered comment moves the recovery cursor; every other row lands as before.
+-- ALLOW_RAW_TESTIMONY_WRITE: the fixture row below goes to the disposable offline database this file requires.
+CREATE FUNCTION public.hold_lot() RETURNS void LANGUAGE sql AS $$
+  INSERT INTO vehicle_events(vehicle_id,source_platform,source_url,current_price,event_status,ended_at)
+    VALUES('00000000-0000-0000-0000-000000000005','bat','https://bringatrailer.com/listing/2000-toyota-land-cruiser-155',100,'active','2026-10-04T18:01:00Z') $$;
+CREATE FUNCTION public.recovery_cursor() RETURNS bigint LANGUAGE sql AS
+  $$ SELECT coalesce((stream_state->>'last_comment_id')::bigint,0) FROM monitored_auctions $$;
+CREATE FUNCTION public.send_comment(nth integer,via text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT ingest_bat_live_events(jsonb_build_array(x||jsonb_build_object('transport',via)),'[]') FROM (
+    SELECT x FROM fixture_frames,jsonb_array_elements(doc->'frames') x WHERE x->>'native_comment_id' IS NOT NULL
+    ORDER BY (x->>'native_comment_id')::bigint OFFSET nth-1 LIMIT 1) s $$;
+CREATE TABLE public.comment_ids AS SELECT min((x->>'native_comment_id')::bigint) older,max((x->>'native_comment_id')::bigint) newer
+  FROM fixture_frames,jsonb_array_elements(doc->'frames') x WHERE x->>'native_comment_id' IS NOT NULL;
+GRANT EXECUTE ON FUNCTION public.hold_lot(),public.recovery_cursor(),public.send_comment(integer,text) TO service_role;
+GRANT SELECT ON public.comment_ids TO service_role;
+-- The fault, on the body production ran: the newer comment lands live and the cursor passes the older, unsaved one.
+BEGIN; SET LOCAL ROLE service_role;
+DO $$ BEGIN
+  PERFORM hold_lot(); PERFORM send_comment(2,'public_pusher');
+  ASSERT (SELECT older<newer AND recovery_cursor()=newer FROM comment_ids),'the old body skips the unsaved comment';
+END $$;
+ROLLBACK;
+\ir ../migrations/20261224235900_bat_live_recovery_cursor.sql
+\ir ../migrations/20261224235900_bat_live_recovery_cursor.sql
+BEGIN; SET LOCAL ROLE service_role;
+DO $$ DECLARE before_row jsonb; BEGIN
+  PERFORM hold_lot(); PERFORM send_comment(2,'public_pusher');
+  ASSERT recovery_cursor()=0 AND (SELECT count(*)=1 FROM auction_comments),'a live comment lands and leaves the cursor';
+  PERFORM send_comment(2,'direct_html');
+  ASSERT recovery_cursor()=0,'a page read leaves the cursor';
+  PERFORM send_comment(1,'missed_comments');
+  ASSERT (SELECT recovery_cursor()=older FROM comment_ids) AND (SELECT count(*)=2 FROM auction_comments),
+    'the skipped comment is recovered and moves the cursor';
+  SELECT to_jsonb(m)-'stream_state'-'updated_at' INTO before_row FROM monitored_auctions m;
+  ASSERT send_comment(2,'missed_comments')->>'duplicates'='1','the comment that landed live is a duplicate';
+  ASSERT (SELECT recovery_cursor()=newer FROM comment_ids),'a recovered duplicate still moves the cursor';
+  ASSERT (SELECT to_jsonb(m)-'stream_state'-'updated_at'=before_row FROM monitored_auctions m)
+    AND (SELECT count(*)=2 FROM auction_comments),'and changes nothing else';
+  PERFORM send_comment(1,'missed_comments');
+  ASSERT (SELECT recovery_cursor()=newer FROM comment_ids),'the cursor never moves back';
+END $$;
+ROLLBACK;
+BEGIN; SET LOCAL ROLE service_role;
+SELECT landed_rows(false)=:'live_batch'::jsonb AS same_batch \gset
+ROLLBACK;
+BEGIN; SET LOCAL ROLE service_role;
+SELECT landed_rows(true)=:'live_split'::jsonb AS same_split \gset
+ROLLBACK;
+SELECT set_config('contract.same',:'same_batch'||:'same_split',false) AS same \gset
+DO $$ BEGIN ASSERT current_setting('contract.same')='tt','the new body lands the same rows as before'; END $$;
+\ir ../rollbacks/20261224235900_bat_live_recovery_cursor_down.sql
+\ir ../rollbacks/20261224235900_bat_live_recovery_cursor_down.sql
+DO $$ BEGIN
+  ASSERT (SELECT md5(prosrc)='2984020e4ddb4d72864a405d53c43bda' FROM pg_proc WHERE oid='public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),
+    'the undo returns the exact previous body';
+  EXECUTE replace(pg_get_functiondef('public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),'invalid live admission size','another agent edited this');
+END $$;
+\set ON_ERROR_STOP off
+\ir ../migrations/20261224235900_bat_live_recovery_cursor.sql
+SELECT :'LAST_ERROR_MESSAGE' LIKE '%not the body this change was written for%' AS up_refused \gset
+ROLLBACK;
+\ir ../rollbacks/20261224235900_bat_live_recovery_cursor_down.sql
+SELECT :'LAST_ERROR_MESSAGE' LIKE '%not the body this change was written for%' AS down_refused \gset
+ROLLBACK;
+\set ON_ERROR_STOP on
+SELECT set_config('contract.refused',:'up_refused'||:'down_refused',false) AS refused \gset
+DO $$ BEGIN
+  ASSERT current_setting('contract.refused')='tt','an unknown body is refused by both files';
+  ASSERT (SELECT strpos(prosrc,'another agent edited this')>0 FROM pg_proc WHERE oid='public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),
+    'and kept as it is';
+END $$;
+
 SELECT 'bat live relisted-lot fold contract passed' AS result;
