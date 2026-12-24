@@ -24,9 +24,9 @@ import Foundation
             rows.filter { $0.day == day && $0.place.latitude != nil && $0.place.longitude != nil }
         }
         let xmas = MapProgrammeSummary(events:mapped("2026-12-25"),day:"2026-12-25",today:"2026-12-15",evening:false)
-        precondition(xmas.count == 5 && xmas.listings == 5 && xmas.accessibility == "Christmas Day, 5 places on map")
+        precondition(xmas.count == 9 && xmas.listings == 9 && xmas.accessibility == "Christmas Day, 9 places on map")
         let eve = MapProgrammeSummary(events:mapped("2026-12-31"),day:"2026-12-31",today:"2026-12-15",evening:false)
-        precondition(eve.count == 16 && eve.listings == 17 && eve.detail == "16 places on map · 17 listings")
+        precondition(eve.count == 22 && eve.listings == 23 && eve.detail == "22 places on map · 23 listings")
         let room = MapProgrammeSummary(events:[mapped("2026-12-31").first { $0.place.area == "Gustavia" }!],day:"2026-12-31",today:"2026-12-31",evening:true)
         precondition(room.accessibility == "Gustavia · Tonight, 1 place on map")
         precondition(MapProgrammeSummary(events:[],day:portraits[0].day,today:portraits[0].day,evening:false).detail == "No places on this map")
