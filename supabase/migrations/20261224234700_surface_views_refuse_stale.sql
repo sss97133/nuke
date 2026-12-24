@@ -12,6 +12,7 @@
 
 begin;
 set local lock_timeout = '10s';
+set local statement_timeout = '30s';
 
 CREATE OR REPLACE FUNCTION public.agent_work_surfaces_assert_fresh()
 RETURNS boolean

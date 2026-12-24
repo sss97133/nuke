@@ -1,6 +1,7 @@
 -- Reverts 20261224234700_surface_views_refuse_stale: the views answer again from rows of any age.
 begin;
 set local lock_timeout = '10s';
+set local statement_timeout = '30s';
 DROP VIEW IF EXISTS public.v_surface_contention;
 DROP VIEW IF EXISTS public.v_agent_open_work;
 DROP FUNCTION IF EXISTS public.agent_work_surfaces_assert_fresh();
