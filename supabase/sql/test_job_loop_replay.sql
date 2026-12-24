@@ -458,6 +458,8 @@ ALTER TABLE public.work_order_payments ADD COLUMN IF NOT EXISTS amount numeric,
 \ir ../migrations/20261213033608_provider_photo_evidence_grain.sql
 \echo REPLAY 20261213180900_release_photo_clock.sql
 \ir ../migrations/20261213180900_release_photo_clock.sql
+\echo REPLAY 20261224214500_work_order_activity_read_batch.sql
+\ir ../migrations/20261224214500_work_order_activity_read_batch.sql
 \echo REPLAY 20261224235000_work_order_list_row_states.sql
 \ir ../migrations/20261224235000_work_order_list_row_states.sql
 -- Plan check and final state.
