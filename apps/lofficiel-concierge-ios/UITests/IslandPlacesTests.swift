@@ -84,6 +84,10 @@ final class IslandPlacesTests: XCTestCase {
         hotel.tap()
         sleep(3)
         capture("map hotels")
+        app.buttons["map.kind.shop"].firstMatch.tap()
+        sleep(3)
+        XCTAssertTrue(app.buttons["map.kind.shop"].firstMatch.isSelected)
+        capture("map shops")
         app.buttons["map.kind.events"].firstMatch.tap()
         XCTAssertTrue(app.buttons["map.kind.events"].firstMatch.isSelected)
     }
