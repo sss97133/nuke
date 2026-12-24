@@ -1,9 +1,10 @@
 import SwiftUI
 import Supabase
 
-/// The stored comment summary for a vehicle, as `popup_vehicle_intel(p_vehicle_id).comment_intel` serves it: the same
-/// read the web profile's Comment summary card uses. A quote opens its comment in place (author, date, stored text);
-/// the listing address is the small source line. The model's sentiment and market labels are not shown as statuses.
+/// The stored comment summary for a vehicle: its one `comment_discoveries` row, the row `popup_vehicle_intel` serves as
+/// `comment_intel`, read without that function's comparable-sales work. One read feeds this section and the comment
+/// compass. A quote opens its comment in place (author, date, stored text); the listing address is the small source
+/// line. The model's sentiment and market labels are not shown as statuses.
 struct CommentSummary: Decodable {
     struct Quote: Decodable, Identifiable {
         let quote: String
@@ -41,12 +42,36 @@ struct CommentSummary: Decodable {
         }
     }
 
+    struct Insight: Decodable {
+        let text: String
+        private enum Keys: String, CodingKey { case insight }
+        init(from decoder: Decoder) throws {
+            if let s = try? decoder.singleValueContainer().decode(String.self) { text = s; return }
+            let c = try decoder.container(keyedBy: Keys.self)
+            text = (try? c.decode(String.self, forKey: .insight)) ?? ""
+        }
+    }
+
+    struct PriceSentiment: Decodable {
+        let community_view: String?
+        let overall: String?
+        private enum Keys: String, CodingKey { case community_view, overall }
+        init(from decoder: Decoder) throws {
+            // Older summaries hold other keys and types here; an odd one must not cost the page its quotes.
+            let c = try? decoder.container(keyedBy: Keys.self)
+            community_view = try? c?.decode(String.self, forKey: .community_view)
+            overall = try? c?.decode(String.self, forKey: .overall)
+        }
+    }
+
     let comment_count: Int?
     let comments_analyzed: Int?
     let analyzed_at: String?
     let model_used: String?
     let key_quotes: [Quote]?
     let community_concerns: [Concern]?
+    let expert_insights: [Insight]?
+    let price_sentiment: PriceSentiment?
 
     var quotes: [Quote] { (key_quotes ?? []).filter { !$0.quote.isEmpty }.prefix(3).map { $0 } }
     var concerns: [String] { (community_concerns ?? []).map(\.text).filter { !$0.isEmpty }.prefix(3).map { $0 } }
@@ -69,14 +94,34 @@ struct CommentSummary: Decodable {
     }
 }
 
-struct VehicleCommentSummarySection: View {
-    let vehicleId: String
-    @State private var summary: CommentSummary?
+extension CommentSummary {
+    /// The function's own keys, so the row decodes as its `comment_intel` did. Only what the screen shows is asked for.
+    static let columns = "comment_count,model_used,analyzed_at:discovered_at,"
+        + ["key_quotes", "expert_insights", "community_concerns", "price_sentiment", "comments_analyzed"]
+            .map { "\($0):raw_extraction->\($0)" }.joined(separator: ",")
+        + ",vehicles!inner(id)"
 
-    private struct Intel: Decodable { let comment_intel: CommentSummary? }
+    /// The row, or nil when the car has none. A missing row is an answer, not a failure: the function reads this same
+    /// table, so there is nothing for a second call to find. The row policy decides who may read it; the deleted and
+    /// non-vehicle tests are the function's own.
+    static func load(vehicleId: String, client: SupabaseClient = SupabaseService.client) async throws -> CommentSummary? {
+        let rows: [CommentSummary] = try await client
+            .from("comment_discoveries")
+            .select(columns)
+            .eq("vehicle_id", value: vehicleId)
+            .is("vehicles.deleted_at", value: nil)
+            .or("listing_kind.is.null,listing_kind.neq.non_vehicle_item", referencedTable: "vehicles")
+            .limit(1)
+            .execute()
+            .value
+        return rows.first
+    }
+}
+
+struct VehicleCommentSummarySection: View {
+    let summary: CommentSummary?
 
     var body: some View {
-        // A VStack, not a Group: an empty Group holds no view, so its .task would never run.
         VStack(alignment: .leading, spacing: 0) {
             if let summary, !summary.quotes.isEmpty || !summary.concerns.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -101,20 +146,6 @@ struct VehicleCommentSummarySection: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
             }
-        }
-        .task(id: vehicleId) { await load() }
-    }
-
-    private func load() async {
-        do {
-            let intel: Intel? = try await SupabaseService.client
-                .rpc("popup_vehicle_intel", params: ["p_vehicle_id": vehicleId])
-                .execute()
-                .value
-            summary = intel?.comment_intel
-        } catch {
-            summary = nil
-            NSLog("NukeCapture comment summary load failed: %@", String(describing: error))
         }
     }
 }

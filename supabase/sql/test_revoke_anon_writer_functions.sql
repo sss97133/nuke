@@ -2,6 +2,7 @@
 -- Proves the revoke: before it, anon and authenticated may execute all 34 uncalled owner-run functions (Supabase
 -- grants EXECUTE on new public functions to both); after it, neither may, the service role still may, and the four
 -- reviewed public functions keep anon's EXECUTE. A rerun is a no-op, and a signature that no longer exists is skipped.
+-- 20261224235822 later closes one of the four, analyze_organization_data_signals; three stay public.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%'
@@ -67,6 +68,11 @@ SELECT public.t_assert(NOT has_table_privilege('authenticated', 'public.user_org
 SELECT public.t_assert(NOT EXISTS (SELECT FROM unnest(ARRAY['public.vlva_contacts', 'public.vlva_deals', 'public.vlva_vehicles']) v,
     unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) pv
   WHERE has_table_privilege(r, v::regclass, pv)), 'after: the deal views grant anon and authenticated nothing');
+
+\ir ../migrations/20261224235822_org_signals_and_refresh_writers_revoke.sql
+SELECT public.t_assert(public.t_count('anon', true) = 3 AND public.t_count('authenticated', true) = 3
+  AND NOT has_function_privilege('anon', 'public.analyze_organization_data_signals(uuid)', 'EXECUTE')
+  AND public.t_count('service_role', true) = 4, 'after 20261224235822: three reviewed functions stay public, the service role keeps four');
 
 -- 4. A rerun is a no-op, and a signature that no longer exists is skipped.
 DROP FUNCTION public.refresh_equipment_hours();
