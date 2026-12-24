@@ -357,5 +357,6 @@ Deno.test("recovery starts from what recovery proved, never from the newest live
     return (await closingBatTargets(db)).map(t => t.last_comment_id);
   };
   assert.deepEqual(await seed({ last_comment_id: 101, recovered_comment_id: 99 }), [99]);
-  assert.deepEqual(await seed({ last_comment_id: 101 }), [0], "a lot from before the key is read once from the start");
+  assert.deepEqual(await seed({ last_comment_id: 101, recovered_comment_id: 0 }), [0], "nothing recovered yet reads from the start");
+  assert.deepEqual(await seed({ last_comment_id: 101 }), [101], "without the writer's key the reader keeps its old start");
 });
