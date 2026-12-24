@@ -985,6 +985,31 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["map.vessel"].firstMatch.waitForExistence(timeout:6))
         Thread.sleep(forTimeInterval:4)
         capture("The yacht among its neighbours")
+        XCTAssertFalse(app.staticTexts["No places in this area"].exists)
+    }
+
+    func testYachtsWithLittlePublishedStillRead() throws {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launch()
+        let chip = app.buttons["map.yachts"].firstMatch
+        guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
+        chip.tap()
+        XCTAssertTrue(app.buttons["yachts.sort"].firstMatch.waitForExistence(timeout:5))
+        app.swipeUp()
+        for name in ["Moonrise","Blade"] {
+            let row = app.buttons.matching(NSPredicate(format:"label BEGINSWITH[c] %@",name)).firstMatch
+            for _ in 0..<16 where !row.isHittable { app.swipeUp() }
+            guard row.isHittable else { throw XCTSkip(name + " is not around the island") }
+            row.tap()
+            XCTAssertTrue(app.buttons["vessel.map"].firstMatch.waitForExistence(timeout:5))
+            Thread.sleep(forTimeInterval:2)
+            capture(name)
+            app.swipeUp()
+            capture(name + ", below")
+            app.navigationBars.buttons.firstMatch.tap()
+        }
     }
 
     func testVenueMarksSurviveTheYachtLayer() throws {

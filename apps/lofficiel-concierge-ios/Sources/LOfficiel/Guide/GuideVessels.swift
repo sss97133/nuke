@@ -245,7 +245,7 @@ struct VesselSheet: View {
             Section {
                 if let yard = vessel.yard { LabeledContent("Built", value: yard) }
                 if let refit = vessel.refit { LabeledContent("Refit", value: String(refit)) }
-                if let names = vessel.former_names, !names.isEmpty { LabeledContent("Formerly", value: names.joined(separator: ", ")) }
+                if let names = vessel.former_names?.filter({ $0.caseInsensitiveCompare(vessel.title) != .orderedSame }), !names.isEmpty { LabeledContent("Formerly", value: names.joined(separator: ", ")) }
                 if let who = vessel.exterior_designer { LabeledContent("Exterior", value: who) }
                 if let who = vessel.interior_designer { LabeledContent("Interior", value: who) }
                 if let sleeps = vessel.sleeps { LabeledContent("Guests", value: sleeps) }
@@ -364,6 +364,28 @@ struct VesselSheet: View {
     }
 }
 
+/// One yacht in a line: her photograph, size, yard, winters and reported owner.
+struct VesselRow: View {
+    let vessel: IslandVessel
+    var body: some View {
+        HStack(spacing: 12) {
+            Color.secondary.opacity(0.12).frame(width: 72, height: 48)
+                .overlay { CachedAsyncImage(url: vessel.photoURLs.first) { $0.resizable().scaledToFill() } placeholder: {
+                    Image(systemName: vessel.rig == "sail" ? "sailboat" : "ferry").foregroundStyle(.secondary) } }
+                .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vessel.title).font(.headline)
+                Text([vessel.length_m.map { "\(Int($0.rounded())) m" }, vessel.yard].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let line = vessel.seasonsLine { Text(line).font(.caption).foregroundStyle(.secondary) }
+                if let owner = vessel.reported_owner {
+                    Text("\(vessel.ownerLabel) \(owner)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
 /// Every yacht on the map, longest first or by winters here, all or only those for charter.
 struct VesselList: View {
     let vessels: [IslandVessel]
@@ -382,21 +404,7 @@ struct VesselList: View {
         NavigationStack {
             List(rows) { v in
                 NavigationLink(value: v) {
-                    HStack(spacing: 12) {
-                        Color.secondary.opacity(0.12).frame(width: 72, height: 48)
-                            .overlay { CachedAsyncImage(url: v.photoURLs.first) { $0.resizable().scaledToFill() } placeholder: {
-                                Image(systemName: v.rig == "sail" ? "sailboat" : "ferry").foregroundStyle(.secondary) } }
-                            .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(v.title).font(.headline)
-                            Text([v.length_m.map { "\(Int($0.rounded())) m" }, v.yard].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(.secondary)
-                            if let line = v.seasonsLine { Text(line).font(.caption).foregroundStyle(.secondary) }
-                            if let owner = v.reported_owner {
-                                Text("\(v.ownerLabel) \(owner)").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                    VesselRow(vessel: v)
                 }
             }
             .navigationTitle("Yachts around the island")

@@ -57,6 +57,8 @@ struct GuideMap: View {
         guard showsYachts, origin == nil, directory == nil, kind == nil, store.day == store.today else { return [] }
         return live.vessels
     }
+    /// The yacht the map has moved in on, while the map is still close enough to name her.
+    private var close: IslandVessel? { harbourScale ? yachts.first { $0.id == approached } : nil }
     @State private var selection: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -191,6 +193,15 @@ struct GuideMap: View {
                     VStack(alignment:.leading,spacing:0) {
                         if !hasFrame && !mapped.isEmpty {
                             ProgressView().frame(maxWidth:.infinity).padding(.vertical,24)
+                        } else if rows.isEmpty, let close {
+                            Button { vessel = close } label: {
+                                HStack {
+                                    VesselRow(vessel:close)
+                                    Spacer(minLength:8)
+                                    Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                }.padding(.vertical,14).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityIdentifier("map.close")
+                            Divider()
                         } else if rows.isEmpty {
                             emptyList
                         } else {
