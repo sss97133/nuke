@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { md5, fromDigests, formatMarkdown, compare, countArgs, exitCode, formatReport, latestDefinitions, parseMigration } from './function-drift-check.mjs';
+import { md5, fromDigests, formatMarkdown, compare, countArgs, exitCode, formatReport, latestDefinitions, parseMigration, judge, parseAccepted, formatAccepted } from './function-drift-check.mjs';
 
 const M1 = `
 -- CREATE OR REPLACE FUNCTION public.commented_out(a int) RETURNS int AS $$ select 1 $$;
@@ -98,4 +98,64 @@ test('CLI --live-digests --markdown writes the report', () => {
   const r = spawnSync('node', [cli, '--migrations', dir, '--live-digests', f, '--markdown', out], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   assert.match(readFileSync(out, 'utf8'), /Migration defines it, live lacks it: 2/);
+});
+
+// New drift only: judge() and the accepted list.
+const row = (name, body, extra = {}) => ({ name, nargs: 0, args: '', md5: md5(body), ...extra });
+const mk = (name, body) => `CREATE OR REPLACE FUNCTION public.${name}() RETURNS int LANGUAGE sql AS $$${body}$$;`;
+const FILES = [{ file: '1.sql', sql: mk('a', 'one') + '\n' + mk('b', 'one') }];
+const PATCH = { file: '2.sql', sql: "do $x$ begin execute replace(pg_get_functiondef('public.a()'::regprocedure), 'one', 'two'); end $x$;" };
+const h = (s) => md5(s).slice(0, 12);
+const listed = (live, repo = 'one') => new Map([['a()', { live: h(live), repo: h(repo) }]]);
+const run = (rows, { files = FILES, accepted = new Map(), added = [] } = {}) => judge({ rows, files, accepted, added: new Set(added) });
+
+test('listed drift passes; the same function with another digest fails and stays failing', () => {
+  assert.equal(run([row('a', 'old')], { accepted: listed('old') }).fail.length, 0);
+  const r = run([row('a', 'hand edit')], { accepted: listed('old') });
+  assert.deepEqual(r.fail.map((f) => f.key), ['a()']);
+  assert.equal(run([row('a', 'hand edit')], { accepted: r.next }).fail.length, 1);
+});
+
+test('unlisted drift and a function no migration creates both fail; a match passes', () => {
+  assert.equal(run([row('a', 'one'), row('b', 'one')]).fail.length, 0);
+  assert.equal(run([row('a', 'changed'), row('z', 'x')]).fail.length, 2);
+});
+
+test('a newly deployed patch migration explains the change once; the next hand edit fails', () => {
+  const files = [...FILES, PATCH];
+  const r = run([row('a', 'two')], { files, added: ['2.sql'] });
+  assert.equal(r.fail.length, 0);
+  assert.equal(r.patched.length, 1);
+  assert.equal(run([row('a', 'two')], { files, accepted: r.next }).fail.length, 0);
+  assert.equal(run([row('a', 'three')], { files, accepted: r.next }).fail.length, 1);
+  assert.match(run([row('a', 'one')], { files, accepted: r.next }).fail[0].why, /older migration body/);
+  assert.equal(run([row('b', 'two')], { files, added: ['2.sql'] }).fail.length, 1); // the patch names a, not b
+});
+
+test('a migration that redefines a listed function must be what is live', () => {
+  const files = [...FILES, { file: '3.sql', sql: mk('a', 'new') }];
+  assert.equal(run([row('a', 'new')], { files, accepted: listed('old'), added: ['3.sql'] }).fail.length, 0);
+  assert.equal(run([row('a', 'old')], { files, accepted: listed('old'), added: ['3.sql'] }).fail.length, 1);
+});
+
+test('the unescaped BaT pattern fails even when the digest is accepted', () => {
+  assert.equal(run([row('a', 'old', { bat_regex: true })], { accepted: listed('old') }).fail.length, 1);
+  assert.equal(run([row('a', 'old', { bat_text: true })], { accepted: listed('old') }).fail.length, 0);
+});
+
+test('the accepted list round-trips and refuses a bad line; the committed one parses', () => {
+  const sha = 'a'.repeat(40);
+  const back = parseAccepted(formatAccepted(listed('old'), sha));
+  assert.equal(back.commit, sha);
+  assert.deepEqual([...back.map], [...listed('old')]);
+  assert.throws(() => parseAccepted(`# commit ${sha}\na()\tnope\t-\n`));
+  assert.throws(() => parseAccepted('a()\n'));
+  assert.ok(parseAccepted(readFileSync(new URL('./function-drift-accepted.tsv', import.meta.url), 'utf8')).map.size > 0);
+});
+
+test('an empty live read is an error (2), not a clean result', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'drift-')), f = path.join(dir, 'd.json');
+  writeFileSync(f, '[]');
+  const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), 'function-drift-check.mjs');
+  assert.equal(spawnSync('node', [cli, '--live-digests', f, '--write-accepted', path.join(dir, 'o.tsv')], { encoding: 'utf8' }).status, 2);
 });
