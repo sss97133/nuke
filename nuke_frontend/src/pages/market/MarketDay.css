@@ -1,36 +1,43 @@
 /* Today's market: the verdict, the day as it goes by, the last 30 days. Type is the kit's; this file is layout and colour. */
 .market-day {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
-  gap: 8px 24px;
-  align-items: center;
-  padding: 14px 16px 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  padding: clamp(28px, 7vh, 72px) 16px 20px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 .market-day--pending { min-height: 132px; }
-.market-day__read { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.market-day__word { margin: 0; }
+.market-day__read { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; min-width: 0; }
+.market-day__when { color: var(--text-secondary); }
+.market-day__degree { color: var(--text); }
+.market-day__countdown { display: flex; flex-direction: column; align-items: center; gap: 2px; margin-top: clamp(14px, 4vh, 36px); color: var(--text-secondary); }
+.market-day__clock { font: 300 clamp(40px, 9vw, 72px)/1 var(--font-family); letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums; }
+.market-day__word { margin: 0; font: 700 clamp(72px, 19vw, 200px)/0.95 var(--font-family); letter-spacing: -0.045em; color: var(--text); }
 .market-day--up .market-day__word, .market-day--up_slight .market-day__word { color: var(--success); }
 .market-day--down .market-day__word, .market-day--down_slight .market-day__word { color: var(--error); }
 .market-day__basis { color: var(--text-secondary); }
 
-.market-day__day { min-width: 0; }
-.market-day__track { display: block; width: 100%; height: 72px; }
+.market-day__day { min-width: 0; width: 100%; max-width: 980px; margin: 0 auto; }
+.market-day__track { display: block; width: 100%; height: auto; }
+.market-day__usual-label { font: 600 7px var(--font-mono, ui-monospace, monospace); fill: var(--text-secondary); }
+.market-day__dot { stroke: none; fill: currentColor; }
 .market-day__usual { stroke: var(--text-disabled); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 .market-day__line { fill: none; stroke: var(--text); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.market-day__line--up, .market-day__line--up_slight { stroke: var(--success); }
-.market-day__line--down, .market-day__line--down_slight { stroke: var(--error); }
-.market-day__lot { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.market-day__lot--met { stroke: var(--success); }
-.market-day__lot--unmet { stroke: var(--error); }
-.market-day__lot--no_reserve { stroke: var(--text-disabled); }
-.market-day__lot--open, .market-day__lot--open_no_reserve { stroke: var(--border); }
+.market-day__line--up, .market-day__line--up_slight { stroke: var(--success); color: var(--success); }
+.market-day__line--down, .market-day__line--down_slight { stroke: var(--error); color: var(--error); }
+.market-day__lot { stroke-width: 1; vector-effect: non-scaling-stroke; stroke: transparent; }
+.market-day__lot--met { fill: var(--success); background: var(--success); }
+.market-day__lot--unmet { fill: var(--error); background: var(--error); }
+.market-day__lot--no_reserve { fill: var(--text-disabled); background: var(--text-disabled); }
+.market-day__lot--open, .market-day__lot--open_no_reserve { fill: transparent; stroke: var(--text-disabled); box-shadow: inset 0 0 0 1px var(--text-disabled); }
+.market-day__key { display: inline-flex; flex-wrap: wrap; gap: 0 5px; align-items: center; justify-content: center; }
+.market-day__key i { width: 8px; height: 8px; display: inline-block; margin-left: 5px; }
 .market-day__now { stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .market-day__clocks { display: flex; justify-content: space-between; color: var(--text-secondary); }
 
-.market-day__past { grid-column: 1 / -1; display: flex; align-items: center; gap: 3px; color: var(--text-secondary); }
+.market-day__past { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 3px; color: var(--text-secondary); }
 .market-day__square { width: 14px; height: 14px; background: var(--border); flex: none; }
 .market-day__square--up, .market-day__square--up_slight { background: var(--success); }
 .market-day__square--down, .market-day__square--down_slight { background: var(--error); }
@@ -38,7 +45,7 @@
 .market-day__square--up_slight, .market-day__square--down_slight { opacity: 0.6; }
 .market-day__past .k-caption { margin-left: 6px; }
 
-.market-day__next { grid-column: 1 / -1; min-width: 0; }
+.market-day__next { min-width: 0; width: 100%; max-width: 1180px; margin: 0 auto; }
 .market-day__next-head { display: flex; justify-content: space-between; align-items: baseline; color: var(--text-secondary); margin-bottom: 4px; }
 .market-day__next-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); }
 .market-day__lotrow { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 10px 6px 6px; background: var(--surface); color: var(--text); text-decoration: none; min-height: 56px; }
@@ -52,8 +59,13 @@
 @media (max-width: 1100px) { .market-day__next-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 @media (max-width: 640px) {
+  .market-day__clocks { flex-wrap: wrap; }
+  .market-day__key { order: 3; flex-basis: 100%; justify-content: flex-start; }
+  .market-day__lotrow { grid-template-columns: 56px minmax(0, 1fr); }
+  .market-day__lotrow img, .market-day__nophoto { width: 56px; height: 40px; grid-row: span 2; }
+  .market-day__lotnums { grid-column: 2; flex-direction: row; gap: 8px; align-items: baseline; justify-content: flex-start; }
   .market-day__next-list { grid-template-columns: 1fr; }
   .market-day__next-list li:nth-child(n+5) { display: none; }
-  .market-day { grid-template-columns: 1fr; padding: 12px; }
+  .market-day { padding: 28px 12px 16px; }
   .market-day__square { width: 9px; height: 9px; }
 }

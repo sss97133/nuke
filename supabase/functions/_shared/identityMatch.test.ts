@@ -29,6 +29,16 @@ Deno.test('a different make or year is refused', () => {
   equal(identityConflict(bj, { ...bj, year: 1972 })?.startsWith('year'), true);
 });
 
+Deno.test('one name cut in two places is the same car; year and VIN still decide', () => {
+  const a = { year: 1949, make: 'Willys', model: 'Overland Jeepster', vin: null }, b = { year: 1949, make: 'Willys-Overland', model: 'Jeepster', vin: null };
+  equal(identityConflict(a, b), null);
+  equal(identityConflict(b, a), null);
+  equal(identityConflict(a, { ...b, year: 1955 })?.startsWith('year'), true);
+  equal(identityConflict({ ...a, vin: 'VJ312345' }, { ...b, vin: 'VJ354321' })?.startsWith('vin'), true);
+  equal(identityConflict(a, { ...b, model: 'Station Wagon' })?.startsWith('make'), true);
+  equal(identityConflict({ ...a, model: null }, b)?.startsWith('make'), true);
+});
+
 Deno.test('identity fields are fill-only; other fields pass', () => {
   equal(fillOnlyIdentity({ year: 1967, make: 'Chevrolet', model: 'Corvette', vin: 'X1234', color: 'red' }, { year: 1967, make: 'Chevrolet', model: null, vin: null }),
     { model: 'Corvette', vin: 'X1234', color: 'red' });
