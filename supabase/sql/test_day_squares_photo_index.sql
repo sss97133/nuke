@@ -108,7 +108,7 @@ DO $$ BEGIN
 END $$;
 DROP INDEX public.idx_vehicle_images_activity_day;
 
-\ir build_idx_vehicle_images_activity_day.sql
+\ir ../migrations/20261224235925_vehicle_images_activity_day_index.sql
 -- Nor while the index is invalid, as an interrupted concurrent build leaves it. Only that flag differs from the run that applies.
 UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'public.idx_vehicle_images_activity_day'::regclass;
 \set ON_ERROR_STOP off

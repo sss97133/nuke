@@ -13,7 +13,7 @@
 --   the index-only path 396 heap fetches for the same photos, measured on vehicle_images_taken_date (vehicle_id, taken_at)
 -- Write cost: no vehicle_images update is HOT today (0 of 1,103,264 since 2026-12-23), so none is lost. About 0.4% of rows qualify
 -- for the index (115 of 28,528 sampled); 0 of 439 sampled rows updated in the last 32 h did.
--- Order: the index is built first, by hand: supabase/sql/build_idx_vehicle_images_activity_day.sql. This refuses without it.
+-- Order: 20261224235925 builds the index first. This refuses without it.
 -- Refuses a body it was not written from; a replay changes nothing.
 -- Undo: supabase/sql/revert_20261224235930_day_squares_photo_index.sql
 -- Contract: supabase/sql/test_day_squares_photo_index.sql
@@ -43,7 +43,7 @@ BEGIN
   SELECT pg_get_indexdef(i.indexrelid) INTO v_def FROM pg_index i
    WHERE i.indexrelid = to_regclass('public.idx_vehicle_images_activity_day') AND i.indisvalid;
   IF v_def IS NULL OR v_def NOT LIKE '%(vehicle_id, taken_at, vision_gate_status) WHERE (%created_at_fallback%' THEN
-    RAISE EXCEPTION 'idx_vehicle_images_activity_day is missing, invalid or not as intended (%); run supabase/sql/build_idx_vehicle_images_activity_day.sql first', coalesce(v_def, 'none');
+    RAISE EXCEPTION 'idx_vehicle_images_activity_day is missing, invalid or not as intended (%); 20261224235925 must build it first', coalesce(v_def, 'none');
   END IF;
 END $guard$;
 
