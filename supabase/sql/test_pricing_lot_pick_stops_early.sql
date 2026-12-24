@@ -77,13 +77,22 @@ DO $$ BEGIN
     RAISE EXCEPTION 'replay overrode a later pause or budget';
   END IF;
 END $$;
--- First apply over a human hold or another pause: the budget moves, the hold stays.
+-- First apply over a human hold, then over a later governor pause: the budget moves, the pause stays.
 UPDATE public.job_registry SET status = 'paused_by_human', paused_at = '2026-12-24 20:00+00', max_runtime_ms = 45000,
   failure_window = '1 hour';
 \ir ../migrations/20261224233000_pricing_lot_pick_stops_early.sql
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM job_registry WHERE status = 'paused_by_human' AND max_runtime_ms = 30000) THEN
     RAISE EXCEPTION 'a human hold was overridden';
+  END IF;
+END $$;
+
+UPDATE public.job_registry SET status = 'paused_by_governor', paused_at = '2026-12-25 00:00+00', max_runtime_ms = 45000,
+  failure_window = '1 hour';
+\ir ../migrations/20261224233000_pricing_lot_pick_stops_early.sql
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM job_registry WHERE status = 'paused_by_governor' AND max_runtime_ms = 30000) THEN
+    RAISE EXCEPTION 'a later governor pause was resumed';
   END IF;
 END $$;
 
@@ -122,6 +131,21 @@ BEGIN
     RAISE EXCEPTION 'pick % expected %', handed('pricing_v2_score_auction_lots', 50), want; END IF;
   FOR n IN 1..9 LOOP
     IF handed('pricing_v2_score_auction_lots', n) IS DISTINCT FROM want[1:n] THEN RAISE EXCEPTION 'limit % differs', n; END IF;
+  END LOOP;
+END $$;
+ROLLBACK;
+
+-- Every lot on one side at one end time, in shuffled heap order: the limit cuts through the tie by vehicle id.
+BEGIN;
+INSERT INTO vehicles (id) SELECT uid(i) FROM generate_series(1, 40) i;
+DO $$
+DECLARE d interval;
+BEGIN
+  FOREACH d IN ARRAY ARRAY[interval '-3 hours', interval '3 hours'] LOOP
+    DELETE FROM auction_events;
+    INSERT INTO auction_events (vehicle_id, auction_end_date) SELECT uid(i), now() + d FROM generate_series(1, 40) i ORDER BY i * 17 % 41;
+    IF handed('pricing_v2_score_auction_lots', 5) IS DISTINCT FROM ARRAY[uid(1), uid(2), uid(3), uid(4), uid(5)] THEN
+      RAISE EXCEPTION 'tie at the cut (%) picked %', d, handed('pricing_v2_score_auction_lots', 5); END IF;
   END LOOP;
 END $$;
 ROLLBACK;
