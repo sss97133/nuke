@@ -21,17 +21,17 @@ CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS
 
 -- Only the columns the function reads.
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, user_id uuid, year integer, make text, model text, trim text, primary_image_url text,
-  purchase_price numeric, image_count integer, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid);
-CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, vehicle_id uuid, image_url text, source text,
+  purchase_price numeric, image_count integer, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles);
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, vehicle_id uuid REFERENCES public.vehicles, image_url text, source text,
   ai_processing_status text, created_at timestamptz, taken_at timestamptz, is_superseded boolean, vision_gate_status text);
-CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid, user_id uuid, role text, revoked_at timestamptz, is_active boolean);
-CREATE TABLE public.ownership_verifications (vehicle_id uuid, user_id uuid, status text);
-CREATE TABLE public.vehicle_ownerships (vehicle_id uuid, owner_profile_id uuid, is_current boolean);
-CREATE TABLE public.discovered_vehicles (vehicle_id uuid, user_id uuid, is_active boolean, relationship_type text);
-CREATE TABLE public.work_sessions (vehicle_id uuid, user_id uuid, session_date date);
-CREATE TABLE public.vehicle_contributors (vehicle_id uuid, user_id uuid, status text);
-CREATE TABLE public.vehicle_class_price (vehicle_id uuid, value numeric, status text);
-CREATE TABLE public.vehicle_activity (vehicle_id uuid, last_activity_at timestamptz);
+CREATE TABLE public.vehicle_user_permissions (vehicle_id uuid REFERENCES public.vehicles, user_id uuid, role text, revoked_at timestamptz, is_active boolean);
+CREATE TABLE public.ownership_verifications (vehicle_id uuid REFERENCES public.vehicles, user_id uuid, status text);
+CREATE TABLE public.vehicle_ownerships (vehicle_id uuid REFERENCES public.vehicles, owner_profile_id uuid, is_current boolean);
+CREATE TABLE public.discovered_vehicles (vehicle_id uuid REFERENCES public.vehicles, user_id uuid, is_active boolean, relationship_type text);
+CREATE TABLE public.work_sessions (vehicle_id uuid REFERENCES public.vehicles, user_id uuid, session_date date);
+CREATE TABLE public.vehicle_contributors (vehicle_id uuid REFERENCES public.vehicles, user_id uuid, status text);
+CREATE TABLE public.vehicle_class_price (vehicle_id uuid REFERENCES public.vehicles, value numeric, status text);
+CREATE TABLE public.vehicle_activity (vehicle_id uuid REFERENCES public.vehicles, last_activity_at timestamptz);
 CREATE INDEX idx_vehicle_images_user_sync ON public.vehicle_images (user_id) INCLUDE (source, ai_processing_status, vehicle_id, created_at, taken_at);
 CREATE INDEX idx_vehicle_images_created_at ON public.vehicle_images (vehicle_id, created_at DESC);
 -- A stand-in: a hidden photo is a rejected one. What the real gate admits is its own contract.
@@ -44,6 +44,7 @@ CREATE FUNCTION public.u(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT
 INSERT INTO public.vehicles (id, year, make, purchase_price, is_public, deleted_at, merged_into_vehicle_id)
 SELECT public.u(100 + n), 1960 + n, 'car ' || n, 1000 * n, n <> 9, CASE WHEN n = 6 THEN now() END, CASE n WHEN 7 THEN public.u(108) WHEN 14 THEN public.u(107) END
 FROM generate_series(1, 16) n;
+INSERT INTO public.vehicles (id, is_public) SELECT public.u(5000 + n), true FROM generate_series(0, 899) n; -- the cars in other people's photos
 INSERT INTO public.vehicle_images (user_id, vehicle_id, image_url, created_at, is_superseded, vision_gate_status)
 SELECT public.u(who), public.u(100 + car), 'img ' || car || ' ' || days, now() - days * interval '1 day', sup, gate
 FROM (VALUES
@@ -57,9 +58,12 @@ FROM (VALUES
   (1, 9, 5, false, NULL),                                                 -- private vehicle
   (1, 10, 5, false, 'rejected'),                                          -- owned by permission, its only photo hidden
   (1, 11, 5, false, 'rejected'),                                          -- a hidden photo still documents the car
-  (1, 99, 5, false, NULL),                                                -- a vehicle that is gone
   (1, 15, -1, false, NULL)                                                -- a clock ahead of the server
 ) x(who, car, days, sup, gate);
+-- A photo older than the foreign key whose vehicle is gone: production's key is NOT VALID, so such a row can exist.
+ALTER TABLE public.vehicle_images DROP CONSTRAINT vehicle_images_vehicle_id_fkey;
+INSERT INTO public.vehicle_images (user_id, vehicle_id, image_url, created_at, is_superseded) VALUES (public.u(1), public.u(199), 'img 99 5', now() - interval '5 days', false);
+ALTER TABLE public.vehicle_images ADD CONSTRAINT vehicle_images_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles(id) ON DELETE RESTRICT NOT VALID;
 INSERT INTO public.vehicle_images (user_id, vehicle_id, image_url, created_at)
 SELECT public.u(who), NULL, 'loose', now() - n * interval '1 hour' FROM generate_series(1, 300) n, unnest(ARRAY[1, 2]) who;
 -- Other people's photos, so the planner has the reason it has in production to start from the account.
