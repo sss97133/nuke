@@ -540,7 +540,11 @@ export async function loadVehicleImpl({
           }
         }
 
-        vehicleData = { ...data, description: await readVehicleDescription(data.id) };
+        // The car is already here and the database is already slow: show it without its text rather than wait for it.
+        // A merged record only redirects, so it needs no text.
+        const description = mergedTargetOf(data) ? null
+          : await readVehicleDescription(data.id, { client: supabase, waitMs: 2000 });
+        vehicleData = { ...data, description };
       } catch (fallbackError) {
         console.error('[VehicleProfile] Fallback query exception:', fallbackError);
         setVehicle(null);
