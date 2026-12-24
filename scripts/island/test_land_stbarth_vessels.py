@@ -1,7 +1,7 @@
-"""What counts as a fix, and which fixes of a track land."""
+"""What counts as a fix, which fixes of a track land, and what a day was."""
 import unittest
 
-from land_stbarth_vessels import poll_rows, track_rows
+from land_stbarth_vessels import day_rows, merge_days, poll_rows, track_fixes, track_rows
 
 BAY, AWAY = [-62.86, 17.90], [-63.10, 18.03]
 
@@ -32,6 +32,24 @@ class Tracks(unittest.TestCase):
     def test_a_track_that_never_came_lands_nothing(self):
         body = dict(id=1, geometry=dict(coordinates=[AWAY]), properties=dict(times=['2026-12-01T00:00:00Z']))
         self.assertEqual(track_rows(body, 'doc'), [])
+
+
+class Days(unittest.TestCase):
+    def test_one_fix_here_makes_the_island_day_and_no_place_is_kept(self):
+        body = dict(id=1, geometry=dict(coordinates=[AWAY, BAY, AWAY, AWAY]), properties=dict(times=[
+            '2026-12-02T03:00:00Z', '2026-12-02T03:59:00Z', '2026-12-02T04:00:00Z', '2026-12-03T12:00:00Z']))
+        days = day_rows(track_fixes(body), 'doc')
+        self.assertEqual({k[1]: d['state'] for k, d in days.items()},
+                         {'2026-12-01': 'here', '2026-12-02': 'elsewhere', '2026-12-03': 'elsewhere'})
+        self.assertEqual(set(days[1, '2026-12-02']), {'mmsi', 'day', 'state', 'document_id'})
+
+    def test_another_file_can_add_a_day_here_but_never_take_one_back(self):
+        here, away = [(1, '2026-12-01T12:00:00Z', BAY[1], BAY[0])], [(1, '2026-12-01T13:00:00Z', AWAY[1], AWAY[0])]
+        for order in ((here, away), (away, here)):
+            days = {}
+            for fixes in order:
+                merge_days(days, day_rows(fixes, 'doc'))
+            self.assertEqual(days[1, '2026-12-01']['state'], 'here')
 
 
 if __name__ == '__main__':
