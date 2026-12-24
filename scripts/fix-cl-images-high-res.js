@@ -184,7 +184,7 @@ async function processVehicle(vehicleId, vehicleName, discoveryUrl) {
           is_primary: i === 0,
           source: 'craigslist_scrape',
           source_url: listingUrl,
-          taken_at: scrapeData.data?.posted_date || new Date().toISOString()
+          taken_at: scrapeData.data?.posted_date || null
         });
 
       if (insertError) {
