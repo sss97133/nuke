@@ -11,9 +11,10 @@
 -- FIX. The same rows, asked for without the range: 'Infinity' and 'NaN' are named beside the placeholder prices.
 -- (NaN sorts above Infinity, so the old range excluded both; NULL and -Infinity fail ">= 100" either way.)
 --
--- MEASURED, production, read-only, 2026-12-24 21:38Z to 21:41Z (EXPLAIN ANALYZE of the statement, values in place, as anon):
+-- MEASURED, production, read-only, 2026-12-24 21:38Z to 22:04Z (EXPLAIN ANALYZE of the statement, values in place, as anon):
 --   blocks touched   discovery 73,575 to 3,495   projects 80,174 to 12,457   project_leads 84,715 to 17,105
---   cold             projects: over 10 s (cancelled) before; the new one, run straight after it, 3.2 s
+--   cold             discovery, 22:03Z, new first: 0.48 s and 451 blocks read, then the old one 8.4 s and 18,730. The 'newest'
+--                    page it is built from, unchanged here, took 3.3 s and 2,266 blocks just before: about 11.6 to 3.8 s in all
 --   warm             discovery 329 to 147 ms; projects and project_leads about the same as before
 --   answers          old and new in one snapshot are identical: 27, 66 and 83 rows
 --   the price test   agrees on all 77,332 rows, and on NaN, Infinity, -Infinity, NULL and the edges of the range
