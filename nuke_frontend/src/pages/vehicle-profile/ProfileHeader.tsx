@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import ProfileIdentity from './ProfileIdentity';
 import { HeaderPriceClaim } from './HeaderPriceClaim';
+import { cancelledListing } from './cancelledListing';
+import { classifiedAsk, pairedResult, relistedResult } from './relistedResult';
 import { EngineIdentity } from '../../components/common/MakeIdentity';
 import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
 import { zipAreaRequest } from '../../components/map/zipAreaGeometry';
@@ -10,16 +12,16 @@ import { HeaderPopover } from '../../components/vehicle/HeaderPopover';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { getVehicleTitle } from '../../hooks/vehicleTitle';
 import { Masthead, Facet, ClaimView, Text, Rows, Row, formatMeasure, day } from '../../kit';
-import { resolveSourceLogo } from '../../kit/Claim';
+import { resolveSourceLogo } from '../../kit/sourceLogo';
 import type { Claim, ListingState } from '../../kit';
 import type { FacetItem } from '../../kit/types';
 import { supabase } from '../../lib/supabase';
 import { useVehicleProfile } from './VehicleProfileContext';
-import { isAuctionPresentation } from './buildAuctionPulse';
+import { hasLiveAuction } from './buildAuctionPulse';
 import { useProfileDocument } from './profileDocument';
 import { displayPriceLabel, type ListingDisplayContext } from './canonicalDisplayName';
 import ProfileFinancials from './ProfileFinancials';
-import ProfileActivity from './ProfileActivity';
+import ProfileActivity, { ClassifiedEvidence } from './ProfileActivity';
 import { useContributionDays } from './useContributionDays';
 import { useAuctionCommentStats } from '../../hooks/useAuctionComments';
 import type { AuctionPulse } from './types';
@@ -31,6 +33,9 @@ import { formatCurrencyAmount } from '../../utils/currency';
 function headerAmount(price: Claim<number>): string {
   const value = Number(price.value);
   if (price.unit === '') return value.toLocaleString('en-US');
+  if (price.unit === 'GBP' || price.unit === 'EUR') {
+    return formatCurrencyAmount(value, { currency: price.unit, maximumFractionDigits: 2 });
+  }
   // The standard USD measure rounds to whole dollars. Preserve the seller's cents.
   if (price.unit === 'USD' && price.source.kind === 'listing' && price.source.method === 'ask' && !Number.isInteger(value)) {
     return formatCurrencyAmount(value, { currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -77,6 +82,8 @@ export function listingWord(listing: ListingState): string {
   }
 }
 
+const pacificTime = (at: string | number) => new Date(at).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles' });
+
 const HeaderTokenItems = React.lazy(() => import('./HeaderTokenItems'));
 /** The tokens vehicle_facet_items reads (docs/market/VEHICLE_HEADER_FORM_RULES.md, "Facet items"). */
 const TOKEN_DIMENSIONS = new Set(['year', 'make', 'model', 'body_style', 'trim', 'engine', 'transmission', 'drivetrain', 'location']);
@@ -99,6 +106,7 @@ type SaleLotProvenance = {
   videoUrl?: string | null;
   startSeconds?: number | null;
   endSeconds?: number | null;
+  lotPresentation?: boolean;
 };
 
 type LotProvenanceRead = {
@@ -201,17 +209,23 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const isPublicViewer = useIsPublicViewer();
   const { vehicle, auctionPulse, auctionCurrency, galleryFilter, setGalleryFilter, timelineEvents, timelineReadState } = useVehicleProfile();
   const contributionDays = useContributionDays(vehicle?.id);
-  const priceOwnedByLiveStack = isAuctionPresentation(auctionPulse) && !!auctionPulse?.listing_url && ['active', 'live'].includes(auctionPulse.listing_status);
+  const hasLiveStack = hasLiveAuction(auctionPulse);
   const listing = useMemo<ListingDisplayContext | undefined>(() => vehicle ? {
     listingTitle: vehicle.listing_title,
     batListingTitle: vehicle.bat_listing_title,
     description: vehicle.description,
     bodyStyle: vehicle.body_style,
+    color: vehicle.color,
     auctionOutcome: vehicle.auction_outcome,
     reserveStatus: vehicle.reserve_status,
     saleStatus: vehicle.sale_status,
   } : undefined, [vehicle]);
-  const doc = useProfileDocument(vehicle?.id, priceOwnedByLiveStack, listing);
+  // Read the cited price before deciding whether the pulse still owns it.
+  const doc = useProfileDocument(vehicle?.id, false, listing);
+  const close = relistedResult(doc, vehicle, auctionPulse);
+  const paired = hasLiveStack || close ? null : pairedResult(doc, vehicle);
+  const offer = hasLiveStack || paired || close ? null : classifiedAsk(doc, vehicle);
+  const priceOwnedByLiveStack = hasLiveStack && !close;
   const hasLocationToken = doc?.sections.some(section => section.kind === 'strip'
     && (section.facets.some(facet => facet.dimension === 'location') || section.gaps?.some(gap => gap.dimension === 'location')));
   const locationRead = useQuery({
@@ -260,7 +274,8 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   useEffect(() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setListingOpen(false); setZipOpen(false); }, [vehicle?.id]);
   useEffect(() => setLiveOpen(false), [vehicle?.id, auctionPulse?.listing_url, priceOwnedByLiveStack]);
 
-  const masthead = doc?.sections.find(s => s.kind === 'masthead');
+  const head = doc?.sections.find(s => s.kind === 'masthead');
+  const masthead = priceOwnedByLiveStack && head ? { ...head, price: null, priceLabel: null } : head;
   const strip = doc?.sections.find(s => s.kind === 'strip');
   const zipItem = locationRead.data?.find(item => item.key === 'location.map');
   const zipArea = zipItem && zipAreaRequest(zipItem);
@@ -331,7 +346,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     ]);
     const presentations = boundLots.length === 1 && !presentationRes?.error
       ? pickLotPresentations(presentationRes?.data as any[] | null, vehicleId, boundLots[0], episodeKeys) : [];
-    candidates.push(...presentations.map(presentation => ({ lotNumber: boundLots[0], ...presentation })));
+    candidates.push(...presentations.map(presentation => ({ lotNumber: boundLots[0], ...presentation, lotPresentation: true })));
     setLotRead({ vehicleId, lotKey: targetLotKey, readAt, status: failed ? 'failed' : candidates.length ? 'matched' : 'unmatched', candidates });
       } catch {
         if (!cancelled) setLotRead({ vehicleId, lotKey: targetLotKey, readAt, status: 'failed', candidates: [] });
@@ -369,9 +384,9 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     const recording = !lotConflict && !clipConflict ? { url: urls[0] ?? null, startSeconds: starts[0] ?? null, endSeconds: ends[0] ?? null }
       : { url: null, startSeconds: null, endSeconds: null };
     const priceText = headerAmount(base);
-    const sourceLabel = base.source.label ?? 'Auction';
+    const sourceLabel = base.source.label === 'Barrettjackson' ? publicSourceName(base.source.label, fallbackUrl) : base.source.label;
     const searchQuery = [
-      sourceLabel,
+      sourceLabel ?? 'Auction',
       auctionName,
       lotNumber ? `Lot ${lotNumber}` : null,
       title,
@@ -383,11 +398,13 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       ...base,
       source: {
         ...base.source,
+        label: sourceLabel,
         url: fallbackUrl,
         lotNumber,
         auctionName,
         video: base.source.video ?? {
           ...recording,
+          lotPresentation: !!recording.url && clips.some(c => c.lotPresentation),
           lotNumber,
           auctionName,
           title,
@@ -447,26 +464,54 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   </div>;
 
   // One identity string per car, and the live bid cited to the one listing that states it.
+  const cancellation = doc.vehicle_id === vehicle.id && !priceOwnedByLiveStack && !masthead.price && !masthead.listing
+    ? cancelledListing(masthead.header_form, vehicle.listing_url) : null;
+  const listedAs = doc.vehicle_id === vehicle.id && vehicle.listing_kind !== 'non_vehicle_item'
+    ? publicText(masthead.identity?.listedAs) : null;
+  const titleUrl = listedAs && listedAs === listing?.listingTitle?.trim()
+    && /^https:\/\/bringatrailer[.]com\/listing\/[a-z0-9-]+\/?$/.test(vehicle.listing_url ?? '')
+    ? vehicle.listing_url : null;
   const headerTitle = isPublicViewer && vehicle.listing_kind !== 'non_vehicle_item'
-    ? publicIdentity({ ...vehicle, listing_title: publicText((vehicle as { listing_title?: string | null }).listing_title) }) : title;
+    ? publicIdentity(listedAs ? {
+      year: masthead.year, make: masthead.make, model: masthead.model,
+      series: masthead.identity.differentiators.find(token => token.kind === 'series')?.value,
+      trim: masthead.identity.differentiators.find(token => token.kind === 'trim')?.value,
+    } : { ...vehicle, listing_title: publicText(vehicle.listing_title) }) : title;
   const liveBidFact = auctionPulse ? publicFact({ label: 'Current bid', amount: auctionPulse.current_bid, currency: auctionCurrency,
     platform: auctionPulse.platform, sourceUrl: auctionPulse.listing_url, asOf: auctionPulse.source_observed_at ?? null }) : null;
+  // The native closing message supplies both currency and event day. The
+  // vehicle-level price reader can still be citing an earlier transaction.
+  const result = close ?? paired;
+  const bidThenSale = close?.history;
+  const closedPrice = result && priceProjection && <ClaimView linkedRecordingOnly role="measure" label={result.sold ? 'Sold' : 'High bid'}
+    claim={{ ...priceProjection.claim, priceEvent: result.priceEvent }} format={() => priceProjection.priceText}
+    extra={<>
+      <Text role="caption">{paired ? 'Cars & Bids' : 'Bring a Trailer'} · {result.sold ? 'Sold' : 'Reserve not met'} · {close?.currency ?? 'USD'}</Text>
+      {close?.deadline != null && <Text role="caption" as="p">
+        Final deadline · {pacificTime(close.deadline)} PT<br />
+        Result posted · {pacificTime(close.at)} PT
+      </Text>}
+      {close?.resultReport && <a className="k-body k-claim__link" href={close.resultReport} target="_blank" rel="noopener noreferrer">
+        Read the auction result ↗
+      </a>}
+    </>} />;
   const market = (reduced = false) => priceOwnedByLiveStack && auctionPulse ? <React.Suspense fallback={null}><ExternalAuctionSummary
         currentBid={auctionPulse.current_bid} currencyCode={auctionCurrency} endDate={auctionPulse.end_date} listingStatus={auctionPulse.listing_status}
         sourceObservedAt={auctionPulse.source_observed_at}
         citation={isPublicViewer ? liveBidFact?.citation ?? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         sourceName={isPublicViewer ? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         hideAmount={reduced}
-        onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && priceProjection && <HeaderPriceClaim
+        onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && (closedPrice || (priceProjection && <HeaderPriceClaim
         label={displayPriceLabel(masthead.priceLabel, listing) ?? 'Recorded price'}
         vehicleId={vehicle.id}
         claim={priceProjection.claim}
         format={() => priceProjection.priceText}
         extra={<>
+          {offer && <ClassifiedEvidence offer={offer} />}
           {provenanceNote && !isPublicViewer && <Text role="caption">{provenanceNote}</Text>}
           {priceLotId && <PrefetchLink className="k-body" to={`/stacks/order-book/${vehicle.id}?lot=${priceLotId}`}>Open auction stack →</PrefetchLink>}
         </>}
-      />;
+      />));
 
   const trimLabel = masthead.identity?.differentiators?.find(token => token.kind === 'trim')?.value ?? null;
   const lead = vehicle.is_replica === true ? identityLead(masthead.token_items, trimLabel) : null;
@@ -474,7 +519,8 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   return <>
     <div ref={sticky} className="vp-header-sticky">
       <Masthead result={<div className="vp-header-departments">
-        <ProfileActivity vehicleId={vehicle.id} events={timelineEvents ?? []} pulse={auctionPulse} days={contributionDays} readState={timelineReadState}
+        <ProfileActivity offer={offer} trackerClose={close && vehicle.id !== close.car ? close : null}
+          vehicleId={vehicle.id} events={timelineEvents ?? []} pulse={close && auctionPulse ? { ...auctionPulse, listing_status: 'ended' } : auctionPulse} days={contributionDays} readState={timelineReadState}
           open={activityOpen} onToggle={() => { setFinancialOpen(false); setLiveOpen(false); setActiveFacet(null); setListingOpen(false); setZipOpen(false); setActivityOpen(current => !current); }}
           onClose={() => setActivityOpen(false)} boundaryRef={sticky} />
         <ProfileFinancials vehicleId={vehicle.id} market={market()} reducedMarket={market(true)} open={financialOpen}
@@ -486,6 +532,32 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
             ? <ProfileIdentity vehicleId={vehicle.id} compact year={masthead.year ?? vehicle.year} make={masthead.make ?? vehicle.make ?? ''} model={masthead.model!} variants={masthead.identity.differentiators} onExplore={explore} />
             : headerTitle}
         </Text>
+        {close && <Text role="label" as="p" className="vp-header-listing vp-header-result">
+          <a className="vp-header-listing__mark" href={close.url} target="_blank" rel="noopener noreferrer">
+            {bidThenSale ? <>BaT · {day(close.on)} ↗</> : <>{close.sold ? 'Sold' : 'Reserve not met'} · {day(close.on)} · BaT ↗</>}
+          </a>
+          {bidThenSale && <button type="button" className="vp-header-listing__mark vp-header-paired" aria-expanded={listingOpen}
+            aria-haspopup="dialog" aria-label="Sold after auction. Show bid and sale"
+            onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setLiveOpen(false); setZipOpen(false); setListingOpen(current => !current); }}>
+            Sold after auction
+          </button>}
+          {vehicle.id !== close.car && <PrefetchLink className="vp-header-listing__mark" to={`/vehicle/${close.car}`}>Vehicle history →</PrefetchLink>}
+        </Text>}
+        {paired && <Text role="label" as="p" className="vp-header-listing vp-header-result">
+          <a className="vp-header-listing__mark" href={paired.url} target="_blank" rel="noopener noreferrer">
+            {paired.sold ? 'Sold' : 'Reserve not met'} · {day(paired.on)} · C&amp;B ↗
+          </a>
+          <button type="button" className="vp-header-listing__mark vp-header-paired" aria-expanded={listingOpen} aria-haspopup="dialog"
+            aria-label={paired.sold ? 'Earlier bid' : paired.history.length === 1 ? '1 eBay ask' : '2 eBay asks'}
+            onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setLiveOpen(false); setZipOpen(false); setListingOpen(current => !current); }}>
+            {paired.sold ? 'Earlier bid' : <>{paired.history.length} <span>eBay </span>{paired.history.length === 1 ? 'ask' : 'asks'}</>}
+          </button>
+        </Text>}
+        {cancellation && <Text role="label" as="p" className="vp-header-listing">
+          <a className="vp-header-listing__mark" href={cancellation} target="_blank" rel="noopener noreferrer">
+            Auction canceled · Cars &amp; Bids ↗
+          </a>
+        </Text>}
         {masthead.listing && (() => {
           const listing = masthead.listing;
           const venue = LISTING_VENUES[listing.platform] ?? listing.platform;
@@ -501,6 +573,22 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       {liveOpen && priceOwnedByLiveStack && auctionPulse && <HeaderPopover open title="Live auction" width={680} onClose={() => setLiveOpen(false)} dismissBoundaryRef={sticky}>
         <HeaderLiveAuction vehicleId={vehicle.id} pulse={auctionPulse} currency={auctionCurrency} />
       </HeaderPopover>}
+      {listingOpen && close && bidThenSale && <HeaderPopover open title="Bid and sale" width={420}
+        onClose={() => setListingOpen(false)} dismissBoundaryRef={sticky}>
+        <Text role="caption" as="p">Bring a Trailer · {day(close.on)} · Pacific time</Text>
+        {bidThenSale.map(entry => <a key={entry.url} className="vp-header-history k-body" href={entry.url} target="_blank" rel="noopener noreferrer">
+          <span>{pacificTime(entry.at)} · {entry.label}</span>
+          <span>{formatMeasure(entry.amount, 'USD')} ↗</span>
+        </a>)}
+      </HeaderPopover>}
+      {listingOpen && paired && <HeaderPopover open title={paired.sold ? 'Earlier auction' : 'Recorded eBay asks'}
+        width={420} onClose={() => setListingOpen(false)} dismissBoundaryRef={sticky}>
+        <Text role="caption" as="p">{paired.sold ? 'Cars & Bids · Reserve not met' : 'Prices when observed. Availability unconfirmed.'}</Text>
+        {paired.history.map(entry => <a key={entry.url} className="vp-header-history k-body" href={entry.url} target="_blank" rel="noopener noreferrer">
+          <span>{day(entry.on)}</span>
+          <span>{paired.sold ? 'High bid' : 'Asked'} {formatMeasure(entry.amount, 'USD')} ↗</span>
+        </a>)}
+      </HeaderPopover>}
       {listingOpen && masthead.listing && <HeaderPopover open title={LISTING_VENUES[masthead.listing.platform] ?? masthead.listing.platform} width={420} onClose={() => setListingOpen(false)} dismissBoundaryRef={sticky}>
         <Rows title="Listing">
           <Row label="Status">{listingWord(masthead.listing)}</Row>
@@ -514,6 +602,11 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         {masthead.listing.url && <a className="k-body" href={masthead.listing.url} target="_blank" rel="noreferrer">Open on {LISTING_VENUES[masthead.listing.platform] ?? masthead.listing.platform} ↗</a>}
       </HeaderPopover>}
       {activeFacet && <HeaderPopover open onClose={() => setActiveFacet(null)} title={activeFacet.value} width={560} dismissBoundaryRef={sticky}>
+        {listedAs && (activeFacet.dimension === 'make' || activeFacet.dimension === 'model') && <div>
+          <Text role="label">Listing title</Text>
+          {titleUrl ? <a href={titleUrl} className="vp-header-history k-body" target="_blank" rel="noopener noreferrer">{listedAs} ↗</a>
+            : <Text role="body" as="p">{listedAs}</Text>}
+        </div>}
         <React.Suspense fallback={<p role="status">Reading line items…</p>}>
           <HeaderTokenItems key={`${vehicle.id}:${activeFacet.dimension}`} vehicleId={vehicle.id} dimension={activeFacet.dimension} items={masthead.token_items} isReplica={vehicle.is_replica === true} />
         </React.Suspense>

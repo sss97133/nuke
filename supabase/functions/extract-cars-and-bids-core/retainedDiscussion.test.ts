@@ -97,3 +97,12 @@ Deno.test("removed author accounts for one native comment, never a new identity 
     assertThrows(() => readClosedDiscussion({ ...page, html }, a, vin));
   }
 });
+
+Deno.test("a short number is admissible only as a previously cited chassis, never through the VIN path", () => {
+  const capture = { ...s, html: s.html.replace(vin, "554411") };
+  assertThrows(() => readClosedDiscussion(capture, a, "554411"));
+  assertThrows(() => readClosedDiscussion(capture, a, { chassis: "554412" }));
+  assertEquals(readClosedDiscussion(capture, a, { chassis: "554411" }).bids, 2);
+  assertThrows(() => readClosedDiscussion({ ...capture, html: capture.html + "<dt>VIN</dt><dd>554411</dd>" },
+    a, { chassis: "554411" }));
+});

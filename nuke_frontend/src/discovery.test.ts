@@ -295,7 +295,9 @@ describe('discovery faces', () => {
         return Response.json({ resolved: true, price_distribution: { populated: true, median: args.p_year, n: 1 } });
       }
       if (url.includes('/vehicles?')) return Response.json([{ id: VEH, make: 'Sample', model: 'Alpha', year: 1980 }]);
-      if (url.includes('/vehicle_events?')) { eventReads++; return Response.json([]); }
+      // The vehicle route reads vehicle_events twice (sold rows, listing rows);
+      // this checkpoint counts the sold read it has always made.
+      if (url.includes('/vehicle_events?')) { if (url.includes('event_status=eq.sold')) eventReads++; return Response.json([]); }
       return new Response(SHELL);
     }));
 

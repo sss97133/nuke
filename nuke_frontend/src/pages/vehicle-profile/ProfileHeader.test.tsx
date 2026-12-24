@@ -3,6 +3,8 @@ import React, { act } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { classifiedAsk } from './relistedResult';
+import { priceForProfile, type PriceFacts } from './hooks/useVehiclePriceFacts';
 import type { ProfileRead } from './profileDocument';
 const fixture = vi.hoisted(() => ({ vehicle: {} as Record<string, unknown>, pulse: null as Record<string, unknown> | null, read: null as ProfileRead | null,
   auctionRows: [] as any[], eventRows: [] as any[], locationRows: [] as any[], request: vi.fn(), gallery: vi.fn(), mobile: false, publicViewer: false }));
@@ -80,6 +82,37 @@ afterEach(async () => { await act(async () => root.unmount()); client.clear(); h
 const render = async () => { await act(async () => root.render(<QueryClientProvider client={client}><ProfileHeader priceLotId="lot-1" /></QueryClientProvider>));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); };
 const renderLoaded = render;
+
+it('shows the original listing title and its source when the make or model opens', async () => {
+  const title = 'Original-Owner 1966 Ford Mustang';
+  const url = 'https://bringatrailer.com/listing/1966-ford-mustang-9';
+  fixture.vehicle.listing_title = title;
+  fixture.vehicle.listing_url = url;
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  await render();
+  const heading = host.querySelector('h1')!;
+  expect(heading.getAttribute('aria-label')).toBe('1966 Ford Mustang');
+  expect(heading.textContent).not.toContain('Original-Owner');
+  for (const field of ['Ford', 'Mustang']) {
+    const button = heading.querySelector(`button[aria-label="Explore ${field} in this profile"]`) as HTMLButtonElement;
+    expect(button).not.toBeNull();
+    await act(async () => button.click());
+    const detail = document.querySelector('[role="dialog"]')!;
+    expect(detail.textContent).toContain('Listing title');
+    expect(detail.textContent).toContain(title);
+    expect(detail.querySelector('a')?.getAttribute('href')).toBe(url);
+    expect(detail.querySelector('[data-dimension]')?.getAttribute('data-dimension')).toBe(field === 'Ford' ? 'make' : 'model');
+    await act(async () => button.click());
+  }
+  fixture.vehicle.listing_url = 'https://bringatrailer.com.example.invalid/listing/other';
+  await render();
+  await act(async () => (heading.querySelector('button[aria-label="Explore Ford in this profile"]') as HTMLButtonElement).click());
+  const detail = document.querySelector('[role="dialog"]')!;
+  expect(detail.textContent).toContain(title);
+  expect(detail.querySelector('a')).toBeNull();
+});
+
 const openPrice = () => act(() => (host.querySelector('.k-masthead__result button.k-claim__value') as HTMLButtonElement).click());
 it('opens the replica marker on the existing cited trim items', async () => {
   fixture.vehicle = { id: 'v-1', year: 1973, make: 'Pontiac', model: 'Firebird', trim: 'TRANS AM', is_replica: true, listing_kind: 'vehicle' };
@@ -104,9 +137,519 @@ function priceSource(vehicleId: string, url: string | null) {
   if (masthead.kind === 'masthead' && masthead.price) { masthead.price.source.url = url; masthead.price.observed_at = null; }
   fixture.read = read;
 }
+function classifiedFixture(removed: boolean) {
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88111';
+  const url = 'https://www.craigslist.org/view/d/example-car/AaBb123';
+  const first = { id: 'a0b14222-7d82-4a46-9eb3-4629c8b88112', observed_at: '2026-09-11T13:15:00Z', amount: 4000 };
+  const old = { id: 'a0b14222-7d82-4a46-9eb3-4629c8b88113', observed_at: '2026-09-03T19:00:00Z', amount: 6500 };
+  const checked_at = '2026-09-12T19:00:00Z';
+  priceSource(car, url);
+  fixture.vehicle.listing_url = url.replace('www.', '');
+  fixture.publicViewer = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead') throw Error('missing fixture');
+  head.priceLabel = (removed ? 'Last ask' : 'Asking') + ' · currency unrecorded';
+  head.price = { value: first.amount, unit: '', observed_at: first.observed_at, trust: 0.5,
+    source: { kind: 'listing', method: 'ask', url, id: first.id, label: 'CRAIGSLIST' },
+    qualification: removed ? { role: 'Last observed ask', limitation: 'The ad was removed. Sale outcome unknown.' } : null };
+  const form = { kind: 'classified_ask', method: 'craigslist_ask_v1', vehicle_id: car, url, post_id: '9123456789',
+    event_id: 'a0b14222-7d82-4a46-9eb3-4629c8b88114', checked_at, status: removed ? 'removed' : 'seen',
+    http_status: removed ? 410 : null, reports: [first, old] };
+  head.header_form = form;
+  return { car, head, form };
+}
+
+it.each([true, false])('opens the dated Craigslist reports and keeps the amount separate from the page check (removed %s)', async removed => {
+  const { car, form } = classifiedFixture(removed);
+  const fact = { vehicle_id: car, price_kind: 'ask', price_amount: 4000, source_url: fixture.vehicle.listing_url,
+    platform: 'craigslist', outcome: 'for_sale', price_as_of: '2026-09-01T04:00:00Z' } as PriceFacts;
+  const qualified = priceForProfile(fact, fixture.read);
+  if (removed) expect(qualified).toBeNull();
+  else expect(qualified?.price_as_of).toBe(form.reports[0].observed_at);
+  expect(priceForProfile({ ...fact, price_amount: 6500 }, fixture.read)).toBeNull();
+  expect(priceForProfile({ ...fact, price_kind: 'sold' }, fixture.read)?.price_kind).toBe('sold');
+  await render();
+  const button = host.querySelector<HTMLButtonElement>('.vp-profile-activity')!;
+  expect(button.textContent).toContain(removed ? 'Ad gone by' : 'Price history · 2');
+  await act(async () => button.click());
+  const history = document.body.querySelector('.vp-ask-history')!;
+  expect(history.querySelector('a')?.href).toBe(form.url);
+  expect(history.querySelector('p time')?.getAttribute('dateTime')).toBe(form.checked_at);
+  expect(history.textContent?.includes('Sale outcome unknown')).toBe(removed);
+  expect(Array.from(history.querySelectorAll('li strong')).map(el => el.textContent)).toEqual(['4,000', '6,500']);
+  expect(history.querySelector('li time')?.getAttribute('dateTime')).toBe(form.reports[0].observed_at);
+  await act(async () => button.click());
+  await openPrice();
+  expect(document.body.querySelector('.vp-ask-history')?.textContent).toContain('6,500');
+  expect(document.body.textContent).not.toContain('$4,000');
+});
+
+it.each([true, false])('shows USD only for a dated ask with its own unit receipt (removed %s)', async removed => {
+  const { car, head, form } = classifiedFixture(removed);
+  const proof = 'a0b14222-7d82-4a46-9eb3-4629c8b88121';
+  head.price!.unit = 'USD';
+  head.priceLabel = removed ? 'Last ask' : 'Asking';
+  Object.assign(form.reports[0], { unit: 'USD', unit_observation_id: proof });
+  const result = classifiedAsk(fixture.read, { id: car, listing_url: form.url });
+  expect(result?.reports.map(r => r.unitObservation)).toEqual([proof, null]);
+  expect(result?.removed).toBe(removed);
+  await render();
+  expect(host.querySelector('.vp-header-sticky')?.textContent).toContain('$4,000');
+  await openPrice();
+  const panel = document.body.querySelector('.vp-ask-history')!;
+  expect(Array.from(panel.querySelectorAll('li strong')).map(el => el.textContent)).toEqual(['$4,000', '6,500']);
+  expect(panel.textContent?.includes('Sale outcome unknown')).toBe(removed);
+  expect(panel.textContent).toContain('USD');
+});
+
+it('requires a separate currency receipt on each dollar amount, including in the headline', () => {
+  const { car, head, form } = classifiedFixture(false);
+  const subject = { id: car, listing_url: form.url };
+  const proof = 'a0b14222-7d82-4a46-9eb3-4629c8b88121';
+  const unit = { unit: 'USD', unit_observation_id: proof };
+  const [first, earlier] = form.reports;
+  head.header_form = { ...form, reports: [first, { ...earlier, ...unit }] };
+  expect(classifiedAsk(fixture.read, subject)?.reports.map(r => r.unitObservation)).toEqual([null, proof]);
+  head.price!.unit = 'USD';
+  head.priceLabel = 'Asking';
+  expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  for (const change of [{ unit: 'USD' }, { unit_observation_id: proof }, { ...unit, unit: 'CAD' },
+    { ...unit, unit_observation_id: earlier.id }, { ...unit, unit_observation_id: first.id }]) {
+    head.header_form = { ...form, reports: [{ ...first, ...change }, earlier] };
+    expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  }
+  head.header_form = { ...form, reports: [{ ...first, ...unit }, { ...earlier, ...unit }] };
+  expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  head.header_form = { ...form, reports: [{ ...first, ...unit }, earlier] };
+  head.priceLabel = 'Asking · currency unrecorded';
+  expect(classifiedAsk(fixture.read, subject)).toBeNull();
+});
+
+it('rejects a different subject, stale price, borrowed date, wrong report or ambiguous removal', () => {
+  const { car, head, form } = classifiedFixture(true);
+  const subject = { id: car, listing_url: form.url.replace('www.', '') };
+  for (const change of [{ vehicle_id: 'other' }, { post_id: 'text' }, { url: form.url.toLowerCase() },
+    { http_status: 503 }, { status: 'seen' }, { checked_at: 'invalid' }, { checked_at: '2028-01-02T18:00:00Z' },
+    { checked_at: form.reports[0].observed_at }, { reports: [form.reports[0], form.reports[0]] },
+    { reports: [{ ...form.reports[0], amount: 3999 }] }, { reports: [form.reports[1]] }]) {
+    head.header_form = { ...form, ...change };
+    expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  }
+  head.header_form = form;
+  expect(classifiedAsk(fixture.read, { ...subject, listing_url: form.url.toLowerCase() })).toBeNull();
+  expect(classifiedAsk(fixture.read, subject)?.removed).toBe(true);
+});
+
 const auction = (source_url = 'https://bringatrailer.com/listing/x', extra = {}) => ({ vehicle_id: 'v-1', source_url,
   lot_number: 'EXACT-LOT', auction_end_date: '2025-02-03T04:05:06Z', broadcast_video_url: 'https://www.youtube.com/watch?v=exact_video',
   broadcast_timestamp_start: 125, broadcast_timestamp_end: 180, ...extra });
+
+it.each([true, false])('keeps a C&B result separate from the other dated prices (sold %s)', async sold => {
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  const url = 'https://carsandbids.com/auctions/3BCdEFgH/1966-example';
+  const prior = 'https://carsandbids.com/auctions/2xCdEFgH/1966-example';
+  const current = 'https://www.ebay.com/itm/999999999997';
+  const first = 'https://www.ebay.com/itm/999999999996';
+  const at = '2026-09-22T01:14:00+00:00';
+  priceSource(car, url);
+  fixture.vehicle.listing_url = sold ? prior : first.replace('www.', '');
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a price');
+  const reported = sold ? 'sold' : 'reserve_not_met';
+  const state = { key: 'auction_state', origin: 'carsandbids_snapshot', status: 'source_reported',
+    value: { reported, result_kind: reported, at, on: '2026-09-21', amount: 24000, currency: 'USD' },
+    action: { kind: 'source_listing', url } };
+  const entry = (link: string, amount: number, on: string, appearance_id: string) => ({
+    key: sold ? 'earlier_bid' : 'observed_ask', origin: sold ? 'cars_and_bids' : 'ebay_motors', status: 'source_reported',
+    appearance_id, action: { kind: 'source_listing', url: link },
+    value: { reported: sold ? 'reserve_not_met' : 'buy_it_now', at: on + 'T20:00:00Z', on, amount, currency: 'USD' },
+  });
+  const a = entry(sold ? prior : first, sold ? 16500 : 38000, '2026-07-14', '12341234-0000-4000-8000-000000000001');
+  const b = entry(current, 34000, '2026-10-12', '12341234-0000-4000-8000-000000000002');
+  const form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only',
+    appearance_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88112',
+    evidence: { source_url: url, source_listing_id: '3BCdEFgH', vehicle_id: car,
+      observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88113', auction_event_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88114',
+      source_checked_at: '2026-10-12T23:11:03.234Z' },
+    items: sold ? [state, a] : [state, b, a],
+  };
+  head.header_form = form;
+  head.priceLabel = sold ? 'Last recorded sale' : 'High bid';
+  head.price.source = { kind: 'listing', method: sold ? 'sold' : 'bid', url, label: 'Cars & Bids' };
+  head.price.observed_at = at;
+  await render();
+  expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
+  expect(host.textContent).toContain((sold ? 'Sold' : 'Reserve not met') + ' · Sep 21, 2026');
+  const trigger = host.querySelector<HTMLButtonElement>('.vp-header-result button')!;
+  expect(trigger.textContent).toBe(sold ? 'Earlier bid' : '2 eBay asks');
+  await act(async () => trigger.click());
+  const links = Array.from(document.body.querySelectorAll('.vp-header-history'));
+  expect(links.map(l => l.getAttribute('href'))).toEqual(sold ? [prior] : [current, first]);
+  expect(links[0].textContent).toContain(sold ? 'High bid $16,500' : 'Asked $34,000');
+  expect(links[0].textContent).toContain(sold ? 'Jul 14, 2026' : 'Oct 12, 2026');
+  await act(async () => trigger.click());
+  await openPrice();
+  expect(document.body.textContent).toContain('Cars & Bids · ' + (sold ? 'Sold' : 'Reserve not met') + ' · USD');
+  expect(document.body.textContent).not.toContain('Watch sale moment');
+  await openPrice();
+  if (!sold) {
+    head.header_form = { ...form, items: [state, a] };
+    await render();
+    expect(host.querySelector('.vp-header-result button')?.textContent).toBe('1 eBay ask');
+  }
+  for (const change of [
+    { ...form, evidence: { ...form.evidence, source_checked_at: '2031-02-04T11:19:00Z' } },
+    { ...form, evidence: { ...form.evidence, vehicle_id: form.appearance_id } },
+    { ...form, items: [state, a, a] }, { ...form, items: [state, a, b] },
+    { ...form, items: [state, { ...a, action: { ...a.action, url: 'https://example.test/other' } }] },
+    { ...form, items: [state, { ...a, value: { ...a.value, on: '2025-01-03' } }] },
+    { ...form, items: [state, { ...a, value: { ...a.value, amount: -3200 } }] },
+    { ...form, items: [{ ...state, value: { ...state.value, amount: 23 } }, a] },
+    { ...form, items: [{ ...state, value: { ...state.value, on: '2026-09-22' } }, a] },
+  ]) {
+    head.header_form = change;
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+  head.header_form = form;
+  fixture.pulse = { platform: 'bat', listing_url: 'https://bringatrailer.com/listing/other', listing_status: 'active', event_type: 'auction', current_bid: 19000 };
+  await render();
+  expect(host.querySelector('.vp-header-result')).toBeNull();
+  expect(host.querySelector('[data-live-bid]')?.getAttribute('data-live-bid')).toBe('19000');
+});
+
+it('shows the high bid and later acceptance on the same BaT listing as one sale', async () => {
+  const url = 'https://bringatrailer.com/listing/1966-example-77';
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  const at = '2026-09-22T01:14:02+00:00';
+  priceSource(car, url);
+  fixture.vehicle.listing_url = url;
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a price');
+  const evidence = { binding: 'bat_after_reserve_v1', vehicle_id: car, source_url: url, source_listing_id: '112230',
+    observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88113', auction_event_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88114',
+    comment_id: '771111', ended_at: '2026-09-21T19:14:00+00:00', source_checked_at: '2026-09-22T08:10:00.500Z',
+    page_observation_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88117', page_observed_at: '2026-09-22T08:10:03Z' };
+  const miss = { amount: 23000, currency: 'USD', reported: 'reserve_not_met', at: '2026-09-21T19:14:02+00:00',
+    observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88116', comment_id: '770000',
+    source_checked_at: '2026-09-21T19:14:04Z' };
+  const form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only', reserve_result: miss,
+    appearance_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88112', evidence,
+    items: [{ key: 'auction_state', origin: 'bat_public_live_v1', status: 'source_reported',
+      value: { reported: 'sold', result_kind: 'reported_sale', on: '2026-09-21', at, amount: 24000, currency: 'USD' },
+      action: { kind: 'source_listing', url } }],
+  };
+  head.priceLabel = 'Last recorded sale';
+  head.price.source = { kind: 'listing', method: 'sold', url, label: 'Bring a Trailer' };
+  head.price.observed_at = at;
+  head.price.unit = 'USD';
+  head.header_form = form;
+  await render();
+  expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
+  expect(host.textContent).toContain('BaT · Sep 21, 2026');
+  const button = host.querySelector<HTMLButtonElement>('.vp-header-result button')!;
+  expect(button.textContent).toBe('Sold after auction');
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')?.getAttribute('aria-label')).toContain('Sold $24,000');
+  await act(async () => button.click());
+  const links = Array.from(document.body.querySelectorAll('.vp-header-history'));
+  expect(links.map(a => a.getAttribute('href'))).toEqual([url + '/#comment-770000',url + '/#comment-771111']);
+  expect(links[0].textContent).toContain('Reserve not met');
+  expect(links[0].textContent).toContain('$23,000');
+  expect(links[1].textContent).toContain('Sale reported');
+  expect(links[1].textContent).toContain('$24,000');
+  expect(document.body.textContent).toContain('Pacific time');
+  expect(document.body.textContent).toContain('12:14:02 PM');
+  expect(document.body.textContent).toContain('6:14:02 PM');
+  await act(async () => button.click());
+  for (const change of [{ comment_id: '1#other' }, { comment_id: evidence.comment_id }, { currency: 'EUR' },
+    { reported: 'sold' }, { amount: 24000 }, { amount: -1 }, { at }, { observation_id: evidence.observation_id },
+    { observation_id: evidence.page_observation_id }, { source_checked_at: at }]) {
+    head.header_form = { ...form, reserve_result: { ...miss, ...change } };
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+  for (const change of [{ comment_id: '123/other' }, { binding: 'bat_direct_terminal_v1' }, { tracker_id: car },
+    { page_observation_id: evidence.observation_id }, { page_observed_at: at }, { ended_at: at },
+    { page_observed_at: '2037-01-03T19:14:00Z' }]) {
+    head.header_form = { ...form, evidence: { ...evidence, ...change } };
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+});
+
+it.each([
+  ['reserve_not_met', 'EUR', '€24,000', 'Reserve not met'],
+  ['sold', 'GBP', '£24,000', 'Sold'],
+  ['reserve_not_met', 'USD', '$24,000', 'Reserve not met'],
+])('shows the direct close and the cited %s amount in %s even with stale live state', async (reported, currency, text, state) => {
+  const url = 'https://bringatrailer.com/listing/1966-example-77';
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  const at = '2026-09-22T01:14:02+00:00';
+  priceSource(car, url);
+  fixture.vehicle.listing_url = url;
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a price');
+  const sold = reported === 'sold';
+  const native = { reported, result_kind: sold ? 'reported_sale' : 'reported_unsuccessful',
+    on: '2026-09-21', at, amount: 24000, currency };
+  const evidence = { binding: 'bat_direct_terminal_v1', vehicle_id: car, source_url: url, source_listing_id: '112230',
+    observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88113', auction_event_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88114',
+    source_checked_at: '2026-09-22T01:14:03.234Z', ended_at: '2026-09-22T01:14:00+00:00' };
+  const form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only',
+    appearance_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88112', evidence,
+    items: [{ key: 'auction_state', origin: 'bat_public_live_v1', status: 'source_reported',
+      value: native, action: { kind: 'source_listing', url } }],
+  };
+  head.header_form = form;
+  head.priceLabel = sold ? 'Last recorded sale' : 'High bid';
+  head.price.source = { kind: 'listing', method: sold ? 'sold' : 'bid', url, label: 'Bring a Trailer' };
+  head.price.observed_at = at;
+  head.price.unit = currency;
+  fixture.pulse = { platform: 'bat', listing_url: url + '/', listing_status: 'active', event_type: 'auction', current_bid: 23900 };
+  await render();
+  expect(host.querySelector('[data-live-bid]')).toBeNull();
+  expect(host.querySelectorAll('.vp-header-result a')).toHaveLength(1);
+  expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
+  expect(host.textContent).toContain(state + ' · Sep 21, 2026');
+  expect(host.textContent).toContain(text);
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')?.getAttribute('aria-label')).toContain(text);
+  await openPrice();
+  expect(document.body.textContent).toContain(state + ' · ' + currency);
+  expect(document.body.querySelector('a.k-claim__link')?.getAttribute('href')).toBe(url);
+  await openPrice();
+  for (const invalid of [{ binding: 'other' }, { tracker_id: car }, { vehicle_id: 'other' },
+    { ended_at: at.replace('01:14', '01:15') }, { ended_at: at.replace('01:14', '01:12') },
+    { source_url: url + '-9' }]) {
+    head.header_form = { ...form, evidence: { ...evidence, ...invalid } };
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+  head.header_form = form;
+  native.currency = 'CAD';
+  await render();
+  expect(host.querySelector('.vp-header-result')).toBeNull();
+});
+
+it.each([
+  ['EUR', '€24,000', true, false, false], ['GBP', '£24,000', false, false, false],
+  ['USD', '$24,000', true, true, true], ['USD', '$24,000', false, true, false],
+  ['EUR', '€24,000', true, true, false],
+] as const)('shows the relisted result in %s with the original close announcement', async (currency, text, isTracker, timed, sale) => {
+  const url = 'https://bringatrailer.com/listing/1966-example-77';
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  const tracker = 'b0b14222-7d82-4a46-9eb3-4629c8b88111';
+  const at = '2026-09-22T01:14:00+00:00';
+  priceSource(isTracker ? tracker : car, url);
+  fixture.vehicle.listing_url = isTracker ? url : url + '-earlier';
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a price');
+  const outcome = sale ? 'sold' : 'reserve_not_met';
+  const native = { reported: outcome, result_kind: outcome, on: '2026-09-21', at, amount: 24000, currency };
+  const evidence = { binding: timed ? 'bat_relisted_comment_v1' : 'bat_relisted_native_bid_v1',
+    ended_at: timed ? '2026-09-22T01:13:59Z' : undefined, comment_id: '989994', source_url: url, source_listing_id: '112230',
+    vehicle_id: car, tracker_id: tracker, observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88113',
+    auction_event_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88114', source_checked_at: '2026-09-22T01:14:03.234Z' };
+  const form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only', evidence,
+    appearance_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88112',
+    items: [{ key: 'auction_state', origin: 'bat_public_live_v1', status: 'source_reported',
+      value: native, action: { kind: 'source_listing', url } }],
+  };
+  head.priceLabel = sale ? 'Last recorded sale' : 'High bid';
+  head.price.source = { kind: 'listing', method: sale ? 'sold' : 'bid', url, label: 'Bring a Trailer' };
+  head.price.observed_at = at;
+  head.price.unit = currency;
+  head.header_form = form;
+  fixture.pulse = { platform: 'bat', listing_url: url + '/', listing_status: 'active', event_type: 'auction', current_bid: 23900 };
+  await render();
+  expect(host.querySelector('[data-live-bid]')).toBeNull();
+  const state = sale ? 'Sold' : 'Reserve not met';
+  expect(host.textContent).toContain(state + ' · Sep 21, 2026');
+  if (currency !== 'USD') expect(host.textContent).not.toContain('$24,000');
+  expect(host.textContent?.includes('Vehicle history')).toBe(isTracker);
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')?.getAttribute('aria-label')).toContain((sale ? 'Sold ' : 'High bid ') + text);
+  await openPrice();
+  expect(document.body.textContent).toContain(state + ' · ' + currency);
+  if (timed) {
+    expect(document.body.textContent).toContain('Final deadline · 6:13:59 PM PT');
+    expect(document.body.textContent).toContain('Result posted · 6:14:00 PM PT');
+  }
+  const links = Array.from(document.body.querySelectorAll('a.k-claim__link'), a => a.getAttribute('href'));
+  expect(links).toEqual([url, url + '/#comment-989994']);
+  await openPrice();
+  for (const patch of [{ binding: undefined }, { tracker_id: undefined }, { tracker_id: car }, { comment_id: undefined },
+    { comment_id: '9?other' }, { comment_id: '9'.repeat(20) }, { binding: 'bat_direct_terminal_v1' }]) {
+    head.header_form = { ...form, evidence: { ...evidence, ...patch } };
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+  if (timed) {
+    for (const ended_at of [undefined, 'not-a-date', '2026-09-22T01:14:01Z',
+      '2026-09-22T01:13:00Z', '2026-09-22T01:13:59.5Z', '2026-09-22T01:13:59.0001Z']) {
+      head.header_form = { ...form, evidence: { ...evidence, ended_at } };
+      await render();
+      expect(host.querySelector('.vp-header-result')).toBeNull();
+    }
+  }
+  head.header_form = form;
+  for (const other of timed ? ['CAD'] : ['USD', 'CAD']) {
+    head.header_form = { ...form, items: [{ ...form.items[0], value: { ...native, currency: other } }] };
+    head.price.unit = other;
+    await render();
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+  }
+  head.price.unit = currency === 'USD' ? 'EUR' : currency;
+  if (currency === 'USD') native.currency = 'EUR';
+  native.reported = native.result_kind = 'sold';
+  head.header_form = form;
+  head.price.source.method = 'sold';
+  head.priceLabel = 'Last recorded sale';
+  await render();
+  expect(host.querySelector('.vp-header-result')).toBeNull();
+});
+
+it('shows only the cited closing price on the tracker, keeps an unrelated live lot and rejects a conflicting result', async () => {
+  const url = 'https://bringatrailer.com/listing/1966-example-77';
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88110';
+  const tracker = 'b0b14222-7d82-4a46-9eb3-4629c8b88111';
+  const at = '2026-09-22T01:14:00+00:00';
+  priceSource(tracker, url);
+  fixture.vehicle.listing_url = url;
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a price');
+  const native = { reported: 'reserve_not_met', result_kind: 'reserve_not_met', on: '2026-09-21', at, amount: 24000, currency: 'USD' };
+  const action = { kind: 'source_listing', url };
+  const form = {
+    version: 'auction_header_v1', form: 'auction_result_context', price_scope: 'appearance_only',
+    appearance_id: 'c0b14222-7d82-4a46-9eb3-4629c8b88112',
+    evidence: { source_url: url, source_listing_id: '112230', vehicle_id: car, tracker_id: tracker,
+      observation_id: 'e0b14222-7d82-4a46-9eb3-4629c8b88113', auction_event_id: 'd0b14222-7d82-4a46-9eb3-4629c8b88114',
+      source_checked_at: '2026-09-22T01:14:03.234Z' },
+    items: [{ key: 'auction_state', origin: 'bat_public_live_v1', status: 'source_reported', value: native, action }],
+  };
+  head.header_form = form;
+  head.priceLabel = 'High bid';
+  head.price.source = { kind: 'listing', method: 'bid', url, label: 'Bring a Trailer' };
+  head.price.observed_at = at;
+  fixture.pulse = { platform: 'bat', listing_url: url + '/', listing_status: 'active', event_type: 'auction', current_bid: 23900 };
+  const time = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-09-22T02:14:00Z'));
+  try { await render(); } finally { time.mockRestore(); }
+  expect(host.querySelector('[data-live-bid]')).toBeNull();
+  expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
+  expect(host.querySelector('.vp-header-result a:last-child')?.getAttribute('href')).toBe('/vehicle/' + car);
+  expect(host.textContent).toContain('Reserve not met · Sep 21, 2026');
+  const activity = host.querySelector<HTMLButtonElement>('.vp-profile-activity')!;
+  expect(activity.textContent).toContain('Closed');
+  await act(async () => activity.click());
+  expect(document.body.textContent).toContain('Reserve not met · Bring a Trailer');
+  expect(document.body.querySelector('.vp-financial-panel time')?.textContent).toBe('2026-09-21');
+  expect(document.body.querySelector('.vp-financial-panel a')?.getAttribute('href')).toBe(url);
+  await act(async () => activity.click());
+  expect(host.textContent).toContain('$24,000');
+  await openPrice();
+  expect(document.body.textContent).toContain('Bid date');
+  expect(document.body.textContent).toContain('Reserve not met · USD');
+  expect(document.body.querySelector('a.k-claim__link')?.getAttribute('href')).toBe(url);
+  await openPrice();
+
+  native.reported = native.result_kind = 'sold';
+  head.price.source.method = 'sold';
+  head.priceLabel = 'Last recorded sale';
+  await render();
+  expect(host.textContent).toContain('Sold · Sep 21, 2026');
+  expect(host.textContent).not.toContain('Reserve not met');
+  const baseline = structuredClone(fixture.read!);
+  const fallback = async () => {
+    await render();
+    expect(host.querySelector('[data-live-bid]')?.getAttribute('data-live-bid')).toBe('23900');
+    expect(host.querySelector('.vp-profile-activity')?.textContent).not.toContain('Closed');
+    expect(host.querySelector('.vp-header-result')).toBeNull();
+    expect(host.textContent).not.toContain('$24,000');
+  };
+  fixture.pulse.listing_url = url + '-88';
+  await fallback();
+  fixture.pulse.listing_url = url;
+  fixture.vehicle.listing_url = url + '?later=1';
+  await fallback();
+  fixture.vehicle.listing_url = url;
+  for (const change of [
+    { ...form, items: [...form.items, ...form.items] },
+    { ...form, price_scope: 'withheld' },
+    { ...form, evidence: { ...form.evidence, tracker_id: car } },
+    { ...form, evidence: { ...form.evidence, source_checked_at: '2035-09-11T00:00:00Z' } },
+    { ...form, evidence: { ...form.evidence, source_url: url + '-2' } },
+    { ...form, prior_sale: { value: 10000 } },
+    ...[{ amount: 23999 }, { currency: 'CAD' }, { on: '2026-09-22' }, { result_kind: 'bid' }].map(patch =>
+      ({ ...form, items: [{ ...form.items[0], value: { ...native, ...patch } }] })),
+    { ...form, items: [{ ...form.items[0], action: { ...action, url: 'https://example.test/other' } }] },
+  ]) {
+    head.header_form = change;
+    await fallback();
+  }
+  fixture.read = { ...baseline, sections: [baseline.sections[0], ...baseline.sections] };
+  await fallback();
+  fixture.read = { ...baseline, vehicle_id: car };
+  await fallback();
+  fixture.vehicle.id = car;
+  fixture.pulse = null;
+  await render();
+  expect(host.querySelector('.vp-header-result a')?.getAttribute('href')).toBe(url);
+  expect(host.textContent).not.toContain('Vehicle history');
+});
+
+it('links a canceled appearance without inferring an amount or using a second header', async () => {
+  const url = 'https://carsandbids.com/auctions/3xYp1AxQ/1966-example-coupe';
+  const evidence = { source_url: url, source_listing_id: '3xYp1AxQ', source_checked_at: '2026-03-01T04:12:07Z',
+    observation_id: '12341234-0000-4000-8000-000000000001' };
+  const state = { key: 'auction_state', origin: 'vehicle_events.event_status', status: 'source_reported',
+    value: { reported: 'cancelled', result_kind: 'cancelled' }, action: { kind: 'source_listing', url } };
+  const form = { version: 'auction_header_v1', form: 'auction_result_context',
+    appearance_id: '12341234-0000-4000-8000-000000000002', price_scope: 'withheld', evidence, items: [state] };
+  const set = async (item: unknown, withPrice = false) => {
+    const read = mustangRead();
+    const masthead = read.sections[0];
+    if (masthead.kind !== 'masthead') throw new Error('test needs a masthead');
+    if (!withPrice) { masthead.price = null; masthead.priceLabel = null; }
+    masthead.header_form = item;
+    fixture.read = read;
+    await render();
+  };
+  fixture.vehicle.listing_url = url;
+  fixture.publicViewer = true;
+  fixture.mobile = true;
+  await set(form);
+  expect(host.querySelectorAll('h1')).toHaveLength(1);
+  expect(host.querySelector<HTMLAnchorElement>('.vp-header-listing a')?.href).toBe(url);
+  expect(host.textContent).toContain('Auction canceled');
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')).toBeNull();
+
+  for (const change of [null, {}, { ...form, form: 'appearance_selection' }, { ...form, items: [state, state] },
+    { ...form, items: [{ ...state, value: { reported: 'ended', result_kind: 'cancelled' } }] },
+    { ...form, items: [{ ...state, action: { kind: 'source_listing', url: url + '2' } }] },
+    { ...form, evidence: { ...evidence, source_listing_id: 'OTHER' } },
+    { ...form, evidence: { ...evidence, source_checked_at: 'malformed' } }]) {
+    await set(change);
+    expect(host.textContent).not.toContain('Auction canceled');
+  }
+  await set(form, true);
+  expect(host.textContent).not.toContain('Auction canceled');
+  fixture.vehicle.listing_url = url + '2';
+  await set(form);
+  expect(host.textContent).not.toContain('Auction canceled');
+});
 
 it('says where the car is listed and what the listing waits on, only when the read carries it', async () => {
   await renderLoaded();
@@ -595,7 +1138,10 @@ it('enriches price claim popover with source-bound inline Mecum lot provenance w
   act(() => (host.querySelector('.k-masthead__result button.k-claim__value') as HTMLButtonElement).click());
   expect(document.body.textContent).toContain('Lot F130');
   expect(document.body.textContent).toContain('Indy 2019');
-  expect(document.body.textContent).toContain('Watch sale moment');
+  expect(document.querySelector('.k-claim__play-btn')).toBeNull();
+  const search = document.querySelector<HTMLAnchorElement>('.k-claim__search');
+  expect(search?.textContent).toContain('Search YouTube');
+  expect(new URL(search!.href).searchParams.get('search_query')).toContain('Indy 2019 Lot F130');
 });
 
 it('measures the masthead when its async document arrives and keeps the sticky stack current', async () => {

@@ -19,6 +19,7 @@ import { Text } from '../kit';
 import { MakeIdentity } from '../components/common/MakeIdentity';
 import LoadingSkeleton from '../components/common/LoadingSkeleton';
 import FamilyMovers from './market/FamilyMovers';
+import MarketDay from './market/MarketDay';
 import { clearPaceSelection } from '../lib/search/marketPaceParams';
 import { inspectionParams, readInspection, type Inspection } from './market/paceSelection';
 import MarketLine, { isMarketRange, isShortRange, type MarketRange } from './market/MarketLine';
@@ -1720,9 +1721,13 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       const readPartition = async (partition: number) => {
         let cursor: string | null = null;
         for (let page = 0; page < 100; page++) {
-          const { data, error }: { data: unknown; error: unknown } = await supabase.rpc('treemap_family_models', {
+          const ask = async (): Promise<{ data: unknown; error: { code?: string; message?: string } | null }> => await supabase.rpc('treemap_family_models', {
             p_brand: currentLevel.make!, p_family_key: currentLevel.family!, p_members: true, p_after: cursor, p_partition: partition,
           });
+          let { data, error } = await ask();
+          // A page read from disk can pass the 15 s limit and answers from cache when asked again (Chevrolet, signed
+          // out, 2026-12-20: two of four parts timed out on the first visit, none on the second). Asked once more.
+          if (live && error && (error.code === '57014' || /statement timeout/i.test(error.message ?? ''))) ({ data, error } = await ask());
           if (!live) return;
           const parsed = error ? null : parseTruckMembers(data);
           const meta = data as { has_more?: unknown; snapshot?: unknown; next_cursor?: unknown } | null;
@@ -2387,6 +2392,15 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const browseOptions = (isLoading ? [] : activeData ?? []).filter(node => node.count > 0);
 
   const atRoot = drillStack.length === 1;
+  // The front is the counted moves, then the map. The pace chart stays, under the map, until a make is open.
+  const atMarketDoor = embedded && !currentLevel.make;
+  const paceChart = (!truckMode || searchParams.has('paceDay')) ? (
+    <MarketLine brand={paceScope[1]?.make ?? null} familyKey={paceScope[2]?.family ?? null}
+      scopeLabel={paceScope[1] ? paceScope.slice(1, paceScope[2]?.family ? 3 : 2).map(d => d.label).join(' ') : 'All makes'}
+      broaderScope={!!(paceScope.at(-1)?.year || paceScope.at(-1)?.model || selectedEra)}
+      range={range} onRange={setRange}
+      inspection={inspection} onInspect={inspect} />
+  ) : null;
   const displaySwitch = isNarrow && (
     <div role="group" aria-label="Browse display" className="home-phone-display">
       {(['list', 'map'] as const).map(view => <button type="button" key={view} aria-pressed={phoneBrowseView === view} onClick={() => { setPhoneBrowseView(view); if (view === 'list') setFamilyView('names'); }}>
@@ -2545,6 +2559,10 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         </button>
       </div>}
 
+      {/* ─── TODAY: the front of the site. Good or bad day, the countdown, the day as it goes by (market_day_read).
+          It sits above the map's own bar: the map is the year, this is the day. ─── */}
+      {atMarketDoor && <MarketDay />}
+
       {/* ─── BREADCRUMB / NAVIGATION BAR ─── (one row on a desktop; on a phone the caption and the view switch wrap
           to a second row instead of being clipped) */}
       <div
@@ -2694,6 +2712,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         </div>
         {atRoot && displaySwitch}
       </div>
+
 
       {isNarrow && (!atRoot || phoneList) && <section className="home-phone-browse" aria-label="Browse vehicles">
         {!atRoot && <div className="home-phone-browse-actions">
@@ -3043,20 +3062,14 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       </details>
 
       {/* ─── MARKET LINE: the scope's sales pace, the range buttons zoom it (market_pace_series) ─── */}
-      {(!truckMode || searchParams.has('paceDay')) && (
-        <MarketLine brand={paceScope[1]?.make ?? null} familyKey={paceScope[2]?.family ?? null}
-          scopeLabel={paceScope[1] ? paceScope.slice(1, paceScope[2]?.family ? 3 : 2).map(d => d.label).join(' ') : 'All makes'}
-          broaderScope={!!(paceScope.at(-1)?.year || paceScope.at(-1)?.model || selectedEra)}
-          range={range} onRange={setRange}
-          inspection={inspection} onInspect={inspect} />
-      )}
+      {!atMarketDoor && paceChart}
 
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
       {!phoneList && !plainTiles && levelType === 'brands' && isLoading && !activeData && (
         <div className="market-overview-pending" aria-hidden="true" />
       )}
       {!phoneList && !plainTiles && (canvasMakeNodes || marketLevel) && activeData && (
-        <MapCallouts items={shownCallouts} windowLabel={horizonWindowLabel} clock={countsClock}
+        <MapCallouts items={shownCallouts} invite={atMarketDoor} windowLabel={horizonWindowLabel} clock={countsClock}
           floor={`among ${levelType === 'families' && !canvasMakeNodes ? 'families' : 'makes'} with ${calloutFloor(gateMin)}+ sales in both windows`} onPick={(name) => {
           const make = canvasMakeNodes?.find((n) => n.name === name);
           if (make) { setDrillStack([{ label: 'ALL MAKES' }, { label: make.name, make: make.name }]); return; }
@@ -3246,6 +3259,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           </div>
         )}
       </div>
+
+      {atMarketDoor && paceChart}
 
       <h2 ref={mapExit} id="market-map-exit" tabIndex={-1} className="market-map-exit">Market comparisons and legend</h2>
 

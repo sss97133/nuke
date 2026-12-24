@@ -257,6 +257,54 @@ function ownershipReviewScenario() {
   return { name: 'ownership_review', sql: rolledBack(statements), synthetic: { U, R, V } };
 }
 
+// The invited owner (data-machine-cases.md section 23): a new account with nothing on record starts a car from one line,
+// files a photo of their own onto it by hand, and writes a note about it. A stranger can do none of that to it.
+function guestOwnerScenario() {
+  const G = synth(), S = synth(), I = synth(), MISSING = synth(), N1 = randomUUID(), N2 = randomUUID();
+  const user = (id, tag) => `(${lit(id)}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', ${lit(`smoke-${id.slice(9, 13)}-${tag}@smoke.invalid`)}, now(), now())`;
+  const car = `(${ctx('sv')}->>'vehicle_id')::uuid`;
+  const note = (key, role) => `record_vehicle_statement(p_request_id => ${lit(key)}, p_vehicle_id => ${car}, p_statement => 'Smoke note: bought it in 2019.', p_speaker_role => ${lit(role)}, p_statement_kind => 'recollection', p_said_at_basis => 'typed at the recorded time', p_recording_agent => 'live smoke', p_said_at => now())`;
+  const statements = [
+    "SET LOCAL statement_timeout = '15s'",
+    'CREATE TEMP TABLE smoke_ctx(k text PRIMARY KEY, v jsonb)',
+    'CREATE TEMP TABLE smoke_log(n serial, step text, ok boolean, detail jsonb)',
+    'GRANT ALL ON smoke_ctx, smoke_log TO PUBLIC',
+    'GRANT USAGE ON SEQUENCE smoke_log_n_seq TO PUBLIC',
+    `INSERT INTO auth.users(id, instance_id, aud, role, email, created_at, updated_at) VALUES ${user(G, 'guest')}, ${user(S, 'stranger')}`,
+    as(G),
+    put('ps', 'my_photo_sharing()'),
+    put('sv', `start_my_vehicle('1995 Land Rover Defender 90')`),
+    put('sv_again', `start_my_vehicle('1995 land rover defender 90')`),
+    'RESET ROLE',
+    // -- ALLOW_RAW_TESTIMONY_WRITE: one synthetic photo row inside the rolled-back transaction, standing in for the
+    // upload the phone makes; it is the guest's own and on no car.
+    `INSERT INTO vehicle_images(id, user_id, image_url) VALUES (${lit(I)}, ${lit(G)}, 'https://example.invalid/smoke-photo.jpg')`,
+    as(G),
+    put('fm', `file_my_photos(${car}, ARRAY[${lit(I)}, ${lit(MISSING)}]::uuid[])`),
+    put('fm_again', `file_my_photos(${car}, ARRAY[${lit(I)}]::uuid[])`),
+    put('st', note(N1, 'representative')),
+    refused('record_vehicle_statement: "owner" is refused until the record names them owner', note(N2, 'owner')),
+    put('vs', `vehicle_statements(${car})`),
+    as(S),
+    refused('file_my_photos: a stranger cannot file onto the guest\'s car', `file_my_photos(${car}, ARRAY[${lit(I)}]::uuid[])`),
+    refused('record_vehicle_statement: a stranger cannot write on the guest\'s car', note(randomUUID(), 'representative')),
+    put('vs_stranger', `coalesce(vehicle_statements(${car}), 'null'::jsonb)`),
+    'RESET ROLE',
+    check('my_photo_sharing: a new account is by hand, and nothing unpicked is sent', `${ctx('ps')} @> '{"way":"by_hand","reads_library":false,"sends_unpicked":false}'`, ctx('ps')),
+    check('start_my_vehicle: one line makes a private, unverified car of theirs', `${ctx('sv')}->>'status' = 'started' AND EXISTS (SELECT 1 FROM vehicles v WHERE v.id = ${car} AND v.user_id = ${lit(G)} AND v.is_public IS FALSE AND v.verification_status = 'unverified' AND v.owner_id IS NULL AND v.year = 1995)`, ctx('sv')),
+    check('start_my_vehicle: the same line again finds that car, not a second one', `${ctx('sv_again')}->>'status' = 'yours' AND ${ctx('sv_again')}->>'vehicle_id' = ${ctx('sv')}->>'vehicle_id' AND (SELECT count(*) FROM vehicles v WHERE v.user_id = ${lit(G)}) = 1`, ctx('sv_again')),
+    check('start_my_vehicle: background photo reading starts off', `EXISTS (SELECT 1 FROM photo_reading_switches WHERE user_id = ${lit(G)} AND is_on IS FALSE)`),
+    check('file_my_photos: their photo is filed, an unknown id is not found', `${ctx('fm')}->'photos' @> ${lit(JSON.stringify([{ image_id: I, status: 'filed' }, { image_id: MISSING, status: 'not_found' }]))} AND EXISTS (SELECT 1 FROM vehicle_images WHERE id = ${lit(I)} AND vehicle_id = ${car})`, ctx('fm')),
+    check('file_my_photos: picking it again changes nothing', `${ctx('fm_again')}->'photos' @> ${lit(JSON.stringify([{ image_id: I, status: 'already' }]))}`, ctx('fm_again')),
+    check('owner_confirmed_photo: true for the pick, false for anyone else', `public.owner_confirmed_photo(${lit(I)}, ${car}, ${lit(G)}) AND NOT public.owner_confirmed_photo(${lit(I)}, ${car}, ${lit(S)})`),
+    check('record_vehicle_statement: their note about the car is kept', `${ctx('st')} ? 'statement_id' AND ${ctx('st')}->>'replay' = 'false'`, ctx('st')),
+    check('vehicle_statements: they read their own words back', `${ctx('vs')}::text ~ 'Smoke note: bought it in 2019'`, ctx('vs')),
+    check('vehicle_statements: a stranger does not read the words', `${ctx('vs_stranger')}::text !~ 'Smoke note'`, ctx('vs_stranger')),
+    'SELECT jsonb_agg(jsonb_build_object(\'step\', step, \'ok\', ok, \'detail\', detail) ORDER BY n) AS log FROM smoke_log',
+  ];
+  return { name: 'guest_owner', sql: rolledBack(statements), synthetic: { G, S, I, MISSING } };
+}
+
 // Zero net rows: counts of every job-loop table and residue of synthetic ids.
 const JOB_TABLES = `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
   WHERE c.relkind = 'r' AND c.relname ~ '^(work_order|account_link_claims|contact_|provider_vouches|actor_capabilit|owner_delegated_signs|facility_|actors$|verification_audit_log$)'`;
@@ -277,7 +325,11 @@ async function residue(since) {
     (SELECT count(*) FROM public.vehicle_observations WHERE ingested_at >= ${lit(since)}::timestamptz AND submitted_by_user_id >= ${lo} AND submitted_by_user_id < ${hi}) AS observations,
     (SELECT count(*) FROM public.contact_requests WHERE requester_user_id >= ${lo} AND requester_user_id < ${hi}) AS contact_requests,
     (SELECT count(*) FROM public.ownership_verifications WHERE user_id >= ${lo} AND user_id < ${hi}) AS ownership_verifications,
-    (SELECT count(*) FROM public.vehicle_user_permissions WHERE user_id >= ${lo} AND user_id < ${hi}) AS vehicle_permissions`);
+    (SELECT count(*) FROM public.vehicle_user_permissions WHERE user_id >= ${lo} AND user_id < ${hi}) AS vehicle_permissions,
+    (SELECT count(*) FROM public.vehicles WHERE user_id >= ${lo} AND user_id < ${hi}) AS typed_vehicles,
+    (SELECT count(*) FROM public.vehicle_images WHERE user_id >= ${lo} AND user_id < ${hi}) AS photos,
+    (SELECT count(*) FROM public.photo_reading_switches WHERE user_id >= ${lo} AND user_id < ${hi}) AS reading_switches,
+    (SELECT count(*) FROM public.reattribution_audit WHERE actor_user_id >= ${lo} AND actor_user_id < ${hi}) AS filing_audit`);
   return Object.fromEntries(Object.entries(rows[0]).map(([k, v]) => [k, Number(v)]));
 }
 
@@ -356,7 +408,7 @@ const report = { started_at: startedAt, project: PROJECT, scenarios: [], read_on
 let failed = 0;
 const before = await tableCounts();
 const residueBefore = await residue(startedAt);
-for (const build of [jobLoopScenario, ownershipReviewScenario]) {
+for (const build of [jobLoopScenario, ownershipReviewScenario, guestOwnerScenario]) {
   const s = build();
   const t0 = Date.now();
   try {

@@ -38,8 +38,12 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { postFromFlight } from "./rscPost.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import { extractStructuredLotFacets, indexLot, parseSaleFacet, priorSaleFacet, saleDay, summarizePriorSale, termName, type IndexLot } from "./indexLot.ts";
+import { lotSpecs } from "./highlights.ts";
 import { fillOnlyIdentity, landedStatus, vinConflictHolder } from "./identityFill.ts";
 import { readSale, salesInWindow } from "./saleRoster.ts";
+import { mecumLotKey, mecumUrlSpellings } from "./lotUrl.ts";
+import { realVin } from "./statedVin.ts";
+import { deletedTargetMessage, deletedVinHolder, heldVinObservation, lotTarget, reportDeletedTarget, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { patchForLiveRow, vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-mecum");
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
@@ -305,6 +309,7 @@ interface MecumVehicle {
   vin: string | null;
   engine: string | null;
   engine_configuration: string | null;
+  lot_series?: string | null; // the comma-separated highlights line, as printed
   transmission: string | null;
   exterior_color: string | null;
   interior_color: string | null;
@@ -499,6 +504,7 @@ function parseNextData(html: string, url: string, flightPost: any = null): Mecum
     trim: null,
     vin: post.vinSerial || null,
     engine: post.lotSeries || post.engineConfiguration || null, // lotSeries contains engine/features like "348 CI, Air Ride"
+    lot_series: post.lotSeries || null,
     engine_configuration: typeof post.engineConfiguration === "string" && post.engineConfiguration.trim() ? post.engineConfiguration.trim() : null,
     transmission: post.transmission || null,
     exterior_color: post.color || null,
@@ -797,8 +803,8 @@ async function fetchAndParse(url: string, opts?: { skipFirecrawl?: boolean }): P
   })();
   const { data: bestSnapshot } = await supabaseInner
     .from("listing_page_snapshots")
-    .select("id, html, html_storage_path")
-    .eq("listing_url", url)
+    .select("id, listing_url, html, html_storage_path")
+    .in("listing_url", mecumUrlSpellings(url))
     .eq("success", true)
     .eq("fetch_method", "direct")
     .order("content_length", { ascending: false })
@@ -817,7 +823,8 @@ async function fetchAndParse(url: string, opts?: { skipFirecrawl?: boolean }): P
     }
     if (archiveHtml) {
       const fromArchive = parseNextData(archiveHtml, url, postFromFlight(archiveHtml));
-      if (!fromArchive && archiveHtml.includes("404 - PAGE NOT FOUND")) throw new Error("PAGE_NOT_FOUND");
+      // Only the page stored under this exact URL can say the lot is gone; another spelling's 404 falls through to a fetch.
+      if (!fromArchive && bestSnapshot.listing_url === url && archiveHtml.includes("404 - PAGE NOT FOUND")) throw new Error("PAGE_NOT_FOUND");
       if (fromArchive && fromArchive.year && fromArchive.make) {
         console.log(`[MECUM] Parsed via archived __NEXT_DATA__ (snapshot ${bestSnapshot.id}): ${fromArchive.year} ${fromArchive.make} ${fromArchive.model}`);
         return applyStructuredVehicleFacets(fromArchive);
@@ -987,18 +994,9 @@ async function writeMecumEpisode(supabase: any, vehicleId: string, vehicle: Mecu
   }
 }
 
-/** A VIN or serial as the source states it, or null for a placeholder (measured 2026-10-15: "BLLFSALE" is on a Scat Cat and a
- *  Sayers and Scovill hearse, two different vehicles). */
-function realVin(vin: string | null): string | null {
-  const v = (vin ?? "").trim();
-  if (v.length < 5) return null;
-  if (/^(bll?f?sale|bill\s*of\s*sale|none|n\/?a|no\s*vin|tbd|unknown|not\s*available|see\s*title)$/i.test(v)) return null;
-  return v;
-}
-
 // ─── Save vehicle ───────────────────────────────────────────────────────
 
-async function saveVehicle(
+export async function saveVehicle(
   supabase: ReturnType<typeof createClient>,
   vehicle: MecumVehicle,
   forceVehicleId?: string,
@@ -1021,19 +1019,19 @@ async function saveVehicle(
     }
   }
 
-  let existingId = forceVehicleId || queueEntry?.vehicle_id || urlMatchIds[0];
-
-  // Also check by VIN if we have one (prevents duplicate key violation)
-  if (!existingId && realVin(vehicle.vin)) {
-    const { data: byVin } = await supabase
-      .from("vehicles")
-      .select("id")
-      .eq("vin", realVin(vehicle.vin)!)
-      .is("deleted_at", null)
-      .limit(1)
-      .maybeSingle();
-    if (byVin?.id) existingId = byVin.id;
+  // Every id is checked before it is written to: the queue row and the caller may name a vehicle deleted or merged since, and
+  // a deleted row may still hold this discovery_url, which the unique index counts and the reads above skip.
+  const target = await lotTarget(supabase, { found: [forceVehicleId, queueEntry?.vehicle_id, ...urlMatchIds], urls: spellings, vin: realVin(vehicle.vin) });
+  if (!target.id && target.deleted) {
+    await reportDeletedTarget(supabase, { url: vehicle.url, raised_by: "extract-mecum", vehicle_id: target.deleted });
+    throw new Error(deletedTargetMessage(vehicle.url));
   }
+  const existingId = target.id;
+
+  // lotSeries is a list of selling points; only what it states as an engine goes in the engine columns.
+  const fromSeries = !!vehicle.lot_series && vehicle.engine === vehicle.lot_series;
+  const specs = lotSpecs(vehicle.lot_series, vehicle.engine_configuration, vehicle.transmission);
+  const engine = fromSeries ? specs.engine : vehicle.engine || vehicle.engine_configuration;
 
   const rawData: Record<string, unknown> = {
     year: vehicle.year,
@@ -1041,10 +1039,10 @@ async function saveVehicle(
     model: vehicle.model,
     series: vehicle.series,
     trim: vehicle.trim,
-    vin: realVin(vehicle.vin) ? vehicle.vin : null,
-    engine_type: vehicle.engine || vehicle.engine_configuration,
-    engine_size: vehicle.engine || vehicle.engine_configuration,
-    transmission: vehicle.transmission,
+    vin: realVin(vehicle.vin),
+    engine_type: engine,
+    engine_size: engine,
+    transmission: specs.transmission,
     color: vehicle.exterior_color,
     interior_color: vehicle.interior_color,
     body_style: vehicle.body_style,
@@ -1094,6 +1092,7 @@ async function saveVehicle(
   let vehicleId: string;
   let isNew = false;
   let relinkVin = false;
+  let vinHeldBy: string | null = null; // the deleted vehicle that has this lot's VIN: the lot lands without the column
   const fieldsUpdated: string[] = [];
 
   if (existingId) {
@@ -1137,9 +1136,10 @@ async function saveVehicle(
       // written and nothing is merged: the pair goes to the revision queue to be relinked, and the rest of the lot lands.
       const vinHolder = vinConflictHolder(updateErr);
       if (vinHolder !== null && "vin" in updateData) {
+        vinHeldBy = await deletedVinHolder(supabase, updateErr, String((updateData as any).vin));
         // A unique-index refusal does not name the holder; read it by the exact VIN (indexed). An unnamed holder is left
         // out of the detail rather than written as null, so a re-landing never erases a holder recorded earlier.
-        let holderId = vinHolder;
+        let holderId = vinHeldBy ?? vinHolder;
         if (!holderId) {
           const { data: holder } = await supabase.from("vehicles").select("id").eq("vin", (updateData as any).vin)
             .is("merged_into_vehicle_id", null).neq("id", existingId).limit(1).maybeSingle();
@@ -1147,7 +1147,7 @@ async function saveVehicle(
         }
         console.warn(`[MECUM] VIN conflict for ${existingId} (vin=${cleanData.vin}, holder=${holderId || "unnamed"}), retrying without VIN`);
         relinkVin = true;
-        await raiseRevision(supabase, vehicle.url, ["vin"], "duplicate_key", "relink", {
+        if (!vinHeldBy) await raiseRevision(supabase, vehicle.url, ["vin"], "duplicate_key", "relink", {
           vehicle_id: existingId,
           lot_states: { vin: cleanData.vin },
           ...(holderId ? { vin_held_by_vehicle_id: holderId } : {}),
@@ -1166,16 +1166,19 @@ async function saveVehicle(
     }
     vehicleId = existingId;
   } else {
-    const { data: inserted, error: insertErr } = await supabase
-      .from("vehicles")
-      .insert({ ...cleanData, status: "active" })
-      .select("id")
-      .maybeSingle();
+    const { result: { data: inserted, error: insertErr }, heldBy } = await writeWithoutHeldVin(supabase, { ...cleanData, status: "active" },
+      (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
 
     if (insertErr) throw new Error(`Vehicle insert failed: ${insertErr.message} (${insertErr.code})`);
     vehicleId = inserted.id;
+    vinHeldBy = heldBy;
+    if (heldBy) relinkVin = true;
     isNew = true;
     await landIdentifierClaims(supabase, { vehicleId, text: (cleanData as any).description, sourceUrl: (cleanData as any).listing_url ?? (cleanData as any).discovery_url, title: (cleanData as any).listing_title ?? null, extractor: "extract-mecum" });
+  }
+
+  if (vinHeldBy) {
+    await reportHeldVin(supabase, { url: vehicle.url, raised_by: "extract-mecum", vin: String(cleanData.vin), heldBy: vinHeldBy, vehicle_id: vehicleId });
   }
 
   // Fire-and-forget observation write
@@ -1185,12 +1188,16 @@ async function saveVehicle(
     for (const [k, v] of Object.entries(cleanData)) {
       if (v != null && !skipKeys.has(k)) obsFields[k] = v;
     }
+    // Filled only where the vehicle has none, so they go through the writer and not the update above.
+    if (specs.displacement) obsFields.engine_displacement = specs.displacement;
+    if (specs.horsepower) obsFields.horsepower = specs.horsepower;
     writeObservation(supabase, { writer: "extract-mecum",
       vehicleId,
       source: { platform: "mecum", url: vehicle.url || "", trustScore: 0.8 },
       fields: obsFields,
       observationKind: vehicle.sale_price ? "sale_result" : "listing",
       extractionMethod: "next_data_json_parse",
+      ...heldVinObservation(vinHeldBy ? String(cleanData.vin) : null),
     }).catch((e: any) => console.warn(`[MECUM] observationWriter error for ${vehicleId}: ${e?.message}`));
   }
 
@@ -1261,23 +1268,6 @@ async function saveVehicle(
   }
 
   return { vehicleId, isNew, fieldsUpdated, qualityScore: gate.score, relinkVin };
-}
-
-// Existing mecum rows spell one lot several ways (measured 2026-10-15: with and without www, with and without the trailing
-// slash, a /sitemap.xml suffix, and, on vehicles.discovery_url, a lowercased path because canonicalize_vehicle_url lowercases
-// it: "FL15-204118" is stored as "fl15-204118"), so a lot is landed if any spelling has a row. The key ignores case.
-function mecumLotKey(url: string): string {
-  return url
-    .replace(/^https?:\/\/(www\.)?/, "")
-    .replace(/\/(sitemap\.xml)?\/?$/, "")
-    .replace(/^(mecum\.com\/lots\/)[a-z]{2}\d{2}-(\d+\/)/i, "$1$2")
-    .toLowerCase();
-}
-function mecumUrlSpellings(url: string): string[] {
-  const bare = url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/(sitemap\.xml)?\/?$/, "");
-  const lower = bare.toLowerCase();
-  const out = [`https://www.${bare}`, `https://www.${bare}/`, `https://${bare}`, `https://${bare}/`, `https://www.${bare}/sitemap.xml`];
-  return lower === bare ? out : [...out, `https://${lower}`, `https://www.${lower}`, `https://${lower}/`];
 }
 
 // ─── Main handler ───────────────────────────────────────────────────────
@@ -1479,9 +1469,12 @@ Deno.serve(async (req) => {
           body_style: l.body_style,
           color: l.exterior_color,
           interior_color: l.interior_color,
-          transmission: l.transmission,
-          engine_type: l.engine,
-          engine_size: l.engine,
+          transmission: l.specs.transmission,
+          engine_type: l.specs.engine,
+          engine_size: l.specs.engine,
+          engine_displacement: l.specs.displacement,
+          horsepower: l.specs.horsepower,
+          mileage: l.specs.mileage,
           description: l.description,
           primary_image_url: l.image_urls[0] ?? null,
           sale_price: l.result === "sold" ? l.price : null,
@@ -1634,9 +1627,13 @@ Deno.serve(async (req) => {
             body_style: l.body_style,
             color: l.exterior_color,
             interior_color: l.interior_color,
-            transmission: l.transmission,
-            engine_type: l.engine,
-            engine_size: l.engine,
+            transmission: l.specs.transmission,
+            engine_type: l.specs.engine,
+            engine_size: l.specs.engine,
+            engine_displacement: l.specs.displacement,
+            horsepower: l.specs.horsepower,
+            // An odometer reading belongs to its sale; this row is dated to the pull, so an old sale's reading stays off it.
+            mileage: l.sale_ends_on && Date.parse(pulledIso) - Date.parse(l.sale_ends_on) > 30 * 86400_000 ? null : l.specs.mileage,
             description: l.description,
             lot_number: l.lot_number,
             run_day: l.run_day,

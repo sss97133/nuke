@@ -1192,9 +1192,56 @@
 .vehicle-profile-page .external-auction-summary > span { color: var(--text-secondary); }
 .vehicle-profile-page .external-auction-summary strong { font-size: var(--text-body); font-variant-numeric: tabular-nums; }
 .vehicle-profile-page .external-auction-summary > .external-auction-summary__source { font-size: var(--text-caption, 12px); }
+.vehicle-profile-page .vp-linked-photo { display: block; color: var(--link); font-size: var(--text-callout, 14px); }
+.vehicle-profile-page .vp-linked-photo img { display: block; width: 100%; height: var(--h-hero, 420px); object-fit: contain; background: var(--bg); }
+.vehicle-profile-page .vp-linked-photo > span { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0 var(--space-3); min-height: 44px; }
 .vehicle-profile-page .vp-header-listing { margin: 2px 0 0; color: var(--text-secondary); }
+.vehicle-profile-page .vp-header-result { display: flex; flex-wrap: wrap; column-gap: var(--space-3); }
 .vehicle-profile-page .vp-header-listing a { color: inherit; text-decoration: none; }
+.vehicle-profile-page .vp-header-result button.vp-header-listing__mark,
+.vehicle-profile-page .vp-header-listing a.vp-header-listing__mark { min-height: 44px; color: var(--link); }
+/* This same price history also opens in the phone's portalled dialog. */
+.vp-ask-history { min-width: 0; overflow-wrap: anywhere; font: var(--text-callout)/1.5 var(--font-family); color: var(--text); }
+.vp-ask-history ol { margin: 0; padding: 0; list-style: none; }
+.vp-ask-history li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding-block: 6px;
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.vp-ask-history p { margin: 8px 0; color: var(--text-secondary); }
+/* The mobile header dialog renders in a portal outside .vehicle-profile-page. */
+a.vp-header-history {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-height: 44px;
+  color: var(--link);
+}
 .vehicle-profile-page .vp-header-listing__mark { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.vehicle-profile-page .vp-header-result button.vp-header-paired { gap: 0.25em; min-width: 44px; }
+@media (max-width: 359px) {
+  .vehicle-profile-page .vp-header-result:has(.vp-header-paired) { column-gap: var(--space-1); letter-spacing: normal; }
+  .vehicle-profile-page .vp-header-paired > span { display: none; }
+}
+/* One full hit area across the headline label and value. */
+.vp-header-money .k-claim { display: grid; }
+.vp-header-money .k-claim > :first-child,
+.vp-header-money button.k-claim__value { grid-area: 1 / 1; }
+.vp-header-money button.k-claim__value {
+  position: relative;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding-top: 18px;
+  display: flex;
+  align-items: center;
+}
 .vehicle-profile-page .vp-header-facets { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-left: auto; min-width: 0; }
 .vehicle-profile-page .vp-header-facets .k-facet { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 6px; color: var(--text-secondary); font: 500 var(--text-callout)/1.3 var(--font-family); }
 .vehicle-profile-page .vp-header-facets .k-facet:hover,
@@ -1288,6 +1335,17 @@
 .vp-attention-banner__dismiss { min-height: 44px; min-width: 44px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--link); font: 600 var(--text-caption)/1.3 var(--font-family); white-space: nowrap; cursor: pointer; }
 .vp-attention-banner__dismiss { border-color: transparent; font-size: 22px; color: var(--text-secondary); }
 .vp-attention-banner__action:disabled { cursor: wait; opacity: .6; }
+.vp-listed-chassis { display: grid; gap: 2px; color: var(--text-secondary); font: 500 var(--text-caption)/1.4 var(--font-family); overflow-wrap: anywhere; }
+.vp-listed-chassis strong { color: var(--text); font-size: var(--text-callout); font-variant-numeric: tabular-nums; }
+.vp-listed-chassis a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.vp-listed-chassis__caution { color: var(--warning); }
+.vp-attention-banner--chassis { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+.vp-attention-banner--chassis .vp-attention-banner__actions { max-width: 13rem; }
+@media (max-width: 355px) {
+  .vp-attention-banner--chassis { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .vp-attention-banner--chassis .vp-attention-banner__actions { grid-column: 1; grid-row: 2; margin-left: 0; max-width: none; }
+  .vp-attention-banner--chassis .vp-attention-banner__dismiss { grid-column: 2; grid-row: 1; align-self: start; }
+}
 .vehicle-profile-page .vp-dossier-panel { margin-bottom: 12px; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
 .vehicle-profile-page .vp-dossier-panel__title,
 .vehicle-profile-page .vp-dossier-panel__group { padding: 12px; border-bottom: 1px solid var(--border); background: var(--surface-hover); color: var(--text); font: 600 var(--text-callout)/1.35 var(--font-family); }

@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Discover from './Discover';
 import type { LiveAuction } from './useMarketPulse';
-import { clip, pagesFrom, readingList } from './findNotebook';
+import { clip, pagesFrom, readingList, type Page } from './findNotebook';
 import { readLot } from './homeFinds';
 import { usePhotoSwipe } from './useDiscovery';
 import edition from 'virtual:discovery-archive';
@@ -784,7 +784,18 @@ function preservedOffer(phrase: string) {
   }] }];
 }
 
+// The seller's phone starts with 555. Either receipt timestamp can also end
+// in .555Z. Verify both clocks and exclude only those exact fields.
+function withoutReceiptTimes(output: string, page: Page) {
+  const saved = 'Saved ' + new Date(page.savedAt).toISOString();
+  const observed = 'Observed ' + new Date(page.receipt!.observed).toISOString();
+  expect(output).toContain(saved);
+  expect(output).toContain(observed);
+  return output.replace(saved, '').replace(observed, '');
+}
+
 it('keeps a short repair disclosure and its exact source with a saved offer', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(now).setUTCMilliseconds(555) });
   primeAd(null);
   client.setQueryData(['market-row-specs', lot(3).id], preservedOffer('Frame rot.'));
   await draw();
@@ -803,10 +814,11 @@ it('keeps a short repair disclosure and its exact source with a saved offer', as
   expect(output).toContain('Frame rot.');
   expect(output).toContain('#listing-' + lot(9).id);
   expect(output).toContain('/observation/' + lot(9).id);
-  expect(output).not.toMatch(/Jane|555|been parked/);
+  expect(withoutReceiptTimes(output, pages[0])).not.toMatch(/Jane|555|been parked/);
 });
 
 it('preserves the seller’s tow requirement and source on a new local receipt and later note edits', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(now).setUTCMilliseconds(555) });
   primeAd(null);
   const key = ['discover', visitor(), 'classifieds'];
   const [offer] = client.getQueryData<object[]>(key)!;
@@ -828,7 +840,7 @@ it('preserves the seller’s tow requirement and source on a new local receipt a
   expect(output).toContain('“Buyer must tow it.”');
   expect(output).toContain('/observation/' + observation);
   expect(output).toContain('$5,200');
-  expect(output).not.toMatch(/Jane|555|NO RUST/);
+  expect(withoutReceiptTimes(output, first)).not.toMatch(/Jane|555|NO RUST/);
   await act(async () => { client.setQueryData(['market-row-specs', lot(3).id], []); });
   const editor = host.querySelector<HTMLTextAreaElement>('#find-note')!;
   await act(() => {

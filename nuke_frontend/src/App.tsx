@@ -63,11 +63,11 @@ function PageOpening() {
   return pathname === '/' && isDiscoveryHome(new URLSearchParams(search)) ? DiscoveryOpening : LazyFallback;
 }
 
-/** The front door opens on discovery. The market keeps its explicit addresses. */
+/** `/` is the market visualizers. A find, a notebook, the archive, and projects keep the reader. */
 function HomeGate() {
   const { user, loading } = useAuth();
   const params = new URLSearchParams(useLocation().search);
-  if (isDiscoveryHome(params)) {
+  if (isDiscoveryHome(params) && (params.get('tab') || params.get('find'))) {
     return (
       <Suspense fallback={DiscoveryOpening}>
         <AppLayout discovery><Discover /></AppLayout>

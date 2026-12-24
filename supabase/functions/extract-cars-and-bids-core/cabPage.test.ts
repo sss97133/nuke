@@ -182,6 +182,37 @@ Deno.test("adjacent hidden label, closing bid and later agreement keep distinct 
   eq(read(end("Sold for")+notice), ["sold",8100,null]);
 });
 
+Deno.test("the closed lot's own matching stats prove a reserve miss when discussion is truncated", () => {
+  const title = '<h1>Example</h1><h2>Coupe</h2>';
+  const bar = '<div class="bid-bar  ended"><div class="bar-bg "><ul class="bid-stats"><li class="ended">' +
+    '<span class="tag d-none">Auction Ended</span><span class="value">Bid to <span class="bid-value">$15,100</span></span></li></ul></div></div>';
+  const panel = '<div id="auction-jump"></div><div class="cnb-details-stats  ended"><h3>Closed Auction Stats</h3>' +
+    '<div class="stats-wrap"><h4 class="details-subheading">Example · <span title="Reserve auctions">Reserve</span></h4>' +
+    '<div class="stats-meta"><div class="current-bid ended d-flex flex-column flex-shrink-1 ">' +
+    '<div class="d-flex bidder "><h4>Reserve not met, bid to</h4></div>' +
+    '<span class="bid-value"><span class="dollar">$</span>15,100</span></div><ul class="stats"></ul></div></div></div>';
+  const comments = '<div class="cnb-details-comments comments">';
+  const read = (html: string) => {
+    const d = parseCabDepth(html, new Date("2026-12-22"), "KPy1pEvV");
+    return [d.outcome, d.amount, d.postAuctionSale?.price ?? null];
+  };
+  const full = title + bar + panel + comments;
+  eq(read(full), ["reserve_not_met",15100,null]);
+  eq(read(full.replace('class="bid-bar  ended"', 'class="bid-bar mini ended"')), ["unknown",null,null]);
+  for (const html of [
+    title + bar + comments, title + bar + comments + panel, title + bar + panel + panel + comments,
+    title + bar + panel.replace("15,100","15,101") + comments,
+    title + bar + panel.replace('<div class="stats-meta">', '<div class="stats-meta">Other</div><div class="stats-meta">') + comments,
+    full.replace("current-bid ended", "current-bid endedElsewhere"),
+    full.replace("Closed Auction Stats","Another Auction"), full.replace("current-bid ended","current-bid"),
+    full.replace("Reserve not met, bid to","Current Bid"), full.replace(">Reserve<",">No Reserve<"),
+    full.replace("<h2>",'<h2><span class="cnb-nr-tag">No Reserve</span>'),
+    full + '<li data-id="9999" class="system-comment"><div class="content"><div class="message"><p>Reserve not met, bid to $9,900</p></div></div></li>',
+  ]) eq(read(html), ["ended",15100,null]);
+  eq(read(full.replace("Bid to","Sold After for")), ["ended",null,15100]);
+  eq(read(full.replace("Bid to","Sold for")), ["sold",15100,null]);
+});
+
 Deno.test("no reserve comes only from this car's heading badge", () => {
   const tag = '<span title="No reserve auctions" class="cnb-nr-tag ">No Reserve</span>';
   const title = "<h1>Audi S5</h1>";
@@ -190,4 +221,72 @@ Deno.test("no reserve comes only from this car's heading badge", () => {
   eq(cabNoReserveBadge(title + '<div class="gallery-preview"><h2>' + tag + "</h2>"), false);
   eq(cabNoReserveBadge(title + "<h2>No reserve</h2>"), false);
   eq(cabNoReserveBadge("<h2>" + tag + "</h2>"), false);
+});
+
+Deno.test("cancelled lots don't inherit the sale or bid on the next recommendation", () => {
+  const title = '<div class="bid-bar  ended"><div class="bar-bg "><ul class="bid-stats">' +
+    '<li class="ended"><span class="tag d-none">Auction Ended</span><span class="value">Auction Canceled</span></li>' +
+    '<li class="time"><span class="value"><span class="time-ended">11/6/26</span></span></li></ul></div></div>';
+  const panel = '<div id="auction-jump"></div><div class="cnb-details-stats  ended"><h3>Closed Auction Stats</h3>' +
+    '<div class="stats-wrap"><h4 class="details-subheading">Coupe · <span title="Reserve auctions">Reserve</span></h4>' +
+    '<div class="stats-meta"><div class="current-bid ended d-flex flex-column flex-shrink-1 cancelled">' +
+    '<div class="bid-value">Canceled</div></div><ul class="stats"></ul></div></div></div>';
+  const related = '<div class="bid-bar mini ended sold "><div class="bar-bg"><ul class="bid-stats">' +
+    '<li class="ended"><span class="value">Sold for <span class="bid-value">$30,000</span></span></li></ul></div></div>';
+  const comments = '<div class="cnb-details-comments comments">';
+  const read = (html: string) => {
+    const d = parseCabDepth(html, new Date("2026-12-22"), "3xYp1AxQ");
+    return [d.outcome, d.amount, d.endedAt, d.buyer, d.currentBidder, d.postAuctionSale];
+  };
+  const full = title + related + panel + comments;
+  for (const html of [full, full.replace("Sold for", "Bid"), title + panel + comments]) {
+    eq(read(html), ["cancelled", null, null, null, null, null]);
+  }
+  for (const html of [
+    related, related + panel + comments, title + related + comments, title + related + comments + panel,
+    full.replace("Closed Auction Stats", "Other"), full.replace(">Canceled<", ">Bid<"),
+    full.replace('class="bid-bar  ended"', 'class="bid-bar mini ended"'), full.replace(panel, panel + panel),
+    full.replace("Auction Canceled", 'Sold for <span class="bid-value">$21,000</span>'),
+    comments + title + panel, full.replace("</ul>", ""),
+  ]) eq(read(html), ["unknown", null, null, null, null, null]);
+});
+
+Deno.test("live and empty subject bars ignore an ended recommendation", () => {
+  const mini = '<div class="bid-bar mini ended"><ul class="bid-stats"><li class="ended">Sold for ' +
+    '<span class="bid-value">$33,000</span></li></ul></div>';
+  for (const amount of [null, 2450]) {
+    const lot = '<div class="bid-bar active"><ul class="bid-stats">' +
+      (amount ? '<li><span class="bid-value">$2,450</span></li>' : '<li>No bids</li>') + '</ul></div>';
+    const d = parseCabDepth(lot + mini, new Date("2026-12-22"), "3xYp1AxQ");
+    eq([d.outcome, d.amount], ["active", amount]);
+  }
+});
+
+Deno.test("a removed account cannot borrow the next user's identity or another row's bid", () => {
+  const bid = '<li data-id="row" id="comment-row" class="bid "><div class="username">' +
+    '<span class="user">[removed]</span><span class="time" title="February 11, 2020 @ 1:55 PM"></span></div>' +
+    '<div class="content"><dl class="placed-bid "><dd class="bid-value">$5,765</dd></dl></div></li>';
+  const following = '<li data-id="hidden" class="flagged-comment"><a class="user" href="/user/next">next</a></li>';
+  const read = (s: string) => parseCabDepth(s + following, new Date("2020-02-13")).comments;
+  const [b] = read(bid);
+  eq([b.author, b.profileUrl, b.id, b.bidAmount, b.postedAt], ["Unknown", null, "row", 5765, "2020-02-11T18:55:00.000Z"]);
+  for (const bad of [bid.replace("comment-row", "comment-else"), bid.replace("[removed]", "anonymous"),
+    bid.replace("1:55 PM", ""), bid.replace("username", "content"), bid.replace('class="bid "', 'class="comment "')]) {
+    eq(read(bad), []);
+  }
+  const msg = bid.replace('class="bid "', 'class="comment "').replace(/<dl.*<\/dl>/, '<div class="message">Readable</div>');
+  eq(read(msg).map(x => [x.text, x.author, x.bidAmount]), [["Readable", "Unknown", null]]);
+});
+
+Deno.test("photo-only replies bind the actual attachments to one native row and lot", () => {
+  const link = M + "/width=180,quality=70/123abc/attachments/AbCd1234-item.jpeg?t=1";
+  const media = '<div class="attachments"><button aria-label="View image 1"><div><img src="' + link + '"></div></button></div>';
+  const header = '<li data-id="r1" class="comment "><a class="user" href="/user/seller">seller</a>' +
+    '<span class="time" title="February 11, 2020 @ 1:55 PM"></span><div class="message"><ul><li></li></ul></div>';
+  const read = (s: string) => parseCabDepth(header + s + '</li>', new Date("2020-02-13"), "AbCd1234").comments;
+  eq(read(media).map(c => [c.id, c.author, c.text, c.mediaUrls]), [["r1", "seller", "", [link]]]);
+  for (const bad of [media.replace("AbCd1234", "abcd1234"), media.replace("attachments/", "photos/"),
+    media.replace("View image 1", "View image 3"), media.replace(".com/", ".com.example/"), "</li>" + media]) {
+    eq(read(bad), []);
+  }
 });

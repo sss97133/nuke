@@ -7,6 +7,7 @@ import { htmlToText } from "../_shared/htmlToText.ts";
 import { vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-ebay-motors:archive");
 import { toLanding } from "./browseMap.ts";
+import { onLiveVehicles } from "./liveEpisodes.ts";
 import { landItem, PLATFORM, type Report } from "./browseSweep.ts";
 import { archivedPageToItem, type ArchivedOutcome, archivedPhotos, parseArchivedItemPage, type PhotoProbe } from "./archivePage.ts";
 import { deletedLookup, tombstonePage } from "./deletedMembers.ts";
@@ -98,20 +99,23 @@ export async function landArchived(supabase: any, cap: Capture, rep: Report, dry
   const landed = await landItem(supabase, item, rep, observedAt, { snapshotId, source: "ebay-wayback", method: "ebay_wayback_v1", extra: { archive, archived_outcome: outcome, photos: photoReceipt } });
   if (landed !== "landed") return { capture: cap, item_id: p.itemId, landed, outcome: p.outcome };
 
-  const ev = await supabase.from("vehicle_events").select("vehicle_id").eq("source_platform", PLATFORM).eq("source_listing_id", p.itemId).limit(1).maybeSingle();
-  if (ev.error || !ev.data?.vehicle_id) return { capture: cap, item_id: p.itemId, landed, outcome: p.outcome, error: "episode not found after landing" };
+  const ev = await supabase.from("vehicle_events").select("vehicle_id").eq("source_platform", PLATFORM).eq("source_listing_id", p.itemId)
+    .not("vehicle_id", "is", null).limit(5);
+  // landItem wrote to a live vehicle; an older episode of the item may still sit on a deleted one.
+  const vehicleId = ev.error ? null : (await onLiveVehicles(supabase, ev.data ?? []).catch(() => null))?.live[0]?.vehicle_id;
+  if (!vehicleId) return { capture: cap, item_id: p.itemId, landed, outcome: p.outcome, error: "episode not found after landing" };
   const sold = SOLD.has(p.outcome);
   const state = archivedEpisodeState(p.outcome, actualTs);
   const w = await writeVehicleEventByKey(supabase, {
-    vehicle_id: ev.data.vehicle_id, source_platform: PLATFORM, source_listing_id: p.itemId, source_url: url, event_type: "listing",
+    vehicle_id: vehicleId, source_platform: PLATFORM, source_listing_id: p.itemId, source_url: url, event_type: "listing",
     event_status: state.event_status, ...(p.endedAt ? { ended_at: p.endedAt } : {}), ...(sold && p.endedAt ? { sold_at: p.endedAt } : {}),
     ...(sold && p.priceShown != null ? { final_price: p.priceShown } : {}), ...(p.bids != null ? { bid_count: p.bids } : {}),
     metadata: { end_state: { ...outcome, ...(state.end_state_note ? { ended_after_capture: state.end_state_note } : {}) }, ...archive, snapshot_id: snapshotId, source_observed_at: observedAt },
   }, { sourceObservedAt: observedAt });
   if (w.action === "error") rep.errors.push(`end state ${p.itemId}: ${w.error}`);
-  const sale = sold && p.priceShown != null && p.endedAt ? await fillVehicleSale(supabase, ev.data.vehicle_id, p.itemId, p.priceShown, p.endedAt, p.priceLabel, archive.archive_url, url) : null;
+  const sale = sold && p.priceShown != null && p.endedAt ? await fillVehicleSale(supabase, vehicleId, p.itemId, p.priceShown, p.endedAt, p.priceLabel, archive.archive_url, url) : null;
   if (sale?.error) rep.errors.push(`vehicle sale ${p.itemId}: ${sale.error}`);
-  const hist = await keepArchiveOnlyVehicleHistorical(supabase, ev.data.vehicle_id, sold, archive.archive_url, url);
+  const hist = await keepArchiveOnlyVehicleHistorical(supabase, vehicleId, sold, archive.archive_url, url);
   if (hist.error) rep.errors.push(`vehicle history ${p.itemId}: ${hist.error}`);
   return { capture: cap, item_id: p.itemId, landed, outcome: p.outcome, price: p.priceShown, ended_at: p.endedAt, event: w.action, vehicle_sale: sale?.result ?? null, vehicle_history: hist.result ?? null };
 }

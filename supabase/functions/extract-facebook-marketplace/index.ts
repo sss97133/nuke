@@ -90,6 +90,7 @@ async function linkToVehicle(params: {
       .select("id")
       .eq("vin", vin)
       .eq("status", "active")
+      .is("deleted_at", null)
       .limit(1)
       .maybeSingle();
 
@@ -113,6 +114,7 @@ async function linkToVehicle(params: {
     .eq("year", parsed_year)
     .ilike("make", parsed_make)
     .eq("status", "active")
+    .is("deleted_at", null)
     .limit(5);
 
   if (parsed_model) {

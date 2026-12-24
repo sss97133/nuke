@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { supabase } from '../../lib/supabase';
+import { fetchVehicleImages } from '../../lib/fetchVehicleImages';
 
 interface MobileImageGalleryProps {
   vehicleId: string | undefined;
@@ -14,13 +14,15 @@ interface VehicleImage {
   id: string;
   image_url: string;
   large_url?: string;
+  medium_url?: string;
   caption?: string;
-  angle_tag?: string;
+  angle?: string;
   created_at: string;
 }
 
 const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, leadImageUrl, onClose, initialPhotoIntent, beginPhotoIntent }) => {
   const [images, setImages] = useState<VehicleImage[]>([]);
+  const [total, setTotal] = useState(0);
   const [readState, setReadState] = useState<'pending' | 'ready' | 'unavailable'>(vehicleId ? 'pending' : 'unavailable');
   const [selection, setSelection] = useState<{ index: number; recordLoad?: (id: string) => void }>({ index: 0 });
   const currentIndex = selection.index;
@@ -41,28 +43,24 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
   }, [vehicleId]);
 
   const loadImages = async (vehicleId: string, isCancelled: () => boolean) => {
-    const { data, error } = await supabase
-      .from('vehicle_images')
-      .select('id, image_url, large_url, caption, angle_tag, created_at')
-      .eq('vehicle_id', vehicleId)
-      .order('is_primary', { ascending: false })
-      // Capture time, not ingestion time — backfilled photos get created_at=now.
-      .order('taken_at', { ascending: false, nullsFirst: false })
-      .order('created_at', { ascending: false });
-
-    if (isCancelled()) return;
-    if (error || !Array.isArray(data)) {
-      setReadState('unavailable');
-      return;
-    }
-    setReadState('ready');
-    if (!error && data) {
+    try {
+      const data = await fetchVehicleImages<VehicleImage>(vehicleId,
+        'id,image_url,large_url,medium_url,caption,angle,created_at', {
+          fresh: true,
+          order: 'primary-newest',
+          includeMismatchFilter: true,
+          onLoadCoverage: coverage => { if (!isCancelled()) setTotal(coverage.total); },
+        });
+      if (isCancelled()) return;
+      setReadState('ready');
       setImages(data);
-      // Find index of lead image
-      const leadIndex = data.findIndex(img => img.image_url === leadImageUrl || img.large_url === leadImageUrl);
+      const leadIndex = leadImageUrl ? data.findIndex(img =>
+        img.image_url === leadImageUrl || img.large_url === leadImageUrl || img.medium_url === leadImageUrl) : -1;
       if (leadIndex >= 0) {
         setSelection({ index: leadIndex, recordLoad: initialPhotoIntent });
       }
+    } catch {
+      if (!isCancelled()) setReadState('unavailable');
     }
   };
 
@@ -124,7 +122,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
         left: 0,
         right: 0,
         bottom: 0,
-        backgroundColor: 'var(--text)',
+        backgroundColor: 'var(--black)',
         zIndex: 10050,
         display: 'flex',
         flexDirection: 'column',
@@ -146,10 +144,11 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
           alignItems: 'center'
         }}
       >
-        <div style={{ color: 'var(--surface-elevated)', fontSize: '13px' }}>
+        <div style={{ color: 'var(--on-dark-overlay)', fontSize: '13px' }}>
           {images.length > 0 ? `${currentIndex + 1} / ${images.length}` :
             readState === 'pending' ? 'Reading gallery…' :
               readState === 'unavailable' ? 'Gallery could not be read.' : 'No additional photos in this read.'}
+          {images.length > 0 && total > images.length && ` · ${images.length} of ${total} loaded`}
         </div>
         <button
           aria-label="Close photo gallery"
@@ -157,7 +156,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
           style={{
             background: 'transparent',
             border: 'none',
-            color: 'var(--surface-elevated)',
+            color: 'var(--on-dark-overlay)',
             fontSize: '24px',
             cursor: 'pointer',
             padding: 'var(--space-2)',
@@ -207,7 +206,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
                 transform: 'translateY(-50%)',
                 background: 'rgba(0,0,0,0.5)',
                 border: 'none',
-                color: 'var(--surface-elevated)',
+                color: 'var(--on-dark-overlay)',
                 fontSize: '24px',
                 width: '44px',
                 height: '44px', cursor: 'pointer',
@@ -228,7 +227,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
                 transform: 'translateY(-50%)',
                 background: 'rgba(0,0,0,0.5)',
                 border: 'none',
-                color: 'var(--surface-elevated)',
+                color: 'var(--on-dark-overlay)',
                 fontSize: '24px',
                 width: '44px',
                 height: '44px', cursor: 'pointer',
@@ -253,12 +252,12 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
             right: 0,
             padding: 'var(--space-4)',
             background: 'rgba(0,0,0,0.6)',
-            color: 'var(--surface-elevated)'
+            color: 'var(--on-dark-overlay)'
           }}
         >
-          {currentImage.angle_tag && (
-            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: 'var(--space-1)' }}>
-              {currentImage.angle_tag}
+          {currentImage.angle && (
+            <div style={{ fontSize: '12px', marginBottom: 'var(--space-1)' }}>
+              {currentImage.angle}
             </div>
           )}
           {currentImage.caption && (
@@ -266,15 +265,14 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
               {currentImage.caption}
             </div>
           )}
-          <div style={{ fontSize: '9px', color: 'var(--text-muted)', marginTop: 'var(--space-2)' }}>
+          <div style={{ fontSize: '12px', marginTop: 'var(--space-2)' }}>
             RECORD DATE {new Date(currentImage.created_at).toLocaleDateString()} · CAPTURE DATE UNKNOWN
           </div>
           <div
             style={{
               marginTop: 'var(--space-3)',
               textAlign: 'center',
-              fontSize: '11px',
-              color: 'var(--text-muted)'
+              fontSize: '12px'
             }}
           >
             Swipe down to close • Swipe left/right to navigate

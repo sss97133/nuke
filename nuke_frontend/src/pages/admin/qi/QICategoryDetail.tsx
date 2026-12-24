@@ -29,7 +29,7 @@ export default function QICategoryDetail({ l2, taxonomyRow }: Props) {
   const pageSize = 50;
 
   const [comments, setComments] = useState<QIComment[]>([]);
-  const [totalComments, setTotalComments] = useState(0);
+  const [exactCount, setExactCount] = useState<number | null>(null);
   const [vehicles, setVehicles] = useState<VehicleBreakdown[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -39,10 +39,11 @@ export default function QICategoryDetail({ l2, taxonomyRow }: Props) {
     async function load() {
       setLoading(true);
 
-      // Fetch comments via PostgREST (parameterized, no SQL injection risk)
+      // Fetch comments via PostgREST (parameterized, no SQL injection risk).
+      // Exact count only for one vehicle: each row is checked against its car, so counting a whole category times out.
       let query = supabase
         .from('auction_comments')
-        .select('id, comment_text, author_username, posted_at, vehicle_id, question_classify_method, sentiment', { count: 'exact' })
+        .select('id, comment_text, author_username, posted_at, vehicle_id, question_classify_method, sentiment', vehicleFilter ? { count: 'exact' } : undefined)
         .eq('question_primary_l2', l2)
         .eq('has_question', true)
         .not('question_primary_l1', 'is', null)
@@ -61,7 +62,7 @@ export default function QICategoryDetail({ l2, taxonomyRow }: Props) {
 
       if (!cancelled) {
         setComments(commentData || []);
-        setTotalComments(count || 0);
+        setExactCount(count ?? null);
       }
 
       // Fetch vehicle breakdown (only on first page without vehicle filter) — admin-gated,
@@ -80,6 +81,12 @@ export default function QICategoryDetail({ l2, taxonomyRow }: Props) {
     load();
     return () => { cancelled = true; };
   }, [l2, vehicleFilter, page]);
+
+  // A whole category takes its total from the taxonomy fold, else at least the rows seen so far (one more on a full page).
+  const totalComments = vehicleFilter
+    ? exactCount ?? 0
+    : taxonomyRow?.question_count
+      ?? page * pageSize + comments.length + (comments.length === pageSize ? 1 : 0);
 
   const color = taxonomyRow ? L1_COLORS[taxonomyRow.l1_category] || '#6b7d9d' : '#6b7d9d';
 

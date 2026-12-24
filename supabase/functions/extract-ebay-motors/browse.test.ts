@@ -2,7 +2,7 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import { aspectFilterFor, yearAspect } from "./browseApi.ts";
 import { tallyZip3, zip3Of, censusRow, pickupFilter } from "./browseCensus.ts";
-import { classifySeller, fullSizeImage, imagesOf, itemPagePhotos, linkVin, tierOfYear, toLanding, vinOf } from "./browseMap.ts";
+import { classifySeller, fullSizeImage, imagesOf, itemPagePhotos, labelledVin, linkVin, tierOfYear, toLanding, vinOf } from "./browseMap.ts";
 import { sweep } from "./browseSweep.ts";
 import { htmlToText } from "../_shared/htmlToText.ts";
 
@@ -123,6 +123,8 @@ Deno.test("linkVin: placeholders never link", () => {
     assertEquals(linkVin(v as string | null, 1965), null, String(v));
   }
   assertEquals(linkVin("11111111111111111", 1995), null);
+  for (const v of ["1965VWBEETLE", "1964VWBUS", "32A123456", "213456787899", "1008019120XXXXX"]) assertEquals(linkVin(v, 1965), null, v);
+  assertEquals(linkVin("1965VW1001", 1965)?.keys, ["1965VW1001"]);           // a year-led number with a serial still links
 });
 
 Deno.test("census: ZIP prefix tally, filter and row", () => {
@@ -135,3 +137,35 @@ Deno.test("census: ZIP prefix tally, filter and row", () => {
   const row = censusRow("src", { as_of: "2026-10-20T00:00:00.000Z", total: 10, makes: { Ford: 4 }, years: { "1969": 2 }, vintage: { total: 2, read: 2, by_zip3: { "891": 2 }, skipped: null }, local_pickup: {}, calls: 3 });
   assertEquals([row.universe_active, row.by_category.vintage_le_1991, row.raw_response.vintage_by_zip3["891"]], [10, 2, 2]);
 });
+
+Deno.test("a VIN printed under the dealer label is read only when the VIN field is empty and the text gives one", () => {
+  const text = "Drivetrain: Rear Wheel Drive\nVehicle Original VIN : WP0ZZZ91ZDS100001\nVehicle Description\nVehicle Original VIN : WP0ZZZ91ZDS100001";
+  assertEquals(labelledVin(text), { vin: "WP0ZZZ91ZDS100001", modern: true });
+  assertEquals(labelledVin(text + "\nVehicle Original VIN : WP0ZZZ91ZDS100002").vin, null);
+  assertEquals(labelledVin("donor VIN WP0ZZZ91ZDS100001").vin, null);
+  assertEquals(labelledVin("Vehicle Original VIN : 9113101234").vin, null);
+  assertEquals(labelledVin("Vehicle Original VIN : 11111111111111111").vin, null);
+  const at = (aspects: { name: string; value: string }[]) => toLanding({ ...item, description: text, localizedAspects: [{ name: "Year", value: "1983" }, ...aspects] } as any, (h) => h)!;
+  assertEquals(at([]).vin.vin, "WP0ZZZ91ZDS100001");
+  assertEquals(at([]).obsFields.vin, "WP0ZZZ91ZDS100001");
+  assertEquals(at([{ name: "VIN", value: "WP0ZZZ91ZDS199999" }]).vin.vin, "WP0ZZZ91ZDS199999");
+});
+<<<<<<< HEAD
+
+Deno.test("a pre-1981 chassis number under the dealer label is read; a short, placeholder, cut or modern-year one is not", () => {
+  const says = (v: string) => `Vehicle Original VIN : ${v}\nVehicle Description`;
+  assertEquals(labelledVin(says("9113101234"), 1973), { vin: "9113101234", modern: false });
+  assertEquals(labelledVin(says("113012X10000427"), 1972).vin, "113012X10000427");
+  assertEquals(labelledVin(says("9113101234"), 1995).vin, null);
+  assertEquals(labelledVin(says("9113101234"), null).vin, null);
+  assertEquals(labelledVin(says("12345"), 1965).vin, null);
+  assertEquals(labelledVin(says("XXXXXXXXXX"), 1965).vin, null);
+  assertEquals(labelledVin(says("9113101-234"), 1973).vin, null);
+  assertEquals(labelledVin("Vehicle Original VIN : 9113101234. Clean title", 1973).vin, "9113101234");
+  assertEquals(labelledVin(says("9113101234") + "\n" + says("9113105678"), 1973).vin, null);
+  const at = (year: string) => toLanding({ ...item, description: says("9113101234"), localizedAspects: [{ name: "Year", value: year }] } as any, (h) => h)!;
+  assertEquals([at("1973").vin.vin, at("1973").obsFields.vin], ["9113101234", "9113101234"]);
+  assertEquals(at("1995").vin.vin, null);
+});
+=======
+>>>>>>> origin/main

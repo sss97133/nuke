@@ -42,6 +42,7 @@ import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
 import { archiveFetch } from '../_shared/archiveFetch.ts';
 import { fillOnlyIdentity, identityConflict } from '../_shared/identityMatch.ts';
 import { recordRevision } from '../_shared/revision.ts';
+import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin } from '../_shared/vinHolder.ts';
 import { type Odometer, odometerColumns, toMiles, unitFromText } from '../_shared/odometer.ts';
 import { eventPageUrl, parseEventPage, parseListingCards, type RosterCard } from './roster.ts';
 import { estimateCurrency, galleryImageId, isVinClash, parseLotPage } from './lotPage.ts';
@@ -715,7 +716,7 @@ function resolveUrl(imgUrl: string, pageUrl: string): string {
 // DATABASE SAVE
 // ============================================================================
 
-async function saveToDatabase(
+export async function saveToDatabase(
   supabase: ReturnType<typeof createClient>,
   extracted: BroadArrowExtracted,
 ): Promise<{ vehicle_id: string; images_saved: number; is_new: boolean }> {
@@ -734,20 +735,14 @@ async function saveToDatabase(
     platform: 'broad_arrow',
     discoveryUrlIlikePattern: discoveryUrlIlikePattern(extracted.url),
   });
-  let vehicleId: string | null = resolvedId;
-
-  // Also check by VIN if available
-  if (!vehicleId && extracted.vin && extracted.vin.length >= 11) {
-    const { data: byVin } = await supabase
-      .from('vehicles')
-      .select('id')
-      .eq('vin', extracted.vin.toUpperCase())
-      .limit(1)
-      .maybeSingle();
-    if (byVin?.id) {
-      vehicleId = byVin.id;
-    }
+  // The live vehicle this lot was found on, else the live holder of its VIN; a deleted row is never written to.
+  const target = await liveTarget(supabase, resolvedId, extracted.vin && extracted.vin.length >= 11 ? extracted.vin : null);
+  let vehicleId: string | null = target.id;
+  if (target.deleted) {
+    await reportDeletedTarget(supabase, { url: extracted.url, raised_by: 'extract-broad-arrow', vehicle_id: target.deleted });
+    throw new Error(`identity refused: the vehicle of lot ${extracted.url} is deleted`);
   }
+  let heldVin: { vin: string; heldBy: string } | null = null;
 
   let isNew = false;
 
@@ -837,7 +832,9 @@ async function saveToDatabase(
     if (updateError) {
       if (!updates.vin || !isVinClash(updateError.message)) throw new Error(`vehicles update failed for ${vehicleId}: ${updateError.message}`);
       const { vin: clashVin, ...withoutVin } = updates;
-      await recordRevision(supabase as any, { url: extracted.url, missing: ['identity_match'], reason: 'duplicate_key', next_action: 'relink', raised_by: 'extract-broad-arrow', vehicle_id: vehicleId, detail: { reason: 'vin_held_by_another_vehicle', vin: clashVin, message: updateError.message.slice(0, 160) } });
+      const dead = await deletedVinHolder(supabase, updateError, clashVin as string);
+      if (dead) heldVin = { vin: clashVin as string, heldBy: dead };
+      else await recordRevision(supabase as any, { url: extracted.url, missing: ['identity_match'], reason: 'duplicate_key', next_action: 'relink', raised_by: 'extract-broad-arrow', vehicle_id: vehicleId, detail: { reason: 'vin_held_by_another_vehicle', vin: clashVin, message: updateError.message.slice(0, 160) } });
       const { error: retryError } = await (supabase.from('vehicles') as any).update(withoutVin).eq('id', vehicleId);
       if (retryError) throw new Error(`vehicles update without the clashing vin failed for ${vehicleId}: ${retryError.message}`);
     } else {
@@ -846,11 +843,16 @@ async function saveToDatabase(
   } else {
     // Insert new vehicle
     isNew = true;
-    const { data: newVehicle, error: insertError } = await supabase
+    let { data: newVehicle, error: insertError } = await supabase
       .from('vehicles')
       .insert(vehicleData)
       .select('id')
       .maybeSingle();
+    const dead = insertError && vehicleData.vin ? await deletedVinHolder(supabase, insertError, vehicleData.vin as string) : null;
+    if (dead) {
+      heldVin = { vin: vehicleData.vin as string, heldBy: dead };
+      ({ data: newVehicle, error: insertError } = await supabase.from('vehicles').insert({ ...vehicleData, vin: null }).select('id').maybeSingle());
+    }
 
     if (insertError) {
       throw new Error(`Failed to insert vehicle: ${insertError.message}`);
@@ -858,6 +860,8 @@ async function saveToDatabase(
     vehicleId = newVehicle!.id;
     console.log(`[broad-arrow] Created vehicle: ${vehicleId}`);
   }
+
+  if (heldVin) await reportHeldVin(supabase, { url: extracted.url, raised_by: 'extract-broad-arrow', ...heldVin, vehicle_id: vehicleId });
 
   // Fire-and-forget observation write
   if (vehicleId) {
@@ -876,6 +880,7 @@ async function saveToDatabase(
       vehicleId,
       source: { platform: "broad-arrow", url: extracted.url, trustScore: 0.8 },
       fields: obsFields,
+      ...heldVinObservation(heldVin?.vin),
       observationKind: extracted.sale_price ? "sale_result" : "listing",
       extractionMethod: "firecrawl_markdown_parse",
     }).catch((e: any) => console.warn(`[BROAD-ARROW] observationWriter error for ${vehicleId}: ${e?.message}`));

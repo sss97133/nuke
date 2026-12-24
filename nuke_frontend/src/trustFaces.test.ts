@@ -92,6 +92,11 @@ describe('methodologyFace', () => {
 
     expect(page.body).toContain('valuation_by_ymm');
     expect(page.body).toContain('get_make_model_terminal');
+    // Field and function names stay in the section written for API users; the rest is for a visitor.
+    const [visitor, api] = page.body.split('<h2>Field names for API users</h2>');
+    expect(api).toContain('event_time');
+    const rest = visitor + api.slice(api.indexOf('</section>'));
+    expect(rest.match(/\b[a-z]+(?:_[a-z]+)+\b|supabase\/functions|scripts\/data/g)).toBeNull();
     expect(page.body).toContain('href="https://nuke.ag/sources"');
     expect(page.body).toContain('href="https://nuke.ag/about"');
     expect(page.body).toContain('href="https://nuke.ag/api/docs"');

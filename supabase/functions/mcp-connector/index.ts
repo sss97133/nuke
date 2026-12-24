@@ -18,6 +18,8 @@ import {
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { noteUsage, openUsage, reportUsage, type UsageNote } from "../_shared/apiUsage.ts";
 import { serviceInvoker } from "./advisor/instant_ingest.ts";
+import { hintedVehicle, type VehicleHint } from "./hintedVehicle.ts";
+import { findVinHolder } from "../_shared/vinHolder.ts";
 import { callerRelayHeaders, scopedObservation, scopedPhotoIngest } from "./callerRelay.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import {
@@ -1278,7 +1280,7 @@ const TOOLS: ToolDef[] = [
       "Ingest vehicle photos into Nuke. Accepts base64-encoded images or URLs. " +
       "Use this when a user wants to upload, catalog, or document their vehicle with photos. " +
       "Each image is uploaded to storage, AI-classified (make/model/zone), and linked to a vehicle record. " +
-      "If vehicle_id is not provided, AI will attempt to match based on image content and any hints (year/make/model). " +
+      "Without vehicle_id, photos are linked only when vehicle_hint names exactly one car: by VIN, or by year, make and model together. Otherwise they are stored unassigned. " +
       "Returns upload results with vehicle match and classification details.",
     inputSchema: {
       type: "object",
@@ -1299,7 +1301,7 @@ const TOOLS: ToolDef[] = [
             },
           },
         },
-        vehicle_id: { type: "string", description: "Vehicle UUID if known. If omitted, AI will match from image content." },
+        vehicle_id: { type: "string", description: "Vehicle UUID if known. If omitted, vehicle_hint is used." },
         vehicle_hint: {
           type: "object",
           description: "Hints to help match the vehicle if vehicle_id is not known.",
@@ -4843,12 +4845,9 @@ async function handleVerifyVehicleAccess(args: Record<string, unknown>): Promise
   const supabase = sb();
 
   // 1. Vehicle existence check (independent of caller scopes)
-  const { data: vehicle } = await supabase
-    .from("vehicles")
-    .select("id, vin")
-    .eq("vin", vin)
-    .limit(1)
-    .maybeSingle();
+  const holder = await findVinHolder(supabase, vin);
+  if (holder.kind === "error") return toolErr("The VIN could not be looked up; try again.");
+  const vehicle = holder.kind === "live" ? { id: holder.id } : null;
 
   // 2. Scope inference. The MCP connector dispatches via service-role auth
   //    in this implementation, so end-user scopes are not propagated through
@@ -5123,7 +5122,7 @@ async function handleIngestPhotos(args: Record<string, unknown>, caller?: Caller
     taken_at?: string; latitude?: number; longitude?: number; caption?: string;
   }>;
   const vehicleId = args.vehicle_id as string | undefined;
-  const vehicleHint = args.vehicle_hint as { year?: number; make?: string; model?: string; vin?: string; color?: string } | undefined;
+  const vehicleHint = args.vehicle_hint as VehicleHint | undefined;
 
   if (!images || !Array.isArray(images) || images.length === 0) {
     return toolErr("images array required with at least one image (url or base64)");
@@ -5133,23 +5132,9 @@ async function handleIngestPhotos(args: Record<string, unknown>, caller?: Caller
     return toolErr(`Too many images in one call (${images.length}). Maximum 100. Split into multiple calls.`);
   }
 
-  // If we have a vehicle hint but no ID, try to find/create the vehicle
-  let resolvedVehicleId = vehicleId || null;
-  if (!resolvedVehicleId && vehicleHint) {
-    const { year, make, model, vin } = vehicleHint;
-    // Try VIN match first
-    if (vin) {
-      const { data } = await supabase.from("vehicles").select("id").eq("vin", vin).limit(1).single();
-      if (data) resolvedVehicleId = data.id;
-    }
-    // Then YMM match
-    if (!resolvedVehicleId && year && make) {
-      let q = supabase.from("vehicles").select("id").eq("year", year).ilike("make", make);
-      if (model) q = q.ilike("model", `%${model}%`);
-      const { data } = await q.limit(1).single();
-      if (data) resolvedVehicleId = data.id;
-    }
-  }
+  // No id but a hint: the one live car it names, or none (hintedVehicle.ts). Never the first of several.
+  const hinted = !vehicleId && vehicleHint ? await hintedVehicle(supabase, vehicleHint) : null;
+  let resolvedVehicleId = vehicleId || hinted?.id || null;
 
   // Whose photos these are and where they may land: the service key as before; anyone else documents them as
   // themself, links them only to a vehicle they can edit (user_can_edit_vehicle), and never replaces a stored object.
@@ -5243,6 +5228,7 @@ async function handleIngestPhotos(args: Record<string, unknown>, caller?: Caller
     vehicle: vehicleInfo || (resolvedVehicleId ? { id: resolvedVehicleId } : null),
     vehicle_matched: !!resolvedVehicleId,
     vehicle_hint_used: !vehicleId && !!vehicleHint,
+    ...(hinted?.reason ? { vehicle_unmatched_reason: hinted.reason } : {}),
     ...(scope.vehicleRefused ? { vehicle_refused: "you cannot edit that vehicle, so the photos were stored unassigned" } : {}),
     results: results.length <= 20 ? results : results.filter(r => r.status === "error").slice(0, 10),
     _note: resolvedVehicleId

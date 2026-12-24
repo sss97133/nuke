@@ -74,6 +74,7 @@ INSERT INTO cron.job_run_details VALUES(510,'succeeded',now(),'ok');
 \ir ../migrations/20261004182500_bat_public_live_event_intake.sql
 \ir ../migrations/20261004205500_bat_clock_retired_recovery.sql
 \ir ../migrations/20261112180000_realtime_drop_events_observations.sql
+\ir ../migrations/20261222055730_bat_live_admission_bindings.sql
 GRANT USAGE ON SCHEMA public,net,cron TO service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public,net,cron TO service_role;
 GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public,net TO service_role;
@@ -89,6 +90,24 @@ INSERT INTO public.vehicle_events(vehicle_id,source_platform,source_url,current_
   SELECT vehicle_id,'bat',external_auction_url,30500,'active',auction_end_time FROM public.monitored_auctions;
 
 SET ROLE service_role;
+DO $$ DECLARE
+  target uuid := '00000000-0000-0000-0000-000000000001';
+  fn regprocedure := 'public.bat_live_admission_bindings(uuid[])'::regprocedure;
+  binding record;
+BEGIN
+  ASSERT NOT has_function_privilege('anon',fn,'EXECUTE')
+    AND NOT has_function_privilege('authenticated',fn,'EXECUTE')
+    AND has_function_privilege('service_role',fn,'EXECUTE');
+  ASSERT (SELECT NOT prosecdef AND provolatile='s' FROM pg_proc WHERE oid=fn);
+  SELECT * INTO STRICT binding FROM public.bat_live_admission_bindings(ARRAY[target,target]);
+  ASSERT binding.id=target AND binding.is_bat AND binding.origin_source='bat_auctions_page'
+     AND binding.external_id='"122706961"'::jsonb AND rtrim(binding.listing_url,'/')=binding.external_auction_url;
+  ASSERT NOT EXISTS (SELECT FROM public.bat_live_admission_bindings(NULL));
+  ASSERT NOT EXISTS (SELECT FROM public.bat_live_admission_bindings('{}'));
+  ASSERT NOT EXISTS (SELECT FROM public.bat_live_admission_bindings(array_fill(target, ARRAY[251])));
+  ASSERT NOT EXISTS (SELECT FROM public.bat_live_admission_bindings(ARRAY[[target]]));
+  ASSERT (SELECT count(*) FROM public.bat_live_admission_bindings(array_fill(target, ARRAY[250])))=1;
+END $$;
 DO $$ DECLARE result jsonb; n integer; frames jsonb; failed boolean:=false;BEGIN
   SELECT doc INTO frames FROM fixture_frames;
   result:=ingest_bat_live_events(frames->'frames','[]');

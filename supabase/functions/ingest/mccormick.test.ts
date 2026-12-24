@@ -78,7 +78,7 @@ async function catalogWorld(mode: 'complete' | 'absent' | 'disagree' | 'index_mi
     };
     q.maybeSingle = async () => result(); q.then = (resolve: any, reject: any) => Promise.resolve(result()).then(resolve, reject); return q;
   }, functions: { invoke(_name: string, { body }: any) { const n = payloads.push(body) - 1; return Promise.resolve({ data: { success: true, observation_id: `obs-${n}` } }); } } };
-  const result = await ingestMcCormick(url, { supabase: db,
+  const result = await ingestMcCormick(url, { writeObservation: async () => { throw new Error("no stated field was expected on this lot"); }, supabase: db,
     archiveFetch: async sourceUrl => { const p = pages[sourceUrl]; return { html: p.body, markdown: null, source: 'cache', cached: false, snapshotId: p.id, url: sourceUrl, platform: 'mccormicks', statusCode: 200, error: null, costCents: 0 }; },
     matchVehicle: async data => { candidate = data; return { vehicleId: 'vehicle', isNew: true }; } });
   return { result, payloads, candidate, images: [...held.values()] };
@@ -156,6 +156,7 @@ async function world(failure?: "source" | "archive" | "admission" | "readback" |
     functions: { invoke(_name: string, input: any) { calls++; payload = input.body; return Promise.resolve({ data: failure === "admission" ? { success: false } : { success: true, observation_id: "observation" } }); } },
   };
   const run = () => ingestMcCormick(url, {
+    writeObservation: async () => { throw new Error("no stated field was expected on this lot"); },
     supabase: db,
     archiveFetch: async (fetchUrl, options) => {
       eq(fetchUrl, url);
@@ -191,7 +192,7 @@ for (const failure of ["source", "archive", "identity", "admission", "readback",
   });
 }
 
-async function archiveWorld(mode: "complete" | "missing" | "disagreement" | "ambiguous" | "merged_aliases" | "conflicting_owner" | "redirect_conflict" | "inactive_owner" | "overflow" = "complete") {
+async function archiveWorld(mode: "complete" | "missing" | "disagreement" | "ambiguous" | "merged_aliases" | "conflicting_owner" | "redirect_conflict" | "inactive_owner" | "deleted_owner" | "overflow" = "complete") {
   const archiveUrl="https://www.classic-carauction.com/auction-results?auctionnbr=80&auctionid=123";
   const modern=(s:string)=>s.replaceAll("1967","2002");
   const archiveBody=modern(fixture(true)).replace('second</a>', 'second</a><a href="./upload/Auction/archive-only.jpg">original</a>');
@@ -222,6 +223,7 @@ async function archiveWorld(mode: "complete" | "missing" | "disagreement" | "amb
               {id:"vehicle",year:2002,make:"Ford"},
               {id:"alias",year:2002,make:"Ford",deleted_at:"2026-10-20",merged_into_vehicle_id:"another_live_owner"}]
             : mode === "inactive_owner" ? [{id:"alias",deleted_at:"2026-10-20",merged_into_vehicle_id:"another_live_owner"}]
+            : mode === "deleted_owner" ? [{id:"dead",year:2002,make:"Ford",deleted_at:"2026-10-20",merged_into_vehicle_id:null,status:null}]
             : mode === "overflow" ? Array.from({length:51},(_,i)=>({id:`alias-${i}`,deleted_at:"2026-10-20",merged_into_vehicle_id:"vehicle"}))
             : mode === "ambiguous" ? [{id:"a"},{id:"b"}]
             : mode === "merged_aliases" ? [
@@ -249,7 +251,7 @@ async function archiveWorld(mode: "complete" | "missing" | "disagreement" | "amb
     },
     functions:{invoke(_name:string,{body}:any){const n=payloads.push(body)-1;return Promise.resolve({data:{success:true,observation_id:`obs-${n}`}});}},
   };
-  const result=await ingestMcCormick(archiveUrl,{
+  const result=await ingestMcCormick(archiveUrl,{writeObservation: async () => { throw new Error("no stated field was expected on this lot"); }, 
     supabase:db,
     archiveFetch:async(fetchUrl)=>{
       const doc=fetchUrl===archiveUrl?docs.archive:docs.detail;
@@ -309,6 +311,10 @@ Deno.test("a conflicting live VIN owner remains unresolved after ignoring histor
   eq(w.candidate, undefined); eq(w.result.mccormick_receipt.unresolved, true);
   eq(w.payloads.every(p => p.vehicle_id === undefined), true);
   eq(w.payloads[0].extraction_metadata.quality_issues.includes("mccormicks_vin_identity_conflict"), true);
+});
+Deno.test("a VIN only a plainly deleted vehicle holds does not stop the lot: the matcher is asked, and gives it its own car", async () => {
+  const w = await archiveWorld("deleted_owner");
+  eq(w.candidate.vin, "1FAFP42X62F212138"); eq(w.payloads.every(p => p.vehicle_id === "vehicle"), true);
 });
 for (const mode of ["redirect_conflict", "inactive_owner", "overflow"] as const) {
   Deno.test(`VIN ${mode} retains source claims without choosing or minting a vehicle`, async () => {

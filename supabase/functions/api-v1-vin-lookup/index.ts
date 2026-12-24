@@ -13,6 +13,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { maskOwnerMoney } from "../_shared/ownerMoney.ts";
 import { requestedVin } from "./vinRequest.ts";
 import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
+import { jsonForReader, textForReader, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -66,8 +67,10 @@ Deno.serve(reportUsage(async (req) => {
     // eq → statement timeout; upper(vin) = $1 → Index Scan, 0.5 ms.
     const { data: vehicleId, error: resolveError } = await supabase
       .rpc("find_vehicle_by_vin", { p_vin: vin });
+    // A car this caller may not see answers as one Nuke does not hold.
+    const reader = vehicleId ? await vehicleReader(supabase, auth, vehicleId) : null;
 
-    if (resolveError || !vehicleId) {
+    if (resolveError || !vehicleId || !reader) {
       // Nuke holds no record for this VIN. Answer with a cited factory decode
       // instead of a bare 404: NHTSA vPIC for 17-character VINs, the local
       // WMI/year-code decoder for pre-1981 VINs or when NHTSA is unreachable.
@@ -129,20 +132,20 @@ Deno.serve(reportUsage(async (req) => {
       imageCountResult,
     ] = await Promise.all([
       // Valuation (nuke_estimates) — full row including signal_weights
-      supabase
+      reader.db
         .from("nuke_estimates")
         .select("*")
         .eq("vehicle_id", vehicle.id)
         .maybeSingle(),
 
       // Listing count (vehicle_events)
-      supabase
+      reader.db
         .from("vehicle_events")
         .select("id", { count: "exact", head: true })
         .eq("vehicle_id", vehicle.id),
 
       // All observations — the full intelligence layer
-      supabase
+      reader.db
         .from("vehicle_observations")
         .select("kind, structured_data, confidence, confidence_score, observed_at, source_url")
         .eq("vehicle_id", vehicle.id)
@@ -150,7 +153,7 @@ Deno.serve(reportUsage(async (req) => {
         .order("observed_at", { ascending: false }),
 
       // First 5 images
-      supabase
+      reader.db
         .from("vehicle_images")
         .select("id, image_url, image_type, category, is_primary")
         .eq("vehicle_id", vehicle.id)
@@ -159,7 +162,7 @@ Deno.serve(reportUsage(async (req) => {
         .limit(5),
 
       // Comment discoveries — community intelligence
-      supabase
+      reader.db
         .from("comment_discoveries")
         .select("overall_sentiment, sentiment_score, comment_count, total_fields, raw_extraction, data_quality_score")
         .eq("vehicle_id", vehicle.id)
@@ -168,7 +171,7 @@ Deno.serve(reportUsage(async (req) => {
         .maybeSingle(),
 
       // Description discoveries — extracted specs
-      supabase
+      reader.db
         .from("description_discoveries")
         .select("raw_extraction, keys_found, total_fields")
         .eq("vehicle_id", vehicle.id)
@@ -177,7 +180,7 @@ Deno.serve(reportUsage(async (req) => {
         .maybeSingle(),
 
       // Total image count
-      supabase
+      reader.db
         .from("vehicle_images")
         .select("id", { count: "exact", head: true })
         .eq("vehicle_id", vehicle.id),
@@ -191,11 +194,21 @@ Deno.serve(reportUsage(async (req) => {
       }
     }
 
+    // Only what is returned is masked: the first observation of each kind and the two extractions.
+    const kinds = Object.keys(observations);
+    const [insights, extracted, ...masked] = await jsonForReader(supabase, reader, [
+      commentDiscoveriesResult.data?.raw_extraction ?? null,
+      descriptionDiscoveriesResult.data?.raw_extraction ?? null,
+      ...kinds.map((k) => observations[k].structured_data),
+    ]);
+    kinds.forEach((k, i) => { observations[k] = { ...observations[k], structured_data: masked[i] }; });
+
     // Owner money is owner-only (#1164): the owner and the service role keep purchase_price, every other API
     // key gets null.
     const response = {
       data: {
         ...maskOwnerMoney(vehicle, userId, isServiceRole),
+        description: await textForReader(supabase, reader, vehicle.description),
         valuation: (await readEstimateCurrent(supabase, vehicle.id)) ?? valuationResult.data ?? null,
         counts: {
           listings: listingCountResult.count || 0,
@@ -212,9 +225,9 @@ Deno.serve(reportUsage(async (req) => {
             sentiment_score: commentDiscoveriesResult.data.sentiment_score,
             comment_count: commentDiscoveriesResult.data.comment_count,
             data_quality: commentDiscoveriesResult.data.data_quality_score,
-            insights: commentDiscoveriesResult.data.raw_extraction,
+            insights,
           } : null,
-          description: descriptionDiscoveriesResult.data?.raw_extraction || null,
+          description: extracted || null,
         },
       },
     };

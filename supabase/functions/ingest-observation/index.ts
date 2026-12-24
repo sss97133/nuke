@@ -28,7 +28,7 @@ import { ingestWireResistanceReference, WIRE_RESISTANCE_MODE, WIRE_RESISTANCE_ME
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.3";
-import { normalizeListingUrl, normalizeVin } from "../_shared/urlNormalization.ts";
+import { normalizeVin } from "../_shared/urlNormalization.ts";
 import { FINANCIAL_EVIDENCE_MODE, financialActor, ingestFinancialEvidence } from "./financialEvidence.ts";
 import { requireWriteAuth, authenticateWriter } from "../_shared/writeGuard.ts";
 import { checkRateLimit, getClientIp } from "../_shared/rateLimit.ts";
@@ -45,11 +45,13 @@ import { RETAINED_VIN_MODE, RETAINED_VIN_METHOD, retainedVinSelector,
 import { RETAINED_VIN_BATCH_MODE, ingestRetainedVinBatch } from "./retainedVinBatch.ts";
 import { ingestBatLive, type BatLiveDiagnostics } from "./batLive.ts";
 import { RETAINED_REPORTED_WORK_MODE, retainedReportedWorkSelector, deriveRetainedReportedWork } from "./retainedReportedWork.ts";
-import { RETAINED_PROPERTY_KEYS, RETAINED_PROPERTY_MODES, RETAINED_INTERIOR_METHOD, retainedInteriorSelector, deriveRetainedInterior } from "./retainedInterior.ts";
+import { RETAINED_PROPERTY_KEYS, RETAINED_PROPERTY_MODES, RETAINED_INTERIOR_METHOD, RETAINED_CUSTODY_SLUGS, retainedInteriorSelector, deriveRetainedInterior } from "./retainedInterior.ts";
 import { RETAINED_LISTING_DRAIN_MODE, drainRetainedListingProperties, RetainedBatchLookups } from "./retainedListingDrain.ts";
 import { drainBatSaleQueue } from "../batch-extract-snapshots/batSaleQueue.ts";
 import { RETAINED_IDENTITY_MODE, retainedIdentitySelector, ingestRetainedIdentity, retainedIdentityStore, RetainedIdentityConflict } from "./retainedIdentity.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { findVinHolder, reportDeletedTarget, vehicleState } from "../_shared/vinHolder.ts";
+import { urlVehicle } from "./urlVehicle.ts";
 import { HISTORICAL_ASK_MODE, HISTORICAL_ASK_PROFILE } from "./historicalAsks.ts";
 import { HISTORICAL_ASK_METHOD, historicalAskStore, ingestHistoricalAsk, HistoricalAskRefusal } from "./historicalAskIntake.ts";
 import { REPORTED_LABOR_MODE, REPORTED_LABOR_METHOD, ingestReportedLabor, ReportedLaborRefusal } from "./reportedLaborHours.ts";
@@ -288,9 +290,10 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  let retainedListingBudget = false, retainedSaleBudget = false, historicalAskBudget = false;
+  // An in-process listing admission is bounded from its first request, whichever admission built the shared client.
+  let retainedListingBudget = batchLookups !== null, retainedSaleBudget = false, historicalAskBudget = false;
   let nativeDiagnostics: BatLiveDiagnostics | undefined;
-  const supabase = createClient(
+  const sdk = () => createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
     projectSecretKey() ?? "",
     {
@@ -323,6 +326,10 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       },
     }
   );
+  // One client serves a whole in-process drain: building one per item was the largest single share of its CPU.
+  // Its fetch keeps the first admission's signal and time limits, which every admission of that drain shares.
+  const supabase = (batchLookups?.client ?? sdk()) as ReturnType<typeof sdk>;
+  if (batchLookups) batchLookups.client = supabase;
 
   try {
     let input: ObservationInput = await req.json();
@@ -747,7 +754,15 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       const vehicle = await read(`vehicle:${row.vehicle_id}`, () => supabase.from("vehicles").select("id,is_public,deleted_at,listing_kind").eq("id", row.vehicle_id).maybeSingle());
       const source = await read(`source-id:${row.source_id}`, () => supabase.from("observation_sources").select("id,slug,base_trust_score,supported_observations").eq("id", row.source_id).maybeSingle());
       if (vehicle.error || source.error) throw new Error("Retained source qualification unavailable");
-      const derived = deriveRetainedInterior(row, vehicle.data, source.data, input.mode);
+      // A source without its own custody path may be admitted by a retained_listing_source_profiles row. Postgres
+      // decides on the stored row; the selector cannot claim it.
+      let profileAdmitted = false;
+      if (source.data && !RETAINED_CUSTODY_SLUGS.includes(source.data.slug)) {
+        const profile = await read(`profile:${sourceId}`, () => supabase.rpc("retained_listing_profile_admits", { p_source: sourceId }));
+        if (profile.error) throw new Error("Retained source qualification unavailable");
+        profileAdmitted = profile.data === true;
+      }
+      const derived = deriveRetainedInterior(row, vehicle.data, source.data, input.mode, profileAdmitted);
       if (!derived) return new Response(JSON.stringify({ error: "Retained source ineligible" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       batchLookups?.remember(`parent:${sourceId}`, parent);
@@ -1081,6 +1096,20 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
+    // A listing written under a (source, extraction_method) pair that a retained_listing_source_profiles row names is
+    // extractor testimony the description parser projects as a retained claim, so only the service role may write it.
+    // Any profile row counts, enabled or not; an error reading the rule fails closed. (20261220171000)
+    if (input.kind === "listing" && input.extraction_method && !RETAINED_CUSTODY_SLUGS.includes(input.source_slug)) {
+      const profileMethod = await supabase.rpc("retained_listing_profile_method", { p_source: source.id, p_method: input.extraction_method });
+      if (profileMethod.error || profileMethod.data === true) {
+        const writer = await authenticateWriter(req);
+        if (!writer.ok || writer.caller.kind !== "service_role") {
+          return new Response(JSON.stringify({ error: "This source's listing capture is written by its extractor only", writes: 0 }),
+            { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        }
+      }
+    }
+
     // This existing source's new capability is restricted to the protected
     // report selector, including service callers; generic activity is broader.
     if (source.id === "4cdc735c-f117-42f2-889f-ba33805639a5" && input.kind === "activity" && !retainedReportedWork) {
@@ -1156,7 +1185,13 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       if (ecr || archivedSale?.ok || retainedVin?.ok) query = query.eq("source_id",source.id).eq("source_identifier",input.source_identifier!).eq("kind",input.kind);
       return query.maybeSingle().returns<Record<string, unknown> | null>();
     };
-    const { data: existing, error: replayError } = await replayQuery();
+    // The in-process listing drain almost never replays a stored claim, so it goes straight to the insert:
+    // the hash covers the identifier (mode and capture id), so an equal hash is an equal unique_observation key
+    // (source, identifier, kind, hash). The index refuses a second copy and the 23505 branch below
+    // answers with the stored row. Every other caller still reads first.
+    const insertFirst = batchLookups !== null && retainedSourceId !== null && Boolean(input.source_identifier) &&
+      input.extraction_method === RETAINED_INTERIOR_METHOD;
+    const { data: existing, error: replayError } = insertFirst ? { data: null, error: null } : await replayQuery();
     if ((ecr || input.source_vehicle_event_id && archivedSale?.ok || retainedVin?.ok || retainedReportedWork || component) && replayError) {
       return new Response(JSON.stringify({ error: "Typed sale replay unavailable" }),
         { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -1192,6 +1227,7 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     let vehicleId = input.vehicle_id;
     let vehicleMatchConfidence = 1.0;
     let vehicleMatchSignals: Record<string, unknown> = {};
+    let deletedHolder: string | null = null, deletedLot: string | null = null, lookupFailed: string | null = null;
 
     if (!vehicleId && input.vehicle_hints) {
       const hints = input.vehicle_hints;
@@ -1200,92 +1236,33 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       if (hints.vin) {
         const cleanVin = normalizeVin(hints.vin);
         if (cleanVin) {
-          const { data: vinMatch } = await supabase
-            .from("vehicles")
-            .select("id")
-            .eq("vin", cleanVin)
-            .maybeSingle();
-
-          if (vinMatch) {
-            vehicleId = vinMatch.id;
+          const holder = await findVinHolder(supabase, cleanVin);
+          if (holder.kind === "deleted") deletedHolder = holder.id; // never the car: the URL below may still name a live one
+          if (holder.kind === "error") lookupFailed = `vin lookup: ${holder.message}`;
+          if (holder.kind === "live") {
+            vehicleId = holder.id;
             vehicleMatchConfidence = 0.99;
             vehicleMatchSignals = { vin_match: true, normalized_vin: cleanVin };
           }
         }
       }
 
-      // Try URL match — first normalized, then exact (for listings we've seen before)
+      // Try URL match: the platform's listing id, then the exact and normalized event URL (for listings we've seen before)
       if (!vehicleId && hints.url) {
-        const normUrl = normalizeListingUrl(hints.url);
-
-        // Try canonical listing ID match against vehicles.listing_url and discovery_url
-        if (normUrl?.canonicalListingId) {
-          // Extract the platform-specific ID pattern to match against existing URLs
-          const listingIdPart = normUrl.canonicalListingId.split(":")[1];
-          const { data: urlMatches } = await supabase
-            .from("vehicles")
-            .select("id, listing_url, discovery_url")
-            .or(`listing_url.ilike.%${listingIdPart}%,discovery_url.ilike.%${listingIdPart}%`)
-            .not("status", "in", "(merged,deleted)")
-            .limit(5);
-
-          if (urlMatches?.length === 1) {
-            vehicleId = urlMatches[0].id;
-            vehicleMatchConfidence = 0.95;
-            vehicleMatchSignals = { normalized_url_match: true, canonical_id: normUrl.canonicalListingId };
-          } else if (urlMatches && urlMatches.length > 1) {
-            // Multiple matches — pick the one with exact canonical listing ID match
-            for (const m of urlMatches) {
-              const mNormListing = normalizeListingUrl(m.listing_url);
-              const mNormDiscovery = normalizeListingUrl(m.discovery_url);
-              if (
-                mNormListing?.canonicalListingId === normUrl.canonicalListingId ||
-                mNormDiscovery?.canonicalListingId === normUrl.canonicalListingId
-              ) {
-                vehicleId = m.id;
-                vehicleMatchConfidence = 0.95;
-                vehicleMatchSignals = { normalized_url_match: true, canonical_id: normUrl.canonicalListingId };
-                break;
-              }
-            }
-          }
-        }
-
-        // Fall back to exact URL match in vehicle_events
-        if (!vehicleId) {
-          const { data: urlMatch } = await supabase
-            .from("vehicle_events")
-            .select("vehicle_id")
-            .eq("source_url", hints.url)
-            .not("vehicle_id", "is", null)
-            .maybeSingle();
-
-          if (urlMatch?.vehicle_id) {
-            vehicleId = urlMatch.vehicle_id;
-            vehicleMatchConfidence = 0.95;
-            vehicleMatchSignals = { exact_url_match: true };
-          }
-        }
-
-        // Also try normalized URL match in vehicle_events
-        if (!vehicleId && normUrl?.normalized && normUrl.normalized !== hints.url) {
-          const { data: normUrlMatch } = await supabase
-            .from("vehicle_events")
-            .select("vehicle_id")
-            .eq("source_url", normUrl.normalized)
-            .not("vehicle_id", "is", null)
-            .maybeSingle();
-
-          if (normUrlMatch?.vehicle_id) {
-            vehicleId = normUrlMatch.vehicle_id;
-            vehicleMatchConfidence = 0.90;
-            vehicleMatchSignals = { normalized_event_url_match: true };
-          }
+        const byUrl = await urlVehicle(supabase, hints.url);
+        deletedLot = byUrl.deleted;
+        lookupFailed ??= byUrl.failed;
+        if (byUrl.id) {
+          vehicleId = byUrl.id;
+          vehicleMatchConfidence = byUrl.confidence;
+          vehicleMatchSignals = byUrl.signals;
         }
       }
 
-      // Try year/make/model fuzzy match (lower confidence)
-      if (!vehicleId && hints.year && hints.make) {
+      // Try year/make/model fuzzy match (lower confidence). Never when the VIN or the URL names a deleted vehicle, or when
+      // the vehicle they name could not be checked: any other car is a guess.
+      if (!vehicleId && !deletedHolder && !deletedLot && !lookupFailed && hints.year && hints.make) {
+        // Deleted rows still count toward "several candidates", so leaving them out never makes a guess look unique.
         const { data: fuzzyMatches } = await supabase
           .from("vehicles")
           .select("id")
@@ -1294,9 +1271,16 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
           .limit(5);
 
         if (fuzzyMatches?.length === 1) {
-          vehicleId = fuzzyMatches[0].id;
-          vehicleMatchConfidence = 0.60;
-          vehicleMatchSignals = { fuzzy_match: true, year: hints.year, make: hints.make };
+          const only = await vehicleState(supabase, fuzzyMatches[0].id);
+          if (only.kind === "live") {
+            vehicleId = only.id;
+            vehicleMatchConfidence = 0.60;
+            vehicleMatchSignals = { fuzzy_match: true, year: hints.year, make: hints.make };
+          } else if (only.kind === "error") {
+            lookupFailed = `vehicle check: ${only.message}`;
+          } else {
+            vehicleMatchSignals = { reason: "only_candidate_is_deleted", candidate_vehicle_id: fuzzyMatches[0].id };
+          }
         } else if (fuzzyMatches && fuzzyMatches.length > 1) {
           // Multiple matches - leave unresolved for manual review
           vehicleMatchSignals = {
@@ -1305,6 +1289,19 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
             hints
           };
         }
+      }
+
+      // Nothing live was found: leave the observation unresolved and say why.
+      if (!vehicleId && (deletedHolder || deletedLot || lookupFailed)) {
+        vehicleMatchConfidence = 0;
+        vehicleMatchSignals = {
+          ...vehicleMatchSignals,
+          reason: deletedHolder ? "vin_held_by_deleted_vehicle" : deletedLot ? "lot_on_deleted_vehicle" : "vehicle_lookup_failed",
+          ...(deletedHolder ? { vin_held_by_vehicle_id: deletedHolder } : {}),
+          ...(deletedLot ? { deleted_vehicle_id: deletedLot } : {}),
+          ...(lookupFailed ? { lookup_error: lookupFailed.slice(0, 200) } : {}),
+        };
+        if (deletedLot && hints.url) await reportDeletedTarget(supabase, { url: hints.url, raised_by: "ingest-observation", vehicle_id: deletedLot });
       }
     }
 
@@ -1412,10 +1409,47 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
         ...(input.source_comment_id ? { source_comment_id: input.source_comment_id } : {}),
         ...(input.rank ? { rank: input.rank } : {})
       })
-      .select()
+      .select(insertFirst ? "id" : "*")
       .maybeSingle();
 
     if (insertError) {
+      // The SDK can time out after an insert commits. Only the in-process
+      // listing drain may look up that exact result. It still has to pass
+      // finish_retained_listing_property under its current lease.
+      if (batchLookups && retainedSourceId && input.extraction_method === RETAINED_INTERIOR_METHOD &&
+          property.propertyId && input.source_identifier && vehicleId && !req.signal.aborted &&
+          !insertError.code && /^TimeoutError\b/.test(insertError.message)) {
+        const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(5000)]);
+        const readReceipt = () => supabase.from("vehicle_observations").select("id")
+          .eq("source_id", source.id).eq("source_identifier", input.source_identifier)
+          .eq("kind", input.kind).eq("content_hash", contentHash)
+          .eq("source_observation_id", retainedSourceId).eq("property_id", property.propertyId)
+          .eq("vehicle_id", vehicleId).eq("extraction_method", RETAINED_INTERIOR_METHOD)
+          .eq("is_superseded", false).abortSignal(deadline).maybeSingle();
+        let receipt = await readReceipt(), delayed = false;
+        // A successful but empty GET can race the commit. Give just that
+        // result one more read inside the original five-second window.
+        if (receipt.status === 200 && !receipt.error && receipt.data === null && !deadline.aborted) {
+          await new Promise<void>((done) => {
+            const finish = () => {
+              clearTimeout(timer);
+              deadline.removeEventListener("abort", finish);
+              done();
+            };
+            const timer = setTimeout(finish, 1500);
+            deadline.addEventListener("abort", finish, { once: true });
+          });
+          if (!deadline.aborted) {
+            delayed = true;
+            receipt = await readReceipt();
+          }
+        }
+        if (!deadline.aborted && !receipt.error && receipt.data?.id) {
+          return new Response(JSON.stringify({ success: true, duplicate: true,
+            recovered_after_timeout: true, recovered_after_delay: delayed, observation_id: receipt.data.id }),
+            { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        }
+      }
       // Two identical workers may pass the pre-read simultaneously. Protected
       // replay resolves the complete source/id/kind/hash tuple; other failures fail.
       if (insertError.code === "23505") {

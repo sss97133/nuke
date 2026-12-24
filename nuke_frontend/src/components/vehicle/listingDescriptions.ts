@@ -1,4 +1,5 @@
 import { htmlToText } from '../../../../supabase/functions/_shared/htmlToText';
+import type { classifiedAsk } from '../../pages/vehicle-profile/relistedResult';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
 
 /** Optional source-history contract from the existing get_vehicle_specs reader. */
@@ -10,6 +11,7 @@ export interface ListingDescription {
   source_captured_at: string | null;
   ingested_at: string | null;
   extraction_method: string | null;
+  source_text_field?: string | null;
   confidence: number | null;
 }
 
@@ -25,6 +27,21 @@ export function listingDescriptionsFromSpecs(specs: unknown): ListingDescription
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entry.source_observation_id)) return false;
     try { return ['http:', 'https:'].includes(new URL(entry.source_url).protocol); } catch { return false; }
   });
+}
+
+export type ClassifiedOffer = NonNullable<ReturnType<typeof classifiedAsk>>;
+
+// The five retained entries can start with projected properties or a different
+// listing. Only the exact report used for the displayed price leads the card.
+export function orderListingReports(entries: ListingDescription[], offer?: ClassifiedOffer | null) {
+  const reports = entries.map(entry => {
+    const report = offer && entry.source_url === offer.url && entry.extraction_method === 'html_parse' &&
+      entry.source_text_field === 'content_text'
+      ? offer.reports.find(r => r.id === entry.source_observation_id && r.at === entry.recorded_observed_at)
+      : undefined;
+    return { entry, report, primary: !!report && report === offer?.reports[0] };
+  });
+  return reports.sort((a, b) => Number(b.primary) - Number(a.primary) || Number(!!b.report) - Number(!!a.report));
 }
 
 /** Presentation only: preserve plain testimony verbatim and keep original HTML in its observation. */

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { selectBase, isAncestorStatus, resolveBase } from './deploy-base.mjs';
+import { selectBase, isAncestorStatus, resolveBase, missingRunNumbers } from './deploy-base.mjs';
 
 const run = (id, sha, conclusion, extra = {}) => ({ id, head_sha: sha, conclusion, status: 'completed', event: 'push', head_branch: 'main',
   created_at: `2026-11-25T10:${String(id).padStart(2, '0')}:00Z`, ...extra });
@@ -77,12 +77,17 @@ test('a base run that failed while applying is still the base and is reported as
 
 // resolveBase over a fake GitHub API: runs (newest first), steps by run id, compare status by base sha.
 const H = 'f'.repeat(40);
+// Runs are numbered down from the current one (#1000) unless a run states its run_number.
 const fakeApi = ({ runs = [], stepMap = {}, compare = {}, pages = null }) => async (path) => {
-  if (/\/actions\/runs\/\d+$/.test(path)) return { created_at: '2026-11-25T11:00:00Z' };
+  if (/\/actions\/runs\/\d+$/.test(path)) return { created_at: '2026-11-25T11:00:00Z', run_number: 1000 };
   const jm = path.match(/\/actions\/runs\/(\d+)\/jobs/);
   if (jm) return { jobs: [{ steps: stepMap[jm[1]] || [] }] };
   const pm = path.match(/[?&]page=(\d+)/);
-  if (path.includes('/workflows/')) return { workflow_runs: pages ? (pages[Number(pm[1]) - 1] || []) : runs };
+  if (path.includes('/workflows/')) {
+    const p = Number(pm[1]) - 1;
+    const list = pages ? (pages[p] || []) : runs;
+    return { workflow_runs: list.map((r, i) => ({ run_number: 999 - p * 100 - i, ...r })) };
+  }
   const cm = path.match(/\/compare\/([0-9a-z]+)\.\.\./);
   if (cm) return { status: compare[cm[1]] || 'ahead' };
   throw new Error(`unexpected ${path}`);
@@ -97,7 +102,7 @@ test('main path: a base that is not an ancestor fails, naming the compare status
 test('main path: no run applied in any page fails and names the DEPLOY_BASE_SHA escape', async () => {
   const full = Array.from({ length: 100 }, (_, i) => run(i + 1, `x${i}`, 'cancelled'));
   const r = await resolveBase(fakeApi({ pages: [full, full, full, full] }), ENV);
-  assert.match(r.error, /newest 300 push runs.*DEPLOY_BASE_SHA/);
+  assert.match(r.error, /newest 300 runs.*DEPLOY_BASE_SHA/);
 });
 
 test('main path: the base is found on a later page', async () => {
@@ -112,7 +117,7 @@ test('main path: DEPLOY_BASE_SHA is used only when no run qualifies, and only as
   const used = await resolveBase(none, { ...ENV, DEPLOY_BASE_SHA: esc });
   assert.equal(used.sha, esc);
   assert.match(used.warnings.join(), /DEPLOY_BASE_SHA/);
-  const behind = await resolveBase(fakeApi({ runs: [], compare: { [esc]: 'behind' } }), { ...ENV, DEPLOY_BASE_SHA: esc });
+  const behind = await resolveBase(fakeApi({ runs: [run(3, 'c3', 'cancelled')], compare: { [esc]: 'behind' } }), { ...ENV, DEPLOY_BASE_SHA: esc });
   assert.match(behind.error, /DEPLOY_BASE_SHA .* not an ancestor/);
   const short = await resolveBase(none, { ...ENV, DEPLOY_BASE_SHA: 'abc' });
   assert.match(short.error, /full commit sha/);
@@ -141,4 +146,34 @@ test('main path: an unreadable run fails even with DEPLOY_BASE_SHA set (a stale 
   const r = await resolveBase(flaky, { ...ENV, DEPLOY_BASE_SHA: esc });
   assert.match(r.error, /steps of run 5 unreadable/);
   assert.equal(r.sha, undefined);
+});
+
+test('a run list with runs missing before the base is read again, and never yields an old base (run 51268835593)', async () => {
+  const old = run(2, 'old', 'success', { run_number: 900 });
+  const near = run(5, 'near', 'success', { run_number: 999 });
+  const stepMap = { 2: applied(), 5: applied() };
+  const stale = fakeApi({ runs: [old], stepMap });
+  const waits = [];
+  const wait = async (ms) => { waits.push(ms); };
+  const bad = await resolveBase(stale, ENV, { wait });
+  assert.match(bad.error, /missing 99 run\(s\) before #1000 \(#999, #998.*nothing is applied/);
+  assert.equal(bad.sha, undefined);
+  assert.equal(waits.length, 2);
+  const good = fakeApi({ runs: [near, old], stepMap });
+  let reads = 0;
+  const heals = async (path) => (path.includes('/workflows/') && ++reads === 1 ? stale(path) : (path.includes('/workflows/') ? good(path) : stale(path)));
+  const r = await resolveBase(heals, ENV, { wait });
+  assert.equal(r.sha, 'near');
+  assert.match(r.notes.join('\n'), /read 1 of 3/);
+});
+
+test('an empty run list is a gap, not a first deploy', async () => {
+  const r = await resolveBase(fakeApi({ runs: [] }), { ...ENV, DEPLOY_BASE_SHA: 'a'.repeat(40) }, { wait: async () => {} });
+  assert.match(r.error, /missing 999 run/);
+});
+
+test('missingRunNumbers names each hole down to the base', () => {
+  assert.deepEqual(missingRunNumbers(new Set([10, 9, 7, 5]), 11, 5), [8, 6]);
+  assert.deepEqual(missingRunNumbers(new Set([10, 9]), 11, 9), []);
+  assert.deepEqual(missingRunNumbers(new Set([10, 9]), 11), []);
 });

@@ -6,7 +6,7 @@ import { useIsMobile } from '../../hooks/useIsMobile';
 import { BadgePortal } from '../../components/badges/BadgePortal';
 import { openVehiclePhoto, openVehiclePhotoByUrl } from './VehiclePhotoLightbox';
 import { useVehicleImageEvidence, relatedFieldImages, heroFacetImages } from './hooks/useVehicleImageEvidence';
-import { getLightboxImageUrl } from '../../lib/imageOptimizer';
+import { getBatPhotoPreviewUrl, getLightboxImageUrl } from '../../lib/imageOptimizer';
 
 interface VehicleHeroImageProps {
   overlayNode?: React.ReactNode;
@@ -40,7 +40,7 @@ function ContextualHero({ vehicleId, field, label, onClear }: { vehicleId: strin
 }
 
 const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
-  const { leadImageUrl, heroMeta, vehicleId, vehicle, galleryFilter, setGalleryFilter } = useVehicleProfile();
+  const { leadImageUrl, linkedPhoto, heroMeta, vehicleId, vehicle, galleryFilter, setGalleryFilter } = useVehicleProfile();
   const beginPhoto = useResearchPhotoIntent(publicResearchVehicleId(vehicleId, vehicle));
   // Show the complete selected photograph before any optional viewer crop.
   const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
@@ -83,22 +83,22 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
     return out;
   }, [leadImageUrl]);
   const src = candidates.find((u) => !failedUrls.has(u)) || '';
+  // Keep the screened source for the viewer. A failed preview can fall back to
+  // that same photograph before the existing unavailable state takes over.
+  const preview = getBatPhotoPreviewUrl(src, 'large');
+  const batPreview = preview && !failedUrls.has(preview) ? preview : null;
   const handleHeroError = useCallback(() => {
     if (!src) return;
     setFailedUrls((prev) => {
       const next = new Set(prev);
-      next.add(src);
+      next.add(batPreview || src);
       return next;
     });
     setFullLoaded(false);
-  }, [src]);
+  }, [batPreview, src]);
   useEffect(() => { setFullLoaded(false); setThumbFailed(false); }, [src]);
 
   // Build srcset + heroSrc unconditionally (no-photo branch ignores them).
-  // Skip Supabase render endpoint for hero — it strips EXIF orientation,
-  // causing landscape photos to display as portrait. Browsers handle EXIF
-  // orientation natively (image-orientation: from-image is default in all
-  // modern browsers). Use original URL for correct orientation.
   const imgUrl = src;
   const srcset420 = getSupabaseRenderUrl(imgUrl, 420);
   const srcset840 = getSupabaseRenderUrl(imgUrl, 840);
@@ -106,7 +106,7 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
   const srcSetAttr = (srcset420 && srcset840 && srcset1260)
     ? `${srcset420} 420w, ${srcset840} 840w, ${srcset1260} 1260w`
     : undefined;
-  const heroSrc = srcset840 || imgUrl;
+  const heroSrc = srcset840 || batPreview || imgUrl;
   // Thumbnail-then-full: a ~2KB 64px render paints near-instantly underneath
   // the full-size image, so the hero is never a black box while the real
   // frame decodes.
@@ -133,6 +133,16 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
     vehicleId={vehicleId} field={galleryFilter.field} label={galleryFilter.label || galleryFilter.field.replace(/_/g, ' ')} onClear={() => setGalleryFilter(null)} />;
 
   if (!src || src === 'undefined' || src === 'null') {
+    if (linkedPhoto && !leadImageUrl && !failedUrls.has(linkedPhoto.url)) {
+      // This is a link to the car, not a photograph of the tracked lot.
+      const linkedPreview = getBatPhotoPreviewUrl(linkedPhoto.url, 'large');
+      const photo = linkedPreview && !failedUrls.has(linkedPreview) ? linkedPreview : linkedPhoto.url;
+      return <a className="vp-linked-photo" href={`/vehicle/${linkedPhoto.vehicleId}`}>
+        <img src={photo} alt="" decoding="async" loading="eager"
+          onError={() => setFailedUrls(previous => new Set([...previous, photo]))} />
+        <span>Photo from vehicle history <span aria-hidden="true">→</span></span>
+      </a>;
+    }
     // No photo: show spec card with clickable badges (zero dead ends)
     return (
       <div style={{

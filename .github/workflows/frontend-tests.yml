@@ -194,7 +194,7 @@ jobs:
     # Every supabase/sql/test_*.sql runs here, each in its own fresh database on this one service, unless a job in a
     # workflow names it or scripts/ci/db-contracts-skip.txt lists it. A new contract needs only its file, not a job.
     runs-on: ubuntu-latest
-    timeout-minutes: 35  # 2026-11-27: run 46063005896 reached the 25-minute job deadline; retain every contract
+    timeout-minutes: 50  # 2026-11-27 run 46063005896 hit 25 minutes; 2026-12-18 run 50401374468 was cancelled at 35 while still replaying migrations
     services:
       postgres:
         image: postgres:17
@@ -523,6 +523,10 @@ jobs:
         run: |
           createdb dm_refinement_sale_direct_ci
           python3 scripts/test-bat-sale-direct-drain.py dm_refinement_sale_direct_ci --throughput
+      - name: Verify refused sale captures wait 30 to 60 days
+        run: |
+          createdb dm_refinement_sale_recheck_ci
+          psql -X -v ON_ERROR_STOP=1 -d dm_refinement_sale_recheck_ci -f supabase/sql/test_bat_sale_refused_recheck.sql
       - name: Create disposable vin decode policy database
         run: createdb dm_refinement_vin_policy_ci
       - name: Verify vin_decoded_data's write policy is scoped to service_role (anon reads, cannot insert or delete; service_role writes; registry row; re-apply a no-op)
@@ -808,6 +812,8 @@ jobs:
         run: deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/gatewayParser.test.ts supabase/functions/ingest/gateway.test.ts
       - name: Verify the live-lot forecast route resolves a lot, sends the reader typed arguments, refuses anonymous callers and returns the reader's answer untouched
         run: deno test --no-check --allow-env supabase/functions/api-v1-vehicle-auction/
+      - name: API reads of one car respect who may see it
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/vehicleReader.test.ts supabase/functions/_shared/vehicleReader.wire.test.ts
       - name: Verify a call made with a key reports its result once, and a fact filed with one names that key's agent and person
         run: deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/apiUsage.test.ts supabase/functions/_shared/apiUsage.wire.test.ts supabase/functions/mcp-connector/callerRelay_test.ts
       - name: Verify RM Sotheby's writes only vehicles, reads each lot once, finds a vehicle before writing it again, and calls an unheld lot upcoming
@@ -815,7 +821,7 @@ jobs:
       - name: Verify an eBay listing's place is its own claim, a masked ZIP is never a ZIP, a point eBay contradicts is dropped
         run: deno test --no-check --allow-env supabase/functions/extract-ebay-motors/browsePlace.test.ts
       - name: Verify a deleted eBay member's handle leaves every page and item before landing, and the honour worker redacts and finishes by hash with counts only
-        run: deno test --no-check supabase/functions/extract-ebay-motors/deletedMembers.test.ts
+        run: deno test --no-check supabase/functions/extract-ebay-motors/browse.test.ts supabase/functions/_shared/paddedSerial.test.ts supabase/functions/extract-ebay-motors/deletedMembers.test.ts supabase/functions/extract-ebay-motors/vinYear.test.ts
       - name: Verify the eBay parts finder maps fitment from eBay's own value lists, ranks by fit never by commission, and stops at its quota cap
         run: deno test --no-check --allow-env supabase/functions/extract-ebay-motors/parts.test.ts
       - name: Verify eBay open auctions reach the live board through the live-auction writer, end only after a complete pass with no outcome, and stop at the call budget
@@ -824,12 +830,14 @@ jobs:
         run: deno test --no-check --allow-env supabase/functions/extract-ebay-motors/browseBulk.test.ts
       - name: Verify a Barrett-Jackson lot written to a given vehicle never lands on a new vehicle, and its sale date is its own event's
         run: deno test supabase/functions/extract-barrett-jackson/
+      - name: Verify a VIN held only by a deleted vehicle never pulls a listing onto it, and the pair is filed for relinking
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/vinHolder.test.ts supabase/functions/_shared/identityMatch.test.ts supabase/functions/_shared/heldVinWriters.test.ts supabase/functions/extract-sbx-wayback/ supabase/functions/extract-ebay-motors/heldVin.test.ts supabase/functions/extract-ebay-motors/heldVinPage.test.ts supabase/functions/import-pcarmarket-listing/heldVinHandler.test.ts supabase/functions/photo-pipeline-orchestrator/heldVinHandler_test.ts supabase/functions/ingest/heldVinHandler.test.ts supabase/functions/extract-barn-finds-listing/
       - name: Verify Bonhams lot pages and titles extract deterministic series, trim, and body_style facets
         run: deno test --no-check --allow-read supabase/functions/extract-bonhams/
       - name: Verify the Bonhams land walk reads and moves its cursor row forward only, and only after a page landed
         run: deno test --node-modules-dir=none supabase/functions/extract-bonhams-typesense/landCursor.test.ts
       - name: Verify the Bonhams sale roster keys lots to their lot pages and refuses a short read
-        run: deno test --node-modules-dir=none supabase/functions/extract-bonhams-typesense/saleRoster.test.ts supabase/functions/extract-bonhams-typesense/lotOutcome.test.ts
+        run: deno test --node-modules-dir=none supabase/functions/extract-bonhams-typesense/saleRoster.test.ts supabase/functions/extract-bonhams-typesense/lotOutcome.test.ts supabase/functions/extract-bonhams-typesense/titleParse.test.ts
       - name: Verify Broad Arrow roster cards and lot pages keep every digit of comma and Swiss apostrophe amounts
         run: |
           deno check --node-modules-dir=none supabase/functions/extract-broad-arrow/roster.ts supabase/functions/extract-broad-arrow/lotPage.ts
@@ -915,6 +923,8 @@ jobs:
         run: deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/batLiveEvents.test.ts supabase/functions/extract-bat-core/liveStream.test.ts supabase/functions/extract-bat-core/batHtmlRecovery.test.ts supabase/functions/extract-bat-core/staleSnapshot.test.ts
       - name: Verify the Craigslist attribute block (parser, queue payload, funnel, VIN landing, ledger row)
         run: deno test --node-modules-dir=none --allow-env --allow-read=supabase/functions/extract-craigslist/fixtures,supabase/functions/extract-ksl/fixtures,supabase/functions/extract-classiccars/fixtures,supabase/functions/extract-collecting-cars/fixtures supabase/functions/extract-craigslist/ supabase/functions/extract-ksl/ supabase/functions/extract-classiccars/ supabase/functions/extract-collecting-cars/ supabase/functions/extract-vehicle-data-ai/normalize.test.ts supabase/functions/ingest/craigslistCapture.test.ts supabase/functions/ingest/collectingCars.test.ts supabase/functions/ingest/classifiedEvent.test.ts supabase/functions/ingest/vinGate.test.ts supabase/functions/ingest/repostMatch.test.ts
+      - name: Verify McCormick lots and the fields their pages state
+        run: deno test --node-modules-dir=none --allow-env supabase/functions/ingest/mccormick.test.ts supabase/functions/_shared/mccormickStated.test.ts supabase/functions/extract-bonhams/statedLot.test.ts supabase/functions/_shared/observationWriter.writer.test.ts
       - name: Verify permitted Facebook capture, revisits, retry and custody acknowledgements
         run: deno test --no-config --no-remote --no-npm --no-lock --allow-read --allow-env supabase/functions/extract-facebook-marketplace/capture.test.ts supabase/functions/extract-facebook-marketplace/listingFacts.test.ts supabase/functions/extract-facebook-marketplace/integrate.test.ts supabase/functions/feed-query/activity.test.ts supabase/functions/extract-facebook-marketplace/observationEnvelope.test.ts
       - name: Verify the shared BaT Chassis/VIN reader (short chassis, I/O/Q and separators land; the check digit still refuses)
@@ -1061,6 +1071,7 @@ jobs:
         run: |
           deno test --allow-read supabase/functions/mcp-connector/oauth_test.ts
           deno test --allow-read supabase/functions/mcp-connector/surface_test.ts
+          deno test --allow-read supabase/functions/mcp-connector/hintedVehicle_test.ts
           deno test --allow-read supabase/functions/mcp-connector/ownPhotos_test.ts
           deno test --allow-read supabase/functions/mcp-connector/query_library_test.ts
           deno test --allow-read supabase/functions/mcp-connector/advisor_evidence_test.ts
@@ -1090,7 +1101,7 @@ jobs:
           NODE_PATH: ${{ github.workspace }}/nuke_frontend/node_modules
 
       - name: Verify public search continuation and authenticated ownership (offline)
-        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs supabase/functions/universal-search/listingUrl.test.mjs
+        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs supabase/functions/universal-search/boundsQuery.test.mjs supabase/functions/universal-search/listingUrl.test.mjs
 
       - name: Verify ECR catalogue pagination under API caps
         run: node --test scripts/build-canonical-models.test.mjs

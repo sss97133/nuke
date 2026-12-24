@@ -103,6 +103,11 @@ describe('LiveFloor cards', () => {
     expect(host.querySelectorAll('a[href^="/vehicle/"]').length).toBe(2);
   });
 
+  it('points to the page that lists live auctions by closing time', () => {
+    render();
+    expect(host.querySelector('a[href="/auctions"]')?.textContent).toBe('Live auctions by closing time');
+  });
+
   it('drops a card when its thumbnail fails to load', () => {
     render();
     const ranger = host.querySelector('a[href="/vehicle/veh-2"] img[alt="1991 Ford Ranger"]') as HTMLImageElement;

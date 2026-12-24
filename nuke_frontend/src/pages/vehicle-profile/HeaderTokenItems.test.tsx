@@ -67,6 +67,60 @@ it('names items from their keys and writes values as words', () => {
   expect(valueText({ label: 'Example City, NV', county_fips: '32999' })).toBe('Example City, NV');
 });
 
+it('shows the dated auction sentence on its own side without a new reader or witness', async () => {
+  const quote = {
+    captured_at: '2026-01-21T16:00:00Z', text: 'Power is sent to the rear wheels via a six-speed automatic transmission.',
+    property_key: 'drivetrain_layout', source_observation_id: 'p-1', observation_id: 'o-1', context: true,
+  };
+  const page = 'https://bringatrailer.com/listing/fixture-1/';
+  const cited: FacetItem = {
+    ...transmission[3], key: 'transmission.current.type',
+    sides: [
+      { value: 'Manual', witnesses: 1, sources: [{ kind: 'listing', label: 'Earlier seller', observed_at: '2025-11-20T16:00:00Z' }] },
+      { value: '6-Speed Automatic', witnesses: 0, sources: [{ kind: 'record', class: 'record', label: 'Bring a Trailer',
+        value: '6-Speed Automatic', url: page, observed_at: '2026-12-22T12:00:00Z', listing_quote: quote }] },
+    ],
+  };
+  await render(<HeaderTokenItems vehicleId="v-1" dimension="transmission" items={{ transmission: [cited] }} />);
+  const sides = host.querySelectorAll('.k-item__sides > li');
+  expect(host.querySelector('.k-status')?.textContent).toBe('conflict');
+  expect(sides[0].querySelector('q')).toBeNull();
+  expect(sides[1].querySelector('q')?.textContent).toBe(quote.text);
+  expect(sides[1].querySelector('time')?.dateTime).toBe(quote.captured_at);
+  expect(sides[1].textContent).toContain('Listing context');
+  expect(sides[1].textContent?.match(/6-Speed Automatic/g)).toHaveLength(1);
+  expect(sides[1].textContent).toContain('0 direct witnesses');
+  expect(sides[1].textContent).toContain('Captured');
+  expect(sides[1].textContent).not.toContain('Dec 22');
+  expect(sides[1].querySelector('a')?.href).toBe(page);
+  expect(sides[1].querySelector('a')?.getAttribute('rel')).toContain('noreferrer');
+  expect(sides[1].querySelector('img')?.getAttribute('src')).toBe('/source-logos/bat.png');
+  expect(provenance.read).not.toHaveBeenCalled();
+});
+
+it('carries a listing quote without presenting the capture as a sale or a factory finding', async () => {
+  const recorded: FacetItem = {
+    ...transmission[0], key: 'drivetrain.current.layout', facet: 'current', rule: null, status: 'claim', value: 'RWD',
+    sources: [{ kind: 'listing', class: 'claim', label: 'Bring a Trailer', url: 'https://bringatrailer.com/listing/example/',
+      value: 'RWD', observed_at: '2026-12-22T00:00:00Z', listing_quote: {
+        text: 'Power goes to the rear wheels.', property_key: 'drivetrain_layout',
+        captured_at: '2026-01-24T16:00:00Z', observation_id: 'o-2', source_observation_id: 'p-2',
+      } }, { kind: 'listing', class: 'claim', label: 'Bring a Trailer', url: 'https://bringatrailer.com/listing/example/',
+        value: 'RWD', observed_at: '2025-12-26T16:00:00Z', same_listing: true }],
+  };
+  await render(<HeaderTokenItems vehicleId="v-2" dimension="drivetrain" items={{ drivetrain: [recorded] }} />);
+  expect(host.querySelector('q')?.textContent).toBe('Power goes to the rear wheels.');
+  expect(host.querySelectorAll('q')).toHaveLength(1);
+  expect(host.textContent).toContain('Same listing · Extracted');
+  expect(Array.from(host.querySelectorAll('time'), t => t.dateTime)).toEqual(['2026-01-24T16:00:00Z', '2025-12-26T16:00:00Z']);
+  expect(host.textContent).not.toContain('sources agree');
+  expect(host.textContent).toContain('Captured');
+  expect(host.textContent).toContain('factory or current equipment');
+  expect(host.textContent).not.toContain('Sold');
+  expect(host.querySelector('.k-status')?.textContent).toBe('claim');
+  expect(host.textContent?.match(/RWD/g)).toHaveLength(1);
+});
+
 it('renders every item of a carried token as a row with status, sources, rule, equation and what is needed', async () => {
   await render(<HeaderTokenItems vehicleId="v-1" dimension="transmission" items={{ transmission }} />);
   const rows = host.querySelectorAll('.k-item');

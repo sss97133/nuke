@@ -73,7 +73,7 @@ const VendorPage: React.FC = () => {
           .eq('id', vehicleId)
           .maybeSingle(),
         supabase
-          .from('vehicle_observations')
+          .from('vehicle_observations_read')
           .select('id, kind, observed_at, source_url, content_text, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
@@ -81,7 +81,7 @@ const VendorPage: React.FC = () => {
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
+          .from('vehicle_observations_read')
           .select('id, kind, observed_at, source_url, content_text, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
@@ -90,7 +90,7 @@ const VendorPage: React.FC = () => {
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
+          .from('vehicle_observations_read')
           .select('id, kind, observed_at, source_url, content_text, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)

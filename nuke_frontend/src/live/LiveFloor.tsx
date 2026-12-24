@@ -152,6 +152,7 @@ export default function LiveFloor() {
           Set your parameters. Shop off-market inventory.
           {isMobile ? ' Long-press a rig to watch, compare, or make an offer.' : ''}
         </div>
+        <Link to="/auctions" className="live-floor__auctions">Live auctions by closing time</Link>
       </div>
 
       <ParamBar params={params} onChange={setParams} />

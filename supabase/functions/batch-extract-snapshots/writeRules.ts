@@ -1,3 +1,4 @@
+import { writeFieldEvidence } from '../_shared/observationWriter.ts';
 import { observationClockMicroseconds } from '../_shared/observationContentHash.ts';
 
 // What batch-extract-snapshots may write to a vehicle, as the database enforces it. Two BEFORE UPDATE triggers on vehicles
@@ -27,6 +28,17 @@ export function isUniqueViolation(err: { code?: string | null; message?: string 
   return /unique constraint|already exists on vehicle/i.test(String(err.message ?? ''));
 }
 
+/** observation_sources.slug where it differs from the stored page's platform. */
+const SOURCE_SLUG: Record<string, string> = { carsandbids: 'cars-and-bids', classiccars: 'classiccars-com' };
+
+/** A page states a VIN another vehicle holds. The column is refused, so the statement lands as a pending field_evidence row
+ * on the vehicle whose page it is; that insert files the pair for the held-VIN reader. Returns the number of new rows. */
+export async function keepHeldVin(supabase: any, input: { vehicleId: string; platform: string; vin: string; url: string; method: string }): Promise<number> {
+  const ids = await writeFieldEvidence(supabase, input.vehicleId,
+    { platform: SOURCE_SLUG[input.platform] ?? input.platform, trustScore: 0.6, url: input.url }, { vin: input.vin }, input.method);
+  return ids.length;
+}
+
 /** Keep the page reading before a vehicle update can make the row look finished.
  * The canonical writer owns testimony. Its duplicate reply is checked against the
  * stored reading too; an HTTP success alone is not evidence of admission.
@@ -45,7 +57,7 @@ export async function admitSnapshotObservation(supabase: any, input: {
   if (!snapshot?.id || !snapshot.listing_url || captureClock === null) {
     throw new Error('Snapshot observation requires its capture ID, URL and observed clock');
   }
-  const source = input.platform === 'carsandbids' ? 'cars-and-bids' : input.platform;
+  const source = SOURCE_SLUG[input.platform] ?? input.platform;
   const rawRef = `listing_page_snapshots:${snapshot.id}`;
   const fields = JSON.parse(JSON.stringify(input.fields));
   const body = {

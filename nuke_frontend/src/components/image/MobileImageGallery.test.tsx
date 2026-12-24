@@ -19,12 +19,12 @@ vi.mock('../popups/SourcePopup', () => ({ SourcePopup: () => null }));
 import MobileImageGallery from './MobileImageGallery';
 import VehicleHeroImage from '../../pages/vehicle-profile/VehicleHeroImage';
 
-type Photo = { id: string; image_url: string; large_url?: string; caption: string; angle_tag: string; created_at: string };
+type Photo = { id: string; image_url: string; large_url?: string; caption: string; angle: string; created_at: string };
 type Read = { vehicle: string; url: URL; resolve: (response: Response) => void };
 const lead = (vehicle: string) => `https://photos.test/${vehicle}-lead.jpg`;
 const photos = (vehicle: string): Photo[] => [
-  { id: `${vehicle}-side`, image_url: `https://photos.test/${vehicle}-side.jpg`, caption: `${vehicle} side`, angle_tag: 'SIDE', created_at: '2026-09-11T12:00:00Z' },
-  { id: `${vehicle}-lead`, image_url: lead(vehicle), caption: `${vehicle} lead`, angle_tag: 'FRONT', created_at: '2026-09-12T12:00:00Z' },
+  { id: `${vehicle}-side`, image_url: `https://photos.test/${vehicle}-side.jpg`, caption: `${vehicle} side`, angle: 'SIDE', created_at: '2026-09-11T12:00:00Z' },
+  { id: `${vehicle}-lead`, image_url: lead(vehicle), caption: `${vehicle} lead`, angle: 'FRONT', created_at: '2026-09-12T12:00:00Z' },
 ];
 let root: Root, host: HTMLDivElement, reads: Read[], frames: ReturnType<typeof galleryView>[];
 const gallery = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Vehicle photo gallery"]');
@@ -33,7 +33,7 @@ function galleryView() { const current = gallery(); return current ? { text: cur
   buttons: [...current.querySelectorAll('button')].map(button => button.textContent) } : null; }
 const pending = (url = fixture.lead, status = 'Reading gallery…') => ({ text: `${status}×`, images: [{ src: url, alt: 'Vehicle image' }], buttons: ['×'] });
 const loaded = (vehicle: string, index = 1) => { const photo = photos(vehicle)[index]; return {
-  text: `${index + 1} / 2×‹›${photo.angle_tag}${photo.caption}RECORD DATE ${new Date(photo.created_at).toLocaleDateString()} · CAPTURE DATE UNKNOWNSwipe down to close • Swipe left/right to navigate`,
+  text: `${index + 1} / 2×‹›${photo.angle}${photo.caption}RECORD DATE ${new Date(photo.created_at).toLocaleDateString()} · CAPTURE DATE UNKNOWNSwipe down to close • Swipe left/right to navigate`,
   images: [{ src: photo.image_url, alt: photo.caption }], buttons: ['×', '‹', '›'],
 }; };
 async function render(vehicle: string | null = fixture.vehicleId ?? null, path = `/vehicles/${vehicle ?? 'synthetic-b'}`) {
@@ -59,10 +59,15 @@ beforeEach(() => {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'synthetic-mobile-subject' },
     global: { fetch: async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
-      expect(init?.method ?? 'GET').toBe('GET'); expect(url.pathname).toBe('/rest/v1/vehicle_images');
+      expect(init?.method ?? 'GET').toBe('GET'); expect(url.pathname).toBe('/rest/v1/vehicle_images_public');
       const vehicle = url.searchParams.get('vehicle_id')!.slice(3);
-      expect(Object.fromEntries(url.searchParams)).toEqual({ select: 'id,image_url,large_url,caption,angle_tag,created_at',
-        vehicle_id: `eq.${vehicle}`, order: 'is_primary.desc,taken_at.desc.nullslast,created_at.desc' });
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({
+        select: 'id,image_url,large_url,medium_url,caption,angle,created_at',
+        vehicle_id: `eq.${vehicle}`, vehicle_image_gallery_eligible: 'eq.true',
+        is_document: 'not.is.true', is_duplicate: 'not.is.true', is_superseded: 'not.is.true', image_url: 'not.is.null',
+        or: '(image_vehicle_match_status.is.null,image_vehicle_match_status.not.in.("mismatch","unrelated"))',
+        order: 'is_primary.desc,taken_at.desc.nullslast,created_at.desc,id.asc',
+      });
       return new Promise<Response>(resolve => reads.push({ vehicle, url, resolve }));
     } },
   });
@@ -153,7 +158,7 @@ it('read-status: preserves the entire known two-row result and count', async () 
 });
 it('read-status: preserves the entire known one-row result and count', async () => {
   await render(); await open(); const row = photos('synthetic-a')[1]; await settle(0, [row]);
-  expect(galleryView()).toEqual({ ...loaded('synthetic-a'), text: `1 / 1×${row.angle_tag}${row.caption}RECORD DATE ${new Date(row.created_at).toLocaleDateString()} · CAPTURE DATE UNKNOWNSwipe down to close • Swipe left/right to navigate`, buttons: ['×'] });
+  expect(galleryView()).toEqual({ ...loaded('synthetic-a'), text: `1 / 1×${row.angle}${row.caption}RECORD DATE ${new Date(row.created_at).toLocaleDateString()} · CAPTURE DATE UNKNOWNSwipe down to close • Swipe left/right to navigate`, buttons: ['×'] });
   expect(reads).toHaveLength(1);
 });
 it('read-status: missing current ID is unavailable on its first commit with no pathname query', async () => {
@@ -220,7 +225,7 @@ it.each([
 ])('gallery-record-clock: qualifies the retained $name without changing its formatted date', async ({ created }) => {
   await render(); await open(); expect(galleryView()).toEqual(pending()); const row = { ...photos('synthetic-a')[1], created_at: created };
   const raw = structuredClone(row); await settle(0, [row]);
-  expect(galleryView()).toEqual({ text: `1 / 1×${row.angle_tag}${row.caption}RECORD DATE ${new Date(created).toLocaleDateString()} · CAPTURE DATE UNKNOWNSwipe down to close • Swipe left/right to navigate`,
+  expect(galleryView()).toEqual({ text: `1 / 1×${row.angle}${row.caption}RECORD DATE ${new Date(created).toLocaleDateString()} · CAPTURE DATE UNKNOWNSwipe down to close • Swipe left/right to navigate`,
     images: [{ src: row.image_url, alt: row.caption }], buttons: ['×'] });
   expect(row).toEqual(raw); expect(reads).toHaveLength(1); expect(reads[0].url.searchParams.get('select')!.split(',')).not.toContain('taken_at');
   await click('×'); expect(gallery()).toBeNull();
@@ -295,6 +300,22 @@ it('binds a visible mobile full-size load to its resolved row and an explicit na
   expect(next).toHaveBeenCalledExactlyOnceWith('synthetic-a-side');
 });
 
+it('opens a medium-size lead in its original row on the next page of the admitted gallery', async () => {
+  const rows = photos('synthetic-a');
+  const source = 'https://photos.test/medium-lead.jpg';
+  const viewed = vi.fn();
+  await act(async () => root.render(<MobileImageGallery vehicleId="synthetic-a" leadImageUrl={source}
+    onClose={() => {}} initialPhotoIntent={viewed} />));
+  await act(async () => reads[0].resolve(new Response(JSON.stringify([rows[0]]),
+    { status: 206, headers: { 'Content-Type': 'application/json', 'Content-Range': '0-0/2' } })));
+  expect(reads[1].url.searchParams.get('offset')).toBe('1');
+  await settle(1, [{ ...rows[1], medium_url: source }]);
+  expect(galleryView()).toEqual(loaded('synthetic-a'));
+  const image = gallery()!.querySelector('img')!;
+  Object.defineProperty(image, 'naturalWidth', { configurable: true, value: 800 });
+  await act(async () => image.dispatchEvent(new Event('load')));
+  expect(viewed).toHaveBeenCalledExactlyOnceWith(rows[1].id);
+});
 it('renders the mobile fallback without assigning the unresolved lead to the first fetched image', async () => {
   const initial = vi.fn();
   await act(async () => root.render(<MobileImageGallery vehicleId="synthetic-a" leadImageUrl="https://photos.test/unknown.jpg"

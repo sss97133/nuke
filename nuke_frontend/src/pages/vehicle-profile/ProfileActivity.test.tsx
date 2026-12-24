@@ -54,3 +54,23 @@ it('expires the displayed live indicator at the recorded close without fetching 
     expect(host.querySelector('button')?.textContent).not.toContain('Live');
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
+
+it.each([
+  ['last_comment_at', 'Auction post', 'Recorded auction post'],
+  ['last_bid_at', 'Bid', 'Recorded auction bid'],
+])('opens the actual UTC day and exact lot for %s on a closed listing', async (field, label, title) => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers(); vi.setSystemTime(now);
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const url = 'https://carsandbids.com/auctions/3xYp1AxQ/1972-example-coupe';
+  try {
+    await act(async () => root.render(<ProfileActivity vehicleId="v" events={[]}
+      pulse={pulse({ listing_status: 'ended', listing_url: url + '/', [field]: '2026-10-29T22:17:09-04:00' })}
+      open onToggle={() => {}} onClose={() => {}} boundaryRef={{ current: host }} />));
+    expect(host.querySelector('button')?.textContent).toContain(label + ' 17h ago');
+    expect(host.querySelector('button')?.textContent).not.toContain('Active');
+    expect(document.body.textContent).toContain(title);
+    expect(document.body.querySelector('time')?.textContent).toBe('2026-10-30 · 02:17:09 UTC');
+    expect(document.body.querySelector('a')?.getAttribute('href')).toBe('/vehicle/v/day/2026-10-30?auction=' + encodeURIComponent(url));
+  } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
+});

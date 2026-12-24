@@ -41,6 +41,14 @@ describe('middleware when the data store cannot be read', () => {
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
   describe('/api/v1/vehicle/:id', () => {
+    it('returns the description without the seller\'s phone number or e-mail address, and leaves the VIN alone', async () => {
+      upstream(() => json([{ ...ROW, vin: '7025550148', description: 'Runs well. Call (702) 555-0142 or a@b.invalid' }]));
+      const text = await (await call(`/api/v1/vehicle/${VEH}`))!.text();
+      expect(text).not.toMatch(/555-0142|a@b\.invalid/);
+      expect(text).toContain('Runs well. Call [contact through Nuke] or [contact through Nuke]');
+      expect(text).toContain('7025550148');
+    });
+
     it('answers 404 only when the read worked and found no public vehicle', async () => {
       const fetched = upstream(() => json([]));
       const res = await call(`/api/v1/vehicle/${VEH}`);

@@ -3,7 +3,7 @@ import type { FacetItem, FacetItemSource } from './types';
 import { Text } from './Text';
 import { Rows } from './Section';
 import { day } from './format';
-import { resolveSourceLogo } from './Claim';
+import { resolveSourceLogo } from './sourceLogo';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
 
 /**
@@ -104,6 +104,9 @@ function SourceLine({ source }: { source: FacetItemSource }) {
   const url = source.url && /^https?:\/\//i.test(source.url) ? source.url : null;
   const name = source.label || source.slug || source.kind || 'source';
   const logo = resolveSourceLogo(name, url);
+  const quote = source.listing_quote;
+  const excerpt = url && typeof quote?.text === 'string' && quote.text.trim()
+    && Number.isFinite(Date.parse(quote.captured_at)) ? quote : null;
   const said = source.value_label ?? (typeof source.value === 'string' ? codeText(source.value) : valueText(source.value));
   const thumb = source.witness?.kind === 'image' && source.witness.thumb ? optimizeImageUrl(source.witness.thumb, 'thumbnail') : null;
   const decoded = source.decoded ? Object.entries(source.decoded).filter(([, v]) => v != null && v !== '') : [];
@@ -114,12 +117,25 @@ function SourceLine({ source }: { source: FacetItemSource }) {
     {thumb && <img className="k-item__thumb" src={thumb} alt={`Photo witness for ${name}`} width={40} height={40} loading="lazy" />}
     <span className="k-item__source-body">
       <span className="k-item__source-head">
-        {url ? <a href={url} target="_blank" rel="noreferrer">{identity}</a> : identity}
-        {(source.observed_at || source.class !== 'record') && <Text role="caption">{day(source.observed_at)}</Text>}
+        {url ? <a href={url} target="_blank" rel="noreferrer" className={excerpt || source.same_listing ? 'k-item__listing' : undefined}>
+          {identity}{excerpt && <Text role="label">Open listing</Text>}
+        </a> : identity}
+        {excerpt ? <Text role="caption">Captured <time dateTime={excerpt.captured_at}>{day(excerpt.captured_at)}</time></Text>
+          : source.same_listing && source.observed_at ? <Text role="caption">Same listing · Extracted <time dateTime={source.observed_at}>{day(source.observed_at)}</time></Text>
+          : (source.observed_at || source.class !== 'record') && <Text role="caption">{day(source.observed_at)}</Text>}
       </span>
       {said && <Text role="caption">{said}</Text>}
+      {excerpt && <>
+        {excerpt.context && <Text role="label">Listing context</Text>}
+        <Text role="body" as="q" className="k-item__line">{excerpt.text}</Text>
+        <Text role="caption">This listing alone cannot confirm factory or current equipment.</Text>
+        {source.limitation && <details className="k-item__quote-notes">
+          <summary><Text role="caption">Source notes</Text></summary>
+          <Text role="caption">{source.limitation}</Text>
+        </details>}
+      </>}
       {decoded.length > 0 && <Text role="caption">{decoded.map(([k, v]) => `${k.replace(/_/g, ' ')}: ${decodedText(k, v)}`).join(' · ')}</Text>}
-      {source.limitation && <Text role="caption">Limitation: {source.limitation}</Text>}
+      {!excerpt && source.limitation && <Text role="caption">Limitation: {source.limitation}</Text>}
     </span>
   </li>;
 }
@@ -162,7 +178,8 @@ export function ItemRow({ item, after }: { item: FacetItem; after?: React.ReactN
     {item.stated && <Text role="caption" as="p" className="k-item__line">Stated: {item.stated}</Text>}
     {item.sides?.length ? <ul className="k-item__sides">{item.sides.map((side, i) => <li key={i}>
       <Text role="body">{valueText(side.value) ?? 'No value'}</Text>
-      {side.witnesses != null && <Text role="caption"> · {side.witnesses} {side.witnesses === 1 ? 'witness' : 'witnesses'}</Text>}
+      {side.witnesses != null && <Text role="caption"> · {side.witnesses} {side.witnesses === 0 && side.sources.some(s => s.listing_quote?.context)
+        ? 'direct witnesses' : side.witnesses === 1 ? 'witness' : 'witnesses'}</Text>}
       <Sources sources={side.sources} />
     </li>)}</ul> : <Sources sources={item.sources} />}
     {item.agreement?.readings != null && <Text role="caption" as="p" className="k-item__line">

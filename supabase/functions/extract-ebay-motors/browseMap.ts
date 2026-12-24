@@ -10,6 +10,7 @@
  * browseBulk.ts records per listing for vintage years.
  */
 import { vinCheckDigitOk } from "../_shared/batAuctionRecord.ts";
+import { withoutPadding } from "../_shared/paddedSerial.ts";
 
 export type SellerClass = "likely_private" | "unknown" | "likely_dealer";
 
@@ -147,6 +148,18 @@ export function vinOf(a: Record<string, string>): { vin: string | null; modern: 
 }
 
 /**
+ * The VIN one dealer template prints in the description ("Vehicle Original VIN : WP0..."), for a listing whose VIN field
+ * says nothing. Only that label counts, only a 17-character VIN or, on a car before 1981, a chassis number linkVin
+ * accepts, and only when the text gives exactly one: a loose VIN in prose can be a donor's or another car's.
+ * Measured 2026-12-23: 59 of 327 sampled listings with an empty VIN field had it.
+ */
+export function labelledVin(text: string, year?: number | null): { vin: string | null; modern: boolean } {
+  const found = new Set([...text.matchAll(/\bVehicle Original VIN\s*:\s*([A-Z0-9]+)(?![A-Z0-9]|[*./-][A-Z0-9])/gi)].map((m) => m[1].toUpperCase()));
+  const vin = found.size === 1 ? [...found][0] : "";
+  return VIN17.test(vin) || linkVin(vin, year)?.grade === "chassis" ? vinOf({ vin }) : { vin: null, modern: false };
+}
+
+/**
  * The VIN a listing may join an existing vehicle by, or null. A seller-typed VIN picks a vehicle only when it is strong
  * for the car's era: a 17-character VIN (VIN alphabet; a North American one, or one on a pre-1980 car, must pass its
  * check digit), or for a car before 1981 a chassis number of 8 to 16 characters. eBay's VIN field pads old chassis
@@ -172,6 +185,8 @@ export function linkVin(vin: string | null | undefined, year: number | null | un
   }
   if (y === null || y >= 1981) return null;
   if (bare.length < 8 || bare.length > 16 || /(.)\1{7,}/.test(bare)) return null;
+  // A model year and a word ("1965VWBEETLE"), a six-figure counting run or a filled-in run of X names no car.
+  if (/^(18|19|20)\d\d[A-Z]{3,}$/.test(bare) || /123456|234567|345678|456789|987654/.test(bare) || /X{4,}/.test(bare)) return null;
   return { grade: "chassis", keys: bare === v ? [v] : [v, bare] };
 }
 
@@ -237,7 +252,8 @@ export function toLanding(item: EbayItem, htmlToText: (h: string) => string, sou
   const price = priceOf(item);
   const seller = classifySeller(item, description);
   const images = imagesOf(item);
-  const vin = vinOf(a);
+  const field = vinOf(a);
+  const vin = field.vin ? field : labelledVin(description, year);
   const mileage = mileageOf(a);
   const trim = a["trim"] ?? null;
   const color = a["exterior color"] ?? a["color"] ?? null;
@@ -249,7 +265,8 @@ export function toLanding(item: EbayItem, htmlToText: (h: string) => string, sou
   const obsFields: Record<string, unknown> = {};
   const put = (k: string, v: unknown) => { if (v != null && v !== "") obsFields[k] = v; };
   put("year", year); put("make", make); put("model", model); put("trim", trim);
-  if (vin.vin && /^[A-Z0-9]{8,17}$/.test(vin.vin)) put("vin", vin.vin);   // seller-typed: gap-filled by the writer, never creation identity (ingest's make cross-check rejected 22 of ~560 tier-2 pages on a typed VIN, 2026-10-15)
+  const serial = withoutPadding(vin.vin, year);
+  if (serial && /^[A-Z0-9]{8,17}$/.test(serial)) put("vin", serial);   // seller-typed: gap-filled by the writer, never creation identity (ingest's make cross-check rejected 22 of ~560 tier-2 pages on a typed VIN, 2026-10-15)
   put("mileage", mileage); put("color", color); put("interior_color", a["interior color"]);
   put("transmission", transmission); put("drivetrain", a["drive type"] ?? a["drivetrain"]);
   put("engine_size", engine); put("body_style", a["body type"] ?? a["body style"]); put("fuel_type", a["fuel type"]);

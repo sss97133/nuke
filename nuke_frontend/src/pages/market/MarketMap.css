@@ -101,6 +101,49 @@
 .map-callouts__window { align-self: center; font: 500 12px/1.3 var(--font-family); color: var(--text-secondary); }
 @media (max-width: 640px) { .map-callouts { gap: 2px 14px; padding: 4px 12px; } .map-callouts__n { display: none; } .map-callouts__window { flex-basis: 100%; } }
 
+/* The front door: the three counted moves are the invitation, each a figure that opens its tile. */
+.map-callouts--invite {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  padding: 0;
+  background: var(--bg);
+}
+.map-callouts--invite .map-callouts__window {
+  grid-column: 1 / -1;
+  padding: 10px 16px 8px;
+  flex-basis: auto;
+}
+.map-callouts--invite .map-callouts__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 92px;
+  padding: 12px 16px 14px;
+  border: 0;
+  border-right: 2px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.map-callouts--invite .map-callouts__item:last-child { border-right: 0; }
+.map-callouts--invite .map-callouts__move {
+  font-family: 'Courier New', monospace;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.map-callouts--invite .map-callouts__name { font-size: 13px; }
+.map-callouts--invite .map-callouts__n { display: inline; font-size: 11px; }
+@media (max-width: 720px) {
+  .map-callouts--invite { grid-template-columns: 1fr; }
+  .map-callouts--invite .map-callouts__item {
+    border-right: 0;
+    border-bottom: 2px solid var(--border);
+    min-height: 72px;
+  }
+}
+
 /* Sales by house supports the map: a compact bar opens the shares and snapshot receipt in place. */
 .venue-mix { padding: 0 12px; border-bottom: 2px solid var(--border); background: var(--bg); flex-shrink: 0; font-family: Arial, sans-serif; }
 .venue-mix__summary { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; list-style: none; }

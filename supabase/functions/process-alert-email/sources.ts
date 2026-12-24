@@ -35,6 +35,16 @@ export interface SourceConfig {
   articlePatterns?: RegExp[];
   /** Extra gate for sources whose lot URLs mix vehicles with other departments. */
   contextGate?: (url: string, ctx: DetectContext) => boolean;
+  /**
+   * Opt-in, for mail that names listings only by id behind a redirector that is never followed
+   * (Beverly Hills Car Club sends Pardot links). idOf reads a listing id from any link or image URL
+   * in the mail; each id is turned into its canonical listing URL through the source's public
+   * sitemap, so an id the sitemap does not list is never queued and no tracking link is requested.
+   */
+  idResolver?: {
+    idOf: (url: string) => string | null;
+    sitemapUrl: string;
+  };
   /** Optional: extract year/make/model/price from subject or body (single-listing mail only). */
   parseHints?: (
     subject: string,
@@ -54,6 +64,32 @@ const DUPONT_LISTING_PATTERNS: RegExp[] = [
   // duPont REGISTRY marketplace listing: www.dupontregistry.com/autos/listing/2024/porsche/911/4016155
   /^https?:\/\/(?:www\.)?dupontregistry\.com\/autos\/listing\/\d{4}\/[^/\s?#]+\/[^/\s?#]+\/\d+/i,
 ];
+
+/** Beverly Hills Car Club listing page: /<slug>-c-<id>.htm */
+const BHCC_LISTING_RE = /^https?:\/\/(?:www\.)?beverlyhillscarclub\.com\/[\w.-]+-c-\d+\.htm(?:[?#]|$)/i;
+
+/** The BHCC listing id named by a listing URL, a Pardot link to one, or a gallery image. */
+export function bhccListingId(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch (_) {
+    return null;
+  }
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  if (host === "beverlyhillscarclub.com") {
+    const page = u.pathname.match(/^\/[\w.-]+-c-(\d+)\.htm$/i);
+    if (page) return page[1];
+    const img = u.pathname.match(/^\/galleria_images\/(\d+)\/\1_(?:main|p\d+)(?:_[a-z]+)?\.jpe?g$/i);
+    return img ? img[1] : null;
+  }
+  // Pardot email link: the second path segment is the tail of the target path, "." written as "-".
+  if (host === "go.pardot.com") {
+    const tail = u.pathname.match(/^\/e\/\d+\/[\w.-]*-c-(\d+)-htm\/?(?:\/|$)/i);
+    return tail ? tail[1] : null;
+  }
+  return null;
+}
 
 /** Sender-domain matcher: "@domain" or ".domain" in the From header, so "allcollectorcars.com" never matches cars.com. */
 const dom = (domain: string): RegExp => new RegExp("(?:@|\\.)" + domain.replace(/\./g, "\\.") + "(?![a-z0-9-])", "i");
@@ -361,6 +397,21 @@ export const SOURCES: SourceConfig[] = [
     senderPatterns: [dom("jamesedition.com"), /JamesEdition/i],
     urlPatterns: [/^https?:\/\/(?:www\.)?jamesedition\.com\/cars\/(?:[a-z0-9_-]+\/){1,2}[a-z0-9_-]*for-sale-\d+/i],
     dropQuery: true,
+  },
+  {
+    // Beverly Hills Car Club: sales@beverlyhillscarclub.com via Pardot (go.pardot.com/e/<account>/<tail of the
+    // target path>/...). Listing pages: www.beverlyhillscarclub.com/1966-mercedes-benz-230sl-c-18727.htm, the
+    // number after "-c-" being the gallery/listing id (scrape_sources and 274 retained email observations,
+    // 2026-10-02). Pardot links are never followed (owner rule from the 2026-10-02 BHCC repair, SETUP.md):
+    // the id comes from the Pardot path tail ("...-cabriolet-c-16259-htm") or the gallery image
+    // (/galleria_images/<id>/<id>_main_l.jpg) and is resolved through the public sitemap.
+    slug: "beverlyhillscarclub",
+    displayName: "Beverly Hills Car Club",
+    senderPatterns: [dom("beverlyhillscarclub.com"), /Beverly Hills Car Club/i],
+    tagSlugs: ["bhcc"],
+    urlPatterns: [BHCC_LISTING_RE],
+    dropQuery: true,
+    idResolver: { idOf: bhccListingId, sitemapUrl: "https://www.beverlyhillscarclub.com/sitemap.xml" },
   },
 ];
 

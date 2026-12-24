@@ -160,7 +160,7 @@ const TablePage: React.FC = () => {
           .eq('id', vehicleId)
           .maybeSingle(),
         supabase
-          .from('vehicle_observations')
+          .from('vehicle_observations_read')
           .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
@@ -168,7 +168,7 @@ const TablePage: React.FC = () => {
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
+          .from('vehicle_observations_read')
           .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
@@ -177,7 +177,7 @@ const TablePage: React.FC = () => {
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
+          .from('vehicle_observations_read')
           .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)
@@ -185,7 +185,7 @@ const TablePage: React.FC = () => {
           .order('observed_at', { ascending: false })
           .limit(1000),
         supabase
-          .from('vehicle_observations')
+          .from('vehicle_observations_read')
           .select('id, kind, observed_at, ingested_at, source_url, source_id, content_text, confidence, confidence_score, structured_data')
           .eq('vehicle_id', vehicleId)
           .eq('is_superseded', false)

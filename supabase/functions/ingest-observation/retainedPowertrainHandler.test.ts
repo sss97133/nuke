@@ -80,10 +80,10 @@ Deno.test("service replay reuses qualified inputs only within its batch and stil
   const body=typeof options?.body==="string"?JSON.parse(options.body):null;
   if(url.pathname.endsWith("claim_retained_listing_properties"))return respond(properties.map(([property_id,key])=>({
    source_observation_id:PARENT,property_id,mode:`retained_listing_${key}_v1`})));
-  if(url.pathname.endsWith("finish_retained_listing_property")){
-   counts.finish++;
+  if(url.pathname.endsWith("finish_retained_listing_properties")){
+   counts.finish+=body.p_items.length;
    // Models the live DB proof refusing stale custody even if a prior read was cached.
-   return respond(!(rejectCompletion && body.p_status==="done"));
+   return respond(body.p_items.map((item:any)=>!(rejectCompletion && item.status==="done")));
   }
   if(url.pathname.endsWith("vehicles")){counts.vehicle++;return respond([{id:VID,is_public:!privateVehicle,deleted_at:null,listing_kind:"vehicle"}]);}
   if(url.pathname.endsWith("observation_sources")){counts.source++;return respond([{id:SID,slug:"bat",base_trust_score:.85,supported_observations:["listing","specification"]}]);}

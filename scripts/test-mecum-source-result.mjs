@@ -272,13 +272,17 @@ function previewFixture(options = {}) {
         if (specifier === '../_shared/writeGuard.ts') return load('guard');
         if (specifier === './supabaseKeys.ts' || specifier === '../_shared/supabaseKeys.ts') return load('keys');
         if (specifier === '../_shared/vehicleEventWrite.ts') return { patchForLiveRow: () => assert.fail('No event write in the preview'), writeVehicleEventByKey: () => assert.fail('No event write in the preview'), vehicleEventWriterFor: () => () => assert.fail('No event write in the preview') };
+        if (specifier === './lotUrl.ts') return { mecumUrlSpellings: () => assert.fail('No page lookup by URL in the preview') };
         if (specifier === './indexLot.ts') return { indexLot: () => assert.fail('No index read in the preview'), parseSaleFacet: () => assert.fail('No index read in the preview') };
         if (specifier === './saleRoster.ts') return { readSale: () => assert.fail('No roster read in the preview'), salesInWindow: () => assert.fail('No roster read in the preview') };
         if (specifier === './auctionEndDate.ts') return { mecumAuctionEndDate: () => null };
         if (specifier === './markdownMileage.ts') return { mileageFromMecumMarkdown: () => null };
         if (specifier === '../_shared/writeResult.ts') return { mustWrite: () => assert.fail('No write in the preview'), softWrite: () => assert.fail('No write in the preview') };
         if (specifier === './identityFill.ts') return { fillOnlyIdentity: () => assert.fail('No identity write in the preview') };
+        if (specifier === './highlights.ts') return { lotSpecs: () => assert.fail('No spec extraction in the preview') };
         if (specifier === './rscPost.ts') return { postFromFlight: () => assert.fail('No app-router lot read in the preview') };
+        if (specifier === '../_shared/vinHolder.ts') return { lotTarget: () => assert.fail('No vehicle lookup in the preview') };
+        if (specifier === './statedVin.ts') return { realVin: () => assert.fail('No VIN check in the preview') };
         if (specifier === './apiKeyAuth.ts') return { hashApiKey: () => assert.fail('No API-key path') };
         if (specifier === './batFetcher.ts') return { fetchBatPage: () => assert.fail('No source fetch'), logFetchCost: () => assert.fail('No paid fetch'), isLoginPage: () => false };
         if (specifier === './hybridFetcher.ts') return { fetchPage: () => assert.fail('No source fetch') };
@@ -389,3 +393,8 @@ if (process.env.MECUM_WITNESS_HTML && process.env.MECUM_WITNESS_PIN && process.e
       preview: preview.body }, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   });
 }
+
+// Archived pages are stored under www and bare hosts; an exact-URL lookup misses the page already held (extract-mecum/lotUrl.ts).
+test('the archived page lookup asks for every spelling of the lot URL', () => {
+  assert.match(source, /\.in\("listing_url", mecumUrlSpellings\(url\)\)/);
+});

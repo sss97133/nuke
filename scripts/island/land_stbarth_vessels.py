@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Land vessels heard around St Barth, their fixes and what is reported about them through the sanctioned
+public.island_land_vessel* writers (migrations 20261224180000 and 20261224200000).
+
+  dotenvx run -q -- python3 -I scripts/island/land_stbarth_vessels.py <data_dir>              # new polls and tracks
+  dotenvx run -q -- python3 -I scripts/island/land_stbarth_vessels.py <data_dir> --dry-run    # parse, count
+  ISLAND_PSQL=<db> python3 -I scripts/island/land_stbarth_vessels.py <data_dir> --psql        # local test DB
+  --all relands files already marked landed (every writer is idempotent).
+
+<data_dir> is the private download folder (nothing from it is committed). Inputs, relative to it:
+  sea/ais/polls.jsonl + sea/ais/raw/<box>_<stamp>.json.gz   hourly reads (ais_poll.py)
+  sea/ais/tracks/<mmsi>_{recent,prior}.json.gz              archive of one vessel (ais_tracks.py)
+  yacht_owners/vessel_claims.csv                            imo or vessel_key, kind, value, wording, source_*, retracted_reason
+  yacht_owners/vessel_profiles.json                         one object per profile page, keys as island.vessel_profile
+Landed files are remembered in sea/ais/landed.txt (not used with --psql).
+
+From a track only the fixes near the island land, plus the one fix on each side of a run: that is what proves a
+departure. Where a yacht goes the rest of the year is not ours to keep.
+"""
+import collections
+import csv
+import glob
+import gzip
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from land_stbarth_island import Docs, Psql, Rest, batches  # noqa: E402
+
+YACHT = (36, 37)
+BAY = (17.84, -62.95, 17.98, -62.77)  # island.vessel_position.near_island
+
+
+def near(lat, lon):
+    return BAY[0] <= lat <= BAY[2] and BAY[1] <= lon <= BAY[3]
+
+
+def source_code(raw):
+    return raw.split(':')[0] if raw else None
+
+
+def load(path):
+    with gzip.open(path) as f:
+        return json.load(f)
+
+
+def poll_rows(body, doc):
+    """One raw read -> (vessels, positions). Pleasure craft only; a feature with no time or place is no fix."""
+    credit = body.get('attribution') or {}
+    vessels, positions = [], []
+    for f in body['features']:
+        p, xy = f['properties'], (f.get('geometry') or {}).get('coordinates')
+        if p.get('type') not in YACHT or not p.get('seen') or not xy:
+            continue
+        flag = p.get('flag')
+        vessels.append(dict(mmsi=p['mmsi'], imo=p.get('imo'), name=p.get('name'), ais_type=p['type'],
+                            length_m=p.get('length'), beam_m=p.get('beam'),
+                            flag=flag if flag and len(flag) == 2 else None, heard_at=p['seen'], document_id=doc))
+        src = source_code(p.get('source'))
+        positions.append(dict(mmsi=p['mmsi'], seen=p['seen'], lat=xy[1], lon=xy[0], speed_kn=p.get('sog'),
+                              nav_status=p.get('nav_status'), destination=p.get('destination'), source=src,
+                              credit=credit.get(src), method='poll', document_id=doc))
+    return vessels, positions
+
+
+def track_rows(body, doc):
+    """Fixes near the island and the one on each side of every run of them."""
+    p = body.get('properties') or {}
+    times, xy = p.get('times') or [], (body.get('geometry') or {}).get('coordinates') or []
+    if len(times) != len(xy):
+        raise ValueError(f'track {body.get("id")}: {len(times)} times for {len(xy)} places')
+    here = [near(c[1], c[0]) for c in xy]
+    credit = body.get('attribution') or {}
+    only = next(iter(credit)) if len(credit) == 1 else None  # the archive names a feed per fix only when it has one
+    out = []
+    for i, t in enumerate(times):
+        if any(here[max(0, i - 1):i + 2]):
+            out.append(dict(mmsi=body['id'], seen=t, lat=xy[i][1], lon=xy[i][0], speed_kn=(p.get('sog') or [None] * len(xy))[i],
+                            nav_status=(p.get('nav_status') or [None] * len(xy))[i], source=only,
+                            credit=credit.get(only), method='track', document_id=doc))
+    return out
+
+
+def parse(data, done):
+    ais = os.path.join(data, 'sea/ais')
+    docs, out = Docs(data), collections.OrderedDict(reads=[], vessels=[], positions=[], claims=[], profiles=[])
+    files, newest, last_fix = [], {}, {}
+    with open(os.path.join(ais, 'polls.jsonl')) as f:
+        polls = [json.loads(line) for line in f if line.strip()]
+    for r in polls:
+        mark = r.get('file') or f'error_{r["box"]}_{r["fetched_at"]}'
+        if mark in done:
+            continue
+        doc = None
+        if r.get('file'):
+            rel = f'sea/ais/raw/{r["file"]}'
+            doc = docs.key(rel, 'Open Waters AIS read', 'https://ais.openwaters.io/v1/vessels')
+            vessels, positions = poll_rows(load(os.path.join(data, rel)), doc)
+            for v in vessels:  # the newest message per MMSI and distinct fixes: hourly reads repeat most of both
+                if v['mmsi'] not in newest or v['heard_at'] > newest[v['mmsi']]['heard_at']:
+                    newest[v['mmsi']] = v
+            for p in positions:
+                last_fix.setdefault((p['mmsi'], p['seen']), p)
+        out['reads'].append(dict(box=r['box'], fetched_at=r['fetched_at'], bbox=r['bbox'], status=r['status'],
+                                 vessels=r.get('n'), newest_seen=r.get('newest_seen'), error=r.get('error'), document_id=doc))
+        files.append(mark)
+    out['vessels'] = list(newest.values())
+    for path in sorted(glob.glob(os.path.join(ais, 'tracks/*.json.gz'))):
+        if os.path.basename(path) in done:
+            continue
+        doc = docs.key(os.path.relpath(path, data), 'Open Waters AIS track archive', 'https://ais.openwaters.io/v1/vessels')
+        for p in track_rows(load(path), doc):
+            last_fix.setdefault((p['mmsi'], p['seen']), p)
+        files.append(os.path.basename(path))
+    out['positions'] = list(last_fix.values())
+    claims = os.path.join(data, 'yacht_owners/vessel_claims.csv')
+    if os.path.exists(claims):
+        doc = docs.key('yacht_owners/vessel_claims.csv', 'Published claims about vessels, by hull number')
+        with open(claims, newline='') as f:
+            for r in csv.DictReader(f):
+                out['claims'].append(dict({k: v or None for k, v in r.items()}, document_id=doc))
+    profiles = os.path.join(data, 'yacht_owners/vessel_profiles.json')
+    if os.path.exists(profiles):
+        doc = docs.key('yacht_owners/vessel_profiles.json', 'Facts read from published yacht profile pages')
+        with open(profiles) as f:
+            out['profiles'] = [dict(r, document_id=doc) for r in json.load(f)]
+    return docs, out, files
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0].startswith('-'):
+        raise SystemExit(__doc__)
+    data = os.path.abspath(args[0])
+    local = '--psql' in args
+    marks = os.path.join(data, 'sea/ais/landed.txt')
+    done = set()
+    if not local and '--all' not in args and os.path.exists(marks):
+        with open(marks) as f:
+            done = set(f.read().split('\n'))
+    docs, out, files = parse(data, done)
+    print('parsed: ' + ', '.join(f'{k}={len(v)}' for k, v in out.items()) + f'; new files={len(files)}')
+    if '--dry-run' in args or not files and '--all' not in args and not local:
+        return
+    api = Psql() if local else Rest()
+    used = {o['document_id'] for v in out.values() for o in v if o['document_id']}
+    ids = {k: api.call('island_land_document', docs.by_path[k]) for k in used}
+    for v in out.values():
+        for o in v:
+            o['document_id'] = ids.get(o['document_id'])
+    for name, fn in (('reads', 'island_land_vessel_reads'), ('vessels', 'island_land_vessels'),
+                     ('positions', 'island_land_vessel_positions'), ('claims', 'island_land_vessel_claims'),
+                     ('profiles', 'island_land_vessel_profiles')):
+        tot = collections.Counter()
+        for b in batches(out[name], max_n=1000):
+            tot.update(api.call(fn, b) or {})
+        print(f'landed {name}: ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
+    if not local:
+        with open(marks, 'a') as f:
+            f.write(''.join(m + '\n' for m in files if m not in done))
+
+
+if __name__ == '__main__':
+    main()

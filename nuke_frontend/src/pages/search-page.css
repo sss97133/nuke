@@ -50,3 +50,10 @@
   .search-page select.search-result-control { max-width:116px; }
   .search-page .search-filters-toggle { padding:0 8px; }
 }
+
+.search-page .search-classified-link {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px;
+  min-height:44px; margin-top:10px; padding:10px 14px; border-radius:var(--radius);
+  background:var(--surface); color:var(--accent); font-size:var(--text-callout,14px); text-decoration:none;
+}
+.search-classified-link span:first-child { font-weight:600; color:var(--text); }

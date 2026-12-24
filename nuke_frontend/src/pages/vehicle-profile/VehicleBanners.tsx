@@ -3,6 +3,11 @@ import { isAuctionPresentation } from './buildAuctionPulse';
 import { useAuctionCommentStats } from '../../hooks/useAuctionComments';
 import { useVehicleProfile } from './VehicleProfileContext';
 import OrphanedVehicleBanner from '../../components/vehicle/OrphanedVehicleBanner';
+import { ListingChassis, useListingChassis } from './ListingChassis';
+import { ListingPrototype } from './ListingPrototype';
+import { listingPrototype } from './listedPrototype';
+import { useProfileRead } from './profileDocument';
+import { relistedResult } from './relistedResult';
 
 const SellerStackButton = React.lazy(() => import('./SellerStackButton'));
 const LiveAuctionBanner = React.lazy(() => import('../../components/auction/LiveAuctionBanner'));
@@ -19,7 +24,15 @@ const VehicleBanners: React.FC<VehicleBannersProps> = ({
   externalAuctionInHeader = false,
 }) => {
   const { vehicle, session, permissions, auctionPulse, auctionCurrency, isVerifiedOwner } = useVehicleProfile();
-  const activeExternal = isAuctionPresentation(auctionPulse) && !!auctionPulse?.listing_url && ['active', 'live'].includes(auctionPulse.listing_status);
+  const chassis = useListingChassis(vehicle);
+  const record = useProfileRead(vehicle?.vin === null ? vehicle.id : undefined);
+  const prototype = listingPrototype(vehicle, record.isError ? null : record.data);
+  const close = relistedResult(record.data, vehicle, auctionPulse);
+  // A tracker has a link to the public car in the header. Do not invite
+  // visitors to attach a second VIN to the tracking record.
+  const tracking = close && close.car !== vehicle?.id && !vehicle?.origin_metadata?.requires_attention
+    && !vehicle?.origin_metadata?.orphaned_vehicle && vehicle?.profile_origin !== 'dropbox_import';
+  const activeExternal = !close && isAuctionPresentation(auctionPulse) && !!auctionPulse?.listing_url && ['active', 'live'].includes(auctionPulse.listing_status);
   const { data: commentStats } = useAuctionCommentStats(activeExternal ? vehicle?.id : undefined, auctionPulse?.listing_url);
   if (!vehicle) return null;
 
@@ -86,11 +99,13 @@ const VehicleBanners: React.FC<VehicleBannersProps> = ({
       )}
 
       {/* Orphaned Vehicle Banner - Visible to all users */}
-      <OrphanedVehicleBanner
+      {!tracking && <OrphanedVehicleBanner
         vehicle={vehicle}
+        chassisNote={prototype ? <ListingPrototype claim={prototype} /> : chassis && <ListingChassis claim={chassis} />}
+        donorOnly={Boolean(prototype)}
         session={session}
         permissions={permissions}
-      />
+      />}
 
       {/* Merge Proposals Panel - Only visible to verified owners */}
       {isVerifiedOwner && (

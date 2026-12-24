@@ -41,6 +41,7 @@ export function balanced(html: string, start: number): string | null {
 export interface CabSection { key: string; heading: string; text: string }
 export interface CabComment {
   id: string; author: string; profileUrl: string | null; role: string | null; postedAt: string | null;
+  mediaUrls?: string[];
   text: string; likes: number; replyTo: string | null; bidAmount: number | null; isSeller: boolean; edited: boolean;
 }
 export interface CabDepth {
@@ -52,7 +53,7 @@ export interface CabDepth {
   currentBidder: string | null;
   endedAt: string | null;
   endedPhrase: string | null;
-  outcome: "sold" | "reserve_not_met" | "ended" | "active";
+  outcome: "sold" | "reserve_not_met" | "ended" | "active" | "cancelled" | "unknown";
   postAuctionSale: { kind: "post_auction_sale"; price: number | null; occurred_at: null } | null;
   amount: number | null;
   bidCount: number | null;
@@ -95,7 +96,7 @@ export function cabOtherLotPhotoKeys(html: string, lotId: string | null): Set<st
 }
 
 /** The photos inside the gallery element (div.gallery-preview), minus any card for another lot. */
-function galleryUrls(html: string, foreign: Set<string>): string[] {
+function galleryUrls(html: string, foreign: Set<string>, repeated?: { anchors: Set<string>; slots: number }): string[] {
   const gAt = html.search(/<div class="gallery-preview\b[^"]*"/);
   const block = gAt >= 0 ? balanced(html, gAt) : null;
   if (!block) return [];
@@ -121,11 +122,25 @@ function galleryUrls(html: string, foreign: Set<string>): string[] {
     const images = photosIn(balanced(strip, thumb.index!) ?? "");
     if (images.length !== 1) return preview;
     const key = cabPhotoKey(images[0]);
-    if (!key.includes("/photos/") || keys.has(key)) return preview;
+    // A duplicated slot is not another image. Only the exact same
+    // rendition may repeat, never a conflicting URL for the same key.
+    if (!key.includes("/photos/") || (keys.has(key) && !album.includes(images[0]))) return preview;
     keys.add(key);
     album.push(images[0]);
   }
   if (album.length !== count || !preview.every(u => keys.has(cabPhotoKey(u)))) return preview;
+
+  if (keys.size < album.length) {
+    // All numbered slots must be present. Require nine independent
+    // preview anchors and a single gallery, with no cross-lot keys.
+    if (thumbnails.length !== 9 || new Set(thumbnails.map(cabPhotoKey)).size !== 9 ||
+        album.some(u => foreign.has(cabPhotoKey(u)))) return preview;
+    if (repeated) {
+      repeated.anchors = new Set(thumbnails.map(cabPhotoKey));
+      repeated.slots = album.length;
+    }
+    return [...new Set(album)];
+  }
 
   // A single photo may also occur in another lot's card. Exclude that
   // photo, even if it is in the preview. Require the complete nine-frame
@@ -136,6 +151,15 @@ function galleryUrls(html: string, foreign: Set<string>): string[] {
   if (album.length - unshared.length !== 1 || thumbnails.length !== 9 ||
       anchors.size !== 9 || !thumbnails.every(u => keys.has(cabPhotoKey(u)))) return preview;
   return unshared;
+}
+
+// Do not use the set-based expansion outside the numbered strip to
+// justify an archive repair. Count positions and distinct images separately.
+export function repeatedSlotAlbum(html: string, lot: string) {
+  const receipt = { anchors: new Set<string>(), slots: 0 };
+  const photos = galleryUrls(html, cabOtherLotPhotoKeys(html, lot), receipt);
+  return receipt.slots > photos.length && photos.length > receipt.anchors.size
+    ? { ...receipt, photos } : null;
 }
 
 /** Every page photo of this lot: the gallery's, plus any other render of them or photo sharing their set id. Without a gallery, none. */
@@ -198,6 +222,95 @@ const SECTION_HEADINGS: Record<string, string> = {
   ownership_history: "Ownership History", seller_notes: "Seller Notes",
 };
 
+// Recommendation cards use the same bid-stats and bid-value classes as the
+// subject. Only the lot's full bar can price it. Some older captures have
+// one bare list with no bar wrapper. Never fall through to a mini card.
+function lotStats(html: string, commentsAt: number) {
+  const top = commentsAt < 0 ? html : html.slice(0, commentsAt);
+  const marker = '<ul class="bid-stats">';
+  const start = top.indexOf(marker);
+  if (start < 0) return null;
+  const prefix = top.slice(0, start);
+  const wrapper = prefix.match(/<div class="bid-bar(?:\s+([^"]*))?">\s*(?:<div class="bar-bg\s*">\s*)?$/);
+  if (wrapper) {
+    if (/\bmini\b/.test(wrapper[1] ?? "")) return null;
+  } else if (/\bclass=["'][^"']*\bbid-bar\b/.test(top) || top.lastIndexOf(marker) !== start) return null;
+  const end = top.indexOf("</ul>", start);
+  if (end < 0) return null;
+  const band = top.slice(start + marker.length, end);
+  if (band.includes("<ul")) return null;
+  return { band, ended: /\bended\b/.test(wrapper?.[1] ?? "") || /<li class="ended"/.test(band) };
+}
+
+function closedStats(html: string, commentsAt: number): string | null {
+  if (commentsAt < 0) return null;
+  const before = html.slice(0, commentsAt);
+  const marker = '<div id="auction-jump"></div>';
+  const anchor = before.indexOf(marker);
+  if (anchor < 0 || anchor !== before.lastIndexOf(marker)) return null;
+  const firstBar = before.indexOf('<ul class="bid-stats">');
+  if (firstBar < 0 || firstBar >= anchor ||
+      !/<div class="bid-bar\s+ended"><div class="bar-bg\s*">$/.test(before.slice(0, firstBar))) return null;
+  return before.slice(anchor + marker.length, anchor + 1500);
+}
+
+// A closed bar and the lot's separate closed panel must agree. Neither the
+// day shown on a cancelled listing nor earlier bids establish a closing price.
+function cancelledBar(band: string): boolean {
+  const title = '<li class="ended"><span class="tag d-none">Auction Ended</span>' +
+    '<span class="value">Auction Canceled</span></li>';
+  return band.startsWith(title) &&
+    /^<li class="time"><span class="value"><span class="time-ended">\d{1,2}\/\d{1,2}\/\d{2}<\/span><\/span><\/li>$/.test(band.slice(title.length));
+}
+
+function cancelledPanel(html: string, commentsAt: number): boolean {
+  const stats = closedStats(html, commentsAt);
+  const heading = stats?.match(/^<div class="cnb-details-stats\s+ended"><h3>Closed Auction Stats<\/h3><div class="stats-wrap"><h4 class="details-subheading">[^<]*(?:<span[^>]*>[^<]*<\/span>)?<\/h4>/);
+  if (!stats || !heading) return false;
+  return stats.slice(heading[0].length).startsWith(
+    '<div class="stats-meta"><div class="current-bid ended d-flex flex-column flex-shrink-1 cancelled">' +
+    '<div class="bid-value">Canceled</div></div><ul class="stats">',
+  );
+}
+
+// A collapsed discussion can omit the site's closing comment. In that case
+// require the main ended bar and the lot's own closed stats to agree. A bid
+// label, a sidebar price or a later agreement cannot establish a reserve miss.
+function matchingReserveStats(html: string, commentsAt: number, band: string): number | null {
+  if (cabNoReserveBadge(html)) return null;
+  const stats = closedStats(html, commentsAt);
+  if (!stats) return null;
+  const amount = band.match(/^<li class="ended"><span class="tag d-none">Auction Ended<\/span><span class="value">Bid to <span class="bid-value">\$([1-9]\d{0,2}(?:,\d{3})*)<\/span><\/span><\/li>/)?.[1];
+  if (!amount) return null;
+  const title = stats.match(/^<div class="cnb-details-stats\s+ended"><h3>Closed Auction Stats<\/h3><div class="stats-wrap"><h4 class="details-subheading">[^<]*<span[^>]*>Reserve<\/span><\/h4>/);
+  if (!title) return null;
+  const panel = stats.slice(title[0].length);
+  const bidder = panel.match(/^<div class="stats-meta"><div class="current-bid ended(?:\s[^"]*)?"><div class="d-flex bidder\s*"><h4>Reserve not met, bid to<\/h4><\/div>/);
+  if (!bidder) return null;
+  const price = panel.slice(bidder[0].length).match(/^<span class="bid-value"><span class="dollar">\$<\/span>([\d,]+)<\/span><\/div><ul class="stats">/);
+  const value = num(amount);
+  return price?.[1] === amount && Number.isSafeInteger(value) ? value : null;
+}
+
+// Bind attachments to the native comment, the numbered buttons and
+// the exact case-sensitive lot. Neither avatars nor other sales qualify.
+function commentMedia(row: string, lot: string | null): string[] {
+  if (!lot || !/^[a-zA-Z0-9]{8}$/.test(lot)) return [];
+  const block = balanced(row, row.indexOf('<div class="attachments">'));
+  if (!block) return [];
+  const images: string[] = [];
+  for (const button of block.matchAll(/<button\b[^>]*\baria-label="View image (\d+)"[^>]*>/g)) {
+    const content = balanced(block, button.index!) ?? "";
+    const urls = [...content.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)];
+    const url = decode(urls[0]?.[1] ?? "");
+    if (Number(button[1]) !== images.length + 1 || urls.length !== 1 ||
+        !/^https:\/\/media\.carsandbids\.com\/cdn-cgi\/image\/[a-zA-Z0-9=,.-]+\/[a-f0-9]+\/attachments\/[a-zA-Z0-9_-]+\.(?:jpe?g|png|webp)(?:\?t=\d+)?$/i.test(url) ||
+        !url.includes("/attachments/" + lot + "-")) return [];
+    images.push(url);
+  }
+  return [...new Set(images)];
+}
+
 export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | null = null): CabDepth {
   // Sections
   const sections: CabSection[] = [];
@@ -220,7 +333,8 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
   // The earlier renderer supplied the same native data-id without the optional DOM anchor.
   const starts = [...stream.matchAll(/<li data-id="([^"]+)"(?: id="comment-[^"]+")? class="(?:comment|bid)\b[^"]*">/g)];
   starts.forEach((m, i) => {
-    const chunk = stream.slice(m.index!, i + 1 < starts.length ? starts[i + 1].index! : m.index! + 20000);
+    const bounded = balanced(stream, m.index!);
+    const chunk = bounded ?? stream.slice(m.index!, i + 1 < starts.length ? starts[i + 1].index! : m.index! + 20000);
     const author = chunk.match(/class="user" href="([^"]*)">([^<]*)</);
     const timeLabel = chunk.match(/class="time"[^>]*title="([^"]+)"/)?.[1] ?? "";
     const tag = chunk.match(/<span class="cnb-[a-z]+-tag\s*">([^<]*)</)?.[1] ?? null;
@@ -230,10 +344,21 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
     const reply = chunk.match(/data-username="([^"]*)"/);
     const likes = num(chunk.match(/btn-upvote[^>]*>[\s\S]*?<\/svg>\s*(\d+)\s*<\/button>/)?.[1]);
     const text = msg ? textOf(msg.replace(/<button[\s\S]*?<\/button>/gi, "")) : bid ? `Bid $${bid[1]}` : "";
-    if (!author || !text) return;
+    const postedAt = easternToIso(decode(timeLabel));
+    const mediaUrls = bounded && author && !bid && postedAt ? commentMedia(bounded, lotId) : [];
+    // A removed account can still have an explicit amount or readable
+    // text. Keep the native ID and clock, never create a placeholder actor.
+    const head = bounded?.split('<div class="content">', 1)[0] ?? "";
+    const removed = !author && postedAt && head.includes('<div class="username">') &&
+      head.includes('<span class="user">[removed]</span>') && !head.includes('<a class="user"') &&
+      head.includes('class="time"') && !chunk.includes("<li") && !chunk.includes('class="flagged-comment"') &&
+      (!m[0].includes(' id="') || m[0].includes(' id="comment-' + m[1] + '"')) &&
+      (bid ? m[0].includes('class="bid') && num(bid[1]) : m[0].includes('class="comment') && msg);
+    if ((!author && !removed) || (!text && !mediaUrls.length)) return;
     comments.push({
-      id: m[1], author: decode(author[2]).trim(),
-      profileUrl: author[1] || null, role: tag ? decode(tag).trim() : null, postedAt: easternToIso(decode(timeLabel)),
+      id: m[1], author: author ? decode(author[2]).trim() : "Unknown",
+      profileUrl: author?.[1] || null, role: tag ? decode(tag).trim() : null, postedAt,
+      ...(mediaUrls.length && { mediaUrls }),
       text, likes: likes ?? 0, replyTo: reply ? decode(reply[1]) : null, bidAmount: bid ? num(bid[1]) : null,
       isSeller: /^seller$/i.test(tag ?? ""), edited: /\bedited\b/i.test(chunk.slice(0, 2500)),
     });
@@ -247,25 +372,32 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
   const buyerName = html.match(/<h4>Sold to<\/h4><div class="username">[\s\S]*?<a title="([^"]+)" class="usericon" href="([^"]*)"/);
 
   // Outcome and price from the stats band
-  const band = html.match(/<ul class="bid-stats">([\s\S]*?)<\/ul>/)?.[1] ?? "";
+  const stats = lotStats(html, cAt);
+  const band = stats?.band ?? "";
   const bandText = textOf(band.replace(/<\/span>/g, "</span> ")).replace(/\s+/g, " ");
-  const ended = /class="bid-bar\s+ended/.test(html) || /<li class="ended"/.test(band);
+  const ended = !!stats?.ended;
+  const panelCancelled = html.includes('class="bid-value">Canceled') && cancelledPanel(html, cAt);
+  const cancellation = panelCancelled || /\bAuction Cancell?ed\b/i.test(bandText);
   const displayed = num(band.match(/class="bid-value">\$?([\d,]+)/)?.[1]);
   // "Sold After for" describes a later agreement. Its price is neither
   // the last bid nor the hammer, and the auction clock cannot date it.
-  const postAuctionSale: CabDepth["postAuctionSale"] = ended && /\bSold\s+After\b/i.test(bandText)
+  const postAuctionSale: CabDepth["postAuctionSale"] = ended && !cancellation && /\bSold\s+After\b/i.test(bandText)
     ? { kind: "post_auction_sale", price: displayed, occurred_at: null } : null;
   // The auction site's close notice can survive a later change to "Sold After".
   // A member's comment, an unrelated price or "Bid to" alone proves no reserve result.
   const notices = [...stream.matchAll(/<li data-id="[^"]+" class="system-comment"><div class="content"><div class="message"><p>Reserve not met, bid to \$([\d,]+)<\/p>/gi)];
-  const reserveBid = notices.length === 1 ? num(notices[0][1]) : null;
+  const reserveBid = notices.length === 1 ? num(notices[0][1]) :
+    ended && !postAuctionSale && /Bid to/i.test(bandText) && !stream.includes('class="system-comment"')
+      ? matchingReserveStats(html, cAt, band) : null;
   const reserveClose = ended && reserveBid != null && reserveBid > 0 &&
     (postAuctionSale != null || (/Bid to/i.test(bandText) && displayed === reserveBid)) &&
     !comments.some(c => c.bidAmount != null && c.bidAmount > reserveBid);
-  const amount = postAuctionSale ? (reserveClose ? reserveBid : null) : displayed;
-  const outcome: CabDepth["outcome"] = !ended ? "active" : reserveClose ? "reserve_not_met" :
+  const amount = cancellation ? null : postAuctionSale ? (reserveClose ? reserveBid : null) : displayed;
+  const outcome: CabDepth["outcome"] = !stats ? "unknown" :
+    cancellation ? (panelCancelled && cancelledBar(band) ? "cancelled" : "unknown") :
+    !ended ? "active" : reserveClose ? "reserve_not_met" :
     postAuctionSale ? "ended" : /Sold\s+for/i.test(bandText) ? "sold" : /reserve not met/i.test(bandText) ? "reserve_not_met" : "ended";
-  const phrase = html.match(/class="end-time">([^<]*)</)?.[1] ?? null;
+  const phrase = cancellation ? null : html.match(/class="end-time">([^<]*)</)?.[1] ?? null;
   const shortDate = band.match(/class="time-ended">([^<]*)</)?.[1] ?? null;
 
   // Gallery photos: only the gallery block (avatars and the cards for other lots are elsewhere on the page)
@@ -283,7 +415,7 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
     sections, fullDescription, comments,
     seller: sd ? { name: decode(sd[2]).trim(), profileUrl: sd[1] } : null,
     buyer: outcome === "sold" && buyerName ? { name: decode(buyerName[1]).trim(), profileUrl: buyerName[2] || null } : null,
-    currentBidder: cur ? decode(cur[1]).trim() : null,
+    currentBidder: !cancellation && cur ? decode(cur[1]).trim() : null,
     endedAt: phrase ? parseEnd(decode(phrase), shortDate, fetchedAt) : null,
     endedPhrase: phrase ? decode(phrase).trim() : null,
     outcome, amount, postAuctionSale,

@@ -16,6 +16,8 @@ export type SaleVideoMoment = {
   endSeconds?: number | null;
   lotNumber?: string | null;
   auctionName?: string | null;
+  /** The clip documents this lot crossing the block. The price comes from the auction result. */
+  lotPresentation?: boolean;
   searchQuery?: string | null;
   lotUrl?: string | null;
   title?: string | null;
@@ -80,7 +82,7 @@ export type Measure = {
 /** Fewer measured peers than this and a percentile is not shown. Equal to the stacks' MIN_DISTRIBUTION; a test keeps them equal. */
 export const RANK_FLOOR = 5;
 
-export type IdentityTokens = { primary: VehicleIdentityToken[]; differentiators: VehicleIdentityToken[] };
+export type IdentityTokens = { primary: VehicleIdentityToken[]; differentiators: VehicleIdentityToken[]; listedAs?: string };
 
 /** The vehicle's newest listing submission, as vehicle_listing_state serves it: a tied viewer gets the stage and clocks,
  *  anyone else only a live or sold listing. Never a price. */
@@ -97,6 +99,11 @@ export type GalleryImage = { id: string; url: string; taken_at?: string | null; 
 export type FacetItemStatus = 'established' | 'reading' | 'claim' | 'conflict' | 'missing';
 export type FacetItemSource = {
   slug?: string | null; label?: string | null; kind?: string | null; class?: string | null; url?: string | null;
+  same_listing?: boolean;
+  /** The reader attaches this only after qualification. Context leaves the record's witness count unchanged. */
+  listing_quote?: {
+    text: string; captured_at: string; property_key: string; observation_id: string; source_observation_id: string; context?: boolean;
+  } | null;
   method?: string | null; observed_at?: string | null; value?: unknown; value_label?: string | null; limitation?: string | null;
   decoded?: Record<string, unknown> | null; witness?: { kind: string; id: string; thumb?: string | null } | null;
 };
@@ -122,7 +129,7 @@ export type FacetItem = {
 export type TokenItems = Record<string, FacetItem[]>;
 
 export type Section =
-  | { kind: 'masthead'; identity: IdentityTokens; year: number | null; make: string | null; model: string | null; transmissionModel?: string | null; price?: HeadlinePrice | null; priceLabel?: string | null; identity_marks?: Record<string, unknown>[]; listing?: ListingState | null; token_items?: TokenItems | null }
+  | { kind: 'masthead'; identity: IdentityTokens; year: number | null; make: string | null; model: string | null; transmissionModel?: string | null; price?: HeadlinePrice | null; priceLabel?: string | null; identity_marks?: Record<string, unknown>[]; listing?: ListingState | null; header_form?: unknown; prototype_donor?: unknown; token_items?: TokenItems | null }
   | { kind: 'strip'; coverage: Coverage; facets: Array<{ dimension: string; label: string; member: Claim<string> }>; gaps?: Array<{ dimension: string; label: string; lead?: { key: string; value: string; status: string } | null }> | null; odometer?: Claim<number> | null }
   | { kind: 'measures'; stack: string; title: string; coverage: Coverage; items: Measure[] }
   | { kind: 'timeline'; coverage: Coverage; days: Array<{ day: string; kinds: Record<string, number> }> }

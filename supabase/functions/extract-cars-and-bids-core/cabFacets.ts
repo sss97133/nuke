@@ -44,6 +44,34 @@ export function cleanCabText(raw: string | null | undefined): string {
     .trim();
 }
 
+// The title parser starts with one word for the make. Use the complete
+// label only when the subject's own heading confirms that exact split.
+// The quick facts Model often omits the trim (e.g. "Giulia" for a Sprint GT).
+export function cabMultiWordMake(
+  html: string,
+  { year, make, model }: CabFacetInput,
+): { make: string; model: string } | null {
+  if (!year || !make || !model || make.includes(" ")) return null;
+  const marker = '<div class="cnb-details-quick-facts"><dl><dt>Make</dt><dd>';
+  const start = html.indexOf(marker);
+  if (start < 0) return null;
+  const value = html.slice(start + marker.length, start + marker.length + 512);
+  const label = value.match(/^<a\b[^>]*>([^<>]+)<\/a><\/dd>/)?.[1].trim();
+  if (!label?.startsWith(make + " ")) return null;
+  const name = make + " " + model;
+  if (!name.startsWith(label + " ")) return null;
+  const remainder = name.slice(label.length + 1).trim();
+  if (!remainder || html.indexOf("<dt>Make</dt>") !== html.lastIndexOf("<dt>Make</dt>")) return null;
+  const heading = html.indexOf("<h1>");
+  if (heading < 0 || heading >= start || html.match(/<h1\b/gi)?.length !== 1 ||
+      !html.startsWith("<h1>" + year + " " + name + "</h1>", heading)) return null;
+  // Older archived API responses can carry markup inside an HTML comment.
+  for (const pos of [heading, start]) {
+    if (html.lastIndexOf("<!--", pos) > html.lastIndexOf("-->", pos)) return null;
+  }
+  return { make: label, model: remainder };
+}
+
 export function extractCabFacets(input: CabFacetInput): CabFacetResult {
   const year = typeof input.year === "number" && Number.isFinite(input.year) ? input.year : null;
   const brand = cleanCabText(input.make).toLowerCase();

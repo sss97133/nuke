@@ -34,6 +34,7 @@
 import { normalizeDrivetrain, normalizeTransmission } from "../_shared/normalizeVehicle.ts";
 import { pickCapture, type CraigslistCapture } from "../_shared/craigslistAttributes.ts";
 import type { ObservationInput, WriteResult } from "../_shared/observationWriter.ts";
+import { reportHeldVin, vinBlocker } from "../_shared/vinHolder.ts";
 import { vehicleEventWriterFor, type VehicleEventWriteResult } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("ingest:craigslist-capture");
 import { recordSellerTypes } from "../_shared/sellerType.ts";
@@ -250,17 +251,6 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-/** Who else holds this VIN. Exact match (the column's index); null when nobody does, undefined when the lookup failed. */
-async function otherHolder(supabase: any, vehicleId: string, vin: string): Promise<string | null | undefined> {
-  try {
-    const { data, error } = await supabase.from("vehicles").select("id").eq("vin", vin).neq("id", vehicleId).limit(1);
-    if (error) return undefined;
-    return data && data.length > 0 ? String(data[0].id) : null;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Write the listing observation for a vehicle that now exists. Never throws and is bounded in time: the poller
  * calls ingest one URL at a time inside a 150 s ceiling. The outcome is returned (and kept on the queue ledger),
@@ -291,7 +281,13 @@ export async function landCraigslistCapture(
     let vinWritable = false;
     let heldBy: string | null | undefined = null;
     if (a.vin) {
-      heldBy = await otherHolder(deps.supabase, vehicleId, a.vin);
+      // Whoever else holds the number: null when nobody does, undefined when the lookup failed.
+      const holder = await vinBlocker(deps.supabase, vehicleId, a.vin).catch(() => undefined);
+      heldBy = holder ? holder.id : holder;
+      if (holder?.deleted) {
+        await withTimeout(reportHeldVin(deps.supabase, { url: listingUrl, raised_by: "ingest", vin: a.vin, heldBy: holder.id, vehicle_id: vehicleId }), 2000)
+          .catch((e) => landing.errors.push(`held vin report: ${e instanceof Error ? e.message : String(e)}`));
+      }
       vinWritable = heldBy === null;
       landing.vin = heldBy === null ? "not_written" : heldBy === undefined ? "unchecked" : "held_elsewhere";
     } else if (a.vin_raw) {
@@ -309,6 +305,7 @@ export async function landCraigslistCapture(
         vehicleId,
         source: { platform: "craigslist", url: listingUrl, ...(capture.post_id ? { sourceIdentifier: capture.post_id } : {}) },
         fields,
+        ...(typeof heldBy === "string" ? { evidenceOnly: { vin: a.vin } } : {}),
         // A vehicle created from this page already holds these columns. A matched one may disagree: keep the full
         // comparison there, so a different value is quarantined instead of passing unseen.
         ...(args.isNewVehicle ? { testimonyOnly: COLUMNS_WRITTEN_AT_CREATION } : {}),
@@ -352,6 +349,10 @@ export async function landCraigslistCapture(
           // here, because its ended_at clock is fill-only in the writer and its correction belongs to the
           // episode supersession path, not to a capture re-read.
           event_status: "active",
+          // The live board scans (updated_at, id). A delayed capture can land after
+          // its source time has passed the cursor. Keep both seller clocks and the
+          // actual observation time in metadata, and advance the write clock here.
+          updated_at: new Date().toISOString(),
           ...(capture.asking_price != null ? { current_price: capture.asking_price } : {}),
           metadata: {
             source: "ingest", observation_id: result.observationId,
@@ -368,7 +369,7 @@ export async function landCraigslistCapture(
         // that fix, or cleared since, stayed is_for_sale=false forever: on 2026-12-05, 21,219 craigslist
         // vehicles held asking_price > 0 with is_for_sale=false, and vehicle_valuation_feed stamped every
         // one deal_gate_reason='no_active_ask'. Mirror landClassifiedListing: set it when not already set.
-        if (landing.listing_event.action !== "error") {
+        if (landing.listing_event.action !== "error" && landing.listing_event.action !== "skipped") {
           try {
             const { data, error } = await deps.supabase.from("vehicles").update({ is_for_sale: true })
               .eq("id", vehicleId).not("is_for_sale", "is", true).select("id");
@@ -396,7 +397,10 @@ export async function landCraigslistCapture(
         landing.errors.push(`listing event: ${landing.listing_event.error}`);
       }
     }
-    if (result.observationId && capture.asking_price != null && capture.asking_price > 0) {
+    // A rejected or superseded read is still testimony. Never project its price
+    // over the offer that won the event writer's source-clock check.
+    const rejected = landing.listing_event?.action === "skipped" || landing.listing_event?.action === "error";
+    if (!rejected && result.observationId && capture.asking_price != null && capture.asking_price > 0) {
       landing.price = await withTimeout(landAskingPrice(deps.supabase, {
         vehicleId, listingUrl, price: capture.asking_price,
         observedAt: capture.source_capture?.observed_at ?? new Date().toISOString(),
