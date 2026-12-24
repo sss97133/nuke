@@ -40,7 +40,9 @@ export async function closingBatTargets(db: any): Promise<BatLiveTarget[]> {
       if (!v || v.origin_metadata?.source !== "bat_auctions_page" || !Number.isSafeInteger(post) || post <= 0
         || batUrl(v.listing_url) !== batUrl(m.external_auction_url)) throw new Error("binding_missing");
       return [{ id: m.id, vehicle_id: m.vehicle_id, source_url: batUrl(m.external_auction_url),
-        post_id: post, last_comment_id: Number(m.stream_state?.last_comment_id || 0) }];
+        post_id: post,
+        // stream_state.last_comment_id is the newest comment by any route; recovery reads on from what it proved itself.
+        last_comment_id: Number(m.stream_state?.recovered_comment_id || 0) }];
     } catch {
       // A bad locator cannot take every good lot offline. The coverage assay
       // includes this monitor and fails because it receives no heartbeat.

@@ -1,3 +1,4 @@
+import { closingBatTargets } from "./batLiveCollector.ts";
 import { strict as assert } from "node:assert";
 import fixture from "../_shared/batLiveEvents.fixture.json" with { type: "json" };
 import { BatLiveAdmissionError, type BatLiveFrame } from "../_shared/batLiveEvents.ts";
@@ -338,4 +339,23 @@ Deno.test("canonical semantic refusal restores independent lanes; transient refu
       assert.deepEqual(calls[1], { frames: 1, hearts: 1 });
     }
   }
+});
+
+Deno.test("recovery starts from what recovery proved, never from the newest live comment", async () => {
+  const url = "https://bringatrailer.com/listing/synthetic-fixture";
+  const seed = async (stream_state: unknown) => {
+    const answers: Record<string, unknown> = {
+      live_auction_sources: { id: "s", scraping_config: {} },
+      monitored_auctions: [{ id: "m", vehicle_id: "v", external_auction_url: url, stream_state }],
+      vehicles: [{ id: "v", listing_url: url, origin_metadata: { source: "bat_auctions_page", external_id: "123" } }],
+    };
+    const db = { from: (table: string) => {
+      const query: any = new Proxy({}, { get: (_t, key) => key === "then"
+        ? (done: (v: unknown) => void) => done({ data: answers[table], error: null }) : () => query });
+      return query;
+    } };
+    return (await closingBatTargets(db)).map(t => t.last_comment_id);
+  };
+  assert.deepEqual(await seed({ last_comment_id: 101, recovered_comment_id: 99 }), [99]);
+  assert.deepEqual(await seed({ last_comment_id: 101 }), [0], "a lot from before the key is read once from the start");
 });

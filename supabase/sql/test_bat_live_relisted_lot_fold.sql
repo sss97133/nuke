@@ -252,13 +252,13 @@ DO $$ BEGIN
   ASSERT current_setting('contract.same')='tt','the repaired body lands the same rows as the live one';
 END $$;
 
--- 7. 20261224235900: only a recovered comment moves the recovery cursor; every other row lands as before.
+-- 7. 20261224235900: recovered_comment_id moves only on recovered comments; last_comment_id and every row land as before.
 -- ALLOW_RAW_TESTIMONY_WRITE: the fixture row below goes to the disposable offline database this file requires.
 CREATE FUNCTION public.hold_lot() RETURNS void LANGUAGE sql AS $$
   INSERT INTO vehicle_events(vehicle_id,source_platform,source_url,current_price,event_status,ended_at)
     VALUES('00000000-0000-0000-0000-000000000005','bat','https://bringatrailer.com/listing/2000-toyota-land-cruiser-155',100,'active','2026-10-04T18:01:00Z') $$;
 CREATE FUNCTION public.recovery_cursor() RETURNS bigint LANGUAGE sql AS
-  $$ SELECT coalesce((stream_state->>'last_comment_id')::bigint,0) FROM monitored_auctions $$;
+  $$ SELECT coalesce((stream_state->>'recovered_comment_id')::bigint,0) FROM monitored_auctions $$;
 CREATE FUNCTION public.send_comment(nth integer,via text) RETURNS jsonb LANGUAGE sql AS $$
   SELECT ingest_bat_live_events(jsonb_build_array(x||jsonb_build_object('transport',via)),'[]') FROM (
     SELECT x FROM fixture_frames,jsonb_array_elements(doc->'frames') x WHERE x->>'native_comment_id' IS NOT NULL
@@ -267,11 +267,12 @@ CREATE TABLE public.comment_ids AS SELECT min((x->>'native_comment_id')::bigint)
   FROM fixture_frames,jsonb_array_elements(doc->'frames') x WHERE x->>'native_comment_id' IS NOT NULL;
 GRANT EXECUTE ON FUNCTION public.hold_lot(),public.recovery_cursor(),public.send_comment(integer,text) TO service_role;
 GRANT SELECT ON public.comment_ids TO service_role;
--- The fault, on the body production ran: the newer comment lands live and the cursor passes the older, unsaved one.
+-- The fault, on the body production ran: the newer comment lands live and the only cursor passes the older, unsaved one.
 BEGIN; SET LOCAL ROLE service_role;
 DO $$ BEGIN
   PERFORM hold_lot(); PERFORM send_comment(2,'public_pusher');
-  ASSERT (SELECT older<newer AND recovery_cursor()=newer FROM comment_ids),'the old body skips the unsaved comment';
+  ASSERT (SELECT older<newer AND stream_state->>'last_comment_id'=newer::text AND NOT stream_state ? 'recovered_comment_id' FROM comment_ids,monitored_auctions),
+    'the old body skips the unsaved comment';
 END $$;
 ROLLBACK;
 \ir ../migrations/20261224235900_bat_live_recovery_cursor.sql
@@ -280,6 +281,8 @@ BEGIN; SET LOCAL ROLE service_role;
 DO $$ DECLARE before_row jsonb; BEGIN
   PERFORM hold_lot(); PERFORM send_comment(2,'public_pusher');
   ASSERT recovery_cursor()=0 AND (SELECT count(*)=1 FROM auction_comments),'a live comment lands and leaves the cursor';
+  ASSERT (SELECT m.stream_state->>'last_comment_id'=newer::text AND e.metadata->'live_stream'->>'last_comment_id'=newer::text
+    FROM comment_ids,monitored_auctions m,vehicle_events e),'the newest comment still reaches the page';
   PERFORM send_comment(2,'direct_html');
   ASSERT recovery_cursor()=0,'a page read leaves the cursor';
   PERFORM send_comment(1,'missed_comments');
