@@ -25,7 +25,7 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '10s';
 
 CREATE TABLE IF NOT EXISTS public.asset_lot_walk_state (
-  source_slug text NOT NULL,
+  source_slug text NOT NULL REFERENCES public.observation_sources (slug),
   extraction_method text NOT NULL,
   department_code text NOT NULL,
   pass integer CHECK (pass >= 0),
