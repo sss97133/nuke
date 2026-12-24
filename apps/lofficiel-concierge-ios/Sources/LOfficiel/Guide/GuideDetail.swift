@@ -223,6 +223,13 @@ struct GuideDetail: View {
                 } else { PosterMark(place:place) }
             }
         }.padding(.vertical,12)
+        NavigationLink { PlacePage(place:store.place(for:place)) } label: {
+            HStack {
+                Text("Everything at " + place.name).font(.subheadline.weight(.medium))
+                Spacer()
+                Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+            }.frame(minHeight:46).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("event.place")
     }
 
     private func article(_ event:GuideEvent,showHeadline:Bool) -> some View {

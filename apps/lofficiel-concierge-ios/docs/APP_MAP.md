@@ -269,3 +269,19 @@ Proof: `UITests/IslandProofTests.swift` walks H1–H7, screenshots to `PROOF_DIR
   cover-variant may still show the spine's representative star in the dock header (R2.4.1
   "COVER / <name>"). Fix = apply the same `cover_star` override in `MagazineService.stories()`.
 - Haptics can't be verified in the Simulator (no Taptic Engine) — feel-test on device.
+
+## G — Places and kinds (`Guide/IslandPlaces.swift`) — added 2026-12-24
+
+Owner, 2026-12-24: "theres not enough things on the island store wise theres not enough organization to benefit from
+the map or even the data thats in the db ... we need to define maybe sub views of like shopping, special events,
+privatized events ... i have no clue how to investigate whats happening at eden rock or nikki beach".
+
+- **Kinds**: special events, eat & drink, shopping, hotels, things to do, food shops. `IslandKinds` lists them on the
+  Guide and on an empty Search; `IslandBrowse(kind:)` is one kind's list; the Map has the same kinds as chips.
+- **Place page**: `PlacePage(place:)` answers "what is happening there": its dated programme, the bars and restaurants
+  inside a hotel, map, Instagram and website. Reached from Search, a kind's list, a map pin or an event's page.
+- **Data**: `public.v_island_place` (one row per place, address-grade points only). `Resources/IslandPlaces.json` is the
+  first-launch copy; the live answer replaces it. A place with no dated events says so.
+- **Private events**: no view. An invitation-only event never enters the public feed, the view or this repo. It needs a
+  signed-in, per-guest reader first.
+- Tests: `UITests/IslandPlacesTests.swift`.

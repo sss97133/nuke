@@ -31,6 +31,8 @@ struct GuideRoot: View {
                 case .event(let id,let source): GuideDetail(id:id,source:source)
                 case .search: GuideSearch()
                 case .pulse: IslandPulseView()
+                case .browse(let kind): IslandBrowse(kind:kind)
+                case .place(let place): PlacePage(place:place)
                 }
             }
         }
@@ -570,6 +572,7 @@ struct GuideDayView: View {
                 }
                 Text("Chosen by the artists’ public following").font(.caption).foregroundStyle(.secondary).padding(.vertical,12)
             }
+            IslandKinds().padding(.top,18)
             if !board.earlier.isEmpty {
                 DisclosureGroup(isExpanded:$showEarlier) {
                     GuideList(events:board.earlier.reversed())

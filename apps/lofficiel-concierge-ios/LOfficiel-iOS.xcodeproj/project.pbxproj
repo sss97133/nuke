@@ -11,7 +11,9 @@
 		05CA81DE1568F0A4B246E2EA /* VenueMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD8E765682CEFB95D5B84516 /* VenueMark.swift */; };
 		077567C91108ED97A5DA6A63 /* Brand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A2AF8575F9A52036DC80CE5 /* Brand.swift */; };
 		0C52C416EC94FE16C26037EA /* GuideFolio in Resources */ = {isa = PBXBuildFile; fileRef = 3B5D812FF75D8CF3C0950C12 /* GuideFolio */; };
+		0D001BB54150B1AC1552C21A /* IslandPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13CA6965170D11AD748E030 /* IslandPlaces.swift */; };
 		12B43CD10A12FE86D49B5C50 /* ScanTextCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ED19263A17BC7DCB13F93FC /* ScanTextCheck.swift */; };
+		141E2EFC13BBCF346A0C2A5B /* IslandPlaces.json in Resources */ = {isa = PBXBuildFile; fileRef = 78009DED0ABD4F1E3EA1F802 /* IslandPlaces.json */; };
 		178B7BCF40EA3EA837755C07 /* HouseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07AE0D20BE83EF49E88BDDD9 /* HouseView.swift */; };
 		17E189855B7405D8170ED8AA /* IslandProofTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7062694E0EF4AA429F6C7B07 /* IslandProofTests.swift */; };
 		1C4C53B86EB51D8DCDC8C0EF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C24F31172FC948160E105658 /* Assets.xcassets */; };
@@ -99,6 +101,7 @@
 		ECC3DD1F1B10EDB38BF4856C /* GuideConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7539EFA0AF373BAA4E3999F5 /* GuideConversation.swift */; };
 		EE5BF89D507B4CFA0693D7A5 /* BeforeDinner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1316B6F3A1C70DDACBF8B2C6 /* BeforeDinner.swift */; };
 		F6ED2396458F7269050724EB /* GuideEnquiry.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABFE127B47096EFA7714128A /* GuideEnquiry.swift */; };
+		F6FF94B81E51FEBEAC123698 /* IslandPlacesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BE3875B8EE4D52A9D5445F0 /* IslandPlacesTests.swift */; };
 		F7CAAAEEA8B95F8BAC389E37 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFABC6B137256B206A09B398 /* Theme.swift */; };
 		F8CC8DD671FDF22531785EB1 /* GuideVessels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4EAC920726E16161D67EB90 /* GuideVessels.swift */; };
 		F985926C1F6461733DDB89DF /* HouseVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B3C1388D4713426B472C116 /* HouseVoice.swift */; };
@@ -165,6 +168,7 @@
 		71D0F9E957BA17A9D9F61BCF /* FaceStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceStrip.swift; sourceTree = "<group>"; };
 		7539EFA0AF373BAA4E3999F5 /* GuideConversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideConversation.swift; sourceTree = "<group>"; };
 		77FCEFC324E8F1AF2A268034 /* IslandStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandStore.swift; sourceTree = "<group>"; };
+		78009DED0ABD4F1E3EA1F802 /* IslandPlaces.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = IslandPlaces.json; sourceTree = "<group>"; };
 		7AC9B215F879F186439A4FA8 /* HouseModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseModel.swift; sourceTree = "<group>"; };
 		7ED19263A17BC7DCB13F93FC /* ScanTextCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanTextCheck.swift; sourceTree = "<group>"; };
 		8965D4FA2598C635FF5995F8 /* DarkroomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarkroomView.swift; sourceTree = "<group>"; };
@@ -179,6 +183,7 @@
 		994CBEF20E46192E3E8905AA /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
 		9A2AF8575F9A52036DC80CE5 /* Brand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Brand.swift; sourceTree = "<group>"; };
 		9BDD63589720EE2F6A8C6B0A /* HubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubView.swift; sourceTree = "<group>"; };
+		9BE3875B8EE4D52A9D5445F0 /* IslandPlacesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPlacesTests.swift; sourceTree = "<group>"; };
 		A17E0009949522FBA756B421 /* LocalBriefStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBriefStore.swift; sourceTree = "<group>"; };
 		A87E8C4F7C015F6F3665363F /* AnalystDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalystDock.swift; sourceTree = "<group>"; };
 		A8DB902E97A3E6C296470F9E /* CoverCredits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverCredits.swift; sourceTree = "<group>"; };
@@ -191,6 +196,7 @@
 		B7AB16385EE01FD277D4D095 /* ConciergeAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConciergeAgent.swift; sourceTree = "<group>"; };
 		BDB7FECFEF6C05F59D369163 /* NetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMonitor.swift; sourceTree = "<group>"; };
 		BDC556FC4463A6E4DE36DC8F /* IslandEdition.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = IslandEdition.json; sourceTree = "<group>"; };
+		C13CA6965170D11AD748E030 /* IslandPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPlaces.swift; sourceTree = "<group>"; };
 		C24F31172FC948160E105658 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C7C8E99191CE4687FCEACCEF /* StBarthLibrary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = StBarthLibrary.json; sourceTree = "<group>"; };
 		CDEEC8EF8FDD1C70FA6BD6BB /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
@@ -295,6 +301,7 @@
 			isa = PBXGroup;
 			children = (
 				91A017FC444873129A982DEF /* GuideProofTests.swift */,
+				9BE3875B8EE4D52A9D5445F0 /* IslandPlacesTests.swift */,
 				7062694E0EF4AA429F6C7B07 /* IslandProofTests.swift */,
 				172077689E7B396AE9320FDB /* TopBarProbeTests.swift */,
 			);
@@ -327,6 +334,7 @@
 				3B5D812FF75D8CF3C0950C12 /* GuideFolio */,
 				4D240BC907525BEF019D96DB /* IslandAreas.json */,
 				BDC556FC4463A6E4DE36DC8F /* IslandEdition.json */,
+				78009DED0ABD4F1E3EA1F802 /* IslandPlaces.json */,
 				21861AE25F7525EAA8314AEE /* LindseyWixsonLeToiny81.jpg */,
 				95ABBC456C13318A67943FC1 /* LindseyWixsonLeToiny87.jpg */,
 				C7C8E99191CE4687FCEACCEF /* StBarthLibrary.json */,
@@ -381,6 +389,7 @@
 				D4A7D7EAF7F5900D7CC9F0B1 /* GuideRoot.swift */,
 				3DAD18D8AA71CBD8448FC64C /* GuideStore.swift */,
 				B4EAC920726E16161D67EB90 /* GuideVessels.swift */,
+				C13CA6965170D11AD748E030 /* IslandPlaces.swift */,
 				1B8719687047C1AB5AB0271D /* IslandPlanning.swift */,
 				29A46307986BE0F2DA82DFCC /* IslandPulseView.swift */,
 				648D77CEFCDAA98F73B617FE /* Occasion.swift */,
@@ -492,6 +501,7 @@
 				0C52C416EC94FE16C26037EA /* GuideFolio in Resources */,
 				A41F472150A1BDDED65E2B4C /* IslandAreas.json in Resources */,
 				4C5A4E067361820A31E87016 /* IslandEdition.json in Resources */,
+				141E2EFC13BBCF346A0C2A5B /* IslandPlaces.json in Resources */,
 				A50A78E546A666966B202AE7 /* LindseyWixsonLeToiny81.jpg in Resources */,
 				6EF1B8DBBF58F17542216D4B /* LindseyWixsonLeToiny87.jpg in Resources */,
 				29CEA87737FC46D970B17F10 /* PrivacyInfo.xcprivacy in Resources */,
@@ -550,6 +560,7 @@
 				535626B0133B7B290CB7E107 /* IslandLive.swift in Sources */,
 				C722C9B701543FB152AA9EF5 /* IslandMapView.swift in Sources */,
 				317282A2487FD9DE194960B0 /* IslandModels.swift in Sources */,
+				0D001BB54150B1AC1552C21A /* IslandPlaces.swift in Sources */,
 				645CC6EB4A0A5CC81031EC82 /* IslandPlanning.swift in Sources */,
 				329314A566605192E29EB8FF /* IslandPulseView.swift in Sources */,
 				36D46336C67DB383D7C18C67 /* IslandStore.swift in Sources */,
@@ -591,6 +602,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BC650AAC4035097958F29C15 /* GuideProofTests.swift in Sources */,
+				F6FF94B81E51FEBEAC123698 /* IslandPlacesTests.swift in Sources */,
 				17E189855B7405D8170ED8AA /* IslandProofTests.swift in Sources */,
 				3F7C0B94ED4A00B5E7D95137 /* TopBarProbeTests.swift in Sources */,
 			);

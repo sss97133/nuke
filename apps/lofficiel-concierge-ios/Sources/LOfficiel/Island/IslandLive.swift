@@ -29,6 +29,8 @@ enum IslandEndpoint {
     static let changes = "v_island_changes"
     /// Yachts of 24 m and over heard by radio near the island.
     static let vessels = "v_island_vessel"
+    /// Restaurants, shops, hotels, food shops and things to do, one row per place.
+    static let places = "v_island_place"
 }
 
 enum LooseDate {
@@ -244,6 +246,7 @@ final class IslandLive {
     private(set) var venues: [VenueNight] = []
     /// Yachts whose newest stay here hasn't ended.
     private(set) var vessels: [IslandVessel] = []
+    private(set) var places: [IslandPlace] = []
     /// When each set was last fetched from the server (nil = never this launch).
     private(set) var fetchedAt: [String: Date] = [:]
     /// Which sets failed on the last attempt, with a plain reason.
@@ -256,7 +259,25 @@ final class IslandLive {
 
     private var realtimeTask: Task<Void, Never>?
 
-    private init() {}
+    private init() { places = Self.savedPlaces() }
+
+    /// The last good answer, or the copy shipped with the app on a first launch.
+    private static func savedPlaces() -> [IslandPlace] {
+        if let (d, _) = IslandCache.read("places"),
+           let rows = try? JSONDecoder().decode([IslandPlace].self, from: d), !rows.isEmpty { return rows }
+        guard let url = Bundle.main.url(forResource: "IslandPlaces", withExtension: "json"),
+              let d = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([IslandPlace].self, from: d)) ?? []
+    }
+
+    func refreshPlaces() async {
+        if let rows = await fetch("places", IslandEndpoint.places, [
+            .init(name: "select", value: IslandPlace.columns),
+            .init(name: "order", value: "place_id.asc"),
+            .init(name: "limit", value: "1000")], as: IslandPlace.self), !rows.isEmpty, rows != places {
+            places = rows
+        }
+    }
 
     /// Instant: whatever the last good answer was.
     func loadCached() {
@@ -285,7 +306,8 @@ final class IslandLive {
         async let c: Void = refreshHeader()
         async let d: Void = refreshTonight()
         async let e: Void = refreshVenues()
-        _ = await (a, b, c, d, e)
+        async let f: Void = refreshPlaces()
+        _ = await (a, b, c, d, e, f)
     }
 
     private func fetch<Row: Decodable>(_ name: String, _ path: String, _ q: [URLQueryItem], as: Row.Type) async -> [Row]? {

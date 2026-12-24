@@ -19,6 +19,8 @@ enum GuestView: String, CaseIterable {
 enum GuidePage: Hashable {
     case search, pulse
     case event(String, GuideSurface = .guide)
+    case browse(IslandKind)
+    case place(IslandPlace)
 }
 enum GuideSheet: Identifiable {
     case calendar, consult, evening, operations, inbox, shelf, today, preferences
@@ -73,6 +75,9 @@ final class GuideStore {
     private(set) var eveningOnly = false
     private(set) var view = GuestView.following
     var directoryPin: IslandPin?
+    var directoryPlace: IslandPlace?
+    /// The map shows this kind of place in place of the day's events.
+    var mapKind: IslandKind?
     var mapFocus: String?
     var now = Date()
     private(set) var edition: IslandEdition?
@@ -236,6 +241,7 @@ final class GuideStore {
     func select(_ date: String) {
         guard IslandDay.date(date) != nil else { return }
         directoryPin = nil
+        mapKind = nil
         day = date
         followsToday = date == IslandDay.key(now)
         mapFocus = nil
@@ -359,7 +365,8 @@ final class GuideStore {
         async let shelf: Void = fetchShelf()
         async let inquiries: Void = RequestStore.shared.refresh()
         async let calendars: Void = IslandLive.shared.refreshVenues()
-        _ = await (edition,shelf,inquiries,calendars)
+        async let places: Void = IslandLive.shared.refreshPlaces()
+        _ = await (edition,shelf,inquiries,calendars,places)
     }
 
     private func refreshEdition() async {

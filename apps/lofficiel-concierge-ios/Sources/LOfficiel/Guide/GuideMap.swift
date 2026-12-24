@@ -12,6 +12,14 @@ struct GuideMap: View {
     @State private var fitAll = false
     @State private var framed = false
     private var directory: IslandPin? { origin == nil ? store.directoryPin : nil }
+    /// Browsing one kind of place. The date then has no bearing on the pins.
+    private var kind: IslandKind? { origin == nil ? store.mapKind : nil }
+    @State private var listed: [IslandPlace] = []
+    @State private var marks: [IslandEdition.Place] = []
+    private func loadKind() {
+        listed = (kind.map(store.places) ?? []).filter { $0.lat != nil && $0.lon != nil }
+        marks = listed.map(\.mark)
+    }
     // An event reached from the programme inherits its exact date and
     // period. A saved idea on another date opens its own day, without
     // moving the reader's underlying Guide or changing its filters.
@@ -44,7 +52,7 @@ struct GuideMap: View {
     @State private var listsYachts = false
     // A position is only true for today, so another date shows no yachts.
     private var yachts: [IslandVessel] {
-        guard showsYachts, origin == nil, directory == nil, store.day == store.today else { return [] }
+        guard showsYachts, origin == nil, directory == nil, kind == nil, store.day == store.today else { return [] }
         return live.vessels
     }
     @State private var selection: String?
@@ -54,6 +62,7 @@ struct GuideMap: View {
         itinerary.filter { $0.place.latitude != nil && $0.place.longitude != nil }
     }
     private var places: [IslandEdition.Place] {
+        if kind != nil { return marks }
         var ids = Set<String>()
         return mapped.map(\.place).filter { ids.insert($0.id).inserted }
     }
@@ -294,7 +303,7 @@ struct GuideMap: View {
             layout {
                 chart(topInset:geo.safeAreaInsets.top)
                     .safeAreaInset(edge:.top,spacing:0) {
-                        Color.clear.frame(height:geo.safeAreaInsets.top+56).allowsHitTesting(false)
+                        Color.clear.frame(height:geo.safeAreaInsets.top+(origin == nil ? 104:56)).allowsHitTesting(false)
                     }
                     .overlay(alignment:.top) { top.padding(.top,geo.safeAreaInsets.top+6) }
                     .overlay(alignment:.bottomLeading) {
@@ -312,15 +321,21 @@ struct GuideMap: View {
                     .clipped()
                 if let pin = directory {
                     HStack {
-                        Button { store.sheet = .place(pin) } label: {
+                        Button {
+                            if let place = store.directoryPlace, place.id == pin.id { store.follow(.place(place)) }
+                            else { store.sheet = .place(pin) }
+                        } label: {
                             VStack(alignment:.leading,spacing:6) {
                                 Text(pin.name).font(.didot(26))
                                 Text(pin.area ?? "St Barth").font(.subheadline)
                             }
                         }.buttonStyle(.plain)
                         Spacer()
-                        GlassButton("Back to events","xmark") { store.directoryPin = nil; frameDay() }
+                        GlassButton(kind == nil ? "Back to events":"Back to the map","xmark") { store.directoryPin = nil; frameDay() }
                     }.frame(minHeight:100).padding(.horizontal,Edition.margin)
+                } else if let kind {
+                    kindPanel(kind)
+                        .frame(height:wide ? nil:listHeight(geo.size.height))
                 } else {
                     panel(wide:wide)
                         .frame(height:wide ? nil:listHeight(geo.size.height))
@@ -345,6 +360,7 @@ struct GuideMap: View {
                 // Saved positions first, so the opening frame already holds the
                 // anchorage and doesn't jump when the network answers.
                 live.loadSavedVessels()
+                loadKind()
                 frameDay()
             }
         }
@@ -355,6 +371,8 @@ struct GuideMap: View {
         .navigationDestination(item:$anotherListing) { event in
             GuideDetail(id:event.id,source:.map,centreOnMap:{ choose(event) })
         }
+        .onChange(of:store.mapKind) { split = .both; loadKind(); frameDay() }
+        .onChange(of:live.places.count) { if kind != nil { loadKind() } }
         .onChange(of:store.day) { split = .both; frameDay() }
         .onChange(of:store.eveningOnly) { frameDay() }
         .onChange(of:store.area) { frameDay() }
@@ -430,6 +448,14 @@ struct GuideMap: View {
                 }
                 if let pin = directory {
                     Marker(pin.name,coordinate:.init(latitude:pin.lat,longitude:pin.lon)).tint(Color.roomRed)
+                } else if kind != nil {
+                    ForEach(groups) { group in
+                        if let lat = group.lead.latitude, let lon = group.lead.longitude {
+                            Annotation(group.lead.name,coordinate:.init(latitude:lat,longitude:lon),anchor:.bottom) {
+                                kindMark(group)
+                            }.annotationTitles(groups.count <= 12 && group.members.count == 1 ? .visible:.hidden)
+                        }
+                    }
                 } else {
                     ForEach(groups) { group in
                         let place = group.lead
@@ -439,7 +465,7 @@ struct GuideMap: View {
                                 let selected = focus?.place.id == place.id
                                 // Leave the active dot visible when a full wordmark
                                 // would run underneath the calendar or search.
-                                let room = (points[place.id]?.y ?? 0) > topInset + 142
+                                let room = (points[place.id]?.y ?? 0) > topInset + (origin == nil ? 190:142)
                                 mapButton(group,event:selected ? (focus ?? first):first,selected:selected,showName:room)
                             }.annotationTitles(.hidden)
                         }
@@ -468,7 +494,8 @@ struct GuideMap: View {
                             ForEach(group.members) { place in
                                 Button {
                                     cluster = nil
-                                    if let event = mapped.first(where:{ $0.place.id == place.id }) { choose(event) }
+                                    if let row = listed.first(where:{ $0.id == place.id }), kind != nil { store.follow(.place(row)) }
+                                    else if let event = mapped.first(where:{ $0.place.id == place.id }) { choose(event) }
                                 } label: {
                                     HStack(spacing:12) {
                                         Group {
@@ -551,6 +578,89 @@ struct GuideMap: View {
             .accessibilityIdentifier((count > 1 ? "map.group.":"map.mark.") + place.id)
     }
 
+    private func kindMark(_ group:GuidePinGroup) -> some View {
+        let count = group.members.count
+        return Button {
+            if count > 1 { cluster = group }
+            else if let row = listed.first(where:{ $0.id == group.lead.id }) { store.follow(.place(row)) }
+        } label: {
+            Group {
+                if count > 1 {
+                    Text("\(count)").monospacedDigit().font(.subheadline.bold()).foregroundStyle(.white)
+                        .frame(width:36,height:36).background(Color.roomInk,in:Circle())
+                        .overlay(Circle().strokeBorder(.white,lineWidth:2))
+                } else {
+                    Image(systemName:kind?.glyph ?? "mappin").font(.system(size:12,weight:.semibold)).foregroundStyle(.white)
+                        .frame(width:28,height:28).background(Color.roomInk,in:Circle())
+                        .overlay(Circle().strokeBorder(.white,lineWidth:2))
+                }
+            }.frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .accessibilityLabel(count > 1 ? "\(count) places including \(group.lead.name)" : group.lead.name)
+            .accessibilityIdentifier((count > 1 ? "map.group.":"map.mark.") + group.lead.id)
+    }
+
+    /// The places in view, in the same rows as the browse list.
+    private func kindPanel(_ kind:IslandKind) -> some View {
+        let ids = Set(visiblePlaces.map(\.id))
+        let rows = listed.filter { ids.contains($0.id) }
+        return VStack(alignment:.leading,spacing:0) {
+            Button { resize(expanded ? .both:.listings) } label: {
+                HStack(spacing:10) {
+                    VStack(alignment:.leading,spacing:2) {
+                        Text(kind.title).font(.subheadline.weight(.semibold))
+                        Text("\(rows.count) of \(listed.count) in view").font(.caption).monospacedDigit().foregroundStyle(Color.roomInkSoft)
+                    }
+                    Spacer()
+                    Image(systemName:"chevron.up").font(.caption.weight(.bold)).rotationEffect(.degrees(expanded ? 180:0))
+                }.frame(maxWidth:.infinity,minHeight:54,alignment:.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.horizontal,Edition.margin).padding(.top,11)
+                .overlay(alignment:.top) {
+                    Capsule().fill(.tertiary).frame(width:36,height:4).padding(.top,7).accessibilityHidden(true)
+                }
+                .highPriorityGesture(handle).accessibilityIdentifier("map.scope")
+            Divider()
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:0) {
+                    ForEach(rows) { place in
+                        Button { store.follow(.place(place)) } label: { PlaceRow(place:place) }
+                            .buttonStyle(.plain).accessibilityIdentifier("place." + place.id)
+                        Divider()
+                    }
+                    if rows.isEmpty && hasFrame {
+                        Button("Show all pins",action:fit).padding(.vertical,18)
+                    }
+                }.padding(.horizontal,Edition.margin).padding(.bottom,12)
+            }.accessibilityIdentifier("map.list")
+        }
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .background(Color.roomBackground).clipped()
+    }
+
+    /// What the map shows: the day's events, or one kind of place.
+    private var kinds: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing:7) {
+                chip("Events",nil)
+                ForEach(IslandKind.places) { chip($0.title,$0) }
+            }.padding(.horizontal,Edition.margin)
+        }.scrollIndicators(.hidden).dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+    private func chip(_ title:String,_ value:IslandKind?) -> some View {
+        let on = kind == value
+        return Button {
+            store.directoryPin = nil; store.mapFocus = nil
+            store.mapKind = value
+            Haptics.select()
+        } label: {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(on ? Color.white:Color.primary)
+                .padding(.horizontal,13).frame(height:36)
+                .background(on ? AnyShapeStyle(Color.roomInk):AnyShapeStyle(.regularMaterial),in:Capsule())
+                .frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected:[])
+            .accessibilityIdentifier("map.kind." + (value?.rawValue ?? "events"))
+    }
+
     private func dot(_ selected: Bool) -> some View {
         Circle().fill(selected ? Color.roomRed:Color.roomInk)
             .frame(width:selected ? 15:12,height:selected ? 15:12)
@@ -588,6 +698,7 @@ struct GuideMap: View {
                     if dy > 50 && dy > abs(v.translation.width) { dismiss() }
                 })
         } else {
+            VStack(spacing:2) {
             HStack(spacing:6) {
                 // Same controls and island day as the Guide. One piece of
                 // glass provides contrast over the moving map, in either style.
@@ -602,6 +713,8 @@ struct GuideMap: View {
                 GlassButton("Search the island","magnifyingglass") { store.follow(.search) }
             }
             .padding(.horizontal,Edition.margin)
+            kinds
+            }
         }
     }
 
@@ -651,7 +764,7 @@ struct GuideMap: View {
             camera = .region(.init(center:.init(latitude:pin.lat,longitude:pin.lon),span:.init(latitudeDelta:0.005,longitudeDelta:0.005)))
         } else if let id = origin == nil ? store.mapFocus : (fitAll ? nil : origin?.id), let event = mapped.first(where:{ $0.id == id }) {
             choose(event)
-        } else if let event = mapped.first, places.count == 1 { choose(event) }
+        } else if kind == nil, let event = mapped.first, places.count == 1 { choose(event) }
         else {
             selection = nil
             let lat = places.compactMap(\.latitude)
