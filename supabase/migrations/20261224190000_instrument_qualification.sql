@@ -117,6 +117,15 @@ INSERT INTO public.instrument_qualification_rules (instrument_kind, instrument, 
    'Against threads whose facts are settled independently (seller statements matched to listing fields). No such set exists yet.', 'migration 20261224190000')
 ON CONFLICT (instrument_kind, instrument, test) DO NOTHING;
 
+-- The bar is policy; each row's reason is its citation (what was measured and why the number).
+DO $reg$
+BEGIN
+  IF to_regprocedure('public.register_reference_table(text,text,text,text,text,text)') IS NOT NULL THEN
+    PERFORM public.register_reference_table('instrument_qualification_rules', 'enforced', 'policy', 'reason');
+  END IF;
+END
+$reg$;
+
 -- The first scheduled test: the board's expected price, graded on its own closed lots.
 CREATE OR REPLACE FUNCTION public.instrument_qualify_hammer_model(p_model integer DEFAULT 31, p_days integer DEFAULT 30)
 RETURNS integer
