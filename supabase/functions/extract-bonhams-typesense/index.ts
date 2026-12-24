@@ -56,6 +56,7 @@ import { archiveFetch } from "../_shared/archiveFetch.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { ART_DEPARTMENTS, ART_LOT_METHOD, artDepartmentFilter, artLotFromDoc, assetTypeForDepartment } from "./artLot.ts";
+import { walkPages } from "./artWalk.ts";
 import { advance, landedAnything, startFrom, type WalkCursor } from "./landCursor.ts";
 import { bonhamsLotOutcome } from "./lotOutcome.ts";
 import { readSale, salesInWindow } from "./saleRoster.ts";
@@ -472,71 +473,54 @@ Deno.serve(async (req) => {
     // ─── MODE: art_land ─────────────────────────────────────────────────
     // Walk one art or automobilia department of the index (published results, newest hammer first) and land each lot as an asset
     // through record_asset_lots. Bounded: at most `pages` pages of 250 a run (default 1, max 4), 2 s between reads, 403/429 backs off.
-    // The cursor is the furthest page already landed for the department (asset_lot_walk_cursor); past the last page the walk wraps
-    // to page 1 as a new pass (a revisit, so published hammers supersede upcoming rows).
+    // The place is the last page read and accepted for the department (asset_lot_walk_state), also when nothing on it was new; a
+    // failed or refused page is read again. Past the last page the walk wraps to page 1 as a new pass. Loop: artWalk.ts.
     //   POST { "mode": "art_land", "department": "PIC-GEN", "pages": 2 }        -> resume the department's walk
-    //   POST { "mode": "art_land", "department": "PIC-GEN", "page": 7 }         -> one named page (a repair)
-    //   POST { "mode": "art_land", "pages": 2 }                                 -> the cron: the slice department furthest behind
+    //   POST { "mode": "art_land", "department": "PIC-GEN", "page": 7 }         -> one named page (a repair; the place stays)
+    //   POST { "mode": "art_land", "pages": 2 }                                 -> the cron: the slice department tried longest ago
     if (mode === "art_land") {
       const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", projectSecretKey() ?? "");
       let department = String(body.department ?? "").toUpperCase();
       if (!department) {
-        // No department named (the cron): the slice department furthest behind the house's own count.
-        const { data: nxt, error: nxtErr } = await supabase.rpc("asset_lot_next_department", { p_source_slug: "bonhams", p_departments: [...ART_DEPARTMENTS] });
+        // No department named (the cron): the slice department tried longest ago, so none can hold the walk.
+        const { data: nxt, error: nxtErr } = await supabase.rpc("asset_lot_walk_take", { p_source_slug: "bonhams", p_departments: [...ART_DEPARTMENTS], p_method: ART_LOT_METHOD });
         if (nxtErr) return okJson({ success: false, error: `next department read failed: ${nxtErr.message}` }, 503);
-        department = typeof nxt === "string" && nxt ? nxt : ART_DEPARTMENTS[0];
+        if (typeof nxt !== "string" || !nxt) return okJson({ success: true, mode: "art_land", department: null, note: "every department is being taken by another run" });
+        department = nxt;
       }
       if (!assetTypeForDepartment(department)) return okJson({ success: false, error: `department ${department} is outside the art/automobilia slice` }, 400);
       const pages = Math.min(Math.max(Number(body.pages) || 1, 1), 4);
       const size = 250;
       const SORT = "hammerTime.timestamp:desc";
-      let pass = 0;
-      let pageNo = Number(body.page) > 0 ? Number(body.page) : 0;
-      if (!pageNo) {
-        const { data: cur, error: curErr } = await supabase.rpc("asset_lot_walk_cursor", { p_source_slug: "bonhams", p_department_code: department, p_method: ART_LOT_METHOD });
-        if (curErr) return okJson({ success: false, error: `cursor read failed: ${curErr.message}` }, 503);
-        const c = (cur ?? {}) as { last_page?: number; pass?: number };
-        pass = Number(c.pass) || 0;
-        pageNo = (Number(c.last_page) || 0) + 1;
+      const named = Math.floor(Number(body.page)) > 0 ? Math.floor(Number(body.page)) : 0;
+      let start = { pass: 0, page: named };
+      let placeBasis: string | null = null;
+      if (!named) {
+        const { data: cur, error: curErr } = await supabase.rpc("asset_lot_walk_place", { p_source_slug: "bonhams", p_department_code: department, p_method: ART_LOT_METHOD });
+        if (curErr || !cur) return okJson({ success: false, error: `place read failed: ${curErr?.message ?? "no answer"}`, department }, 503);
+        const c = cur as { last_page?: number; pass?: number; basis?: string };
+        start = { pass: Number(c.pass) || 0, page: (Number(c.last_page) || 0) + 1 };
+        placeBasis = c.basis ?? null;
       }
-      const fetchPage = (n: number) => typesenseSearch({
-        q: "*", query_by: "title", per_page: String(size), page: String(n), filter_by: artDepartmentFilter(department), sort_by: SORT,
+      const walk = await walkPages<Parameters<typeof artLotFromDoc>[0], NonNullable<ReturnType<typeof artLotFromDoc>>>(start, { pages, size }, {
+        fetchPage: (n) => typesenseSearch({
+          q: "*", query_by: "title", per_page: String(size), page: String(n), filter_by: artDepartmentFilter(department), sort_by: SORT,
+        }),
+        toLot: artLotFromDoc,
+        land: async (lots) => await supabase.rpc("record_asset_lots", { p_source_slug: "bonhams", p_lots: lots }),
+        mark: named ? null : async (at) => await supabase.rpc("asset_lot_walk_mark", {
+          p_source_slug: "bonhams", p_department_code: department, p_method: ART_LOT_METHOD,
+          p_pass: at.pass, p_page: at.page, p_found: at.found, p_total_pages: at.totalPages,
+        }),
+        wait: (ms) => new Promise((r) => setTimeout(r, ms)),
       });
-
-      const receipts: Record<string, unknown>[] = [];
-      let pagesRead = 0; let found = 0; let totalPages = 0; let mapped = 0; let outside = 0;
-      for (let i = 0; i < pages; i++) {
-        if (i > 0) await new Promise((r) => setTimeout(r, 2000));
-        let res = await fetchPage(pageNo);
-        if (res.status === 403 || res.status === 429) return okJson({ success: false, backoff: true, upstream_status: res.status, department, page: pageNo, pages_read: pagesRead, receipts });
-        if (!res.ok) return okJson({ success: false, error: `Typesense HTTP ${res.status}`, department, page: pageNo, receipts }, 502);
-        let data = await res.json() as TypesenseResponse;
-        found = data.found; totalPages = Math.max(1, Math.ceil(found / size));
-        if (!data.hits?.length && pageNo > 1) {
-          // Past the last page: wrap to page 1 as a new pass.
-          await new Promise((r) => setTimeout(r, 2000));
-          pageNo = 1; pass += 1;
-          res = await fetchPage(pageNo);
-          if (res.status === 403 || res.status === 429) return okJson({ success: false, backoff: true, upstream_status: res.status, department, page: pageNo, pages_read: pagesRead, receipts });
-          if (!res.ok) return okJson({ success: false, error: `Typesense HTTP ${res.status}`, department, page: pageNo, receipts }, 502);
-          data = await res.json() as TypesenseResponse;
-        }
-        pagesRead += 1;
-        if (!data.hits?.length) break;
-        const readAt = new Date().toISOString();
-        const lots = [];
-        for (const h of data.hits) {
-          const rec = artLotFromDoc(h.document as unknown as Parameters<typeof artLotFromDoc>[0], { readAt, page: pageNo, pass });
-          if (rec) lots.push(rec); else outside += 1;
-        }
-        mapped += lots.length;
-        if (lots.length) {
-          const { data: receipt, error: wErr } = await supabase.rpc("record_asset_lots", { p_source_slug: "bonhams", p_lots: lots });
-          if (wErr) return okJson({ success: false, error: `record_asset_lots failed: ${wErr.message}`, department, page: pageNo, pages_read: pagesRead, receipts }, 500);
-          receipts.push({ page: pageNo, pass, ...(receipt as Record<string, unknown>) });
-        }
-        if (pageNo >= totalPages) break;
-        pageNo += 1;
+      const { receipts } = walk;
+      const place = { start, basis: placeBasis, marked: walk.marked };
+      if (walk.stopped?.kind === "backoff") {
+        return okJson({ success: false, backoff: true, upstream_status: walk.stopped.status, department, page: walk.page, pass: walk.pass, pages_read: walk.pagesRead, place, receipts });
+      }
+      if (walk.stopped) {
+        return okJson({ success: false, error: walk.stopped.error, department, page: walk.page, pass: walk.pass, pages_read: walk.pagesRead, place, receipts }, walk.stopped.status);
       }
       const sum = (k: string) => receipts.reduce((a, r) => a + (Number(r[k]) || 0), 0);
       // The creation fold follows the landing: the house's first two catalogue lines become the party and its claim
@@ -548,8 +532,8 @@ Deno.serve(async (req) => {
         if (foldErr) console.error(`[bonhams-typesense] creation fold failed: ${foldErr.message}`);
       }
       return okJson({
-        success: true, mode: "art_land", department, asset_type: assetTypeForDepartment(department), found, total_pages: totalPages,
-        pages_read: pagesRead, last_page: pageNo, pass, mapped, outside_slice: outside,
+        success: true, mode: "art_land", department, asset_type: assetTypeForDepartment(department), found: walk.found, total_pages: walk.totalPages,
+        pages_read: walk.pagesRead, last_page: walk.page, pass: walk.pass, place, mapped: walk.mapped, outside_slice: walk.outside,
         assets_new: sum("assets_new"), assets_existing: sum("assets_existing"), observations_new: sum("observations_new"),
         observations_same: sum("observations_same"), observations_superseded: sum("observations_superseded"), refused: sum("refused"), creation, receipts,
       });
