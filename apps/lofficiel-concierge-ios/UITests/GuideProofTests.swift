@@ -897,6 +897,44 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(scope.wait(for:\.isHittable,toEqual:true,timeout:5))
     }
 
+    /// Needs rows from v_island_vessel, live or saved on the simulator.
+    func testYachtsOpenFromTheListAndNeverShowOnAnotherDate() throws {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launch()
+        let chip = app.buttons["map.yachts"].firstMatch
+        guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
+        capture("Yachts from far out")
+        chip.tap()
+        let row = app.buttons.matching(NSPredicate(format:"label CONTAINS 'Reported owner'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout:5))
+        capture("Yacht list")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Last heard here"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["As published. This doesn’t say who is aboard."].firstMatch.exists)
+        capture("Yacht with a reported owner")
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
+        app.launch()
+        XCTAssertTrue(app.buttons["map.scope"].firstMatch.waitForExistence(timeout:6))
+        XCTAssertFalse(app.buttons["map.yachts"].firstMatch.exists)
+    }
+
+    func testVenueMarksSurviveTheYachtLayer() throws {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launch()
+        guard app.buttons["map.yachts"].firstMatch.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
+        app.buttons["Fit all locations"].firstMatch.tap()
+        let mark = app.buttons["map.mark.pablo"].firstMatch
+        XCTAssertTrue(mark.waitForExistence(timeout:5))
+        capture("Venue marks beside the yachts")
+        let map = app.maps.firstMatch
+        map.pinch(withScale:3.2,velocity:2)
+        capture("Hulls up close")
+    }
+
     func testNewYearMapSeparatesListingsFromPlaces() {
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"

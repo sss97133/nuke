@@ -37,6 +37,16 @@ struct GuideMap: View {
     @Environment(GuideStore.self) private var store
     @State private var camera: MapCameraPosition = .automatic
     @State private var imagery = true
+    @AppStorage("mapYachts") private var showsYachts = true
+    @State private var live = IslandLive.shared
+    @State private var harbourScale = false
+    @State private var vessel: IslandVessel?
+    @State private var listsYachts = false
+    // A position is only true for today, so another date shows no yachts.
+    private var yachts: [IslandVessel] {
+        guard showsYachts, origin == nil, directory == nil, store.day == store.today else { return [] }
+        return live.vessels
+    }
     @State private var selection: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -288,12 +298,15 @@ struct GuideMap: View {
                     }
                     .overlay(alignment:.top) { top.padding(.top,geo.safeAreaInsets.top+6) }
                     .overlay(alignment:.bottomLeading) {
+                        VStack(alignment:.leading,spacing:6) {
+                        if !yachts.isEmpty { yachtChip }
                         if directory == nil && places.contains(where:\.usesOpenStreetMap) {
                             Link("Pins © OpenStreetMap contributors",destination:URL(string:"https://www.openstreetmap.org/copyright")!)
                                 .font(.caption2.weight(.medium)).tint(.primary)
                                 .padding(.horizontal,9).padding(.vertical,6)
-                                .background(.regularMaterial,in:Capsule()).padding(.leading,10).padding(.bottom,33)
+                                .background(.regularMaterial,in:Capsule())
                         }
+                        }.padding(.leading,10).padding(.bottom,33)
                     }
                     .frame(width:wide ? geo.size.width * 0.5:nil)
                     .clipped()
@@ -327,7 +340,17 @@ struct GuideMap: View {
             }
         }
         .onAppear {
-            if !framed { framed = true; frameDay() }
+            if !framed {
+                framed = true
+                // Saved positions first, so the opening frame already holds the
+                // anchorage and doesn't jump when the network answers.
+                live.loadSavedVessels()
+                frameDay()
+            }
+        }
+        .task { if origin == nil { await live.refreshVessels() } }
+        .onChange(of:yachts.isEmpty) { _, none in
+            if !none && footprint != nil && selection == nil && directory == nil && store.mapFocus == nil { frameDay() }
         }
         .navigationDestination(item:$anotherListing) { event in
             GuideDetail(id:event.id,source:.map,centreOnMap:{ choose(event) })
@@ -391,6 +414,20 @@ struct GuideMap: View {
         let groups = GuidePinGroup.layout(hasFrame ? visiblePlaces:places,projected:compareAll ? [:]:points,focus:focus?.place.id)
         return Group {
             Map(position:$camera,interactionModes:[.pan,.zoom,.rotate]) {
+                // Drawn first, so a venue is never under a hull.
+                ForEach(yachts) { yacht in
+                    Annotation(yacht.title,coordinate:yacht.coordinate) {
+                        if harbourScale {
+                            Button { vessel = yacht } label: { VesselMark(vessel:yacht) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(yacht.title + ", " + yacht.shape)
+                                .accessibilityIdentifier("map.vessel")
+                        } else {
+                            VesselDot(vessel:yacht).onTapGesture { approach(yacht) }
+                                .accessibilityHidden(true)
+                        }
+                    }.annotationTitles(.hidden)
+                }
                 if let pin = directory {
                     Marker(pin.name,coordinate:.init(latitude:pin.lat,longitude:pin.lon)).tint(Color.roomRed)
                 } else {
@@ -417,9 +454,14 @@ struct GuideMap: View {
                 .onMapCameraChange(frequency:.onEnd) { context in
                     let value = Footprint(context)
                     footprint = value
+                    harbourScale = context.region.span.longitudeDelta < 0.045
                     project(value)
                 }
                 .onChange(of:places) { project(footprint) }
+                .sheet(item:$vessel) { yacht in
+                    NavigationStack { VesselSheet(vessel:yacht) }.presentationDetents([.medium,.large])
+                }
+                .sheet(isPresented:$listsYachts) { VesselList(vessels:yachts).presentationDetents([.medium,.large]) }
                 .sheet(item:$cluster) { group in
                     NavigationStack {
                         List {
@@ -515,6 +557,20 @@ struct GuideMap: View {
             .overlay(Circle().stroke(.white,lineWidth:2))
     }
 
+    /// How many, how old, and whose signal. Opens the list.
+    private var yachtChip: some View {
+        let newest = yachts.compactMap(\.lastHeard).max()
+        let credits = IslandVessel.creditNames(yachts)
+        return Button { listsYachts = true } label: {
+            VStack(alignment:.leading,spacing:1) {
+                Label("\(yachts.count) yachts · heard \(AsOf.relative(newest))",systemImage:"ferry.fill")
+                if !credits.isEmpty { Text(credits).font(.caption2).foregroundStyle(.secondary) }
+            }
+            .font(.caption.weight(.medium)).padding(.horizontal,10).padding(.vertical,6)
+            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14))
+        }.buttonStyle(.plain).accessibilityIdentifier("map.yachts")
+    }
+
     @ViewBuilder private var top: some View {
         if let origin {
             HStack {
@@ -565,6 +621,7 @@ struct GuideMap: View {
                 Label("Satellite",systemImage:"globe.americas").tag(true)
                 Label("Street map",systemImage:"map").tag(false)
             }
+            Toggle("Yachts",systemImage:"ferry",isOn:$showsYachts)
         } label: {
             Image(systemName:"arrow.up.left.and.arrow.down.right").font(.system(size:17,weight:.medium))
                 .frame(width:30,height:30)
@@ -583,6 +640,12 @@ struct GuideMap: View {
             camera = .region(.init(center:.init(latitude:lat,longitude:lon),span:.init(latitudeDelta:0.0045,longitudeDelta:0.0045)))
         }
     }
+    /// From the wide view a dot brings its anchorage close enough to choose a hull.
+    private func approach(_ yacht: IslandVessel) {
+        withAnimation(reduceMotion ? nil:.smooth) {
+            camera = .region(.init(center:yacht.coordinate,span:.init(latitudeDelta:0.022,longitudeDelta:0.022)))
+        }
+    }
     private func frameDay() {
         if let pin = directory {
             camera = .region(.init(center:.init(latitude:pin.lat,longitude:pin.lon),span:.init(latitudeDelta:0.005,longitudeDelta:0.005)))
@@ -591,10 +654,15 @@ struct GuideMap: View {
         } else if let event = mapped.first, places.count == 1 { choose(event) }
         else {
             selection = nil
-            let lat = places.compactMap(\.latitude), lon = places.compactMap(\.longitude)
+            let lat = places.compactMap(\.latitude)
+            // The Gustavia anchorage is west of every venue.
+            let lon = places.compactMap(\.longitude) + (yachts.isEmpty ? []:[-62.872])
             let north = lat.max() ?? 17.925, south = lat.min() ?? 17.875
             let east = lon.max() ?? -62.79, west = lon.min() ?? -62.88
-            camera = .region(.init(center:.init(latitude:(north+south)/2,longitude:(east+west)/2),
+            // The wider yacht frame lifts Gustavia toward the top controls, where
+            // a venue falls back to a dot. Sit the island a little lower instead.
+            let lift = yachts.isEmpty ? 0:0.004
+            camera = .region(.init(center:.init(latitude:(north+south)/2+lift,longitude:(east+west)/2),
                                   span:.init(latitudeDelta:max(0.012,2.1*(north-south)),longitudeDelta:max(0.013,1.92*(east-west)))))
         }
     }

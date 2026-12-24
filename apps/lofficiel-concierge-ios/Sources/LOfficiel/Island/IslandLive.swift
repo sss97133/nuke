@@ -27,6 +27,8 @@ enum IslandEndpoint {
     /// One row: newest timestamp per island ledger. Polled as the change signal
     /// (the island tables are not in the Realtime publication).
     static let changes = "v_island_changes"
+    /// Yachts of 24 m and over heard by radio near the island.
+    static let vessels = "v_island_vessel"
 }
 
 enum LooseDate {
@@ -240,6 +242,8 @@ final class IslandLive {
     private(set) var facts: [String: IslandFact] = [:]
     private(set) var tonight: [TonightEvent] = []
     private(set) var venues: [VenueNight] = []
+    /// Yachts whose newest stay here hasn't ended.
+    private(set) var vessels: [IslandVessel] = []
     /// When each set was last fetched from the server (nil = never this launch).
     private(set) var fetchedAt: [String: Date] = [:]
     /// Which sets failed on the last attempt, with a plain reason.
@@ -308,6 +312,23 @@ final class IslandLive {
             .init(name: "limit", value: "5000")], as: PinRow.self) {
             let fresh = rows.compactMap(\.pin)
             if fresh != pins { pins = fresh }
+        }
+    }
+
+    /// Positions carry their own time, so a saved row is never passed off as fresh.
+    func loadSavedVessels() {
+        guard vessels.isEmpty, let (d, _) = IslandCache.read("vessels"),
+              let rows = try? JSONDecoder().decode([IslandVessel].self, from: d) else { return }
+        vessels = rows
+    }
+
+    func refreshVessels() async {
+        if let rows = await fetch("vessels", IslandEndpoint.vessels, [
+            .init(name: "select", value: IslandVessel.columns),
+            .init(name: "presence", value: "neq.left"),
+            .init(name: "order", value: "length_m.asc"),
+            .init(name: "limit", value: "500")], as: IslandVessel.self), rows != vessels {
+            vessels = rows
         }
     }
 
