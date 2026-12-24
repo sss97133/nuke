@@ -450,10 +450,11 @@ function deploy, and never change compute, plan or disk.
   (`validate` runs it against a freshly fetched latest main) and fails the PR. When the PR is
   merged, `git worktree remove ~/.worktrees/<task>`; the branch may stay. A worktree is about 500 MB,
   and on 2026-10-13 the laptop held 404 of them (382 GB) with 14 GB of disk left.
-- Before you change a file, see which open PRs already change it: `scripts/data/q.sh "select * from v_surface_contention
-  where surface = '<path>'"` (every file held by open PRs of more than one lineage; `v_agent_open_work` gives open PRs
-  per agent). It is reloaded from GitHub every 10 minutes by `.github/workflows/pr-surfaces.yml`, which also comments
-  on each PR the files it shares. Work that is not pushed to a branch on GitHub is invisible to every other agent:
+- Before you change a file, see which open PRs already change it:
+  `GH_TOKEN=$(gh auth token) node scripts/ci/pr-surfaces.mjs list <path>` (live from GitHub; without a path, every file
+  held by open PRs of more than one lineage). `v_surface_contention` and `v_agent_open_work` are a copy reloaded only by
+  hand and raise an error once it is over 30 minutes old. `.github/workflows/pr-surfaces.yml` comments on each PR the
+  files it shares. Work that is not pushed to a branch on GitHub is invisible to every other agent:
   push a branch and open the PR early, whatever tool you run in (Claude, Codex, Cursor, Grok, Muse).
 - For an owner-requested close-out of inactive unfinished work, use
   `scripts/agent-worktree-closeout.py`: private `snapshot`, independent `verify`,
@@ -461,7 +462,7 @@ function deploy, and never change compute, plan or disk.
   `~/nuke-logs/workspace-archive/`. Recovery commits preserve working and staging
   state; they are private backups, not reviewed changes or completed requirements.
   Keep active task/runtime paths in the required protected-path manifest.
-- `.claude/LANES.md` is retired (2026-12-02): `v_surface_contention` above is the lane list, and there is
+- `.claude/LANES.md` is retired (2026-12-02): the `list` command above is the lane list, and there is
   no pre-push messaging. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
 - Merge policy is above: open the PR ready to merge, merge it on green, and do not open a draft or wait
