@@ -102,7 +102,7 @@ function resolve(f, from, to, seen = new Set()) {
   const id = /^(?:Self\.|self\.|this\.)?([A-Za-z_$][\w$]*)$/.exec(t)?.[1];
   if (!id || seen.has(id)) return null;
   seen.add(id);
-  const names = [], w = id.replace(/\$/g, '\\$');
+  const names = [], w = id.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
   // Also a parameter somewhere in the file: which one the call means is not decided here.
   if (new RegExp(`[(,]\\s*(?:_\\s+)?${w}\\??\\s*:|\\([^()]*(?<![\\w$.])${w}(?![\\w$])[^()]*\\)\\s*=>`).test(f.code)) return null;
   const defs = [...f.code.matchAll(new RegExp(`\\b(?:const|let|var)\\s+${w}\\b\\s*(?::[^=\\n]*)?=(?!=)`, 'g'))];
