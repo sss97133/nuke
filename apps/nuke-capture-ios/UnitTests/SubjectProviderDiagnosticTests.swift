@@ -139,6 +139,62 @@ final class SubjectProviderDiagnosticTests: XCTestCase {
         XCTAssertFalse(SubjectProviderDiagnostic.provesNoReading([diagnostic("platform_unavailable", status: 503)], coverage: proof))
     }
 
+    func testAServiceThatCannotStartNeverSpendsThePhotosAttempts() throws {
+        let clock = Date(timeIntervalSince1970: 1_700_000_000)
+        let hashes = ["a", "b"].map { String(repeating: $0, count: 64) }
+        let ids = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+        var queue = SubjectResolutionQueue()
+        for (i, hash) in hashes.enumerated() {
+            let receipt = DevicePrivacyReceipt(owner_user_id: "fixture-owner", source_sha256: hash, source_byte_length: 1,
+                observed_at: "2023-11-14T22:13:20.000Z", classifier_revision: 2, face_revision: 3, os_major: 26,
+                prominent_face: false, is_vehicle: true, max_core_confidence: 0.9, total_vehicle_confidence: 0.9, labels: [],
+                decode: .init(input_sha256: hash, width: 1, height: 1, byte_length: 4))
+            queue.acknowledge(localIdentifier: "fixture-\(i)", sourceHash: hash, now: clock, privacyReceipt: receipt)
+        }
+        let uploads = queue.uploads
+        XCTAssertEqual(uploads.compactMap(\.privacyReceipt).count, 2)
+        XCTAssertTrue(queue.stage(zip(ids, hashes).map { .init(imageId: $0.0, sourceHash: $0.1) }, now: clock))
+        // Two refusals already counted by an earlier build, so the next attempt is the last one.
+        for delay in [0.0, 120.0] {
+            XCTAssertNotNil(queue.beginAttempt(now: clock.addingTimeInterval(delay)))
+            queue.retry(reason: "earlier build", readingWasNotStarted: true)
+        }
+        var now = clock.addingTimeInterval(720)
+        for _ in 0..<5 {
+            let batch = try XCTUnwrap(queue.beginAttempt(now: now))
+            XCTAssertEqual(batch.attempts, SubjectResolutionQueue.maxAttempts)
+            XCTAssertFalse(batch.reuseOnly)
+            queue.holdForService(reason: SubjectProviderDiagnostic.comparisonNotRunning, now: now)
+            queue = try JSONDecoder().decode(SubjectResolutionQueue.self, from: JSONEncoder().encode(queue))
+            XCTAssertEqual(queue.uploads, uploads)
+            XCTAssertTrue(queue.finishedHashes.isEmpty)
+            XCTAssertNil(queue.beginAttempt(now: now.addingTimeInterval(SubjectResolutionQueue.serviceHold - 1)))
+            now = now.addingTimeInterval(SubjectResolutionQueue.serviceHold)
+        }
+    }
+
+    func testOnlyThePlatformsOwnCertificateHoldsForTheService() {
+        let proof = SubjectProviderDiagnostic.AttemptCoverage(method: "platform_vision_attempt_v1",
+            expected_providers: 1, assessed_providers: 1, outcomes_observed: 1, complete: true, no_reading_started: true)
+        for refused in [diagnostic("analysis_balance_required"), diagnostic("platform_not_configured"),
+                        diagnostic("platform_unavailable", status: 401)] {
+            XCTAssertTrue(SubjectProviderDiagnostic.serviceCannotStart([refused], coverage: proof))
+        }
+        XCTAssertFalse(SubjectProviderDiagnostic.serviceCannotStart([diagnostic("analysis_pending")], coverage: proof))
+        XCTAssertFalse(SubjectProviderDiagnostic.serviceCannotStart([diagnostic("analysis_balance_required")], coverage: nil))
+        XCTAssertFalse(SubjectProviderDiagnostic.serviceCannotStart(allRejected, coverage: coverage()))
+    }
+
+    func testTheBalanceOutcomeNeverAsksForMoneyIncludingOneSavedByAnEarlierBuild() throws {
+        let current = try XCTUnwrap(diagnostic("analysis_balance_required").message)
+        let saved = "Your Nuke analysis balance needs funding to continue. Your photos are saved."
+        for shown in [current, SubjectResolutionCopy.summary(current), SubjectResolutionCopy.summary(saved),
+                      SubjectResolutionCopy.summary("Visual analysis stopped after three attempts. " + saved)] {
+            XCTAssertEqual(shown, SubjectProviderDiagnostic.comparisonNotRunning)
+            XCTAssertFalse(shown.contains("fund"))
+        }
+    }
+
     func testNotDueRepublishKeepsTheReviewLinkOnlyForTheSameOutcomeAndAccount() {
         func flag(user: String = "own", summary: String = "unchanged", explicit: Bool? = nil) -> Bool {
             SubjectProviderDiagnostic.reviewFlag(previousUser: "own", user: user, previousSummary: "unchanged", summary: summary,
