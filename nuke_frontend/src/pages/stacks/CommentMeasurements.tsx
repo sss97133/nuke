@@ -56,7 +56,7 @@ function ContributionTable({ receipt, evidenceRef }: { receipt:CommentSurfaceRec
         <td>{row.excerpt === null ? 'Text measurements do not apply' : <>
           <span className="stack-mono">{number(row.whitespace_tokens)} token runs · {number(row.characters)} characters · {number(row.question_marks)} question marks</span><br/>
           URL marker {row.url_marker?'yes':'no'} · unit marker {row.numeric_unit_marker?'yes':'no'}</>}</td>
-        <td><a href={row.source_url} target="_blank" rel="noopener noreferrer">{row.native_comment_id?'BaT comment ↗':'BaT listing ↗'}</a>
+        <td><a href={row.source_url} target="_blank" rel="noopener noreferrer">{row.native_comment_id?'Comment ↗':'Listing ↗'}</a>
           <div className="stack-basis">{row.source_locator_basis==='typed_lot_relation_only'?'Typed lot relationship; comment URL absent':'Source URL and typed lot relationship'}</div>
           {row.external_identity_id ? <Link to={`/profile/external/${row.external_identity_id}`} className="stack-mono">Participant {row.external_identity_id.slice(0,8)}… →</Link> : <span className="stack-basis">Participant key unknown</span>}
           <details><summary>Record keys</summary><div className="stack-mono">Comment {row.comment_id}<br/>Auction {row.auction_event_id}<br/>Vehicle {row.vehicle_id}</div></details></td>

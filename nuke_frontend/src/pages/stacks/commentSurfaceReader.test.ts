@@ -38,6 +38,16 @@ describe('episode comment measurement contract',()=>{
   ])('refuses %s',(_label,mutate)=>{
     const d=commentFixture();mutate(d);expect(()=>assertCommentSurface(d,VEHICLE,LOT,request)).toThrow('Unsupported comment');
   });
+  it('accepts another house\'s lot page and its comments without a comment number',()=>{
+    const d=commentFixture();d.source_url='https://carsandbids.com/auctions/98VpWZyd/1990-van/';
+    d.evidence.contributors.forEach(r=>{r.native_comment_id=null;r.source_url=d.source_url;});
+    expect(()=>assertCommentSurface(d,VEHICLE,LOT,request)).not.toThrow();
+  });
+  it.each(['http://carsandbids.com/auctions/a/','javascript:alert(1)/','https://carsandbids.com/auctions/a?x=1/','https://carsandbids.com/','https://user@carsandbids.com/a/'])(
+    'refuses the lot page %s',url=>{
+    const d=commentFixture();d.source_url=url;d.evidence.contributors.forEach(r=>{r.native_comment_id=null;r.source_url=url;});
+    expect(()=>assertCommentSurface(d,VEHICLE,LOT,request)).toThrow('Unsupported comment');
+  });
   it('keeps a same-snapshot second page with both initial clocks, including a pinned first page',()=>{
     const first=commentFixture();const next=commentPageRequest(first,20);
     expect(next).toMatchObject({offset:20,snapshot_hash:first.evidence.snapshot_hash,event_cutoff:first.event_cutoff,recorded_cutoff:first.recorded_cutoff});

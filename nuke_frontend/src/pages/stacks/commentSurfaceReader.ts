@@ -89,6 +89,9 @@ export function commentRequestFromParams(params: URLSearchParams): CommentSurfac
     ...(event && recorded ? { event_cutoff: event, recorded_cutoff: recorded } : {}) };
 }
 
+/** Any house's own lot page, as popup_vehicle_intel returns it: https, no query, no fragment, one closing slash. */
+const LOT_PAGE = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9_-]+)+\/$/;
+
 export function commentParams(params: URLSearchParams, request: CommentSurfaceRequest): URLSearchParams {
   const next = new URLSearchParams(params);
   PARAMS.forEach(k => next.delete(k));
@@ -172,7 +175,7 @@ export function assertCommentSurface(value: unknown, vehicle: string, lot: strin
   if (!d || d.state !== 'partial' || d.contract_version !== 1 || d.method_id !== 'auction_comment_surface'
     || d.method_version !== 1 || d.reason !== 'retained_keyed_inputs_only' || d.vehicle_id !== vehicle || d.auction_event_id !== lot
     || d.knowledge_mode !== (request.knowledge_mode ?? 'current_recorded_state')
-    || !/^https:\/\/bringatrailer\.com\/listing\/[a-z0-9-]+\/$/.test(d.source_url)
+    || !LOT_PAGE.test(d.source_url)
     || d.window_basis !== 'recorded_close_minus_14_days_not_observed_opening'
     || d.historical_forecast_receipt !== false || d.complete_external_capture !== false || d.truncated !== false
     || ![d.measured_at,d.event_cutoff,d.recorded_cutoff,d.close_at_as_currently_recorded,d.window_from].every(finiteCommentClock)
