@@ -1355,7 +1355,8 @@ final class SyncEngine: ObservableObject {
             switch u.code {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
                  .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed,
-                 .resourceUnavailable, .backgroundSessionWasDisconnected:
+                 .resourceUnavailable, .backgroundSessionWasDisconnected,
+                 .cancelled:  // iOS ended the background task, not the photo's fault
                 return false
             default:
                 return true
