@@ -28,16 +28,15 @@ CREATE TABLE public.vehicles(
   interior_color text, color text, provenance_metadata jsonb,
   discovery_url text, auction_source text, normalized_model text, normalized_series text,
   listing_url text, deleted_at timestamptz, merged_into_vehicle_id uuid, status text DEFAULT 'active',
-  is_for_sale boolean, sale_price_currency text, user_id uuid, owner_id uuid);
+  is_for_sale boolean, sale_price_currency text, user_id uuid, owner_id uuid, vin text,
+  sale_price_usd numeric, sale_price_fx_rate numeric, sale_price_fx_date date, sale_price_fx_source text, sale_price_fx_provider text, updated_at timestamptz);
 CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid, is_superseded boolean);
 CREATE TABLE public.auction_events(
   id uuid PRIMARY KEY, vehicle_id uuid, source text, source_url text, outcome text, high_bid numeric, winning_bid numeric,
   hammer_price numeric, gross_price numeric, currency_code text, lot_category text, price_basis_conflict boolean,
-  duplicate_of uuid, auction_start_date timestamptz, auction_end_date timestamptz, created_at timestamptz DEFAULT now());
+  duplicate_of uuid, auction_start_date timestamptz, auction_end_date timestamptz, created_at timestamptz DEFAULT now(), raw_data jsonb);
 CREATE FUNCTION public.auto_normalize_vehicle_model() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
-\ir helpers/correct_vehicle_sale_provenance_batch_live_20261015.sql
-\ir ../migrations/20261015210000_sale_provenance_link_and_normalized_columns.sql
-\ir helpers/guard_vehicle_sale_price_live_20261016.sql
+\ir helpers/sale_writers_live_20261224.sql
 \ir ../migrations/20261225020000_carry_latest_sale_to_vehicle.sql
 
 CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
@@ -65,7 +64,11 @@ INSERT INTO vehicles (id, year, sale_price, sale_date, sale_status, is_for_sale,
   (pg_temp.u(11), 1981, NULL, NULL, NULL, false, NULL),                                     -- newest has no price
   (pg_temp.u(12), 1982, NULL, NULL, NULL, false, NULL),                                     -- refused by a guard
   (pg_temp.u(13), 1983, 90000, '2024-01-01', 'sold', false, NULL),                          -- newer sale is lower
-  (pg_temp.u(14), 1984, NULL, NULL, 'available', false, NULL);                              -- relisted, not sold since
+  (pg_temp.u(14), 1984, NULL, NULL, 'available', false, NULL),
+  (pg_temp.u(15), 1972, NULL, NULL, NULL, false, 'https://other.example/15'),               -- the lot is a 1970
+  (pg_temp.u(16), 1985, NULL, NULL, NULL, false, 'https://other.example/16'),               -- the lot has another VIN
+  (pg_temp.u(17), 1986, 12000, '2025-02-02', 'sold', false, NULL),                          -- price corrected away
+  (pg_temp.u(18), 1987, NULL, NULL, NULL, false, NULL);                               -- relisted, not sold since
 UPDATE vehicles SET merged_into_vehicle_id = pg_temp.u(8), status = 'merged' WHERE id = pg_temp.u(9);
 
 SELECT pg_temp.sold(1, 1, '2025-05-17', 209000);
@@ -81,10 +84,24 @@ SELECT pg_temp.sold(12, 11, '2024-02-02', 10000), pg_temp.sold(13, 11, '2025-02-
 SELECT pg_temp.sold(14, 12, '2025-02-02', 10000), pg_temp.sold(15, 13, '2025-02-02', 55000), pg_temp.sold(16, 14, '2024-02-02', 20000);
 INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, auction_end_date)
 VALUES ('30000000-0000-0000-0000-000000000001', pg_temp.u(14), 'bat', 'https://bat.example/relist', 'reserve_not_met', '2026-03-03');
+SELECT pg_temp.sold(17, 15, '2025-02-02', 30000, 'bat', 'https://bat.example/listing/1970-datsun-240z-116');
+SELECT pg_temp.sold(18, 16, '2025-02-02', 30000), pg_temp.sold(19, 17, '2025-06-02', 99000);
+UPDATE vehicles SET vin = 'AAA111' WHERE id = pg_temp.u(16);
+UPDATE auction_events SET raw_data = '{"listing_details":{"vin":"BBB222"}}' WHERE vehicle_id = pg_temp.u(16);
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_price","original":"99000","corrected":"12000","asserted_by":"someone"}]}' WHERE id = pg_temp.u(17);
+INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, winning_bid, gross_price, auction_end_date, created_at)
+VALUES ('30000000-0000-0000-0000-000000000002', pg_temp.u(18), 'barrett-jackson', 'https://bj.example/x', 'sold', 5000, 5000, '2025-03-03', '2025-03-03 12:00Z');
+-- an importer writes as service_role, which cannot touch the queue itself
+GRANT INSERT, SELECT, UPDATE ON public.auction_events TO service_role;
+SET ROLE service_role;
+INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, winning_bid, auction_end_date)
+VALUES ('30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000003', 'mecum', 'https://m.example/9', 'sold', 1, '2020-01-01');
+UPDATE auction_events SET winning_bid = 2 WHERE id = '30000000-0000-0000-0000-000000000003';
+RESET ROLE;
 CREATE FUNCTION pg_temp.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
 CREATE TRIGGER zz_refuse BEFORE UPDATE ON public.vehicles FOR EACH ROW WHEN (OLD.year = 1982) EXECUTE FUNCTION pg_temp.refuse();
 
-SELECT pg_temp.ok('every sold lot queued its car, the unsold one did not', (SELECT count(*) = 16 FROM vehicle_sale_carry_queue));
+SELECT pg_temp.ok('every sold lot queued its car, the unsold one did not', (SELECT count(*) = 22 FROM vehicle_sale_carry_queue));
 SELECT pg_temp.ok('tick runs', (public.vehicle_sale_carry_tick(100, 0) ->> 'status') = 'ok');
 SELECT pg_temp.ok('sale on another listing', pg_temp.car(1) = '209000|2025-05-17|sold');
 SELECT pg_temp.ok('newer sale replaces the older', pg_temp.car(2) = '95000|2026-11-02|sold');
@@ -99,6 +116,10 @@ SELECT pg_temp.ok('unpriced newest sale held', pg_temp.car(11) = '-|-|-' AND pg_
 SELECT pg_temp.ok('a refused car is held and the rest went on', pg_temp.car(12) = '-|-|-' AND pg_temp.held(12) = 'held_writer_refused');
 SELECT pg_temp.ok('a lower newer sale is written', pg_temp.car(13) = '55000|2025-02-02|sold');
 SELECT pg_temp.ok('relisted keeps its status', pg_temp.car(14) = '20000|2024-02-02|available');
+SELECT pg_temp.ok('lot of another year held', pg_temp.car(15) = '-|-|-' AND pg_temp.held(15) = 'held_lot_names_another_year');
+SELECT pg_temp.ok('lot of another VIN held', pg_temp.car(16) = '-|-|-' AND pg_temp.held(16) = 'held_lot_names_another_vin');
+SELECT pg_temp.ok('a corrected-away price stays away', pg_temp.car(17) = '12000|2025-02-02|sold' AND pg_temp.held(17) = 'held_price_was_corrected_away');
+SELECT pg_temp.ok('a load day is not a sale day', pg_temp.car(18) = '-|-|-' AND pg_temp.held(18) = 'held_sale_day_is_load_day');
 SELECT pg_temp.ok('the correction cites the lot', (SELECT provenance_metadata::text LIKE '%auction_events/20000000-0000-0000-0000-000000000001%' FROM vehicles WHERE id = pg_temp.u(1)));
 
 UPDATE auction_events SET vehicle_id = pg_temp.u(8) WHERE vehicle_id = pg_temp.u(9);

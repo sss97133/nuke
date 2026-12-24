@@ -68,9 +68,10 @@ CREATE OR REPLACE FUNCTION public.vehicle_sale_carry_plan(p_vehicles uuid[])
 AS $function$
   WITH pick AS (
     SELECT v.id, v.year, v.sale_price, v.sale_date::date AS sale_date, v.sale_status, v.auction_outcome, v.is_for_sale,
-           v.sale_price_currency, v.user_id, v.owner_id,
+           v.sale_price_currency, v.user_id, v.owner_id, v.vin, v.listing_url, v.provenance_metadata,
            e.id AS eid, e.source, e.source_url, e.winning_bid, e.hammer_price, e.gross_price, e.currency_code,
-           e.lot_category, e.price_basis_conflict, (e.auction_end_date AT TIME ZONE 'UTC')::date AS sold_on
+           e.lot_category, e.price_basis_conflict, (e.auction_end_date AT TIME ZONE 'UTC')::date AS sold_on,
+           (e.created_at AT TIME ZONE 'UTC')::date AS loaded_on, e.raw_data AS lot
     FROM unnest(p_vehicles) x(vid)
     JOIN vehicles v ON v.id = x.vid AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
                    AND v.status IS DISTINCT FROM 'merged'
@@ -108,6 +109,21 @@ AS $function$
       WHEN j.same_day AND NOT j.same_price AND j.sale_price IS NOT NULL THEN 'held_two_prices_one_sale'
       WHEN j.sale_date IS NULL AND j.sale_price IS NOT NULL AND NOT j.same_price
         AND (j.sale_status = 'sold' OR j.auction_outcome = 'sold') THEN 'held_undated_sale_other_price'
+      WHEN j.source = 'barrett-jackson' AND j.sold_on = j.loaded_on THEN 'held_sale_day_is_load_day'
+      -- somebody already moved this car off this price, or cleared it, with a source: that stands
+      WHEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(j.provenance_metadata -> 'sale_provenance_corrections') = 'array'
+                                                THEN j.provenance_metadata -> 'sale_provenance_corrections' ELSE '[]'::jsonb END) c
+        WHERE c ->> 'field' = 'sale_price' AND c ->> 'asserted_by' IS DISTINCT FROM 'vehicle_sale_carry_tick'
+          AND CASE WHEN c ->> 'original' ~ '^[0-9]+([.][0-9]+)?$' THEN abs((c ->> 'original')::numeric - j.winning_bid) <= 1 END)
+        AND NOT j.same_price THEN 'held_price_was_corrected_away'
+      -- a lot on another page than the car's own must not name another car
+      WHEN regexp_replace(lower(coalesce(j.listing_url, '')), '^https?://(www[.])?|/+$', '', 'g')
+           <> regexp_replace(lower(coalesce(j.source_url, '')), '^https?://(www[.])?|/+$', '', 'g') THEN CASE
+        WHEN abs(substring(j.source_url FROM '/(?:marketplace-)?((?:19|20)[0-9]{2})-[^/]*/?$')::integer - j.year) > 0 THEN 'held_lot_names_another_year'
+        WHEN regexp_replace(upper(coalesce(j.lot #>> '{listing_details,vin}', j.lot ->> 'vin', '')), '[^A-Z0-9]', '', 'g')
+             NOT IN ('', regexp_replace(upper(coalesce(j.vin, '')), '[^A-Z0-9]', '', 'g')) THEN 'held_lot_names_another_vin'
+        ELSE 'write' END
       ELSE 'write' END AS verdict
     FROM judged j
   )
@@ -214,6 +230,9 @@ BEGIN
         v_say := CASE WHEN jsonb_array_length(coalesce(v_result -> 'stale', '[]'::jsonb)) > 0 THEN 'held_changed_meanwhile'
                       WHEN coalesce((v_result ->> 'fields_corrected')::integer, 0) > 0 THEN 'written' ELSE 'held_writer_noop' END;
       EXCEPTION WHEN query_canceled THEN RAISE;
+                WHEN lock_not_available OR deadlock_detected OR serialization_failure THEN
+                  INSERT INTO vehicle_sale_carry_queue (vehicle_id, reason) VALUES (r.vehicle_id, 'row_was_locked');
+                  v_say := 'later_row_locked';
                 WHEN OTHERS THEN v_say := 'held_writer_refused'; v_result := jsonb_build_object('error', SQLERRM, 'state', SQLSTATE);
       END;
     END IF;
