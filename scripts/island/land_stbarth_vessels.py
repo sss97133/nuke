@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Land vessels heard around St Barth, their fixes and what is reported about them through the sanctioned
-public.island_land_vessel* writers (migrations 20261224180000 and 20261224200000).
+public.island_land_vessel* writers (migrations 20261224180000, 20261224200000 and 20261224235100).
 
   dotenvx run -q -- python3 -I scripts/island/land_stbarth_vessels.py <data_dir>              # new polls and tracks
   dotenvx run -q -- python3 -I scripts/island/land_stbarth_vessels.py <data_dir> --dry-run    # parse, count
@@ -12,13 +12,16 @@ public.island_land_vessel* writers (migrations 20261224180000 and 20261224200000
   sea/ais/tracks/<mmsi>_{recent,prior}.json.gz              archive of one vessel (ais_tracks.py)
   yacht_owners/vessel_claims.csv                            imo or vessel_key, kind, value, wording, source_*, retracted_reason
   yacht_owners/vessel_profiles.json                         one object per profile page, keys as island.vessel_profile
-Landed files are remembered in sea/ais/landed.txt (not used with --psql).
+  yacht_owners/vessel_seasons.json                          one object per vessel, seasons and source, keys as island.vessel_season
+Landed files are remembered in sea/ais/landed.txt, and those whose days are folded in sea/ais/days_landed.txt (neither is
+used with --psql).
 
 From a track only the fixes near the island land, plus the one fix on each side of a run: that is what proves a
-departure. Where a yacht goes the rest of the year is not ours to keep.
+departure. Of the rest of the year only the bare fact lands: heard that day, not here. Where it was is not ours to keep.
 """
 import collections
 import csv
+import datetime
 import glob
 import gzip
 import json
@@ -29,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from land_stbarth_island import Docs, Psql, Rest, batches  # noqa: E402
 
 YACHT = (36, 37)
+ISLAND_TIME = datetime.timezone(datetime.timedelta(hours=-4))  # America/St_Barthelemy, no summer time
 BAY = (17.84, -62.95, 17.98, -62.77)  # island.vessel_position.near_island
 
 
@@ -82,21 +86,48 @@ def track_rows(body, doc):
     return out
 
 
-def parse(data, done):
+def day_rows(fixes, doc):
+    """(mmsi, seen, lat, lon) -> {(mmsi, island day): row}. One fix near the island makes the day 'here'."""
+    out = {}
+    for mmsi, seen, lat, lon in fixes:
+        day = datetime.datetime.fromisoformat(seen.replace('Z', '+00:00')).astimezone(ISLAND_TIME).date().isoformat()
+        state = 'here' if near(lat, lon) else 'elsewhere'
+        if (mmsi, day) not in out or state == 'here':
+            out[mmsi, day] = dict(mmsi=mmsi, day=day, state=state, document_id=doc)
+    return out
+
+
+def track_fixes(body):
+    p, xy = body.get('properties') or {}, (body.get('geometry') or {}).get('coordinates') or []
+    return [(body['id'], t, c[1], c[0]) for t, c in zip(p.get('times') or [], xy)]
+
+
+def merge_days(into, days):
+    for k, d in days.items():
+        if k not in into or (d['state'] == 'here' and into[k]['state'] != 'here'):
+            into[k] = d
+
+
+def parse(data, done, done_days=frozenset()):
     ais = os.path.join(data, 'sea/ais')
-    docs, out = Docs(data), collections.OrderedDict(reads=[], vessels=[], positions=[], claims=[], profiles=[])
-    files, newest, last_fix = [], {}, {}
+    docs, out = Docs(data), collections.OrderedDict(reads=[], vessels=[], positions=[], claims=[], profiles=[],
+                                                     days=[], seasons=[])
+    files, day_files, newest, last_fix, days = [], [], {}, {}, {}
     with open(os.path.join(ais, 'polls.jsonl')) as f:
         polls = [json.loads(line) for line in f if line.strip()]
     for r in polls:
         mark = r.get('file') or f'error_{r["box"]}_{r["fetched_at"]}'
-        if mark in done:
+        if mark in done and (mark in done_days or not r.get('file')):
             continue
         doc = None
         if r.get('file'):
             rel = f'sea/ais/raw/{r["file"]}'
             doc = docs.key(rel, 'Open Waters AIS read', 'https://ais.openwaters.io/v1/vessels')
             vessels, positions = poll_rows(load(os.path.join(data, rel)), doc)
+            merge_days(days, day_rows([(p['mmsi'], p['seen'], p['lat'], p['lon']) for p in positions], doc))
+            day_files.append(mark)
+            if mark in done:
+                continue
             for v in vessels:  # the newest message per MMSI and distinct fixes: hourly reads repeat most of both
                 if v['mmsi'] not in newest or v['heard_at'] > newest[v['mmsi']]['heard_at']:
                     newest[v['mmsi']] = v
@@ -107,13 +138,19 @@ def parse(data, done):
         files.append(mark)
     out['vessels'] = list(newest.values())
     for path in sorted(glob.glob(os.path.join(ais, 'tracks/*.json.gz'))):
-        if os.path.basename(path) in done:
+        mark = os.path.basename(path)
+        if mark in done and mark in done_days:
             continue
-        doc = docs.key(os.path.relpath(path, data), 'Open Waters AIS track archive', 'https://ais.openwaters.io/v1/vessels')
-        for p in track_rows(load(path), doc):
+        doc, body = docs.key(os.path.relpath(path, data), 'Open Waters AIS track archive', 'https://ais.openwaters.io/v1/vessels'), load(path)
+        merge_days(days, day_rows(track_fixes(body), doc))
+        day_files.append(mark)
+        if mark in done:
+            continue
+        for p in track_rows(body, doc):
             last_fix.setdefault((p['mmsi'], p['seen']), p)
-        files.append(os.path.basename(path))
+        files.append(mark)
     out['positions'] = list(last_fix.values())
+    out['days'] = list(days.values())
     claims = os.path.join(data, 'yacht_owners/vessel_claims.csv')
     if os.path.exists(claims):
         doc = docs.key('yacht_owners/vessel_claims.csv', 'Published claims about vessels, by hull number')
@@ -125,7 +162,12 @@ def parse(data, done):
         doc = docs.key('yacht_owners/vessel_profiles.json', 'Facts read from published yacht profile pages')
         with open(profiles) as f:
             out['profiles'] = [dict(r, document_id=doc) for r in json.load(f)]
-    return docs, out, files
+    seasons = os.path.join(data, 'yacht_owners/vessel_seasons.json')
+    if os.path.exists(seasons):
+        doc = docs.key('yacht_owners/vessel_seasons.json', 'Seasons at St Barth that publications report, by hull number')
+        with open(seasons) as f:
+            out['seasons'] = [dict(r, document_id=doc) for r in json.load(f)]
+    return docs, out, files, day_files
 
 
 def main():
@@ -134,14 +176,15 @@ def main():
         raise SystemExit(__doc__)
     data = os.path.abspath(args[0])
     local = '--psql' in args
-    marks = os.path.join(data, 'sea/ais/landed.txt')
-    done = set()
-    if not local and '--all' not in args and os.path.exists(marks):
-        with open(marks) as f:
-            done = set(f.read().split('\n'))
-    docs, out, files = parse(data, done)
+    marks, day_marks = (os.path.join(data, 'sea/ais', n) for n in ('landed.txt', 'days_landed.txt'))
+    done, done_days = set(), set()
+    for path, into in ((marks, done), (day_marks, done_days)):
+        if not local and '--all' not in args and os.path.exists(path):
+            with open(path) as f:
+                into.update(f.read().split('\n'))
+    docs, out, files, day_files = parse(data, done, done_days)
     print('parsed: ' + ', '.join(f'{k}={len(v)}' for k, v in out.items()) + f'; new files={len(files)}')
-    if '--dry-run' in args or not files and '--all' not in args and not local:
+    if '--dry-run' in args or not any(out.values()):  # claims and profiles land even with no new poll
         return
     api = Psql() if local else Rest()
     used = {o['document_id'] for v in out.values() for o in v if o['document_id']}
@@ -151,14 +194,16 @@ def main():
             o['document_id'] = ids.get(o['document_id'])
     for name, fn in (('reads', 'island_land_vessel_reads'), ('vessels', 'island_land_vessels'),
                      ('positions', 'island_land_vessel_positions'), ('claims', 'island_land_vessel_claims'),
-                     ('profiles', 'island_land_vessel_profiles')):
+                     ('profiles', 'island_land_vessel_profiles'), ('days', 'island_land_vessel_days'),
+                     ('seasons', 'island_land_vessel_seasons')):  # a season is checked against days and profiles
         tot = collections.Counter()
         for b in batches(out[name], max_n=1000):
             tot.update(api.call(fn, b) or {})
         print(f'landed {name}: ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
     if not local:
-        with open(marks, 'a') as f:
-            f.write(''.join(m + '\n' for m in files if m not in done))
+        for path, new, old in ((marks, files, done), (day_marks, day_files, done_days)):
+            with open(path, 'a') as f:
+                f.write(''.join(m + '\n' for m in new if m not in old))
 
 
 if __name__ == '__main__':

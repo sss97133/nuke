@@ -271,15 +271,18 @@ Deno.serve(async (req) => {
           // wrote none, e.g. a page whose comments JSON didn't parse.
           const coreComments = Number(extractData?.comments_written ?? 0);
           if (isBat && vehicleId && !(coreComments > 0)) {
-            fetch(supabaseUrl + '/functions/v1/extract-auction-comments', {
+            // Awaited, so a failed read throws to the catch below: back to pending with backoff, failed after its attempt limit.
+            // 30 s: the slowest of 638 calls on 2026-12-24 took 28 s. The extractor call ends by 100 s, the caller waits 150 s.
+            const fallback = await fetch(supabaseUrl + '/functions/v1/extract-auction-comments', {
               method: 'POST',
               headers: {
                 'Authorization': 'Bearer ' + projectSecretKey(),
                 'Content-Type': 'application/json',
               },
               body: JSON.stringify({ auction_url: url, vehicle_id: vehicleId }),
-              signal: AbortSignal.timeout(120_000),
-            }).catch((e: any) => console.warn(`[process-import-queue] Comment extraction trigger failed for ${item.id}:`, e instanceof Error ? e.message : String(e)));
+              signal: AbortSignal.timeout(30_000),
+            });
+            if (!fallback.ok) throw new Error(`Comment extraction failed: HTTP ${fallback.status} ${(await fallback.text()).slice(0, 300)}`);
           }
 
           mustWrite('import_queue update', await supabase.from('import_queue').update({

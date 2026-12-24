@@ -646,8 +646,10 @@ Deno.serve(async (req) => {
     // A comment this vehicle already holds, by BaT's own comment id, is never written again. content_hash carries the
     // thread position, which shifts as a thread grows, so a re-read wrote the same comments again (36.5% duplicate rows
     // on the latest 150 settled lots, bat-data coverage audit 2026-09-29). Same rule as extract-bat-core v4.1.
-    const { data: haveRows } = await supabase
+    const { data: haveRows, error: haveError } = await supabase
       .from('auction_comments').select('bat_comment_id').eq('vehicle_id', vehicleId).not('bat_comment_id', 'is', null).limit(5000)
+    // An unanswered lookup is not "none held": going on would write the whole thread again. Same stop as extract-bat-core.
+    if (haveError) throw new Error(`Comment replay lookup failed: ${haveError.message}`)
     const haveIds = new Set((haveRows ?? []).map((x: any) => Number(x.bat_comment_id)).filter(Number.isFinite))
     const freshComments = haveIds.size
       ? commentsWithIdentities.filter((c: any) => c.bat_comment_id == null || !haveIds.has(Number(c.bat_comment_id)))

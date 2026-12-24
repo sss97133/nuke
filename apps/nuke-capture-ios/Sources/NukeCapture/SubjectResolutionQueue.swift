@@ -6,6 +6,8 @@ import CryptoKit
 struct SubjectResolutionQueue: Codable, Equatable {
     static let method = "visual_subjects_v1"
     static let maxAttempts = 3
+    /// One batch is active at a time, so this is also the whole queue's probe interval while the service can't start.
+    static let serviceHold: TimeInterval = 24 * 3600
     struct Upload: Codable, Equatable {
         let localIdentifier: String
         let sourceHash: String
@@ -174,6 +176,18 @@ struct SubjectResolutionQueue: Codable, Equatable {
         active = batch
         lastOutcome = reason
         if batch.attempts >= Self.maxAttempts { finish(reason: "Visual analysis stopped after three attempts. \(reason)") }
+    }
+
+    /// The service certified that no reading started and none can start now. That says nothing about these photos,
+    /// so the attempt is handed back: the three-attempt cap would otherwise mark them finished without a reading.
+    mutating func holdForService(reason: String, now: Date) {
+        guard var batch = active else { return }
+        batch.attempts = max(0, batch.attempts - 1)
+        batch.nextAttemptAt = now.addingTimeInterval(Self.serviceHold)
+        batch.reuseOnly = false
+        batch.lastError = reason
+        active = batch
+        lastOutcome = reason
     }
 
     mutating func finish(reason: String) {

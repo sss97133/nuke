@@ -327,6 +327,10 @@ final class SubjectResolutionEngine: ObservableObject {
                 let reason = response.refusal ?? "unspecified_refusal"
                 if reason == "source_needs_corresponding_view" {
                     queue.awaitCorrespondingView(reason: "Visual analysis needs another corresponding photo; the upload remains saved.")
+                } else if ["provider_unavailable", "provider_call_failed"].contains(reason), !batch.reuseOnly,
+                          SubjectProviderDiagnostic.serviceCannotStart(response.provider_diagnostics,
+                              coverage: response.provider_attempt_coverage) {
+                    queue.holdForService(reason: providerDiagnostic?.message ?? SubjectProviderDiagnostic.comparisonNotRunning, now: Date())
                 } else if ["source_not_ready", "provider_unavailable", "provider_call_failed", "required_input_unavailable"].contains(reason) {
                     let reuseOnly = SubjectResolutionQueue.retryRequiresRetainedReading(refusal: reason,
                         alreadyReuseOnly: batch.reuseOnly,

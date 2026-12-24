@@ -456,6 +456,12 @@ ALTER TABLE public.work_order_payments ADD COLUMN IF NOT EXISTS amount numeric,
 \ir ../migrations/20261121231500_correct_work_order_vehicle_writer.sql
 \echo REPLAY 20261213033608_provider_photo_evidence_grain.sql
 \ir ../migrations/20261213033608_provider_photo_evidence_grain.sql
+\echo REPLAY 20261213180900_release_photo_clock.sql
+\ir ../migrations/20261213180900_release_photo_clock.sql
+\echo REPLAY 20261224214500_work_order_activity_read_batch.sql
+\ir ../migrations/20261224214500_work_order_activity_read_batch.sql
+\echo REPLAY 20261224235000_work_order_list_row_states.sql
+\ir ../migrations/20261224235000_work_order_list_row_states.sql
 -- Plan check and final state.
 \set replay_problems `scripts/ci/job-loop-replay-check.sh | tr '\n' ' '`
 SELECT t_assert(btrim(:'replay_problems') = '', 'replay plan covers the build in filename order: ' || COALESCE(NULLIF(btrim(:'replay_problems'), ''), 'ok'));
@@ -467,3 +473,26 @@ SELECT t_assert(public.work_order_change_orders_live() AND prosrc LIKE '%change_
 FROM pg_proc WHERE oid = 'public.work_order_quote_is_change_order(uuid)'::regprocedure;
 SELECT t_assert((SELECT count(*) FROM regexp_matches(pg_get_functiondef('public.read_work_order_job_path(uuid)'::regprocedure),
   'work_order_(completion|accounting|execution_evidence)_overlay', 'g')) = 3, 'job path carries the completion, accounting and execution overlay lines once each');
+-- work_order_job_path_states copies the stage rules of these bodies, and skips the readers a job has no rows for.
+SELECT t_assert(string_agg(x.fn, ', ') IS NULL, 'work_order_job_path_states matches its sources. If this fails, change the copy (20261224235000) with the source, prove them equal, then change the md5 here: '
+  || COALESCE(string_agg(x.fn || ' ' || COALESCE(md5(p.prosrc), 'missing'), ', '), 'ok'))
+FROM (VALUES
+  ('read_work_order_job_path(uuid)','3f0239949820b9040ce01eb24eb20096'),
+  ('read_work_order_resources(uuid)','8668c3fa8b275da74006667f21fb33db'),
+  ('work_order_quote_state(uuid)','3b94e01297546ef9c1447f0b159b298c'),
+  ('work_order_accepted_providers(uuid)','ce22c3969e38f98c46a743def2736389'),
+  ('work_order_accepted_cosigners(uuid)','85a7c608f0692b403ecdaa4bb4f6a7d2'),
+  ('work_order_execution_evidence_overlay(uuid,jsonb)','86bbdd83e40ff8677b7c75aa6f516f91'),
+  ('work_order_execution_start_overlay(uuid,jsonb)','8ae9e33fb9729b982e94bbf370665d27'),
+  ('work_order_completion_overlay(uuid,jsonb)','cd429cda608f00c5a9471ebb3f04955f'),
+  ('work_order_accounting_overlay(uuid,jsonb)','63c1252a56c69dab6de63482663dffcf'),
+  ('work_order_retained_testimony_overlay(uuid,text,jsonb)','306db07203fe959268d737a362188cee'),
+  ('work_order_completion_basis(uuid)','fef5311491e0beedd122a15be6874db4'),
+  ('work_order_current_invoice(uuid)','dc70eac1d0d0912f2a50158dc8086614'),
+  ('work_order_invoice_reconciliation(uuid)','1871998e31ee3a00f162657beb9bcc85'),
+  ('work_order_release_evaluation(uuid)','4a95dac1a0ff327d4510abf774b78ad8')
+) x(fn, md5) LEFT JOIN pg_proc p ON p.oid = to_regprocedure('public.' || x.fn) WHERE md5(p.prosrc) IS DISTINCT FROM x.md5;
+SELECT t_assert(count(*) > 0 AND bool_and((SELECT jsonb_object_agg(key, value - ARRAY(SELECT k FROM jsonb_object_keys(value) k WHERE k NOT IN ('state','gaps','inconsistencies')))
+  FROM jsonb_each(public.read_work_order_job_path(w.id)->'stages')) = public.work_order_job_path_states(w.id)->'stages'),
+  'work_order_job_path_states gives the job path''s states, gaps and inconsistencies for every replay job')
+FROM public.work_orders w;
