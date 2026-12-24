@@ -201,4 +201,55 @@ DO $$ DECLARE result jsonb; frames jsonb; BEGIN
 END $$;
 ROLLBACK;
 
+-- 6. 20261224191500 changes only how the holder is found. The body production ran on 2026-12-24 and the repaired one land
+--    the same rows for the same frames, in one call, one frame per call, and replayed.
+-- ALLOW_RAW_TESTIMONY_WRITE: the fixture row below goes to the disposable offline database this file requires.
+CREATE INDEX idx_vehicle_events_bat_lot_slug ON public.vehicle_events(lower(substring(source_url FROM 'bringatrailer\.com/listing/([^/?#]+)')))
+  WHERE source_platform='bat';
+CREATE FUNCTION public.landed_rows(split boolean) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE frames jsonb; result jsonb; f jsonb; recorded integer:=0; landed jsonb; earlier jsonb; BEGIN
+  INSERT INTO vehicle_events(vehicle_id,source_platform,source_url,current_price,event_status,ended_at)
+    VALUES('00000000-0000-0000-0000-000000000005','bat','https://bringatrailer.com/listing/2000-toyota-land-cruiser-155',100,'active','2026-10-04T18:01:00Z');
+  SELECT doc->'frames' INTO frames FROM fixture_frames;
+  FOR pass IN 1..2 LOOP
+    IF split THEN
+      FOR f IN SELECT x FROM jsonb_array_elements(frames) WITH ORDINALITY a(x,i) ORDER BY (x->>'received_at')::timestamptz,i LOOP
+        result:=ingest_bat_live_events(jsonb_build_array(f),'[]'); recorded:=recorded+(result->>'recorded')::integer;
+      END LOOP;
+    ELSE result:=ingest_bat_live_events(frames,'[]'); recorded:=recorded+(result->>'recorded')::integer; END IF;
+    -- Row ids and write clocks differ between any two runs; every other observation and comment column must match.
+    SELECT jsonb_build_object('recorded',recorded,
+      'observations',(SELECT jsonb_agg(to_jsonb(o)-'id'-'ingested_at' ORDER BY o.source_identifier,o.kind,o.content_hash) FROM vehicle_observations o),
+      'comments',(SELECT jsonb_agg(to_jsonb(c)-'id'-'auction_event_id'-'external_identity_id' ORDER BY c.sequence_number,c.content_hash) FROM auction_comments c),
+      'auction',(SELECT jsonb_agg(jsonb_build_array(a.vehicle_id,a.source_url,a.outcome,a.auction_end_date,a.high_bid,a.winning_bid,a.winning_bidder,a.total_bids)) FROM auction_events a),
+      'event',(SELECT jsonb_agg(jsonb_build_array(e.vehicle_id,e.source_url,e.ended_at,e.current_price,e.bid_count,e.event_status,e.final_price,e.sold_at)) FROM vehicle_events e),
+      'monitor',(SELECT jsonb_agg(jsonb_build_array(m.is_live,m.current_bid_cents,m.bid_count,m.high_bidder_username,m.auction_end_time,m.extension_count)) FROM monitored_auctions m),
+      'final_reads',(SELECT count(*) FROM net.calls)) INTO landed;
+    ASSERT recorded=6 AND jsonb_array_length(landed->'observations')=6,'six frames land once';
+    ASSERT earlier IS NULL OR earlier=landed,'a replay adds and changes nothing';
+    earlier:=landed;
+  END LOOP;
+  RETURN landed;
+END $$;
+GRANT EXECUTE ON FUNCTION public.landed_rows(boolean) TO service_role;
+\ir fixtures/ingest_bat_live_events_live_20261224.sql
+BEGIN; SET LOCAL ROLE service_role;
+SELECT landed_rows(false) AS live_batch \gset
+ROLLBACK;
+BEGIN; SET LOCAL ROLE service_role;
+SELECT landed_rows(true) AS live_split \gset
+ROLLBACK;
+\ir ../migrations/20261224191500_bat_live_lot_index_key_restore.sql
+BEGIN; SET LOCAL ROLE service_role;
+SELECT landed_rows(false)=:'live_batch'::jsonb AS same_batch \gset
+ROLLBACK;
+BEGIN; SET LOCAL ROLE service_role;
+SELECT landed_rows(true)=:'live_split'::jsonb AS same_split \gset
+ROLLBACK;
+SELECT set_config('contract.same',:'same_batch'||:'same_split',false) AS same \gset
+DO $$ BEGIN
+  ASSERT (SELECT md5(prosrc)='2984020e4ddb4d72864a405d53c43bda' FROM pg_proc WHERE oid='public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),'the repaired body ran';
+  ASSERT current_setting('contract.same')='tt','the repaired body lands the same rows as the live one';
+END $$;
+
 SELECT 'bat live relisted-lot fold contract passed' AS result;
