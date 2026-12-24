@@ -110,6 +110,7 @@ AS $function$
       WHEN j.same_day AND NOT j.same_price AND j.sale_price IS NOT NULL THEN 'held_two_prices_one_sale'
       WHEN j.sale_date IS NULL AND j.sale_price IS NOT NULL AND NOT j.same_price
         AND (j.sale_status = 'sold' OR j.auction_outcome = 'sold') THEN 'held_undated_sale_other_price'
+      -- house-ok: reads every house; this one importer stored the day it loaded a lot as the day it sold, so that date is held
       WHEN j.source = 'barrett-jackson' AND j.sold_on = j.loaded_on THEN 'held_sale_day_is_load_day'
       -- somebody already moved this car off this price, or said this lot did not sell, with a source: that stands
       -- (a 1970 Chevelle recorded sold at Mecum that Mecum's own index lists as bid goes on)
