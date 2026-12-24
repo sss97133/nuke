@@ -35,6 +35,11 @@ BEGIN
       RAISE EXCEPTION '% has a body this migration was not written from (md5 %)', r.fn, coalesce(v_md5, 'missing');
     END IF;
   END LOOP;
+  -- a setting, SECURITY DEFINER or another volatility stops Postgres inlining the rule, and then the index never matches
+  IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = 'public.vehicle_image_taken_at_is_load_time(timestamptz,timestamptz,jsonb)'::regprocedure
+                    AND proconfig IS NULL AND NOT prosecdef AND provolatile = 'i') THEN
+    RAISE EXCEPTION 'vehicle_image_taken_at_is_load_time can no longer be inlined, so the photo index would not be used';
+  END IF;
   SELECT pg_get_indexdef(i.indexrelid) INTO v_def FROM pg_index i
    WHERE i.indexrelid = to_regclass('public.idx_vehicle_images_activity_day') AND i.indisvalid;
   IF v_def IS NULL OR v_def NOT LIKE '%(vehicle_id, taken_at, vision_gate_status) WHERE (%created_at_fallback%' THEN
