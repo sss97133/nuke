@@ -295,6 +295,7 @@ struct GuideDetail: View {
             if let host = p.host, host.name != event.place.name {
                 publicHost(host,reported:p.basis == "reported")
             }
+            profiles(event)
             Divider().padding(.top,18)
             Button { showSource = true } label: {
                 scheduleHeader {
@@ -395,6 +396,25 @@ struct GuideDetail: View {
         guard var link = URLComponents(string:MagazineService.webBase + "/island/guide/host") else { return nil }
         link.queryItems = [URLQueryItem(name:"event",value:id)]
         return link.url
+    }
+
+    @ViewBuilder private func profiles(_ event: GuideEvent) -> some View {
+        if !event.profiles.isEmpty {
+            VStack(alignment:.leading,spacing:0) {
+                Eyebrow("On Instagram").padding(.bottom,4)
+                ForEach(event.profiles) { person in
+                    Link(destination:person.url) {
+                        ViewThatFits(in:.horizontal) {
+                            HStack { Text(person.name); Spacer(minLength:12); handle(person) }
+                            VStack(alignment:.leading,spacing:2) { Text(person.name); handle(person) }
+                        }.font(.subheadline.weight(.medium)).frame(minHeight:44).contentShape(Rectangle())
+                    }.tint(.primary).accessibilityIdentifier("event.profile." + person.id)
+                }
+            }.padding(.top,16)
+        }
+    }
+    private func handle(_ person: GuideProfile) -> some View {
+        Text("@" + person.handle + " ↗").foregroundStyle(.secondary)
     }
 
     private func publicHost(_ host: IslandEdition.PublicHost, reported: Bool) -> some View {
