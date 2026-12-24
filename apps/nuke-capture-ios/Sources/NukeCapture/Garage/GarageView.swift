@@ -194,6 +194,7 @@ struct GarageView: View {
         // The cars saved from the last good read go up at once, with their saved time in the footer; the live
         // read below replaces them (the garage read takes several round trips).
         if garage == nil { showSaved() }
+        if case .loading = timelines, let saved = SavedSquares().read(userId: userId) { apply(.loaded(saved)) }
         // The saved cars' squares do not wait for the garage read, which only changes them when the cars changed.
         let shown = (garage?.vehicles ?? []).map(\.vehicle_id)
         async let early: Void = readSquares(shown)
@@ -217,6 +218,7 @@ struct GarageView: View {
         let read = await GarageTimelineReader.read(ids: ids)
         guard !Task.isCancelled else { return }
         apply(read)
+        if case .loaded(let map) = read { SavedSquares().write(map, userId: userId) }
     }
 
     /// A failed re-read keeps the squares already drawn; the axis is the whole garage's, never the search's.
