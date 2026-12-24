@@ -25,10 +25,11 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
  *     → Stored in listing_page_snapshots. "Fetch once, extract forever."
  *
  *   POST { "mode": "land", "batch_size": 100 }
- *     → One Typesense request (sorted oldest auction first), mapped and landed through extract-bonhams
- *       (vehicles + vehicle_events + vehicle_observations with the source document retained). The page cursor is
- *       the last landed page, read back from vehicle_events.metadata.ts_page; it wraps to page 1 after the last page
- *       (a revisit). Run by pg_cron job bonhams-typesense-land. At most 1 request to Bonhams per run.
+ *     → Up to two Typesense pages of 50 (newest sale first), mapped and landed through extract-bonhams in calls of 25
+ *       (vehicles + vehicle_events + vehicle_observations with the source document retained). The place is a row in
+ *       source_walk_cursors; it moves past a page once all of that page's calls succeeded, and wraps to page 1 after the last
+ *       page (a revisit). A page that fails three times is left in source_walk_page_tries with skipped_at and its lot ids
+ *       (land them with mode reland). Run by pg_cron job bonhams-typesense-land. landWalk.ts.
  *
  *   POST { "mode": "stats" }
  *     → Return count of available cars and import_queue overlap
@@ -57,7 +58,9 @@ import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.t
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { ART_DEPARTMENTS, ART_LOT_METHOD, artDepartmentFilter, artLotFromDoc, assetTypeForDepartment } from "./artLot.ts";
 import { walkPages } from "./artWalk.ts";
-import { advance, landedAnything, startFrom, type WalkCursor } from "./landCursor.ts";
+import { advance, startFrom, type WalkCursor } from "./landCursor.ts";
+import { landRun } from "./landWalk.ts";
+import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import { bonhamsLotOutcome } from "./lotOutcome.ts";
 import { readSale, salesInWindow } from "./saleRoster.ts";
 
@@ -661,80 +664,75 @@ Deno.serve(async (req) => {
           headers: { "X-TYPESENSE-API-KEY": TYPESENSE_API_KEY, "Accept": "application/json" },
         });
       };
-      let res = await fetchPage(pageNo);
-      if (res.status === 403 || res.status === 429) {
-        // Back off: nothing more is asked of Bonhams this run; the next scheduled run tries again.
-        return okJson({ success: false, backoff: true, upstream_status: res.status, page: pageNo });
-      }
-      if (!res.ok) return okJson({ success: false, error: `Typesense HTTP ${res.status}`, page: pageNo }, 502);
-      let data = await res.json() as TypesenseResponse;
-      if (!data.hits?.length && pageNo > 1) {
-        // Past the last page: wrap to page 1 (a revisit), 2 s after the previous request.
-        await new Promise((r) => setTimeout(r, 2000));
-        pageNo = 1;
-        pass += 1; // a new pass over the index: its cursor outranks every page of the last pass
-        res = await fetchPage(pageNo);
-        if (res.status === 403 || res.status === 429) return okJson({ success: false, backoff: true, upstream_status: res.status, page: pageNo });
-        if (!res.ok) return okJson({ success: false, error: `Typesense HTTP ${res.status}`, page: pageNo }, 502);
-        data = await res.json() as TypesenseResponse;
-      }
-
-      const totalPages = Math.max(1, Math.ceil(data.found / size));
-      if (!data.hits?.length) {
-        return okJson({ success: true, mode: "land", page: pageNo, landed: 0, found: data.found });
-      }
-
       const observedAt = new Date().toISOString();
-      const lots = data.hits.filter((h) => h.document?.title && h.document.title.length >= 3).map((h) =>
-        lotToExtraction(h.document, { observedAt, pageNo, pass, SORT, sortTag: "desc" }));
-      let pagesRead = 1;
-      if (pagesPerRun > 1 && data.hits.length === size && pageNo < totalPages) {
-        await new Promise((r) => setTimeout(r, 2000));
-        const res2 = await fetchPage(pageNo + 1);
-        if (res2.status === 403 || res2.status === 429) {
-          // Keep the first page; the next run starts at the page after it.
-          console.log(`[bonhams-typesense] second page ${pageNo + 1} backed off (${res2.status})`);
-        } else if (res2.ok) {
-          const data2 = await res2.json() as TypesenseResponse;
-          for (const h of data2.hits ?? []) {
-            if (h.document?.title && h.document.title.length >= 3) {
-              lots.push(lotToExtraction(h.document, { observedAt, pageNo: pageNo + 1, pass, SORT, sortTag: "desc" }));
-            }
+      const started = Date.now();
+      const writeErrors: string[] = [];
+      let cursorWrite: string | null = fromCursor ? "unchanged" : null;
+      const pageKey = (at: WalkCursor) => ({ source_slug: "bonhams", walk: LAND_WALK, pass: at.pass, page: at.last_page });
+      const run = await landRun({ pass, page: pageNo }, pagesPerRun, fromCursor, {
+        fetchPage: async (p, n) => {
+          const res = await fetchPage(n);
+          if (!res.ok) return { status: res.status, found: 0, totalPages: 1, lots: [], empty: true };
+          const data = await res.json() as TypesenseResponse;
+          const lots = (data.hits ?? []).filter((h) => h.document?.title && h.document.title.length >= 3).map((h) => ({
+            id: String(h.document.id), lot: lotToExtraction(h.document, { observedAt, pageNo: n, pass: p, SORT, sortTag: "desc" }),
+          }));
+          return { status: res.status, found: data.found, totalPages: Math.max(1, Math.ceil(data.found / size)), lots, empty: !data.hits?.length };
+        },
+        land: async (lots) => {
+          try {
+            const landRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/extract-bonhams`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: req.headers.get("authorization") ?? "" },
+              body: JSON.stringify({ action: "land_lots", lots, observed_at: observedAt }),
+            });
+            return { status: landRes.status, body: await landRes.json().catch(() => ({ error: `HTTP ${landRes.status}, no JSON` })) };
+          } catch (e) {
+            return { status: 0, body: { error: String((e as Error)?.message ?? e) } };
           }
-          pagesRead = 2;
-        }
-      }
-
-      // Two calls of 50: one 100-lot call hit WORKER_RESOURCE_LIMIT (2026-10-15 01:41Z).
-      const landed: Record<string, unknown>[] = [];
-      let landOk = true;
-      for (let i = 0; i < lots.length; i += 50) {
-        const landRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/extract-bonhams`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: req.headers.get("authorization") ?? "" },
-          body: JSON.stringify({ action: "land_lots", lots: lots.slice(i, i + 50), observed_at: observedAt }),
-        });
-        landOk = landOk && landRes.ok;
-        landed.push(await landRes.json().catch(() => ({ error: `HTTP ${landRes.status}` })));
-      }
-
-      // Each landed lot keeps its page stamp (metadata.ts_page/ts_pass, set by the lander); the walk's row moves forward
-      // once a page has landed something. A failed cursor write is reported and the next run derives or retries.
-      let cursorWrite: string | null = null;
-      if (fromCursor) {
-        const moved = advance(stored, pass, pageNo, pagesRead, landedAnything(landed));
-        if (moved) {
-          const { error: wErr } = await supabase.from("source_walk_cursors").upsert({
-            source_slug: "bonhams", walk: LAND_WALK, pass: moved.pass, last_page: moved.last_page, total_pages: totalPages,
+        },
+        tries: async (at) => {
+          const { data: row, error } = await supabase.from("source_walk_page_tries").select("tries").match(pageKey(at)).maybeSingle();
+          if (error) throw new Error(`page tries not read: ${error.message}`);
+          return row?.tries ?? 0;
+        },
+        startTry: async (at, tries, lotIds) => {
+          mustWrite("source_walk_page_tries start", await supabase.from("source_walk_page_tries").upsert(
+            { ...pageKey(at), tries, lot_ids: lotIds, last_error: "started, no answer recorded", tried_at: new Date().toISOString() }, { onConflict: "source_slug,walk,pass,page" }));
+        },
+        failTry: async (at, error) => {
+          softWrite("source_walk_page_tries error", await supabase.from("source_walk_page_tries").update({ last_error: error }).match(pageKey(at)), writeErrors);
+        },
+        skip: async (at) => {
+          mustWrite("source_walk_page_tries skip", await supabase.from("source_walk_page_tries").update({ skipped_at: new Date().toISOString() }).match(pageKey(at)));
+        },
+        clearTries: async (at) => {
+          softWrite("source_walk_page_tries clear", await supabase.from("source_walk_page_tries").delete().match(pageKey(at)), writeErrors);
+        },
+        savePlace: async (at, totalPages) => {
+          const moved = advance(stored, at);
+          if (!moved) return;
+          mustWrite("source_walk_cursors", await supabase.from("source_walk_cursors").upsert({
+            source_slug: "bonhams", walk: LAND_WALK, pass: moved.pass, last_page: moved.last_page, ...(totalPages ? { total_pages: totalPages } : {}),
             updated_at: new Date().toISOString(),
-          }, { onConflict: "source_slug,walk" });
-          cursorWrite = wErr ? `failed: ${wErr.message}` : (haveRow ? "advanced" : "seeded");
-        } else cursorWrite = "unchanged";
-      }
-      return okJson({
-        success: landOk, mode: "land", page: pageNo, pass, pages_read: pagesRead, total_pages: totalPages, found: data.found,
-        next_page: pageNo + pagesRead > totalPages ? 1 : pageNo + pagesRead, cursor: cursorWrite, lander: landed,
+          }, { onConflict: "source_slug,walk" }));
+          stored = moved;
+          cursorWrite = haveRow ? "advanced" : "seeded";
+        },
+        wait: () => new Promise((r) => setTimeout(r, 2000)),
+        elapsed: () => Date.now() - started,
       });
+
+      const walk = {
+        page: run.page, pass: run.pass, pages_landed: run.pagesLanded, total_pages: run.totalPages, found: run.found, cursor: cursorWrite,
+        skipped_pages: run.skipped, failed_page: run.failed, lander: run.lander, ...(writeErrors.length ? { write_errors: writeErrors } : {}),
+      };
+      if (run.upstream !== null && !run.pagesLanded) {
+        // 403/429: back off, nothing more is asked of Bonhams this run; the next scheduled run tries again.
+        if (run.upstream === 403 || run.upstream === 429) return okJson({ success: false, backoff: true, upstream_status: run.upstream, ...walk });
+        return okJson({ success: false, error: `Typesense HTTP ${run.upstream}`, ...walk }, 502);
+      }
+      return okJson({ success: !run.failed, mode: "land", ...walk });
     }
 
     // ─── MODE: reland ───────────────────────────────────────────────────
