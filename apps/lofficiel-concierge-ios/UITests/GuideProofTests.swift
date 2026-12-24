@@ -343,7 +343,7 @@ final class GuideProofTests: XCTestCase {
         let ask = app.buttons["event.ask"].firstMatch
         XCTAssertTrue(state.waitForExistence(timeout:4))
         XCTAssertTrue(doors.exists && ask.exists)
-        XCTAssertTrue(state.label.contains("Set time unconfirmed"))
+        XCTAssertTrue(state.label.contains("Doors in"))
         XCTAssertLessThanOrEqual(max(state.frame.maxY,doors.frame.maxY) + 12,ask.frame.minY)
     }
 
@@ -497,7 +497,7 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(tables.label.contains("La Table du Guanahani"))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "24 December 2026 on SevenRooms")).firstMatch.exists)
         XCTAssertFalse(app.staticTexts["Time unconfirmed"].exists)
-        XCTAssertTrue(app.staticTexts["event.state"].firstMatch.label.contains("Time to confirm"))
+        XCTAssertTrue(app.staticTexts["event.state"].firstMatch.label.contains("Starts in"))
         XCTAssertLessThan(app.staticTexts["event.take"].firstMatch.frame.maxY,tables.frame.minY)
         XCTAssertFalse(link.exists)
         capture("Dated table link at La Table du Guanahani")
@@ -949,7 +949,7 @@ final class GuideProofTests: XCTestCase {
         app.launch()
         guard app.buttons["map.yachts"].firstMatch.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
         app.buttons["Fit all locations"].firstMatch.tap()
-        let mark = app.buttons["map.mark.pablo"].firstMatch
+        let mark = app.buttons["map.mark.cabane"].firstMatch
         XCTAssertTrue(mark.waitForExistence(timeout:5))
         capture("Venue marks beside the yachts")
         let map = app.maps.firstMatch
@@ -987,7 +987,7 @@ final class GuideProofTests: XCTestCase {
         let saintJean = app.buttons["Open New Year’s Day lunch"].firstMatch
         let back = app.buttons["map.back"].firstMatch
         XCTAssertTrue(harbour.wait(for:\.isHittable,toEqual:true,timeout:6))
-        XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,toEqual:"Expand list, Gustavia · 1 Jan, 2 places on map",timeout:5))
+        XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,toEqual:"Expand list, Gustavia · 1 Jan, 3 places on map",timeout:5))
         XCTAssertFalse(saintJean.exists)
         capture("Gustavia in view")
         tap("Fit all locations")
@@ -1458,7 +1458,7 @@ final class GuideProofTests: XCTestCase {
         tap("guide.evening")
         device.orientation = .landscapeLeft
         let first = app.buttons["guide.row.schoettel-preview@2026-12-15"].firstMatch
-        let second = app.buttons["guide.row.casa-live@2026-12-15"].firstMatch
+        let second = app.buttons["guide.row.beefbar@2026-12-15"].firstMatch
         XCTAssertTrue(second.waitForExistence(timeout:4))
         capture("Wide tonight")
         XCTAssertGreaterThan(app.frame.width,app.frame.height)
@@ -1730,6 +1730,10 @@ final class GuideProofTests: XCTestCase {
         capture("Brand results")
         tap("Riviera")
         XCTAssertTrue(count.label.contains("17 pages"))
+        // Hermès also matches a shop, so the pages start lower, by the keyboard.
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.54))
+            .press(forDuration:0.04,thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.54,dy:0.42)),
+                   withVelocity:.slow,thenHoldForDuration:0.08)
         let first = app.buttons["archive.page.lofficiel-riviera-01.73"].firstMatch
         XCTAssertTrue(first.wait(for:\.isHittable,toEqual:true,timeout:6))
         first.tap()

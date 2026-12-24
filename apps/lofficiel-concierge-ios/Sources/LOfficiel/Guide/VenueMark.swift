@@ -56,6 +56,9 @@ struct GuidePinGroup: Identifiable {
     private let point: CGPoint?
     private let hitBox: CGRect
 
+    /// Whether a small dot here would take taps meant for this mark.
+    func covers(_ dot: CGPoint) -> Bool { hitBox.insetBy(dx:-13,dy:-13).contains(dot) }
+
     static func layout(_ places: [IslandEdition.Place], projected: [String:CGPoint], focus: String?) -> [Self] {
         let ordered = places.filter { $0.id == focus } + places.filter { $0.id != focus }
         var result = [Self]()
