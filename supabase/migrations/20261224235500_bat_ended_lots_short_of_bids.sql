@@ -11,7 +11,7 @@ SET LOCAL statement_timeout = '10s';
 DO $guard$
 BEGIN
   IF coalesce((SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.bat_live_pull_check()')), '')
-     NOT IN ('a611c322d5ddddef94cc30b13be47a2b', '467059d55915fbf7c17c435ffea5fa6f') THEN
+     NOT IN ('a611c322d5ddddef94cc30b13be47a2b', 'fb4c32e6d0fc04ecf6d6a9a08df67fcf') THEN
     RAISE EXCEPTION 'bat_live_pull_check is not the body read on 2026-12-24; recheck it before changing it';
   END IF;
 END
@@ -78,8 +78,8 @@ BEGIN
              'count_unknown_lots', count(*) FILTER (WHERE grade = 'unknown'),
              -- The lots bat_live_pull_run leaves out (bat_live_pull_skip_deleted_v1): the same condition, whatever their age.
              'skipped_deleted', (SELECT count(*) FROM monitored_auctions m WHERE m.source_id = v_src AND m.is_live
-                                   AND (SELECT gone.deleted_at FROM vehicles gone WHERE gone.id = m.vehicle_id
-                                          AND m.auction_end_time <= now() - interval '24 hours') IS NOT NULL),
+                                   AND (SELECT gone.deleted_at IS NOT NULL OR gone.merged_into_vehicle_id IS NOT NULL FROM vehicles gone WHERE gone.id = m.vehicle_id
+                                          AND m.auction_end_time <= now() - interval '24 hours')),
              'short', coalesce((SELECT jsonb_agg(x) FROM (SELECT lot, bid_count, held FROM graded WHERE grade = 'short'
                                  ORDER BY bid_count - held DESC, lot LIMIT 20) x), '[]'::jsonb),
              'unknown', coalesce((SELECT jsonb_agg(x) FROM (SELECT lot, bid_count, held FROM graded WHERE grade = 'unknown'
@@ -89,7 +89,7 @@ BEGIN
     v_ended := jsonb_build_object('status', 'failed', 'reason', 'check_error', 'sqlstate', SQLSTATE);
   END;
   v_ended := v_ended || jsonb_build_object('checked_at', now());
-  v_note := format('ended 24-48 h ago: %s of %s lots short, %s bids missing, %s counts unknown (%s); %s monitors on deleted vehicles not read',
+  v_note := format('ended 24-48 h ago: %s of %s lots short, %s bids missing, %s counts unknown (%s); %s monitors on deleted or merged vehicles not read',
                    coalesce(v_ended ->> 'short_lots', '?'), coalesce(v_ended ->> 'ended_lots', '?'),
                    coalesce(v_ended ->> 'missing_bids', '?'), coalesce(v_ended ->> 'count_unknown_lots', '?'), v_ended ->> 'status',
                    coalesce(v_ended ->> 'skipped_deleted', '?'));

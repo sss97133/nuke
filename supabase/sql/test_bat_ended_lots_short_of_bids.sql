@@ -10,7 +10,8 @@ CREATE TABLE public.monitored_auctions (id uuid PRIMARY KEY DEFAULT gen_random_u
   external_auction_id text, external_auction_url text, auction_end_time timestamptz, is_live boolean DEFAULT false,
   bid_count integer, last_synced_at timestamptz, last_comment_synced_at timestamptz, sync_latency_ms integer,
   next_poll_at timestamptz, created_at timestamptz DEFAULT now(), stream_state jsonb DEFAULT '{}');
-CREATE TABLE public.vehicles (id uuid PRIMARY KEY, deleted_at timestamptz);
+-- guardrail-allow(center-key-fk): vehicles.merged_into_vehicle_id: disposable fixture, the function only reads it
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, deleted_at timestamptz, merged_into_vehicle_id uuid);
 CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_url text);
 CREATE TABLE public.external_auction_bids (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), auction_event_id uuid,
   bidder_username text, bid_amount numeric, superseded_by uuid);
@@ -63,17 +64,20 @@ SELECT pg_temp.ok(pg_temp.reading() ->> 'status' = 'unknown' AND (pg_temp.readin
   AND (pg_temp.reading() ->> 'short_lots')::int = 0, 'a missing, early or exceeded count is unknown, never whole or short');
 
 SELECT pg_temp.lot('short-a', 47, 36, 30), pg_temp.lot('short-early', 5, 4, 30, false);
-SELECT pg_temp.ok(public.bat_live_pull_check() LIKE 'ok: %ended 24-48 h ago: 2 of 7 lots short, 12 bids missing, 3 counts unknown (failed); 0 monitors on deleted vehicles not read', 'the check still returns ok, with the note');
+SELECT pg_temp.ok(public.bat_live_pull_check() LIKE 'ok: %ended 24-48 h ago: 2 of 7 lots short, 12 bids missing, 3 counts unknown (failed); 0 monitors on deleted or merged vehicles not read', 'the check still returns ok, with the note');
 SELECT pg_temp.ok(pg_temp.reading() ->> 'status' = 'failed' AND (pg_temp.reading() ->> 'missing_bids')::int = 12
   AND pg_temp.reading() #>> '{short,0,lot}' = 'short-a', 'short lots fail the reading, worst first');
 
--- Monitors the pull skips are counted and do not change the status: live, ended over 24 h ago, vehicle deleted.
+-- Monitors the pull skips are counted and do not change the status: live, ended over 24 h ago, vehicle deleted or merged.
 WITH v AS (INSERT INTO vehicles SELECT gen_random_uuid(), CASE WHEN g < 6 THEN now() END FROM generate_series(1, 6) g RETURNING id, deleted_at),
      n AS (SELECT id, row_number() OVER (ORDER BY deleted_at NULLS LAST, id) AS k FROM v)
 INSERT INTO monitored_auctions (source_id, vehicle_id, external_auction_id, external_auction_url, auction_end_time, is_live)
 SELECT '00000000-0000-0000-0000-0000000000b1', id, 'monitor-' || k, 'https://bringatrailer.com/listing/monitor-' || k,
        -- 1, 2 skipped; 3 ended an hour ago; 4 still running; 5 closed; 6 vehicle kept
        now() + CASE k WHEN 3 THEN interval '-1 hour' WHEN 4 THEN interval '5 hours' ELSE interval '-40 days' END, k <> 5 FROM n;
+-- 2 is merged and has no deleted_at.
+UPDATE vehicles SET deleted_at = NULL, merged_into_vehicle_id = gen_random_uuid()
+WHERE id = (SELECT vehicle_id FROM monitored_auctions WHERE external_auction_id = 'monitor-2');
 SELECT public.bat_live_pull_check();
 SELECT pg_temp.ok((pg_temp.reading() ->> 'skipped_deleted')::int = 2 AND (pg_temp.reading() ->> 'ended_lots')::int = 7
   AND pg_temp.reading() ->> 'status' = 'failed', 'only skipped monitors are counted, whatever their age');
