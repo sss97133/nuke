@@ -388,6 +388,20 @@ function unknownMode(mode: unknown): Response {
   return okJson({ success: false, error: `Unknown mode: ${mode}. Use "search", "ingest", "archive", "land" or "stats".` }, 400);
 }
 
+const relandIds = (body: any): string[] =>
+  (Array.isArray(body.ids) ? body.ids : []).map(String).filter((x: string) => /^[0-9]+(-[0-9]+)?$/.test(x)).slice(0, 50);
+const idsRequired = () => okJson({ success: false, error: "ids required" }, 400);
+const outsideSlice = (department: string) => okJson({ success: false, error: `department ${department} is outside the art/automobilia slice` }, 400);
+
+/** The 400 a body gets from its own mode, so a background call gets it too instead of a 202. */
+function refusedBody(mode: unknown, body: any): Response | null {
+  if (!MODES.includes(mode as string)) return unknownMode(mode);
+  if (mode === "reland" && !relandIds(body).length) return idsRequired();
+  const department = String(body.department ?? "").toUpperCase();
+  if (mode === "art_land" && department && !assetTypeForDepartment(department)) return outsideSlice(department);
+  return null;
+}
+
 Deno.serve(async (req) => {
   // Writes are never anonymous: service key, signed-in user, or nothing (P0.2, 2026-09-27).
   const denied = await requireWriteAuth(req);
@@ -405,7 +419,8 @@ Deno.serve(async (req) => {
   // {"background": true}: answer 202, then run the mode. This function has no run receipt; a failure after the 202 is logged.
   if (wantsBackground(body)) {
     const { mode = "search" } = body;
-    if (!MODES.includes(mode)) return unknownMode(mode);
+    const refused = refusedBody(mode, body);
+    if (refused) return refused;
     return await replyFirst("extract-bonhams-typesense", () => runMode(body, authorization), { mode }, corsHeaders);
   }
   return await runMode(body, authorization);
@@ -505,7 +520,7 @@ async function runMode(body: any, authorization: string): Promise<Response> {
         if (nxtErr) return okJson({ success: false, error: `next department read failed: ${nxtErr.message}` }, 503);
         department = typeof nxt === "string" && nxt ? nxt : ART_DEPARTMENTS[0];
       }
-      if (!assetTypeForDepartment(department)) return okJson({ success: false, error: `department ${department} is outside the art/automobilia slice` }, 400);
+      if (!assetTypeForDepartment(department)) return outsideSlice(department);
       const pages = Math.min(Math.max(Number(body.pages) || 1, 1), 4);
       const size = 250;
       const SORT = "hammerTime.timestamp:desc";
@@ -776,8 +791,8 @@ async function runMode(body: any, authorization: string): Promise<Response> {
     // Land named lots again (up to 50, one search-index request): a repair after a landing resolved or parsed a lot wrongly.
     // The lots are fetched by id and go through the same mapping and land_lots as the walk; the identity guard applies.
     if (mode === "reland") {
-      const ids: string[] = (Array.isArray(body.ids) ? body.ids : []).map(String).filter((x: string) => /^[0-9]+(-[0-9]+)?$/.test(x)).slice(0, 50);
-      if (!ids.length) return okJson({ success: false, error: "ids required" }, 400);
+      const ids = relandIds(body);
+      if (!ids.length) return idsRequired();
       const res = await fetch(`${TYPESENSE_HOST}/search-proxy/collections/${TYPESENSE_COLLECTION}/documents/search?${new URLSearchParams({
         q: "*", query_by: "title", per_page: "50", filter_by: `id:=[${ids.join(",")}]`,
       })}`, { headers: { "X-TYPESENSE-API-KEY": TYPESENSE_API_KEY, "Accept": "application/json" } });

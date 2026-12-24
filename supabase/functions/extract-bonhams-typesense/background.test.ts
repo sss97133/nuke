@@ -67,10 +67,12 @@ Deno.test("a failure after the 202 is logged under the fixed marker", async () =
   assertEquals(logged, ["[background-run] failed after 202 extract-bonhams-typesense HTTP 502: Typesense HTTP 502"]);
 });
 
-Deno.test("an unknown mode and a refused caller are answered, never accepted", async () => {
-  const plain = await ask({ mode: "nope" }), flagged = await ask({ mode: "nope", background: true });
-  assertEquals([plain.status, flagged.status, held.length], [400, 400, 0]);
-  assertEquals(await flagged.json(), await plain.json());
+Deno.test("a body its mode refuses and a refused caller are answered, never accepted", async () => {
+  for (const body of [{ mode: "nope" }, { mode: "reland" }, { mode: "reland", ids: ["x"] }, { mode: "art_land", department: "mot-car" }]) {
+    const plain = await ask(body), flagged = await ask({ ...body, background: true });
+    assertEquals([plain.status, flagged.status, held.length], [400, 400, 0]);
+    assertEquals(await flagged.json(), await plain.json());
+  }
   const refused = await ask({ mode: "reland", ids: ["1-2"], background: true }, "");
   assertEquals([refused.status, held.length], [401, 0]);
 });
