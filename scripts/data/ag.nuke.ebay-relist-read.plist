@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Every 15 minutes: Claude on the owner's subscription (claude -p, no API key) reads up to 100 due eBay relistings and files
+       each answer (scripts/data/ebay-relist-read-tick.sh). pg_cron job fold-ebay-relists merges the approved ones; pg_cron job
+       ebay-relist-read-watch fails when a relisting has waited a day for this reader.
+       Runs main's copy from ~/.worktrees/nuke-main, which com.nuke.subscription-reader keeps on origin/main.
+       Install: cp to ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ag.nuke.ebay-relist-read.plist
+       Stop: launchctl bootout gui/$(id -u)/ag.nuke.ebay-relist-read, or touch ~/nuke-logs/ebay-relist-read/HALT to pause it.
+       Log: ~/nuke-logs/ebay-relist-read/launchd.log. This copy is the source of truth. Added 2026-12-24. -->
+  <key>Label</key><string>ag.nuke.ebay-relist-read</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/skylar/.worktrees/nuke-main/scripts/data/ebay-relist-read-tick.sh</string>
+  </array>
+  <key>StartInterval</key><integer>900</integer>
+  <key>RunAtLoad</key><true/>
+  <key>Nice</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/Users/skylar/nuke-logs/ebay-relist-read/launchd.log</string>
+  <key>StandardErrorPath</key><string>/Users/skylar/nuke-logs/ebay-relist-read/launchd.log</string>
+</dict>
+</plist>
