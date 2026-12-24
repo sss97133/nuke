@@ -141,7 +141,7 @@ def main():
             done = set(f.read().split('\n'))
     docs, out, files = parse(data, done)
     print('parsed: ' + ', '.join(f'{k}={len(v)}' for k, v in out.items()) + f'; new files={len(files)}')
-    if '--dry-run' in args or not files and '--all' not in args and not local:
+    if '--dry-run' in args or not any(out.values()):  # claims and profiles land even with no new poll
         return
     api = Psql() if local else Rest()
     used = {o['document_id'] for v in out.values() for o in v if o['document_id']}
