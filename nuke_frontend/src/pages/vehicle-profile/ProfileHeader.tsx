@@ -82,6 +82,8 @@ export function listingWord(listing: ListingState): string {
   }
 }
 
+const pacificTime = (at: string | number) => new Date(at).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles' });
+
 const HeaderTokenItems = React.lazy(() => import('./HeaderTokenItems'));
 /** The tokens vehicle_facet_items reads (docs/market/VEHICLE_HEADER_FORM_RULES.md, "Facet items"). */
 const TOKEN_DIMENSIONS = new Set(['year', 'make', 'model', 'body_style', 'trim', 'engine', 'transmission', 'drivetrain', 'location']);
@@ -485,7 +487,11 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     claim={{ ...priceProjection.claim, priceEvent: result.priceEvent }} format={() => priceProjection.priceText}
     extra={<>
       <Text role="caption">{paired ? 'Cars & Bids' : 'Bring a Trailer'} · {result.sold ? 'Sold' : 'Reserve not met'} · {close?.currency ?? 'USD'}</Text>
-      {close?.bidReport && <a className="k-body k-claim__link" href={close.bidReport} target="_blank" rel="noopener noreferrer">
+      {close?.deadline != null && <Text role="caption" as="p">
+        Final deadline · {pacificTime(close.deadline)} PT<br />
+        Result posted · {pacificTime(close.at)} PT
+      </Text>}
+      {close?.resultReport && <a className="k-body k-claim__link" href={close.resultReport} target="_blank" rel="noopener noreferrer">
         Read the auction result ↗
       </a>}
     </>} />;
@@ -571,7 +577,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         onClose={() => setListingOpen(false)} dismissBoundaryRef={sticky}>
         <Text role="caption" as="p">Bring a Trailer · {day(close.on)} · Pacific time</Text>
         {bidThenSale.map(entry => <a key={entry.url} className="vp-header-history k-body" href={entry.url} target="_blank" rel="noopener noreferrer">
-          <span>{new Date(entry.at).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles' })} · {entry.label}</span>
+          <span>{pacificTime(entry.at)} · {entry.label}</span>
           <span>{formatMeasure(entry.amount, 'USD')} ↗</span>
         </a>)}
       </HeaderPopover>}

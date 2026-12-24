@@ -10,6 +10,10 @@ const wholeAmount = (x: unknown): x is number => typeof x === 'number' && Number
 const clock = (x: unknown) => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(x)
   ? Date.parse(x) : NaN;
 
+const pacificDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format;
+// Date.parse truncates fractions beyond milliseconds. A BaT comment is stamped to a second.
+const hasFraction = (x: unknown) => typeof x === 'string' && /[.]\d*[1-9]/.test(x);
+
 function priorSale(x: unknown, current: string, on: string) {
   if (!record(x) || !wholeAmount(x.value) || x.unit !== 'USD' || !record(x.source) || x.source.kind !== 'listing' ||
       x.source.method !== 'sold' || typeof x.source.url !== 'string' || !/^https:\/\/[a-zA-Z0-9.-]+\/[^\s\\]+$/.test(x.source.url) ||
@@ -17,7 +21,8 @@ function priorSale(x: unknown, current: string, on: string) {
       !Number.isFinite(clock(x.observed_at)) || !/T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.test(x.observed_at)) return null;
   const earlier = x.observed_at.slice(0, 10);
   if (earlier >= on || new Date(x.observed_at).toISOString().slice(0, 10) !== earlier) return null;
-  return { url: x.source.url, value: x.value, on: earlier };
+  if (x.sale_truth_role !== undefined && x.sale_truth_role !== 'hammer_unverified') return null;
+  return { url: x.source.url, value: x.value, on: earlier, unverified: x.sale_truth_role === 'hammer_unverified' };
 }
 
 // Both reports are on the same BaT post. The earlier comment is the
@@ -35,11 +40,10 @@ function reserveHistory(
   const bid = clock(miss.at);
   const firstSeen = clock(miss.source_checked_at);
   const page = clock(evidence.page_observed_at);
-  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' });
   if (!(end <= bid && bid - end < 60_000 && bid < posted &&
       bid - 60_000 <= firstSeen && firstSeen < posted && firstSeen < seen &&
       seen <= page && page - seen <= 120_000 && page <= readAt) ||
-      day.format(end) !== on || day.format(bid) !== on) return null;
+      pacificDay(end) !== on || pacificDay(bid) !== on) return null;
   return [
     { at: bid, label: 'Reserve not met', amount: miss.amount, url: url + '/#comment-' + miss.comment_id },
     { at: posted, label: 'Sale reported', amount: price, url: url + '/#comment-' + evidence.comment_id },
@@ -67,13 +71,14 @@ export function relistedResult(
     auction_event_id, source_checked_at } = form.evidence;
   // A direct receipt has one subject. The two-record relisting rule still
   // requires a distinct tracker and can carry an earlier sale.
+  const timed = form.evidence.binding === 'bat_relisted_comment_v1';
   const nativeBid = form.evidence.binding === 'bat_relisted_native_bid_v1';
   const accepted = form.evidence.binding === 'bat_after_reserve_v1';
   const direct = accepted || form.evidence.binding === 'bat_direct_terminal_v1';
   if (!accepted && form.reserve_result !== undefined) return null;
   if (direct) {
     if (vehicle.id !== car || tracker !== undefined || form.prior_sale !== undefined) return null;
-  } else if ((!nativeBid && form.evidence.binding !== undefined) || !uuid(tracker) || car === tracker ||
+  } else if ((!nativeBid && !timed && form.evidence.binding !== undefined) || !uuid(tracker) || car === tracker ||
       (vehicle.id !== car && vehicle.id !== tracker)) return null;
   if (!uuid(car) || !uuid(observation_id) || !uuid(auction_event_id) || typeof post !== 'string' || !/^[1-9]\d{3,}$/.test(post) ||
       typeof url !== 'string' || !/^https:\/\/bringatrailer\.com\/listing\/[a-z0-9-]+$/.test(url)) return null;
@@ -92,12 +97,14 @@ export function relistedResult(
   // A relisted bid may have a different currency from the earlier sale.
   // Only the venue's identified closing comment can supply that unit.
   const foreign = currency === 'GBP' || currency === 'EUR';
-  const bidReport = nativeBid && commentId(form.evidence.comment_id)
+  const resultReport = (nativeBid || timed) && commentId(form.evidence.comment_id)
     ? url + '/#comment-' + form.evidence.comment_id : null;
-  if (nativeBid && (sold || !foreign || !bidReport)) return null;
+  if ((nativeBid || timed) && (!resultReport || (sold && foreign))) return null;
+  if (nativeBid && !foreign) return null;
+  if (!direct && !timed && form.evidence.ended_at !== undefined) return null;
   const expectedKind = direct ? (sold ? 'reported_sale' : 'reported_unsuccessful') : reported;
   if ((!sold && reported !== 'reserve_not_met') || result_kind !== expectedKind || !wholeAmount(amount) ||
-      !(currency === 'USD' || ((direct || nativeBid) && foreign)) ||
+      !(currency === 'USD' || ((direct || nativeBid || timed) && foreign)) ||
       price.value !== amount || price.unit !== currency || price.observed_at !== at || price.source?.kind !== 'listing' ||
       price.source.method !== method || price.source.url !== url || price.source.label !== 'Bring a Trailer' ||
       (pulse && exact.includes(pulse.listing_url) && (pulse.current_bid ?? 0) > amount)) return null;
@@ -105,19 +112,20 @@ export function relistedResult(
   const close = clock(at);
   const seen = clock(source_checked_at);
   if (!Number.isFinite(close) || !(seen >= close - 60_000 && seen <= clock(read.read_at)) ||
-      typeof on !== 'string' || new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(close) !== on) return null;
+      typeof on !== 'string' || pacificDay(close) !== on) return null;
   const history = accepted && sold && currency === 'USD'
     ? reserveHistory(form.reserve_result, form.evidence, url, on, amount, close, seen, clock(read.read_at))
     : null;
   if (accepted && !history) return null;
-  if (direct && !accepted) {
-    const end = clock(form.evidence.ended_at);
+  const end = clock(form.evidence.ended_at);
+  if (timed || (direct && !accepted)) {
+    if (timed && (hasFraction(form.evidence.ended_at) || hasFraction(at))) return null;
     if (!(end <= close && close - end < 60_000) ||
-        new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(end) !== on) return null;
+        pacificDay(end) !== on) return null;
   }
   const prior = priorSale(form.prior_sale, url, on);
   if (form.prior_sale !== undefined && (!prior || sold || vehicle.id !== car)) return null;
-  return { car, url, on, at: new Date(close).toISOString(), sold, currency, prior, history, bidReport, priceEvent: { kind: method, on } };
+  return { car, url, on, at: new Date(close).toISOString(), sold, currency, prior, history, resultReport, deadline: timed ? end : null, priceEvent: { kind: method, on } };
 }
 
 const cabUrl = /^https:\/\/carsandbids\.com\/auctions\/([a-zA-Z0-9]{8})\/[a-zA-Z0-9-]+$/;
