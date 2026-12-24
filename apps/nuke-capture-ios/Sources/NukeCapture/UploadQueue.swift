@@ -124,6 +124,11 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         return item
     }
 
+    /// Rows still owed to photos whose bytes are stored.
+    func storedCount(userID: String) -> Int {
+        items.lazy.filter { $0.state == .uploaded && $0.userID == userID }.count
+    }
+
     /// Keep the rotated item first. Only it can retry an INSERT this wake. A few more
     /// storage acknowledgements can share a read without competing with new transfers.
     func storedReceiptBatch(startingWith item: UploadItem, inFlight: Set<String>) -> [UploadItem] {
@@ -271,21 +276,34 @@ enum UploadResponseClass: Equatable {
     }
 }
 
-/// One old row write retry per resume, independent of fresh transfer callbacks. Overlapping
-/// wakes for the same account share the bound, even if a request takes the full timeout.
+/// One retry at a time per account, independent of fresh transfer callbacks; overlapping wakes share it.
+/// It goes on to the next stored row only while the last request settled one, so a slow or refusing server
+/// still costs one request per wake. It used to stop after one batch either way: rows that were already on
+/// the server kept the queue non-empty, and every wake booked another one.
 @MainActor
 final class StoredRowRetries {
     private var running = Set<String>()
+    private var current: Task<Void, Never>?
 
     @discardableResult
-    func schedule(userID: String, next: () -> UploadItem?,
-                  retry: @escaping (UploadItem) async -> Void) -> Task<Void, Never>? {
-        guard !running.contains(userID), let item = next() else { return nil }
+    func schedule(userID: String, next: @escaping () -> UploadItem?,
+                  retry: @escaping (UploadItem) async -> Bool) -> Task<Void, Never>? {
+        guard !running.contains(userID), let first = next() else { return nil }
         running.insert(userID)
-        return Task(priority: .utility) {
+        let task = Task(priority: .utility) {
             defer { running.remove(userID) }
-            await retry(item)
+            var item = first
+            while await retry(item), !Task.isCancelled, let another = next() { item = another }
         }
+        current = task
+        return task
+    }
+
+    /// Returns when the running retry has ended. Cancelling the caller (a background task that expired)
+    /// cancels the retry too; an unconfirmed row keeps its place in the queue.
+    func finish() async {
+        guard let task = current else { return }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 }
 
@@ -446,11 +464,16 @@ final class BackgroundUploader: NSObject, ObservableObject {
             else { tasks.forEach { $0.cancel() } }
         }
         if retryStored, !Task.isCancelled, !SyncEngine.shared.isPaused, !SyncEngine.deviceTooHot {
-            storedRetries.schedule(userID: userID, next: {
-                guard let item = state.nextStoredRetry(userID: userID, inFlight: insertsInFlight),
+            storedRetries.schedule(userID: userID, next: { [weak self] in
+                guard let self, let item = state.nextStoredRetry(userID: userID, inFlight: insertsInFlight),
                       persist() else { return nil }
                 return item
-            }, retry: { [weak self] item in await self?.retryStoredRows(item) })
+            }, retry: { [weak self] item in
+                guard let self else { return false }
+                let owed = self.state.storedCount(userID: userID)
+                await self.retryStoredRows(item)
+                return self.state.storedCount(userID: userID) < owed
+            })
         }
         sendCopies()
         publish()
@@ -509,6 +532,13 @@ final class BackgroundUploader: NSObject, ObservableObject {
             lastError = text
         }
         persist()
+    }
+
+    /// Resume, then wait for the stored rows to settle. A background task must call this before it reads
+    /// `queuedCount` or reports itself done: iOS suspends the app at that point, mid-settlement.
+    func resumeAndSettle() async {
+        await resume()
+        await storedRetries.finish()
     }
 
     private func retryStoredRows(_ first: UploadItem) async {

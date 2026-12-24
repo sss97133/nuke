@@ -442,7 +442,8 @@ struct NukeCaptureApp: App {
         scheduleBackgroundRefresh()
 
         let work = Task { @MainActor in
-            let success = await SyncEngine.shared.sync()
+            let success = await SyncEngine.shared.sync(trigger: .refresh)
+            await BackgroundUploader.shared.resumeAndSettle()
             task.setTaskCompleted(success: success)
         }
 
@@ -558,8 +559,8 @@ struct NukeCaptureApp: App {
 
     private static func handleRecentUploads(_ task: BGProcessingTask) {
         let work = Task { @MainActor in
-            let clean = await SyncEngine.shared.sync()
-            await BackgroundUploader.shared.resume()
+            let clean = await SyncEngine.shared.sync(trigger: .recentUploads)
+            await BackgroundUploader.shared.resumeAndSettle()
             if !clean || BackgroundUploader.shared.queuedCount > 0 { scheduleRecentUploads() }
             task.setTaskCompleted(success: clean)
         }

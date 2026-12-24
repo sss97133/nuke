@@ -273,7 +273,7 @@ struct CaptureSections: View {
 
     static func syncNow() async {
         let engine = SyncEngine.shared
-        await engine.sync()
+        await engine.sync(trigger: .person)
         await engine.resumeBackfillIfNeeded()
     }
 }

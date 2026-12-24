@@ -69,6 +69,69 @@ final class UploadQueueTests: XCTestCase {
         XCTAssertEqual(q.landedToday, 1)
     }
 
+    /// 2026-12-24: 30 rows that had been on the server for half a day were still waiting on the phone. One
+    /// batch settled per wake, and each wake booked the next because the queue was not empty.
+    @MainActor
+    func testOneWakeSettlesEveryStoredRowTheServerConfirms() async throws {
+        let retries = StoredRowRetries()
+        var q = UploadQueueState()
+        for i in 0..<60 { q.enqueue(item(String(i), state: .uploaded)) }
+        var requests = 0
+        retries.schedule(userID: "u", next: { q.nextStoredRetry(userID: "u", inFlight: []) }, retry: { first in
+            requests += 1
+            let owed = q.storedCount(userID: "u")
+            await Task.yield()
+            for item in q.storedReceiptBatch(startingWith: first, inFlight: []) {
+                q.complete(item, currentUserID: "u", dayKey: "day")
+            }
+            return q.storedCount(userID: "u") < owed
+        })
+        await retries.finish()
+        XCTAssertEqual(q.storedCount(userID: "u"), 0, "the wake waits until nothing is owed")
+        XCTAssertEqual(requests, 3)
+    }
+
+    @MainActor
+    func testAnUnconfirmedRowEndsTheWakeAndKeepsItsPlace() async {
+        let retries = StoredRowRetries()
+        var q = UploadQueueState()
+        for id in ["A", "B"] { q.enqueue(item(id, state: .uploaded)) }
+        var requests = 0
+        retries.schedule(userID: "u", next: { q.nextStoredRetry(userID: "u", inFlight: []) },
+                         retry: { _ in requests += 1; return false })
+        await retries.finish()
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(q.storedCount(userID: "u"), 2, "a failed read proves nothing")
+    }
+
+    @MainActor
+    func testAnExpiredWakeCancelsTheRetryAndDropsNothing() async {
+        let retries = StoredRowRetries()
+        var q = UploadQueueState()
+        for id in ["A", "B"] { q.enqueue(item(id, state: .uploaded)) }
+        let started = expectation(description: "request started")
+        var requests = 0
+        retries.schedule(userID: "u", next: { q.nextStoredRetry(userID: "u", inFlight: []) }, retry: { _ in
+            requests += 1
+            started.fulfill()
+            try? await Task.sleep(for: .seconds(30))
+            return true
+        })
+        let wake = Task { await retries.finish() }
+        await fulfillment(of: [started], timeout: 2)
+        wake.cancel()
+        await wake.value
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(q.storedCount(userID: "u"), 2)
+    }
+
+    func testPassTallyCountsEveryTriggerUntilAReportTakesIt() {
+        var tally = SyncPassTally()
+        tally.count(.recentUploads); tally.count(.recentUploads); tally.count(.libraryChange)
+        XCTAssertEqual(tally.take(), ["recent_uploads": 2, "library_change": 1])
+        XCTAssertEqual(tally.take(), [:])
+    }
+
     @MainActor
     func testSlowStoredRowCannotBlockFreshStagingOrMultiplyOnWake() async throws {
         let retries = StoredRowRetries()
@@ -82,11 +145,12 @@ final class UploadQueueTests: XCTestCase {
             XCTAssertEqual(item.assetID, "slow")
             started.fulfill()
             for await _ in gate.stream {}
+            return false
         }))
         await fulfillment(of: [started], timeout: 2)
         XCTAssertNil(retries.schedule(userID: "u", next: {
             XCTFail("concurrent wake consumed another turn"); return nil
-        }, retry: { _ in XCTFail("concurrent retry") }))
+        }, retry: { _ in XCTFail("concurrent retry"); return false }))
         XCTAssertTrue(q.enqueue(item("fresh")))
         q.markUploading(assetID: "fresh", transferID: "new-transfer")
         XCTAssertEqual(q.activeTransfer("new-transfer")?.assetID, "fresh")
@@ -95,7 +159,7 @@ final class UploadQueueTests: XCTestCase {
         await worker.value
         let later = try XCTUnwrap(retries.schedule(userID: "u", next: {
             q.nextStoredRetry(userID: "u", inFlight: [])
-        }, retry: { item in XCTAssertEqual(item.assetID, "waiting") }))
+        }, retry: { item in XCTAssertEqual(item.assetID, "waiting"); return false }))
         await later.value
         XCTAssertEqual(q.items.count, 3)
         XCTAssertNil(q.identityFollowups)
