@@ -59,18 +59,20 @@ function ListingText({ text }: { text: string }) {
   if (!line.endsWith('}') || (!dealer && !startsWithMarketFont(line))) return <>{text}</>;
 
   // The navigation line, when present, ends at the repeated gallery label.
+  // Public readers replace the store's phone number with the CONTACT_REDACTED words.
   const controls = text.slice(end + 1, end + 2049).match(
-    /^(?:(?:\(\d{3}\) \d{3}-\d{4}){1,2}\r?\n)?Visit eBay Store\s+123456789\d*of\d+\s+(?:Full size photos(?:Video)?\r?\n\r?\n){2}/,
+    /^(?:(?:\(\d{3}\) \d{3}-\d{4}|\[contact through Nuke\]){1,2}\r?\n)?Visit eBay Store\s+1\d*of\d+\s+(?:Full size photos(?:Video)?\r?\n\r?\n){2}/,
   );
   const start = end + 1 + (controls?.[0].length ?? 0);
   const prose = text.slice(start);
   if (!prose.trim()) return <>{text}</>;
+  // The seller's words come first; the eBay page's own text sits closed under them.
   return <>
+    {prose}
     <details>
       <summary>Imported page formatting{controls && ' and controls'}</summary>
       <textarea aria-label="Original listing page formatting" rows={5} readOnly value={text.slice(0, start)} />
     </details>
-    {prose}
   </>;
 }
 
