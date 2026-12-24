@@ -5,7 +5,7 @@ SET LOCAL statement_timeout = '10s';
 DO $guard$
 BEGIN
   IF coalesce((SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.bat_live_pull_check()')), '')
-     NOT IN ('a611c322d5ddddef94cc30b13be47a2b', 'b830be23b28fa8c66a9cc4697be0fc84') THEN
+     NOT IN ('a611c322d5ddddef94cc30b13be47a2b', '467059d55915fbf7c17c435ffea5fa6f') THEN
     RAISE EXCEPTION 'bat_live_pull_check is not the body this undo replaces; recheck it before changing it';
   END IF;
 END

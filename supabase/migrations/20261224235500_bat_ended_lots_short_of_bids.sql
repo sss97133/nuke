@@ -3,6 +3,7 @@
 -- It writes job_assay_readings row bat-live-pull-check, which v_job_health reads as failed while a lot is short. It never
 -- raises: job_registry marks this job failure_is_signal, so raising would not pause it, but it would end the function
 -- before its other checks. held is counted on the lot's own auction event, not on the monitor's vehicle, which can differ.
+-- skipped_deleted counts the monitors the pull no longer reads; it does not change the status.
 -- Measured read-only on production 2026-12-24: see the commit message.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
@@ -10,7 +11,7 @@ SET LOCAL statement_timeout = '10s';
 DO $guard$
 BEGIN
   IF coalesce((SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.bat_live_pull_check()')), '')
-     NOT IN ('a611c322d5ddddef94cc30b13be47a2b', 'b830be23b28fa8c66a9cc4697be0fc84') THEN
+     NOT IN ('a611c322d5ddddef94cc30b13be47a2b', '467059d55915fbf7c17c435ffea5fa6f') THEN
     RAISE EXCEPTION 'bat_live_pull_check is not the body read on 2026-12-24; recheck it before changing it';
   END IF;
 END
@@ -75,6 +76,10 @@ BEGIN
              'short_lots', count(*) FILTER (WHERE grade = 'short'),
              'missing_bids', coalesce(sum(bid_count - held) FILTER (WHERE grade = 'short'), 0),
              'count_unknown_lots', count(*) FILTER (WHERE grade = 'unknown'),
+             -- The lots bat_live_pull_run leaves out (bat_live_pull_skip_deleted_v1): the same condition, whatever their age.
+             'skipped_deleted', (SELECT count(*) FROM monitored_auctions m WHERE m.source_id = v_src AND m.is_live
+                                   AND (SELECT gone.deleted_at FROM vehicles gone WHERE gone.id = m.vehicle_id
+                                          AND m.auction_end_time <= now() - interval '24 hours') IS NOT NULL),
              'short', coalesce((SELECT jsonb_agg(x) FROM (SELECT lot, bid_count, held FROM graded WHERE grade = 'short'
                                  ORDER BY bid_count - held DESC, lot LIMIT 20) x), '[]'::jsonb),
              'unknown', coalesce((SELECT jsonb_agg(x) FROM (SELECT lot, bid_count, held FROM graded WHERE grade = 'unknown'
@@ -84,9 +89,10 @@ BEGIN
     v_ended := jsonb_build_object('status', 'failed', 'reason', 'check_error', 'sqlstate', SQLSTATE);
   END;
   v_ended := v_ended || jsonb_build_object('checked_at', now());
-  v_note := format('ended 24-48 h ago: %s of %s lots short, %s bids missing, %s counts unknown (%s)',
+  v_note := format('ended 24-48 h ago: %s of %s lots short, %s bids missing, %s counts unknown (%s); %s monitors on deleted vehicles not read',
                    coalesce(v_ended ->> 'short_lots', '?'), coalesce(v_ended ->> 'ended_lots', '?'),
-                   coalesce(v_ended ->> 'missing_bids', '?'), coalesce(v_ended ->> 'count_unknown_lots', '?'), v_ended ->> 'status');
+                   coalesce(v_ended ->> 'missing_bids', '?'), coalesce(v_ended ->> 'count_unknown_lots', '?'), v_ended ->> 'status',
+                   coalesce(v_ended ->> 'skipped_deleted', '?'));
   INSERT INTO job_assay_readings (jobname, reading, assayed_at, elapsed_ms, attempted_at, refresh_every, fresh_for)
   VALUES ('bat-live-pull-check', v_ended, now(), greatest(round(extract(epoch FROM clock_timestamp() - v_t0) * 1000), 0)::integer,
           now(), interval '15 minutes', interval '2 hours')
@@ -136,7 +142,7 @@ END;
 $function$;
 
 INSERT INTO public.job_health_alarm_rules (jobname, alarm_after, report_keys, basis)
-VALUES ('bat-live-pull-check', interval '1 hour', ARRAY['ended_lots', 'short_lots', 'missing_bids', 'count_unknown_lots'],
+VALUES ('bat-live-pull-check', interval '1 hour', ARRAY['ended_lots', 'short_lots', 'missing_bids', 'count_unknown_lots', 'skipped_deleted'],
         'on 2026-12-24 four closed lots lost 29 bids while the live writer timed out, and no check reported it')
 ON CONFLICT (jobname) DO NOTHING;
 COMMIT;
