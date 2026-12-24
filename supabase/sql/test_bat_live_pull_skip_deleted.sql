@@ -1,4 +1,5 @@
--- Contract for 20261224235700: bat_live_pull_run leaves out lots that ended over 24 h ago on a deleted vehicle.
+-- Contract for 20261224235700: bat_live_pull_run leaves out lots that ended over 24 h ago on a deleted or merged vehicle,
+-- and counts them as skipped_deleted.
 -- Synthetic rows only. Loads the body read from production on 2026-12-24, then the migration, then the undo.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -69,6 +70,12 @@ CREATE FUNCTION pg_temp.seed() RETURNS void LANGUAGE sql AS $$
   SELECT pg_temp.lot('stale-deleted-' || g, interval '-40 days', interval '40 minutes', true) FROM generate_series(1, 3) g;
   SELECT pg_temp.lot('just-ended', interval '-2 minutes', interval '30 minutes', false);
   SELECT pg_temp.lot('running', interval '6 hours', interval '2 hours', false) $$;
+-- A merge that left deleted_at empty.
+CREATE FUNCTION pg_temp.mark_merged(p_slug text) RETURNS void LANGUAGE sql AS $$
+  UPDATE public.vehicles SET deleted_at = NULL, merged_into_vehicle_id = gen_random_uuid()
+  WHERE listing_url LIKE '%/' || p_slug $$;
+CREATE FUNCTION pg_temp.counted() RETURNS text LANGUAGE sql AS $$
+  SELECT scraping_config #>> '{live_pull,last_run,skipped_deleted}' FROM public.live_auction_sources WHERE slug = 'bat' $$;
 CREATE FUNCTION pg_temp.reads() RETURNS text[] LANGUAGE sql AS $$
   SELECT coalesce(array_agg(split_part(body ->> 'url', '/listing/', 2) ORDER BY body ->> 'url'), '{}')
   FROM net.calls WHERE body ? 'url' $$;
@@ -90,10 +97,13 @@ ROLLBACK;
 
 BEGIN;
 SELECT pg_temp.seed();
+SELECT pg_temp.mark_merged('stale-deleted-1');
 CREATE TEMP TABLE before_run ON COMMIT DROP AS SELECT * FROM public.monitored_auctions WHERE external_auction_id LIKE 'stale%';
-SELECT public.bat_live_pull_run();
+CREATE TEMP TABLE result ON COMMIT DROP AS SELECT public.bat_live_pull_run() AS j;
 SELECT pg_temp.ok('the lot that just ended is read in the same run, the running lot too, nothing else',
   pg_temp.reads() = ARRAY['just-ended', 'running']);
+SELECT pg_temp.ok('the 3 skipped monitors (2 deleted, 1 merged only) are counted in the result and in last_run',
+  (SELECT j ->> 'skipped_deleted' = '3' FROM result) AND pg_temp.counted() = '3');
 SELECT pg_temp.ok('the skipped monitors are left exactly as they were, still is_live',
   NOT EXISTS (SELECT * FROM before_run EXCEPT SELECT * FROM public.monitored_auctions)
   AND (SELECT count(*) = 3 AND bool_and(is_live) FROM before_run));
@@ -105,7 +115,7 @@ SELECT pg_temp.lot('running-deleted', interval '6 hours', interval '2 hours', tr
 SELECT pg_temp.lot('just-ended-deleted', interval '-2 minutes', interval '30 minutes', true);
 SELECT public.bat_live_pull_run();
 SELECT pg_temp.ok('running and just-ended lots on a deleted vehicle are still read',
-  pg_temp.reads() = ARRAY['just-ended-deleted', 'running-deleted']);
+  pg_temp.reads() = ARRAY['just-ended-deleted', 'running-deleted'] AND pg_temp.counted() = '0');
 ROLLBACK;
 
 -- An old lot on a vehicle that is not deleted, and a lot with no vehicle or no end time, keep today's behaviour.
@@ -116,7 +126,7 @@ SELECT pg_temp.lot('no-vehicle', interval '6 hours', interval '2 hours', false);
 UPDATE public.monitored_auctions SET vehicle_id = NULL WHERE external_auction_id = 'no-vehicle';
 SELECT public.bat_live_pull_run();
 SELECT pg_temp.ok('stale lot on a kept vehicle, no end time, no vehicle: all still read',
-  pg_temp.reads() = ARRAY['no-end', 'no-vehicle', 'stale-kept']);
+  pg_temp.reads() = ARRAY['no-end', 'no-vehicle', 'stale-kept'] AND pg_temp.counted() = '0');
 ROLLBACK;
 
 \ir ../rollbacks/20261224235700_bat_live_pull_skip_deleted_down.sql
