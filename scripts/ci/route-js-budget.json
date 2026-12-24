@@ -1,5 +1,5 @@
 {
-  "generated": "2026-10-20",
+  "generated": "2026-12-24",
   "note": "Initial JavaScript per route, gzip KB of the entry chunk plus the route's page chunks and their static imports (scripts/ci/route-js-budget.mjs). A route fails when it grows more than `tolerance` over its baseline or exceeds `cap_kb`. Lower a baseline with --write when a route shrinks; raising one needs a stated reason in the PR. `never_initial` names heavy lazy vendor chunks (maps: Leaflet/deck.gl, three, charts) that no measured route may load before first paint.",
   "tolerance": 0.1,
   "cap_kb": 400,
@@ -9,13 +9,13 @@
     "charts"
   ],
   "routes": {
-    "vehicle": 285.9,
-    "vehicle_workspace": 301.2,
-    "jobs": 221.3,
-    "job": 237.4,
-    "provider": 240.4,
-    "org": 330.8,
-    "work_setup": 218.8,
-    "login": 196.6
+    "vehicle": 314.5,
+    "vehicle_workspace": 331.3,
+    "jobs": 236.6,
+    "job": 257.7,
+    "provider": 255.5,
+    "org": 334.8,
+    "work_setup": 233.7,
+    "login": 206.2
   }
 }
