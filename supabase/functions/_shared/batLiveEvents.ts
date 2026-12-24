@@ -14,6 +14,8 @@ export interface BatLiveTarget {
 export interface BatLiveFrame {
   monitored_auction_id: string; event: string; data: Record<string, any>;
   received_at: string; transport: "public_pusher" | "missed_comments" | "direct_html";
+  /** Saved while an older comment of the lot is refused: it must not move the recovery cursor past that comment. */
+  after_refused?: true;
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function batUrl(value: string): string {
@@ -85,6 +87,7 @@ export async function prepareBatLiveFrame(frame: BatLiveFrame, target: BatLiveTa
     high_bidder: metadata ? metadataHighBidder(d) : null,
     views: stats ? integer(d.views_numeric) : null, watchers: stats ? integer(d.watchers_numeric) : null,
     comment_count: frame.event === "comments-updated" ? integer(d.numeric) : null,
+    ...(frame.after_refused === true ? { after_refused: true } : {}),
     native_comment_id: qualifiedComment ? comment.id : null, comment_row: commentRows[0] ?? null, projection_error: projectionError,
     outcome, sale_amount: outcome === "sold" ? auction.saleAmount : null,
     sale_at: outcome === "sold" ? auction.recordAt : null,
@@ -100,21 +103,63 @@ export function isTransientBatLiveAdmission(error: unknown): boolean {
   return error instanceof BatLiveAdmissionError && error.category === "transient";
 }
 
+const commentId = (f: BatLiveFrame) => f.event === "comment-added" ? positive(Number(f.data.comment?.id)) : null;
+
 /** One acknowledgement loop, ordered within each lot. The canonical batch owner
  * already accepts multiple lots. Isolate a rejected batch without discarding its
- * unacknowledged prefixes or making every healthy lot pay one HTTP round trip. */
+ * unacknowledged prefixes or making every healthy lot pay one HTTP round trip.
+ * A single comment the intake refuses while its lot's other frames save is set aside,
+ * so it cannot hold the lot. The recovery cursor stays before it and the next recovery
+ * asks for it again: one refused attempt per recovery, until the lot leaves the window. */
 export class BatLiveBuffer {
   private frames: BatLiveFrame[] = [];
   private draining = false;
   private failures = new Map<string, string>();
   private semanticFailures = new Set<string>();
+  private refused = new Map<string, Map<number, string>>();
+  private width = new Map<string, number>();
   constructor(private admit: (frames: BatLiveFrame[]) => Promise<void>, private capacity = 5000) {}
   get pending() { return this.frames.length; }
   get oldestReceivedAt() { return this.frames[0]?.received_at ?? null; }
   statusFor(id: string) {
     const frames = this.frames.filter(f => f.monitored_auction_id === id);
     return { pending: frames.length, oldestReceivedAt: frames[0]?.received_at ?? null,
-      error: this.failures.get(id) ?? null };
+      error: this.failures.get(id) ?? this.refused.get(id)?.values().next().value ?? null };
+  }
+  private mark(f: BatLiveFrame): BatLiveFrame {
+    const id = commentId(f), refused = this.refused.get(f.monitored_auction_id);
+    return id && refused && [...refused.keys()].some(r => r < id) ? { ...f, after_refused: true } : f;
+  }
+  private saved(batch: BatLiveFrame[]) {
+    for (const f of batch) {
+      const id = commentId(f), refused = this.refused.get(f.monitored_auction_id);
+      if (id && refused?.delete(id) && !refused.size) this.refused.delete(f.monitored_auction_id);
+    }
+  }
+  /** The lot's first frame was refused alone. Set it aside only if another frame of the lot saves; otherwise the lot
+   * itself is refused and everything stays queued. Arrivals only append, so positions hold while admission waits. */
+  private async setAside(head: BatLiveFrame, error: unknown): Promise<boolean> {
+    const lot = head.monitored_auction_id, id = commentId(head);
+    if (!id) return false;
+    const others = this.frames.flatMap((f, i) => f.monitored_auction_id === lot && f !== head && commentId(f) !== id ? [i] : []).slice(0, 49);
+    const refused = this.refused.get(lot) ?? new Map<number, string>(), known = refused.has(id);
+    this.refused.set(lot, refused.set(id, `refused_comment:${id}:${String(error)}`.slice(0, 500)));
+    for (const at of new Set([others[0], others[others.length - 1]])) {
+      if (at === undefined) break;
+      try { await this.admit([this.mark(this.frames[at])]); }
+      catch (e) {
+        if (!isTransientBatLiveAdmission(e)) continue;
+        if (!known) refused.delete(id);
+        throw e;
+      }
+      this.saved([this.frames[at]]);
+      const first = this.frames.indexOf(head);
+      this.frames = this.frames.filter((_, i) => i !== at && i !== first);
+      return true;
+    }
+    if (!known) refused.delete(id);
+    if (!refused.size) this.refused.delete(lot);
+    return false;
   }
   push(frame: BatLiveFrame) {
     if (this.frames.length >= this.capacity) throw new Error("bat_live_unacknowledged_capacity_exceeded");
@@ -132,11 +177,12 @@ export class BatLiveBuffer {
         if (!next) break;
         const id = next.monitored_auction_id;
         const batch = this.frames.filter(f => !rejected.has(f.monitored_auction_id)
-          && (!isolate || f.monitored_auction_id === id)).slice(0, 50);
+          && (!isolate || f.monitored_auction_id === id)).slice(0, isolate ? this.width.get(id) ?? 50 : 50);
         const counts = new Map<string, number>();
         for (const f of batch) counts.set(f.monitored_auction_id, (counts.get(f.monitored_auction_id) ?? 0) + 1);
         try {
-          await this.admit(batch);
+          await this.admit(batch.map(f => this.mark(f)));
+          this.saved(batch);
           // Only remove the acknowledged prefix of each lot. Arrivals appended
           // while admission waits, including repeated frame objects, stay queued.
           this.frames = this.frames.filter(f => {
@@ -146,6 +192,8 @@ export class BatLiveBuffer {
             return false;
           });
           for (const lot of counts.keys()) { this.failures.delete(lot); this.semanticFailures.delete(lot); }
+          const width = this.width.get(id);
+          if (isolate && width) { if (width < 25) this.width.set(id, width * 2); else this.width.delete(id); }
         } catch (error) {
           if (isTransientBatLiveAdmission(error)) {
             for (const lot of counts.keys()) this.failures.set(lot, `admission:${String(error)}`.slice(0, 500));
@@ -156,6 +204,13 @@ export class BatLiveBuffer {
           // A mixed atomic rejection establishes no per-lot failure. Retry its
           // unchanged prefixes separately; canonical intake remains idempotent.
           if (counts.size > 1) { isolate = true; continue; }
+          // Narrow to the one refused frame. The width is kept between drains, so a
+          // lot refused as a whole costs at most three requests per drain.
+          if (batch.length > 1) { isolate = true; this.width.set(id, Math.ceil(batch.length / 2)); continue; }
+          let aside = false;
+          try { aside = await this.setAside(next, error); }
+          catch (e) { this.failures.set(id, `admission:${String(e)}`.slice(0, 500)); throw e; }
+          if (aside) { this.width.delete(id); this.failures.delete(id); this.semanticFailures.delete(id); continue; }
           rejected.add(id);
           this.semanticFailures.add(id);
           this.failures.set(id, `admission:${String(error)}`.slice(0, 500));
