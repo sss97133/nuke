@@ -23,11 +23,24 @@ struct GuestRoot: View {
         openCar = nil
     }
 
+    enum Page: Equatable { case waiting, startCar, tabs }
+
+    /// `library` waits: the app root is about to replace this view with its own tabs, and tabs drawn here would load
+    /// everything once more for nothing. No answer (offline) opens the tabs, never the start page.
+    nonisolated static func page(_ state: PhotoSharing.State, settled: Bool, startDone: Bool) -> Page {
+        switch state {
+        case .library: return .waiting
+        case .unknown: return settled ? .tabs : .waiting
+        case .byHand: return startDone ? .tabs : .startCar
+        }
+    }
+
     var body: some View {
         Group {
-            if sharing.state == .unknown, !settled {
+            switch Self.page(sharing.state, settled: settled, startDone: leftStart || seen) {
+            case .waiting:
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if sharing.state == .byHand, !leftStart, !seen {  // no answer (offline) opens the tabs, never this page
+            case .startCar:
                 NavigationStack {
                     StartCarView(userId: userId) { id in
                         if let id { openCar = WelcomeVehicle(id: id) } else { leave() }
@@ -37,7 +50,7 @@ struct GuestRoot: View {
                             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { leave() } } }
                     }
                 }
-            } else {
+            case .tabs:
                 MainTabView()
             }
         }

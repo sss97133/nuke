@@ -13,8 +13,10 @@ enum GarageActivityReader {
     /// Photos, timeline events, comments, listings and jobs.
     static let sourceCount = 5
     static let chunkSize = 40
-    /// Work orders whose activity is read per refresh, newest listed first by the server.
+    /// Work orders whose activity is read per refresh. The server lists them by id, not by recency.
     static let workOrderLimit = 10
+    /// Job activity reads on their way at once: there is no batch reader, and the rest of the open needs the connection.
+    static let jobReadsAtOnce = 5
 
     static func iso(_ date: Date) -> String {
         let f = ISO8601DateFormatter()
@@ -130,23 +132,30 @@ enum GarageActivityReader {
         guard case .loaded(let mine) = await JobReaders.myWorkOrders(limit: 25) else { return nil }
         let orders = Array(mine.rows.filter { row in row.vehicleId.map { ids.contains($0.lowercased()) } ?? false }.prefix(workOrderLimit))
         let sinceISO = iso(since)
-        let reads: [(JobRow, JobActivity?)] = await withTaskGroup(of: (JobRow, JobActivity?).self) { group in
-            for order in orders {
-                group.addTask {
-                    if case .loaded(let activity) = await ActivityReaders.read(workOrderId: order.workOrderId, since: sinceISO) {
-                        return (order, activity)
-                    }
-                    return (order, nil)
-                }
-            }
-            var out: [(JobRow, JobActivity?)] = []
-            for await item in group { out.append(item) }
-            return out
-        }
         // One job that cannot be read makes the jobs source incomplete; say so rather than show a partial list as whole.
-        if reads.contains(where: { $0.1 == nil }) { return nil }
-        return reads.flatMap { order, activity in
-            activity.map { GarageActivityBuild.jobEvents(workOrder: order, activity: $0, vehicles: v, now: now) } ?? []
+        guard let reads = await readAll(orders, atOnce: jobReadsAtOnce, { order -> JobActivity? in
+            guard case .loaded(let activity) = await ActivityReaders.read(workOrderId: order.workOrderId, since: sinceISO) else { return nil }
+            return activity
+        }) else { return nil }
+        return reads.flatMap { GarageActivityBuild.jobEvents(workOrder: $0, activity: $1, vehicles: v, now: now) }
+    }
+
+    /// Reads every item, at most `atOnce` at a time. The first one that fails ends it: no further reads are sent.
+    static func readAll<Item: Sendable, Value: Sendable>(_ items: [Item], atOnce: Int,
+                                                         _ read: @escaping @Sendable (Item) async -> Value?) async -> [(Item, Value)]? {
+        await withTaskGroup(of: (Item, Value?).self) { group in
+            var waiting = items.makeIterator()
+            for _ in 0..<atOnce { if let item = waiting.next() { group.addTask { (item, await read(item)) } } }
+            var out: [(Item, Value)] = []
+            for await (item, value) in group {
+                guard let value, !Task.isCancelled else {
+                    group.cancelAll()
+                    return nil
+                }
+                out.append((item, value))
+                if let next = waiting.next() { group.addTask { (next, await read(next)) } }
+            }
+            return out
         }
     }
 }
