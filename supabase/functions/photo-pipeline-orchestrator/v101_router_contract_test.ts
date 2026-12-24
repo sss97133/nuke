@@ -15,11 +15,11 @@ const advance = (ms: number) => { skew += ms; };
 const realSetTimeout = globalThis.setTimeout;
 let delays: number[] = [];
 globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-  if (!String(new Error().stack).includes("loadManifest")) delays.push(Number(ms)); // the manifest RPC race timer is not a backoff
+  delays.push(Number(ms));
   return realSetTimeout(fn, 0);
 }) as typeof setTimeout;
 
-// ---- stubbed supabase REST (platform_config, manifest rpc, llm_cost_tracking) ----
+// ---- stubbed supabase REST (platform_config, llm_cost_tracking) ----
 let routeCfg: Record<string, unknown> | null = null;
 let spend: Record<string, unknown>[] = [];
 const origFetch = globalThis.fetch;
@@ -27,7 +27,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
   if (u.origin !== "https://supa.example.invalid") throw new Error("unexpected global network call: " + u.origin);
   if (u.pathname === "/rest/v1/platform_config") return Response.json(routeCfg ? { config_value: routeCfg } : {});
-  if (u.pathname === "/rest/v1/rpc/classifier_schema_manifest") return Response.json({ message: "absent" }, { status: 404 });
+  if (u.pathname === "/rest/v1/rpc/classifier_schema_manifest") throw new Error("asked for a function that does not exist");
   if (u.pathname === "/rest/v1/llm_cost_tracking" && init?.method === "POST") { spend.push(JSON.parse(String(init.body))); return new Response(null, { status: 201 }); }
   throw new Error("unexpected supabase path " + u.pathname);
 }) as typeof fetch;

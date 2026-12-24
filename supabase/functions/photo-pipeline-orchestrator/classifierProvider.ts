@@ -245,10 +245,10 @@ export async function classifyImageRouted(imageUrl: string, geminiKey: string | 
 }
 
 // ===== v98: manifest-driven classifier prompt (OpenAI path) =====
-// Everything the model may emit as an enum comes from SCHEMA_MANIFEST, which is generated from the live database
-// (see prompt-v2/manifest.sql). If the optional RPC `classifier_schema_manifest()` exists it overrides the static copy
-// (refreshed every 10 min); if it is missing/slow/invalid the static copy is used. Nothing here can fail a classification:
-// the legacy fields are validated exactly as before, and every v98 extra is normalised or dropped.
+// Everything the model may emit as an enum comes from SCHEMA_MANIFEST, generated from the live database and kept here.
+// It is not refreshed at run time: until 2026-12-24 this asked for an RPC, classifier_schema_manifest(), that was never
+// created. The API answers a missing function by comparing the name with all of them (5,045), 3.9 s at the median, and
+// that happened 740 times in 12 hours. A refresh belongs in this file, or needs the function to exist first.
 export interface SchemaManifest {
   generated_at: string;
   image_types: Array<[string, string]>;                  // legacy routing enum, vehicle_images.ai_scan_metadata.classification.image_type
@@ -302,35 +302,8 @@ export const SCHEMA_MANIFEST: SchemaManifest = {
   ],
 };
 
-const MANIFEST_TTL_MS = 10 * 60 * 1000;
-
-let manifestCache: { at: number; manifest: SchemaManifest } | null = null;
-
-const strList = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= 64 && v.every((x) => typeof x === "string" && /^[a-z0-9_]{1,48}$/.test(x));
-
-/** Optional live refresh; any problem => static manifest. Never throws. */
-export async function loadManifest(): Promise<SchemaManifest> {
-  if (manifestCache && Date.now() - manifestCache.at < MANIFEST_TTL_MS) return manifestCache.manifest;
-  let manifest = SCHEMA_MANIFEST;
-  try {
-    const client: any = await db();
-    const { data, error } = await Promise.race([
-      client.rpc("classifier_schema_manifest"),
-      new Promise<any>((_, rej) => setTimeout(() => rej(new Error("timeout")), 1500)),
-    ]);
-    if (!error && data && typeof data === "object") {
-      const m: SchemaManifest = { ...SCHEMA_MANIFEST };
-      // Only fields that validate replace the static copy. image_types stays static: it drives routing code.
-      if (strList(data.document_category)) m.document_category = data.document_category;
-      if (strList(data.receipt_doc_kind)) m.receipt_doc_kind = data.receipt_doc_kind;
-      if (strList(data.angles)) m.angles = data.angles;
-      if (strList(data.field_names)) m.field_names = data.field_names;
-      m.generated_at = typeof data.generated_at === "string" ? data.generated_at.slice(0, 40) : "rpc";
-      manifest = m;
-    }
-  } catch { /* static fallback */ }
-  manifestCache = { at: Date.now(), manifest };
-  return manifest;
+export function loadManifest(): Promise<SchemaManifest> {
+  return Promise.resolve(SCHEMA_MANIFEST);
 }
 
 const list = (xs: string[]) => xs.map((x) => `"${x}"`).join(", ");
