@@ -38,6 +38,7 @@ struct GarageView: View {
     @State private var openRoute: GarageRoute?
     @State private var addingCar = false
     @StateObject private var activity = GarageActivityStore()
+    @State private var openReads = OpenReads()
     @State private var liveByVehicle: [String: LiveListing] = [:]
     @Environment(\.scenePhase) private var scenePhase
 
@@ -114,9 +115,12 @@ struct GarageView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Year, make or model")
         .refreshable { await load() }
-        .task(id: userId) { await load() }
+        .task(id: userId) {
+            openReads.started()
+            await load()
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshActivity() }
+            if openReads.shouldRead(on: phase) { refreshActivity() }
         }
         .navigationDestination(item: $openRoute) { route in
             VehicleDetailView(vehicleId: route.id, embedInNavigationStack: false)

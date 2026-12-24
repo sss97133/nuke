@@ -43,6 +43,7 @@ struct NukeCaptureApp: App {
     /// Flipped by IgnitionEngine when the first-run sequence completes.
     @AppStorage(IgnitionEngine.completeKey) private var ignitionComplete = false
     @ObservedObject private var sharing = PhotoSharing.shared
+    @State private var openReads = OpenReads()
     /// The constellation's Explore path — the app without auth (read-only
     /// Map + profile search). Cleared by the Profile tab's Sign In door.
     @AppStorage("exploreMode") private var exploreMode = false
@@ -270,11 +271,12 @@ struct NukeCaptureApp: App {
             // Fixture runs (UI tests) start no sync, photo-library or background work.
             if FixtureBackend.isActive { return }
             #endif
+            let returned = openReads.shouldRead(on: phase)
             switch phase {
             case .active:
                 // Back from Settings with the grant now on? Re-arm ignition
                 // (retryAfterSettings no-ops unless phase == .denied).
-                if session.isSignedIn { Task { await sharing.refresh() } }
+                if session.isSignedIn, returned { Task { await sharing.refresh() } }
                 if session.isSignedIn, !ignitionComplete, sharing.state == .library {
                     Task { await IgnitionEngine.shared.retryAfterSettings() }
                 }
@@ -405,6 +407,12 @@ struct NukeCaptureApp: App {
                 } else {
                     SignInView()
                 }
+        }
+        // Ask on every open: the stored answer drew the first screen, and the person may have changed it elsewhere.
+        .task(id: session.viewerId) {
+            guard session.viewerId != nil else { return }
+            openReads.started()
+            await sharing.refresh()
         }
         // Signed in by any route (Apple, email, a restored session) means the welcome is done;
         // signing out later lands on SignInView, not the tour.
