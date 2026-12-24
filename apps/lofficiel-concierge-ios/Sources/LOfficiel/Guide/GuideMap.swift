@@ -428,7 +428,10 @@ struct GuideMap: View {
     }
 
     private func chart(topInset:CGFloat) -> some View {
-        let focus = active
+        // Only a place someone asked for is marked and given room for its
+        // name. The first listing of the day is not a choice: reserving its
+        // label here once folded the whole island into one number.
+        let focus = kind == nil && (selection != nil || focusedVisit) ? active:nil
         let groups = GuidePinGroup.layout(hasFrame ? visiblePlaces:places,projected:compareAll ? [:]:points,focus:focus?.place.id)
         return Group {
             Map(position:$camera,interactionModes:[.pan,.zoom,.rotate]) {
@@ -466,7 +469,7 @@ struct GuideMap: View {
                                 // Leave the active dot visible when a full wordmark
                                 // would run underneath the calendar or search.
                                 let room = (points[place.id]?.y ?? 0) > topInset + (origin == nil ? 190:142)
-                                mapButton(group,event:selected ? (focus ?? first):first,selected:selected,showName:room)
+                                mapButton(group,event:selected ? (focus ?? first):first,selected:selected,showName:room && (selected || group.roomy))
                             }.annotationTitles(.hidden)
                         }
                     }

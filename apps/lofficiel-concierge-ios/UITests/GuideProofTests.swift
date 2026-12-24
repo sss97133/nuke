@@ -443,7 +443,7 @@ final class GuideProofTests: XCTestCase {
             app.swipeUp(velocity:.slow)
         }
         XCTAssertTrue(app.frame.contains(clock.frame) && clock.isHittable)
-        XCTAssertTrue(doors.exists && clock.label.contains("Set time unconfirmed"))
+        XCTAssertTrue(doors.exists && clock.label.contains("Doors in"))
         XCTAssertGreaterThan(clock.frame.minY,doors.frame.maxY)
         capture("Large type and set time")
     }
@@ -518,7 +518,7 @@ final class GuideProofTests: XCTestCase {
         capture("Artist in landscape")
         XCTAssertTrue(app.frame.width > app.frame.height)
         XCTAssertTrue(clock.waitForExistence(timeout:4))
-        XCTAssertTrue(clock.label.contains("Today"))
+        XCTAssertTrue(clock.label.contains("Doors in"))
         XCTAssertLessThan(image.frame.maxX,clock.frame.minX)
         assertArtistTimingAboveActions()
     }
@@ -878,17 +878,17 @@ final class GuideProofTests: XCTestCase {
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
         app.launch()
         let scope = app.buttons["map.scope"].firstMatch
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 4 places on map",timeout:6))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 9 places on map",timeout:6))
         let lunch = app.buttons["Open Christmas lunch"].firstMatch
         XCTAssertTrue(lunch.wait(for:\.isHittable,toEqual:true,timeout:4))
         capture("Christmas on the map")
         scope.tap()
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 4 places on map",timeout:5))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 9 places on map",timeout:5))
         capture("Christmas expanded")
         XCTAssertTrue(app.buttons["map.programme"].firstMatch.waitForExistence(timeout:4))
         XCTAssertTrue(app.buttons["map.programme"].firstMatch.label.contains("1 without a pin"))
         scope.tap()
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 4 places on map",timeout:4))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 9 places on map",timeout:4))
         lunch.tap()
         XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:6))
         XCTAssertTrue(app.buttons["event.map"].firstMatch.label.contains("Nikki Beach"))
@@ -957,13 +957,24 @@ final class GuideProofTests: XCTestCase {
         capture("Hulls up close")
     }
 
+    func testTheIslandIsNotOneNumber() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launch()
+        let marks = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@ OR identifier BEGINSWITH %@","map.group.","map.mark."))
+        let apart = expectation(for:NSPredicate(format:"count >= 3"),evaluatedWith:marks)
+        wait(for:[apart],timeout:10)
+        capture("New Year across the island")
+    }
+
     func testNewYearMapSeparatesListingsFromPlaces() {
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
         app.launch()
         XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,
-             toEqual:"Expand list, New Year’s Eve, 13 places on map · 14 listings",timeout:6))
-        capture("Thirteen places and fourteen listings")
+             toEqual:"Expand list, New Year’s Eve, 22 places on map · 23 listings",timeout:6))
+        capture("New Year places and listings")
     }
 
     func testHarbourMapStaysLocalAndReturnsToTheEvent() {
