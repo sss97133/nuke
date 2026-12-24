@@ -95,6 +95,7 @@ struct IslandEdition: Decodable, Equatable {
         let orgId, address: String?
         let latitude, longitude: Double?
         let photo, mapSource: URL?
+        let instagram: String?
         var usesOpenStreetMap: Bool { mapSource?.host == "www.openstreetmap.org" }
     }
 
@@ -103,10 +104,19 @@ struct IslandEdition: Decodable, Equatable {
         let instagram, detail: String?
         let day, checked: String?
         let source, menu: URL?
-        var profile: URL? {
-            guard let instagram, instagram.range(of:"^(?!.*\\.\\.)(?!\\.)(?!.*\\.$)[a-zA-Z0-9._]{1,30}$",options:.regularExpression) != nil else { return nil }
-            return URL(string:"https://www.instagram.com/" + instagram + "/")
-        }
+        var profile: URL? { IslandEdition.instagram(instagram) }
+    }
+
+    /// A named performer. The follower count only orders the biggest names.
+    struct Artist: Decodable, Hashable {
+        let name: String
+        let instagram: String?
+        let followers: Int?
+    }
+
+    static func instagram(_ handle: String?) -> URL? {
+        guard let handle, handle.range(of:"^(?!.*\\.\\.)(?!\\.)(?!.*\\.$)[a-zA-Z0-9._]{1,30}$",options:.regularExpression) != nil else { return nil }
+        return URL(string:"https://www.instagram.com/" + handle + "/")
     }
 
     struct RestaurantMenu: Decodable, Hashable {
@@ -123,6 +133,7 @@ struct IslandEdition: Decodable, Equatable {
         var host: PublicHost?
         var menu: RestaurantMenu?
         let notes: [PublicHost]?
+        let artists: [Artist]?
         let days, tags: [String]
         let start, end, series, basis, breakStart, breakEnd, check, checked: String?
         let steps: [[String]]?
@@ -252,6 +263,44 @@ struct IslandEdition: Decodable, Equatable {
                 return GuideEvent(day:day,programme:listing,place:venue)
             }
         }.sorted { ($0.day, $0.sortKey, $0.id) < ($1.day, $1.sortKey, $1.id) }
+    }
+}
+
+/// A public Instagram profile shown beside a listing.
+struct GuideProfile: Hashable, Identifiable {
+    let name, handle: String
+    let url: URL
+    var id: String { handle.lowercased() }
+}
+
+extension GuideEvent {
+    var headliner: IslandEdition.Artist? {
+        (programme.artists ?? []).filter { ($0.followers ?? 0) > 0 }.max { $0.followers! < $1.followers! }
+    }
+    /// A dinner or gala title can leave out its headline act.
+    var unnamedAct: String? {
+        guard let name = headliner?.name else { return nil }
+        return [programme.title,programme.series].compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(name) } ? nil : name
+    }
+    /// Performers, then the venue. The host has its own link.
+    var profiles: [GuideProfile] {
+        var seen = Set([programme.host?.instagram?.lowercased()].compactMap { $0 })
+        return ((programme.artists ?? []).map { ($0.name,$0.instagram) } + [(place.name,place.instagram)]).compactMap { name, handle in
+            guard let handle, let url = IslandEdition.instagram(handle), seen.insert(handle.lowercased()).inserted else { return nil }
+            return GuideProfile(name:name,handle:handle,url:url)
+        }
+    }
+    /// The best-known artists in the coming week, one night each, in date order.
+    static func biggest(_ events: [GuideEvent], after day: String, now: Date, count: Int = 6, days: Int = 9) -> [GuideEvent] {
+        let last = IslandDay.shift(day,days-1)
+        let ranked = events.filter { $0.day > day && $0.day <= last && $0.headliner != nil && !$0.finished(now) }.sorted { a, b in
+            let x = a.headliner?.followers ?? 0, y = b.headliner?.followers ?? 0
+            let p = a.programme.basis == "reported", q = b.programme.basis == "reported"
+            return x != y ? x > y : p != q ? q : (a.day,a.sortKey,a.id) < (b.day,b.sortKey,b.id)
+        }
+        var names = Set<String>()
+        return ranked.filter { names.insert($0.headliner?.name ?? "").inserted }.prefix(count)
+            .sorted { ($0.day,$0.sortKey,$0.id) < ($1.day,$1.sortKey,$1.id) }
     }
 }
 

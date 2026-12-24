@@ -144,6 +144,7 @@ import Foundation
             precondition((try? IslandEdition.decode(data)) == nil)
         }
         precondition((try? IslandEdition.decode(Data(insecure.utf8))) == nil)
+        try checkNames()
         print("PASS • \(rows.count) dates across \(e.programmes.count) programmes • schedule, fit, bounds, local time, provenance, receipt recovery")
     }
 
@@ -295,5 +296,34 @@ import Foundation
         precondition(restored.serverUpdatedAt == nil && restored.apply(confirmed) && restored == recovered)
         let saved = try JSONDecoder().decode(IslandRequest.self,from:JSONEncoder().encode(restored))
         precondition(saved == recovered)
+    }
+
+    /// The download names performers and venue profiles; older documents do not.
+    static func checkNames() throws {
+        var raw = try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:"Resources/IslandEdition.json"))) as! [String:Any]
+        func listing(_ id: String, _ title: String, _ day: String, _ artists: [[String:Any]]) -> [String:Any] {
+            ["id":id,"venue":"gyp","title":title,"days":[day],"period":"evening","tags":["music"],"description":"Test",
+             "source":"https://example.com/","start":"20:00","artists":artists]
+        }
+        raw["places"] = (raw["places"] as! [[String:Any]]).map { place in
+            var place = place
+            if place["id"] as? String == "gyp" { place["instagram"] = "gypsea_stbarth" }
+            return place
+        }
+        raw["programmes"] = [
+            listing("gala","Gala","2026-12-27",[["name":"Small","instagram":"small","followers":10],["name":"Star","instagram":"star","followers":900]]),
+            listing("again","Star again","2026-12-28",[["name":"Star","instagram":"star","followers":900]]),
+            listing("later","Mid","2026-12-26",[["name":"Mid","followers":500]]),
+            listing("tonight","Tonight","2026-12-24",[["name":"Huge","followers":9999]]),
+            listing("bad","Bad link","2026-12-29",[["name":"Bad","instagram":"no spaces/allowed"]])
+        ]
+        let events = try IslandEdition.decode(JSONSerialization.data(withJSONObject:raw)).occurrences
+        let now = IslandDay.clock("2026-12-24","18:00")!
+        let names = GuideEvent.biggest(events,after:"2026-12-24",now:now)
+        precondition(names.map(\.id) == ["later@2026-12-26","gala@2026-12-27"])
+        precondition(names[1].unnamedAct == "Star" && names[0].unnamedAct == nil)
+        precondition(GuideEvent.biggest(events,after:"2026-12-24",now:now,count:1).map(\.id) == ["gala@2026-12-27"])
+        precondition(names[1].profiles.map(\.handle) == ["small","star","gypsea_stbarth"])
+        precondition(events.first { $0.programme.id == "bad" }!.profiles.map(\.handle) == ["gypsea_stbarth"])
     }
 }

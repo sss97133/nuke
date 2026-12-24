@@ -559,6 +559,17 @@ struct GuideDayView: View {
                 }
                 GuideList(events:section.events,pick:pick)
             }
+            let names = store.biggestNames
+            if !names.isEmpty {
+                Eyebrow("Biggest names this week").padding(.top,26).padding(.bottom,13)
+                    .accessibilityIdentifier("guide.names")
+                Divider()
+                ForEach(names) { event in
+                    GuideRow(event:event,scope:"guide.name.",dated:true,act:event.unnamedAct) { store.follow(.event(event.id,.guide)) }
+                    Divider()
+                }
+                Text("Chosen by the artists’ public following").font(.caption).foregroundStyle(.secondary).padding(.vertical,12)
+            }
             if !board.earlier.isEmpty {
                 DisclosureGroup(isExpanded:$showEarlier) {
                     GuideList(events:board.earlier.reversed())
@@ -678,6 +689,7 @@ struct GuideRow: View {
     let event: GuideEvent
     var scope = "guide.row."
     var dated = false
+    var act: String?
     var reason: String?
     var source: GuideSurface = .guide
     @ScaledMetric(relativeTo:.caption2) private var timeWidth:CGFloat = 65
@@ -701,7 +713,7 @@ struct GuideRow: View {
                 .font(.footnote).foregroundStyle(Color.primary.opacity(0.78)).fixedSize(horizontal:false,vertical:true)
             if !terms.isEmpty { Text(terms.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary) }
         } else {
-            Text(event.subtitle).font(.footnote).foregroundStyle(.secondary)
+            Text([act,event.subtitle].compactMap { $0 }.joined(separator:"  ·  ")).font(.footnote).foregroundStyle(.secondary)
         }
 
     }

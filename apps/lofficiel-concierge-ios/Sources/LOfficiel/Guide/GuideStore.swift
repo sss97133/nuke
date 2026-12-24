@@ -112,6 +112,10 @@ final class GuideStore {
     var dayEvents: [GuideEvent] {
         periodEvents.filter { area.isEmpty || $0.place.area == area }
     }
+    var biggestNames: [GuideEvent] {
+        guard day == today, !eveningOnly, area.isEmpty else { return [] }
+        return GuideEvent.biggest(events,after:day,now:now)
+    }
     var timeline: GuideTimeline { GuideTimeline(dayEvents,day:day,now:now) }
     var mapEvents: [GuideEvent] {
         guard day == today else { return dayEvents }
