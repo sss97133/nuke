@@ -15,6 +15,9 @@ export interface Identity {
 const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const vinKey = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
+/** Make and model as one string, so where a parser cut the name between them does not matter. */
+const wholeName = (i: Identity) => norm(`${i.make} ${i.model}`).replaceAll(' ', '');
+
 /** First model word that carries meaning ("corvette 427/435" -> "corvette"); numbers-only tokens are not a model. */
 function modelWords(model: string): string[] {
   return norm(model).split(' ').filter((w) => w.length > 1 && !/^\d+$/.test(w));
@@ -25,9 +28,11 @@ export function identityConflict(existing: Identity, incoming: Identity): string
   const ev = vinKey(existing.vin);
   const iv = vinKey(incoming.vin);
   if (ev && iv && ev !== iv) return `vin ${ev} vs ${iv}`;
-  if (existing.make && incoming.make && norm(existing.make) !== norm(incoming.make)) return `make ${norm(existing.make)} vs ${norm(incoming.make)}`;
+  // One name split in two places ("Willys" + "Overland Jeepster", "Willys-Overland" + "Jeepster") is one name.
+  const sameName = Boolean(existing.make && existing.model && incoming.make && incoming.model) && wholeName(existing) === wholeName(incoming);
+  if (!sameName && existing.make && incoming.make && norm(existing.make) !== norm(incoming.make)) return `make ${norm(existing.make)} vs ${norm(incoming.make)}`;
   if (existing.year && incoming.year && Math.abs(Number(existing.year) - Number(incoming.year)) > 1) return `year ${existing.year} vs ${incoming.year}`;
-  if (existing.model && incoming.model) {
+  if (!sameName && existing.model && incoming.model) {
     const a = modelWords(existing.model);
     const b = modelWords(incoming.model);
     // Different when both name a model and share no word ("custom sport truck" vs "corvette 427/435").
