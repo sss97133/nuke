@@ -103,8 +103,8 @@ struct TonightList: View {
 
     /// One calendar read for each service, with its own observation time.
     private var restaurants: [VenueNight] {
-        live.venues.filter { $0.date == IslandDay.key(.now) }.sorted {
-            if $0.venue == $1.venue { return ($0.shift ?? "") < ($1.shift ?? "") }
+        live.tables(.now).sorted {
+            if $0.venue == $1.venue { return ($0.meal ?? "") < ($1.meal ?? "") }
             return $0.venue.localizedStandardCompare($1.venue) == .orderedAscending
         }
     }
@@ -115,8 +115,14 @@ struct TonightList: View {
 
     var body: some View {
         if restaurants.isEmpty && live.tonight.isEmpty && events.isEmpty {
-            ContentUnavailableView("Nothing read for tonight yet", systemImage: "moon.stars",
-                                   description: Text("Restaurant tables are read at 16:00; parties as they are announced."))
+            let failed = live.failures["pulse"] != nil || live.failures["venues"] != nil
+            ContentUnavailableView {
+                Text(failed ? "Tonight’s list didn’t load" : "Nothing listed for tonight yet")
+            } description: {
+                Text(failed ? "Check your connection." : "Restaurants are checked at 16:00. Parties appear as they’re announced.")
+            } actions: {
+                if failed { Button("Try again") { Task { await live.refreshAll() } }.buttonStyle(.glass) }
+            }
         } else {
             List {
                 let parties = live.tonight.filter { !$0.isNotice }
@@ -143,9 +149,9 @@ struct TonightList: View {
                             }
                         }
                     } header: {
-                        Text("Restaurant calendars")
+                        Text("Tables tonight")
                     } footer: {
-                        Text("A public time slot can disappear or be for another service or party size. Check directly with the restaurant.")
+                        Text(VenueNight.caution)
                     }
                 }
                 let notices = live.tonight.filter(\.isNotice)
@@ -216,21 +222,20 @@ struct VenueRow: View {
     let name: String
     let area: String?
     let night: VenueNight
-    private var tint: Color { night.reading == "By request" ? Color.orange : .secondary }
+    private var tint: Color { night.table == .request ? Color.orange : .secondary }
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "fork.knife").foregroundStyle(tint).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.subheadline.weight(.semibold))
-                Text([area, night.shift?.capitalized, night.platform].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                let detail = [area, night.meal].compactMap { $0 }.joined(separator: " · ")
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
             VStack(alignment:.trailing,spacing:4) {
                 Text(night.reading).font(.footnote.weight(.semibold))
                 Text(night.readTime(.now)).font(.caption2).foregroundStyle(.secondary)
-                if !night.readToday(.now) { Text("Recheck").font(.caption) }
-            }
+            }.multilineTextAlignment(.trailing)
         }
         .contentShape(Rectangle())
     }

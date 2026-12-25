@@ -56,6 +56,46 @@ final class FindTests: XCTestCase {
         capture("place page")
     }
 
+    /// The page says when the restaurants were read, and never that a table is there now.
+    func testTonightsTables() throws {
+        launch()
+        let tables = app.buttons["kind.tables"].firstMatch
+        try XCTSkipUnless(tables.waitForExistence(timeout: 10), "No restaurant was read for tonight")
+        reach(tables)
+        tables.tap()
+        XCTAssertTrue(app.navigationBars["Tables tonight"].waitForExistence(timeout: 5))
+        let checked = app.staticTexts["tables.checked"].firstMatch
+        XCTAssertTrue(checked.waitForExistence(timeout: 8))
+        XCTAssertTrue(checked.label.hasPrefix("Checked "), checked.label)
+        let groups = ["Had a table when checked", "By request", "Full when checked"]
+        XCTAssertTrue(groups.contains { app.staticTexts[$0.uppercased()].firstMatch.exists })
+        for word in ["Recheck", "sevenrooms", "zenchef", "Table available"] {
+            XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", word)).firstMatch.exists, word)
+        }
+        capture("tables tonight")
+        buttons("tables.row.").firstMatch.tap()
+        XCTAssertTrue(title().waitForExistence(timeout: 5))
+        reach(app.staticTexts["place.tables"].firstMatch)
+        capture("tables on the place page")
+    }
+
+    /// A few openings stand above the restaurants, or none do when nothing was open.
+    func testEatAndDrinkLeadsToTonightsTables() throws {
+        launch()
+        let kind = app.buttons["kind.restaurant"].firstMatch
+        XCTAssertTrue(kind.waitForExistence(timeout: 6))
+        reach(kind)
+        kind.tap()
+        XCTAssertTrue(app.navigationBars["Eat & drink"].waitForExistence(timeout: 5))
+        let all = app.buttons["browse.tables"].firstMatch
+        try XCTSkipUnless(all.waitForExistence(timeout: 8), "No restaurant had a table when checked")
+        XCTAssertLessThanOrEqual(buttons("tables.row.").count, 5)
+        capture("eat and drink")
+        reach(all)
+        all.tap()
+        XCTAssertTrue(app.navigationBars["Tables tonight"].waitForExistence(timeout: 5))
+    }
+
     func testABeachTakesNoRequest() throws {
         launch()
         let beaches = app.buttons["kind.beach"].firstMatch
