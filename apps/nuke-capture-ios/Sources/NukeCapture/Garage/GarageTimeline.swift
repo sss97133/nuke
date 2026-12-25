@@ -241,11 +241,15 @@ enum GarageCardText {
     /// What the record says the car is to the account, in the card's words.
     static func relationship(_ v: GarageVehicle) -> String {
         let head: String
+        var detail = v.relationshipDetail
         switch v.relationship {
         case "profile_record": head = "Added by you"
+        case _ where GarageRelation.isReported(v):
+            head = GarageRelation.line(v)
+            if v.relationshipStatement?.saysMine == true { detail = nil }   // it would say the same thing again
         default: head = v.relationshipLabel
         }
-        return [head, v.relationshipDetail].compactMap { $0 }.joined(separator: " · ")
+        return [head, detail].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The lane's items, most important first: relationship, activity, then the profile strip's facets.

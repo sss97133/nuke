@@ -235,4 +235,15 @@ extension ReadFailure {
         guard let code = (error as? URLError)?.code else { return false }
         return [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(code)
     }
+
+    /// What went wrong and what to do about it: no codes, and none of the server's own words.
+    nonisolated static func plain(_ error: Error) -> String {
+        if isOffline(error) { return "No connection." }
+        if (error as? URLError)?.code == .timedOut || (error as? PostgrestError)?.code == "57014" {
+            return "Nuke took too long to answer. Try again."
+        }
+        if SupabaseService.isAuthFailure(error) { return "Nuke needs you to sign in again." }
+        if error is DecodingError { return "This needs a newer version of the app." }
+        return "Nuke couldn't answer. Try again."
+    }
 }

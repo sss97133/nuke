@@ -170,6 +170,32 @@ final class GarageTests: XCTestCase {
         XCTAssertTrue(shows(OwnGarage(vehicles: try garage(), unresolved: []), .loading))
     }
 
+    /// "This is my car" about a car Nuke already held: the garage knows it only by that statement.
+    func testACarYouSaidIsYoursReadsAsReportedAndNeverOwned() throws {
+        let statement = """
+        [{"id":"c9","vehicle_id":"00000000-0000-4000-8000-000000000009",
+          "correction":{"relationship":{"roles":["owner_current"],"ownership_denied":false,"title_status":"unknown",
+                                        "disputed":false,"start_date":null,"end_date":null}},
+          "observed_at":"2026-12-25T00:00:00+00:00","cover_image_url":null}]
+        """
+        func car(_ json: String) throws -> GarageVehicle {
+            let said = try JSONDecoder().decode([GarageOwnerCorrection].self, from: Data(json.utf8))
+            let record = GarageReaders.Metadata(id: "00000000-0000-4000-8000-000000000009", year: 1972, make: "Fixture", model: "Wagon",
+                                                normalized_model: nil, trim: nil, vin: nil, primary_image_url: nil, image_count: nil)
+            return try XCTUnwrap(GarageVehicle.applying(said, to: GarageReaders.merging([record], into: [])).first)
+        }
+        let mine = try car(statement)
+        XCTAssertFalse(GarageRelation.isOwned(mine))
+        XCTAssertEqual(GarageRelation.line(mine), "Reported owner")
+        XCTAssertEqual(GarageCardText.relationship(mine), "Reported owner", "said once, not again as a statement")
+        XCTAssertEqual(GarageSections([mine]).parts, "1 reported as yours")
+        XCTAssertEqual(GarageRelation.postEntry(mine, signedIn: true), .inspect)
+
+        let disputed = try car(statement.replacingOccurrences(of: "\"disputed\":false", with: "\"disputed\":true"))
+        XCTAssertFalse(GarageRelation.isReported(disputed))
+        XCTAssertEqual(GarageSections([disputed]).parts, "1 other interest")
+    }
+
     /// A car the account typed in: the server says "profile_record" today and "owner_reported" once it reads the report.
     func testACarYouAddedIsSaidAsYoursToReportAndNeverOwned() throws {
         func added(_ relationship: String) -> GarageVehicle {

@@ -187,6 +187,27 @@ final class StartCarTests: XCTestCase {
         }
     }
 
+    /// record_garage_owner_correction refuses a statement with a key missing or a date that isn't a day or null.
+    func testThisIsMyCarSendsOneWholeStatement() throws {
+        func sent(replacing earlier: String?) throws -> [String: Any] {
+            let claim = StartCar.OwnerClaim(p_user_id: "u", p_vehicle_id: "v", p_request_id: "r", p_supersedes: earlier)
+            let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(claim))
+            return try XCTUnwrap(json as? [String: Any])
+        }
+        let first = try sent(replacing: nil)
+        XCTAssertEqual(Set(first.keys), ["p_user_id", "p_vehicle_id", "p_request_id", "p_source_excerpt", "p_correction"])
+        XCTAssertEqual(first["p_source_excerpt"] as? String, "This is my car")
+        let correction = try XCTUnwrap(first["p_correction"] as? [String: Any])
+        XCTAssertEqual(correction.count, 1)
+        let said = try XCTUnwrap(correction["relationship"] as? [String: Any])
+        XCTAssertEqual(Set(said.keys), ["roles", "ownership_denied", "title_status", "disputed", "start_date", "end_date"])
+        XCTAssertEqual(said["roles"] as? [String], ["owner_current"])
+        XCTAssertEqual(said["title_status"] as? String, "unknown", "saying it is theirs is not a title")
+        XCTAssertTrue(said["start_date"] is NSNull)
+        XCTAssertTrue(said["end_date"] is NSNull)
+        XCTAssertEqual(try sent(replacing: "earlier")["p_supersedes"] as? String, "earlier")
+    }
+
     private func photo(_ type: UTType) throws -> Data {
         let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))

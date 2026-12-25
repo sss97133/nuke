@@ -10,7 +10,13 @@ import Foundation
 enum GarageRelation {
     static func isOwned(_ v: GarageVehicle) -> Bool { v.relationship == "owner" }
 
+    /// Theirs by their own word: a car they reported, or one the garage knows only because they said "This is my car".
+    static func isReported(_ v: GarageVehicle) -> Bool {
+        v.relationship == "owner_reported" || (v.relationship == "relationship_review" && v.relationshipStatement?.saysMine == true)
+    }
+
     static func line(_ v: GarageVehicle) -> String {
+        if isReported(v) { return "Reported owner" }
         switch v.relationship {
         case "owner": return "Owned"
         case "previously_owned": return "Previously owned"
@@ -24,6 +30,13 @@ enum GarageRelation {
     /// What the vehicle's Work card offers before its reader states vehicle_access.
     static func postEntry(_ v: GarageVehicle, signedIn: Bool) -> VehicleWorkCard.PostEntry {
         VehicleWorkSection.postEntry(signedIn: signedIn, ownerContext: isOwned(v), jobs: .loading)
+    }
+}
+
+extension GarageRelationshipStatement {
+    /// "This is my car", with nothing in the same statement against it.
+    var saysMine: Bool {
+        roles == ["owner_current"] && !ownership_denied && !disputed && ["unknown", "reported_in_name"].contains(title_status)
     }
 }
 
@@ -86,9 +99,10 @@ struct GarageSections {
     /// "6 owned · 7 previously owned · 117 contributed"; zero parts are left out. A car the account typed in is said
     /// as that, never counted as owned.
     var parts: String {
-        func count(_ relationship: String) -> Int { other.first { $0.relationship == relationship }?.vehicles.count ?? 0 }
-        let reported = count("owner_reported"), added = count("profile_record")
-        let otherCount = other.reduce(0) { $0 + $1.vehicles.count } - reported - added + ownedWithoutTitle
+        let interests = other.flatMap(\.vehicles)
+        let reported = interests.filter(GarageRelation.isReported).count
+        let added = interests.filter { $0.relationship == "profile_record" }.count
+        let otherCount = interests.count - reported - added + ownedWithoutTitle
         let said: [String?] = [
             ownedCount > 0 ? "\(ownedCount.formatted()) owned" : nil,
             reported > 0 ? "\(reported.formatted()) reported as yours" : nil,

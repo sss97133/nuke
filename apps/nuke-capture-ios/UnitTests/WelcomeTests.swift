@@ -129,6 +129,9 @@ final class WelcomeCopyTests: XCTestCase {
         XCTAssertTrue(ReadFailure.isOffline(URLError(.networkConnectionLost)))
         XCTAssertFalse(ReadFailure.isOffline(URLError(.timedOut)))
         XCTAssertFalse(ReadFailure.isOffline(URLError(.badServerResponse)))
+        XCTAssertEqual(ReadFailure.plain(URLError(.notConnectedToInternet)), "No connection.")
+        XCTAssertEqual(ReadFailure.plain(URLError(.timedOut)), "Nuke took too long to answer. Try again.")
+        XCTAssertEqual(ReadFailure.plain(URLError(.badServerResponse)), "Nuke couldn't answer. Try again.", "no code on screen")
     }
 
     func testPhotoPickSpreadsAcrossMakesAndSkipsMissingOrRepeatedPhotos() {
