@@ -1,59 +1,53 @@
-// Inquiry.swift — intent capture routed to a human. Used from the dock (piece /
-// brand / ad) and the boutique (a product). ONE ask, zero forms: identity is the
-// device (`MagazineService.clientId`), so there is NO contact field — asking for
-// email/phone was the lead-gen cruft the owner wanted gone. POSTs /api/mag/inquire.
-// No price/availability invented — a quiet request to a person, never a checkout.
+// Inquiry.swift — one line to the house about a piece, a brand, an advertisement or
+// a shop's product. ONE ask: identity is the device, so there is NO contact field —
+// asking for email/phone was the lead-gen cruft the owner wanted gone. It goes through
+// RequestStore like every request, so the answer shows in Requests.
+// No price/availability invented, never a checkout.
 
 import SwiftUI
 
 struct InquiryForm: View {
-    let subjectKind: String        // "piece" | "brand" | "ad" | "product"
+    let subjectKind: String        // "piece" | "brand" | "ad" | "product" | "shop"
     let subject: String
     let slug: String
     let page: Int
+    /// The exact item: product, shop, price and currency as shown, magazine piece.
+    var context: [String: String] = [:]
 
     @State private var message = ""
     @State private var sending = false
-    @State private var sent = false
-    @State private var sendFailed = false
+    @State private var sent: UUID?
+    @State private var store = RequestStore.shared
 
-    private var canSend: Bool { !sending && !message.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var line: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSend: Bool { !sending && !line.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Tell the house what you’re after — someone will reach out. No checkout, no obligation.")
-                .font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
-
-            if sent {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.roomRed)
-                    Text("With the house — follow it in Requests.").font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
-                }
-                .frame(maxWidth: .infinity, minHeight: 60)
+            if let asked = store.requests.first(where: { $0.id == sent }) {
+                RequestSummary(request: asked).foregroundStyle(Color.roomInk)
             } else {
-                field("Your request", text: $message, axis: .vertical)
-                // The app's one revenue action must never fail silently
-                // (audit major #1: the catch was only a haptic).
-                if sendFailed {
-                    Text("The house didn't receive it — try again.")
-                        .font(.avenir(12)).foregroundStyle(Color.roomRed)
-                }
+                Text(store.promise)
+                    .font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
+                field(subjectKind == "product" ? "Size, colour, anything else" : "Your request", text: $message, axis: .vertical)
                 // A quiet, right-set send — the house, not a lead-gen slab.
                 HStack {
                     Spacer()
                     Button { send() } label: {
                         Group {
                             if sending { ProgressView().tint(Color.roomRed) }
-                            else { Text("Send to the house").font(.avenir(14, .semibold)) }
+                            else { Text(store.sendLabel).font(.avenir(14, .semibold)) }
                         }
                         .foregroundStyle(canSend ? Color.roomRed : Color.roomInkFaint)
-                        .padding(.vertical, 9).padding(.horizontal, 18)
+                        .padding(.horizontal, 18).frame(minHeight: 44)
                         .overlay(Capsule().stroke(canSend ? Color.roomRed.opacity(0.55) : Color.roomHairline, lineWidth: 1))
                     }
                     .buttonStyle(.plain).disabled(!canSend)
+                    .accessibilityIdentifier("inquiry.send")
                 }
             }
         }
+        .task { await store.askHouse() }
     }
 
     private func field(_ label: String, text: Binding<String>, axis: Axis) -> some View {
@@ -64,22 +58,29 @@ struct InquiryForm: View {
                 .lineLimit(axis == .vertical ? 6 : 1)
                 .padding(10)
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.roomHairline, lineWidth: 1))
+                .accessibilityLabel(label)
         }
     }
+
+    /// A shop's product as the guest sees it. What the shop doesn't give stays out.
+    static func item(_ product: String?, shop: String, price: Double?, currency: String?) -> [String: String] {
+        var item = ["unit": "org:\(shop)", "org_id": shop]
+        item["product_id"] = product
+        if let price, price > 0 {
+            item["price"] = price == price.rounded() ? String(Int(price)) : String(price)
+            item["currency"] = currency
+        }
+        return item
+    }
+
     private func send() {
         sending = true
+        let note = String(line.prefix(600))
+        var asked = ["slug": slug, "page": String(page), "unit": "\(subjectKind):\(subject)", "note": note]
+        asked.merge(context) { _, exact in exact }
+        let saving = store.saves
         Task {
-            do {
-                // Same instant-commit path as the island: remembered on the phone
-                // first, so it shows in the Requests tray with its status (nav
-                // audit trap M2: inquiries used to vanish after "sent").
-                let r = await RequestStore.shared.commit(
-                    kind: subjectKind, subject: subject,
-                    context: ["slug": slug, "page": String(page), "unit": "\(subjectKind):\(subject)"],
-                    message: message)
-                if r.status == "unsent" { throw URLError(.cannotConnectToHost) }
-                sent = true; sendFailed = false
-            } catch { sendFailed = true }
+            sent = await store.commit(kind: subjectKind, subject: subject, context: asked, message: note, saving: saving).id
             sending = false
         }
     }

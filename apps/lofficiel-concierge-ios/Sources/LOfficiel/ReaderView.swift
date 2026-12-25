@@ -653,7 +653,7 @@ struct ReaderView: View {
         switch route {
         case .index(let part): return "Index · " + part.rawValue
         case .entity(let kind,_): return kind == "brand" ? "Brand" : "People"
-        case .inquiry: return "Concierge"
+        case .inquiry: return "Ask the house"
         case .piece: return "Fashion credit"
         case .story: return "Story"
         case .cover: return "Cover"

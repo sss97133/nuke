@@ -21,7 +21,8 @@ enum DockRoute: Hashable {
     case cover
     case entity(kind: String, name: String)     // "brand" | "person"
     case piece(MagazineService.GarmentCredit)
-    case inquiry(kind: String, subject: String, page:Int? = nil) // "piece" | "brand" | "ad"
+    // "piece" | "brand" | "ad" | "shop"; context names the exact item
+    case inquiry(kind: String, subject: String, page:Int? = nil, context: [String: String] = [:])
 
     var key: String {
         switch self {
@@ -29,7 +30,7 @@ enum DockRoute: Hashable {
         case .spread: return "spread"; case .story: return "story"; case .cover: return "cover"
         case .entity(let k, let n): return "entity:\(k):\(n)"
         case .piece(let c): return "piece:\(c.id)"
-        case .inquiry(let k, let s, let p): return "inq:\(k):\(s):\(p ?? 0)"
+        case .inquiry(let k, let s, let p, _): return "inq:\(k):\(s):\(p ?? 0)"
         }
     }
 }
@@ -344,7 +345,7 @@ struct AnalystDock: View {
         case .cover:  return "The cover"
         case .entity(let kind, _): return kind == "person" ? "Person" : "Brand"
         case .piece:  return "The piece"
-        case .inquiry: return "Talk to the concierge"
+        case .inquiry: return "Ask the house"
         }
     }
 
@@ -362,7 +363,7 @@ struct AnalystDock: View {
         case .cover:  return issue.title
         case .entity(_, let name): return name
         case .piece(let c): return c.creditName
-        case .inquiry(_, let subject, _): return subject
+        case .inquiry(_, let subject, _, _): return subject
         }
     }
     private var storyByline: String? {
@@ -389,9 +390,10 @@ struct AnalystDock: View {
                         onRead: { model.jump(to:c.printedPage,single:true) },
                         onPhoto: { model.jump(to:photo,single:true) },
                         onBrand: { openEntity("brand",c.brand) },
-                        onEnquire: { go(.inquiry(kind:"piece",subject:pieceSubject(c),page:c.printedPage)) },
+                        onEnquire: { go(.inquiry(kind:"piece",subject:pieceSubject(c),page:c.printedPage,context:pieceContext(c))) },
                         onShop: { onOpenBoutique($0.orgId,c.brand ?? "The boutique") })
-        case .inquiry(let kind,let subject,let page): InquiryForm(subjectKind:kind,subject:subject,slug:issue.slug,page:page ?? model.spreadPages.first ?? model.page)
+        case .inquiry(let kind,let subject,let page,let context):
+            InquiryForm(subjectKind:kind,subject:subject,slug:issue.slug,page:page ?? model.spreadPages.first ?? model.page,context:context)
         }
     }
 
@@ -585,7 +587,7 @@ struct AnalystDock: View {
     private func adBody(_ e: MagazineService.PageEntities) -> some View {
         let b = dedupBrands(e.brands)
         if b.isEmpty {
-            emptyLine("Advertisement — brand not identified yet.")
+            emptyLine("We haven’t matched this advertisement to a brand.")
         } else {
             brandPortal(b[0].name)
             if b.count > 1 {
@@ -594,7 +596,7 @@ struct AnalystDock: View {
             if !e.credits.isEmpty { section("The pieces") { pieceRows(e.credits) } }
         }
         // Demoted: a route to a human, not the loudest element on the panel.
-        concierge("Ask the concierge", kind: "ad",
+        concierge("Ask the house", kind: "ad",
                   subject: b.first?.name ?? issue.title, prominence: .secondary)
         adDisclosure
     }
@@ -623,9 +625,6 @@ struct AnalystDock: View {
                             .font(.avenir(11)).monospacedDigit().foregroundStyle(Color.roomInkSoft)
                     } else if adBrandLoading {
                         Text("Reading the archive…").font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
-                    } else {
-                        Text("No archive footprint recorded yet.")
-                            .font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
                     }
                 }
             }
@@ -650,7 +649,7 @@ struct AnalystDock: View {
                         if let c = s.category, !c.isEmpty { detailLine("Category", c.capitalized) }
                         Button { Haptics.select(); openEntity("brand", name) } label: {
                             HStack(spacing: 5) {
-                                Text("Open the full dossier").font(.avenir(12, .medium))
+                                Text("More about \(name)").font(.avenir(12, .medium))
                                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                             }
                             .foregroundStyle(Color.roomRed)
@@ -663,7 +662,7 @@ struct AnalystDock: View {
             }
             if let s, !s.alongside.isEmpty {
                 depthBadge("ad:alongside", "Advertises alongside",
-                           depth: "\(s.alongside.count) \(s.alongside.count == 1 ? "house" : "houses")") {
+                           depth: "\(s.alongside.count) \(s.alongside.count == 1 ? "brand" : "brands")") {
                     flow(s.alongside) { n in
                         Button { Haptics.select(); openEntity("brand", n) } label: { pill(n) }
                             .buttonStyle(.plain)
@@ -686,11 +685,11 @@ struct AnalystDock: View {
                                             .foregroundStyle(Color.roomInkFaint)
                                     }
                                     Spacer(minLength: 6)
-                                    // An un-counted inventory says so — it never
-                                    // renders a 0 as if it were a stock level.
-                                    Text(st.inventory > 0 ? "\(st.inventory) in stock" : "stock not counted")
-                                        .font(.avenir(10)).monospacedDigit()
-                                        .foregroundStyle(Color.roomInkFaint)
+                                    if st.inventory > 0 {
+                                        Text("\(st.inventory) pieces")
+                                            .font(.avenir(10)).monospacedDigit()
+                                            .foregroundStyle(Color.roomInkFaint)
+                                    }
                                 }
                                 .frame(minHeight: 44)                        // HIG 44pt floor
                                 .contentShape(Rectangle())
@@ -740,7 +739,7 @@ struct AnalystDock: View {
                 let ra = Self.roleRank.firstIndex(of: $0) ?? 99, rb = Self.roleRank.firstIndex(of: $1) ?? 99
                 return ra != rb ? ra < rb : $0 < $1
             }
-            Text("The people who made this issue — tap any name for their dossier.")
+            Text("The people who made this issue. Tap a name for more.")
                 .font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
             ForEach(roles, id: \.self) { role in
                 section(roleGroupLabel(role, count: byRole[role]!.count)) {
@@ -773,7 +772,7 @@ struct AnalystDock: View {
         if !faces.isEmpty { FaceStrip(faces:faces,onTap:openFace) }
         if let (story,book) = feature { featureHero(story,in:book) }
         if let p = cover?.production { productionBlock(p) }
-        if !stockists.isEmpty { section("Shop it in St Barth") { stockistCards(stockists) } }
+        if !stockists.isEmpty { section("Shop it in St Barth") { stockistCards(stockists, ask: true) } }
 
         // The star's dossier, INLINE (item d): their pages, roles, and the
         // brands they're photographed in — no "Everything about X" drill hop.
@@ -890,7 +889,7 @@ struct AnalystDock: View {
                 }
             }
             if case .entity(_, let name) = route {
-                concierge("Talk to the concierge about \(name)", kind: "brand", subject: name)
+                concierge("Ask the house about \(name)", kind: "brand", subject: name)
             }
         }
     }
@@ -982,7 +981,7 @@ struct AnalystDock: View {
             }
         }
         // A person who IS a brand (James Perse) keeps the shop path.
-        if includeStockists && !e.stockists.isEmpty { section("Shop it in St Barth") { stockistCards(e.stockists) } }
+        if includeStockists && !e.stockists.isEmpty { section("Shop it in St Barth") { stockistCards(e.stockists, ask: true) } }
     }
 
     /// One issue of the lifetime: cover, title, year, page count. The open
@@ -1062,13 +1061,14 @@ struct AnalystDock: View {
         .accessibilityIdentifier("reader.feature.\(book.slug).\(f.pageStart)")
     }
 
-    private func stockistCards(_ list: [MagazineService.EntitySummary.Stockist]) -> some View {
-        VStack(spacing: 8) { ForEach(list) { s in stockistCard(s) } }
+    /// `ask` offers the house where the page has no Ask of its own.
+    private func stockistCards(_ list: [MagazineService.EntitySummary.Stockist], ask: Bool = false) -> some View {
+        VStack(spacing: 8) { ForEach(list) { s in stockistCard(s, ask: ask) } }
     }
-    private func stockistCard(_ s: MagazineService.EntitySummary.Stockist) -> some View {
+    private func stockistCard(_ s: MagazineService.EntitySummary.Stockist, ask: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(s.boutique).font(.didot(18)).foregroundStyle(Color.roomInk)
-            Text((s.levelLabel + (s.inventory > 0 ? " · \(s.inventory) pieces" : " · catalog arriving")).uppercased())
+            Text((s.levelLabel + (s.inventory > 0 ? " · \(s.inventory) pieces" : " · No online catalogue yet")).uppercased())
                 .font(.avenir(9, .medium)).kerning(1).foregroundStyle(Color.roomInkFaint)
             if s.shoppable, let org = s.orgId {
                 Button { Haptics.select(); onOpenBoutique(org, s.boutique) } label: {
@@ -1078,9 +1078,9 @@ struct AnalystDock: View {
                         .background(Color.roomInk, in: .capsule)
                 }
                 .buttonStyle(.plain).padding(.top, 2)
-            } else {
-                Text("Order or reserve through the L’Officiel concierge.")
-                    .font(.avenir(11)).foregroundStyle(Color.roomInkSoft).padding(.top, 1)
+            } else if ask {
+                concierge("Ask the house about \(s.boutique)", kind: "shop", subject: s.boutique, prominence: .secondary,
+                          context: s.orgId.map { ["unit": "org:\($0)", "org_id": $0] } ?? [:])
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(14)
@@ -1197,8 +1197,8 @@ struct AnalystDock: View {
     enum Prominence { case primary, secondary }
 
     private func concierge(_ label: String, kind: String, subject: String,
-                           prominence: Prominence = .primary) -> some View {
-        Button { Haptics.select(); go(.inquiry(kind: kind, subject: subject)) } label: {
+                           prominence: Prominence = .primary, context: [String: String] = [:]) -> some View {
+        Button { Haptics.select(); go(.inquiry(kind: kind, subject: subject, context: context)) } label: {
             HStack(spacing: 6) {
                 Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 12))
                 Text(label).font(.avenir(12, .medium))
@@ -1386,8 +1386,8 @@ struct AnalystDock: View {
     @ViewBuilder
     private func structuralNote(_ kind: String) -> some View {
         emptyLine(kind == "masthead"
-            ? "The people who made this issue — every credit drills where you stand."
-            : "The issue’s own map — every story is drillable from here.")
+            ? "The people who made this issue."
+            : "The contents of this issue.")
     }
 
     /// The Contents (Sommaire) spread: render the issue's own map — every spine
@@ -1407,7 +1407,7 @@ struct AnalystDock: View {
             structuralNote("toc")   // spine not verified yet — keep the honest note
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                Text("The issue’s own map — tap any story to turn there.")
+                Text("The contents of this issue. Tap a story to go there.")
                     .font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
                     .padding(.bottom, 6)
                 ForEach(entries) { s in tocRow(s) }
@@ -1506,6 +1506,19 @@ struct AnalystDock: View {
     private func pieceSubject(_ c: MagazineService.GarmentCredit) -> String {
         [c.creditName,c.detail,"p. \(c.printedPage)"].compactMap { $0 }.joined(separator:" · ")
     }
+    /// The exact credit. A piece no shop sells names no business.
+    private func pieceContext(_ c: MagazineService.GarmentCredit) -> [String: String] {
+        var asked:[String:String] = [:]
+        if let shop = c.shop.first, Set(c.shop.map(\.orgId)).count == 1 {
+            // Several matches name the shop, not a product nobody chose.
+            asked = c.shop.count == 1
+                ? InquiryForm.item(shop.productId,shop:shop.orgId,price:shop.price,currency:shop.currency)
+                : InquiryForm.item(nil,shop:shop.orgId,price:nil,currency:nil)
+        }
+        asked["guide_key"] = "piece:" + (c.recordID ?? pieceSubject(c))
+        asked["garment_id"] = c.recordID
+        return asked
+    }
 
     // ─── Actions / data ───────────────────────────────────────────────────────
 
@@ -1588,9 +1601,6 @@ private struct PieceDetail: View {
     var onShop: (MagazineService.ShopLink) -> Void = { _ in }
 
     @ObservedObject private var closet = Closet.shared
-    @State private var confirming = false
-    @State private var ordering = false
-    @State private var result: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1615,7 +1625,7 @@ private struct PieceDetail: View {
                 Text(quote).font(.subheadline).foregroundStyle(Color.roomInkSoft)
                     .accessibilityIdentifier("piece.credit")
             } else if credit.imageOnly {
-                Text("Image annotation · p. \(page)").font(.footnote).foregroundStyle(Color.roomInkSoft)
+                Text("Seen in the photograph · p. \(page)").font(.footnote).foregroundStyle(Color.roomInkSoft)
                 // Include the complete short caption as page context. A
                 // shared page never promotes a tag to a verified credit.
                 if let text = pageText?.trimmingCharacters(in:.whitespacesAndNewlines),
@@ -1630,9 +1640,6 @@ private struct PieceDetail: View {
             if let reference = credit.reference {
                 RunwayComparison(reference:reference,issue:issue,page:photograph,onRead:onPhoto)
             } else {
-                Text("No runway match on file.").font(.footnote).foregroundStyle(Color.roomInkSoft)
-            }
-            if credit.reference == nil {
                 Button(action:onPhoto) {
                     CachedAsyncImage(url:MagazineService.pageURL(slug:issue.slug,page:photograph)) { image in
                         image.resizable().scaledToFit()
@@ -1653,11 +1660,10 @@ private struct PieceDetail: View {
             if MagazineService.canCompare(credit) {
                 OtherCredits(credit:credit,issue:issue,open:onMatch).id(credit.id)
             }
-            // The exact piece — real products in a house-run boutique (the closed
-            // loop). Leads over the "on request" facade because it's concrete.
+            // Real products in a house-run boutique.
             if !credit.shop.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    SectionLabel("The exact piece — shop it")
+                    SectionLabel("Shop this piece")
                     ForEach(credit.shop) { link in
                         Button { Haptics.select(); onShop(link) } label: { shopRow(link) }.buttonStyle(.plain)
                     }
@@ -1687,21 +1693,6 @@ private struct PieceDetail: View {
                 }
                 .buttonStyle(.glass)
             }
-            Button { confirming = true } label: {
-                HStack {
-                    if ordering { ProgressView() }
-                    Text(result ?? "Request sourcing").font(.subheadline)
-                    Spacer()
-                    if result == nil { Image(systemName:"chevron.right").font(.caption) }
-                }.frame(minHeight:44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).disabled(ordering || (result != nil && result != "Try again"))
-            .confirmationDialog("Send this piece and its print reference to L’Officiel?",isPresented:$confirming,titleVisibility:.visible) {
-                Button("Send sourcing request") { placeOrder() }
-                Button("Cancel",role:.cancel) {}
-            } message: {
-                Text("The concierge will need to check size, price and availability.")
-            }
         }
     }
 
@@ -1727,20 +1718,6 @@ private struct PieceDetail: View {
         let sym = link.currency == "EUR" ? "€" : (link.currency == "USD" ? "$" : "\(link.currency) ")
         let price = link.price.map { "\(sym)\(Int($0.rounded()))" } ?? "price on request"
         return "\(price) · in the boutique"
-    }
-    private func placeOrder() {
-        ordering = true
-        let look = [credit.brand, credit.product].compactMap { $0 }.joined(separator: " ")
-        let brief = ConciergeService.Brief(needs: ["shopping"], guests: nil, arrival: nil, departure: nil,
-                                           budget_weekly: nil, notes: "MAGAZINE ORDER — \(issue.title) p.\(page): \(look)")
-        Task {
-            do {
-                let res = try await ConciergeService.assemble(brief)
-                LocalBriefStore.shared.rememberRequest(quoteId: res.quote.id, label: "\(look) · \(issue.brandName)")
-                result = "With the house — \(res.quote.id.prefix(8))"; Haptics.commit()
-            } catch { Haptics.reject(); result = "Try again" }
-            ordering = false
-        }
     }
 }
 
