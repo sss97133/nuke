@@ -27,7 +27,9 @@ export function readPage(slug: string, raw: Uint8Array): { html: string } | { re
   const canonical = html.match(/<link[^>]+rel="canonical"[^>]+href="https:\/\/bringatrailer\.com\/listing\/([^"\/]+)\/?"/)?.[1];
   if (!canonical) return { refused: "no_canonical" };
   const plain = (x: string) => { try { return decodeURIComponent(x).toLowerCase(); } catch { return x.toLowerCase(); } };
-  if (plain(canonical) !== plain(slug)) return { refused: "names_another_lot" };
+  // BaT's own canonical drops characters such as ″ and ² that the listing URL keeps percent-encoded.
+  const ascii = (x: string) => plain(x).replace(/[^\x00-\x7f]/g, "");
+  if (plain(canonical) !== plain(slug) && plain(canonical) !== ascii(slug)) return { refused: "names_another_lot" };
   return { html };
 }
 export async function sha256Hex(s: string): Promise<string> {

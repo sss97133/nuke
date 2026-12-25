@@ -18,3 +18,8 @@ Deno.test("a page that is cut, foreign, unnamed, NUL-bearing or not UTF-8 is ref
 Deno.test("a percent-encoded name matches however it is written", () => {
   for (const c of ["x%E2%80%B3", "x%e2%80%b3", "x\u2033"]) assertEquals("html" in readPage("x%e2%80%b3", enc(page(c))), true);
 });
+Deno.test("a canonical that drops the non-ASCII characters still names its lot, another lot's does not", () => {
+  assertEquals("html" in readPage("15x7%e2%80%b3-wheels", enc(page("15x7-wheels"))), true);
+  assertEquals(readPage("15x7%e2%80%b3-wheels", enc(page("15x8-wheels"))), { refused: "names_another_lot" });
+  assertEquals(readPage("15x7-wheels", enc(page("15x7%e2%80%b3-wheels"))), { refused: "names_another_lot" });
+});
