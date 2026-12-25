@@ -1,4 +1,6 @@
--- The island's public beaches as rows of v_island_place (kind 'beach'). The 15 columns and every other row stay as they are.
+-- The island's public beaches, in a view of their own. v_island_place doesn't change: the build on phones today puts
+-- "Request" on every place it lists and doesn't ask for about, so Toiny would show without its warning about swimming.
+-- The columns have the names and types they have in v_island_place, so the app reads both with one decoder.
 --
 -- island.beach  one row per beach, from a page that names it. Positions come from Wikidata only: its data is CC0, so the app
 --               owes no credit line. Each was measured at 0 to 25 m from the official IGN coastline on 25 December 2026.
@@ -21,7 +23,7 @@ CREATE TABLE island.beach (
   CHECK (num_nulls(lat, lon, position_url) IN (0, 3))
 );
 COMMENT ON TABLE island.beach IS
-  'Public beaches of St Barth for v_island_place. source_url = the page the name and the line come from; position_url = the Wikidata item (CC0) the point comes from. A point from OpenStreetMap or IGN needs a credit on screen first.';
+  'Public beaches of St Barth, read through v_island_beach. source_url = the page the name and the line come from; position_url = the Wikidata item (CC0) the point comes from. A point from OpenStreetMap or IGN needs a credit on screen first.';
 
 INSERT INTO island.beach (slug, name, area, lat, lon, position_url, about, source_url, read_on)
 SELECT v.slug, v.name, v.area, v.lat, v.lon, 'https://www.wikidata.org/wiki/' || v.item, v.about, v.source_url, DATE '2026-12-25'
@@ -62,80 +64,14 @@ ALTER TABLE island.beach ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON island.beach FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON island.beach TO service_role;
 
-CREATE OR REPLACE VIEW public.v_island_place WITH (security_invoker = true) AS
-WITH listed AS (
-  SELECT s.org_id, s.name, s.city, s.subcategory, s.website, s.instagram, s.lead_image
-    FROM public.concierge_supply_stbarth s
-  UNION ALL
-  SELECT o.id, o.business_name, o.city, NULL, o.website, o.metadata->>'instagram',
-         coalesce(o.metadata->'images'->>0, o.metadata->'photos'->>0)
-    FROM island.place_member m
-    JOIN public.organizations o ON o.id = m.org_id
-   WHERE NOT EXISTS (SELECT 1 FROM public.concierge_supply_stbarth s WHERE s.org_id = m.org_id)
-),
-placed AS (
-  SELECT l.org_id, r.kind, r.label,
-         coalesce(m.display_name,
-           -- a sole trader registered as "BRAND - SURNAME Firstname" shows the brand only
-           CASE WHEN l.name ~ ' - [A-ZÀ-Ý''-]{2,} [A-ZÀ-Ý][a-zà-ÿ''-]+$' THEN split_part(l.name, ' - ', 1) ELSE l.name END) AS name,
-         regexp_replace(btrim(coalesce(h.city, l.city)), '^(St\.?|Saint)[ -]Jean$', 'Saint Jean') AS area,
-         coalesce(m.lat, h.latitude, o.latitude)::float8 AS lat,
-         coalesce(m.lon, h.longitude, o.longitude)::float8 AS lon,
-         l.website, l.instagram, l.lead_image AS image,
-         (m.lat IS NOT NULL OR h.id IS NOT NULL
-          OR coalesce(o.metadata->'geocode'->>'precision', 'address') NOT IN ('locality', 'city_fallback')) AS address_grade,
-         o.phone AS phones, btrim(coalesce(h.address, o.address)) AS address,
-         coalesce(left(o.metadata->>'scraped_at', 10)::date, o.created_at::date) AS read_on
-    FROM listed l
-    JOIN public.organizations o ON o.id = l.org_id
-    LEFT JOIN island.place_member m ON m.org_id = l.org_id
-    LEFT JOIN public.organizations h ON h.id = m.at_org_id
-    JOIN island.place_kind_rule r ON r.subcategory = coalesce(m.subcategory, l.subcategory)
-   WHERE btrim(l.name) <> ''
-),
-kept AS (
-  SELECT DISTINCT ON (p.kind, regexp_replace(upper(p.name), '[^A-Z0-9]', '', 'g')) p.*
-    FROM placed p
-   WHERE p.address_grade AND p.lat IS NOT NULL AND p.lon IS NOT NULL
-   ORDER BY p.kind, regexp_replace(upper(p.name), '[^A-Z0-9]', '', 'g'), (p.name ~ '''') DESC, p.org_id
-),
-numbered AS (
-  SELECT k.*, c.own_no, c.read_on AS checked_on,
-         '+590' || substring(regexp_replace(split_part(k.phones, '/', greatest(c.own_no, 1)), '\D', '', 'g')
-                             FROM '^(?:0|590)((?:590|690|691)\d{6})$') AS tel
-    FROM kept k
-    LEFT JOIN island.place_phone_check c ON c.org_id = k.org_id AND c.phone = k.phones
-),
-reached AS (
-  SELECT n.*,
-         CASE WHEN count(*) OVER (PARTITION BY n.tel) = 1
-               AND coalesce(n.own_no > 0, n.tel ~ '^\+590590(27|29|51|52|77)') THEN n.tel END AS phone_shown,
-         CASE WHEN n.address !~ '@|^B\.P\.'
-               AND regexp_replace(lower(translate(n.address, '-', ' ')), '^st ', 'saint ')
-                   IS DISTINCT FROM lower(translate(n.area, '-', ' '))
-              THEN replace(replace(regexp_replace(n.address, ', B\.P\. \d+', ''), ' ,', ','), '&#039;', '''') END AS address_shown
-    FROM numbered n
-)
-SELECT 'org:' || r.org_id::text AS place_id,
-       r.org_id, r.kind, r.label, r.name, r.area, r.lat, r.lon, r.website, r.instagram, r.image,
-       r.phone_shown AS phone,
-       nullif(r.address_shown, '') AS address,
-       a.about,
-       CASE WHEN r.phone_shown IS NOT NULL THEN coalesce(r.checked_on, r.read_on)
-            WHEN r.address_shown <> '' THEN r.read_on END AS contact_read_on
-  FROM reached r
-  LEFT JOIN island.place_about a ON a.org_id = r.org_id
-UNION ALL
-SELECT 'beach:' || b.slug, NULL, 'beach', 'Beach', b.name, b.area, b.lat, b.lon, NULL, NULL, NULL, NULL, NULL, b.about, NULL
+CREATE VIEW public.v_island_beach WITH (security_invoker = true) AS
+SELECT 'beach:' || b.slug AS place_id, 'beach' AS kind, 'Beach' AS label, b.name, b.area, b.lat, b.lon, b.about
   FROM island.beach b;
+COMMENT ON VIEW public.v_island_beach IS
+  'Concierge app: the island''s public beaches, with the column names of v_island_place. Show about wherever a beach is '
+  'shown: Toiny''s says that swimming is advised against. lat and lon are null when no free source places the beach.';
 
-COMMENT ON VIEW public.v_island_place IS
-  'Concierge app place directory: restaurants, shops, hotels, groceries and activities with address-grade points and public links. '
-  'Kinds from island.place_kind_rule, exceptions from island.place_member. phone (E.164) is the business''s own line or null, '
-  'contact_read_on the day it was read (without a phone, the day the address was read). No email or owner fields. '
-  'Beaches come from island.beach: no org_id, no contact, and lat/lon null when no free source places them.';
-
-REVOKE ALL ON public.v_island_place FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.v_island_place TO anon, authenticated, service_role;
--- writes revoked first, then it runs as its owner to read island.* (20261210203000 pattern)
-ALTER VIEW public.v_island_place RESET (security_invoker);
+REVOKE ALL ON public.v_island_beach FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.v_island_beach TO anon, authenticated, service_role;
+-- writes revoked first, then it runs as its owner to read island.beach (20261210203000 pattern)
+ALTER VIEW public.v_island_beach RESET (security_invoker);
