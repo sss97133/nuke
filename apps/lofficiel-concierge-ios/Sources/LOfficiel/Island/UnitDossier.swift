@@ -1,7 +1,7 @@
 // UnitDossier.swift — every pin opens here. Sections follow the kind and the
-// state: a villa shows its nights, its rates across agencies and its booking
-// history; a restaurant shows tonight against its usual night; an event shows
-// when and where. Each number opens its definition. One Request control.
+// state: a villa shows its nights and its rates across agencies; a restaurant
+// shows tonight against its usual night; an event shows when and where. Each
+// number opens its definition. One Request control.
 
 import SwiftUI
 import CoreLocation
@@ -14,11 +14,9 @@ struct UnitDossier: View {
     @State private var listing: IslandLive.ListingRow?
     @State private var nights: [IslandLive.NightRow] = []
     @State private var rates: [IslandLive.RateRow] = []
-    @State private var history: [BookingCard] = []
     @State private var loaded = false
     @State private var loadNote: String?
     @State private var openDatum: Datum?
-    @State private var orgProfile: ConciergeService.MapPin?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -57,7 +55,6 @@ struct UnitDossier: View {
                 }
             }
             .sheet(item: $openDatum) { DefinitionSheet(datum: $0) }
-            .sheet(item: $orgProfile) { p in DossierSheet(pin: p).presentationDetents([.large]) }
         }
         .task { await load() }
         .accessibilityIdentifier("dossier.\(pin.kind.rawValue)")
@@ -167,32 +164,6 @@ struct UnitDossier: View {
                 }
             }
         }
-        if !history.isEmpty {
-            SectionCard(title: "Booking history") {
-                VStack(spacing: 8) {
-                    ForEach(history.prefix(12)) { c in
-                        Button {
-                            openDatum = Datum(key: "history.\(c.id)", label: c.change == "released" ? "stay freed" : "stay booked",
-                                              value: c.valueUSD == nil ? "unpriced" : Fmt.usd(c.valueUSD),
-                                              definition: "Seen on the calendars \(AsOf.absolute(c.observedAt)): \(Fmt.span(c.nightStart, c.nightEnd)), \(c.nights ?? 0) nights. The value is nights × the agency's published rate, an estimate.",
-                                              cite: "booking_event · priced from \(c.rateSource ?? "agency rates")", asOf: c.observedAt, isEstimate: true)
-                        } label: {
-                            HStack {
-                                Image(systemName: c.change == "released" ? "minus.circle" : "checkmark.circle.fill")
-                                    .foregroundStyle(c.change == "released" ? Color.secondary : Color.lofficielRed)
-                                Text(Fmt.span(c.nightStart, c.nightEnd)).font(.subheadline)
-                                Text("\(c.nights ?? 0)n").font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Text(c.valueUSD == nil ? "—" : "≈\(Fmt.usd(c.valueUSD))").monospacedDigit().font(.subheadline)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .accessibilityIdentifier("dossier.history")
-        }
     }
 
     // ─── Restaurant ─────────────────────────────────────────────────────────
@@ -210,13 +181,6 @@ struct UnitDossier: View {
                 Text("A time seen online can change. Confirm your preferred service and party size with the venue.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        }
-        if let org = pin.orgId {
-            Button { orgProfile = .bare(orgId: org, name: displayName, category: "dining") } label: {
-                Label("The house's record of \(displayName)", systemImage: "text.book.closed")
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-            }
-            .buttonStyle(.glass)
         }
     }
 
@@ -283,14 +247,12 @@ struct UnitDossier: View {
         async let l = try? live.listing(unit: pin.id)
         async let n = try? live.nights(unit: pin.id)
         async let r = try? live.rates(unit: pin.id)
-        async let h = try? live.history(unit: pin.id)
-        let (L, N, R, H) = await (l, n, r, h)
+        let (L, N, R) = await (l, n, r)
         listing = L ?? nil
         nights = N ?? []
         rates = R ?? []
-        history = H ?? []
         if L == nil && N == nil && R == nil { loadNote = "Couldn't reach the island's records for this villa. Pull to retry." }
-        Diagnostics.mark("dossier.open", since: t0, count: nights.count + rates.count + history.count)
+        Diagnostics.mark("dossier.open", since: t0, count: nights.count + rates.count)
     }
 }
 
