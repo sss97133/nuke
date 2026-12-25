@@ -163,11 +163,12 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid|boutique` opens a nav surf
 ### R3 — Boutique (`Boutique.swift` · `BoutiqueSheet`) — NATIVE storefront (L1)
 - **Trigger**: stockist "Browse the boutique" (bubbled to ReaderView, presented full-screen
   ZStack overlay). **Shows**: `THE BOUTIQUE · ST BARTH` + boutique name (Didot) + `N pieces`;
-  category chips w/ counts (selectable); paginated product grid (packshot on paper-white,
+  category chips w/ counts (selectable, the site's label, only for more than one item); paginated product grid (packshot on paper-white,
   name, price). **Data**: `GET /api/mag/shop/<orgId>?page=N&type=<optional>`.
   A shelf without photos (a menu, a list of treatments) is a list instead: name, price, description, under the
-  shelf's own sections when the answer carries them; `N items`, not pieces. A mixed shelf shows the photographed
-  items first, then the list. The next page loads at the end of the list; a page that fails says so, with Try again.
+  shelf's own sections, then "More" for rows without one; `N items`, not pieces; read to its end at once, so
+  nothing moves under the reader. On a shelf with photos the site leaves out the pieces without one, and the next
+  page loads at the end of the grid. A page that fails says so, with Try again.
 - **R3.1 Product detail** — big packshot (nothing in its place when there is no photo), name (Didot), price,
   description; "Ask about this piece" ("Ask about this" without a photo) → R2.4.9 inquiry (subjectKind `product`);
   **Save to closet** → `Closet.shared`, then reads Saved.

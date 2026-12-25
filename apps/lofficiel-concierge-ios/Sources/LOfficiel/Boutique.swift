@@ -44,7 +44,7 @@ enum BoutiqueService {
     struct Page {
         let boutique: String
         let total: Int
-        let types: [(type: String, n: Int)]
+        let types: [(type: String, label: String, n: Int)]
         let products: [BoutiqueProduct]
         let page: Int
         let instagram: BoutiqueInstagram?
@@ -58,9 +58,9 @@ enum BoutiqueService {
               let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NSError(domain: "Boutique", code: -1, userInfo: [NSLocalizedDescriptionKey: "shop fetch failed"])
         }
-        let types: [(String, Int)] = ((j["types"] as? [[String: Any]]) ?? []).compactMap {
+        let types: [(type: String, label: String, n: Int)] = ((j["types"] as? [[String: Any]]) ?? []).compactMap {
             guard let t = $0["type"] as? String else { return nil }
-            return (t, ($0["n"] as? Int) ?? 0)
+            return (type: t, label: ($0["label"] as? String) ?? t, n: ($0["n"] as? Int) ?? 0)
         }
         let products: [BoutiqueProduct] = ((j["products"] as? [[String: Any]]) ?? []).compactMap { p in
             guard let id = p["id"] as? String, let name = p["name"] as? String else { return nil }
@@ -101,7 +101,7 @@ struct BoutiqueSheet: View {
     @State private var boutique = ""
     @State private var total = 0
     @State private var everything = 0
-    @State private var types: [(type: String, n: Int)] = []
+    @State private var types: [(type: String, label: String, n: Int)] = []
     @State private var products: [BoutiqueProduct] = []
     @State private var selectedType: String?
     @State private var page = 1
@@ -118,7 +118,7 @@ struct BoutiqueSheet: View {
         VStack(spacing: 0) {
             Capsule().fill(Color.roomInkFaint.opacity(0.5)).frame(width: 40, height: 5).padding(.top, 10).padding(.bottom, 6)
             header
-            if !types.isEmpty { typeChips }
+            if !chips.isEmpty { typeChips }
             Divider().overlay(Color.roomHairline).padding(.top, 8)
             grid
         }
@@ -151,12 +151,15 @@ struct BoutiqueSheet: View {
         .padding(.horizontal, 20).padding(.bottom, 4)
     }
 
+    /// A section of one item filters nothing; one shop names 1,376 of them.
+    private var chips: [(type: String, label: String, n: Int)] { types.filter { $0.n > 1 } }
+
     private var typeChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 chip("All", n: everything, active: selectedType == nil) { pick(nil) }
-                ForEach(types, id: \.type) { t in
-                    chip(t.type, n: t.n, active: selectedType == t.type) { pick(t.type) }
+                ForEach(chips, id: \.type) { t in
+                    chip(t.label, n: t.n, active: selectedType == t.type) { pick(t.type) }
                 }
             }
             .padding(.horizontal, 20).padding(.top, 10)
@@ -176,11 +179,16 @@ struct BoutiqueSheet: View {
         .buttonStyle(.plain)
     }
 
-    /// The shelf's own sections (a menu's "Entrees", "Desserts"), in the order they first appear.
+    /// The shelf's own sections (a menu's "Entrees", "Desserts"), in the order they first appear; rows without one come last.
     private var sections: [String] {
-        products.reduce(into: []) { found, p in
+        let all = products.reduce(into: [String]()) { found, p in
             if p.image == nil, !found.contains(p.type ?? "") { found.append(p.type ?? "") }
         }
+        return all.filter { !$0.isEmpty } + all.filter { $0.isEmpty }
+    }
+    private func heading(_ section: String) -> String? {
+        if section.isEmpty { return sections.count > 1 ? "More" : nil }
+        return types.first { $0.type == section }?.label ?? section
     }
     private var hasPhotos: Bool { products.isEmpty || products.contains { $0.image != nil } }
 
@@ -201,7 +209,7 @@ struct BoutiqueSheet: View {
             if !sections.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(sections, id: \.self) { section in
-                        if !section.isEmpty { Eyebrow(section).padding(.top, 20).accessibilityAddTraits(.isHeader) }
+                        if let title = heading(section) { Eyebrow(title).padding(.top, 20).accessibilityAddTraits(.isHeader) }
                         ForEach(products.filter { $0.image == nil && ($0.type ?? "") == section }) { p in opens(p) { row(p) } }
                     }
                 }
@@ -303,22 +311,25 @@ struct BoutiqueSheet: View {
         guard reset || (!loading && !reachedEnd) else { return }
         let type = selectedType
         loading = true; defer { if type == selectedType { loading = false } }
-        let next = reset ? 1 : page + 1
-        let answer = try? await BoutiqueService.shop(orgId: orgId, page: next, type: type)
-        // Another section was picked while this one was on its way.
-        guard type == selectedType else { return }
-        guard let result = answer else {
-            // A blank grid must not be the failure state (audit blocker #10).
-            loadFailed = true
-            return
-        }
-        loadFailed = false
-        boutique = result.boutique; total = result.total
-        if type == nil { everything = result.total }
-        if types.isEmpty { types = result.types }
-        if reset { products = result.products; if let feed = result.instagram { ig = feed } } else { products += result.products }
-        page = next
-        if result.products.isEmpty { reachedEnd = true }
+        var next = reset ? 1 : page + 1
+        repeat {
+            let answer = try? await BoutiqueService.shop(orgId: orgId, page: next, type: type)
+            // Another section was picked while this one was on its way.
+            guard type == selectedType else { return }
+            guard let result = answer else {
+                // A blank grid must not be the failure state (audit blocker #10).
+                loadFailed = true
+                return
+            }
+            loadFailed = false
+            boutique = result.boutique; total = result.total
+            if type == nil { everything = result.total }
+            if types.isEmpty { types = result.types }
+            if next == 1 { products = result.products; if let feed = result.instagram { ig = feed } } else { products += result.products }
+            page = next; next += 1
+            if result.products.isEmpty { reachedEnd = true }
+            // Every page of a list adds rows to every section, so a list is read to its end before anyone scrolls.
+        } while !hasPhotos && !reachedEnd
     }
 }
 
