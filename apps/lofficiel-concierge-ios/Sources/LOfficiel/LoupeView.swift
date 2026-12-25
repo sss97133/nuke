@@ -819,7 +819,7 @@ struct IssuePagerTarget: Identifiable {
 /// never-navigate-away doctrine says the drill happens on top of the dossier:
 /// a pager over exactly THIS brand's tagged pages of THIS issue, sharp, page-
 /// counted. The full reader stays reachable but as the SECONDARY, explicit
-/// escape hatch ("open the issue ↗") — never the default a tap falls into.
+/// escape hatch ("Open the issue") — never the default a tap falls into.
 struct BrandIssuePager: View {
     let brand: String
     let row: ConciergeService.MagazineFootprint.IssueRow
