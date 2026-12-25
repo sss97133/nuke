@@ -73,7 +73,7 @@ INSERT INTO public.one_cars SELECT id FROM public.vehicles UNION SELECT '1212121
 CREATE TABLE public.one_captures (c text PRIMARY KEY);
 INSERT INTO public.one_captures SELECT unnest(ARRAY['same','url','value','quote','invalid','digest','clock','recapture','source_value','later','bad_parent',
   'independent','single','private','withdrawn','failed','unmatched']);
-CREATE TABLE public.one_answers (phase text, capture text, viewer text, vehicle uuid, reader text, field text, p jsonb);
+CREATE TABLE public.one_answers (phase text, capture text, viewer text, vehicle uuid REFERENCES public.one_cars(id), reader text, field text, p jsonb);
 CREATE UNIQUE INDEX ON public.one_answers (phase, capture, viewer, vehicle, reader, field) NULLS NOT DISTINCT;
 GRANT SELECT ON public.one_cars TO anon, authenticated, service_role;
 GRANT INSERT ON public.one_answers TO anon, authenticated, service_role;
