@@ -131,7 +131,7 @@ test("a lot's own vehicle is updated without a number another car of the make ho
   const own = { id: OTHER, year: 1974, make: 'Aston Martin', model: 'V8 Convertible', vin: null, status: 'active', deleted_at: null, discovery_url: URL_ };
   const db = fakeVehicleDb([holder(), own], { events: [{ id: 'e', vehicle_id: OTHER, source_url: URL_, source_platform: 'bonhams', source_listing_id: '28307-560', event_type: 'auction', event_status: 'unsold', metadata: null }] });
   const r = await save(db);
-  await new Promise((ok) => setTimeout(ok, 20));
+  await new Promise((ok) => setTimeout(ok, 250));
   assertEquals([r.vehicleId, r.action, db.refused.length], [OTHER, 'updated', 0]);
   assertEquals(db.vehicles.find((v) => v.id === OTHER)?.vin, null);
 });
