@@ -1,10 +1,12 @@
 // WorkConsoleView.swift — the Work tab: what needs you now.
 //
-// Sections (R4 §2 "Work"): Money to confirm (work_money_pending_read; MoneyConfirmations.swift, hidden until
+// A person with no job (WorkConsoleContent.standing) gets one line and only what is waiting for them. Everyone
+// else gets the sections (R4 §2 "Work"): Money to confirm (work_money_pending_read; MoneyConfirmations.swift, hidden until
 // deployed or when nothing waits), Awaiting your signature (my_signature_queue: each work day opens an
 // explicit confirm sheet over confirm_work_session), Jobs in motion (my_work_orders, paged by
-// next_after, each row a seven-dot stage rail that opens JobView), Messages (Contact via Nuke),
-// Notifications (user_notifications; NotificationsSection), Jobs looking for someone (open_requirements_read with the viewer's match), and Capture (the Engine's
+// next_after, each row a seven-dot stage rail that opens JobView), Messages (Contact via Nuke; off, Config.enableMemberMessages),
+// Notifications (user_notifications; NotificationsSection), Jobs looking for someone (open_requirements_read with the
+// viewer's match, for technicians), and Capture (the Engine's
 // sections, unchanged, shown only with the photo grant). The tab itself is signed-in only
 // because these are personal queues. Every list is what a server reader returned for this
 // account; a reader that is missing or refuses renders "Not available yet" and why.
@@ -32,13 +34,15 @@ struct WorkConsoleView: View {
                 .navigationTitle("Work")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            showPaperwork = true
-                        } label: {
-                            Image(systemName: "doc.viewfinder")
+                    if Config.enablePaperworkScan {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                showPaperwork = true
+                            } label: {
+                                Image(systemName: "doc.viewfinder")
+                            }
+                            .accessibilityLabel("Paperwork")
                         }
-                        .accessibilityLabel("Paperwork")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -116,15 +120,14 @@ final class WorkConsoleReader: ObservableObject {
         async let s: Void = loadSignatures()
         async let j: Void = loadJobs()
         async let i: Void = loadIdentity()
-        async let m: Void = loadInbox()
         async let r: Void = loadOpen()
         async let n: Void = loadNotifications()
         async let l: Void = loadListings()
-        _ = await (s, j, i, m, r, n, l)
+        if Config.enableMemberMessages { await loadInbox() }
+        _ = await (s, j, i, r, n, l)
     }
 
     func loadListings() async {
-        listings = .loading
         await read(.listings, operation: reads.listings) { self.listings = $0 }
     }
 
@@ -216,32 +219,49 @@ struct WorkConsoleContent: View {
     @State private var signing: SignatureItem?
     @State private var opening: SignatureItem?
 
+    enum Standing { case unknown, noWork, work }
+
+    /// Whether this person has work here: a job, something to sign, or a technician page. Unknown until all three
+    /// reads have answered no. A refused read counts as work, so its reason shows instead of "No jobs yet".
+    nonisolated static func standing(signatures: JobLoad<SignatureQueue>, jobs: JobLoad<MyWorkOrders>,
+                                     identity: JobLoad<MyIdentity>) -> Standing {
+        let answers: [Bool?] = [
+            signatures.holds { !$0.items.isEmpty || $0.unreadableItems > 0 },
+            jobs.holds { !$0.rows.isEmpty || $0.nextAfter != nil || $0.unreadableRows > 0 },
+            identity.holds { $0.isTechnician },
+        ]
+        if answers.contains(true) { return .work }
+        return answers.contains(nil) ? .unknown : .noWork
+    }
+
     var body: some View {
         List {
-            ListingSubmissionsSection(page: listings)
-            PrioritiesSection()
-            MoneyConfirmationsSection(onDecided: onMoneyDecided)
-            signatureSection
-            ContactInboxSection(inbox: inbox, onChanged: onInboxChanged)
-            NotificationsSection(page: notifications, onChanged: onNotificationsChanged)
-            jobsSection
-            JobsLookingSection(open: open, bridge: { if case .loaded(let me) = identity { return me.bridge } else { return nil } }())
-            if showCapture {
-                // The sync, reading and tool controls are engineering detail: one row that opens them,
-                // not a screenful under the jobs (owner, 2026-10-20: "too much noise").
+            switch Self.standing(signatures: signatures, jobs: jobs, identity: identity) {
+            case .unknown:
+                Section { loadingRow }
+            case .noWork:
                 Section {
-                    NavigationLink {
-                        List { CaptureSections() }
-                            .navigationTitle("Capture")
-                            .navigationBarTitleDisplayMode(.inline)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Capture")
-                            Text("Sync, on-device reads and tools for photos at your work sites.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+                    Text("No jobs yet. A job you're part of shows up here.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .frame(minHeight: NukeSize.minTap, alignment: .leading)
+                        .accessibilityIdentifier("work.none")
                 }
+                ListingSubmissionsSection(page: listings)
+                MoneyConfirmationsSection(onDecided: onMoneyDecided)
+                if case .loaded(let page) = notifications, !page.rows.isEmpty || page.unreadableRows > 0 {
+                    NotificationsSection(page: notifications, onChanged: onNotificationsChanged)
+                }
+                if PhotoSharing.shared.state == .library { captureSection }
+            case .work:
+                ListingSubmissionsSection(page: listings)
+                PrioritiesSection()
+                MoneyConfirmationsSection(onDecided: onMoneyDecided)
+                signatureSection
+                if Config.enableMemberMessages { ContactInboxSection(inbox: inbox, onChanged: onInboxChanged) }
+                NotificationsSection(page: notifications, onChanged: onNotificationsChanged)
+                jobsSection
+                if case .loaded(let me) = identity, me.isTechnician { JobsLookingSection(open: open, bridge: me.bridge) }
+                captureSection
             }
         }
         .sheet(item: $signing) { item in
@@ -249,6 +269,26 @@ struct WorkConsoleContent: View {
         }
         .sheet(item: $opening) { item in
             SignatureItemSheet(item: item)
+        }
+    }
+
+    // The sync, reading and tool controls are engineering detail: one row that opens them,
+    // not a screenful under the jobs (owner, 2026-10-20: "too much noise").
+    @ViewBuilder private var captureSection: some View {
+        if showCapture {
+            Section {
+                NavigationLink {
+                    List { CaptureSections() }
+                        .navigationTitle("Capture")
+                        .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Capture")
+                        Text("Sync, on-device reads and tools for photos at your work sites.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
     }
 
@@ -344,12 +384,12 @@ struct WorkConsoleContent: View {
                 if inMotion.isEmpty {
                     VStack(spacing: NukeSpace.sm) {
                         Image(systemName: "wrench.and.screwdriver").font(.title).foregroundStyle(.tertiary)
-                        Text("No jobs in progress among loaded records").font(.nukeCardTitle)
+                        Text(page.nextAfter == nil ? "No jobs in progress" : "No jobs in progress among loaded records").font(.nukeCardTitle)
                             .accessibilityIdentifier("work.jobs.empty")
-                        Text(page.nextAfter != nil
-                             ? "More jobs are available. Load the next page to check them."
-                             : "This describes the records available in this view.")
-                            .font(.nukeDetail).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        if page.nextAfter != nil {
+                            Text("More jobs are available. Load the next page to check them.")
+                                .font(.nukeDetail).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, NukeSpace.lg)
@@ -413,6 +453,22 @@ struct WorkConsoleContent: View {
             NukeRowSkeleton()
         }
     }
+}
+
+extension JobLoad {
+    /// Whether the loaded value passes `test`; nil while loading. A refused read passes, so its reason is shown.
+    func holds(_ test: (T) -> Bool) -> Bool? {
+        switch self {
+        case .loading: return nil
+        case .refused: return true
+        case .loaded(let value): return test(value)
+        }
+    }
+}
+
+extension MyIdentity {
+    /// This account claimed a technician page, or its work on record made one.
+    var isTechnician: Bool { bridge == "claimed" || bridge == "evidenced" }
 }
 
 /// One job in motion: its headline, this viewer's part, the mini rail and the first gap.

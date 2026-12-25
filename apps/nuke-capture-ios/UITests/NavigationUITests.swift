@@ -88,6 +88,7 @@ final class NavigationUITests: XCTestCase {
         let done = app.buttons["Done"].firstMatch
         if !done.waitForExistence(timeout: 5) { account.tap() }
         XCTAssertTrue(done.waitForExistence(timeout: 10), "the Account sheet must open")
+        XCTAssertFalse(app.descendants(matching: .any)["Connected accounts"].exists, "wallet and AI keys are not offered")
         let grant = app.staticTexts["account.photos.status"]
         for _ in 0..<8 {
             if grant.exists && grant.isHittable { break }

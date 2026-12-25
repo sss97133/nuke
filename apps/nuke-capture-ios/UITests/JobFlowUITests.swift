@@ -23,6 +23,9 @@ final class JobFlowUITests: XCTestCase {
     let pendingRequestId = "00000000-0000-4000-8000-00000000c001"
     let acceptedRequestId = "00000000-0000-4000-8000-00000000c002"
 
+    /// Matches Config.enableMemberMessages, which this process can't read. Flip both together.
+    private let messagesHidden = true
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -353,7 +356,8 @@ final class JobFlowUITests: XCTestCase {
 
     // MARK: 5. Contact via Nuke: send, accept in the inbox, write in the thread
 
-    func testContactRequestIsSentThroughNuke() {
+    func testContactRequestIsSentThroughNuke() throws {
+        try XCTSkipIf(messagesHidden, "Contact via Nuke is not shown in this release")
         let app = launch("client", scenario: "contact-send", ["NUKE_DEBUG_PROVIDER": contactProfileId])
         reveal(app.buttons["Contact via Nuke"].firstMatch, in: app).tap()
         type(app, into: "", "Could you look at my exhaust hangers?")
@@ -372,7 +376,8 @@ final class JobFlowUITests: XCTestCase {
         XCTAssertFalse(args?.keys.contains { $0.contains("email") || $0.contains("phone") } ?? true)
     }
 
-    func testInboxAcceptAndThreadMessage() {
+    func testInboxAcceptAndThreadMessage() throws {
+        try XCTSkipIf(messagesHidden, "Contact via Nuke is not shown in this release")
         let app = launch("provider", scenario: "contact-inbox", ["NUKE_DEBUG_SCREEN": "work"])
         let accept = app.buttons["Accept"].firstMatch
         reveal(accept, in: app).tap()

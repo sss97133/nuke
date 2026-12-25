@@ -85,6 +85,29 @@ struct ExploreFilterBar: View {
     }
 }
 
+/// One switch in two places: here it waits for Apply, in the account sheet it takes effect at once.
+struct ExploreActivitySection: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Section {
+            Toggle("Use my Explore activity", isOn: $isOn)
+        } header: {
+            Text("Recommendations")
+        } footer: {
+            Text("Which cards you viewed, for how long, how far you swiped, what you opened and your more or less choices, saved to your account to rank Browse. No one else can read them. Off keeps them on this phone and stops suggestions based on what you open.")
+        }
+    }
+
+    /// Off also clears what this person opened on the map.
+    static func save(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: ExploreSignalLog.uploadFlagKey)
+        guard !on else { return }
+        let viewer = SupabaseService.currentUserId
+        MapOpenHistory.standard.setEnabled(false, viewer: viewer, authenticated: viewer)
+    }
+}
+
 struct ExploreTuningSheet: View {
     @State private var draft: ExploreTuning
     let sample: [ExploreFeedItem]
@@ -237,13 +260,7 @@ struct ExploreTuningSheet: View {
                     }
                 }
 
-                Section {
-                    Toggle("Use my Explore activity", isOn: $shareSignals)
-                } header: {
-                    Text("Recommendations")
-                } footer: {
-                    Text("Which cards you viewed, for how long, how far you swiped, what you opened and your more or less choices, saved to your account to rank Browse. No one else can read them. Off keeps them on this phone and stops suggestions based on what you open.")
-                }
+                ExploreActivitySection(isOn: $shareSignals)
 
                 if #available(iOS 26, *) {
                     Section {
@@ -251,7 +268,7 @@ struct ExploreTuningSheet: View {
                     } header: {
                         Text("Card style")
                     } footer: {
-                        Text("Preview. Controls float on the photos in Apple's glass. Changes right away.")
+                        Text("Buttons float on the photos. Changes right away.")
                     }
                 }
 
@@ -267,11 +284,7 @@ struct ExploreTuningSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Apply") {
-                        UserDefaults.standard.set(shareSignals, forKey: ExploreSignalLog.uploadFlagKey)
-                        if !shareSignals {
-                            let viewer = SupabaseService.currentUserId
-                            MapOpenHistory.standard.setEnabled(false, viewer: viewer, authenticated: viewer)
-                        }
+                        ExploreActivitySection.save(shareSignals)
                         onApply(draft); dismiss()
                     }
                 }

@@ -113,6 +113,7 @@ struct ContactRequestSheet: View {
 }
 
 /// The "Contact via Nuke" row: a button when the server says available, otherwise dim with the reason.
+/// Nothing at all while Config.enableMemberMessages is off.
 struct ContactViaNukeRow: View {
     let block: ContactBlock?
     let recipientName: String
@@ -121,23 +122,26 @@ struct ContactViaNukeRow: View {
     @State private var composing = false
 
     var body: some View {
-        if let block, block.canRequest {
-            Button {
-                composing = true
-            } label: {
+        if Config.enableMemberMessages {
+            if let block, block.canRequest {
+                Button {
+                    composing = true
+                } label: {
+                    Label("Contact via Nuke", systemImage: "bubble.left.and.bubble.right")
+                }
+                .sheet(isPresented: $composing) {
+                    ContactRequestSheet(block: block, recipientName: recipientName, contextLabel: contextLabel)
+                }
+            } else {
                 Label("Contact via Nuke", systemImage: "bubble.left.and.bubble.right")
+                    .foregroundStyle(.secondary)
             }
-            .sheet(isPresented: $composing) {
-                ContactRequestSheet(block: block, recipientName: recipientName, contextLabel: contextLabel)
-            }
-        } else {
-            Label("Contact via Nuke", systemImage: "bubble.left.and.bubble.right")
-                .foregroundStyle(.secondary)
         }
     }
 
     /// The footer under the row, in the server's terms.
     static func footer(_ block: ContactBlock?) -> String {
+        guard Config.enableMemberMessages else { return "" }
         if let block, block.canRequest {
             return "Nuke passes your message along. \(ContactCopy.neverShared)"
         }

@@ -1,6 +1,6 @@
-// A vehicle's Nuke discussion and, when opened from a listing, the separately
-// attributed discussion retained from that exact listing. Both are real reads;
-// posting here writes only to Nuke.
+// The discussion retained from one exact listing, attributed to its source.
+// People's own Nuke comments and the box to write one are a separate thread,
+// shown only with Config.enableMemberMessages; posting writes only to Nuke.
 import SwiftUI
 import Supabase
 
@@ -30,7 +30,7 @@ struct ListingDiscussionEntry: Decodable, Identifiable {
         case "seller_response": return "Seller response"
         case "question": return "Question"
         case "comment", "observation": return "Comment"
-        default: return "Listing entry"
+        default: return "From the listing"
         }
     }
 }
@@ -196,7 +196,7 @@ struct VehicleDiscussionSheet: View {
             Group {
                 if scenePhase == .active && viewerIsCurrent && loadedForViewer == viewer {
                     VStack(spacing: 0) {
-                        if scope != nil {
+                        if Config.enableMemberMessages, scope != nil {
                             Picker("Discussion source", selection: $showListing) {
                                 Text("Listing").tag(true)
                                 Text("Nuke").tag(false)
@@ -206,13 +206,17 @@ struct VehicleDiscussionSheet: View {
                         }
                         ScrollView {
                             VStack(alignment: .leading, spacing: 20) {
-                                if showListing, let scope { sourceSection(scope) }
-                                else { nativeSection }
+                                if let scope, showListing || !Config.enableMemberMessages { sourceSection(scope) }
+                                else if Config.enableMemberMessages { nativeSection }
+                                else {
+                                    Text("There are no listing comments to show for this car.")
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
                             }
                             .padding(16)
                         }
                     }
-                    .safeAreaInset(edge: .bottom) { composer }
+                    .safeAreaInset(edge: .bottom) { if Config.enableMemberMessages { composer } }
                 } else {
                     ProgressView("Loading discussion…")
                 }
@@ -263,7 +267,7 @@ struct VehicleDiscussionSheet: View {
                 EvidenceSheetHeader(eyebrow: "Listing discussion",
                                     title: EvidenceWords.source(label: listingSource, url: scope.listingURL))
             }
-            Text("Entries retained for this listing. Some may be missing.")
+            Text("Comments copied from the listing. Some may be missing.")
                 .font(.footnote).foregroundStyle(.secondary)
             switch source {
             case .loading:
@@ -280,7 +284,7 @@ struct VehicleDiscussionSheet: View {
                         .id("\(viewer)|\(scope.key)|\(event.uuidString)")
                 }
                 if entries.isEmpty {
-                    Text("No matching listing entries were returned.")
+                    Text("We don't have any comments from this listing.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     ForEach(entries) { entry in
@@ -295,17 +299,17 @@ struct VehicleDiscussionSheet: View {
                     }
                 }
                 if sourceMoreLoading {
-                    ProgressView("Loading older entries…")
+                    ProgressView("Loading older comments…")
                 } else if sourceCursor != nil {
                     if sourceMoreFailed {
-                        Text("Couldn't load older entries. Your place is saved here.")
+                        Text("Couldn't load older comments.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    Button(sourceMoreFailed ? "Retry older entries" : "Load older entries") {
+                    Button(sourceMoreFailed ? "Try again" : "Load older comments") {
                         Task { await loadMoreSource(viewer) }
                     }
                 } else if sourceContinuationUnavailable {
-                    Text("Older entries couldn't be paged here.").font(.footnote).foregroundStyle(.secondary)
+                    Text("We can't show older comments here.").font(.footnote).foregroundStyle(.secondary)
                     Link("Open the \(listingSource) listing", destination: scope.listingURL)
                 }
             }
@@ -379,7 +383,7 @@ struct VehicleDiscussionSheet: View {
     }
 
     private func loadNative(_ reader: String) async {
-        guard current(reader) else { return }
+        guard Config.enableMemberMessages, current(reader) else { return }
         native = .loading
         do {
             let value: VehicleEngagement = try await SupabaseService.client
@@ -527,7 +531,7 @@ private struct ListingDiscussionRecord: View {
                     .accessibilityIdentifier("listing-discussion-source-link")
             }.padding(16)
         }
-        .navigationTitle("Listing entry").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("From the listing").navigationBarTitleDisplayMode(.inline)
     }
 }
 
