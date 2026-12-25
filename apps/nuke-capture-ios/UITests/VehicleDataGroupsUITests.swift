@@ -49,7 +49,7 @@ final class VehicleDataGroupsUITests: XCTestCase {
         XCTAssertTrue(contribution.isHittable, app.debugDescription)
         shot("data-pane-edges")
 
-        let sellers = app.staticTexts["Who sells this cohort"].firstMatch
+        let sellers = app.staticTexts["Who sells cars like it"].firstMatch
         for _ in 0..<10 where !(sellers.exists && sellers.frame.maxY < pane.frame.maxY) { nudge(pane) }
         XCTAssertTrue(sellers.exists, app.debugDescription)
         XCTAssertTrue(any(app, "vehicle-data-coverage").exists)
@@ -63,6 +63,9 @@ final class VehicleDataGroupsUITests: XCTestCase {
         XCTAssertTrue(any(app, "vehicle-data-ownership").waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(any(app, "vehicle-data-contribution").exists)
         XCTAssertTrue(app.staticTexts["Owners are counted, never named."].exists)
+        XCTAssertTrue(app.staticTexts["50 people · 116 comments"].exists, app.debugDescription)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'fixture_'")).count, 0,
+                       "commenters are counted, never named")
         XCTAssertEqual(app.sheets.count, 0, "a group opens in the pane, not a sheet")
         shot("data-pane-people")
     }

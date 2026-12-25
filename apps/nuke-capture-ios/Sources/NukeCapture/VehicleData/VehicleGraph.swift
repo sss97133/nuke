@@ -201,11 +201,11 @@ enum VehicleDataGroup: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .sources: return "Data keys"
+        case .sources: return "Sources"
         case .timeline: return "Timeline"
         case .organizations: return "Organizations"
         case .people: return "Ownership and contribution"
-        case .sellers: return "Who sells this cohort"
+        case .sellers: return "Who sells cars like it"
         }
     }
 }
@@ -442,14 +442,6 @@ struct GroupBar: View {
     }
 }
 
-/// The quiet footer naming the read, as the coverage card does.
-struct ReadFooter: View {
-    let text: String
-    var body: some View {
-        Text(text).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
-    }
-}
-
 /// A row that opens a group page.
 private struct OpenGroupRow: View {
     let vehicleId: String
@@ -484,10 +476,10 @@ struct VehicleEdgesLoader<Content: View>: View {
             case .loading:
                 ProgressView().frame(maxWidth: .infinity, minHeight: 60)
             case .notPublic:
-                NeedsDataLine(text: "This car isn’t public yet, so its keys and edges aren’t shown.").nukeCard()
+                NeedsDataLine(text: "This car isn’t public yet, so its record isn’t shown.").nukeCard()
             case .failed:
                 VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                    NeedsDataLine(text: "Keys and edges didn’t load.")
+                    NeedsDataLine(text: "We couldn't load this.")
                     Button("Try again") { Task { await load() } }.buttonStyle(.glass)
                 }
                 .nukeCard()
@@ -522,19 +514,18 @@ struct VehicleKeysCard: View {
         let rows = keys.reduce(0) { $0 + $1.rows }
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Data keys").font(.subheadline.weight(.semibold))
+                Text("Sources").font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(NukeDisplay.count(rows, "observation")).font(.system(.caption2, design: .monospaced))
+                Text(NukeDisplay.count(rows, "record")).font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
             if keys.isEmpty {
-                NeedsDataLine(text: "No observations on this car yet.")
+                NeedsDataLine(text: "No records on this car yet.")
             } else {
                 GroupStrip(segments: VehicleGraphGroups.segments(keys.map { (id: $0.slug, label: $0.name, n: $0.rows) }))
                 OpenGroupRow(vehicleId: vehicleId, group: .sources,
                              label: "By source and kind")
             }
-            ReadFooter(text: "vehicle_graph_edges · vehicle_observations")
         }
         .nukeCard()
         // A container id, so the tiles and rows inside keep their own.
@@ -549,7 +540,7 @@ struct VehicleEdgesCard: View {
     let edges: VehicleGraphEdges
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            Text("Edges").font(.subheadline.weight(.semibold))
+            Text("History and people").font(.subheadline.weight(.semibold))
             // Two rows: what happened to the car, then who holds it beside who worked on its record.
             Grid(alignment: .topLeading, horizontalSpacing: NukeSpace.sm, verticalSpacing: NukeSpace.sm) {
                 GridRow {
@@ -568,7 +559,6 @@ struct VehicleEdgesCard: View {
             Text("Ownership counts title-holder records and never names them. Contribution is the public people who commented on its listings.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            ReadFooter(text: "vehicle_graph_edges · events, organizations, ownerships, comments")
         }
         .nukeCard()
         .accessibilityElement(children: .contain)
@@ -594,7 +584,7 @@ struct VehicleEdgesCard: View {
     }
 }
 
-/// Who sells this cohort: each organization's biggest role as a bar against the leader.
+/// Who sells cars like it: each organization's biggest role as a bar against the leader.
 struct CohortSellersCard: View {
     let vehicleId: String
     let make: String
@@ -606,9 +596,9 @@ struct CohortSellersCard: View {
         CohortSellersLoader(make: make, model: model, year: year) { groups in
             let lead = groups.first?.lead ?? 0
             VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                Text("Who sells this cohort").font(.subheadline.weight(.semibold))
+                Text("Who sells cars like it").font(.subheadline.weight(.semibold))
                 if groups.isEmpty {
-                    NeedsDataLine(text: "No organization has sold or listed this cohort.")
+                    NeedsDataLine(text: "No organization has sold or listed a car like it yet.")
                 } else {
                     ForEach(groups.prefix(Self.shown)) { g in
                         VStack(alignment: .leading, spacing: 3) {
@@ -625,7 +615,6 @@ struct CohortSellersCard: View {
                     OpenGroupRow(vehicleId: vehicleId, group: .sellers,
                                  label: groups.count > Self.shown ? "All \(groups.count) sellers, by role" : "By role")
                 }
-                ReadFooter(text: "cohort_sellers · organization_vehicles")
             }
             .nukeCard()
         }
@@ -688,7 +677,7 @@ struct VehicleDataGroupPage: View {
                     if let make = context?.make, !make.isEmpty, let model = context?.model, !model.isEmpty {
                         CohortSellersLoader(make: make, model: model, year: context?.year) { SellersRows(groups: $0) }
                     } else {
-                        NeedsDataLine(text: "This record has no make and model yet, so it has no cohort.").nukeCard()
+                        NeedsDataLine(text: "We don't have a make and model for this car yet.").nukeCard()
                     }
                 default:
                     VehicleEdgesLoader(vehicleId: vehicleId) { edges in
@@ -731,7 +720,7 @@ private struct CountRow: View {
 private struct SourcesRows: View {
     let keys: [VehicleGraphGroups.SourceKey]
     var body: some View {
-        if keys.isEmpty { NeedsDataLine(text: "No observations on this car yet.").nukeCard() }
+        if keys.isEmpty { NeedsDataLine(text: "No records on this car yet.").nukeCard() }
         ForEach(keys) { k in
             VStack(alignment: .leading, spacing: NukeSpace.xs) {
                 Text(k.name).font(.subheadline.weight(.semibold))
@@ -758,7 +747,6 @@ private struct TimelineRows: View {
                          detail: first == last ? first : [first, last].compactMap { $0 }.joined(separator: " – "),
                          count: e.n.formatted())
             }
-            ReadFooter(text: "vehicle_graph_edges · timeline_events")
         }
         .nukeCard()
     }
@@ -776,7 +764,6 @@ private struct OrganizationRows: View {
             }
             Text("These are dealing roles (consigned, sold, listed), not ownership.")
                 .font(.caption).foregroundStyle(.secondary)
-            ReadFooter(text: "vehicle_graph_edges · organization_vehicles")
         }
         .nukeCard()
     }
@@ -791,7 +778,6 @@ private struct PeopleRows: View {
             Label("Ownership", systemImage: "key").font(.subheadline.weight(.semibold))
             Text(VehicleGraphGroups.ownershipLine(owners)).font(.system(.footnote, design: .monospaced))
             Text("Owners are counted, never named.").font(.caption).foregroundStyle(.secondary)
-            ReadFooter(text: "vehicle_graph_edges · vehicle_ownerships")
         }
         .nukeCard()
         .accessibilityElement(children: .contain)
@@ -799,24 +785,25 @@ private struct PeopleRows: View {
         VStack(alignment: .leading, spacing: NukeSpace.xs) {
             Label("Contribution", systemImage: "text.bubble").font(.subheadline.weight(.semibold))
             Text(VehicleGraphGroups.contributionLine(contributors)).font(.system(.footnote, design: .monospaced))
-            let lead = contributors.top.map(\.n).max() ?? 0
-            ForEach(contributors.top, id: \.username) { p in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("@" + p.username).font(.caption).lineLimit(1)
-                        Spacer()
-                        Text(NukeDisplay.count(p.n, "comment")).font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.secondary)
+            if Config.enableAuctionPeople {
+                let lead = contributors.top.map(\.n).max() ?? 0
+                ForEach(contributors.top, id: \.username) { p in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text("@" + p.username).font(.caption).lineLimit(1)
+                            Spacer()
+                            Text(NukeDisplay.count(p.n, "comment")).font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        GroupBar(n: p.n, of: lead)
                     }
-                    GroupBar(n: p.n, of: lead)
+                    .accessibilityElement(children: .combine)
                 }
-                .accessibilityElement(children: .combine)
-            }
-            if contributors.n > contributors.top.count {
-                Text("Top \(contributors.top.count) of \(contributors.n.formatted())").font(.caption).foregroundStyle(.secondary)
+                if contributors.n > contributors.top.count {
+                    Text("Top \(contributors.top.count) of \(contributors.n.formatted())").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Text("Commenting is contribution, not ownership.").font(.caption).foregroundStyle(.secondary)
-            ReadFooter(text: "vehicle_graph_edges · auction_comments")
         }
         .nukeCard()
         .accessibilityElement(children: .contain)
@@ -827,7 +814,7 @@ private struct PeopleRows: View {
 private struct SellersRows: View {
     let groups: [VehicleGraphGroups.SellerGroup]
     var body: some View {
-        if groups.isEmpty { NeedsDataLine(text: "No organization has sold or listed this cohort.").nukeCard() }
+        if groups.isEmpty { NeedsDataLine(text: "No organization has sold or listed a car like it yet.").nukeCard() }
         ForEach(groups) { g in
             VStack(alignment: .leading, spacing: NukeSpace.xs) {
                 Text(g.name).font(.subheadline.weight(.semibold))

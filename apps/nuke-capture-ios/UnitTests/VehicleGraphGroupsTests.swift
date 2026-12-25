@@ -133,12 +133,12 @@ final class VehicleGraphGroupsTests: XCTestCase {
     func testGroupRoutesAreOnePagePerGroupPerCar() {
         let keys = VehicleFieldRoute(vehicleId: car, kind: .group(.sources))
         XCTAssertTrue(keys.id.hasSuffix("|group:sources"))
-        XCTAssertEqual(keys.title, "Data keys")
+        XCTAssertEqual(keys.title, "Sources")
         XCTAssertNotEqual(keys, VehicleFieldRoute(vehicleId: car, kind: .group(.people)))
         XCTAssertEqual(Set(VehicleDataGroup.allCases.map { VehicleFieldRoute(vehicleId: car, kind: .group($0)).id }).count,
                        VehicleDataGroup.allCases.count)
         let trail = VehicleFieldTrail.opening(VehicleFieldRoute(vehicleId: car, kind: .group(.sellers)), from: -1, in: [keys])
-        XCTAssertEqual(trail.map(\.title), ["Who sells this cohort"], "a group opened from the card replaces the trail")
+        XCTAssertEqual(trail.map(\.title), ["Who sells cars like it"], "a group opened from the card replaces the trail")
     }
 
     func testCohortKeyIgnoresCaseAndMarksAnyYear() {

@@ -188,8 +188,8 @@ enum Config {
     static let enableAgentChat = false
 
     /// Pages and lists about people known only from auction pages: a member's page (from a car, the map or search),
-    /// the sellers of a ZIP, and the likely buyers under an owner's live listing. Off: they never agreed to it
-    /// (App Review Guideline 5.1.1(viii)).
+    /// the sellers of a ZIP, the top commenters behind a car, and the likely buyers under an owner's live listing.
+    /// Off: they never agreed to it (App Review Guideline 5.1.1(viii)).
     static let enableAuctionPeople = false
 
     /// OAuth callback URL for the ASWebAuthenticationSession providers
