@@ -1370,7 +1370,8 @@ export async function saveVehicle(
   // In both paths, a VIN only a deleted vehicle holds never moves the lot there: the lot lands without the vin column.
   let heldVin: { vin: string; heldBy: string } | null = null;
   // A short chassis number is looked up before the write: the index that refuses it names no vehicle (shortChassis.ts).
-  const shortVin: string | null = opts.fast && !fullVin && vehicleData.vin ? vehicleData.vin : null;
+  // An engine or a model sold under a car's number is not that car.
+  const shortVin: string | null = opts.fast && !fullVin && !extracted.non_vehicle_item && vehicleData.vin ? vehicleData.vin : null;
   let keptOff: string | null = null; // a short number another live car of the make holds, left off this lot's vehicle
   action = "updated";
   // Identity guard: a lot may only update the vehicle it is (same sale and lot), or one whose identity does not contradict

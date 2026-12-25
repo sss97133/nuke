@@ -64,6 +64,12 @@ test('another make with the same number is not a holder: the lot gets its own ve
   assertEquals(db.vehicles.find((v) => v.id === r.vehicleId)?.vin, 'V811254RCA');
 });
 
+test("a part sold under a car's number never joins the car", async () => {
+  const db = fakeVehicleDb([holder()]);
+  await assertRejects(() => save(db, lot({ non_vehicle_item: true } as Partial<ExtractionResult>)), Error, 'vehicles_vin_unique_short_v2');
+  assertEquals(db.writes, []);
+});
+
 test('two makes hold the number: the lot joins its own make', async () => {
   const db = fakeVehicleDb([holder({ id: OTHER, make: 'Lagonda' }), holder()]);
   assertEquals((await save(db)).vehicleId, HOLDER);
