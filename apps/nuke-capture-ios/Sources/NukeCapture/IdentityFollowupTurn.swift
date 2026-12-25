@@ -5,18 +5,18 @@ import Foundation
 enum IdentityFollowupTurn {
     static let sliceSize = 30
 
-    /// Returns how many follow-ups finished. `read` says what completed and whether to stop the turn.
+    /// Returns how many follow-ups finished. `read` says what completed, what the server refused and whether to stop the turn.
     @MainActor
     static func run(limit: Int, mayContinue: () -> Bool, next: (Int) -> [IdentityFollowupSource],
-                    read: ([IdentityFollowupSource]) async -> (completed: Set<String>, stopped: Bool),
-                    finish: (Set<String>) -> Void) async -> Int {
+                    read: ([IdentityFollowupSource]) async -> (completed: Set<String>, held: Set<String>, stopped: Bool),
+                    finish: (_ completed: Set<String>, _ held: Set<String>) -> Void) async -> Int {
         var seen = Set<String>(), finished = 0
         while seen.count < limit, mayContinue() {
             // A short queue hands back photos already tried this turn; they wait for the next one.
             let slice = next(min(sliceSize, limit - seen.count)).filter { seen.insert($0.key).inserted }
             guard !slice.isEmpty else { break }
             let result = await read(slice)
-            finish(result.completed)
+            finish(result.completed, result.held)
             finished += result.completed.count
             if result.stopped { break }
         }

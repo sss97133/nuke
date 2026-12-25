@@ -41,6 +41,7 @@ final class AttributionEngine: ObservableObject {
     /// Uses the existing authenticated candidate writer and its private needs-identifier state.
     var candidateProfiles: CandidateProfileRequesting = DeviceCandidateProfileRequester()
     private var qualifiedFollowupKeys = Set<String>()
+    private var heldFollowupKeys = Set<String>()
     private var readingPassStopped = false
 
     // ─── DB shapes ───────────────────────────────────────────────────────────
@@ -166,18 +167,19 @@ final class AttributionEngine: ObservableObject {
     }
 
     /// The durable upload queue supplies exact sources. Old album reads never qualify as identity reads.
-    func runAcknowledged(sources: [IdentityFollowupSource], ocrBudget: Int) async -> (completed: Set<String>, stopped: Bool) {
-        guard let userID = SupabaseService.currentUserId else { return ([], true) }
+    func runAcknowledged(sources: [IdentityFollowupSource], ocrBudget: Int) async -> (completed: Set<String>, held: Set<String>, stopped: Bool) {
+        guard let userID = SupabaseService.currentUserId else { return ([], [], true) }
         let own = Array(sources.filter { $0.userID == userID && $0.methodVersion == LibraryIngest.identityMethodVersion }.prefix(200))
-        guard !own.isEmpty else { return ([], false) }
-        guard !isRunning else { return ([], true) }
+        guard !own.isEmpty else { return ([], [], false) }
+        guard !isRunning else { return ([], [], true) }
         qualifiedFollowupKeys = []
+        heldFollowupKeys = []
         readingPassStopped = false
         // The keys are published only by a pass that reached its end, one photo at a time: another
         // photo's refusal or profile retry does not hold back the ones whose reading is retained.
         await run(limit: 500, ocrBudget: ocrBudget, acknowledgedSources: own)
-        guard SupabaseService.currentUserId == userID else { return ([], true) }
-        return (qualifiedFollowupKeys, readingPassStopped)
+        guard SupabaseService.currentUserId == userID else { return ([], [], true) }
+        return (qualifiedFollowupKeys, heldFollowupKeys, readingPassStopped)
     }
 
     // ─── Automatic-run gate (foreground + post-sync) ─────────────────────────
@@ -390,6 +392,10 @@ final class AttributionEngine: ObservableObject {
         let receiptPass = await recordIdentitySourcePass(receiptGroups, signals: signals, runID: identityRunID,
             method: method, userId: userId, uploadReceipts: receipts, splitRefused: true)
         guard SupabaseService.currentUserId == userId, !Task.isCancelled else { return false }
+        for signal in remoteReads where receiptPass.held.contains(signal.row.id) {
+            heldFollowupKeys.formUnion(acknowledgedSources.filter { $0.matches(assetID: signal.row.exif_data?.uuid,
+                sha256: signal.row.file_hash, userID: userId, methodVersion: method) }.map(\.key))
+        }
         if receiptPass.stopped { return stopReading(receiptPass, sources: acknowledgedSources.count, userId: userId) }
         // A retained unresolved source/privacy read changes the inspection surface even
         // when no identity is qualified and no photo is filed. Failed/document-only

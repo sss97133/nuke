@@ -65,7 +65,15 @@ struct IdentityFollowupSource: Codable, Equatable, Sendable {
     var methodVersion: String
     var privacyReceipt: DevicePrivacyReceipt? = nil
     var lastAttemptAt: Date? = nil
+    /// Set when the server refused this photo itself. It stays queued and is asked again after this time.
+    var heldUntil: Date? = nil
     var key: String { [userID, assetID, sha256, methodVersion].joined(separator: "|") }
+    static let holdInterval: TimeInterval = 24 * 60 * 60
+    /// A clock moved backwards never holds a photo longer than one interval.
+    func isHeld(at now: Date) -> Bool {
+        guard let heldUntil else { return false }
+        return heldUntil > now && heldUntil.timeIntervalSince(now) <= Self.holdInterval
+    }
     func matches(assetID: String?, sha256: String?, userID: String, methodVersion: String) -> Bool {
         self.userID == userID && self.assetID == assetID && self.sha256 == sha256 && self.methodVersion == methodVersion
     }
@@ -163,7 +171,10 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         // A changed original/method supersedes owed work, never the retained source or testimony.
         pending.removeAll { $0.userID == source.userID && $0.assetID == source.assetID && $0.key != source.key }
         if let i = pending.firstIndex(where: { $0.assetID == source.assetID && $0.key == source.key }) {
-            if pending[i].privacyReceipt == nil { pending[i].privacyReceipt = source.privacyReceipt }
+            if pending[i].privacyReceipt == nil, source.privacyReceipt != nil {
+                pending[i].privacyReceipt = source.privacyReceipt
+                pending[i].heldUntil = nil
+            }
         } else { pending.append(source) }
         identityFollowups = pending
     }
@@ -173,7 +184,7 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         for i in pending.indices where pending[i].userID == userID { pending[i].methodVersion = methodVersion }
         // Half a batch is new arrivals and half is the longest-waiting retries, each filling the other's
         // spare room: a long run of new photos the server holds cannot take every turn from the rest.
-        let own = pending.filter { $0.userID == userID }, size = max(0, limit)
+        let own = pending.filter { $0.userID == userID && !$0.isHeld(at: now) }, size = max(0, limit)
         let fresh = own.filter { $0.lastAttemptAt == nil }
         let waiting = own.filter { $0.lastAttemptAt != nil }.sorted { $0.lastAttemptAt! < $1.lastAttemptAt! }
         let freshShare = min(fresh.count, max((size + 1) / 2, size - waiting.count))
@@ -187,6 +198,15 @@ struct UploadQueueState: Codable, Equatable, Sendable {
     mutating func finishIdentity(_ completedKeys: Set<String>) {
         guard !completedKeys.isEmpty else { return }
         identityFollowups?.removeAll { completedKeys.contains($0.key) }
+    }
+
+    /// Keeps the photos the server refused, and asks about each again a day later.
+    mutating func holdIdentity(_ keys: Set<String>, now: Date) {
+        guard !keys.isEmpty, var pending = identityFollowups else { return }
+        for i in pending.indices where keys.contains(pending[i].key) {
+            pending[i].heldUntil = now.addingTimeInterval(IdentityFollowupSource.holdInterval)
+        }
+        identityFollowups = pending
     }
 
     /// What queue.json holds. The follow-ups are stored one row each (IdentityFollowupStore).
@@ -784,10 +804,11 @@ final class BackgroundUploader: NSObject, ObservableObject {
             return batch
         }, read: { sources in
             let qualified = await self.recoverPrivacy(sources, userID: userID, background: background, mayContinue: mayContinue)
-            guard mayContinue() else { return ([], true) }
+            guard mayContinue() else { return ([], [], true) }
             return await AttributionEngine.shared.runAcknowledged(sources: qualified, ocrBudget: ocrBudget)
-        }, finish: { completed in
+        }, finish: { completed, held in
             self.state.finishIdentity(completed)
+            self.state.holdIdentity(held, now: Date())
             self.persist()
         })
         // A turn that finished nothing leaves the charging job free to run the general read.

@@ -18,6 +18,9 @@ struct IdentityReadingPass {
     private(set) var retained = Set<String>()
     /// Photos held, by the server's reason.
     private(set) var refusals: [String: Int] = [:]
+    /// Photos the server refused by name or when sent alone. A group refused whole and never split proves
+    /// nothing about each photo, and neither does an outage.
+    private(set) var held = Set<String>()
     private(set) var stopped = false
     private var consecutiveFailures = 0
     /// Whole groups refused in a row with no photo named. Sending those singly learns nothing new.
@@ -36,6 +39,7 @@ struct IdentityReadingPass {
         case .refused(let why, let named):
             consecutiveFailures = 0
             reason = why
+            held.formUnion(ids.count == 1 ? Set(ids) : named.intersection(ids))
             let others = ids.filter { !named.contains($0) }
             if named.isEmpty, splitRefused, ids.count > 1, unnamedGroups >= Self.maxUnnamedGroups {
                 refusals[reason, default: 0] += ids.count
