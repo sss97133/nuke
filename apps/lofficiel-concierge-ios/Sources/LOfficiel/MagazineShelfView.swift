@@ -87,9 +87,10 @@ struct MagazineShelfView: View {
 
             if loadFailed && issues.isEmpty {
                 ContentUnavailableView {
-                    Label("Couldn’t load the issues", systemImage: "book")
+                    Label { Text("Couldn’t load the issues").font(.didot(24)) } icon: { Image(systemName: "book") }
                 } actions: {
-                    Button("Try again") { Task { await load() } }.buttonStyle(.glass)
+                    Button { Task { await load() } } label: { Text("Try again").font(.avenir(15, .medium)) }
+                        .buttonStyle(.glass)
                 }
                 .frame(minHeight: 320)
             } else if loadFailed {

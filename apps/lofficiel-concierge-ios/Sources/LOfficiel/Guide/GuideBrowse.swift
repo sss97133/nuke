@@ -280,7 +280,7 @@ struct GuidePlans: View {
         VStack(alignment:.leading,spacing:4) {
             Text("My plans").font(Edition.headline).tracking(-1.3)
                 .accessibilityAddTraits(.isHeader)
-            Text("Saved on this phone only.").font(.footnote).foregroundStyle(Color.roomInkSoft)
+            Text("Saved on this phone only.").font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
         }
     }
 
