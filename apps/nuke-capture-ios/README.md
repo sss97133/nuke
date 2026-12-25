@@ -572,7 +572,7 @@ Store rule 5.1.1(v) depends on.
 ```
 project.yml                        XcodeGen spec (bundle ag.nuke.capture, iOS 17+,
                                    Background Modes, BGTask ids, usage strings)
-PrivacyInfo.xcprivacy              Apple privacy manifest: everything a phone sends, all app functionality, no
+PrivacyInfo.xcprivacy              Apple privacy manifest: everything a phone sends and what it's for, no
                                    tracking; the App Privacy answers in App Store Connect must match it
 Sources/NukeCapture/
   NukeCaptureApp.swift             @main; BGAppRefreshTask register/schedule; routing
