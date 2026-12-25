@@ -291,7 +291,7 @@ extension OpenURLAction.Result {
     /// What every `Link` does: a web page opens over the app, never in Safari (L1).
     /// An address still opens in Maps and a number in Phone.
     static func overTheApp(_ url: URL) -> Self {
-        ["http", "https"].contains(url.scheme) && url.host() != "maps.apple.com"
+        ["http", "https"].contains(url.scheme ?? "") && url.host() != "maps.apple.com"
             ? .systemAction(prefersInApp: true) : .systemAction
     }
 }
@@ -307,7 +307,7 @@ struct PageLink: View {
     }
 
     var body: some View {
-        if let url = URL(string: address) {
+        if let url = URL(string: address), ["http", "https"].contains(url.scheme ?? "") {
             Button { isOpen = true } label: {
                 Text(title).font(.avenir(15, .medium)).frame(minHeight: 44).contentShape(Rectangle())
             }

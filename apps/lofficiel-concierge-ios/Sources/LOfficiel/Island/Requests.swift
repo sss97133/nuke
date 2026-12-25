@@ -297,7 +297,7 @@ private enum RequestFacts {
         switch kind {
         case "villa", "hotel": self = .stay
         case "restaurant": self = .table
-        case "activity": self = .day
+        case "activity", "event": self = .day
         default: self = .line
         }
     }
@@ -313,7 +313,7 @@ struct RequestControl: View {
     @State private var asking = false
     @State private var openTray = false
 
-    private var again: String { RequestFacts(kind) == .line ? "Ask again" : "Ask about another date" }
+    private var again: String { RequestFacts(kind) == .line || kind == "event" ? "Ask again" : "Ask about another date" }
 
     var body: some View {
         let last = store.latest(for: context["guide_key"] ?? unitKey)
@@ -381,7 +381,7 @@ private struct RequestForm: View {
         self.subject = subject
         self.unitKey = unitKey
         self.context = context
-        let day = IslandDay.shift(IslandDay.key(.now), RequestFacts(kind) == .stay ? 7 : 1)
+        let day = context["from"] ?? IslandDay.shift(IslandDay.key(.now), RequestFacts(kind) == .stay ? 7 : 1)
         _from = State(initialValue: IslandDay.clock(day, "20:00") ?? .now)
     }
 

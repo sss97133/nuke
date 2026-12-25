@@ -20,7 +20,7 @@ extension GuideEvent {
         let readings = nights.filter { n in
             n.date == day && n.shift?.lowercased() == meal && n.matches(place) && n.readToday(now)
         }
-        guard readings.count == 1, readings[0].reading != "Unclear" else { return nil }
+        guard readings.count == 1, readings[0].reading != "Not known" else { return nil }
         return readings[0]
     }
     func mapTime(at now:Date) -> String {

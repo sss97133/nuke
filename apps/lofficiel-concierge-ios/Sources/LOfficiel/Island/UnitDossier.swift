@@ -33,9 +33,10 @@ struct UnitDossier: View {
                     }
                     nearby
                     RequestControl(kind: pin.kind.rawValue, subject: requestSubject, unitKey: pin.id,
-                                   context: ["unit_kind": pin.kind.rawValue, "name": displayName, "area": pin.area ?? ""])
+                                   context: requestContext)
                     if let loadNote {
                         Text(loadNote).font(.caption).foregroundStyle(.secondary)
+                        Button("Try again") { Task { self.loadNote = nil; await load() } }.buttonStyle(.glass)
                     }
                 }
                 .padding(16)
@@ -70,6 +71,13 @@ struct UnitDossier: View {
         }
     }
 
+    /// An event is asked for on its own day; one that began last night is asked for today.
+    private var requestContext: [String: String] {
+        var facts = ["unit_kind": pin.kind.rawValue, "name": displayName, "area": pin.area ?? ""]
+        if let start = event?.startsAt { facts["from"] = IslandDay.key(max(start, .now)) }
+        return facts
+    }
+
     // ─── Hero ───────────────────────────────────────────────────────────────
 
     @ViewBuilder private var hero: some View {
@@ -94,7 +102,7 @@ struct UnitDossier: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(displayName).font(.title2.weight(.semibold))
             let shape = [
-                (listing?.bedrooms ?? pin.bedrooms).map { "\($0) bedrooms" },
+                (listing?.bedrooms ?? pin.bedrooms).map { $0 == 1 ? "1 bedroom" : "\($0) bedrooms" },
                 listing?.guests.map { "sleeps \($0)" },
                 listing?.area ?? pin.area,
             ].compactMap { $0 }
@@ -102,8 +110,8 @@ struct UnitDossier: View {
         }
     }
 
-    /// The pin as opened; a villa opened from a booking card has no map state, so tonight
-    /// comes from the first square of its night strip (same reader, v_unit_nights).
+    /// The pin as opened; a villa opened without a map state takes tonight from the first
+    /// square of its night strip (same reader, v_unit_nights).
     private var shown: IslandPin {
         guard pin.kind == .villa, pin.state == .unknown, let n = nights.first,
               n.night == LooseDate.dayString(Date().addingTimeInterval(-4 * 3600)) else { return pin }
@@ -121,7 +129,7 @@ struct UnitDossier: View {
                 Circle().fill(shown.stateColor).frame(width: 10, height: 10)
                 Text(shown.stateWords.capitalizedFirst).font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(AsOf.relative(shown.asOf)).font(.caption).foregroundStyle(.secondary)
+                if shown.asOf != nil { Text(AsOf.relative(shown.asOf)).font(.caption).foregroundStyle(.secondary) }
                 Image(systemName: "info.circle").font(.caption).foregroundStyle(.tertiary)
             }
             .padding(.vertical, 4)
@@ -136,17 +144,17 @@ struct UnitDossier: View {
     private var stateDefinition: String {
         switch pin.kind {
         case .villa: return "Whether tonight is blocked on the calendars we can read for this villa (agency and booking-site calendars). Unknown means no calendar we read covers tonight."
-        case .restaurant: return "A public calendar observation. Only the restaurant can confirm a table for your party."
-        case .event: return "This event is on tonight, from the island's party and event schedule."
+        case .restaurant: return "What the restaurant’s public booking page showed. Only the restaurant can confirm a table for your party."
+        case .event: return "This event is announced for tonight."
         case .harbour: return "Harbour capacity from the port's published figures."
         }
     }
     private var stateCite: String {
         switch pin.kind {
-        case .villa: return "island.calendar_span: newest read of each listing's public calendar"
-        case .restaurant: return "restaurant covers snapshot (SevenRooms, Zenchef, read daily 16:00)"
-        case .event: return "concierge_pulse (party schedule)"
-        case .harbour: return "harbour capacity (Port de Gustavia)"
+        case .villa: return "The public calendars of the agencies and booking sites that list this villa"
+        case .restaurant: return "The restaurant’s public booking page"
+        case .event: return "The venue’s or organiser’s own announcement"
+        case .harbour: return "Port de Gustavia"
         }
     }
 
@@ -186,13 +194,15 @@ struct UnitDossier: View {
 
     // ─── Event ──────────────────────────────────────────────────────────────
 
+    private var event: TonightEvent? { live.tonight.first { "pulse:\($0.id)" == pin.id } }
+
     @ViewBuilder private var eventSections: some View {
-        if let e = live.tonight.first(where: { "pulse:\($0.id)" == pin.id || ($0.orgId != nil && $0.orgId == pin.orgId) }) {
+        if let e = event {
             SectionCard(title: "When and where") {
                 VStack(alignment: .leading, spacing: 8) {
                     EventRow(event: e)
                     if let n = e.note { Text(n).font(.callout).foregroundStyle(.secondary) }
-                    if let s = e.source { Text("Source: \(s)").font(.caption2).foregroundStyle(.tertiary) }
+                    if let s = e.source { PageLink("Where it was announced", s) }
                 }
             }
         }
@@ -200,7 +210,7 @@ struct UnitDossier: View {
 
     @ViewBuilder private var harbourSections: some View {
         SectionCard(title: "Harbour") {
-            Text("Berths are assigned by the harbour office in order of arrival. A request goes to the house, who arranges it with the port.")
+            Text("Berths are assigned by the harbour office in order of arrival. The house asks the port for you.")
                 .font(.callout)
         }
     }
@@ -251,7 +261,10 @@ struct UnitDossier: View {
         listing = L ?? nil
         nights = N ?? []
         rates = R ?? []
-        if L == nil && N == nil && R == nil { loadNote = "Couldn't reach the island's records for this villa. Pull to retry." }
+        if L == nil && N == nil && R == nil {
+            loadNote = "This villa’s details didn’t load. Check your connection."
+            loaded = false
+        }
         Diagnostics.mark("dossier.open", since: t0, count: nights.count + rates.count)
     }
 }
@@ -286,25 +299,26 @@ struct NightStrip: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 15), spacing: 3) {
                     ForEach(nights, id: \.night) { n in
                         let s = PinState(loose: n.state)
+                        let day = LooseDate.parse(n.night).map { Self.wd.string(from: $0) } ?? n.night
+                        let words = s == .taken ? "taken" : s == .free ? "free" : "unknown"
                         Button {
-                            let d = LooseDate.parse(n.night)
-                            onTap(Datum(key: "night.\(n.night)", label: d.map { Self.wd.string(from: $0) } ?? n.night,
-                                        value: s == .taken ? "taken" : s == .free ? "free" : "unknown",
+                            onTap(Datum(key: "night.\(n.night)", label: day, value: words,
                                         definition: "Whether this villa is blocked on this night on the calendars we read. Taken means at least one calendar blocks it; unknown means no calendar we read covers it.",
-                                        cite: "availability_observation", asOf: LooseDate.parse(n.as_of), isEstimate: false))
+                                        cite: "The public calendars of the agencies and booking sites that list this villa", asOf: LooseDate.parse(n.as_of), isEstimate: false))
                         } label: {
                             RoundedRectangle(cornerRadius: 3)
                                 .fill(s == .taken ? Color.lofficielRed : s == .free ? Color.green.opacity(0.55) : Color.secondary.opacity(0.25))
                                 .aspectRatio(1, contentMode: .fit)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("\(day), \(words)")
                     }
                 }
                 Button {
                     onTap(Datum(key: "nights.taken", label: "nights taken of the next \(nights.count)",
                                 value: "\(taken) of \(known)",
                                 definition: "Nights blocked on the calendars we read, out of the nights those calendars cover. Nights no calendar covers are left out.",
-                                cite: "availability_observation", asOf: nights.compactMap { LooseDate.parse($0.as_of) }.max(), isEstimate: false))
+                                cite: "The public calendars of the agencies and booking sites that list this villa", asOf: nights.compactMap { LooseDate.parse($0.as_of) }.max(), isEstimate: false))
                 } label: {
                     Text("\(taken) of \(known) known nights taken").font(.caption).foregroundStyle(.secondary)
                 }
@@ -339,7 +353,8 @@ struct RateSpread: View {
             }
             .sorted { ($0.1.rate_per_night?.value ?? 0) < ($1.1.rate_per_night?.value ?? 0) }
         let usd = rows.filter { $0.1.currency == "USD" }.compactMap { $0.1.rate_per_night?.value }
-        let vals = usd.count > 1 ? usd : rows.compactMap { $0.1.rate_per_night?.value }
+        let eur = rows.filter { $0.1.currency == "EUR" }.compactMap { $0.1.rate_per_night?.value }
+        let vals = usd.count > 1 ? usd : eur
         SectionCard(title: current.first?.season_label.map { "Rates · \($0.components(separatedBy: " / ").first ?? $0)" } ?? "Rates") {
             VStack(spacing: 8) {
                 ForEach(rows, id: \.0) { agency, r in
@@ -347,7 +362,7 @@ struct RateSpread: View {
                         onTap(Datum(key: "rate.\(agency)", label: "\(agency) rate",
                                     value: "\(r.currency ?? "") \(Fmt.count(r.rate_per_night?.value)) / night",
                                     definition: "The rate \(agency) publishes for this villa\(r.bedrooms.map { " with \($0) bedrooms open" } ?? "") for \(r.season_label ?? "this season") (\(r.season_start ?? "?") to \(r.season_end ?? "?")): \(r.currency ?? "") \(Fmt.count(r.rate?.value)) per \(r.rate_unit ?? "week"), shown per night. Published, before any negotiation.",
-                                    cite: "agency rate table, \(agency)", asOf: LooseDate.parse(r.observed_at), isEstimate: false,
+                                    cite: "The rates \(agency) publishes", asOf: LooseDate.parse(r.observed_at), isEstimate: false,
                                     sourceURL: r.source_url.flatMap(URL.init(string:))))
                     } label: {
                         HStack {
@@ -365,7 +380,7 @@ struct RateSpread: View {
                         onTap(Datum(key: "rate.spread", label: "spread between agencies",
                                     value: "\(Int(((hi - lo) / lo * 100).rounded()))%",
                                     definition: "How much more the highest agency asks than the lowest, per night, for the same villa and season (compared in one currency).",
-                                    cite: "agency rate tables", asOf: current.compactMap { LooseDate.parse($0.observed_at) }.max(), isEstimate: false))
+                                    cite: "The rates each agency publishes", asOf: current.compactMap { LooseDate.parse($0.observed_at) }.max(), isEstimate: false))
                     } label: {
                         HStack {
                             Text("Spread").font(.caption).foregroundStyle(.secondary)
