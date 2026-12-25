@@ -234,9 +234,8 @@ final class IslandProofTests: XCTestCase {
         shot("17-back-on-island")
     }
 
-    /// One real request, marked TEST in its subject (the app prefixes it under LOFFICIEL_UITEST).
-    func test06_RequestLadder() throws {
-        guard ProcessInfo.processInfo.environment["PROOF_REQUEST"] == "1" else { throw XCTSkip("set PROOF_REQUEST=1") }
+    /// A villa asks for the stay before anything leaves the phone. The form is closed, never sent.
+    func test06_RequestForm() {
         app.launch(); _ = waitForMap()
         for _ in 0..<4 {
             let pin = app.descendants(matching: .any).matching(identifier: "pin.villa").firstMatch
@@ -247,11 +246,14 @@ final class IslandProofTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "pin.villa").firstMatch.tap()
         let commit = app.buttons["request.commit"]
         XCTAssertTrue(commit.waitForExistence(timeout: 10))
-        commit.tap(); sleep(1); shot("18-request-confirm")
-        app.buttons["Send request to the house"].tap()
-        let status = app.buttons["request.status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 15))
-        sleep(2); shot("19-request-status")
-        status.tap(); sleep(3); shot("20-request-ladder")
+        commit.tap()
+        let close = app.buttons["request.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        for id in ["request.from", "request.nights", "request.guests", "request.note", "request.send"] {
+            XCTAssertTrue(app.descendants(matching: .any)[id].firstMatch.exists, id)
+        }
+        shot("18-request-form")
+        close.tap()
+        XCTAssertTrue(commit.waitForExistence(timeout: 6))
     }
 }
