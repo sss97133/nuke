@@ -70,7 +70,7 @@ final class MapSearchControlsUITests: XCTestCase {
         app.launch()
         waitForForegroundAndElement(app, app.buttons["explore.map.listings.scope"])
         openMapSearch(app).typeText("I saw a 1975-76 GM truck last week in Colorado\n")
-        let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Account-verified Explore history is unavailable'")).firstMatch
+        let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "We can't tell which vehicles you opened")).firstMatch
         XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Saved vehicles"].exists)
         XCTAssertFalse(app.switches["Remember map opens on this iPhone"].exists)
@@ -180,7 +180,7 @@ final class MapSearchControlsUITests: XCTestCase {
         XCTAssertTrue(vehicle.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["listing.bookmark." + id].label.hasPrefix("Save "))
         setHistory(false)
-        let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Account-verified Explore history is unavailable'")).firstMatch
+        let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "We can't tell which vehicles you opened")).firstMatch
         XCTAssertTrue(unavailable.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(vehicle.exists)
     }

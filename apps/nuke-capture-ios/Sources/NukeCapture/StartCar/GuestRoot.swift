@@ -35,6 +35,15 @@ struct GuestRoot: View {
         }
     }
 
+    /// Waits for `ask`, but no longer than `limit`. The ask goes on by itself, so a late answer is still kept.
+    nonisolated static func wait(atMost limit: Duration, for ask: Task<Void, Never>) async {
+        let (over, end) = AsyncStream<Void>.makeStream()
+        Task { await ask.value; end.finish() }
+        let clock = Task { try? await Task.sleep(for: limit); end.finish() }
+        for await _ in over {}
+        clock.cancel()
+    }
+
     var body: some View {
         Group {
             switch Self.page(sharing.state, settled: settled, startDone: leftStart || seen) {
@@ -56,7 +65,10 @@ struct GuestRoot: View {
         }
         .task(id: userId) {
             settled = false; leftStart = false
-            await sharing.refresh()
+            await Self.wait(atMost: .seconds(5), for: Task { await sharing.refresh() })
+            guard !Task.isCancelled else { return }
+            // The tabs open without an answer, and one that lands later doesn't take them away again.
+            if sharing.state == .unknown { leftStart = true }
             settled = true
         }
     }

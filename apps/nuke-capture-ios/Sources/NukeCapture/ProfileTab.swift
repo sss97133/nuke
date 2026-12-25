@@ -28,6 +28,9 @@ struct ProfileRow: Decodable, Identifiable {
     let location: String?
     let city: String?
     let role: String?
+
+    /// What a list calls this person: the username, else their name. Never an id.
+    var listName: String { username ?? full_name ?? "No name" }
 }
 
 /// get_user_producer_signals → the profile's live + lifetime work read.
@@ -144,17 +147,17 @@ struct DayReceipt: Decodable {
     let is_owner_view: Bool?
 }
 
-// ─── Tab root: own profile (or the sample) + handle search ──────────────────
+// ─── Tab root: own profile (or the sample) + profile search ──────────────────
 
 struct ProfileTab: View {
-    /// Signed-in user id, or nil (explore mode: handle search and the Sign In door, no profile of anyone's
+    /// Signed-in user id, or nil (explore mode: profile search and the Sign in door, no profile of anyone's
     /// standing in as a sample). A visitor sees the public view of whichever profile they open.
     let ownUserId: String?
     /// Explore mode: the door back to sign-in (toolbar). nil when signed in.
     var onSignIn: (() -> Void)? = nil
     @State private var query = ""
     @State private var results: [ProfileRow] = []
-    @State private var searchError = false   // a failed handle search ≠ "no such user"
+    @State private var searchError = false   // a failed search ≠ "no such user"
     @State private var searchFailureText: String?
     @State private var searching = false
     @State private var searchRequests = ReadRequestGuard()
@@ -164,6 +167,14 @@ struct ProfileTab: View {
     static func rootUserId(signedInAs ownUserId: String?) -> String? {
         guard let id = ownUserId?.trimmingCharacters(in: .whitespaces), !id.isEmpty else { return nil }
         return id
+    }
+
+    /// PostgREST filter: the typed words anywhere in the username or the full name. The pattern is quoted,
+    /// so a comma, a parenthesis or a quote in a name is searched for and never read as part of the filter.
+    static func searchFilter(_ term: String) -> String {
+        let quoted = term.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "username.ilike.\"%\(quoted)%\",full_name.ilike.\"%\(quoted)%\""
     }
 
     var body: some View {
@@ -177,7 +188,7 @@ struct ProfileTab: View {
                         ContentUnavailableView {
                             Label("Find a profile", systemImage: "person.crop.circle")
                         } description: {
-                            Text("Search a handle to open the public view of that profile. Sign in to see your own.")
+                            Text("Search by name or username. Sign in to see your own.")
                         } actions: {
                             if let onSignIn {
                                 Button("Sign in", action: onSignIn)
@@ -188,28 +199,21 @@ struct ProfileTab: View {
                 } else if searching {
                     ProgressView("Searching profiles…")
                 } else if searchError && results.isEmpty {
-                    // The search request failed — never read as "no such handle".
-                    ContentUnavailableView {
-                        Label("Couldn't search", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(searchFailureText ?? "The search failed.")
-                    } actions: {
-                        Button("Retry") {
-                            Task { await search(query.trimmingCharacters(in: .whitespaces)) }
-                        }
-                        .buttonStyle(.borderedProminent)
+                    // The search request failed — never read as "no such person".
+                    NukeLoadFailed(title: "We couldn't search", message: searchFailureText) {
+                        Task { await search(query.trimmingCharacters(in: .whitespaces)) }
                     }
                 } else if results.isEmpty {
                     ContentUnavailableView("No profiles found", systemImage: "person.crop.circle.badge.questionmark",
-                                           description: Text("Try another handle."))
+                                           description: Text("Try another name."))
                 } else {
                     List(results) { row in
                         NavigationLink {
                             ProfileView(userId: row.id.uuidString.lowercased(), isOwn: false, onSignIn: onSignIn)
                         } label: {
                             VStack(alignment: .leading) {
-                                Text(row.username ?? row.id.uuidString.prefix(8).lowercased())
-                                if let name = row.full_name {
+                                Text(row.listName)
+                                if row.username != nil, let name = row.full_name {
                                     Text(name)
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
@@ -224,7 +228,7 @@ struct ProfileTab: View {
             .toolbar {
                 if let onSignIn {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Sign In", action: onSignIn)
+                        Button("Sign in", action: onSignIn)
                     }
                 } else if ownUserId != nil {
                     // Own profile → the account sheet (sign out, deletion,
@@ -242,7 +246,7 @@ struct ProfileTab: View {
             .sheet(isPresented: $showAccount) {
                 AccountView()
             }
-            .searchable(text: $query, prompt: "Handle")
+            .searchable(text: $query, prompt: "Name or username")
             .task(id: query) {
                 let term = query.trimmingCharacters(in: .whitespaces)
                 let request = beginSearch(term)
@@ -271,7 +275,7 @@ struct ProfileTab: View {
             let rows: [ProfileRow] = try await SupabaseService.client
                 .from("profiles")
                 .select("id,username,full_name")
-                .ilike("username", pattern: "%\(term)%")
+                .or(Self.searchFilter(term))
                 .limit(25)
                 .execute()
                 .value
@@ -280,7 +284,7 @@ struct ProfileTab: View {
         } catch {
             guard !Task.isCancelled, searchRequests.isCurrent(request), query.trimmingCharacters(in: .whitespaces) == term else { return }
             searchError = true
-            searchFailureText = ReadFailure.text(error)
+            searchFailureText = ReadFailure.plain(error)
             NSLog("NukeCapture profile search failed: %@", String(describing: error))
         }
     }
@@ -303,6 +307,7 @@ struct ProfileView: View {
     @State private var unresolvedGarageSources: [GarageUnresolvedSource] = []
     @State private var garageLoaded = false      // gate the empty state so it never flashes
     @State private var garageError = false        // a FAILED load must never read as "no vehicles"
+    @State private var garageFailure: String?     // why, on someone else's profile
     /// The user readers (get_user_garage, get_user_understanding, get_user_producer_signals,
     /// the calendar) are EXECUTE authenticated only: a stranger, or a session whose token
     /// lapsed, gets 42501 from each. That is one permission state, said once, never three
@@ -324,6 +329,8 @@ struct ProfileView: View {
     @State private var photoEvidenceError: String?
     @State private var showPhotoRecord = false
     @State private var showGarage = false
+    @State private var addingCar = false
+    @State private var addedCar: WelcomeVehicle?
     @Environment(\.openGarageTab) private var openGarageTab
     @ObservedObject private var libraryIngest = LibraryIngest.shared
 
@@ -472,7 +479,6 @@ struct ProfileView: View {
             if !isOwn {
                 if !garage.isEmpty { garageSection } else if garageError { garageErrorSection }
             } else if garageLoaded && garage.isEmpty && unresolvedGarageSources.isEmpty && !garageError {
-                // Cold start: say how cars arrive, never a dead profile.
                 emptyGarageSection
             }
 
@@ -488,7 +494,7 @@ struct ProfileView: View {
             if let loadError {
                 Section {
                     HStack {
-                        Text(loadError)
+                        Text("We couldn't load this profile. \(loadError)")
                             .font(.footnote)
                             .foregroundStyle(.red)
                         Spacer()
@@ -536,6 +542,19 @@ struct ProfileView: View {
             }
         }
         .navigationDestination(isPresented: $showGarage) { GarageView(userId: userId) }
+        .navigationDestination(item: $addedCar) { car in
+            VehicleDetailView(vehicleId: car.id, embedInNavigationStack: false)
+        }
+        // On the list, not on the empty section: that section goes as soon as the garage holds the new car.
+        .sheet(isPresented: $addingCar) {
+            NavigationStack {
+                StartCarView(userId: userId) { id in
+                    addingCar = false
+                    addedCar = id.map { WelcomeVehicle(id: $0) }
+                    Task { await loadGarage() }
+                }
+            }
+        }
         // (openVehicle sheet moved onto garageSection — avoids two .sheet on one view)
         .onReceive(NotificationCenter.default.publisher(for: SubjectResolutionEngine.didChange)) { _ in
             Task { await loadGarage() }
@@ -596,7 +615,7 @@ struct ProfileView: View {
     private func loadAffiliations() async {
         guard isOwn else { return }
         do { affiliations = try await OrgAffiliationsSection.load(userId: userId); affiliationsFailure = nil }
-        catch { if affiliations.isEmpty { affiliationsFailure = ReadFailure.text(error) } }
+        catch { if affiliations.isEmpty { affiliationsFailure = ReadFailure.plain(error) } }
     }
 
     /// The reader answers for the signed-in account, so it is asked only when this is that account's profile. An answer on
@@ -908,6 +927,7 @@ struct ProfileView: View {
         } catch {
             NSLog("NukeCapture public garage load failed: %@", String(describing: error))
             garageError = true
+            garageFailure = ReadFailure.plain(error)
         }
     }
 
@@ -968,14 +988,16 @@ struct ProfileView: View {
         let image_count: Int?
     }
 
-    // ─── Garage failed to load — distinct from "no vehicles yet". ─────────────
+    // ─── A visitor's read of the cars failed — distinct from a profile without any. ─────────────
     private var garageErrorSection: some View {
         Section {
             VStack(spacing: NukeSpace.md) {
                 Image(systemName: "wifi.exclamationmark").font(.title).foregroundStyle(.secondary)
-                Text("We couldn't load your garage").font(.nukeCardTitle)
-                Text("Your cars are safe. Check your connection and try again.")
-                    .font(.nukeDetail).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text("We couldn't load their cars").font(.nukeCardTitle)
+                if let garageFailure {
+                    Text(garageFailure)
+                        .font(.nukeDetail).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
                 Button("Try again") { Task { await loadGarage() } }
                     .buttonStyle(NukePrimaryButtonStyle())
             }
@@ -986,23 +1008,10 @@ struct ProfileView: View {
         }
     }
 
-    // ─── Empty garage — the living "what's coming" state (cold-start) ─────────
-    // A new user has no vehicles yet. Don't hide the section (dead profile) — say
-    // plainly how cars arrive: photos at a confirmed site develop into them.
+    // ─── Empty garage (cold-start): the same line and the same start page as the Garage tab. ─────────
     private var emptyGarageSection: some View {
         Section {
-            VStack(spacing: NukeSpace.sm) {
-                Image(systemName: "car.side").font(.system(size: 36)).foregroundStyle(.tertiary)
-                Text("Your garage is empty")
-                    .font(.nukeCardTitle)
-                    .foregroundStyle(Color.primary)
-                Text("Take photos of a car at a work site and it shows up here.")
-                    .font(.nukeDetail)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, NukeSpace.lg)
+            NukeEmptyState(icon: "car.side", title: "No cars yet", actionTitle: "Add a car") { addingCar = true }
         } header: {
             Text("Garage")
         }
@@ -1107,7 +1116,7 @@ struct ProfileView: View {
             sync = status
         } catch {
             syncError = true
-            syncFailureText = ReadFailure.text(error)
+            syncFailureText = ReadFailure.plain(error)
             NSLog("NukeCapture sync status failed: %@", String(describing: error))
         }
     }
@@ -1146,7 +1155,7 @@ struct ProfileView: View {
             loadError = nil
         } catch {
             if Self.isPermissionDenied(error) { signInNeeded = true; loadError = nil; profileSettled = true; return }
-            loadError = ReadFailure.text(error)
+            loadError = ReadFailure.plain(error)
             NSLog("NukeCapture profile load failed: %@", String(describing: error))
         }
         profileSettled = true
@@ -1321,7 +1330,7 @@ struct DayReceiptView: View {
             if let pg = error as? PostgrestError, pg.code == "42501" {
                 loadError = "Sign in to open a day receipt"
             } else {
-                loadError = ReadFailure.text(error)
+                loadError = ReadFailure.plain(error)
             }
             NSLog("NukeCapture day receipt failed: %@", String(describing: error))
         }

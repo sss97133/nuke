@@ -39,7 +39,7 @@ struct StartCarView: View {
                 if let car { Button("Done") { onDone(car.id) }.disabled(working).accessibilityIdentifier("startCar.done") }
             }
         }
-        .onAppear { if text.isEmpty { text = pendingText } }
+        .onAppear { if text.isEmpty { text = StartCar.carried(pendingText) } }
         .onChange(of: picks) { _, chosen in
             guard !chosen.isEmpty else { return }
             picks = []
@@ -62,14 +62,21 @@ struct StartCarView: View {
             .disabled(typed.isEmpty || working)
             .accessibilityIdentifier("startCar.go")
         } header: {
-            Text("Year, make and model, or the VIN")
+            Text("Year, make and model")
         } footer: {
             Text("Its page is private.")
         }
         if let message {
             Section {
                 Text(message).accessibilityIdentifier("startCar.message")
-                if let onRecord { Button("Open its page") { onDone(onRecord) } }
+                if let onRecord {
+                    Button("Open its page") { onDone(onRecord) }
+                    Button("This is my car") { Task { await claim(onRecord) } }
+                        .disabled(working)
+                        .accessibilityIdentifier("startCar.mine")
+                }
+            } footer: {
+                if onRecord != nil { Text("If it's yours, it goes in your garage. Its page doesn't change.") }
             }
         }
     }
@@ -111,12 +118,20 @@ struct StartCarView: View {
         guard !typed.isEmpty, !working else { return }
         working = true; message = nil; onRecord = nil
         defer { working = false }
-        guard let reply = try? await StartCar.start(typed) else {
-            message = "Couldn't reach Nuke. Try again."
-            return
-        }
+        let reply: StartCarReply
+        do { reply = try await StartCar.start(typed) } catch { message = ReadFailure.plain(error); return }
         pendingText = ""
         if let id = reply.mine { focused = false; car = (id, typed) } else { message = reply.message; onRecord = reply.vehicle_id }
+    }
+
+    private func claim(_ id: String) async {
+        guard !working else { return }
+        working = true
+        defer { working = false }
+        do {
+            try await StartCar.claim(id, userId: userId)
+            onDone(id)
+        } catch { message = "We couldn't add it to your garage. " + ReadFailure.plain(error) }
     }
 
     /// One at a time, filed in tens, so a stop part way keeps what already went.

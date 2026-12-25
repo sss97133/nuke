@@ -346,19 +346,27 @@ final class NavigationUITests: XCTestCase {
             let vehicle = app.staticTexts["1973 Fixture Coupe"].firstMatch
             XCTAssertTrue(vehicle.waitForExistence(timeout: 10)); vehicle.tap()
             let shortcut = app.buttons["vehicle.work-labor"].firstMatch
-            guard reveal(shortcut, in: app, swipes: 5) else { XCTFail("Work shortcut not reachable before the gallery"); return }
-            shortcut.tap()
-            XCTAssertTrue(app.navigationBars["Work & labor"].waitForExistence(timeout: 10))
-            XCTAssertTrue(app.staticTexts["1973 FIXTURE COUPE"].waitForExistence(timeout: 10))
-            XCTAssertTrue(app.staticTexts["No work orders shown for this vehicle."].waitForExistence(timeout: 10))
             if mode == "stale" {
-                XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "An update is needed")).firstMatch.waitForExistence(timeout: 10))
+                XCTAssertTrue(shortcut.waitForExistence(timeout: 20))
+                guard reveal(shortcut, in: app, swipes: 5) else { XCTFail("Work shortcut not reachable before the gallery"); return }
+                shortcut.tap()
+                XCTAssertTrue(app.navigationBars["Work & labor"].waitForExistence(timeout: 10))
+                XCTAssertTrue(app.staticTexts["1973 FIXTURE COUPE"].waitForExistence(timeout: 10))
+                let update = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "An update is needed")).firstMatch
+                XCTAssertTrue(update.waitForExistence(timeout: 10))
+                XCTAssertFalse(app.staticTexts["No work orders shown for this vehicle."].exists, "Only the owner is told that a half has nothing in it")
+                app.navigationBars["Work & labor"].buttons.firstMatch.tap()
+                XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+                guard reveal(shortcut, in: app, swipes: 1) else { XCTFail("Work shortcut not reachable after returning"); return }
+                shortcut.tap()
+                XCTAssertTrue(update.waitForExistence(timeout: 10))
                 let engine = app.buttons.containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "engine", "8 h to 16 h")).firstMatch
                 guard reveal(engine, in: app) else { XCTFail("Labor engine row unavailable"); return }
                 engine.tap()
                 XCTAssertTrue(app.staticTexts["labor-source-unavailable-engine"].waitForExistence(timeout: 5))
             } else {
-                XCTAssertTrue(app.staticTexts["labor.empty"].waitForExistence(timeout: 10))
+                XCTAssertTrue(app.buttons["vehicle.share"].firstMatch.waitForExistence(timeout: 20))
+                XCTAssertFalse(shortcut.waitForExistence(timeout: 5), "No work and no appraisal to read: no icon")
             }
             let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "vehicle-work-shortcut-\(mode)"; shot.lifetime = .keepAlways; add(shot)
             if mode == "stale" {
@@ -367,9 +375,6 @@ final class NavigationUITests: XCTestCase {
                 let explore = app.navigationBars["Explore"]
                 XCTAssertTrue(refused.waitForExistence(timeout: 3) || explore.waitForExistence(timeout: 5))
                 XCTAssertFalse(app.staticTexts["labor-source-unavailable-engine"].exists)
-            } else {
-                app.navigationBars["Work & labor"].buttons.firstMatch.tap()
-                XCTAssertTrue(app.buttons["vehicle.work-labor"].waitForExistence(timeout: 5))
             }
             XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
             app.terminate()
@@ -617,7 +622,22 @@ final class NavigationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["welcome.skip"].exists, "no carousel")
         input.tap()
         input.typeText("https://bringatrailer.com/listing/not-on-nuke/\n")
-        XCTAssertTrue(app.staticTexts["That car isn't on Nuke yet. Sign in to add it."].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Not on Nuke yet. Sign in and type its year, make and model."].waitForExistence(timeout: 10), app.debugDescription)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "welcome-one-page"; shot.lifetime = .keepAlways; add(shot)
+    }
+
+    /// The car behind the page is a way in: tapping what the page says about it opens that car.
+    func testWelcomeOpensTheCarItShows() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
+        app.launchEnvironment["NUKE_FIXTURE_SCENARIO"] = "browse-partial-ask"
+        app.launchEnvironment["NUKE_DEBUG_SCREEN"] = "welcome"
+        app.launch()
+        let lot = app.buttons["welcome.lot"]
+        XCTAssertTrue(lot.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(lot.label.contains("Live auction"), lot.label)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "welcome-live-auction"; shot.lifetime = .keepAlways; add(shot)
+        lot.tap()
+        XCTAssertTrue(app.textFields["welcome.input"].waitForNonExistence(timeout: 10), app.debugDescription)
     }
 }

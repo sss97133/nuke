@@ -68,8 +68,16 @@ final class WelcomeCopyTests: XCTestCase {
         let vin = response(#"[{"id":"\#(car)","type":"vin_match","metadata":{"vin":"ZHWUP8ZD9NLA10835"}}]"#)
         XCTAssertEqual(WelcomeLookup.outcome(vin, query: "zhwup8zd9nla10835"), .vehicle(car.lowercased()))
         XCTAssertEqual(WelcomeLookup.outcome(vin, query: "10835"), .notFound, "a partial VIN never opens a car")
-        XCTAssertEqual(WelcomeLookup.outcome(response("[]"), query: "x").message, "That car isn't on Nuke yet. Sign in to add it.")
+        XCTAssertEqual(WelcomeLookup.outcome(response("[]"), query: "x").message, "Not on Nuke yet. Sign in and type its year, make and model.")
         XCTAssertEqual(WelcomeLookup.outcome(nil, query: "x"), .failed)
+    }
+
+    func testTheLineUnderTheInputSaysWhatItOpensUntilThereIsSomethingToReport() {
+        XCTAssertEqual(WelcomeLookup.line(nil, offline: false), "Opens the car's photos, price and past sales.")
+        XCTAssertEqual(WelcomeLookup.line(nil, offline: true), "No connection.")
+        XCTAssertEqual(WelcomeLookup.line(.offline, offline: false), "No connection.")
+        XCTAssertEqual(WelcomeLookup.line(.failed, offline: false), "Couldn't search right now. Try again.")
+        XCTAssertEqual(WelcomeLookup.line(.notFound, offline: true), WelcomeLookup.notFound.message, "a search's own answer stays")
     }
 
     /// The backdrop asks for a full-screen size: a Bring a Trailer thumbnail query is replaced, not kept.
@@ -80,10 +88,51 @@ final class WelcomeCopyTests: XCTestCase {
         XCTAssertNil(WelcomePhotos.fullScreen(""))
     }
 
-    private func item(_ id: String, make: String?, image: String?) -> ExploreFeedItem {
-        ExploreFeedItem(id: id, kind: .classified, title: id, image: image, amount: nil, amountLabel: "Asking",
-                        endsAt: nil, source: "S", location: nil, facts: nil, seen: nil, vehicleId: nil,
-                        year: nil, make: make, model: nil, link: nil)
+    private func item(_ id: String, make: String?, image: String?, kind: ExploreFeedItem.Kind = .classified,
+                      vehicleId: UUID? = nil, band: LiveAuction.Band? = nil) -> ExploreFeedItem {
+        ExploreFeedItem(id: id, kind: kind, title: id, image: image, amount: nil, amountLabel: "Asking",
+                        endsAt: nil, source: "S", location: nil, facts: nil, seen: nil, vehicleId: vehicleId,
+                        year: nil, make: make, model: nil, link: nil, band: band)
+    }
+
+    /// The page opens the car it shows, so a listing without a car's page is passed over. A lot with similar sales
+    /// comes before one without (a tank, a motorcycle), and any auction before an ad.
+    func testThePagePrefersARoadCarAtAuctionThatItCanOpen() {
+        let band = LiveAuction.Band(p10: 18_000, p50: 24_000, p90: 32_000, tier: "b", comps: 41)
+        let live = [
+            item("tank", make: "A", image: "https://x/1.jpg", kind: .live, vehicleId: UUID()),
+            item("no page", make: "B", image: "https://x/2.jpg", kind: .live, band: band),
+            item("no photo", make: "C", image: nil, kind: .live, vehicleId: UUID(), band: band),
+            item("coupe", make: "D", image: "https://x/3.jpg", kind: .live, vehicleId: UUID(), band: band),
+            item("wagon", make: "E", image: "https://x/4.jpg", kind: .live, vehicleId: UUID(), band: band),
+        ]
+        let ads = [item("ad", make: "F", image: "https://x/5.jpg", vehicleId: UUID())]
+        XCTAssertEqual(WelcomePhotos.openable(live: live, classified: ads).map(\.id), ["coupe", "wagon", "tank", "ad"])
+    }
+
+    /// Opened with no connection, the page says so and fills in by itself when the connection is back.
+    @MainActor func testThePageSaysItIsOfflineAndTriesAgain() async {
+        let car = item("coupe", make: "D", image: "https://x/3.jpg", kind: .live, vehicleId: UUID())
+        let model = WelcomePhotoModel(pages: 1)
+        var offline: [Bool] = []
+        await model.load(wait: .milliseconds(1)) { _ in
+            offline.append(model.offline)
+            if offline.count == 1 { throw URLError(.notConnectedToInternet) }
+            return [car]
+        }
+        XCTAssertEqual(offline, [false, true])
+        XCTAssertFalse(model.offline)
+        XCTAssertEqual(model.items, [car])
+    }
+
+    func testOnlyAMissingConnectionReadsAsOffline() {
+        XCTAssertTrue(ReadFailure.isOffline(URLError(.notConnectedToInternet)))
+        XCTAssertTrue(ReadFailure.isOffline(URLError(.networkConnectionLost)))
+        XCTAssertFalse(ReadFailure.isOffline(URLError(.timedOut)))
+        XCTAssertFalse(ReadFailure.isOffline(URLError(.badServerResponse)))
+        XCTAssertEqual(ReadFailure.plain(URLError(.notConnectedToInternet)), "No connection.")
+        XCTAssertEqual(ReadFailure.plain(URLError(.timedOut)), "Nuke took too long to answer. Try again.")
+        XCTAssertEqual(ReadFailure.plain(URLError(.badServerResponse)), "Nuke couldn't answer. Try again.", "no code on screen")
     }
 
     func testPhotoPickSpreadsAcrossMakesAndSkipsMissingOrRepeatedPhotos() {

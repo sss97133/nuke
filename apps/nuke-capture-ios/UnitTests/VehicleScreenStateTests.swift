@@ -843,8 +843,9 @@ final class VehicleScreenStateTests: XCTestCase {
         XCTAssertEqual(VehicleActorLinks.shown([seller, venue, shop], sellerShownElsewhere: true, venueShownElsewhere: "Bring a Trailer"), [shop])
         XCTAssertEqual(VehicleActorLinks.shown([seller, venue, shop], sellerShownElsewhere: false, venueShownElsewhere: nil).count, 3)
 
-        XCTAssertTrue(VehicleScreenRules.offersBuyerStep(isOwner: false, onOffer: true))
-        XCTAssertFalse(VehicleScreenRules.offersBuyerStep(isOwner: true, onOffer: true))
-        XCTAssertFalse(VehicleScreenRules.offersBuyerStep(isOwner: false, onOffer: false))
+        XCTAssertTrue(VehicleScreenRules.offersBuyerStep(isOwner: false, onOffer: true, inspectors: true))
+        XCTAssertFalse(VehicleScreenRules.offersBuyerStep(isOwner: true, onOffer: true, inspectors: true))
+        XCTAssertFalse(VehicleScreenRules.offersBuyerStep(isOwner: false, onOffer: false, inspectors: true))
+        XCTAssertFalse(VehicleScreenRules.offersBuyerStep(isOwner: false, onOffer: true))        // no inspector takes orders yet
     }
 }
