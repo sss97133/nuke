@@ -31,7 +31,7 @@ import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
 import { chassisFromLotUrl, pickChassis } from "./lotPage.ts";
 import { identityConflict } from "../_shared/identityMatch.ts";
 import { EXISTING_COLUMNS, updateFields } from "./updateFields.ts";
-import { chassisCutShort, shortChassisClash, shortChassisConflict, shortChassisHolder } from "./shortChassis.ts";
+import { chassisCutShort, shortChassisClash, shortChassisConflict, shortChassisHolder } from "../_shared/shortChassis.ts";
 import { recordRevision } from "../_shared/revision.ts";
 import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin, vinClashHolder } from "../_shared/vinHolder.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";

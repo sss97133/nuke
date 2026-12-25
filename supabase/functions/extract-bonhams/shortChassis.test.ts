@@ -3,7 +3,7 @@
 import { assert, assertEquals, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { fakeVehicleDb } from '../_shared/fakeVehicleDb.ts';
 import { type ExtractionResult, saveVehicle } from './index.ts';
-import { chassisCutShort, shortChassisClash, shortChassisConflict } from './shortChassis.ts';
+import { chassisCutShort, shortChassisClash, shortChassisConflict } from '../_shared/shortChassis.ts';
 
 const HOLDER = '11111111-1111-4111-8111-111111111111', OTHER = '22222222-2222-4222-8222-222222222222';
 const URL_ = 'https://www.bonhams.com/auction/28307/lot/560/1974-aston-martin-v8-convertible-chassis-no-v811254rca';

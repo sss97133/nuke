@@ -19,7 +19,7 @@ import { corsHeaders } from '../_shared/cors.ts';
 import { archiveFetch } from '../_shared/archiveFetch.ts';
 import { normalizeListingUrlKey } from '../_shared/listingUrl.ts';
 import { findHagertyVehicleId, hagertyListingKey } from '../_shared/listingKey.ts';
-import { vinDuplicateRefusal } from './vinDuplicate.ts';
+import { resolveVinRefusal, vinDuplicateRefusal } from './vinDuplicate.ts';
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
 import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
 import { writeObservation } from '../_shared/observationWriter.ts';
@@ -924,15 +924,9 @@ Deno.serve(async (req) => {
       let matchedBy: 'vehicle_id' | 'listing_key' | 'legacy_url' | 'vin' | null = vehicle_id ? 'vehicle_id' : null;
       // The same car listed again (another Hagerty listing, or another source: the 1967 Chevelle Malibu is held by a Mecum
       // lot). Its VIN is already on a live vehicle, so the insert dies on the VIN unique index or the VIN guard trigger.
-      // Resolve to that vehicle and write nothing to it: no merge, no second vehicle, no change to its sale data.
+      // Resolve to that vehicle and write nothing to it: no merge, no second vehicle, no change to its sale data. A number
+      // under 17 characters must also agree on year, make and model (resolveVinRefusal).
       let vinDuplicate = false;
-      const findVinHolder = async (): Promise<string | null> => {
-        const vin = typeof extracted.vin === 'string' ? extracted.vin.trim() : '';
-        if (vin.length < 5) return null;
-        const { data } = await supabase.from('vehicles').select('id').eq('vin', vin).is('deleted_at', null)
-          .is('merged_into_vehicle_id', null).limit(1).maybeSingle();
-        return data?.id ?? null;
-      };
       let existingId: string | undefined = vehicle_id;
       let keyToWrite: string | null = listingKey;
       if (!existingId && listingKey) {
@@ -1010,7 +1004,7 @@ Deno.serve(async (req) => {
         const insertMsg = error?.message ?? '';
         const vinRefusal = vinDuplicateRefusal(error as { code?: string; message?: string } | null);
         if (vinRefusal.vinDuplicate) {
-          const holder = vinRefusal.namedVehicleId ?? await findVinHolder();
+          const holder = await resolveVinRefusal(supabase, error!, extracted);
           if (!holder) throw new Error(`Failed to insert vehicle: ${insertMsg}`);
           console.log(`[hagerty] VIN already on vehicle ${holder}; resolved to it without writing to it`);
           vinDuplicate = true;
