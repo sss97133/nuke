@@ -275,14 +275,43 @@ struct GuidePlans: View {
     @Environment(GuideStore.self) private var store
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.openURL) private var openURL
+    @EnvironmentObject private var session: SessionStore
     @State private var requests = RequestStore.shared
     @State private var reminders = PlanReminders.shared
+    @State private var account = PlanSync.shared
+
+    private var offersKeeping: Bool {
+        !session.isSignedIn && session.deletion == nil && !store.saved.isEmpty && !store.declinedKeeping
+    }
+    private var whereKept: String {
+        guard session.isSignedIn, session.deletion == nil else { return "Saved on this phone only." }
+        return account.kept ? "Upcoming plans are kept with your account." : "Saved on this phone, not yet with your account."
+    }
 
     private var heading: some View {
         VStack(alignment:.leading,spacing:4) {
             Text("My plans").font(Edition.headline).tracking(-1.3)
                 .accessibilityAddTraits(.isHeader)
-            Text("Saved on this phone only.").font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
+            if !offersKeeping { Text(whereKept).font(.avenir(13)).foregroundStyle(Color.roomInkSoft) }
+        }
+    }
+
+    private var keepThem: some View {
+        HStack(spacing:0) {
+            Button { store.sheet = .account } label: {
+                HStack(spacing:6) {
+                    Text("Saved on this phone only. \(Text("Keep them").font(.avenir(13,.medium)).foregroundStyle(Color.roomInk))")
+                        .multilineTextAlignment(.leading)
+                    Image(systemName:"chevron.right").imageScale(.small).accessibilityHidden(true)
+                }.font(.avenir(13)).foregroundStyle(Color.roomInkSoft).frame(minHeight:44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("plans.keep")
+                .accessibilityHint("Opens Account, where you can sign in with Apple.")
+            Spacer(minLength:0)
+            Button { store.declineKeeping() } label: {
+                Image(systemName:"xmark").font(.footnote.weight(.medium)).foregroundStyle(Color.roomInkSoft)
+                    .frame(width:44,height:44).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.trailing,-15)
+                .accessibilityLabel("Don’t show this again").accessibilityIdentifier("plans.keep.dismiss")
         }
     }
 
@@ -315,6 +344,7 @@ struct GuidePlans: View {
                         HStack { heading.fixedSize(); Spacer(minLength:12); preferences.fixedSize() }
                         VStack(alignment:.leading,spacing:12) { heading; preferences }
                     }
+                    if offersKeeping { keepThem }
                     if reminders.refused, !store.saved.isEmpty { remindersOff }
                 }.padding(.horizontal,Edition.margin).padding(.vertical,23)
                 if store.saved.isEmpty {

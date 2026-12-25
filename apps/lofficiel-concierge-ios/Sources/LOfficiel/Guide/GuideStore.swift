@@ -93,6 +93,8 @@ final class GuideStore {
     private(set) var events: [GuideEvent] = []
     private var byDay: [String:[GuideEvent]] = [:]
     private(set) var saved: [SavedDate] = []
+    /// The offer to keep plans with an account was closed. It doesn't come back.
+    private(set) var declinedKeeping = false
     private var draftGuests: [String:Int] = [:]
     private(set) var brief: GuideBrief?
     private(set) var checkedOnline = false
@@ -109,6 +111,7 @@ final class GuideStore {
     private static let briefKey = "sbh.guide.brief.v1"
     private static let editionKey = "sbh.guide.edition.v1"
     private static let shelfKey = "sbh.guide.library.v1"
+    private static let keepingKey = "sbh.guide.keeping.v1"
     #if DEBUG
     static var testing: Bool { ProcessInfo.processInfo.environment["LOFFICIEL_GUIDE_TEST"] == "1" }
     #endif
@@ -170,6 +173,7 @@ final class GuideStore {
         activity = GuideActivity(defaults:defaults)
         if let raw = defaults.data(forKey: Self.saveKey),
            let values = try? JSONDecoder().decode([SavedDate].self, from: raw) { saved = values }
+        declinedKeeping = defaults.bool(forKey:Self.keepingKey)
         if let raw = defaults.data(forKey: Self.briefKey),
            let b = try? JSONDecoder().decode(GuideBrief.self,from:raw) { brief = b }
         view = GuestView(rawValue:defaults.string(forKey:Self.viewKey) ?? "") ?? .following
@@ -303,6 +307,7 @@ final class GuideStore {
     func removeSaved(_ id: String, surface:GuideSurface = .plans) {
         draftGuests[id] = nil
         if hasSaved(id), let item = event(id) { observe(.remove,item,at:surface) }
+        if let plan = saved.first(where:{ $0.id == id }) { keep(plan,saved:false) }
         saved.removeAll { $0.id == id }
         saveChoices()
         remind()
@@ -313,9 +318,11 @@ final class GuideStore {
             observe(.save,event,at:surface)
             let count = (people ?? draftGuests[event.id]).flatMap { PartyPrice.estimate(event,people:$0)?.people }
             draftGuests[event.id] = nil
-            saved.append(SavedDate(event,people:count))
+            let plan = SavedDate(event,people:count)
+            saved.append(plan)
             saved.sort { ($0.day, $0.time) < ($1.day, $1.time) }
             saveChoices()
+            keep(plan,saved:true)
             remind(asking:[.scheduled,.unconfirmed].contains(event.phase(now)))
         }
         Haptics.select()
@@ -323,6 +330,31 @@ final class GuideStore {
     /// Asking is for the moment someone saves an event that is still to come, never for a launch.
     func remind(asking:Bool = false) {
         PlanReminders.shared.match(saved.compactMap { event($0.id) },asking:asking)
+    }
+
+    private func isOver(_ id:String, _ day:String) -> Bool { event(id)?.finished(now) ?? (day < today) }
+    /// For the account, when someone is signed in. What is over stays on the phone.
+    private func keep(_ plan:SavedDate, saved:Bool) {
+        if !isOver(plan.id,plan.day) { PlanSync.shared.note(plan,saved:saved) }
+    }
+    /// The account's newest word on each event. Someone who just signed in loses nothing:
+    /// what only this phone has goes to the account.
+    func take(_ plans:[String:KeptPlan], joining:Bool) {
+        let before = saved.map(\.id)
+        if joining { for plan in saved where plans[plan.id]?.saved != true { keep(plan,saved:true) } }
+        else { saved.removeAll { plans[$0.id]?.saved == false } }
+        for (id,plan) in plans where plan.saved && !hasSaved(id) && !isOver(id,plan.day) { saved.append(SavedDate(id,plan)) }
+        guard saved.map(\.id) != before else { return }
+        saved.sort { ($0.day, $0.time) < ($1.day, $1.time) }
+        saveChoices()
+        remind()
+    }
+    func declineKeeping() {
+        declinedKeeping = true
+        #if DEBUG
+        if Self.testing { return }
+        #endif
+        defaults.set(true,forKey:Self.keepingKey)
     }
 
     private func saveChoices() {

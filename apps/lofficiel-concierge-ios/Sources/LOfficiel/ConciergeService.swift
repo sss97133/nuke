@@ -13,9 +13,9 @@ import Foundation
 import Supabase
 
 enum ConciergeService {
-    /// Anon-key client — auth, and a person's own deletion request. RLS denies the
-    /// concierge tables to anon and authenticated roles by design; facts flow
-    /// through the organ.
+    /// Anon-key client — auth, and a person's own plans and deletion request. RLS
+    /// denies the concierge tables to anon and authenticated roles by design; facts
+    /// flow through the organ.
     static let client = SupabaseClient(
         supabaseURL: Config.supabaseURL,
         supabaseKey: Config.supabaseAnonKey,

@@ -1,9 +1,10 @@
 // SignInView.swift — the guest's account: sign in, sign out, delete it.
 //
-// Opened from the last row of Plans and never a wall: the guide works without
-// it. The same account opens the Nuke app. A new account comes from Sign in with
-// Apple only: nothing checks a typed address, and no reset mail reaches a guest
-// yet. Email is for people who already have a Nuke account.
+// Opened from Plans and never a wall: the guide works without it. Signed in, plans
+// come along to a new phone (Guide/PlanSync.swift). The same account opens the Nuke
+// app. A new account comes from Sign in with Apple only: nothing checks a typed
+// address, and no reset mail reaches a guest yet. Email is for people who already
+// have a Nuke account.
 
 import AuthenticationServices
 import CryptoKit
@@ -68,6 +69,7 @@ struct SignInView: View {
     }
 
     @ViewBuilder private var signedOut: some View {
+        Text("Sign in to keep your plans if you change phones.")
         Text("Optional. The guide works without an account. The same account opens Nuke.")
             .foregroundStyle(Color.roomInkSoft)
 

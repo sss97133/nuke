@@ -84,9 +84,11 @@ struct GuideRoot: View {
             store.remind()
             while !Task.isCancelled {
                 await store.refresh()
+                await PlanSync.shared.match(store)
                 do { try await Task.sleep(for:.seconds(241)) } catch { break }
             }
         }
+        .onChange(of:session.isSignedIn) { Task { await PlanSync.shared.match(store) } }
         .task(id:phase) {
             // A deletion asked for earlier: say so once it is done.
             guard phase == .active, await session.deletionIsDone(), store.sheet == nil else { return }
