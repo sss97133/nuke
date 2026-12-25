@@ -13,6 +13,7 @@ struct InquiryForm: View {
     let page: Int
     /// The exact item: product, shop, price and currency as shown, magazine piece.
     var context: [String: String] = [:]
+    var label = "Your request"
 
     @State private var message = ""
     @State private var sending = false
@@ -29,7 +30,7 @@ struct InquiryForm: View {
             } else {
                 Text(store.promise)
                     .font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
-                field(subjectKind == "product" ? "Size, colour, anything else" : "Your request", text: $message, axis: .vertical)
+                field(label, text: $message, axis: .vertical)
                 // A quiet, right-set send — the house, not a lead-gen slab.
                 HStack {
                     Spacer()
@@ -74,6 +75,7 @@ struct InquiryForm: View {
     }
 
     private func send() {
+        guard canSend else { return }
         sending = true
         let note = String(line.prefix(600))
         var asked = ["slug": slug, "page": String(page), "unit": "\(subjectKind):\(subject)", "note": note]

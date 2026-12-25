@@ -159,8 +159,8 @@ import Foundation
         precondition(EventClock.read(concert,IslandDay.clock("2027-01-02","00:52")!).short == "1h 8m left")
         precondition(EventClock.read(concert,IslandDay.clock("2027-01-02","02:00")!).tone == .past)
         let pablo = rows.first { $0.place.id == "pablo" && $0.day == concert.day }!
-        precondition(EventClock.read(pablo,IslandDay.clock("2026-12-31","23:59")!).title == "Tomorrow · Time to confirm")
-        precondition(EventClock.read(pablo,IslandDay.clock(concert.day,"01:00")!).title == "Today · Time to confirm")
+        precondition(EventClock.read(pablo,IslandDay.clock("2026-12-31","23:59")!).title == "Tomorrow · Time unconfirmed")
+        precondition(EventClock.read(pablo,IslandDay.clock(concert.day,"01:00")!).title == "Today · Time unconfirmed")
         precondition(PartyPrice.estimate(concert,people:3)?.total == 339)
         precondition(PartyPrice.estimate(pick("petite-massuma@2026-12-31"),people:3)?.total == 2850)
         precondition(PartyPrice.estimate(pick("beefbar@2026-12-15"),people:3)?.total == 330)
@@ -325,6 +325,8 @@ import Foundation
         precondition(names[1].unnamedAct == "Star" && names[0].unnamedAct == nil)
         precondition(GuideEvent.biggest(events,after:"2026-12-24",now:now,count:1).map(\.id) == ["gala@2026-12-27"])
         precondition(names[1].profiles.map(\.handle) == ["small","star","gypsea_stbarth"])
+        // An evening is found by who plays it, not only by its title.
+        precondition(events.filter { $0.matches("star") }.map(\.programme.id).sorted() == ["again","gala"])
         precondition(events.first { $0.programme.id == "bad" }!.profiles.map(\.handle) == ["gypsea_stbarth"])
     }
 }
