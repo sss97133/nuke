@@ -24,7 +24,6 @@ INSERT INTO public.organizations (id, business_name, phone, address, city, latit
   ('0358df78-bfd9-4f9e-9475-c795a484c89e', 'OLD NAME', NULL, 'Flamands', 'Flamands', 17.9, -62.85);
 
 \ir ../migrations/20261224235317_island_place_directory.sql
-\ir ../migrations/20261225100100_island_place_contacts.sql
 CREATE TABLE public.before_view AS SELECT pg_get_viewdef('public.v_island_place'::regclass) AS def, (SELECT count(*) FROM public.v_island_place) AS n;
 \ir ../migrations/20261225100200_island_beaches.sql
 
@@ -35,11 +34,15 @@ BEGIN
   ASSERT (SELECT pg_get_viewdef('public.v_island_place'::regclass) = def FROM public.before_view), 'v_island_place changed';
   ASSERT (SELECT count(*) = max(b.n) AND NOT bool_or(kind = 'beach') FROM public.v_island_place, public.before_view b), 'a beach among the places';
 
-  -- one decoder reads both views
+  -- the file lands whole or not at all: stopped before its last line, a phone may not read the view
+  ASSERT (SELECT count(DISTINCT xmin::text) = 1 FROM pg_class WHERE oid IN ('island.beach'::regclass, 'public.v_island_beach'::regclass)), 'the migration is not one transaction';
+
+  -- one decoder reads both views; about comes to v_island_place with 20261225100100, which this file doesn't need
   ASSERT (SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute WHERE attrelid = 'public.v_island_beach'::regclass AND attnum > 0)
          = '{place_id,kind,label,name,area,lat,lon,about}', 'columns';
   ASSERT NOT EXISTS (SELECT attname, atttypid FROM pg_attribute WHERE attrelid = 'public.v_island_beach'::regclass AND attnum > 0
-                     EXCEPT SELECT attname, atttypid FROM pg_attribute WHERE attrelid = 'public.v_island_place'::regclass), 'a column v_island_place reads otherwise';
+                     EXCEPT (SELECT attname, atttypid FROM pg_attribute WHERE attrelid = 'public.v_island_place'::regclass
+                             UNION SELECT 'about', 'text'::regtype)), 'a column v_island_place reads otherwise';
 
   ASSERT (SELECT count(*) = 15 AND count(DISTINCT place_id) = 15 AND count(DISTINCT name) = 15 FROM public.v_island_beach), 'beaches';
   ASSERT NOT EXISTS (SELECT FROM public.v_island_beach

@@ -7,8 +7,9 @@
 --               Colombier has no free position on its sand, so it has none.
 --               area is spelled as v_island_place spells it, so one filter covers both.
 
-SET lock_timeout = '5s';
-SET statement_timeout = '60s';
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 
 CREATE TABLE island.beach (
   slug         text PRIMARY KEY,
@@ -75,3 +76,5 @@ REVOKE ALL ON public.v_island_beach FROM PUBLIC, anon, authenticated, service_ro
 GRANT SELECT ON public.v_island_beach TO anon, authenticated, service_role;
 -- writes revoked first, then it runs as its owner to read island.beach (20261210203000 pattern)
 ALTER VIEW public.v_island_beach RESET (security_invoker);
+
+COMMIT;
