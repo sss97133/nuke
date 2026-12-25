@@ -307,6 +307,7 @@ struct ProfileView: View {
     @State private var unresolvedGarageSources: [GarageUnresolvedSource] = []
     @State private var garageLoaded = false      // gate the empty state so it never flashes
     @State private var garageError = false        // a FAILED load must never read as "no vehicles"
+    @State private var garageFailure: String?     // why, on someone else's profile
     /// The user readers (get_user_garage, get_user_understanding, get_user_producer_signals,
     /// the calendar) are EXECUTE authenticated only: a stranger, or a session whose token
     /// lapsed, gets 42501 from each. That is one permission state, said once, never three
@@ -493,7 +494,7 @@ struct ProfileView: View {
             if let loadError {
                 Section {
                     HStack {
-                        Text(loadError)
+                        Text("We couldn't load this profile. \(loadError)")
                             .font(.footnote)
                             .foregroundStyle(.red)
                         Spacer()
@@ -614,7 +615,7 @@ struct ProfileView: View {
     private func loadAffiliations() async {
         guard isOwn else { return }
         do { affiliations = try await OrgAffiliationsSection.load(userId: userId); affiliationsFailure = nil }
-        catch { if affiliations.isEmpty { affiliationsFailure = ReadFailure.text(error) } }
+        catch { if affiliations.isEmpty { affiliationsFailure = ReadFailure.plain(error) } }
     }
 
     /// The reader answers for the signed-in account, so it is asked only when this is that account's profile. An answer on
@@ -926,6 +927,7 @@ struct ProfileView: View {
         } catch {
             NSLog("NukeCapture public garage load failed: %@", String(describing: error))
             garageError = true
+            garageFailure = ReadFailure.plain(error)
         }
     }
 
@@ -986,14 +988,16 @@ struct ProfileView: View {
         let image_count: Int?
     }
 
-    // ─── Garage failed to load — distinct from "no vehicles yet". ─────────────
+    // ─── A visitor's read of the cars failed — distinct from a profile without any. ─────────────
     private var garageErrorSection: some View {
         Section {
             VStack(spacing: NukeSpace.md) {
                 Image(systemName: "wifi.exclamationmark").font(.title).foregroundStyle(.secondary)
-                Text("We couldn't load your garage").font(.nukeCardTitle)
-                Text("Your cars are safe. Check your connection and try again.")
-                    .font(.nukeDetail).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text("We couldn't load their cars").font(.nukeCardTitle)
+                if let garageFailure {
+                    Text(garageFailure)
+                        .font(.nukeDetail).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
                 Button("Try again") { Task { await loadGarage() } }
                     .buttonStyle(NukePrimaryButtonStyle())
             }
@@ -1112,7 +1116,7 @@ struct ProfileView: View {
             sync = status
         } catch {
             syncError = true
-            syncFailureText = ReadFailure.text(error)
+            syncFailureText = ReadFailure.plain(error)
             NSLog("NukeCapture sync status failed: %@", String(describing: error))
         }
     }
@@ -1151,7 +1155,7 @@ struct ProfileView: View {
             loadError = nil
         } catch {
             if Self.isPermissionDenied(error) { signInNeeded = true; loadError = nil; profileSettled = true; return }
-            loadError = ReadFailure.text(error)
+            loadError = ReadFailure.plain(error)
             NSLog("NukeCapture profile load failed: %@", String(describing: error))
         }
         profileSettled = true
@@ -1326,7 +1330,7 @@ struct DayReceiptView: View {
             if let pg = error as? PostgrestError, pg.code == "42501" {
                 loadError = "Sign in to open a day receipt"
             } else {
-                loadError = ReadFailure.text(error)
+                loadError = ReadFailure.plain(error)
             }
             NSLog("NukeCapture day receipt failed: %@", String(describing: error))
         }
