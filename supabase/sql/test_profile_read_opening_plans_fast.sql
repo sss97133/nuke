@@ -10,6 +10,7 @@
 
 -- Production's timeline text, beside the price in the stand-in profile.
 SET timezone = 'UTC';
+-- guardrail-allow(center-key-fk): timeline_events.vehicle_id: disposable fixture; there is no vehicles table here
 CREATE TABLE timeline_events(vehicle_id uuid, event_date date, event_type text, created_at timestamptz, source text);
 ALTER TABLE timeline_events ENABLE ROW LEVEL SECURITY;
 CREATE POLICY viewer_rows ON timeline_events FOR SELECT TO anon USING (source IS DISTINCT FROM 'call_history');
