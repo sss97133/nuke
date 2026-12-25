@@ -217,9 +217,21 @@ No device frames/marketing text needed — raw UI screenshots are fine.
 ## §7 App Privacy questionnaire (App Store Connect → App Privacy)
 
 Answers MUST match `apps/nuke-capture-ios/PrivacyInfo.xcprivacy` in the build
-you submit. That file is the list: copy each data type from it, with its
-purposes and whether it is linked to the user. When a feature that sends data
-is turned on or off, change the file first, then the answers.
+you submit. When a feature that sends data is turned on or off, change that
+file first, then the answers. Declare the following data types and purposes:
+
+| Data type | Collected? | Linked to user? | Used for tracking? | Purpose |
+|---|---|---|---|---|
+| Photos or Videos | Yes | Yes | No | App Functionality |
+| Precise Location | Yes | Yes | No | App Functionality |
+| Coarse Location | Yes | Yes | No | App Functionality |
+| Email Address | Yes | Yes | No | App Functionality |
+| Other User Content | Yes | Yes | No | App Functionality |
+| Other Financial Info | Yes | Yes | No | App Functionality |
+| User ID | Yes | Yes | No | App Functionality |
+| Device ID | Yes | Yes | No | App Functionality |
+| Product Interaction | Yes | Yes | No | App Functionality, Product Personalization |
+| Other Diagnostic Data | Yes | Yes | No | App Functionality |
 
 "Do you or your third-party partners use data for tracking?" → **No.**
 There are no ad/analytics SDKs in the app. Its two packages are
