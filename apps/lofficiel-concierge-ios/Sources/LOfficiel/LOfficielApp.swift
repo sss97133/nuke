@@ -32,6 +32,7 @@ struct LOfficielApp: App {
         WindowGroup {
             rootView
                 .environmentObject(session)
+                .environment(\.openURL, OpenURLAction { .overTheApp($0) })
                 .tint(Color.lofficielRed)   // the house's one accent (Theme.swift:25)
         }
     }
