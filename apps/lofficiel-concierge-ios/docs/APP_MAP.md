@@ -282,7 +282,7 @@ Proof: `UITests/IslandProofTests.swift` walks H1–H6, screenshots to `PROOF_DIR
 - **S1.1 Email** (`EmailSignInView`) — for existing Nuke accounts only: address, password, Sign in, Forgot
   password (POST `/auth/v1/recover`, not the library's call). No new accounts by email.
 - **S1.2 Delete account** — an alert, then `request_account_deletion()`; the person stays signed in and the page
-  says the account is being deleted (`account.deleting`). `GuideRoot` asks again on every return to the app
+  says the account is being deleted (`account.deleting`), with Sign out under it. `GuideRoot` asks again on every return to the app
   and opens this page once when it is done (`account.deleted`); the phone is signed out.
 - **S1.3 PageLink** — Privacy, Terms, Support, and Privacy policy in Guide preferences, in a Safari sheet
   inside the app (A4).

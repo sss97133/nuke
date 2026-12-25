@@ -99,14 +99,7 @@ struct SignInView: View {
             .textSelection(.enabled)
             .accessibilityIdentifier("account.signedIn")
 
-        Button {
-            errorMessage = nil
-            Task { await ConciergeService.signOut() }
-        } label: {
-            Text("Sign out").font(.avenir(15, .medium)).frame(maxWidth: .infinity, minHeight: 34)
-        }
-        .buttonStyle(.glass)
-        .disabled(isWorking)
+        signOut
 
         Button { confirmingDelete = true } label: {
             Text("Delete account").font(.avenir(15, .medium))
@@ -118,10 +111,24 @@ struct SignInView: View {
         .accessibilityIdentifier("account.delete")
     }
 
+    private var signOut: some View {
+        Button {
+            errorMessage = nil
+            // A deletion under way goes on without this phone; kept, it would read as done once signed out.
+            session.deletion = nil
+            Task { await ConciergeService.signOut() }
+        } label: {
+            Text("Sign out").font(.avenir(15, .medium)).frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.glass)
+        .disabled(isWorking)
+    }
+
     @ViewBuilder private var deletion: some View {
         if session.isSignedIn {
             Text("Your account is being deleted. This usually takes about 15 minutes, and at most 24 hours. Plans on this phone stay here.")
                 .accessibilityIdentifier("account.deleting")
+            signOut
         } else {
             Text("Your account has been deleted.").accessibilityIdentifier("account.deleted")
             if session.deletion == "apple" {
