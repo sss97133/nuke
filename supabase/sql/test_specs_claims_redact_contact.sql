@@ -20,9 +20,9 @@ BEGIN
 END $roles$;
 
 CREATE TYPE public.observation_kind AS ENUM ('listing', 'specification', 'condition');
-CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid,
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles(id),
   status text, listing_kind text);
-CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, vehicle_id uuid, is_sensitive boolean, is_document boolean, doc_flag boolean);
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), is_sensitive boolean, is_document boolean, doc_flag boolean);
 CREATE TABLE public.observation_properties (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), namespace text DEFAULT 'core',
   property_key text, label text, data_type text, unit text, discriminator_key text,
   applies_to_kinds public.observation_kind[] DEFAULT '{specification,condition}', ratified_at timestamptz DEFAULT now(), deprecated_at timestamptz);
@@ -30,7 +30,7 @@ CREATE TABLE public.observation_sources (id uuid PRIMARY KEY, slug text, species
   supported_observations public.observation_kind[]);
 CREATE TABLE public.listing_page_snapshots (id uuid PRIMARY KEY, platform text, listing_url text, success boolean, http_status int,
   html_sha256 text, metadata jsonb, fetched_at timestamptz, created_at timestamptz);
-CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid, source_id uuid, source_url text, source_observation_id uuid,
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), source_id uuid, source_url text, source_observation_id uuid REFERENCES public.vehicle_observations(id),
   property_id uuid, kind public.observation_kind DEFAULT 'specification', structured_data jsonb, extraction_method text, agent_model text,
   confidence_score numeric DEFAULT 0.7, observed_at timestamptz DEFAULT '2026-01-02', ingested_at timestamptz DEFAULT '2026-01-03',
   is_superseded boolean DEFAULT false, superseded_by uuid, subject_type text DEFAULT 'vehicle', subject_id uuid,
