@@ -181,7 +181,8 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
     // Only a deleted vehicle holds it: the listing goes to ingest, which is never given the VIN, and the pair is filed below.
     if (holder.kind === "deleted") deletedHolder = holder.id;
     const rows = held.data ?? [];
-    const incoming = { year: landing.year, make: landing.make, model: landing.model, vin: rows.length === 1 ? rows[0].vin : heldVin };
+    // The listing's own VIN, in the holder's spelling. A keeper reached through a merge may hold another number: that is not this VIN.
+    const incoming = { year: landing.year, make: landing.make, model: landing.model, vin: rows.length === 1 && strong.keys.includes(rows[0].vin) ? rows[0].vin : null };
     const conflict = rows.length > 1 ? `${rows.length} vehicles hold vin ${heldVin}` : rows.length === 1 ? identityConflict(rows[0], incoming) : null;
     if (rows.length === 1 && !conflict) {
       vehicleId = rows[0].id; rep.linked_by_vin = (rep.linked_by_vin ?? 0) + 1;

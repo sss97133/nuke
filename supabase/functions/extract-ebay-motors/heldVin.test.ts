@@ -89,3 +89,13 @@ Deno.test("onLiveVehicles: the keeper's own episode wins, a chain ending in a de
   const ends = await onLiveVehicles(fakeVehicleDb([merged], { terminals: { [DEAD]: null } }).client, [episode(DEAD), episode(GONE), { vehicle_id: null }]);
   assertEquals([ends.live, ends.dead.map((d) => d.vehicleId)], [[{ vehicle_id: null }], [DEAD, GONE]]);
 });
+
+Deno.test("the listing's VIN on the car itself settles how the make is spelled; a merged row's VIN does not settle it for a keeper with another", async () => {
+  const same = await land([{ ...holder, make: "Chevrolét", status: null }]);
+  assertEquals([same.rep.linked_by_vin, same.db.revisions()], [1, []]);
+  const merged = { ...holder, status: "merged", merged_into_vehicle_id: LIVE };
+  const keeper = { ...holder, id: LIVE, make: "Chevrolét", vin: "1ABCD12E3FG100009", status: "active" };
+  const { db, rep, sent } = await land([merged, keeper], [], { terminals: { [DEAD]: LIVE } });
+  assertEquals([sent.length, rep.linked_by_vin, rep.vin_conflicts], [0, undefined, 1]);
+  assertEquals(db.revisions().map((r) => [r.p_vehicle_id, r.p_detail.reason]), [[LIVE, "different_car"]]);
+});
