@@ -165,20 +165,6 @@ BEGIN
 END;
 $function$;
 
-DROP TRIGGER IF EXISTS trg_queue_vehicle_sale_carry_insert ON public.auction_events;
-CREATE TRIGGER trg_queue_vehicle_sale_carry_insert
-  AFTER INSERT ON public.auction_events
-  FOR EACH ROW WHEN (NEW.outcome = 'sold' AND NEW.vehicle_id IS NOT NULL)
-  EXECUTE FUNCTION public.queue_vehicle_sale_carry();
-DROP TRIGGER IF EXISTS trg_queue_vehicle_sale_carry_update ON public.auction_events;
-CREATE TRIGGER trg_queue_vehicle_sale_carry_update
-  AFTER UPDATE ON public.auction_events
-  FOR EACH ROW WHEN (NEW.outcome = 'sold' AND NEW.vehicle_id IS NOT NULL AND (
-    OLD.outcome IS DISTINCT FROM NEW.outcome OR OLD.vehicle_id IS DISTINCT FROM NEW.vehicle_id
-    OR OLD.winning_bid IS DISTINCT FROM NEW.winning_bid OR OLD.auction_end_date IS DISTINCT FROM NEW.auction_end_date
-    OR OLD.duplicate_of IS DISTINCT FROM NEW.duplicate_of))
-  EXECUTE FUNCTION public.queue_vehicle_sale_carry();
-
 CREATE OR REPLACE FUNCTION public.vehicle_sale_carry_tick(p_cars integer DEFAULT 100, p_walk integer DEFAULT 1000)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -293,4 +279,36 @@ BEGIN
   END IF;
 END
 $cron$;
+COMMIT;
+
+-- The triggers go on last, in their own transaction, holding no lock but auction_events'. In one transaction with the
+-- tables above (whose foreign key locks vehicles) this deadlocked with a writer that takes auction_events first
+-- (2026-12-25 00:18Z), and a single 3 s wait then timed out. Each try waits 2 s at most, so writers are never held long.
+BEGIN;
+SET LOCAL statement_timeout = '90s';
+SET LOCAL lock_timeout = '2s';
+DO $triggers$
+BEGIN
+  FOR i IN 1..20 LOOP
+    BEGIN
+      LOCK TABLE public.auction_events IN SHARE ROW EXCLUSIVE MODE;
+      CREATE OR REPLACE TRIGGER trg_queue_vehicle_sale_carry_insert
+        AFTER INSERT ON public.auction_events
+        FOR EACH ROW WHEN (NEW.outcome = 'sold' AND NEW.vehicle_id IS NOT NULL)
+        EXECUTE FUNCTION public.queue_vehicle_sale_carry();
+      CREATE OR REPLACE TRIGGER trg_queue_vehicle_sale_carry_update
+        AFTER UPDATE ON public.auction_events
+        FOR EACH ROW WHEN (NEW.outcome = 'sold' AND NEW.vehicle_id IS NOT NULL AND (
+          OLD.outcome IS DISTINCT FROM NEW.outcome OR OLD.vehicle_id IS DISTINCT FROM NEW.vehicle_id
+          OR OLD.winning_bid IS DISTINCT FROM NEW.winning_bid OR OLD.auction_end_date IS DISTINCT FROM NEW.auction_end_date
+          OR OLD.duplicate_of IS DISTINCT FROM NEW.duplicate_of))
+        EXECUTE FUNCTION public.queue_vehicle_sale_carry();
+      RETURN;
+    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+      IF i = 20 THEN RAISE; END IF;
+      PERFORM pg_sleep(1.5);
+    END;
+  END LOOP;
+END
+$triggers$;
 COMMIT;
