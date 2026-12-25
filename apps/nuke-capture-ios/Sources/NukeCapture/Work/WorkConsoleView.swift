@@ -32,13 +32,15 @@ struct WorkConsoleView: View {
                 .navigationTitle("Work")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            showPaperwork = true
-                        } label: {
-                            Image(systemName: "doc.viewfinder")
+                    if Config.enablePaperworkScan {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                showPaperwork = true
+                            } label: {
+                                Image(systemName: "doc.viewfinder")
+                            }
+                            .accessibilityLabel("Paperwork")
                         }
-                        .accessibilityLabel("Paperwork")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
