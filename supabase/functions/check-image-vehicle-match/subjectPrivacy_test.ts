@@ -309,7 +309,7 @@ Deno.test("the phone's group of three photos may carry three privacy receipts", 
   equal(approved.result.status, "reading_retained"); equal(approved.heads.length, 0); equal(approved.fetches(), 0);
 });
 Deno.test("a held photo is named so its group-mates can be sent without it; nothing in the refused call is written", async () => {
-  // The macOS/iOS 26 privacy pin is deliberate: a newer reader stays held until its own decision.
+  // The server takes only macOS/iOS 26 privacy reads. Why it stops at 26 is not recorded; this test shows what it does today.
   const f = await deviceReading(3, (g, request) => { request.device_privacy_receipts[g.sources[1].id].os_major = 27; });
   equal(f.result.status, "refused"); equal(f.result.refusal, "source_changed_or_unqualified");
   equal(f.result.refused_image_ids, [f.sources[1].id]);
