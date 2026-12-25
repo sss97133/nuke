@@ -130,20 +130,20 @@ enum ListingSubmissionReaders {
     }
 }
 
+/// Shown only when this account has a listing on record: most people never sent one.
 struct ListingSubmissionsSection: View {
     let page: JobLoad<ListingSubmissionPage>
     var body: some View {
+        if page.holds({ !$0.rows.isEmpty }) == true { section }
+    }
+    private var section: some View {
         Section("Listing submissions") {
             switch page {
             case .loading:
-                ProgressView("Reading submissions…")
+                EmptyView()
             case .refused(let refusal):
                 JobRefusalRow(refusal: refusal)
             case .loaded(let p):
-                if p.rows.isEmpty {
-                    Text("No prepared, submitted, or live listings recorded for this account.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
                 ForEach(p.rows.prefix(5)) { row in
                     VStack(alignment: .leading, spacing: 5) {
                         NavigationLink {

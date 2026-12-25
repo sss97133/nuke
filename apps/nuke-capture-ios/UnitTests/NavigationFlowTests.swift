@@ -275,6 +275,35 @@ final class NavigationFlowTests: XCTestCase {
     }
 }
 
+/// Who gets the one line "No jobs yet" on the Work tab, and who gets the sections.
+final class WorkStandingTests: XCTestCase {
+    private func loaded<T: Decodable>(_ json: String) throws -> JobLoad<T> {
+        .loaded(try JobReaders.decode(T.self, from: Data(json.utf8)))
+    }
+    private func standing(_ signatures: JobLoad<SignatureQueue>? = nil, _ jobs: JobLoad<MyWorkOrders>? = nil,
+                          _ identity: JobLoad<MyIdentity>? = nil) throws -> WorkConsoleContent.Standing {
+        WorkConsoleContent.standing(signatures: try signatures ?? loaded(#"{"items":[]}"#),
+                                    jobs: try jobs ?? loaded(#"{"rows":[]}"#),
+                                    identity: try identity ?? loaded(#"{"viewer":{"identity_bridge":"none"}}"#))
+    }
+
+    func testNoJobsIsSaidOnlyOnceEveryReadHasSaidNo() throws {
+        XCTAssertEqual(try standing(), .noWork)
+        XCTAssertEqual(try standing(.loading), .unknown)
+        XCTAssertEqual(try standing(nil, .loading), .unknown)
+        XCTAssertEqual(try standing(nil, nil, .loading), .unknown)
+        XCTAssertEqual(try standing(nil, .refused(JobReaders.pending(JobReaders.workOrdersName))), .work)
+    }
+
+    func testAJobSomethingToSignOrATechnicianPageShowsTheSections() throws {
+        XCTAssertEqual(try standing(loaded(JobFixtures.signatureQueue)), .work)
+        XCTAssertEqual(try standing(.loading, loaded(JobFixtures.myWorkOrders)), .work)
+        XCTAssertEqual(try standing(nil, loaded(#"{"rows":[],"next_after":"more"}"#)), .work)
+        XCTAssertEqual(try standing(nil, nil, loaded(JobFixtures.identity)), .work)
+        XCTAssertEqual(try standing(nil, nil, loaded(#"{"viewer":{"identity_bridge":"evidenced"}}"#)), .work)
+    }
+}
+
 @MainActor
 private final class ControlledRead<Value> {
     private var nextID = 0
