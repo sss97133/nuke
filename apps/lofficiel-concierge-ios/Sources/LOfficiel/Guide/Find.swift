@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Tonight's tables, read from the restaurants' own booking pages today.
+/// Tonight's tables, from the newest reading of the restaurants' booking pages.
 struct TablesTonight: View {
     var body: some View {
         ScrollView {}.background(Color.roomBackground)
@@ -13,13 +13,5 @@ struct VillaList: View {
     var body: some View {
         ScrollView {}.background(Color.roomBackground)
             .navigationTitle("Villas").navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// The yachts around the island today.
-struct YachtIndex: View {
-    var body: some View {
-        ScrollView {}.background(Color.roomBackground)
-            .navigationTitle("Yachts").navigationBarTitleDisplayMode(.inline)
     }
 }
