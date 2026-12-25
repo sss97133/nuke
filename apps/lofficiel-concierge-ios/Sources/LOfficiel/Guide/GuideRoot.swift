@@ -792,8 +792,9 @@ struct GuideCalendar: View {
                                 Text(IslandDay.label(key,"EEE d MMM")).font(.subheadline.weight(.medium))
                                 Spacer()
                                 let events = store.events.filter { $0.day == key && (!store.eveningOnly || $0.eveningStart) }
-                                Text(events.first(where:{ $0.isParty })?.title ?? "\(events.count) listed")
-                                    .foregroundStyle(.secondary).font(.subheadline)
+                                let act = events.first(where:{ $0.isParty }).map { " · " + $0.title } ?? ""
+                                Text("\(events.count) listed" + act)
+                                    .foregroundStyle(.secondary).font(.subheadline).multilineTextAlignment(.trailing)
                             }.frame(minHeight:44).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                         Divider()

@@ -325,6 +325,7 @@ final class GuideProofTests: XCTestCase {
         tap("Choose a date")
         let day = app.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@", "31 Dec")).firstMatch
         XCTAssertTrue(day.waitForExistence(timeout:5))
+        XCTAssertTrue(day.label.contains(" listed · Peggy Gou"),day.label)
         day.tap()
         XCTAssertTrue(app.buttons["guide.row."+peggy].firstMatch.waitForExistence(timeout:5))
         let dinner = app.buttons["guide.row.nikki-nye@2026-12-31"].firstMatch
