@@ -325,6 +325,8 @@ import Foundation
         precondition(names[1].unnamedAct == "Star" && names[0].unnamedAct == nil)
         precondition(GuideEvent.biggest(events,after:"2026-12-24",now:now,count:1).map(\.id) == ["gala@2026-12-27"])
         precondition(names[1].profiles.map(\.handle) == ["small","star","gypsea_stbarth"])
+        // An evening is found by who plays it, not only by its title.
+        precondition(events.filter { $0.matches("star") }.map(\.programme.id).sorted() == ["again","gala"])
         precondition(events.first { $0.programme.id == "bad" }!.profiles.map(\.handle) == ["gypsea_stbarth"])
     }
 }
