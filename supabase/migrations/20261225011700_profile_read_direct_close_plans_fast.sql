@@ -1,6 +1,6 @@
 -- vehicle_profile_read: the Bring a Trailer direct-close branch plans in about 0.07 s, not 1.3 s.
 --
--- WHY. The branch runs in a few ms, but a connection plans it on first use. One WHERE condition, the
+-- WHY. The branch runs in about 2 to 45 ms, but a connection plans it on first use. One WHERE condition, the
 -- "(reserve not met AND ...) OR (sold AND ...)" test, was nearly all of that: 1,342 ms with it, 60 to 82 ms without it.
 -- The planner takes the OR apart; the tables it names have many partial indexes to test it against.
 -- FIX. The same condition inside CASE WHEN (...) THEN true ELSE false END. WHERE drops false and unknown alike, so the
