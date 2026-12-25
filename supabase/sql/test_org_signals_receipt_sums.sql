@@ -75,13 +75,17 @@ CREATE FUNCTION pg_temp.org(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SEL
 -- 6 more than 500 vehicles.
 INSERT INTO public.organizations (id, business_type, is_public, total_vehicles)
 SELECT pg_temp.org(n), CASE n WHEN 1 THEN 'garage' ELSE 'other' END, n <> 4, CASE n WHEN 6 THEN 501 ELSE 0 END FROM generate_series(1, 6) n;
--- Every sum contains 7777 or 3888, and nothing else in the rows does.
+-- Every sum contains 7777 or 3888. So can the microseconds of analyzed_at, now and then; pg_temp.amount leaves that key out.
 INSERT INTO public.receipts (scope_type, scope_id, total)
 SELECT 'org', pg_temp.org(n)::text, x FROM unnest(ARRAY[1, 2, 4]) n, unnest(ARRAY[7776.25, 1.25]) x;
 SELECT public.analyze_organization_data_signals(pg_temp.org(3)) IS NOT NULL AS stored_zero;
 CREATE FUNCTION pg_temp.amount(j jsonb) RETURNS boolean LANGUAGE sql AS $$
-  SELECT j::text ~ '7777|3888' OR COALESCE(j #> '{receipts,total_investment}', '0') <> '0' OR COALESCE(j #> '{receipts,avg_value}', '0') <> '0' $$;
+  SELECT (j #- '{analyzed_at}' #- '{data_signals,analyzed_at}')::text ~ '7777|3888' OR COALESCE(j #> '{receipts,total_investment}', '0') <> '0' OR COALESCE(j #> '{receipts,avg_value}', '0') <> '0' $$;
 
+SELECT pg_temp.ok('the search for amounts ignores the time of the analysis and still finds a sum',
+  NOT pg_temp.amount('{"analyzed_at": "2026-12-25T07:08:12.377771+00:00"}')
+  AND NOT pg_temp.amount('{"data_signals": {"analyzed_at": "2026-12-25T07:08:12.388801+00:00"}}')
+  AND pg_temp.amount('{"analyzed_at": "2026-12-25T07:08:12.1+00:00", "receipts": {"x": 7777.5}}'));
 CREATE TEMP TABLE b AS SELECT id, data_signals s, intelligence_last_updated u, ctid::text c FROM public.organizations;
 CREATE TEMP TABLE f AS SELECT oid, proacl::text acl, proconfig cfg, prosecdef d, md5(prosrc) m FROM pg_proc WHERE pronamespace = 'public'::regnamespace;
 
