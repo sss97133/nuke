@@ -132,6 +132,9 @@ enum LiveBoardScaleFixtures {
     private var last: CFTimeInterval = 0, wrote: CFTimeInterval = 0
     private var frames = 0
     private var gaps: [Double] = []
+    /// Seconds since the log began, for each gap.
+    private var at: [Double] = []
+    private let began = CACurrentMediaTime()
 
     nonisolated static func startIfAsked() {
         guard let path = ProcessInfo.processInfo.environment["NUKE_FIXTURE_FRAME_LOG"], !path.isEmpty else { return }
@@ -154,15 +157,16 @@ enum LiveBoardScaleFixtures {
         if last > 0 {
             frames += 1
             let ms = (now - last) * 1_000
-            if ms > 25 { gaps.append(ms) }
+            if ms > 25 { gaps.append(ms); at.append(now - began) }
         }
         last = now
         guard now - wrote > 1 else { return }
         wrote = now
-        let sorted = gaps.sorted(by: >)
+        let sorted = zip(gaps, at).sorted { $0.0 > $1.0 }
         let out: [String: Any] = ["frames": frames, "gaps_over_25ms": gaps.count, "gaps_over_100ms": gaps.filter { $0 > 100 }.count,
                                   "stood_still_ms": Int(gaps.reduce(0) { $0 + $1 - 16.7 }),
-                                  "longest_ms": sorted.prefix(5).map { Int($0) }]
+                                  "longest_ms": sorted.prefix(5).map { Int($0.0) },
+                                  "longest_at_s": sorted.prefix(5).map { ($0.1 * 10).rounded() / 10 }]
         try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]).write(to: URL(fileURLWithPath: path))
     }
 }

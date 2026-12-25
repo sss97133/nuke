@@ -1360,6 +1360,12 @@ struct LiveBoardView: View {
         selection = LiveSelection(open: LiveBoard.open(merged, at: now), filter: filter, finish: finishBoard, now: now)
     }
 
+    /// The vehicle a lot's row opens; nil (the row opens nothing) without a readable vehicle id, never a random record.
+    private func destination(_ lot: LiveAuction) -> VehicleHeaderRow? {
+        lot.vehicleUUID.map { VehicleHeaderRow(id: $0, year: lot.year, make: lot.make, model: lot.model, trim: nil,
+                                               primary_image_url: lot.imageUrl, city: nil, state: nil) }
+    }
+
     /// The population line: every open lot, each house's share when there is more than one, and the record clock.
     private func coverage(_ selection: LiveSelection) -> String {
         var parts = ["\(selection.openCount.formatted()) open lots"]
@@ -1494,21 +1500,13 @@ struct LiveBoardView: View {
                                 Text("No open lots in this selection. Choose another current bid range or auction window.")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
+                            // One link per lot, never an if/else: with a choice of views the List builds every row to
+                            // count them, and stops for a third of a second whenever a board of 3,000 lands.
                             ForEach(selection.lots) { lot in
-                                if let uuid = lot.vehicleUUID {
-                                    NavigationLink(value: VehicleHeaderRow(id: uuid, year: lot.year, make: lot.make,
-                                                                           model: lot.model, trim: nil, primary_image_url: lot.imageUrl,
-                                                                           city: nil, state: nil)) {
-                                        row(lot)
-                                    }
+                                NavigationLink(value: destination(lot)) { row(lot) }
                                     .buttonStyle(.plain)
                                     .listRowInsets(EdgeInsets())
                                     .listRowSeparator(.hidden)
-                                } else {
-                                    row(lot)   // a row without a readable vehicle id opens nothing, never a random record
-                                        .listRowInsets(EdgeInsets())
-                                        .listRowSeparator(.hidden)
-                                }
                             }
                         } header: {
                             HStack {

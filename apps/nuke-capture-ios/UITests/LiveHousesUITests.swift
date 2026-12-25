@@ -36,6 +36,18 @@ final class LiveHousesUITests: XCTestCase {
         shot("two-houses-live-2")
     }
 
+    func testAnotherHousesLotOpensItsVehicle() {
+        let app = launch("live")
+        XCTAssertTrue(text(app, "7 open lots").waitForExistence(timeout: 30), app.debugDescription)
+        app.swipeUp()
+        let bid = text(app, "£41,500")
+        XCTAssertTrue(bid.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["BackButton"].exists)
+        bid.tap()
+        XCTAssertTrue(app.buttons["BackButton"].waitForExistence(timeout: 10), app.debugDescription)
+        shot("two-houses-opened")
+    }
+
     func testBringATrailerShowsBeforeASlowSecondRead() {
         let app = launch("live", ["NUKE_FIXTURE_HOUSES": "slow"])
         XCTAssertTrue(text(app, "3 open lots").waitForExistence(timeout: 30), app.debugDescription)
