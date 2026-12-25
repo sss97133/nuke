@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { fakeVehicleDb } from '../_shared/fakeVehicleDb.ts';
-import { liveBatVehicle, resolveBatVehicleIdentity } from './vehicleIdentity.ts';
+import { liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from './vehicleIdentity.ts';
 const locatorId='00000000-0000-4000-8000-000000000001', ownerId='00000000-0000-4000-8000-000000000002';
 const vin='1HGCM82633A004352',url='https://bringatrailer.com/listing/fixture-relist';
 const locator={id:locatorId,vin:null,listing_url:url,deleted_at:null,status:'active',
@@ -64,4 +64,26 @@ Deno.test('a VIN-only match whose keeper is deleted is no match; the same vehicl
  assert.equal(await liveBatVehicle(byVin.client,{...lot,byVinOnly:true}),null);assert.equal(byVin.revisions().length,0);
  const byUrl=fakeVehicleDb(rows);
  await assert.rejects(()=>liveBatVehicle(byUrl.client,lot),/is deleted/);assert.equal(byUrl.revisions().length,1);
+});
+
+Deno.test('a VIN another vehicle has is taken out of the fill before the write; the rest of the fill stays',async()=>{
+ const run=async(rows:any[],fill:any,make:string|null,opts:any={})=>{const db=fakeVehicleDb(rows,opts);const holder=await withholdTakenVin(db.client,locatorId,fill,make);
+  assert.equal(db.writes.length,0);return {holder,fill};};
+ const shelby={id:ownerId,vin:'9F02R482090',make:'Shelby',status:'pending'};
+ assert.deepEqual(await run([shelby],{vin:'9F02R482090',bat_bids:3},'Ford'),{holder:{id:ownerId,deleted:false},fill:{bat_bids:3}});
+ assert.deepEqual(await run([{...shelby,deleted_at:'2026-03-10T00:00:00Z'}],{vin:'9F02R482090'},'Ford'),{holder:{id:ownerId,deleted:true},fill:{}});
+ const milburn={id:ownerId,vin:'230277',make:'Milburn'};
+ assert.deepEqual((await run([milburn],{vin:'230277'},'Milburn')).fill,{});
+ assert.deepEqual((await run([milburn],{vin:'230277'},'Ford')).fill,{vin:'230277'});
+ assert.deepEqual((await run([milburn],{vin:'230277',make:'Milburn'},'Unknown')).fill,{make:'Milburn'}); // the make this same write fills
+ assert.deepEqual((await run([],{vin:'230277'},'Milburn')).fill,{vin:'230277'});
+ assert.deepEqual(await run([shelby],{vin:'9F02R482090'},'Ford',{failRead:'timeout'}),{holder:null,fill:{vin:'9F02R482090'}});
+ assert.deepEqual(await run([shelby],{bat_bids:3},'Ford'),{holder:null,fill:{bat_bids:3}});
+});
+Deno.test('extract-bat-core looks the VIN up before both writes that carry it: the fill and the observation gap-fill',()=>{
+ const src=Deno.readTextFileSync(new URL('./index.ts',import.meta.url));
+ const at=(t:string)=>{const i=src.indexOf(t);assert.ok(i>0,t);return i;};
+ const look=at('await withholdTakenVin(supabase, vehicleId, updatePayload');
+ assert.ok(look>at('updatePayload.vin = essentials.vin')&&look<at('await batchUpsertWithProvenance(')&&look<at('.update(updatePayload)'));
+ at('heldVinObservation(vinHeldBy || vinWithheld ? essentials.vin : null)');
 });
