@@ -71,6 +71,7 @@ FROM (VALUES
   ('01', 'model', '{"model": "Coupe", "source_value": "Coupe, call (202) 555-0143 today", "claim_role": "source_claim"}'),
   ('02', 'make', '{"make": "Example", "source_value": "Example, write seller@example.com", "limitation": "Seller 202-555-0143 says so"}'),
   ('03', 'vin', '{"vin": "1234567890", "source_value": "1234567890"}'),
+  ('14', 'vin', '{"vin": "1234567899", "source_value": "1234567899", "second": true}'),
   ('04', 'year', '{"year": 1971, "source_value": 71, "normalization_version": "example_v1"}'),
   ('05', 'body_style', '{"body_style": "Coupe", "source_value": "This 1971 Example coupe shows 45,000 miles", "limitation": "Read from the ad."}'),
   ('06', 'trim', '{"trim": "Sport 202.555.0143", "source_value": "Sport 202.555.0143"}'),
@@ -127,6 +128,13 @@ SELECT pg_temp.ok('a phone number leaves badge text and its other reading, which
 SELECT pg_temp.ok('a phone number inside a structured quote leaves', pg_temp.claim(r, 'mileage_miles')#>>'{qualifiers,source_value,text}' = '45,000 miles, [contact through Nuke]') FROM after;
 SELECT pg_temp.ok('a ten-digit VIN stays, and so does the quote equal to it', pg_temp.claim(r, 'vin')->>'value' = '1234567890'
   AND pg_temp.claim(r, 'vin')#>>'{qualifiers,source_value}' = '1234567890') FROM after;
+-- Other readings are listed for photo properties only, so their redaction needs no VIN exception.
+SELECT pg_temp.ok('a second VIN reading is not listed, before or after', pg_temp.claim(a.r, 'vin')->'alternative_readings' = '[]'
+  AND pg_temp.claim(b.r, 'vin')->'alternative_readings' = '[]') FROM after a, before b;
+SET ROLE anon;
+SELECT r AS anon_answer FROM public.get_vehicle_specs('{10000000-0000-4000-8000-000000000001}'::uuid[], true, '{}') r \gset
+RESET ROLE;
+SELECT pg_temp.ok('a signed-out visitor gets the same redacted answer', :'anon_answer'::jsonb = r) FROM after;
 SELECT pg_temp.ok('no contact detail is left outside the listing link', regexp_replace(r::text, 'https?://[^"]+', '', 'g') !~ '555|seller@') FROM after;
 SELECT pg_temp.ok('ordinary words, a year, a mileage, a link, option codes and the listing history are untouched',
   (SELECT bool_and(pg_temp.claim(a.r, k) = pg_temp.claim(b.r, k)) FROM unnest(ARRAY['vin', 'year', 'body_style', 'transmission_type', 'image_spid_rpo_codes']) k)
