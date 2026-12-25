@@ -46,9 +46,46 @@ for (const [name, car] of [['year', { year: 1971 }], ['model', { model: 'DBS Van
     }
     assertEquals([db.writes, db.refused], [[], []]);
     const [filed] = db.revisions();
-    assertEquals([filed.p_vehicle_id, filed.p_reason, filed.p_next_action, filed.p_detail.reason], [HOLDER, 'bad_data', 'relink', 'different_car']);
+    assertEquals([filed.p_vehicle_id, filed.p_reason, filed.p_next_action], [null, 'bad_data', 'relink']);
+    assertEquals([filed.p_detail.reason, filed.p_detail.vin, filed.p_detail.vin_held_by_vehicle_id], ['different_car', 'V811254RCA', HOLDER]);
   });
 }
+
+const FULL = 'SCFCV81V5KTR15713', EPISODE = { id: 'e', source_url: URL_, source_platform: 'bonhams', source_listing_id: '28307-560', event_type: 'auction', event_status: 'unsold', metadata: null };
+const full = lot({ vin: FULL, chassis_number: FULL });
+const ownCar = (more = {}) => ({ id: OTHER, year: 1974, make: 'Aston Martin', model: 'V8 Convertible', vin: null, status: 'active', deleted_at: null, discovery_url: URL_, ...more });
+const filedAs = (db: Db) => db.revisions().map((x) => [x.p_vehicle_id, x.p_detail.reason, x.p_detail.vin ?? null, x.p_detail.vin_held_by_vehicle_id ?? null]);
+
+for (const [name, vin] of [['found by the lookup', FULL], ['named only by the refused insert', ` ${FULL}`]]) {
+  test(`a full VIN on a different car (${name}): the queue row gets no vehicle, the detail names the holder`, async () => {
+    const db = fakeVehicleDb([holder({ vin, year: 1989, model: 'Vantage Volante' })]);
+    const r = await save(db, full);
+    assertEquals([r.vehicleId, r.action, db.writes], [null, 'refused', []]);
+    assertEquals(filedAs(db), [[null, 'different_car', FULL, HOLDER]]);
+  });
+}
+
+test("a full VIN a different car holds, on a lot with its own car: the queue row keeps the lot's car, the detail names the holder", async () => {
+  const db = fakeVehicleDb([ownCar(), holder({ vin: FULL, year: 1989, model: 'Vantage Volante' })], { events: [{ ...EPISODE, vehicle_id: OTHER }] });
+  const r = await save(db, full);
+  assertEquals([r.vehicleId, r.action, db.writes], [null, 'refused', []]);
+  assertEquals(filedAs(db), [[OTHER, 'different_car', FULL, HOLDER]]);
+});
+
+test('a lot already linked to a car it contradicts: the queue row keeps that car, which is the link to correct', async () => {
+  const linked = ownCar({ year: 1989, model: 'Vantage Volante', discovery_url: 'https://bonhams.com/auction/1/lot/1/x' });
+  const db = fakeVehicleDb([linked], { events: [{ ...EPISODE, vehicle_id: OTHER }] });
+  const r = await save(db);
+  assertEquals([r.vehicleId, r.action, db.writes], [null, 'refused', []]);
+  assertEquals(filedAs(db), [[OTHER, 'different_car', null, null]]);
+});
+
+test('a lot whose own car is deleted, its VIN on a different live car: the queue row gets neither', async () => {
+  const db = fakeVehicleDb([ownCar({ deleted_at: '2026-03-10T00:00:00Z' }), holder({ vin: FULL, year: 1989, model: 'Vantage Volante' })]);
+  const r = await saveVehicle(db.client, full, OTHER, { fast: true, method: 'test' });
+  assertEquals([r.action, db.writes], ['refused', []]);
+  assertEquals(filedAs(db), [[null, 'different_car', FULL, HOLDER]]);
+});
 
 test('a number the title carries on after a space is a type prefix: not linked though year, make and model agree', async () => {
   const alfa = lot({ title: '1956 Alfa Romeo 1900C Super Sprint Coupe Chassis no. AR1900C 01713', year: 1956, make: 'Alfa Romeo', model: '1900C Super Sprint Coupe', chassis_number: 'AR1900C' });
@@ -97,6 +134,7 @@ test('the index refuses what the lookup could not see (the database stored anoth
   assertEquals([r.vehicleId, r.action, posts(db)], [HOLDER, 'linked_by_vin', 1]);
   const other = withTrigger(fakeVehicleDb([holder({ make: 'Aston-Martin Lagonda', year: 1985 })]));
   assertEquals([(await save(other)).action, posts(other), other.revisions().length], ['refused', 1, 1]);
+  assertEquals(filedAs(other), [[null, 'different_car', 'V811254RCA', HOLDER]]);
   // Known cost: the lookup by the lot's own spelling misses again, so this rare lot is posted once per walk.
   assertEquals([(await save(other)).action, posts(other)], ['refused', 2]);
 });
