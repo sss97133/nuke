@@ -3,7 +3,7 @@ import { attachSubjectPrivacy, hydrateSubjectPrivacy, privateSubjectPrivacyQuali
 import { projectSourceIdentities, attachSourceIdentityRecords } from "./sourceIdentity.ts";
 import { qualifySubjectSource } from "./subjectReader.ts";
 import { captureTrustedJPEGInputs, captureVisionInputs, visionInputSHA256 } from "./inputCustody.ts";
-import { resolveSubjectBatch, type SubjectStore } from "./subjectService.ts";
+import { resolveSubjectBatch, retainDeviceSourceReading, type SubjectStore } from "./subjectService.ts";
 import { assessSubjectAdmission } from "./subjectReplay.ts";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const user = id(9000), at = "2026-10-18T00:00:00Z", origin = "https://qkgaybvrernstplzjaam.supabase.co";
@@ -273,4 +273,50 @@ Deno.test("privacy hydration exposes alias/history cap exhaustion and holds appr
   const complete = attachSubjectPrivacy([source], [head, history], true);
   equal(subjectPrivacyLookupComplete(complete), true); equal(subjectSourceAvailable(complete[0], user, at), false);
   equal(f.counts(), { fetches: 0, modelCalls: 0 });
+});
+
+/** The device path with the live writer's clock rule: a capture may not postdate the read that cites it. */
+async function deviceReading(count: number, change: (f: Awaited<ReturnType<typeof fixture>>, request: any) => void = () => {}) {
+  const f = await fixture(count), request: any = { ...f.request(), identity_run_id: "30000000-0000-4000-8000-000000000001",
+    identity_method_version: "vehicle-identity-context-fold-v3:vision-1",
+    observations: f.sources.map(s => ({ image_id: s.id, read_at: at, is_vehicle: true, is_document: false, labels: ["car"], vin_candidates: [] })) };
+  change(f, request);
+  const write = f.store.retainPrivacy!;
+  f.store.retainPrivacy = async (image, envelope: any) => {
+    if (envelope.inputs.some((i: any) => Date.parse(i.captured_at) > Date.parse(envelope.read_at))) throw new Error("subject_privacy_storage_failed");
+    return await write(image, envelope);
+  };
+  const original = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = (async (url: any) => {
+    fetches++; await new Promise(done => setTimeout(done, 15));
+    return new Response(f.bytes[f.sources.findIndex(s => String(url).includes(s.storage_path))], { headers: { "Content-Type": "image/jpeg" } });
+  }) as typeof fetch;
+  try { return { ...f, fetches: () => fetches, result: await retainDeviceSourceReading(f.store, request) as any }; }
+  finally { globalThis.fetch = original; }
+}
+Deno.test("a pending photo's reading is stamped after its original is captured, so the writer keeps it", async () => {
+  const f = await deviceReading(1);
+  equal(f.result.status, "reading_retained"); equal(f.result.persisted_image_ids, [f.sources[0].id]);
+  equal(f.heads.length, 1); equal(f.retained.length, 1);
+  const privacy = f.heads[0].confidence_basis.device_privacy_v1.envelope;
+  equal(Date.parse(privacy.inputs[0].captured_at) <= Date.parse(privacy.read_at), true);
+});
+Deno.test("the phone's group of three photos may carry three privacy receipts", async () => {
+  const pending = await deviceReading(3);
+  equal(pending.result.status, "reading_retained"); equal(pending.heads.length, 3); equal(pending.result.persisted_image_ids.length, 3);
+  const approved = await deviceReading(3, f => f.sources.forEach(s => s.vision_gate_status = "approved"));
+  equal(approved.result.status, "reading_retained"); equal(approved.heads.length, 0); equal(approved.fetches(), 0);
+});
+Deno.test("a held photo is named so its group-mates can be sent without it; nothing in the refused call is written", async () => {
+  // The macOS/iOS 26 privacy pin is deliberate: a newer reader stays held until its own decision.
+  const f = await deviceReading(3, (g, request) => { request.device_privacy_receipts[g.sources[1].id].os_major = 27; });
+  equal(f.result.status, "refused"); equal(f.result.refusal, "source_changed_or_unqualified");
+  equal(f.result.refused_image_ids, [f.sources[1].id]);
+  equal(f.result.persisted_image_ids, []); equal(f.fetches(), 0); equal(f.heads.length, 0); equal(f.retained.length, 0);
+});
+Deno.test("a failed privacy write says which step refused it", async () => {
+  const f = await deviceReading(1, (_g, request) => { Object.values(request.device_privacy_receipts as Record<string, any>)[0].source_byte_length = 3; });
+  equal(f.result.status, "refused"); equal(f.result.refusal, "source_not_ready");
+  equal(f.result.refusal_detail, "subject_privacy_bytes_invalid"); equal(f.retained.length, 0);
 });
