@@ -31,7 +31,7 @@ import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
 import { chassisFromLotUrl, pickChassis } from "./lotPage.ts";
 import { identityConflict } from "../_shared/identityMatch.ts";
 import { EXISTING_COLUMNS, updateFields } from "./updateFields.ts";
-import { chassisCutShort, shortChassisClash, shortChassisConflict, shortChassisHolder } from "./shortChassis.ts";
+import { chassisCutShort, shortChassisClash, shortChassisConflict, shortChassisHolder } from "../_shared/shortChassis.ts";
 import { recordRevision } from "../_shared/revision.ts";
 import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin, vinClashHolder } from "../_shared/vinHolder.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
@@ -1353,7 +1353,12 @@ export async function saveVehicle(
   // The lot's vehicle may be a merged-away duplicate (write to its keeper) or deleted (write nothing to it); without one, by VIN.
   // Fast path: a chassis number is not unique across makes, so only a full 17-character VIN may join two lots.
   const fullVin = [extracted.vin, extracted.chassis_number].find((v) => v && /^[A-HJ-NPR-Z0-9]{17}$/i.test(v)) ?? null;
-  const target = await liveTarget(supabase, targetId, opts.fast ? fullVin : extracted.vin);
+  // Two steps, the same reads: a car the lot is already linked to (its episode, its URL or the caller's id) and a car that only
+  // holds its VIN are different facts when the lot is refused.
+  const joinVin = opts.fast ? fullVin : extracted.vin;
+  const own = await liveTarget(supabase, targetId, null);
+  const byVin = own.id ? null : await liveTarget(supabase, null, joinVin);
+  const target = byVin?.id ? byVin : own;
   targetId = target.id;
   if (target.deleted) {
     await reportDeletedTarget(supabase, { url: extracted.url, raised_by: "extract-bonhams", vehicle_id: target.deleted });
@@ -1390,13 +1395,16 @@ export async function saveVehicle(
     if (conflict) return { refused: conflict, update: vehicleData };
     return { refused: null, update: updateFields(vehicleData, row, false), onFile: row };
   };
-  const refuse = async (id: string, why: string) => {
-    await recordRevision(supabase, { url: extracted.url, missing: ["identity_match"], reason: "bad_data", next_action: "relink", raised_by: "extract-bonhams", vehicle_id: id, detail: { reason: "different_car", detail: why } });
+  // vehicle_id on the queue row says which car the lot is linked to (record_revision_item keeps the last one passed), so it is
+  // only ever the lot's own car. A car that merely holds the lot's number is named in the detail.
+  const refuse = async (id: string, why: string, vin?: string | null) => {
+    await recordRevision(supabase, { url: extracted.url, missing: ["identity_match"], reason: "bad_data", next_action: "relink", raised_by: "extract-bonhams", vehicle_id: own.id,
+      detail: { reason: "different_car", detail: why, ...(id === own.id ? {} : { vin, vin_held_by_vehicle_id: id }) } });
     return { vehicleId: null, action: "refused", qualityScore: gateResult.score, issues: [`different_car: ${why}`] };
   };
   if (targetId) {
     const g0 = await guardTarget(targetId);
-    if (g0.refused) return await refuse(targetId, g0.refused);
+    if (g0.refused) return await refuse(targetId, g0.refused, joinVin);
     // A no-sale lot (upcoming, bought in, withdrawn) never writes the sale fields of an existing vehicle: its null price and
     // auction date would replace a sale another lot recorded. The vehicles_guard_sale_fields trigger enforces the same.
     if (extracted.auction_status !== "sold") { delete g0.update.sale_price; delete g0.update.sale_date; delete g0.update.sale_status; }
@@ -1415,7 +1423,7 @@ export async function saveVehicle(
     if (error && other) {
       if (fullVin) {
         const g1 = await guardTarget(other);
-        if (g1.refused) return await refuse(other, g1.refused);
+        if (g1.refused) return await refuse(other, g1.refused, fullVin);
         targetId = other; action = "linked_by_vin"; error = null;
       } else {
         delete g0.update.vin; // the lot's short chassis belongs to another car too; the VIN already on this car stays
@@ -1436,7 +1444,7 @@ export async function saveVehicle(
       return { id: holder.id, why };
     };
     let join = await joinHolder(vehicleData.make);
-    if (join?.why) return await refuse(join.id, join.why);
+    if (join?.why) return await refuse(join.id, join.why, shortVin);
     let ins = join ? { data: { id: join.id }, error: null } as any : await supabase.from("vehicles").insert(row).select("id").maybeSingle();
     // The database can store another spelling of the make than the lot's, and another writer can land the car first.
     const clash = shortNumber ? shortChassisClash(ins.error) : null;
@@ -1445,7 +1453,7 @@ export async function saveVehicle(
       ins = await supabase.from("vehicles").insert({ ...row, vin: null }).select("id").maybeSingle();
     } else if (clash) {
       join = await joinHolder(clash.make ?? vehicleData.make);
-      if (join?.why) return await refuse(join.id, join.why);
+      if (join?.why) return await refuse(join.id, join.why, shortVin);
       if (join) ins = { data: { id: join.id }, error: null } as any;
     }
     if (join) action = "linked_by_vin";
@@ -1458,7 +1466,7 @@ export async function saveVehicle(
     if (ins.error && other) {
       if (fullVin) {
         const g2 = await guardTarget(other);
-        if (g2.refused) return await refuse(other, g2.refused);
+        if (g2.refused) return await refuse(other, g2.refused, fullVin);
         ins = { data: { id: other }, error: null } as typeof ins; action = "linked_by_vin";
       }
       else ins = await supabase.from("vehicles").insert({ ...vehicleData, vin: null }).select("id").maybeSingle();
