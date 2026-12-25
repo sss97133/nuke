@@ -18,14 +18,22 @@ Conventions
 
 ## A — App shell (`LOfficielApp.swift`)
 
-- **A1 Root router** — `@main` scene. Env `LOFFICIEL_DEBUG_SCREEN` (DEBUG only) roots on
-  `darkroom` / `reader` (shelf) / `reader_issue` (deep-link a slug+page) for the screenshot
-  loop; otherwise roots **H Hub** (`HubView`, 2026-12 overhaul; I1 below is no longer rooted). Session watched by `SessionStore` (Supabase auth).
-- **A2 SessionStore** — auth-state stream; `isSignedIn` gates the promote/order paths, never
-  the reading room (public editorial layer is anon-readable).
+- **A1 Root router** — `@main` scene, root `GuideRoot` (`Guide/GuideRoot.swift`): four tabs, Guide, Map,
+  Magazine, Plans. Env `LOFFICIEL_DEBUG_SCREEN` (DEBUG only) roots on `darkroom` / `reader` (shelf) /
+  `reader_issue` (deep-link a slug+page) / `operations` (**H Hub**), or opens `map`, `magazine`, `plans`,
+  `consult`, `calendar`, `privacy`, `account`, `search`, `detail` inside `GuideRoot`. Session watched by
+  `SessionStore` (Supabase auth).
+- **A2 SessionStore** — auth-state stream; `isSignedIn` never gates the guide or the reading room. It also
+  remembers on the phone that deletion was asked for (`account.deletion`) until the person has seen it is done.
+- **A3 Launch screen** — colour `LaunchBackground` and image `LaunchWordmark`, light and dark, set by
+  `UILaunchScreen` in `project.yml`.
+- **A4 Links** — every `Link` opens its page over the app: an `OpenURLAction` on the root view, rule in
+  `OpenURLAction.Result.overTheApp` (`SignInView.swift`). Addresses open in Maps, numbers in Phone. `PageLink`
+  is the same thing as a button with a Safari sheet.
 
 DEBUG-only launch hooks (never ship; gated `#if DEBUG`): `LOFFICIEL_DEBUG_NOAUTOHIDE` keeps
-reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on launch;
+reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid|boutique` opens a nav surface on launch
+(`LOFFICIEL_DEBUG_SHOP=<org id>` names the shelf);
 `LOFFICIEL_DEBUG_AUTOEXIT=<secs>` calls the reader's `dismiss()` after a delay (exit-path test);
 `LOFFICIEL_DEBUG_DETENT=expanded` roots the analyst dock expanded (screenshot loop);
 `LOFFICIEL_DEBUG_ENTITY=<name>` opens the person panel for that name with the dock expanded.
@@ -35,7 +43,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 ## R — Reading Room  *(this agent's domain — full detail)*
 
 ### R1 — Shelf (`MagazineShelfView.swift`)
-- **Trigger**: tap the library/books icon on **I1**, or debug root `reader`.
+- **Trigger**: the books icon on the Magazine tab or on the Hub (**H2**), or debug root `reader`.
 - **Shows**: masthead header `THE READING ROOM` (Eyebrow/Avenir·roomRed) + `L'Officiel`
   (Didot 40); per-title sections (`L'Officiel St Barth`, `L'Officiel Riviera`, Didot 22); a
   grid of every owned issue as its real page-1 cover. Each cover: image + cover-star title
@@ -44,13 +52,17 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   (lofficiel_stbarth,lofficiel_riviera)`, self-hosted only). Covers → `pageRenderURL(page:1,width:420)` STORAGE.
 - **Controls / leads**: tap a cover → **R2 Reader** (`.fullScreenCover(item:)`, opens at
   `readingPage`). Header `Closet · N` chip → **R1.3 Closet**.
-- **States**: loading (`ProgressView "Opening the reading room…"`), error (roomRed line), loaded.
+- **States**: loading (`ProgressView "Opening the reading room…"`), the list, "Showing the saved catalogue"
+  (`shelf.saved`) and "Couldn't load the issues", both with Try again (`shelf.retry`). No button to the house.
+  A cover always opens at page 1; a search hit opens at its page.
 
 ### R1.3 — Closet (`Closet.swift` · `ClosetSheet`)
 - **Trigger**: shelf `Closet · N` chip. **Shows**: `The closet / Your collection` (Didot) +
   live count; a grid of saved pieces (source-spread image + brand + product + `issue · p.N`).
-- **Controls**: tap a card → opens the reader at that piece's spread; long-press → Remove.
-- **Data**: `Closet.shared` (local, UserDefaults-persisted). Fed by piece Save/Closet (R2.4.5).
+- **Controls**: tap a magazine piece → the reader at its page; tap a shop piece → its product page with the
+  saved price and "Price seen [day]". A visible Remove under each card. A piece saved without a photo has no picture box.
+- **Data**: `Closet.shared` (local, UserDefaults-persisted). Fed by piece Save/Closet (R2.4.5) and R3.1. A shop
+  piece keeps its shop id and its product.
 
 ### R2 — Reader (`ReaderView.swift`, `ReaderModel`)
 - **Trigger**: tap a shelf cover; **exit** = ⌄ button (always visible) → `dismiss()` back to R1
@@ -104,7 +116,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     `miniSectionHeader` (`KIND · p.N` + title + byline) over `sectionContent` scoped to ONLY
     that section's pages via `scoped(pages)` — an ad's brand never contaminates the editorial
     neighbour. Kind dispatch (single or per-section): *cover* → R2.4.8; *ad* → brand portal +
-    The pieces + "Talk to the concierge" (R2.4.9); *toc* → **R2.4.10 Contents map**;
+    The pieces + "Ask the house" (R2.4.9); *toc* → **R2.4.10 Contents map**;
     *masthead* → **R2.4.11 Masthead org chart**.
   - **R2.4.10 Contents map** (`contentsBody`) — on a Contents/Sommaire spread, the dock IS the
     issue's own map: the EDITORIAL spine (`model.stories` kind `story`+`edito`, page-ordered)
@@ -138,23 +150,27 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   - **R2.4.5 Piece detail** (`PieceDetail`) — brand (Avenir·roomRed, tap → R2.4.4) + product
     (Didot 26). **The exact piece — shop it (L19)**: when the credit carries `shop` links (real
     products in a house-run store, e.g. Jacques Zolty), a section of product rows (packshot +
-    name + "€price · in the boutique") leads over the facade; tap → R3 native boutique via
-    `org_id` (`onShop` → `onOpenBoutique`, never leaves the book). Then price/size/availability
-    via `RootedValueView` (honest absence, never a guessed price); **Order — brought by your
-    concierge** (real `ConciergeService.assemble`); **Ask the concierge about this piece** →
-    R2.4.9; Save / Closet → `Closet.shared` (R1.3). **Data**: `shop` = web `/pages` JOIN to
+    name + "€price · in the boutique", unrounded, or "Price on request" once the shop's own figure is old)
+    leads over the facade; tap → R3 native boutique via `org_id` (`onShop` → `onOpenBoutique`, never leaves
+    the book). Then price/size/availability via `RootedValueView` (honest absence, never a guessed price);
+    one **Ask the house** → R2.4.9, which records the exact piece, shop and product; Save / Closet →
+    `Closet.shared` (R1.3). **Data**: `shop` = web `/pages` JOIN to
     `concierge_products`, decoded to `GarmentCredit.shop`, merged onto REST credits by page+brand+product.
   - **R2.4.6 Shop-it stockist card** — boutique (Didot 18) + level·inventory; "Browse the
-    boutique" opens **R3 Boutique (native, in-app)** when shoppable, else "order through the
-    concierge". **Data**: stockists from `/api/mag/entity`.
+    boutique" opens **R3 Boutique (native, in-app)** where there is a catalogue, else "No online catalogue
+    yet"; "Ask the house about [shop]". **Data**: stockists from `/api/mag/entity`.
 
 ### R3 — Boutique (`Boutique.swift` · `BoutiqueSheet`) — NATIVE storefront (L1)
 - **Trigger**: stockist "Browse the boutique" (bubbled to ReaderView, presented full-screen
   ZStack overlay). **Shows**: `THE BOUTIQUE · ST BARTH` + boutique name (Didot) + `N pieces`;
   category chips w/ counts (selectable); paginated product grid (packshot on paper-white,
   name, price). **Data**: `GET /api/mag/shop/<orgId>?page=N&type=<optional>`.
-- **R3.1 Product detail** — big packshot, name (Didot), price, description; **Order via
-  concierge** → R2.4.9 inquiry (subjectKind `product`); **Save to closet** → `Closet.shared`.
+  A shelf without photos (a menu, a list of treatments) is a list instead: name, price, description, under the
+  shelf's own sections when the answer carries them; `N items`, not pieces. A mixed shelf shows the photographed
+  items first, then the list. The next page loads at the end of the list; a page that fails says so, with Try again.
+- **R3.1 Product detail** — big packshot (nothing in its place when there is no photo), name (Didot), price,
+  description; "Ask about this piece" ("Ask about this" without a photo) → R2.4.9 inquiry (subjectKind `product`);
+  **Save to closet** → `Closet.shared`, then reads Saved.
   No checkout, no invented stock — the only path to buy is a human.
   - **R2.4.7 Spread thumbnails** — a horizontal strip of small page images, one per spread,
     captioned `pp. X–Y` (Didot 12); current spread red-bordered; tap flips the book.
@@ -166,12 +182,11 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     hop is gone. **Data**: `/api/mag/cover/<slug>` (production) + `/api/mag/entity` keyed by
     `issue.title` (feature/boutique/faces/roles — reliable where cover_star metadata isn't).
   - **R2.4.9 Inquiry form** (`InquiryForm`) — ONE ask, zero forms (L18): a single "Your request"
-    field → `POST /api/mag/inquire` (subjectKind, subject, {slug,page}, message, **clientId**).
-    NO contact field — identity is the device (`MagazineService.clientId`, persisted per-install
-    UUID); the web route treats `contact` as legacy-web-only. Send is a quiet right-set outlined
-    capsule ("Send to the house"), enabled when the request is non-empty — not a lead-gen CTA.
-    Success → seal haptic + "With the house — we'll be in touch." **No price/availability
-    invented** — a routed request for a human.
+    field → `RequestStore.commit` (`concierge_request`, the same store and check as H5.1).
+    NO contact field — identity is the device (`DeviceID.value`). Send is a quiet right-set outlined
+    capsule, enabled when the request is non-empty — not a lead-gen CTA. With the house closed or the
+    phone offline it saves on the phone and says so. **No price/availability invented** — a routed
+    request for a human.
 - **R2.5 Contents sheet** (`ContentsSheet`, NavSheets.swift) — the spine AS the TOC. In-hierarchy
   overlay (not a system sheet — the drawer owns that channel), grabber + swipe-down + `✕`. Rows:
   page thumbnail + story title (Didot 19) + `pp. X–Y` (Avenir) + first credit. Tap → jump. **Data**: `model.stories`.
@@ -183,13 +198,13 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 
 ---
 
-## H — Hub (`Island/HubView.swift`) — the root since the 2026-12 overhaul
-One spine: the map is the hub; every other surface is a descent from it and returns to it.
+## H — Hub (`Island/HubView.swift`) — no longer the root (A1)
+Opened from Plans, "Villas and tables" (`guide.operations`); for now the app's only list of villas.
 Data: `IslandLive` reads public views with PostgREST (publishable key; the legacy anon JWT
 was disabled 2026-10-14) and caches each answer on disk (`Caches/island/*.json`), then
 polls `v_island_changes` (one row: newest timestamp per island ledger) every 60 s and
 refetches only the sets whose ledger moved (island tables are not in the Realtime
-publication). The header's status dot is green while that poll answers.
+publication). An event keeps its pin only while it is on tonight's list.
 - **H1 Map** (`ClusterMap`, MKMapView) — pins from `v_island_pin` (restaurant tonight state from
   the venue's table readings; one pin per venue); glyph = kind
   (house / fork.knife / sparkles / sailboat), colour = tonight (red taken/full, green
@@ -197,48 +212,51 @@ publication). The header's status dot is green while that poll answers.
   the visible rect ±50 % are attached. Cluster tap zooms to its members (same-point stack
   opens the first); pin tap → **H5**.
 - **H2 Top bar** (glass) — wordmark; marks only: reading room (→ R1, full-screen, its ✕
-  returns here), satellite toggle, requests tray (→ **H6**, badge = open requests),
-  what's new (→ **H7**, badge until seen for this build).
-- **H3 Header** (`IslandHeader`) — facts from `v_island_header`: stays booked since last
-  read, their value (estimate), New Year's Eve villa fill, tables taken tonight, people on
-  the island (estimate). Each tile → `DefinitionSheet` (value, plain definition, method,
-  source, as-of absolute + relative). Hidden while no fact is published.
+  returns here), satellite toggle, requests tray (→ **H6**, badge = open requests).
+- **H3 Header** — removed from the screen 2026-12-24 (stays booked, their value, tables taken, people on
+  the island), with the code and the reads behind it.
 - **H4 Kind filter** — one glass capsule per kind with its count; empty kinds hidden;
   none selected = all.
-- **H4.1 Drawer** (in-hierarchy, not a sheet, so map taps keep working) — two heights;
-  tabs *Latest bookings* (`v_island_booking_feed`; card tap → villa H5; value capsule →
-  definition) and *Tonight* (`v_island_tonight` events, the public face of the private
-  `concierge_pulse`; restaurants are the rows of
-  `v_venue_night` for island today, fill vs own baseline, request-only marked; a row whose
-  venue has a pin opens it, otherwise it is read-only).
+- **H4.1 Drawer** (in-hierarchy, not a sheet, so map taps keep working) — two heights, *Tonight* only:
+  `v_island_tonight` events (the public face of the private `concierge_pulse`) that have not ended and
+  belong to today; a tap opens exactly that event. Restaurants are the rows of `v_venue_night` for island
+  today: "Table available", "No table", "Not bookable online", "By request" or "Not known", with the time it
+  was checked, and "Not checked today" when it is older. A row whose venue has a pin opens it, otherwise it
+  is read-only. Empty and failed states differ; a failed one has Try again. The bookings list is gone.
 - **H5 Unit dossier** (`UnitDossier`, sheet medium/large) — sections follow kind: villa =
   agency lead image (never Airbnb), shape, tonight line (→ definition), next-60-nights
   squares (`v_unit_nights`, each night → definition; a villa opened from a booking card
   without a map pin takes tonight from the first square), rates per agency per night with the
-  spread (`v_unit_rates`), listed by (`v_unit_listing`), booking history; restaurant =
-  tonight fill + usual, link to the org record (`DossierSheet`); event = when/where;
-  harbour = how berths work. All kinds: nearest dining/events (push), **Request**.
-- **H5.1 Request** (`RequestControl`) — confirm dialog → `concierge_request` RPC
-  (client-made id, idempotent); the row is remembered on the phone first, so a failed
-  send shows "Not sent — tap to retry". Once sent, the control shows the ladder state.
-- **H6 Requests tray** (`RequestsTray`) — every request from this device with its
+  spread (`v_unit_rates`, compared in one currency), listed by (`v_unit_listing`); restaurant =
+  tonight fill + usual; event = when/where and "Where it was announced"; harbour = how berths work. All
+  kinds: nearest dining/events (push), **Request**. No booking history and no link to a business record. A
+  villa that doesn't load says so, with Try again.
+- **H5.1 Request** (`RequestControl`) — a short form by kind (stay: dates and guests; table: day, time,
+  guests; event or outing: the day, starting on the event's own; anything else: one line) →
+  `concierge_request` RPC (client-made id, idempotent). `RequestStore` asks once, for every kind, whether the
+  house takes requests; one that can't leave stays on the phone with the reason, and only Try again sends it.
+  Once sent, the control shows the ladder state; a finished request offers "Ask about another date" or
+  "Ask again".
+- **H6 Requests tray** (`RequestsTray`) — Try again, Remove, and the reason under an unsent request; the
+  conversation only while the house can be reached. Every request from this device with its
   seven-step ladder (`concierge_request_status`, polled every 20 s while open) and the
   latest house reply; links to earlier trip quotes (H2 legacy `RequestsView`).
   Magazine inquiries (`InquiryForm`) now go through the same store (nav audit M2).
-- **H7 What's new** (`WhatsNewSheet`) — this build's changes and what waits on the owner.
+- **H7 What's new** (`WhatsNewSheet`) — no longer opened from any screen; the file stays.
 
 DEBUG hooks: `LOFFICIEL_DEBUG_UNIT=<unit_id>|first`, `LOFFICIEL_DEBUG_SCREEN=requests|
-whatsnew|library|tonight|drawer`, `LOFFICIEL_DEBUG_KIND=<kind>`, `LOFFICIEL_RESET_CACHE=1`,
+library|tonight|drawer`, `LOFFICIEL_DEBUG_KIND=<kind>`, `LOFFICIEL_RESET_CACHE=1`,
 `LOFFICIEL_UITEST=1` (prefixes request subjects "TEST (app proof, ignore)").
-Proof: `UITests/IslandProofTests.swift` walks H1–H7, screenshots to `PROOF_DIR`, and writes
+Proof: `UITests/IslandProofTests.swift` walks H1–H6, screenshots to `PROOF_DIR`, and writes
 `timings.tsv` (hub first pins cold/warm, dossier open cold/warm).
 
 ## I — Island front door (`IslandMapView.swift`)  *(unrooted since the 2026-12 overhaul; kept)*
-- **I1 Island map** — the app's default root: a map of St Barth with service pins, category
+- **I1 Island map** — no screen opens it now (nor what only it opens: SearchView, AgentSheet, B, D): a map of St Barth with service pins, category
   filter chips, a search FAB, and the `L'Officiel` wordmark entry to the brief.
   - **I1.1 GreetingSheet** (first launch) — "The house, at your service" + optional name + "Enter the island".
   - **I1.2 Pin sheet** (`.sheet(item: selected)`) — a tapped pin's detail.
   - **I1.3 Loupe/examine** (`.sheet(item: examining)` → `LoupeOverlay` / `DossierSheet`) — deep pin dossier.
+    Ticked dishes go to that business through the shared Request control (H5.1).
   - Leads: brief (B1), requests (H2), search (Misc), reading room (R1).
 
 ## B — Brief flow (`BriefView.swift`, `HouseView.swift`)
@@ -251,11 +269,21 @@ Proof: `UITests/IslandProofTests.swift` walks H1–H7, screenshots to `PROOF_DIR
   (`ClaimEvidenceSheet`, `.sheet(item: drilledClaim)`, nav "Evidence") — a claim's roots.
 
 ## H2 — Requests (`RequestsView.swift`, nav "With the house")
-- The client's placed orders/requests (incl. magazine orders from R2.4.5), local-first.
+- Earlier trip quotes, opened from H6 only when this phone has some. No staff console button. A failed load
+  says the requests are kept on this phone, with Try again. Statuses: Received, The house is confirming,
+  Proposal ready, Confirmed, Arranged, Cancelled.
 
 ## S — Sign in (`SignInView.swift`)
-- **S1 Sign-in constellation** — providers; **S1.1 Email** (`EmailSignInView`, nav "Email").
-  Optional door; never blocks the reading room.
+- **S1 Account** — the last row of Plans (`plans.account`, `GuideSheet.account`). Signed out: one line, Sign in
+  with Apple, then "Sign in with your Nuke email". Signed in: the email, Sign out (this phone only), Delete
+  account. Below, always: Privacy, Terms, Support. Never a wall.
+- **S1.1 Email** (`EmailSignInView`) — for existing Nuke accounts only: address, password, Sign in, Forgot
+  password (POST `/auth/v1/recover`, not the library's call). No new accounts by email.
+- **S1.2 Delete account** — an alert, then `request_account_deletion()`; the person stays signed in and the page
+  says the account is being deleted (`account.deleting`). `GuideRoot` asks again on every return to the app
+  and opens this page once when it is done (`account.deleted`); the phone is signed out.
+- **S1.3 PageLink** — Privacy, Terms, Support, and Privacy policy in Guide preferences, in a Safari sheet
+  inside the app (A4).
 
 ## Misc
 - **SearchView** (nav "Search the island") — pin search; `.sheet(item: selected)`.
@@ -270,7 +298,7 @@ Proof: `UITests/IslandProofTests.swift` walks H1–H7, screenshots to `PROOF_DIR
   "COVER / <name>"). Fix = apply the same `cover_star` override in `MagazineService.stories()`.
 - Haptics can't be verified in the Simulator (no Taptic Engine) — feel-test on device.
 
-## G — Places and kinds (`Guide/IslandPlaces.swift`) — added 2026-12-24
+## G — The guide (`Guide/GuideRoot.swift`) — places and kinds added 2026-12-24
 
 Owner, 2026-12-24: "theres not enough things on the island store wise theres not enough organization to benefit from
 the map or even the data thats in the db ... we need to define maybe sub views of like shopping, special events,
@@ -285,3 +313,19 @@ privatized events ... i have no clue how to investigate whats happening at eden 
 - **Private events**: no view. An invitation-only event never enters the public feed, the view or this repo. It needs a
   signed-in, per-guest reader first.
 - Tests: `UITests/IslandPlacesTests.swift`.
+
+### Guide screens, 2026-12-25
+- **G1 Day list** (Guide tab) — "N listed · act". No Brand research row in search. An event is found by its title,
+  place, series, host and by who plays it. A missing time is said one way: "Time unconfirmed".
+- **G2 Event page** (`GuideDetail`) — no organizers' link. Share always sends our own page for the date, also before
+  the phone has reached the site.
+- **G3 Ask the house** (`GuideEnquiry`) — for an event or a stay: the same store and check as H5.1; can be saved,
+  copied or checked again. The message starts with the day. "Published listing" and the host's Instagram open over
+  the app.
+- **G4 Plan your stay** (`Consultation`) — one name everywhere: Guide tab (`guide.consult`), search, event page
+  (`event.compare`), Plans. "Edit choices", "Best match", "Ask the house for advice". The suggested stay is seven
+  days; one that starts on 24 or 25 December ends on 1 January.
+- **G5 Conversation** (`GuideConversation`) — the other side is "The house"; opens only while the house can be reached.
+- **G6 Plans** (`GuidePlans`) — "Saved on this phone only." under "My plans". Rows at the end: Plan your stay
+  (`plans.consult`), Villas and tables (`guide.operations`), Account (`plans.account`).
+- Labels end without arrows; a chevron marks a row that opens something.
