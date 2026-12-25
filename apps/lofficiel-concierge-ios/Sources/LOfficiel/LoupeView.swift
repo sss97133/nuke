@@ -126,11 +126,9 @@ struct DossierSheet: View {
 
     @State private var dossier: ConciergeService.Dossier?
     @State private var loadError: String?
-    /// The menu is PRODUCT (operator, 2026-07-02): items are selectable and a
-    /// selection becomes a real order — an assembling quote the house executes.
-    @State private var chosen: Set<String> = []
-    @State private var ordering = false
-    @State private var orderResult: String?
+    /// The menu is PRODUCT (operator, 2026-07-02): what the guest ticks becomes one
+    /// request to the house for THIS business. Item id (a printed dish: its name) → name.
+    @State private var chosen: [String: String] = [:]
     @State private var provenanceURL: String?
     @State private var boutiqueOpen = false
     @State private var ig: BoutiqueInstagram?
@@ -171,45 +169,6 @@ struct DossierSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        // The authentication band — where this profile sits on
-                        // the spectrum absent→embedded. The measure IS the app.
-                        if let a = dossier?.authentication {
-                            VStack(alignment: .trailing, spacing: 1) {
-                                Text(a.band.uppercased())
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(bandColor(a.band))
-                                Text("\(a.score)/\(a.of) authenticated")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-
-                // ── The record, measured: what's proven, and the gaps as the
-                // production work order (operator: "gaps are the work order").
-                if let a = dossier?.authentication {
-                    Section {
-                        ForEach(a.axes, id: \.key) { axis in
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Image(systemName: axis.present ? "checkmark.seal.fill" : "circle.dotted")
-                                    .font(.caption)
-                                    .foregroundStyle(axis.present ? Color.lofficielGold : Color.secondary)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(axis.key)
-                                        .font(.caption.weight(.medium))
-                                    Text(axis.present ? axis.evidence : (axis.dispatch ?? axis.evidence))
-                                        .font(.caption2)
-                                        .foregroundStyle(axis.present ? .secondary : Color.lofficielGold.opacity(0.85))
-                                }
-                            }
-                        }
-                    } header: {
-                        Text("THE RECORD")
-                    } footer: {
-                        if !a.gaps.isEmpty {
-                            Text("\(a.gaps.count) service\(a.gaps.count == 1 ? "" : "s") would complete this profile — L'Officiel's production framework.")
-                        }
                     }
                 }
 
@@ -267,7 +226,7 @@ struct DossierSheet: View {
                 // simply couldn't reach without saying which it was.
                 if dossier?.carried == true {
                     Section {
-                        Text("Carried record. The measure and the magazine live on the wire — they'll fill in when the signal does.")
+                        Text("This is the copy saved on your phone. The rest loads when you’re online.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -384,15 +343,11 @@ struct DossierSheet: View {
                     // The field holds a full URL for every St-Barth org (404/404
                     // measured 2026-07-21) — never a bare handle — so a naive
                     // "@\(field)" printed "@https://instagram.com/…". Derive the
-                    // handle from whatever the field carries. And when no owner
-                    // feed is connected, the row states the Meta gate honestly
-                    // ("feed appears when…") instead of reading as broken.
+                    // handle from whatever the field carries.
                     if ig == nil, let raw = idn?.instagram ?? dossier?.org?.instagram,
                        let handle = Self.instagramHandle(raw) {
                         RootedValueView(label: "instagram", value: "@\(handle)",
-                                        status: .attributed,
-                                        decay: "feed appears when the boutique connects",
-                                        onDrill: {
+                                        status: .attributed, onDrill: {
                             if let url = URL(string: "https://instagram.com/\(handle)") {
                                 UIApplication.shared.open(url)
                             }
@@ -425,7 +380,7 @@ struct DossierSheet: View {
                 // pages, mirrored by the house). Nuke DNA: the entity's page
                 // IS its evidence; every derived row drills back to these.
                 if !evidenceImages.isEmpty {
-                    Section("The record") {
+                    Section("In print") {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 ForEach(evidenceImages, id: \.self) { u in
@@ -479,12 +434,6 @@ struct DossierSheet: View {
                     ForEach(Array(detailFeatures.enumerated()), id: \.offset) { _, feature in
                         featureSection(feature)
                     }
-                } else if dossier != nil && dossier?.magazine == nil && !(pin.isFeatured) {
-                    // Honest absence: the substrate holds nothing deeper yet.
-                    Section {
-                        RootedValueView(label: "depth", value: "sourcing…", status: .pending,
-                                        decay: "no house testimony on file yet")
-                    }
                 }
 
                 // Third-party citations — competitors, handled factually and
@@ -495,7 +444,7 @@ struct DossierSheet: View {
                 // never the record's hero. Tap opens the full page.
                 if let others = dossier?.other_citations, !others.isEmpty {
                     Section {
-                        Text("ALSO ON THE ISLAND RECORD")
+                        Text("ALSO IN PRINT")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .kerning(1)
@@ -554,7 +503,7 @@ struct DossierSheet: View {
                     // a raw Postgres error rendered verbatim to a guest).
                     Section {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("The record didn't answer.")
+                            Text("This page didn’t load.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                             Button {
@@ -614,28 +563,7 @@ struct DossierSheet: View {
                 #endif
             }
             .safeAreaInset(edge: .bottom) {
-                if !chosen.isEmpty {
-                    Button {
-                        placeOrder()
-                    } label: {
-                        Group {
-                            if ordering { ProgressView() }
-                            else if let orderResult {
-                                Text(orderResult).font(.subheadline.weight(.semibold))
-                            } else {
-                                Text("Request via the house · \(chosen.count)")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                        }
-                        .foregroundStyle(Color.lofficielGold)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(ordering || orderResult != nil)
-                    .padding(.horizontal)
-                    .padding(.bottom, 4)
-                }
+                if !chosen.isEmpty { order.padding(.horizontal).padding(.bottom, 4) }
             }
         }
         // Attached to the stack, not the Form — the Form already owns the
@@ -671,16 +599,6 @@ struct DossierSheet: View {
         return s.isEmpty ? nil : s
     }
 
-    /// The spectrum colour: embedded glows gold, absent is quiet.
-    private func bandColor(_ band: String) -> Color {
-        switch band {
-        case "embedded":    return Color.lofficielGold
-        case "established": return Color.lofficielGold.opacity(0.75)
-        case "emerging":    return .secondary
-        default:            return Color.secondary.opacity(0.6)
-        }
-    }
-
     /// The villa block, rendered. One line for the shape of the house, the
     /// rate as a RootedValue (drills to the agency listing it was observed
     /// on), who lists it, and the place. Absent legs render nothing.
@@ -703,7 +621,7 @@ struct DossierSheet: View {
             }
 
             // The rate. A number only when the substrate holds one in a single
-            // unit; else "on request" as a facade — dim, undrillable.
+            // unit; else "on request", undrillable.
             if let from = villa.price?.from, let unit = villa.price?.unit {
                 let symbol = ["USD": "$", "EUR": "€"][villa.price?.currency ?? ""] ?? ((villa.price?.currency).map { "\($0) " } ?? "")
                 let per = unit == "per_week" ? "week" : unit == "per_night" ? "night" : unit
@@ -714,7 +632,7 @@ struct DossierSheet: View {
                     value: "from \(symbol)\(Int(from).formatted()) / \(per)" + (seasonal ? " · seasonal" : ""),
                     status: .attributed,
                     decay: obs.flatMap { o in
-                        [o.source, o.observed_at.map { "observed \($0.prefix(10))" }]
+                        [o.source, o.observed_at.map { "seen \(IslandDay.label(String($0.prefix(10)), "d MMMM yyyy"))" }]
                             .compactMap { $0 }.joined(separator: " · ")
                     },
                     onDrill: villa.source_url.flatMap { s in
@@ -722,7 +640,7 @@ struct DossierSheet: View {
                     }
                 )
             } else {
-                RootedValueView(label: "rate", value: "on request", status: .facade)
+                RootedValueView(label: "rate", value: "on request", status: .pending)
             }
 
             if !villa.agencies.isEmpty {
@@ -745,7 +663,7 @@ struct DossierSheet: View {
             Text("THE VILLA")
         } footer: {
             if villa.price?.from != nil {
-                Text("Rates are observed listings, confirmed exactly for your dates at booking.")
+                Text("Rates come from agency listings. Ask for the price on your dates.")
             }
         }
     }
@@ -796,20 +714,20 @@ struct DossierSheet: View {
                 Section(title) {
                     ForEach(group) { product in
                         HStack {
-                            Image(systemName: chosen.contains(product.name) ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(chosen.contains(product.name) ? Color.lofficielGold : .secondary)
+                            Image(systemName: chosen[product.id] != nil ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(chosen[product.id] != nil ? Color.lofficielGold : .secondary)
                                 .font(.footnote)
                             RootedValueView(
                                 label: product.name,
                                 value: product.priceLabel,
                                 status: product.price == nil ? .pending : .attributed,
-                                decay: product.observed_at.map { String($0.prefix(10)) }
+                                decay: product.price == nil ? nil : product.observed_at.map { "Price seen \(IslandDay.label(String($0.prefix(10)), "d MMMM yyyy"))" }
                             )
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
                             Haptics.touch()
-                            if chosen.contains(product.name) { chosen.remove(product.name) } else { chosen.insert(product.name) }
+                            chosen[product.id] = chosen[product.id] == nil ? product.name : nil
                         }
                     }
                 }
@@ -817,31 +735,16 @@ struct DossierSheet: View {
         }
     }
 
-    /// The order: a real assembling quote pinned to THIS org, the chosen
-    /// items verbatim in the brief. A sourcing task rings the house, which
-    /// confirms and executes the delivery. Nothing invented, nothing bound.
-    private func placeOrder() {
-        ordering = true
-        let items = chosen.sorted().joined(separator: "; ")
-        let brief = ConciergeService.Brief(
-            needs: ["dining"], guests: nil, arrival: nil, departure: nil,
-            budget_weekly: nil,
-            notes: "DELIVERY ORDER — \(pin.name): \(items)"
-        )
-        Task {
-            do {
-                let res = try await ConciergeService.assemble(brief, selections: ["dining": pin.org_id])
-                LocalBriefStore.shared.rememberRequest(quoteId: res.quote.id, label: "\(pin.name) · \(chosen.count) items")
-                ClientComprehension.note("chose", pin.name, detail: items)
-                orderResult = "With the house — \(res.quote.id.prefix(8))"
-                Haptics.commit()
-            } catch {
-                orderResult = nil
-                loadError = error.localizedDescription
-                Haptics.reject()
-            }
-            ordering = false
-        }
+    /// The ticked items go to the house for the business on this page, under their
+    /// own key: asking for dishes doesn't mark the restaurant's table as asked for.
+    private var order: some View {
+        let listed = (dossier?.products ?? []).filter { chosen[$0.id] != nil }
+        let dining = listed.isEmpty || listed.contains { $0.kind == "dish" || $0.kind == "drink" }
+        var context = ["guide_key": "order:\(pin.org_id):\(chosen.keys.sorted().joined(separator: ","))", "org_id": pin.org_id]
+        if !listed.isEmpty { context["product_ids"] = listed.map(\.id).joined(separator: ",") }
+        return RequestControl(kind: dining ? "restaurant" : "shop",
+                              subject: "\(pin.displayName): \(chosen.values.sorted().joined(separator: ", "))",
+                              unitKey: "org:\(pin.org_id)", context: context)
     }
 
     @ViewBuilder
@@ -860,8 +763,8 @@ struct DossierSheet: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     let name = item.item ?? "—"
                     HStack {
-                        Image(systemName: chosen.contains(name) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(chosen.contains(name) ? Color.lofficielGold : .secondary)
+                        Image(systemName: chosen[name] != nil ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(chosen[name] != nil ? Color.lofficielGold : .secondary)
                             .font(.footnote)
                         RootedValueView(
                             label: name,
@@ -872,7 +775,7 @@ struct DossierSheet: View {
                     .contentShape(Rectangle())
                     .onTapGesture {
                         Haptics.touch()
-                        if chosen.contains(name) { chosen.remove(name) } else { chosen.insert(name) }
+                        chosen[name] = chosen[name] == nil ? name : nil
                     }
                 }
             }

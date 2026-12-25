@@ -310,7 +310,7 @@ struct RequestControl: View {
     private var again: String { RequestFacts(kind) == .line ? "Ask again" : "Ask about another date" }
 
     var body: some View {
-        let last = store.latest(for: unitKey)
+        let last = store.latest(for: context["guide_key"] ?? unitKey)
         VStack(alignment: .leading, spacing: 10) {
             if let last {
                 Button { openTray = true } label: {
