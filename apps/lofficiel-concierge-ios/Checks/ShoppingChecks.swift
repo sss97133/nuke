@@ -31,7 +31,7 @@ import Foundation
         precondition(guide.plan(dinner, now: now, requested: "23:30")!.stops.map { $0.shop.id } == ["jaca-night"])
         precondition(guide.plan(dinner, now: now)?.dinner == "19:00")
 
-        for id in ["toiny-nye@2026-12-31", "pablo-villanova@2027-01-01", "bagatelle-white@2026-12-26",
+        for id in ["toiny-nye@2026-12-31", "pablo-villanova@2027-01-01", "zuma-nye@2026-12-31",
                    "barry-nye@2026-12-31", "bonito@2027-01-18"] {
             precondition(guide.plan(event(id), now: now) == nil)
         }

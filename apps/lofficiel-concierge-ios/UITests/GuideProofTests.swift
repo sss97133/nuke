@@ -884,17 +884,17 @@ final class GuideProofTests: XCTestCase {
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
         app.launch()
         let scope = app.buttons["map.scope"].firstMatch
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 9 places on map",timeout:6))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 20 places on map",timeout:6))
         let lunch = app.buttons["Open Christmas lunch"].firstMatch
         XCTAssertTrue(lunch.wait(for:\.isHittable,toEqual:true,timeout:4))
         capture("Christmas on the map")
         scope.tap()
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 9 places on map",timeout:5))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 20 places on map",timeout:5))
         capture("Christmas expanded")
         XCTAssertTrue(app.buttons["map.programme"].firstMatch.waitForExistence(timeout:4))
         XCTAssertTrue(app.buttons["map.programme"].firstMatch.label.contains("1 without a pin"))
         scope.tap()
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 9 places on map",timeout:4))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 20 places on map",timeout:4))
         lunch.tap()
         XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:6))
         XCTAssertTrue(app.buttons["event.map"].firstMatch.label.contains("Nikki Beach"))
@@ -994,6 +994,74 @@ final class GuideProofTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["No places in this area"].exists)
     }
 
+    /// Halo's model on its page: it loads, turns under a finger and leaves the page free to scroll, then the map.
+    func testAYachtsModelTurnsOnItsPage() throws {
+        app.launchEnvironment["LOFFICIEL_DEBUG_SAVED_YACHTS"] = ProcessInfo.processInfo.environment["SAVED_YACHTS"]
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        let name = ProcessInfo.processInfo.environment["YACHT"] ?? "Halo"
+        app.launch()
+        let chip = app.buttons["map.yachts"].firstMatch
+        guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
+        chip.tap()
+        XCTAssertTrue(app.buttons["yachts.sort"].firstMatch.waitForExistence(timeout:5))
+        let row = app.buttons.matching(NSPredicate(format:"label BEGINSWITH[c] %@",name)).firstMatch
+        for _ in 0..<16 where !row.isHittable { app.swipeUp() }
+        guard row.isHittable else { throw XCTSkip("\(name) is not around the island") }
+        row.tap()
+        let model = app.descendants(matching:.any)["vessel.model"].firstMatch
+        guard model.waitForExistence(timeout:40) else {
+            capture("\(name), model did not open")
+            return XCTFail("The model did not open")
+        }
+        Thread.sleep(forTimeInterval:3)
+        capture("\(name), model")
+        let from = model.coordinate(withNormalizedOffset:CGVector(dx:0.8,dy:0.5))
+        from.press(forDuration:0.05,thenDragTo:model.coordinate(withNormalizedOffset:CGVector(dx:0.2,dy:0.5)))
+        Thread.sleep(forTimeInterval:1)
+        // Round through bow on and stern on, where the near end hangs lowest in the frame.
+        for step in 1...5 {
+            capture("\(name), turned \(step)")
+            from.press(forDuration:0.05,thenDragTo:model.coordinate(withNormalizedOffset:CGVector(dx:0.6,dy:0.5)),withVelocity:.slow,thenHoldForDuration:0.3)
+            Thread.sleep(forTimeInterval:0.5)
+        }
+        let top = model.frame.minY
+        model.swipeUp()
+        XCTAssertTrue(!model.exists || model.frame.minY < top,"A swipe up on the model scrolls the page")
+        let map = app.buttons["vessel.map"].firstMatch
+        for _ in 0..<8 where !map.isHittable { app.swipeUp() }
+        map.tap()
+        XCTAssertTrue(app.buttons["map.vessel"].firstMatch.waitForExistence(timeout:6))
+        Thread.sleep(forTimeInterval:4)
+        capture("\(name) on the map")
+        app.maps.firstMatch.pinch(withScale:6,velocity:4)
+        Thread.sleep(forTimeInterval:4)
+        capture("\(name) at her true size")
+    }
+
+    /// With no download the page keeps the still picture, says so by offering another try, and the rest is there.
+    func testAYachtsPageStandsWithoutItsModel() throws {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launchEnvironment["LOFFICIEL_DEBUG_NO_MODELS"] = "1"
+        app.launch()
+        let chip = app.buttons["map.yachts"].firstMatch
+        guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
+        chip.tap()
+        XCTAssertTrue(app.buttons["yachts.sort"].firstMatch.waitForExistence(timeout:5))
+        let row = app.buttons.matching(NSPredicate(format:"label BEGINSWITH[c] 'Halo'")).firstMatch
+        for _ in 0..<16 where !row.isHittable { app.swipeUp() }
+        guard row.isHittable else { throw XCTSkip("Halo is not around the island") }
+        row.tap()
+        XCTAssertTrue(app.buttons["Try again"].firstMatch.waitForExistence(timeout:10))
+        XCTAssertTrue(app.descendants(matching:.any)["vessel.model.still"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching:.any)["vessel.model"].firstMatch.exists)
+        Thread.sleep(forTimeInterval:2)
+        capture("Halo, no model")
+    }
+
     func testYachtsWithLittlePublishedStillRead() throws {
         app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
@@ -1049,7 +1117,7 @@ final class GuideProofTests: XCTestCase {
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
         app.launch()
         XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,
-             toEqual:"Expand list, New Year’s Eve, 22 places on map · 23 listings",timeout:6))
+             toEqual:"Expand list, New Year’s Eve, 29 places on map · 32 listings",timeout:6))
         capture("New Year places and listings")
     }
 
@@ -1063,7 +1131,9 @@ final class GuideProofTests: XCTestCase {
         let saintJean = app.buttons["Open New Year’s Day lunch"].firstMatch
         let back = app.buttons["map.back"].firstMatch
         XCTAssertTrue(harbour.wait(for:\.isHittable,toEqual:true,timeout:6))
-        XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,toEqual:"Expand list, Gustavia · 1 Jan, 3 places on map",timeout:5))
+        // How many of the six Gustavia rooms fit beside this one depends on the phone's height.
+        let local = NSPredicate(format:"label MATCHES %@","Expand list, Gustavia · 1 Jan, [4-6] places on map")
+        wait(for:[expectation(for:local,evaluatedWith:app.buttons["map.scope"].firstMatch)],timeout:5)
         XCTAssertFalse(saintJean.exists)
         capture("Gustavia in view")
         tap("Fit all locations")

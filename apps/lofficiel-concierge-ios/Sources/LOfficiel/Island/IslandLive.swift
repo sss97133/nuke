@@ -323,6 +323,10 @@ final class IslandLive {
     }
 
     func refreshVessels() async {
+        #if DEBUG
+        // Keeps the saved rows, to look at the map with a harbour we chose.
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SAVED_YACHTS"] != nil { return }
+        #endif
         if let rows = await fetch("vessels", IslandEndpoint.vessels, [
             .init(name: "select", value: IslandVessel.columns),
             .init(name: "presence", value: "neq.left"),
