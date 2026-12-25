@@ -29,6 +29,7 @@ import SwiftUI
 struct SignInView: View {
     var onBrowse: (() -> Void)? = nil
     @AppStorage("exploreMode") private var exploreMode = false
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isWorking = false
     @State private var errorMessage: String?
     /// Raw nonce for the in-flight Apple request; its SHA-256 hash rides in
@@ -51,7 +52,8 @@ struct SignInView: View {
                 } onCompletion: { result in
                     handleAppleSignIn(result)
                 }
-                .signInWithAppleButtonStyle(.black)
+                .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                .id(colorScheme)  // Apple's button keeps the style it was first drawn with
                 .frame(height: 50)
                 .disabled(isWorking)
 
