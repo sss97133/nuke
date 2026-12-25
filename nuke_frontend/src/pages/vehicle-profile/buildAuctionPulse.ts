@@ -1,5 +1,11 @@
 import type { AuctionPulse } from './types';
 
+/** What one read of a listing answered: its events, then [comment count, last bid, last comment, last seller comment]. */
+export type AuctionPulseReads = {
+  events: { data: any[]; error: null };
+  comments: [any, any, any, any];
+};
+
 /**
  * Build a stable "auction pulse" for the header from external listing rows.
  * Merges duplicate rows that share the same listing_url (from multiple import pipelines)
@@ -85,6 +91,18 @@ export function isAuctionPresentation(row: any): boolean {
 /** The same price is never owned by both the live header and the dossier. */
 export function hasLiveAuction(pulse: AuctionPulse | null | undefined): boolean {
   return !!pulse?.listing_url && isAuctionPresentation(pulse) && ['active', 'live'].includes(pulse.listing_status);
+}
+
+const AUCTION_SETTLE_MS = 24 * 60 * 60 * 1000;
+/** Nothing is left to wait for: the lot has its outcome, or its deadline passed over a day ago.
+ * 'ended' alone is not an outcome (the result is still due), and an unknown deadline proves nothing. */
+export function isAuctionSettled(pulse: { listing_status?: string | null; end_date?: string | null; sold_at?: string | null } | null | undefined, now = Date.now()): boolean {
+  if (!pulse) return false;
+  const end = Date.parse(String(pulse.end_date ?? ''));
+  if (end > now) return false;
+  return Number.isFinite(Date.parse(String(pulse.sold_at ?? '')))
+    || ['sold', 'reserve_not_met', 'no_sale', 'unsold', 'cancelled', 'canceled'].includes(String(pulse.listing_status ?? '').toLowerCase())
+    || now - end > AUCTION_SETTLE_MS;
 }
 
 // A successful empty/disqualified read clears a prior pulse. A failed read

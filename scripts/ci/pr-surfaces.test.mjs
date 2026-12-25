@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyAgent, stackKeys, surfaceRows, overlapsFor, contention, commentBody, MARKER } from './pr-surfaces.mjs';
+import { classifyAgent, stackKeys, surfaceRows, overlapsFor, contention, commentBody, main, MARKER } from './pr-surfaces.mjs';
 
 const c = (oid, { authors = ['skylar williams'], message = 'x' } = {}) => ({ oid, authors, message });
 const pr = (number, files, { head = `fix/b${number}`, base = 'main', commits = [c(`o${number}`)] } = {}) => ({
@@ -59,4 +59,25 @@ test('commentBody: starts with the marker either way', () => {
   assert.ok(commentBody(1, []).startsWith(MARKER));
   const body = commentBody(1, [{ surface: 'f', others: [{ pr: 2, agent: null }] }]);
   assert.ok(body.startsWith(MARKER) && body.includes('#2 (unknown)'));
+});
+
+test('list <path>: names a single holder, says so when nobody holds a file, and always shows the read time', async () => {
+  const page = { hasNextPage: false, endCursor: null };
+  const gql = async () => ({ repository: { pullRequests: { pageInfo: page, nodes: [{
+    number: 7, headRefName: 'codex/x', baseRefName: 'main', isDraft: false, updatedAt: '2026-12-24T00:00:00Z',
+    files: { pageInfo: page, nodes: [{ path: 'a.sql', changeType: 'MODIFIED' }] },
+    commits: { nodes: [{ commit: { oid: 'o7', message: 'x', authors: { nodes: [{ name: 'someone' }] } } }] },
+  }] } } });
+  const run = async (paths) => {
+    const out = [];
+    assert.equal(await main('list', {}, { log: (l) => out.push(l), error: (l) => out.push(l) }, paths, gql), 0);
+    return out;
+  };
+  const named = await run(['a.sql', 'b.sql']);
+  assert.equal(named[0], 'a.sql\t#7(codex, codex/x)');
+  assert.equal(named[1], 'b.sql\tno open PR changes this file');
+  assert.match(named[2], /^read from GitHub \d{4}-.*Z, 1 open PRs$/);
+  const all = await run([]);
+  assert.equal(all.length, 1);
+  assert.match(all[0], /^0 files held by more than one lineage; read from GitHub /);
 });

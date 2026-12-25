@@ -11,18 +11,10 @@ export function startFrom(cursor: WalkCursor | null): { pass: number; page: numb
 }
 
 /**
- * The cursor after a run that landed pages [page, page + pagesRead - 1] of `pass`, or null when it must not move:
- * nothing landed (the run retries the same page), or the run is behind what is stored (a newer pass, or a later page of
- * the same pass, stays). The cursor only goes forward, as the furthest stamped page of the newest pass did.
+ * The cursor to store once `next` is landed or skipped, or null when it must not move: the run is behind what is stored (a
+ * newer pass, or a later page of the same pass, stays). The cursor only goes forward.
  */
-export function advance(stored: WalkCursor | null, pass: number, page: number, pagesRead: number, landedAny: boolean): WalkCursor | null {
-  if (!landedAny || pagesRead < 1) return null;
-  const next: WalkCursor = { pass, last_page: page + pagesRead - 1 };
+export function advance(stored: WalkCursor | null, next: WalkCursor): WalkCursor | null {
   if (stored && (stored.pass > next.pass || (stored.pass === next.pass && stored.last_page >= next.last_page))) return null;
   return next;
-}
-
-/** Did any lander call create or update a lot? (Each call answers { created, updated, ... } or { error }.) */
-export function landedAnything(results: Record<string, unknown>[]): boolean {
-  return results.some((r) => (Number(r?.created) || 0) + (Number(r?.updated) || 0) > 0);
 }

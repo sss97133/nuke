@@ -75,11 +75,16 @@ Standing rules the code carries:
 
 - **Images:** every public `vehicle_images` read goes through `VehicleGalleryImage.eligible(_:)`, the web
   gallery's population (`vehicle_image_gallery_eligible` plus the document, duplicate, superseded and
-  null-url exclusions of `fetchVehicleImages.ts`), and page 0 carries the exact count of that same
-  predicate. This is display eligibility, not privacy: the row policy on `vehicle_images` is the gate,
+  null-url exclusions of `fetchVehicleImages.ts`), and a separate request after the first page carries the exact count of that
+  same predicate; paging and "no photos" are decided from the pages, never from the count. This is display eligibility, not privacy: the row policy on `vehicle_images` is the gate,
   and until it checks `vision_gate_status` a reader that drops the predicate can read rejected frames.
   Thumbnails render through `NukeImage.thumb(url, width:)` (the render endpoint, or BaT's `?w=`), never
   the raw original outside the full-screen viewer.
+- **The vehicle screen's lower sections wait for its header:** `VehicleLowerGate` starts them when
+  `vehicle_profile_read` returns or fails, or after 3 s. The comment compass and the comment summary share one
+  `comment_discoveries` row (`CommentSummary.load`); a car without one shows neither.
+- **A car opened from the garage draws the document its card already read.** `VehicleProfileReads` holds
+  `vehicle_profile_read` per viewer for 10 minutes; the vehicle screen shows the held copy and always asks for a fresh one.
 - **Payments open Stripe, never compose an amount.** A job's `pay_invoice` action comes only from the server (`viewer.actions`, offered to the work order customer while a balance is due). `JobPayment.swift` passes back its `work_order_id` to `create-work-order-invoice-checkout` and opens the returned page only when it is https on stripe.com. Nothing is charged until the customer finishes on Stripe; the payment reaches the job through `stripe-webhook`. Collection only: the app shows no payout or release.
 - **Listing submissions are recorded obligations.** Work reads the account's prepared/submitted `listing_exports`
   through its existing own-row policy, showing the latest five with the exact eligible total and read clock.
@@ -103,7 +108,12 @@ Standing rules the code carries:
   beside the bytes is inserted then. The row is never inserted before the bytes: the analysis trigger fires on
   INSERT only, so a placeholder row would never be analyzed. The pass itself holds a UIKit background task, so
   leaving the app finishes the original in hand. Three wake-ups: the refresh task, the charging backfill task,
-  and `ag.nuke.capture.recent` (network, no charger) booked whenever a pass leaves recent work behind. Only a
+  and `ag.nuke.capture.recent` (network, no charger) booked whenever a pass leaves recent work behind. The
+  refresh and recent tasks settle every stored row the server confirms before they end
+  (`BackgroundUploader.resumeAndSettle`); a row it does not confirm stays queued. In `ios_sync_pass`,
+  `already_settled` is photos skipped by id (nothing read), `deduped` is a server answer, and `passes` counts
+  what started each pass since the last report; `stored_owed` is rows this phone has not confirmed and
+  `stored_retries` is how the retries for them ended. Only a
   photo's own failures count toward its three attempts (`SyncEngine.countsAgainstThePhoto`); a network, server or
   storage-quota failure retries free, and `Config.failedAttemptsEpoch` clears attempts an older rule counted.
   The Shortcuts door: opening `ag.nuke.capture://sync` runs a pass. Owner recipe, set up once on the phone:
@@ -437,7 +447,7 @@ and say which, with the delivery stage (implemented → built → archived → u
 3. **GitHub Actions** (`.github/workflows/ios-testflight.yml`): manual trigger, needs six secrets, two
    were never set. Not a working path as of 2026-10-13.
 
-One agent owns this folder at a time; check `v_surface_contention` for open PRs on these files and push your branch early (`AGENTS.md`).
+One agent owns this folder at a time; check open PRs on these files with `scripts/ci/pr-surfaces.mjs list <path>` and push your branch early (`AGENTS.md`).
 Migrations and edge functions belong to their own rooms; this app only reads them. Shapes are decided in
 `nuke_frontend/src/kit`; change `types.ts` and this app's twin together, or not at all.
 

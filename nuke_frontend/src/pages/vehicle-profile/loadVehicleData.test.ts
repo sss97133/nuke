@@ -68,7 +68,8 @@ describe('profile fallback transport', () => {
     expect(out.result.observationCount).toBe(12);
     expect(out.navigate).not.toHaveBeenCalled();
     expect(out.requests.map(url => url.pathname)).toEqual([
-      '/rest/v1/rpc/get_vehicle_profile_data', '/rest/v1/vehicles', '/rest/v1/vehicle_events',
+      '/rest/v1/rpc/get_vehicle_profile_data', '/rest/v1/vehicles', '/rest/v1/rpc/vehicle_descriptions_read',
+      '/rest/v1/vehicle_events',
     ]);
     expect(out.requests[1].searchParams.get('id')).toBe(`eq.${id}`);
     expect(out.setLoading).toHaveBeenLastCalledWith(false);

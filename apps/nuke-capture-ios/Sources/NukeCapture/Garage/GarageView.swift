@@ -38,6 +38,7 @@ struct GarageView: View {
     @State private var openRoute: GarageRoute?
     @State private var addingCar = false
     @StateObject private var activity = GarageActivityStore()
+    @State private var openReads = OpenReads()
     @State private var liveByVehicle: [String: LiveListing] = [:]
     @Environment(\.scenePhase) private var scenePhase
 
@@ -114,9 +115,12 @@ struct GarageView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Year, make or model")
         .refreshable { await load() }
-        .task(id: userId) { await load() }
+        .task(id: userId) {
+            openReads.started()
+            await load()
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshActivity() }
+            if openReads.shouldRead(on: phase) { refreshActivity() }
         }
         .navigationDestination(item: $openRoute) { route in
             VehicleDetailView(vehicleId: route.id, embedInNavigationStack: false)
@@ -194,6 +198,7 @@ struct GarageView: View {
         // The cars saved from the last good read go up at once, with their saved time in the footer; the live
         // read below replaces them (the garage read takes several round trips).
         if garage == nil { showSaved() }
+        if case .loading = timelines, let saved = SavedSquares().read(userId: userId) { apply(.loaded(saved)) }
         // The saved cars' squares do not wait for the garage read, which only changes them when the cars changed.
         let shown = (garage?.vehicles ?? []).map(\.vehicle_id)
         async let early: Void = readSquares(shown)
@@ -217,6 +222,7 @@ struct GarageView: View {
         let read = await GarageTimelineReader.read(ids: ids)
         guard !Task.isCancelled else { return }
         apply(read)
+        if case .loaded(let map) = read { SavedSquares().write(map, userId: userId) }
     }
 
     /// A failed re-read keeps the squares already drawn; the axis is the whole garage's, never the search's.

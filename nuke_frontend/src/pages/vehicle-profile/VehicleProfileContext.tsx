@@ -17,7 +17,7 @@ import { useViewHistory } from '../../hooks/useViewHistory';
 import { useProfileRead } from './profileDocument';
 import { relistedResult } from './relistedResult';
 import { useResearchProfileOpen } from '../../hooks/useResearchProfileOpen';
-import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult } from './buildAuctionPulse';
+import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult, isAuctionSettled, type AuctionPulseReads } from './buildAuctionPulse';
 import { loadVehicleImpl, selectBestHeroImage, type RpcLoadResult, type TimelineReadState } from './loadVehicleData';
 import { isPromoGraphic } from './imageFilterUtils';
 import { resolveVehicleImages } from './resolveVehicleImages';
@@ -169,6 +169,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
   // ── Auction ──
   const [auctionPulse, setAuctionPulse] = useState<AuctionPulse | null>(null);
   const currentAuctionUrlRef = useRef<string | null>(null);
+  const loadedPulseRef = useRef<{ pulse: any; reads: AuctionPulseReads } | null>(null);
   useEffect(() => { currentAuctionUrlRef.current = auctionPulse?.listing_url ?? null; }, [auctionPulse?.listing_url]);
   const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
 
@@ -280,7 +281,8 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
         timelineRequest = ++timelineLoadRequestRef.current;
         setTimelineRead(prev => isCurrentTimeline() ? { vehicleId, primaryRequest: request, state } : prev);
       },
-      setAuctionPulse: (next) => {
+      setAuctionPulse: (next, reads) => {
+        if (isCurrent() && reads) loadedPulseRef.current = { pulse: next, reads };
         if (isCurrent()) setAuctionPulse(prev => !isCurrent() ? prev : typeof next === 'function' ? next(prev) : next);
       },
     });
@@ -729,17 +731,18 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     };
   }, [vehicle?.id, queryClient]);
 
-  // ── Auction pulse polling (60s) ──
+  // ── Auction pulse polling (60s, until the lot is settled) ──
 
   useEffect(() => {
     if (!vehicle?.id) return;
     if (!auctionPulse?.listing_url) return;
 
     let cancelled = false;
+    let settled = false;
 
-    const refreshAuctionPulse = async () => {
+    const refreshAuctionPulse = async (loaded?: AuctionPulseReads) => {
       try {
-        const result = await supabase
+        const result = loaded ? loaded.events : await supabase
           .from('vehicle_events')
           .select('source_platform, source_url, event_type, event_status, ended_at, current_price, currency_code, bid_count, watcher_count, view_count, final_price, sold_at, metadata, updated_at')
           .is('duplicate_of_event_id', null)
@@ -766,7 +769,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
         let lastCommentAt: string | null = (auctionPulse as any)?.last_comment_at || null;
 
         try {
-          const [cCount, lastBid, lastComment, lastSeller] = await Promise.all([
+          const [cCount, lastBid, lastComment, lastSeller] = loaded ? loaded.comments : await Promise.all([
             commentCount === null
               ? supabase.from('auction_comments').select('id,canonical:auction_events_canonical(id)', { count: 'exact', head: true }).or('auction_event_id.is.null,canonical.not.is.null').eq('vehicle_id', vehicle!.id).in('source_url', auctionSourceUrlVariants(listingUrl)).or('bid_amount.is.null,comment_type.neq.bid')
               : Promise.resolve({ count: commentCount } as any),
@@ -778,6 +781,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
               .eq('is_seller', true).order('posted_at', { ascending: false }).limit(1).maybeSingle(),
           ]);
 
+          settled = isAuctionSettled(merged) && ![cCount, lastBid, lastComment, lastSeller].some((read: any) => read?.error);
           if (commentCount === null) commentCount = typeof (cCount as any)?.count === 'number' ? (cCount as any).count : null;
           lastBidAt = (lastBid as any)?.data?.posted_at || lastBidAt;
           lastCommentAt = (lastComment as any)?.data?.posted_at || lastCommentAt;
@@ -818,9 +822,13 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
       } catch { /* ignore refresh failures */ }
     };
 
-    refreshAuctionPulse();
+    // The load that set this very pulse object has just read the listing: use its answers instead of asking
+    // again. Any other pulse (a failed or partial load, a synced or live update) is read at once.
+    const loaded = loadedPulseRef.current;
+    loadedPulseRef.current = null;
+    refreshAuctionPulse(loaded?.pulse === auctionPulse ? loaded?.reads : undefined);
     const id = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
+      if (settled || document.visibilityState !== 'visible') return;
       refreshAuctionPulse();
     }, 60000);
 

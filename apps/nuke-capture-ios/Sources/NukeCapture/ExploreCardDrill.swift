@@ -222,7 +222,7 @@ struct ExploreSourceSheet: View {
                             LabeledContent("First seen by Nuke", value: ExploreAnalytics.ago(date, now: now))
                         }
                         if let price = item.amount, price > 0, !item.liveStatusUnavailable {
-                            LabeledContent(item.amountLabel, value: LiveBoardView.bidNumber(price))
+                            LabeledContent(item.amountLabel, value: LiveMoney.text(price, currency: item.currency))
                         }
                         if let disclosure = item.offerDisclosure {
                             LabeledContent("Listing", value: disclosure)

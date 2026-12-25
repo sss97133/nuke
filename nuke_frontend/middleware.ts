@@ -109,37 +109,24 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
 
 
 
-/** Sold events for a vehicle already known to be public. Null value means the read failed. */
-async function fetchVehicleEvents(vehicleId: string): Promise<Read<Record<string, unknown>[] | null>> {
-  const select = 'id,source_platform,source_url,event_status,ended_at,final_price,currency_code,fx_to_usd,sold_at,price_verification,sale_truth_role';
-  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicle_events?vehicle_id=eq.${vehicleId}&event_status=eq.sold&final_price=gt.0&select=${select}&order=sold_at.desc.nullslast&limit=20`;
-  try {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 4000);
-    const resp = await fetch(apiUrl, {
-      headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
-        Accept: 'application/json',
-      },
-      signal: ctl.signal,
-    });
-    clearTimeout(timer);
-    if (!resp.ok) return { ok: false, status: resp.status };
-    const rows = await resp.json();
-    if (!Array.isArray(rows)) return { ok: false, status: null };
-    return { ok: true, value: rows };
-  } catch {
-    return { ok: false, status: null };
-  }
-}
+type EventRows = Record<string, unknown>[];
+type VehicleEventRows = { sold: EventRows; listing: EventRows };
 
-/** Listing events for a vehicle already known to be public: the rows the vehicle
- * page reads its current-listing facts from (asking price, platform, posted date).
- * Null value means the read failed, and the page omits the section. */
-async function fetchVehicleListing(vehicleId: string): Promise<Read<Record<string, unknown>[] | null>> {
-  const select = 'id,source_platform,source_url,event_status,buy_now_price,currency_code,started_at,created_at,metadata';
-  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicle_events?vehicle_id=eq.${vehicleId}&event_type=eq.listing&select=${select}&order=created_at.desc&limit=5`;
+const SOLD_SELECT = 'id,source_platform,source_url,event_status,ended_at,final_price,currency_code,fx_to_usd,sold_at,price_verification,sale_truth_role';
+const LISTING_SELECT = 'id,source_platform,source_url,event_status,buy_now_price,currency_code,started_at,created_at,metadata';
+// Named because a second path between the two tables would make an unnamed embed ambiguous, which PostgREST refuses.
+const EVENTS_OF_VEHICLE = 'vehicle_events!vehicle_events_vehicle_id_fkey';
+
+/**
+ * A public vehicle's event rows in one request: its sold events, and its listing events (the rows the vehicle page
+ * reads its current-listing facts from: asking price, platform, posted date). Each part keeps its own filter, order
+ * and limit. The two arrive or fail together; on a failed read the page says so for sales and omits the listing.
+ */
+async function fetchVehicleEvents(vehicleId: string): Promise<Read<VehicleEventRows>> {
+  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true`
+    + `&select=sold:${EVENTS_OF_VEHICLE}(${SOLD_SELECT}),listing:${EVENTS_OF_VEHICLE}(${LISTING_SELECT})`
+    + '&sold.event_status=eq.sold&sold.final_price=gt.0&sold.order=sold_at.desc.nullslast&sold.limit=20'
+    + '&listing.event_type=eq.listing&listing.order=created_at.desc&listing.limit=5';
   try {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 4000);
@@ -155,7 +142,10 @@ async function fetchVehicleListing(vehicleId: string): Promise<Read<Record<strin
     if (!resp.ok) return { ok: false, status: resp.status };
     const rows = await resp.json();
     if (!Array.isArray(rows)) return { ok: false, status: null };
-    return { ok: true, value: rows };
+    if (rows.length === 0) return { ok: true, value: { sold: [], listing: [] } };
+    const { sold, listing } = (rows[0] ?? {}) as Partial<VehicleEventRows>;
+    if (!Array.isArray(sold) || !Array.isArray(listing)) return { ok: false, status: null };
+    return { ok: true, value: { sold, listing } };
   } catch {
     return { ok: false, status: null };
   }
@@ -890,10 +880,9 @@ export default async function middleware(request: Request): Promise<Response | u
   const year = typeof vehicle.year === 'number' ? vehicle.year : Number(vehicle.year);
   const make = typeof vehicle.make === 'string' ? vehicle.make : '';
   const model = typeof vehicle.model === 'string' ? vehicle.model : '';
-  const [html, eventsRead, listingRead, imageRows, terminal] = await Promise.all([
+  const [html, eventsRead, imageRows, terminal] = await Promise.all([
     getBaseHtml(request.url),
     fetchVehicleEvents(String(vehicle.id)),
-    fetchVehicleListing(String(vehicle.id)),
     // Gallery photos are read as anon on purpose: only photos the image
     // policies show to anyone are rendered. The primary photo comes from the
     // vehicles row itself, as it already did for the page's preview image.
@@ -905,9 +894,9 @@ export default async function middleware(request: Request): Promise<Response | u
   const pageHtml = injectVehicleData(
     html,
     vehicle,
-    eventsRead.ok ? eventsRead.value : null,
+    eventsRead.ok ? eventsRead.value.sold : null,
     terminal,
-    listingRead.ok ? listingRead.value : null,
+    eventsRead.ok ? eventsRead.value.listing : null,
     imageRows,
   );
 

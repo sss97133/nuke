@@ -1,5 +1,6 @@
 // Run: deno test supabase/functions/extract-bonhams-typesense/
 import { parseTitle } from './titleParse.ts';
+import { CHASSIS_TITLES } from './chassisTitles.fixture.ts';
 
 function equal(actual: unknown, expected: unknown) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`Expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`);
@@ -124,4 +125,28 @@ Deno.test('a VIN written "VIN. XXXXX" is the chassis, not part of the model', ()
   const t = parseTitle('2006 Mercedes-Benz SLR McLaren Coupe  VIN. WDDAJ76F95M000428');
   equal(t.chassis, 'WDDAJ76F95M000428');
   equal(/vin|wddaj/i.test(t.model ?? ''), false);
+});
+
+const cutAtSpace = (t: string) => (t.match(/Chassis\s+no\.?\s+([A-Z0-9*][A-Z0-9*./-]*)/i) ?? t.match(/VIN[.:\s]+([A-HJ-NPR-Z0-9]{17})/i) ?? t.match(/Frame\s+no\.?\s+([A-Z0-9*][A-Z0-9*./-]*)/i))?.[1].trim().replace(/[./-]+$/, '').toUpperCase() ?? null;
+
+Deno.test('real lot titles: a chassis number is read to its end, and no further', () => {
+  const wrong = CHASSIS_TITLES.filter(([t, , now]) => parseTitle(t).chassis !== now).map(([t, , now]) => [t, now, parseTitle(t).chassis]);
+  equal(wrong, []);
+  // The second column is what the old pattern read, so the fixture shows which titles changed.
+  equal(CHASSIS_TITLES.filter(([t, before]) => cutAtSpace(t) !== before), []);
+  equal(CHASSIS_TITLES.length >= 200, true);
+});
+
+Deno.test('what follows a chassis number is not joined to it', () => {
+  const read = (t: string) => parseTitle(`1957 Alfa Romeo 1900C ${t}`).chassis;
+  equal(read('Chassis no. AR1900C 01713'), 'AR1900C01713');
+  equal(read('Chassis no. AR1900C 01713 Engine no. 1308 00922'), 'AR1900C01713');
+  equal(read('Chassis no. 1712 TYPE X501'), '1712');
+  equal(read('Chassis no. 1R7832 Body no. 4R1914'), '1R7832');
+  equal(read('Chassis no. ZFFZR52B000124038 Assembly no. 60 of 448'), 'ZFFZR52B000124038');
+  equal(read('Chassis no. 12124 60 of 448'), '12124');
+  equal(read('Chassis no. 181608 to applied plaque'), '181608');
+  equal(read('CHASSIS NO. 4548 ENGINE NO. 99'), '4548');
+  equal(read('Chassis no. To be advised Frame no. 15752'), '15752');
+  equal(parseTitle('1971 Triumph 490cc T100R Daytona Frame no. XC07033 T100R').chassis, 'XC07033');
 });

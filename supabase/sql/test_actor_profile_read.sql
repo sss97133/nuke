@@ -5,6 +5,8 @@
 --   seller-stats fold, ranked among public selling organizations with venues excluded, its conflicts named and its
 --   clock the inputs' extraction; a venue is not aggregated; bidding shows values with the snapshot's date and no
 --   percentile; answers to bidders count only on the actor's own listings; specialization and open books as before;
+--   every row from a handle names its house; one handle at two houses reads as two people, each ranked in its own house;
+--   a house is loaded in batches that resume and shows nothing until its load has finished; the undo puts the old read back;
 --   the superseded org reader is revoked; private organizations, unknown ids and unread kinds read as nothing.
 -- The seeds are a disposable test database's rows, never production testimony.
 \set ON_ERROR_STOP on
@@ -35,10 +37,13 @@ CREATE TABLE public.organization_vehicles (organization_id uuid, vehicle_id uuid
 CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, source_url text, event_type text,
   event_status text, seller_external_identity_id uuid, created_at timestamptz DEFAULT '2026-09-30T00:00:00Z');
 CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, source text, source_url text,
-  outcome text, seller_external_identity_id uuid, scraped_at timestamptz, updated_at timestamptz DEFAULT '2026-09-30T00:00:00Z');
-CREATE TABLE public.auction_comments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, author_external_identity_id uuid, comment_type text);
+  outcome text, seller_external_identity_id uuid, winning_bidder_external_identity_id uuid, auction_end_date timestamptz, scraped_at timestamptz, updated_at timestamptz DEFAULT '2026-09-30T00:00:00Z',
+  duplicate_of uuid REFERENCES public.auction_events(id));
+CREATE VIEW public.auction_events_canonical AS SELECT * FROM public.auction_events WHERE duplicate_of IS NULL;
+CREATE TABLE public.auction_comments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, author_external_identity_id uuid, comment_type text,
+  auction_event_id uuid REFERENCES public.auction_events(id));
 CREATE TABLE public.mv_bidder_profiles (bat_username text PRIMARY KEY, total_bids bigint, auctions_entered bigint, wins bigint,
-  win_rate numeric, avg_bid numeric, max_bid numeric, first_seen timestamp, last_seen timestamp);
+  win_rate numeric, avg_bid numeric, max_bid numeric, first_seen timestamptz, last_seen timestamptz);
 -- The market: 1970s are 10% of dated records; Ford is 30% of resolved makes.
 CREATE FUNCTION public.market_pulse(p_dimension text, p_limit integer DEFAULT 60)
 RETURNS TABLE(name text, count bigint, value bigint, median_price bigint, image_url text) LANGUAGE sql STABLE AS $$
@@ -54,6 +59,50 @@ CREATE FUNCTION public.get_org_profile_fast(p_org_id uuid) RETURNS json LANGUAGE
 GRANT EXECUTE ON FUNCTION public.get_org_profile_fast(uuid) TO anon, authenticated;
 
 \ir ../migrations/20261014001500_actor_profile_read.sql
+-- Production's definition: 20261028121000 and 20261109033000 changed these fragments and nothing else (md5 99ee7c29).
+SELECT replace(replace(pg_get_functiondef('public.actor_profile_read(text,uuid)'::regprocedure),
+  'FROM public.auction_events ae', 'FROM public.auction_events_canonical ae'),
+  'FROM public.auction_comments WHERE author_external_identity_id = ANY (ids);',
+  E'FROM public.auction_comments WHERE author_external_identity_id = ANY (ids)\n      AND (auction_comments.auction_event_id IS NULL OR EXISTS (SELECT 1 FROM public.auction_events_canonical canonical_event WHERE canonical_event.id = auction_comments.auction_event_id OFFSET 0));') \gexec
+SELECT replace(pg_get_functiondef('public.actor_profile_read(text,uuid)'::regprocedure),
+  'public.actor_profile_read', 'public.prior_actor_profile_read') \gexec
+CREATE TABLE public.auction_source_identity_platforms (source text PRIMARY KEY, platform text NOT NULL);
+INSERT INTO public.auction_source_identity_platforms VALUES ('bat', 'bat'), ('bringatrailer', 'bat'), ('cars_and_bids', 'cars_and_bids'), ('pcarmarket', 'pcarmarket');
+CREATE TABLE public.observation_sources (slug text PRIMARY KEY, display_name text);
+INSERT INTO public.observation_sources VALUES ('bat', 'Bring a Trailer'), ('cars_and_bids', 'Cars & Bids');
+CREATE TABLE public.external_auction_bids (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), bidder_external_identity_id uuid, auction_event_id uuid,
+  bid_amount integer, bid_timestamp timestamptz, superseded_by uuid);
+-- The bidder snapshot as production holds it before these files: one house, no house column.
+INSERT INTO public.mv_bidder_profiles VALUES
+ ('DesertSeller', 70, 25, 6, 0.24, NULL, NULL, '2015-01-01', '2026-02-01'),
+ ('B4', 25, 5, 0, 0.00, NULL, NULL, '2015-01-01', '2026-02-09'),
+ ('B5', 50, 30, 9, 0.30, NULL, NULL, '2015-01-01', '2026-01-15'),
+ ('B9', 3, 4, 3, 0.75, NULL, NULL, '2015-01-01', '2026-01-01');
+\ir ../migrations/20261225070500_bidder_profiles_by_house.sql
+-- The loader waits for the read that knows houses.
+DO $$ BEGIN
+  PERFORM public.load_bidder_profiles('cars_and_bids');
+  RAISE EXCEPTION 'FAIL: loaded while the one-house key stood';
+EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%one-house key%' THEN RAISE; END IF; END $$;
+\ir ../migrations/20261225070700_bidder_profiles_house_indexes.sql
+RESET statement_timeout;
+RESET lock_timeout;
+\ir ../migrations/20261225071000_actor_profile_read_by_house.sql
+-- Each file can run again.
+\ir ../migrations/20261225070500_bidder_profiles_by_house.sql
+\ir ../migrations/20261225070700_bidder_profiles_house_indexes.sql
+RESET statement_timeout;
+RESET lock_timeout;
+\ir ../migrations/20261225071000_actor_profile_read_by_house.sql
+-- One row a handle at a house whatever its case, and an insert must say its house.
+DO $$ BEGIN
+  INSERT INTO public.mv_bidder_profiles (house, bat_username) VALUES ('bat', 'Case'), ('bat', 'case');
+  RAISE EXCEPTION 'FAIL: two spellings of one handle were accepted';
+EXCEPTION WHEN unique_violation THEN NULL; END $$;
+DO $$ BEGIN
+  INSERT INTO public.mv_bidder_profiles (bat_username) VALUES ('nohouse');
+  RAISE EXCEPTION 'FAIL: a profile without a house was accepted';
+EXCEPTION WHEN not_null_violation THEN NULL; END $$;
 
 -- Seeds.
 --   D  dealer, public, linked to the handle DesertSeller (stored under two case variants), 5 public vehicles
@@ -112,12 +161,14 @@ INSERT INTO public.auction_comments (vehicle_id, author_external_identity_id, co
  ('00000000-0000-0000-0000-000000000104', '00000000-0000-0000-0000-0000000000e1', 'seller_response'),
  ('00000000-0000-0000-0000-000000000106', '00000000-0000-0000-0000-0000000000e1', 'seller_response'),
  ('00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-0000000000e1', 'observation');
-INSERT INTO public.mv_bidder_profiles VALUES
- ('DesertSeller', 60, 20, 5, 0.25, NULL, NULL, '2015-01-01', '2026-02-01'),
- ('desertseller', 10, 5, 1, 0.20, NULL, NULL, '2015-01-01', '2026-01-01'),
- ('B4', 25, 5, 0, 0.00, NULL, NULL, '2015-01-01', '2026-02-09'),
- ('B5', 50, 30, 9, 0.30, NULL, NULL, '2015-01-01', '2026-01-15'),
- ('B9', 3, 3, 3, 1.00, NULL, NULL, '2015-01-01', '2026-01-01');
+-- One of the six is on a canonical lot row, the rest name no lot row; a seventh, on a duplicate lot row, is not counted.
+UPDATE public.auction_comments SET auction_event_id = (SELECT id FROM public.auction_events WHERE source_url LIKE '%/listing/b' AND outcome = 'sold')
+ WHERE comment_type = 'observation';
+INSERT INTO public.auction_events (id, vehicle_id, source, source_url, outcome, seller_external_identity_id, scraped_at, duplicate_of)
+SELECT '00000000-0000-0000-0000-00000000dd01', vehicle_id, source, source_url || '?dup', 'reserve_not_met', seller_external_identity_id, '2026-10-01', id
+  FROM public.auction_events WHERE source_url LIKE '%/listing/a';
+INSERT INTO public.auction_comments (vehicle_id, author_external_identity_id, comment_type, auction_event_id) VALUES
+ ('00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-0000000000e1', 'seller_response', '00000000-0000-0000-0000-00000000dd01');
 -- D's vehicles: 101..104 Ford of the 1970s, 105 a 1995 Chevrolet (public, undeleted); 107 private, 108 deleted.
 INSERT INTO public.vehicles (id, year, make, is_public, deleted_at, sale_price, sold_price, bat_sold_price, purchase_price) VALUES
  ('00000000-0000-0000-0000-000000000101', 1970, 'Ford', true, NULL, 41001, NULL, NULL, 23001),
@@ -164,13 +215,13 @@ BEGIN
   -- 2. Its handle's identity read gives the same number (the lowercase variant reads the same account).
   i := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000000e4');
   PERFORM public.t_assert(public.t_measure(i, 'performance', 'Sell-through') = m, format('one seller, one sell-through; org %s, identity %s', m, public.t_measure(i, 'performance', 'Sell-through')));
-  -- 3. Bidding: both variants summed (25 entered, 6 wins: 24.0%), the snapshot's date, ranked among handles with
+  -- 3. Bidding: the handle's own row whatever its case (25 entered, 6 wins: 24.0%), the snapshot's date, ranked among handles with
   -- five or more auctions (desertseller 25, B4 5, B5 30; B9 has three): win rate 0.24 against 0.00 and 0.30, one
   -- below of three: P50; auctions entered 25 against 5 and 30: P50.
   m := public.t_measure(i, 'bidding', 'Win rate');
   PERFORM public.t_assert((m->>'value')::numeric = 24.0 AND (m->'rank'->>'p')::numeric = 50.0 AND (m->'rank'->>'n')::int = 3 AND m->'coverage'->>'as_of' LIKE '2026-02-09%', format('win rate 24.0 at P50 of 3, dated; got %s', m));
   m := public.t_measure(i, 'bidding', 'Auctions entered');
-  PERFORM public.t_assert((m->>'value')::int = 25 AND (m->'rank'->>'p')::numeric = 50.0, format('auctions entered summed across variants, P50; got %s', m));
+  PERFORM public.t_assert((m->>'value')::int = 25 AND (m->'rank'->>'p')::numeric = 50.0, format('auctions entered, P50; got %s', m));
   -- 4. Talking: 6 comments on 5 lots; answers on own listed vehicles = 4 (the answer on vehicle 106 is not theirs).
   PERFORM public.t_assert((public.t_measure(d, 'talking', 'Comments')->>'value')::int = 6, 'six comments');
   m := public.t_measure(d, 'talking', 'Answers to bidders per listing');
@@ -206,4 +257,128 @@ RESET ROLE;
 -- 10. The superseded org reader is revoked from PUBLIC, anon and authenticated.
 SELECT public.t_assert(NOT has_function_privilege('anon', 'public.get_org_profile_fast(uuid)', 'execute')
   AND NOT has_function_privilege('authenticated', 'public.get_org_profile_fast(uuid)', 'execute'), 'get_org_profile_fast revoked');
+-- 11. For everyone at the first house the definition before 20261225071000 gives the same document but for the added
+-- keys, as the owner and as anon. t_plain takes the added keys out.
+CREATE FUNCTION public.t_plain(d jsonb) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT CASE WHEN d IS NULL THEN NULL ELSE jsonb_set(d, '{sections}', coalesce((
+    SELECT jsonb_agg((s - 'house') || CASE WHEN jsonb_typeof(s->'items') = 'array' THEN jsonb_build_object('items', coalesce((
+        SELECT jsonb_agg((x - 'house') || CASE WHEN jsonb_typeof(x->'rank') = 'object' THEN jsonb_build_object('rank', (x->'rank') - 'house' - 'as_of') ELSE '{}'::jsonb END ORDER BY o)
+          FROM jsonb_array_elements(s->'items') WITH ORDINALITY i(x, o)), '[]'::jsonb)) ELSE '{}'::jsonb END ORDER BY n)
+      FROM jsonb_array_elements(d->'sections') WITH ORDINALITY t(s, n)), '[]'::jsonb)) END $$;
+GRANT EXECUTE ON FUNCTION public.prior_actor_profile_read(text, uuid) TO anon;
+CREATE FUNCTION public.t_same() RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE a record; n bigint := 0; o jsonb; w jsonb;
+BEGIN
+  FOR a IN SELECT k, ('00000000-0000-0000-0000-0000000000' || s)::uuid AS id
+             FROM unnest(ARRAY['organization', 'identity']) k,
+                  unnest(ARRAY['d1','c1','f1','f2','f3','f4','b1','a9','e1','e2','e3','e4','ff']) s LOOP
+    o := public.prior_actor_profile_read(a.k, a.id); w := public.actor_profile_read(a.k, a.id);
+    PERFORM public.t_assert(o IS NOT DISTINCT FROM public.t_plain(w), format('%s %s changed: %s became %s', a.k, a.id, o, w));
+    PERFORM public.t_assert(w IS NULL OR a.k = 'organization' OR w <> o, 'the added keys are there');
+    n := n + (w IS NOT NULL)::int;
+  END LOOP;
+  RETURN n;
+END $$;
+SELECT public.t_assert(public.t_same() = 11, 'eleven documents, the same but for the added keys (owner)');
+SET ROLE anon;
+SELECT public.t_assert(public.t_same() = 11, 'eleven documents, the same but for the added keys (anon)');
+RESET ROLE;
+
+CREATE TABLE public.t_before AS SELECT i.id, public.t_section(public.actor_profile_read('identity', i.id), 'bidding') AS d
+  FROM public.external_identities i WHERE i.platform = 'bat';
+
+-- 12. A second house. DesertSeller bids there too (two spellings) and is someone else there: three lots entered, one
+-- of them won with no bid held, a superseded bid, a bid after the date and a duplicate lot row's copy of a bid not
+-- counted. p1..p6 are the house's other bidders; six handles have five or more auctions.
+INSERT INTO public.external_identities VALUES
+ ('00000000-0000-0000-0000-0000000002e1', 'cars_and_bids', 'desertseller', NULL),
+ ('00000000-0000-0000-0000-0000000002e2', 'cars_and_bids', 'DesertSeller', NULL),
+ ('00000000-0000-0000-0000-0000000002e9', 'cars_and_bids', 'neverbid', NULL);
+INSERT INTO public.external_identities SELECT ('00000000-0000-0000-0000-0000000003e' || g)::uuid, 'cars_and_bids', 'p' || g, NULL FROM generate_series(1, 6) g;
+INSERT INTO public.auction_events (id, source, source_url, outcome, winning_bidder_external_identity_id, auction_end_date)
+SELECT ('00000000-0000-0000-0000-0000000004' || lpad(g::text, 2, '0'))::uuid, 'cars_and_bids', 'https://carsandbids.com/auctions/' || g,
+       CASE WHEN g = 2 THEN 'reserve_not_met' ELSE 'sold' END,
+       CASE WHEN g IN (2, 3) THEN '00000000-0000-0000-0000-0000000002e1'::uuid WHEN g = 1 THEN '00000000-0000-0000-0000-0000000003e1' END, '2026-05-01'
+  FROM generate_series(1, 10) g;
+INSERT INTO public.auction_events (id, source, source_url, outcome, duplicate_of)
+VALUES ('00000000-0000-0000-0000-000000000499', 'cars_and_bids', 'https://carsandbids.com/auctions/1?x', 'sold', '00000000-0000-0000-0000-000000000401');
+INSERT INTO public.external_auction_bids (bidder_external_identity_id, auction_event_id, bid_amount, bid_timestamp, superseded_by) VALUES
+ ('00000000-0000-0000-0000-0000000002e1', '00000000-0000-0000-0000-000000000401', 100, '2026-04-01', NULL),
+ ('00000000-0000-0000-0000-0000000002e1', '00000000-0000-0000-0000-000000000499', 100, '2026-04-01', NULL),
+ ('00000000-0000-0000-0000-0000000002e2', '00000000-0000-0000-0000-000000000401', 300, '2026-04-02', NULL),
+ ('00000000-0000-0000-0000-0000000002e2', '00000000-0000-0000-0000-000000000402', 200, '2026-04-03', NULL),
+ ('00000000-0000-0000-0000-0000000002e2', '00000000-0000-0000-0000-000000000404', 200, '2026-04-03', gen_random_uuid()),
+ ('00000000-0000-0000-0000-0000000002e2', '00000000-0000-0000-0000-000000000405', 200, '2026-12-01', NULL);
+INSERT INTO public.external_auction_bids (bidder_external_identity_id, auction_event_id, bid_amount, bid_timestamp)
+SELECT ('00000000-0000-0000-0000-0000000003e' || p)::uuid, ('00000000-0000-0000-0000-0000000004' || lpad(g::text, 2, '0'))::uuid, 10 * p + g, '2026-04-04'
+  FROM generate_series(1, 6) p, generate_series(1, 4 + p) g;
+
+DO $$
+DECLARE r jsonb; m jsonb; was jsonb := (SELECT jsonb_agg(to_jsonb(b) ORDER BY bat_username) FROM public.mv_bidder_profiles b WHERE house = 'bat');
+        calls int := 1;
+BEGIN
+  -- Two handles a batch, one batch a call: the page shows nothing for the house until the load has finished.
+  r := public.load_bidder_profiles('cars_and_bids', '2026-06-01', 2, 0);
+  PERFORM public.t_assert(r->>'done' = 'false' AND (r->>'batches')::int = 1 AND (r->>'handles_read')::int = 2, format('both spellings in one batch; got %s', r));
+  m := public.t_section(public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000002e1'), 'bidding');
+  PERFORM public.t_assert(jsonb_array_length(m->'items') = 0 AND m->'coverage'->>'as_of' IS NULL, format('a half-loaded house shows nothing; got %s', m));
+  BEGIN
+    PERFORM public.load_bidder_profiles('cars_and_bids', '2026-07-01', 2, 0);
+    RAISE EXCEPTION 'FAIL: one load counted to two dates';
+  EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%counts to%' THEN RAISE; END IF; END;
+  WHILE r->>'done' = 'false' LOOP r := public.load_bidder_profiles('cars_and_bids', NULL, 2, 0); calls := calls + 1; END LOOP;
+  PERFORM public.t_assert(calls = 5 AND (r->>'handles_read')::int = 9 AND (r->>'profiles')::int = 7, format('nine identities, seven profiles, five calls; got %s in %s', r, calls));
+  -- A finished house is left alone, the first house's rows are untouched, and an unmapped house is refused.
+  r := public.load_bidder_profiles('bat');
+  PERFORM public.t_assert(r->>'done' = 'true' AND (r->>'batches')::int = 0 AND was = (SELECT jsonb_agg(to_jsonb(b) ORDER BY bat_username) FROM public.mv_bidder_profiles b WHERE house = 'bat'), format('first house untouched; got %s', r));
+  BEGIN
+    PERFORM public.load_bidder_profiles('nowhere');
+    RAISE EXCEPTION 'FAIL: loaded an unmapped house';
+  EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT LIKE '%no auction source%' THEN RAISE; END IF; END;
+END $$;
+SELECT public.t_assert((total_bids, auctions_entered, wins, win_rate, avg_bid, max_bid) = (3, 3, 1, 33.3, 200, 300), format('the folded row; got %s', to_jsonb(p)))
+  FROM public.mv_bidder_profiles p WHERE house = 'cars_and_bids' AND lower(bat_username) = 'desertseller';
+SELECT public.t_assert(count(*) = 2, 'one handle, two houses, two rows') FROM public.mv_bidder_profiles WHERE lower(bat_username) = 'desertseller';
+
+SET ROLE anon;
+DO $$
+DECLARE d jsonb; m jsonb;
+BEGIN
+  -- The same handle at each house: its own numbers, its own cohort, its own date.
+  d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000002e2');
+  m := public.t_measure(d, 'bidding', 'Auctions entered');
+  PERFORM public.t_assert((m->>'value')::int = 3 AND m->>'house' = 'cars_and_bids' AND m->'rank' = 'null'::jsonb AND m->'coverage'->>'as_of' LIKE '2026-06-01%', format('three auctions at the second house, unranked; got %s', m));
+  m := public.t_measure(public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000000e1'), 'bidding', 'Auctions entered');
+  PERFORM public.t_assert((m->>'value')::int = 25 AND m->>'house' = 'bat' AND (m->'rank'->>'n')::int = 3 AND m->'rank'->>'as_of' LIKE '2026-02-0%', format('25 at the first house, ranked among its three; got %s', m));
+  -- p1 to p6 entered 5 to 10: p1 is lowest of six and the only one with a win.
+  d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000003e1');
+  m := public.t_measure(d, 'bidding', 'Win rate');
+  PERFORM public.t_assert((m->>'value')::numeric = 20.0 AND (m->'rank'->>'n')::int = 6 AND (m->'rank'->>'p')::numeric = 100.0 AND m->'rank'->>'house' = 'cars_and_bids' AND m->'rank'->>'as_of' LIKE '2026-06-01%', format('ranked among the second house''s six; got %s', m));
+END $$;
+-- The first house still reads as before with the second loaded.
+RESET ROLE;
+CREATE FUNCTION public.t_first_house() RETURNS bigint LANGUAGE sql AS $$
+  SELECT count(*) FROM unnest(ARRAY['e1','e2','e3','e4']) s, LATERAL (SELECT ('00000000-0000-0000-0000-0000000000' || s)::uuid AS id) i
+   WHERE public.t_section(public.actor_profile_read('identity', i.id), 'bidding') = (SELECT d FROM public.t_before b WHERE b.id = i.id) $$;
+SELECT public.t_assert(public.t_first_house() = 4, 'four people at the first house read as they did before the second was loaded');
+
+-- A selling page names the person's own house; an organization is linked through the source map, at any house in it.
+UPDATE public.auction_events SET seller_external_identity_id = '00000000-0000-0000-0000-0000000003e2' WHERE source_url = 'https://carsandbids.com/auctions/1';
+INSERT INTO public.organization_external_profiles VALUES ('00000000-0000-0000-0000-0000000000f1', 'cars_and_bids', 'P2'), ('00000000-0000-0000-0000-0000000000f2', 'facebook', 'p2');
+SELECT public.t_assert(m->>'method' LIKE 'Cars & Bids lots whose%' AND m->>'house' = 'cars_and_bids' AND (m->>'value')::int = 1, format('its own house named; got %s', m))
+  FROM (VALUES ('identity', '00000000-0000-0000-0000-0000000003e2'::uuid), ('organization', '00000000-0000-0000-0000-0000000000f1')) a(k, id),
+       LATERAL (SELECT public.t_measure(public.actor_profile_read(a.k, a.id), 'performance', 'Listings') AS m) x;
+SELECT public.t_assert((public.actor_profile_read('organization', '00000000-0000-0000-0000-0000000000f2')->'subject'->>'handles')::int = 0, 'a page that is not an auction house links nothing');
+
+-- 13. Only the service role loads, and nobody else reads the load state.
+SELECT public.t_assert(NOT has_function_privilege(r, 'public.load_bidder_profiles(text,timestamptz,integer,numeric)', 'execute')
+  AND NOT has_table_privilege(r, 'public.bidder_profile_houses', 'select'), r || ' cannot load or read the load state') FROM unnest(ARRAY['anon', 'authenticated']) r;
+SELECT public.t_assert(has_function_privilege('service_role', 'public.load_bidder_profiles(text,timestamptz,integer,numeric)', 'execute'), 'the service role loads');
+
+-- 14. The undo: the old definition, the old key, the first house's rows only; and the way forward again.
+\ir revert_20261225071000_actor_profile_read_by_house.sql
+SELECT public.t_assert((SELECT count(*) FROM public.mv_bidder_profiles WHERE house <> 'bat') = 0
+  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'mv_bidder_profiles_pkey')
+  AND replace(pg_get_functiondef('public.prior_actor_profile_read(text,uuid)'::regprocedure), 'prior_actor', 'actor') = pg_get_functiondef('public.actor_profile_read(text,uuid)'::regprocedure), 'the undo restores what was there');
+\ir ../migrations/20261225071000_actor_profile_read_by_house.sql
 SELECT 'actor_profile_read contract: PASS' AS result;

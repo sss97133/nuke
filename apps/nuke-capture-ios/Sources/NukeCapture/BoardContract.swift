@@ -14,6 +14,8 @@ enum BoardContract {
     static let columns = ["id", "year", "make", "model", "current_bid", "ends_at", "updated_at", "listed_at",
                           "image_url", "no_reserve", "listing_url", "title", "band_p10", "band_p50", "band_p90",
                           "band_tier", "band_comps"]
+    /// market_pulse_live_houses: the same first 12 slots, then the house and its currency in place of the band.
+    static let houseColumns = Array(columns.prefix(12)) + ["house", "currency"]
 
     private struct Header: Decodable { let v: Int?; let columns: [String]? }
 
@@ -24,8 +26,8 @@ enum BoardContract {
         }
     }
 
-    /// Throws `Mismatch` when the payload names its slots and the first 17 are not the ones the decoder reads.
-    static func check(_ data: Data) throws {
+    /// Throws `Mismatch` when the payload names its slots and the first ones are not those the decoder reads.
+    static func check(_ data: Data, columns: [String] = BoardContract.columns) throws {
         guard let header = try? JSONDecoder().decode(Header.self, from: data), let got = header.columns else { return }
         guard got.count >= columns.count, Array(got.prefix(columns.count)) == columns else { throw Mismatch(got: got) }
     }

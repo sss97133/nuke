@@ -47,6 +47,7 @@ struct MainTabView: View {
     @ObservedObject private var inboxBadge = InboxBadgeStore.shared
     /// Live per-photo progress for this shooting session (feeds the Live Activity).
     @StateObject private var ingest = CaptureIngestStore()
+    @State private var openReads = OpenReads()
     @ObservedObject private var workRoute = WorkProgressRoute.shared
 
     private var accountScope: String {
@@ -141,6 +142,7 @@ struct MainTabView: View {
             nav.destination = Self.availableTab(nav.destination, signedIn: session.isSignedIn, fullAccess: fullAccess)
         }
         .task(id: accountScope) {
+            openReads.started()
             await inboxBadge.refresh()
             // The Home Screen reactor follows the account's activity (ReactorIcon.swift).
             await ReactorIcon.refresh(signedIn: session.isSignedIn)
@@ -150,11 +152,13 @@ struct MainTabView: View {
             rereadPhotoGrant()
         }
         .onChange(of: scenePhase) { _, phase in
+            let returned = openReads.shouldRead(on: phase)
             // Settings round-trips can change the grant — re-read it.
             if phase == .active {
                 // Not under Photo days: a new grant inserts the Library tab, and on iOS 26 that rebuild loads the Work
                 // tab's readers behind the open screen. Photo days asks for the re-read as it closes.
                 if !PhotoDaysPresence.isUp { rereadPhotoGrant() }
+                guard returned else { return }   // this screen's own reads are already on their way
                 Task { await inboxBadge.refresh() }
                 Task { await ingest.refresh() }
                 Task { await ReactorIcon.refresh(signedIn: session.isSignedIn) }
@@ -243,17 +247,15 @@ struct MainTabView: View {
     }
 }
 
-/// Conditionally applies safeAreaInset only when content should show.
-/// Avoids reserving top space under the Dynamic Island when the bar is hidden.
-private struct ConditionalTopInset<Bar: View>: ViewModifier {
+/// A top bar that takes space only while it shows. The inset itself is always there: adding and removing it rebuilt the
+/// tabs underneath, and the open screen sent all its reads again.
+struct ConditionalTopInset<Bar: View>: ViewModifier {
     let showBar: Bool
     @ViewBuilder let bar: () -> Bar
 
     func body(content: Content) -> some View {
-        if showBar {
-            content.safeAreaInset(edge: .top, spacing: 0) { bar() }
-        } else {
-            content
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            if showBar { bar() }
         }
     }
 }

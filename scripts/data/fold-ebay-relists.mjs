@@ -16,6 +16,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answerJsonFrom, readCliResult, runClaudeCli } from '../doubts/readers.mjs';
+import { askUntilComplete } from './pair-answers.mjs';
 
 const [mode, ...rest] = process.argv.slice(2);
 const opt = (name, dflt) => { const i = rest.indexOf(`--${name}`); return i < 0 ? dflt : Number(rest[i + 1]); };
@@ -33,7 +34,7 @@ async function rpc(name, args) {
     headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } });
   const text = await res.text();
   if (!res.ok) throw Error(`${name} ${res.status}: ${text.slice(0, 300)}`);
-  return JSON.parse(text);
+  return text ? JSON.parse(text) : null;
 }
 
 const RELIST = `Each pair holds two vehicle records, a and b, made from eBay Motors listings. The seller of b stated the same 17-character VIN that a holds, and the listings share photos (photos_shared, of photos_a and photos_b). Decide for each pair whether a and b are one physical car.
@@ -76,6 +77,8 @@ let after = afterFile && existsSync(afterFile) ? readFileSync(afterFile, 'utf8')
 if (after === 'done') { console.log('walk already finished'); process.exit(0); }
 /** Written only once a batch is answered and filed, so a stop repeats that batch and never passes over it. */
 const keepPlace = (at) => { if (afterFile && apply && at) writeFileSync(afterFile, `${at}\n`); };
+/** The held-VIN walk is scheduled, so its end is reported to the database, where held-vin-walk-watch looks for it. */
+const lapDone = async () => { if (afterFile && apply && SET.read === 'held_vin_read_batch') await rpc('held_vin_read_lap_done', { p_tally: tally }); };
 const cursor = () => (walked ? { p_after: after } : {});
 let turn = Promise.resolve();
 /** One batch at a time, so parallel readers never take the same pairs. */
@@ -104,13 +107,12 @@ const count = (k, n = 1) => { tally[k] = (tally[k] ?? 0) + n; };
 /** An answer that is not JSON (a bare quote mark in a reason) comes back the same way every time: ask in halves, and leave the
  *  one pair that still cannot be read unanswered, so it never stops the pairs after it. */
 async function judgeReadable(pairs) {
-  try { return await judge(pairs); } catch (e) {
+  try { return await askUntilComplete(pairs, SET.id, judge, count); } catch (e) {
     if (!(e instanceof SyntaxError)) throw e;
     count('unreadable answers');
-    if (pairs.length < 2) return { model: '', answers: [] };
+    if (pairs.length < 2) return [];
     const half = Math.ceil(pairs.length / 2);
-    const a = await judgeReadable(pairs.slice(0, half)), b = await judgeReadable(pairs.slice(half));
-    return { model: a.model || b.model, answers: [...a.answers, ...b.answers] };
+    return [...await judgeReadable(pairs.slice(0, half)), ...await judgeReadable(pairs.slice(half))];
   }
 }
 let left = opt('batches', 1);
@@ -120,15 +122,15 @@ async function reader() {
     const { pairs, undecided, already_merged: merged } = await nextBatch();
     for (const [why, n] of Object.entries(undecided)) count(`left apart: ${why}`, n);
     if (merged) count('already merged', merged);
-    if (!pairs.length) { if (!merged && !Object.keys(undecided).length) { left = 0; keepPlace('done'); return; } keepPlace(after); continue; }
-    const { model, answers } = await judgeReadable(pairs);
+    if (!pairs.length) { if (!merged && !Object.keys(undecided).length) { left = 0; await lapDone(); keepPlace('done'); return; } keepPlace(after); continue; }
+    const answers = await judgeReadable(pairs);
     count('unanswered', pairs.length - answers.length);
     for (const a of answers) {
       if (!apply || a.decision !== 'MERGE') console.log(a[SET.id], a.decision, a.confidence, a.reasoning);
       // One refused answer does not end the run; its pair comes back after the lease.
       try {
         count(apply ? await rpc(SET.record, { [SET.recordId]: a[SET.id], p_decision: a.decision,
-          p_confidence: a.confidence, p_reasoning: a.reasoning, p_reader: model }) : `would file ${a.decision}`);
+          p_confidence: a.confidence, p_reasoning: a.reasoning, p_reader: a.reader }) : `would file ${a.decision}`);
       } catch (e) { count('refused'); console.error(a[SET.id], e.message); }
     }
     keepPlace(after);

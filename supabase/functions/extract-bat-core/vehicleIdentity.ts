@@ -1,4 +1,4 @@
-import { deletedTargetMessage, lotTarget, reportDeletedTarget } from '../_shared/vinHolder.ts';
+import { deletedTargetMessage, lotTarget, reportDeletedTarget, vinBlocker } from '../_shared/vinHolder.ts';
 
 const WRITER = 'extract-bat-core';
 
@@ -61,4 +61,23 @@ export async function resolveBatVehicleIdentity(db: any, input: {
     || input.comments.some(c => String(c?.post ?? '') !== post))
     throw Error('BaT VIN owner differs from unverified selected locator');
   return { vehicleId: String(owners[0].id), redirectedFrom: input.vehicleId };
+}
+
+/**
+ * Take the VIN out of a vehicles fill when another vehicle has the number, before the write. The lot's URL picked this car,
+ * so it stays on it without the column. The refused write came back on every read of the lot, twice (the fill, then the
+ * observation's gap-fill): 97 refused fills on 34 numbers in the 24 hours to 2026-12-25 03:00Z. Returns the vehicle that has the
+ * number. A failed lookup leaves the fill as it was: the write itself still decides.
+ */
+export async function withholdTakenVin(db: any, vehicleId: string, fill: Record<string, unknown>, currentMake?: string | null): Promise<{ id: string; deleted: boolean } | null> {
+  const vin = typeof fill.vin === 'string' ? fill.vin.trim() : '';
+  if (!vin) return null;
+  try {
+    const holder = await vinBlocker(db, vehicleId, vin, (fill.make as string | undefined) ?? currentMake ?? null);
+    if (holder) delete fill.vin;
+    return holder;
+  } catch (e) {
+    console.warn(`vin holder lookup failed for ${vehicleId}: ${e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
 }

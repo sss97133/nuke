@@ -226,13 +226,19 @@ export function sanitizeOnDeviceObservations(raw: unknown): Array<Record<string,
   return out;
 }
 
+/** Photos (and their privacy receipts) in one device reading. Subject batches keep their own limit of two receipts. */
+const DEVICE_READING_LIMIT = 3;
+
 /** Retain a fresh, cheap on-device read in the existing protected reading lane.
  * This is deliberately not a subject graph: context is recorded, membership is not asserted. */
-export async function retainDeviceSourceReading(store: SubjectStore, request: DeviceSourceReadRequest & { user_id: string }, now = new Date()) {
+export async function retainDeviceSourceReading(store: SubjectStore, request: DeviceSourceReadRequest & { user_id: string }, fixedNow?: Date) {
+  const clock = () => fixedNow ?? new Date(), now = clock();
   const ids = request.image_ids, observations = request.observations;
   const privacy = request.device_privacy_receipts ?? {};
-  const refused = (reason: string) => ({ method: SUBJECT_METHOD, status: "refused", refusal: reason, persisted_image_ids: [] as string[] });
-  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 3 || new Set(ids).size !== ids.length ||
+  // refused_image_ids names only the caller's own requested photos, so it can send their group-mates without them.
+  const refused = (reason: string, held: string[] = [], detail?: string) => ({ method: SUBJECT_METHOD, status: "refused", refusal: reason,
+    persisted_image_ids: [] as string[], ...(held.length ? { refused_image_ids: held } : {}), ...(detail ? { refusal_detail: detail } : {}) });
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > DEVICE_READING_LIMIT || new Set(ids).size !== ids.length ||
     ids.some(id => !UUID.test(id)) || !Array.isArray(observations) || observations.length !== ids.length ||
     new Set(observations.map(item => item?.image_id)).size !== ids.length || observations.some(item =>
       !ids.includes(item.image_id) || typeof item.is_vehicle !== "boolean" || typeof item.is_document !== "boolean" ||
@@ -243,22 +249,29 @@ export async function retainDeviceSourceReading(store: SubjectStore, request: De
     typeof request.identity_method_version !== "string" || !/^vehicle-identity-context-fold-v3:[A-Za-z0-9._:-]{1,80}$/.test(request.identity_method_version) ||
     !request.expected_source_hashes || Object.keys(request.expected_source_hashes).length !== ids.length ||
     ids.some(id => !/^[a-f0-9]{64}$/.test(request.expected_source_hashes![id] ?? "")) ||
-    !privacy || typeof privacy !== "object" || Array.isArray(privacy) || Object.keys(privacy).length > 2 ||
+    !privacy || typeof privacy !== "object" || Array.isArray(privacy) || Object.keys(privacy).length > ids.length ||
     Object.keys(privacy).some(id => !ids.includes(id))) return refused("identity_read_scope_invalid");
-  let sources = await store.sources(request.user_id, ids); const readAt = now.toISOString();
-  if (sources.length !== ids.length || new Set(sources.map(source => source.id)).size !== ids.length ||
-    sources.some(source => request.expected_source_hashes![source.id] !== source.file_hash ||
-      sourceRefusal(source, request.user_id, readAt, privacy[source.id])))
-    return refused("source_changed_or_unqualified");
+  let sources = await store.sources(request.user_id, ids); let readAt = now.toISOString();
+  const held = ids.filter(id => { const found = sources.filter(source => source.id === id); return found.length !== 1 ||
+    request.expected_source_hashes![id] !== found[0].file_hash || sourceRefusal(found[0], request.user_id, readAt, privacy[id]); });
+  if (held.length || sources.length !== ids.length) return refused("source_changed_or_unqualified", held);
   const pending = sources.filter(source => !subjectSourceAvailable(source, request.user_id, readAt));
   if (pending.length) {
-    if (pending.some(source => !Object.hasOwn(privacy, source.id))) return refused("source_not_ready");
+    const missing = pending.filter(source => !Object.hasOwn(privacy, source.id)).map(source => source.id);
+    if (missing.length) return refused("source_not_ready", missing);
     try {
       const capture = await captureVisionInputs(pending.map(source => ({ key: source.id, image_id: source.id,
         source_url: source.image_url, storage_path: source.storage_path, expected_source_sha256: source.file_hash,
         representation: "source", required: true })));
+      if (!capture.required_available) return refused("source_not_ready", capture.unavailable.map(input => input.key), "subject_privacy_not_ready");
+      // The writer refuses a capture newer than the read that cites it, so the read is stamped after the capture.
+      readAt = clock().toISOString();
       sources = await retainCapturedPrivacy(store, request.user_id, sources, privacy, capture, readAt);
-    } catch { return refused("source_not_ready"); }
+    } catch (error) {
+      const code = error instanceof Error && /^subject_privacy_[a-z_]+$/.test(error.message) ? error.message : "subject_privacy_failed";
+      console.error("device reading refused:", code);
+      return refused("source_not_ready", [], code);
+    }
   }
   const inputs: SubjectInput[] = sources.map(source => ({ image_id: source.id, source_sha256: source.file_hash,
     input_sha256: source.file_hash, source_qualified: true, representation: "source", source_url: source.image_url,
@@ -345,7 +358,7 @@ async function retainCapturedPrivacy(store: SubjectStore, user: string, sources:
   capture: VisionInputCapture, readAt: string, allowPending = false): Promise<SubjectSource[]> {
   if (!store.retainPrivacy || !capture.required_available) throw new Error("subject_privacy_not_ready");
   const pending = sources.filter(row => !subjectSourceAvailable(row, user, readAt) && Object.hasOwn(privacy, row.id));
-  if (pending.length > 2) throw new Error("subject_privacy_scope_invalid");
+  if (pending.length > DEVICE_READING_LIMIT) throw new Error("subject_privacy_scope_invalid");
   for (const row of pending) {
     if (!subjectSourceCanEstablishPrivacy(row, user)) throw new Error("subject_privacy_source_held");
     const current = currentIdentitySource(row)!;

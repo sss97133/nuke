@@ -151,11 +151,24 @@ it('opens a listing on the car, with the original layout separately readable and
   const layout = container.querySelector('details');
   expect(layout?.open).toBe(false);
   expect(layout?.querySelector('textarea')?.value).toBe(pageStyles + gallery);
-  expect(layout?.nextSibling?.textContent).toBe(copy);
+  expect(layout?.previousSibling?.textContent).toBe(copy);
   const edit = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Edit')!;
   await act(async () => edit.click());
   expect(container.querySelector('textarea')?.value).toBe(raw);
   expect(fixture.update).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['[contact through Nuke][contact through Nuke]\n' + gallery],
+  ['[contact through Nuke]\n' + gallery.replace('123456789101112of12', '1234of4')],
+  ['(702) 555-0148(702) 555-0148\n' + gallery.replaceAll('photosVideo', 'photos')],
+])('hides the eBay store menu with a masked or plain phone line and any photo count (%#)', async menu => {
+  fixture.single.mockResolvedValue({ data: { description: pageStyles + menu + copy, description_source: null }, error: null });
+  fixture.rpc.mockResolvedValue({ data: [], error: null });
+  await render();
+  const layout = container.querySelector('details');
+  expect(layout?.querySelector('textarea')?.value).toBe(pageStyles + menu);
+  expect(layout?.previousSibling?.textContent).toBe(copy);
 });
 
 it('keeps the complete description, original observation and literal seller markup for a retained source', async () => {
@@ -168,7 +181,7 @@ it('keeps the complete description, original observation and literal seller mark
   await render();
   const layout = container.querySelector('details textarea')!;
   expect((layout as HTMLTextAreaElement).value).toBe(styles);
-  expect(layout.closest('details')?.nextSibling?.textContent).toBe(prose);
+  expect(layout.closest('details')?.previousSibling?.textContent).toBe(prose);
   expect(container.querySelector('script,style')).toBeNull();
   expect(container.querySelectorAll('textarea')).toHaveLength(1);
   expect(container.querySelector('a[href*="/observation/"]')?.getAttribute('href')).toBe('/vehicle/' + id + '/observation/' + sourceId);

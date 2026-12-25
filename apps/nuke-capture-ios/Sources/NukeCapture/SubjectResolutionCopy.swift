@@ -20,6 +20,8 @@ enum SubjectResolutionCopy {
         }
     }
     static func summary(_ value: String) -> String {
+        // Builds through 224 saved this outcome, and it is shown again until the next attempt.
+        if value.contains("analysis balance needs funding") { return SubjectProviderDiagnostic.comparisonNotRunning }
         if value.hasPrefix("Visual reading retained as unresolved") {
             return "Photographs retained. More evidence is needed to support a subject profile."
         }

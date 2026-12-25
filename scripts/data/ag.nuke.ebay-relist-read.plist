@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- Every 15 minutes: Claude on the owner's subscription (claude -p, no API key) reads up to 100 due eBay relistings and files
-       each answer (scripts/data/ebay-relist-read-tick.sh). pg_cron job fold-ebay-relists merges the approved ones; pg_cron job
-       ebay-relist-read-watch fails when a relisting has waited a day for this reader.
+  <!-- Every 15 minutes: Claude on the owner's subscription (claude -p, no API key) reads up to 100 due eBay relistings, then walks
+       the filed held-VIN pairs, and files each answer (scripts/data/ebay-relist-read-tick.sh). pg_cron jobs fold-ebay-relists and
+       fold-held-vin-pairs merge the approved ones; ebay-relist-read-watch and held-vin-walk-watch fail when this reader falls behind.
        Runs main's copy from ~/.worktrees/nuke-main, which com.nuke.subscription-reader keeps on origin/main.
        Install: cp to ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ag.nuke.ebay-relist-read.plist
        Stop: launchctl bootout gui/$(id -u)/ag.nuke.ebay-relist-read, or touch ~/nuke-logs/ebay-relist-read/HALT to pause it.

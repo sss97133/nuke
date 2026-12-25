@@ -104,24 +104,14 @@ struct CardZonePalette: Decodable, Equatable, Sendable {
 
 @MainActor
 enum CardZonePalettes {
-    private(set) static var table: [CardZonePalette]?
-    private static var loading: Task<[CardZonePalette], Never>?
-
-    static func load() async -> [CardZonePalette] {
-        if let table { return table }
-        if let loading { return await loading.value }
-        let t = Task { () -> [CardZonePalette] in
-            (try? await SupabaseService.client.from("card_zone_palettes")
-                .select("palette_key,case_key,fill_hex,ink_hex,accent_hex")
-                .is("retired_at", value: nil)
-                .execute().value) ?? []
-        }
-        loading = t
-        let rows = await t.value
-        loading = nil
-        if !rows.isEmpty { table = rows }
-        return table ?? builtIn
+    private static let read = CardSettingsRead<CardZonePalette> {
+        try await SupabaseService.client.from("card_zone_palettes")
+            .select("palette_key,case_key,fill_hex,ink_hex,accent_hex")
+            .is("retired_at", value: nil)
+            .execute().value
     }
+
+    static func load() async -> [CardZonePalette] { await read.rows() ?? builtIn }
 
     nonisolated static func row(_ palette: String, _ key: String, in rows: [CardZonePalette]) -> CardZonePalette? {
         rows.first { $0.palette_key == palette && $0.case_key == key }
@@ -251,24 +241,14 @@ struct CardVenueInk: Decodable, Equatable, Sendable {
 
 @MainActor
 enum CardVenueInks {
-    private(set) static var table: [CardVenueInk]?
-    private static var loading: Task<[CardVenueInk], Never>?
-
-    static func load() async -> [CardVenueInk] {
-        if let table { return table }
-        if let loading { return await loading.value }
-        let t = Task { () -> [CardVenueInk] in
-            (try? await SupabaseService.client.from("card_venue_inks")
-                .select("mark_file,ink_hex")
-                .is("retired_at", value: nil)
-                .execute().value) ?? []
-        }
-        loading = t
-        let rows = await t.value
-        loading = nil
-        if !rows.isEmpty { table = rows }
-        return table ?? builtIn
+    private static let read = CardSettingsRead<CardVenueInk> {
+        try await SupabaseService.client.from("card_venue_inks")
+            .select("mark_file,ink_hex")
+            .is("retired_at", value: nil)
+            .execute().value
     }
+
+    static func load() async -> [CardVenueInk] { await read.rows() ?? builtIn }
 
     /// The venue's ink for a feed item: its mark file (the logo URL's file name) looked up in the rows. A venue whose
     /// mark has no saturated colour has no row: nil, and the card keeps the make's ink.
@@ -309,9 +289,36 @@ struct CardDensityStep: Decodable, Equatable, Sendable {
     let compact_analysis: Bool
 }
 
-private struct CardZoneRankRow: Decodable, Sendable {
+/// card_density_steps as the phone reads it: the step, and the smallest size it has been drawn and checked at
+/// (`ExploreBrowseFloor`).
+struct CardDensityStepRow: Decodable, Equatable, Sendable {
+    let step_key: String
+    let min_pt_per_mm: Double
+    let max_density_rank: Int
+    let compact_analysis: Bool
+    let proven_min_pt_per_mm: Double?
+
+    var step: CardDensityStep {
+        .init(step_key: step_key, min_pt_per_mm: min_pt_per_mm, max_density_rank: max_density_rank,
+              compact_analysis: compact_analysis)
+    }
+
+    @MainActor static let read = CardSettingsRead<CardDensityStepRow> {
+        try await SupabaseService.client.from("card_density_steps")
+            .select("step_key,min_pt_per_mm,max_density_rank,compact_analysis,proven_min_pt_per_mm").execute().value
+    }
+}
+
+/// card_zone_doctrine as the phone reads it: a zone's density rank (`CardDensity`) and the art row's fit (`CardArtFit`).
+struct CardZoneDoctrineRow: Decodable, Equatable, Sendable {
     let zone_key: String
     let density_rank: Int
+    let photo_fit: String?
+
+    @MainActor static let read = CardSettingsRead<CardZoneDoctrineRow> {
+        try await SupabaseService.client.from("card_zone_doctrine")
+            .select("zone_key,density_rank,photo_fit").execute().value
+    }
 }
 
 @MainActor
@@ -320,25 +327,18 @@ enum CardDensity {
         var steps: [CardDensityStep]
         var ranks: [String: Int]
     }
-    private(set) static var table: Rules?
-    private static var loading: Task<Rules?, Never>?
 
     static func load() async -> Rules {
-        if let table { return table }
-        if let loading { return await loading.value ?? builtIn }
-        let t = Task { () -> Rules? in
-            async let s: [CardDensityStep]? = try? await SupabaseService.client.from("card_density_steps")
-                .select("step_key,min_pt_per_mm,max_density_rank,compact_analysis").execute().value
-            async let r: [CardZoneRankRow]? = try? await SupabaseService.client.from("card_zone_doctrine")
-                .select("zone_key,density_rank").execute().value
-            guard let steps = await s, !steps.isEmpty, let ranks = await r, !ranks.isEmpty else { return nil }
-            return Rules(steps: steps, ranks: Dictionary(ranks.map { ($0.zone_key, $0.density_rank) }, uniquingKeysWith: min))
-        }
-        loading = t
-        let rules = await t.value
-        loading = nil
-        if let rules { table = rules }
-        return table ?? builtIn
+        async let s = CardDensityStepRow.read.rows()
+        async let r = CardZoneDoctrineRow.read.rows()
+        return rules(steps: await s, zones: await r) ?? builtIn
+    }
+
+    /// Both tables or neither: steps against the wrong ranks would print the wrong zones.
+    nonisolated static func rules(steps: [CardDensityStepRow]?, zones: [CardZoneDoctrineRow]?) -> Rules? {
+        guard let steps, !steps.isEmpty, let zones, !zones.isEmpty else { return nil }
+        return Rules(steps: steps.map(\.step),
+                     ranks: Dictionary(zones.map { ($0.zone_key, $0.density_rank) }, uniquingKeysWith: min))
     }
 
     /// The step for a card `u` points to the millimetre wide: the largest step whose floor it meets.
@@ -369,7 +369,7 @@ extension CardKit {
 
 // MARK: Art (card_zone_doctrine.photo_fit)
 
-/// How the art zone lays a photo into its window: the art row's `photo_fit`. One cached read; the built-in copy
+/// How the art zone lays a photo into its window: the art row's `photo_fit`. The built-in copy
 /// (the row of migration 20261204190500) holds until the table answers or when the read fails.
 enum CardArtFit: String, Sendable {
     /// The whole photo inside the window, centred, the card stock showing in what is left over.
@@ -380,31 +380,12 @@ enum CardArtFit: String, Sendable {
     nonisolated static let builtIn: CardArtFit = .fit
 
     /// The art row's value; nil when no art row states one this build knows.
-    nonisolated static func decode(_ rows: [Row]) -> CardArtFit? {
+    nonisolated static func decode(_ rows: [CardZoneDoctrineRow]) -> CardArtFit? {
         rows.first { $0.zone_key == "art" }?.photo_fit.flatMap(CardArtFit.init(rawValue:))
     }
 
-    struct Row: Decodable, Sendable {
-        let zone_key: String
-        let photo_fit: String?
-    }
-
-    @MainActor private(set) static var table: CardArtFit?
-    @MainActor private static var loading: Task<CardArtFit?, Never>?
-
     @MainActor static func load() async -> CardArtFit {
-        if let table { return table }
-        if let loading { return await loading.value ?? builtIn }
-        let t = Task { () -> CardArtFit? in
-            let rows: [Row]? = try? await SupabaseService.client.from("card_zone_doctrine")
-                .select("zone_key,photo_fit").eq("zone_key", value: "art").execute().value
-            return decode(rows ?? [])
-        }
-        loading = t
-        let read = await t.value
-        loading = nil
-        if let read { table = read }
-        return table ?? builtIn
+        decode(await CardZoneDoctrineRow.read.rows() ?? []) ?? builtIn
     }
 }
 

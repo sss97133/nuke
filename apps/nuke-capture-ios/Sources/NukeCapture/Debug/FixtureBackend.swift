@@ -328,11 +328,9 @@ enum FixtureBackend {
         "listing_work_plan_read", "open_requirements_read", "provider_profile_read", "provider_job_record_read",
         "compute_vehicle_investment_proof", "vehicle_testimony_summary", "resolve_vehicle_identity_marks",
         // Cited identity artwork is an invoker-rights reader, not testimony intake.
-        "vehicle_identity_artwork", "vehicle_identity_artwork_batch",
+        "vehicle_identity_artwork", "vehicle_identity_artwork_batch", "work_order_activity_read_batch",
         "my_contact_requests", "contact_thread_read", "my_signature_queue", "my_work_orders", "my_identity_read",
         "work_order_statement_read", "facility_read", "my_vouches_read", "user_org_relations",
-        // The vehicle screen's Comment summary section: a stable read-only SQL function, never a write.
-        "popup_vehicle_intel",
         // Versioned STABLE profile readers (20261116050000_profile_read_functions_v1.sql).
         // Their _v1 suffix does not match the generic _read classifier.
         "profile_vehicle_relationships_read_v1", "profile_labor_read_v1", "profile_money_read_v1",
@@ -407,6 +405,7 @@ enum FixtureBackend {
     static func respond(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url, url.host == baseURL.host else { return (404, Data()) }
         let path = url.path
+        if path == "/rest/v1/rpc/market_pulse_live_houses" { return LiveBoardScaleFixtures.respondHouses(scenario) }
         if scenario == "listing-venue",
            let key = ProcessInfo.processInfo.environment["NUKE_FIXTURE_LISTING_VENUE"],
            let sample = CardListingVenueFixture(rawValue: key), let response = sample.response(path: path) {
@@ -1093,6 +1092,8 @@ enum FixtureBackend {
     // MARK: Writers (receipt-shaped answers)
 
     private static func writer(_ name: String, _ args: [String: Any]) -> (Int, Data) {
+        if scenario == LiveBoardScaleFixtures.twoHouses, let board = LiveBoardScaleFixtures.respondTwoHouses(name) { return board }
+        if scenario == LiveBoardScaleFixtures.scenario, let board = LiveBoardScaleFixtures.respond(name) { return (200, board) }
         switch name {
         case "disconnect_assistant": return AgentFixtures.disconnect(args)
         case "set_photo_reading": return AgentFixtures.setPhotoReading(args)
@@ -1342,6 +1343,12 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
             return
         }
         let (status, data) = FixtureBackend.respond(request)
+        if request.url?.lastPathComponent == "market_pulse_live_houses",
+           ProcessInfo.processInfo.environment["NUKE_FIXTURE_HOUSES"] == "slow" {
+            // Off the loading thread: a sleep here would hold the first board back too.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [self] in deliver(status: status, data: data) }
+            return
+        }
         if status == -1 {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
