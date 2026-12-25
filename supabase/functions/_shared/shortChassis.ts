@@ -1,9 +1,12 @@
-// A chassis number shorter than 17 characters on a Bonhams lot. vehicles_vin_unique_short_v2 allows one unmerged row per
-// (vin, make), and its refusal names no vehicle, so the lot was posted again on every pass of the walk (553 refused writes in
+// A chassis number shorter than 17 characters, for any writer that would put a lot on the car that already holds the number
+// (extract-bonhams, extract-hagerty-listing). vehicles_vin_unique_short_v2 allows one unmerged row per
+// (vin, make), and its refusal names no vehicle, so a Bonhams lot was posted again on every pass of the walk (553 refused writes in
 // the 24 hours to 2026-12-25 00:30Z). The holder is looked up here; the lot joins it only when year, make and model all agree:
 // two cars can carry one short number, and one number can be two makes' (a car of another make is not a holder at all).
-import { findVinHolder } from "../_shared/vinHolder.ts";
-import { type Identity, identityConflict } from "../_shared/identityMatch.ts";
+import { chassisInTitle } from "./bonhamsChassis.ts";
+import { recordRevision } from "./revision.ts";
+import { findVinHolder, vehicleState } from "./vinHolder.ts";
+import { type Identity, identityConflict } from "./identityMatch.ts";
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
@@ -39,12 +42,11 @@ export function shortChassisConflict(holder: Identity, lot: Identity): string | 
   return modelNames(a).some((w) => names.includes(w)) ? null : `model ${a} vs ${b}`;
 }
 
-/** The title's chassis number goes on after a space ("Chassis no. AR1900C 01713"): what was read is a type prefix, not one car's number. */
+/** The number is only the start of the one the title states ("AR1900C" of "Chassis no. AR1900C 01713"): a type prefix, not one car's number. */
 export function chassisCutShort(title: string | null | undefined, chassis: string | null | undefined): boolean {
-  if (!title || !chassis) return false;
-  const text = title.replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;|\u00a0/gi, " ").toUpperCase();
-  const at = text.indexOf(chassis.toUpperCase());
-  return at >= 0 && /^[\s*]+[A-Z]{0,3}\d[A-Z0-9*./-]*/.test(text.slice(at + chassis.length));
+  const key = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const whole = key((title && chassisInTitle(title)) || ""), read = key(chassis ?? "");
+  return read !== "" && read.length < whole.length && whole.startsWith(read);
 }
 
 /** The one live vehicle of this make that holds the number, or null. Throws on a failed read: "nobody" would post the lot again. */
@@ -65,4 +67,35 @@ export async function shortChassisHolder(db: Db, vin: string, make: string | nul
 export function shortChassisClash(error: { message?: string; details?: string | null } | null | undefined): { make: string | null } | null {
   if (!/vehicles_vin_unique_short/i.test(error?.message ?? "")) return null;
   return { make: error?.details?.match(/\(vin, make\)=\([^,]*, (.*)\) already exists/i)?.[1] ?? null };
+}
+
+/**
+ * The car a lot with a short number joins, or why it does not join the car that holds the number; null when no live car does.
+ * `named` is the vehicle an enforce_vin_uniqueness refusal names: that trigger compares numbers of 11 characters and more
+ * across makes, so the car it names is read and compared too, never taken as the same car.
+ */
+export async function shortChassisJoin(db: Db, lot: Identity & { vin: string }, named?: string | null): Promise<{ id: string; why: string | null } | null> {
+  let holder: Holder | null = null;
+  if (named) {
+    const state = await vehicleState(db, named);
+    if (state.kind === "error") throw new Error(`vehicle check failed: ${state.message}`);
+    if (state.kind !== "live") return null;
+    const { data, error } = await db.from("vehicles").select("id,year,make,model,vin").eq("id", state.id).maybeSingle();
+    if (error) throw new Error(`vehicle check failed: ${error.message}`);
+    holder = data;
+  } else holder = await shortChassisHolder(db, lot.vin, lot.make);
+  return holder ? { id: holder.id, why: shortChassisConflict(holder, lot) } : null;
+}
+
+/**
+ * File a lot kept off the car that holds its number, and return the message the writer throws. Nothing is written to the car. It is
+ * named in the detail only: record_revision_item copies a vehicle_id onto the lot's queue row, where other writers read it as the
+ * lot's own car.
+ */
+export async function refuseShortChassis(db: Db, item: { url: string; raised_by: string; vin: string }, join: { id: string; why: string | null }): Promise<string> {
+  await recordRevision(db, {
+    url: item.url, missing: ["identity_match"], reason: "bad_data", next_action: "relink", raised_by: item.raised_by,
+    detail: { reason: "different_car", detail: join.why, vin: item.vin, vin_held_by_vehicle_id: join.id },
+  });
+  return `identity refused: chassis number ${item.vin} is on vehicle ${join.id}, which is not this lot's car (${join.why})`;
 }

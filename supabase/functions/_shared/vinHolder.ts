@@ -176,11 +176,14 @@ export async function writeWithoutHeldVin<R extends { error: { message?: string 
 /**
  * The other vehicle that keeps this VIN off `vehicleId`'s column, as enforce_vin_uniqueness counts it: any row whose status is
  * not merged, deleted ones and rows without a status included. A live one is named first. Throws on a failed read.
+ * With `make`, a number under 11 characters is blocked only by a row of exactly that make: the trigger leaves those to
+ * vehicles_vin_unique_short_v2, which is unique on (vin, make).
  */
-export async function vinBlocker(db: Db, vehicleId: string, vin: string): Promise<{ id: string; deleted: boolean } | null> {
-  const { data, error } = await db.from('vehicles').select(COLUMNS).eq('vin', vin).neq('id', vehicleId).limit(25);
+export async function vinBlocker(db: Db, vehicleId: string, vin: string, make?: string | null): Promise<{ id: string; deleted: boolean } | null> {
+  const { data, error } = await db.from('vehicles').select(`${COLUMNS},make`).eq('vin', vin).neq('id', vehicleId).limit(25);
   if (error) throw new Error(`vin lookup failed: ${text(error)}`);
-  const rows = ((data ?? []) as Row[]).filter((r) => r.status !== 'merged');
+  const perMake = make !== undefined && vin.trim().length < 11;
+  const rows = ((data ?? []) as (Row & { make?: string | null })[]).filter((r) => r.status !== 'merged' && (!perMake || (!!make && r.make === make)));
   const row = rows.find((r) => !isDeleted(r)) ?? rows[0];
   return row ? { id: row.id, deleted: isDeleted(row) } : null;
 }

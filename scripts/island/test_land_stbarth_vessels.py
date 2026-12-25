@@ -1,7 +1,7 @@
 """What counts as a fix, which fixes of a track land, and what a day was."""
 import unittest
 
-from land_stbarth_vessels import day_rows, merge_days, poll_rows, track_fixes, track_rows
+from land_stbarth_vessels import day_rows, merge_days, poll_rows, track_fixes, track_rows, true_heading
 
 BAY, AWAY = [-62.86, 17.90], [-63.10, 18.03]
 
@@ -18,6 +18,11 @@ class Polls(unittest.TestCase):
         self.assertEqual([v['mmsi'] for v in vessels], [1])
         self.assertEqual((positions[0]['source'], positions[0]['credit']), ('station', 'Credit S'))
         self.assertEqual((positions[0]['lat'], positions[0]['lon']), (17.90, -62.86))
+
+    def test_a_heading_lands_and_the_not_available_code_does_not(self):
+        body = dict(features=[self.feature(heading=274), self.feature(mmsi=2, heading=511), self.feature(mmsi=3)])
+        self.assertEqual([p['heading'] for p in poll_rows(body, 'doc')[1]], [274, None, None])
+        self.assertEqual([true_heading(h) for h in (0, 360, -1)], [0, 0, None])
 
 
 class Tracks(unittest.TestCase):

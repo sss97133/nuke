@@ -3,9 +3,9 @@
 import { flightText } from "../_shared/joopiterLot.ts";
 import { BJ_ORIGIN, docketLotDay, docketLotPrice, docketLotUrl } from "./docketApi.ts";
 
-/** The year of the event a docket URL names (/scottsdale-2004/, /scottsdale-fall-2025/), or null. */
+/** The year of the event a docket URL names, first or last (/scottsdale-fall-2025/, /2026-scottsdale/), or null. */
 export function docketEventYear(url: string): string | null {
-  return url.match(/barrett-jackson\.com\/[a-z-]+-(\d{4})\//i)?.[1] ?? null;
+  return url.match(/barrett-jackson\.com\/(?:[a-z-]+-)?((?:19|20)\d\d)(?:-[a-z-]+)?\/docket\//i)?.[1] ?? null;
 }
 
 interface Result {
@@ -33,7 +33,7 @@ export function capturedSaleDay(html: string, url: string, result: Result, now =
   const year = docketEventYear(url);
   if (!year || result.status !== "Sold" || !result.lot_number || !/^\d+(?:\.\d+)?$/.test(result.lot_number)
     || !result.sale_price) return null;
-  const path = url.match(/^https?:\/\/(?:www\.)?barrett-jackson\.com(\/[a-z-]+-\d{4}\/docket\/vehicle\/[a-z0-9-]+)\/?(?:[?#].*)?$/i)?.[1];
+  const path = url.match(/^https?:\/\/(?:www\.)?barrett-jackson\.com(\/[a-z0-9-]+\/docket\/vehicle\/[a-z0-9-]+)\/?(?:[?#].*)?$/i)?.[1];
   if (!path) return null;
 
   let found: string | null = null;

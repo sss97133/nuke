@@ -110,7 +110,7 @@ CREATE FUNCTION pg_temp.meta() RETURNS text LANGUAGE sql AS $$
   WHERE oid = 'public.get_vehicle_specs(uuid[],boolean,jsonb)'::regprocedure $$;
 
 CREATE TEMP TABLE before AS SELECT pg_temp.specs() r, pg_temp.specs('{"limit":3}') p, pg_temp.meta() m;
-SELECT pg_temp.ok('before: phone numbers and an email show', r::text ~ '555' AND r::text ~ 'seller@') FROM before;
+SELECT pg_temp.ok('before: phone numbers and an email show', r::text ~ '555\D{0,2}01\d\d' AND r::text ~ 'seller@') FROM before;
 SELECT pg_temp.ok('the fixture has ten claims and one listing', jsonb_array_length(r->'typed_claims') = 10
   AND jsonb_array_length(r#>'{native_listing_history,entries}') = 1) FROM before;
 
@@ -135,7 +135,8 @@ SET ROLE anon;
 SELECT r AS anon_answer FROM public.get_vehicle_specs('{10000000-0000-4000-8000-000000000001}'::uuid[], true, '{}') r \gset
 RESET ROLE;
 SELECT pg_temp.ok('a signed-out visitor gets the same redacted answer', :'anon_answer'::jsonb = r) FROM after;
-SELECT pg_temp.ok('no contact detail is left outside the listing link', regexp_replace(r::text, 'https?://[^"]+', '', 'g') !~ '555|seller@') FROM after;
+-- The whole number, not 555 alone: a random id or a clock can hold those three digits.
+SELECT pg_temp.ok('no contact detail is left outside the listing link', regexp_replace(r::text, 'https?://[^"]+', '', 'g') !~ '555\D{0,2}01\d\d|seller@') FROM after;
 SELECT pg_temp.ok('ordinary words, a year, a mileage, a link, option codes and the listing history are untouched',
   (SELECT bool_and(pg_temp.claim(a.r, k) = pg_temp.claim(b.r, k)) FROM unnest(ARRAY['vin', 'year', 'body_style', 'transmission_type', 'image_spid_rpo_codes']) k)
   AND a.r->'native_listing_history' = b.r->'native_listing_history' AND pg_temp.claim(a.r, 'mileage_miles')->'value' = '45000') FROM after a, before b;
