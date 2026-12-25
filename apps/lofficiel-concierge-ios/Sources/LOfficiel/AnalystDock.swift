@@ -143,9 +143,11 @@ struct AnalystDock: View {
     @ObservedObject var model: ReaderModel
     @Environment(\.dynamicTypeSize) private var type
     private var route:DockRoute { model.route }
-    /// Opens the NATIVE boutique (orgId, name) — never Safari (L1). Bubbled to
+    /// Opens a catalogue (its id, the shop's name) — never Safari (L1). Bubbled to
     /// ReaderView, which presents the full-screen storefront.
     var onOpenBoutique: (String, String) -> Void = { _, _ in }
+    @Environment(GuideStore.self) private var guide: GuideStore?
+    @State private var shopPlace: IslandPlace?
 
     @State private var expanded = false            // de-slop disclosure
     private var entity:MagazineService.EntitySummary? { model.summaries[route.key] }
@@ -256,6 +258,7 @@ struct AnalystDock: View {
         .frame(maxWidth:.infinity,alignment:.leading)
         .padding(.top,12)
         .padding(.bottom,16)
+        .modifier(ShopPlace(place:$shopPlace))
         // The advertiser's depth is loaded AT REST so the badges can state their
         // counts before the tap (click-anxiety-and-trust.md §IV Depth Indication).
         .task(id: currentAdBrand) {
@@ -391,7 +394,7 @@ struct AnalystDock: View {
                         onPhoto: { model.jump(to:photo,single:true) },
                         onBrand: { openEntity("brand",c.brand) },
                         onEnquire: { go(.inquiry(kind:"piece",subject:pieceSubject(c),page:c.printedPage,context:pieceContext(c))) },
-                        onShop: { onOpenBoutique($0.orgId,c.brand ?? "The boutique") })
+                        onShop: { link in if let door = door(link.orgId,holdsPiece:true) { open(door,c.brand ?? "The boutique") } })
         case .inquiry(let kind,let subject,let page,let context):
             InquiryForm(subjectKind:kind,subject:subject,slug:issue.slug,page:page ?? model.spreadPages.first ?? model.page,context:context)
         }
@@ -673,30 +676,7 @@ struct AnalystDock: View {
                 depthBadge("ad:shop", "Where to shop it",
                            depth: "\(s.stockists.count) \(s.stockists.count == 1 ? "boutique" : "boutiques")") {
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(s.stockists, id: \.boutique) { st in
-                            Button {
-                                Haptics.select()
-                                if let id = st.orgId { onOpenBoutique(id, st.boutique) }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Text(st.boutique).font(.avenir(12, .medium)).foregroundStyle(Color.roomInk)
-                                    if let lvl = st.level, !lvl.isEmpty {
-                                        Text(lvl.uppercased()).font(.avenir(8, .semibold)).kerning(0.8)
-                                            .foregroundStyle(Color.roomInkFaint)
-                                    }
-                                    Spacer(minLength: 6)
-                                    if st.inventory > 0 {
-                                        Text("\(st.inventory) pieces")
-                                            .font(.avenir(10)).monospacedDigit()
-                                            .foregroundStyle(Color.roomInkFaint)
-                                    }
-                                }
-                                .frame(minHeight: 44)                        // HIG 44pt floor
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(st.orgId == nil)
-                        }
+                        ForEach(s.stockists, id: \.boutique) { shopRow($0, house: name) }
                     }
                 }
             }
@@ -879,7 +859,7 @@ struct AnalystDock: View {
                         }
                     }
                 }
-                if !e.stockists.isEmpty { section("Shop it in St Barth") { stockistCards(e.stockists) } }
+                if !e.stockists.isEmpty { section("Shop it in St Barth") { stockistCards(e.stockists, house: e.name) } }
             }
             if let e = entity, !e.alongside.isEmpty {
                 section("Appears alongside") {
@@ -1061,23 +1041,70 @@ struct AnalystDock: View {
         .accessibilityIdentifier("reader.feature.\(book.slug).\(f.pageStart)")
     }
 
-    /// `ask` offers the house where the page has no Ask of its own.
-    private func stockistCards(_ list: [MagazineService.EntitySummary.Stockist], ask: Bool = false) -> some View {
-        VStack(spacing: 8) { ForEach(list) { s in stockistCard(s, ask: ask) } }
+    private func door(_ org: String?, holdsPiece: Bool = false) -> ShopDoor? {
+        ShopDoor.of(org, holdsPiece: holdsPiece, places: guide != nil)
     }
-    private func stockistCard(_ s: MagazineService.EntitySummary.Stockist, ask: Bool) -> some View {
+    private func open(_ door: ShopDoor, _ name: String) {
+        Haptics.select()
+        switch door {
+        case .catalogue(let shelf): onOpenBoutique(shelf, name)
+        case .place(let place): shopPlace = place
+        }
+    }
+
+    /// `inventory` counts the pieces of one house in the shop, never all it sells, so the count names the house.
+    private func pieces(_ s: MagazineService.EntitySummary.Stockist, of house: String?) -> String? {
+        guard let house, s.inventory > 0 else { return nil }
+        return "\(s.inventory) \(house) \(s.inventory == 1 ? "piece" : "pieces")"
+    }
+
+    /// A shop on the advertiser's page.
+    @ViewBuilder
+    private func shopRow(_ s: MagazineService.EntitySummary.Stockist, house: String) -> some View {
+        if let door = door(s.orgId) {
+            Button { open(door, s.boutique) } label: { shopLine(s, house: house, opens: true) }
+                .buttonStyle(.plain).accessibilityIdentifier("shop.row.\(s.boutique)")
+        } else {
+            shopLine(s, house: house, opens: false)
+        }
+    }
+    private func shopLine(_ s: MagazineService.EntitySummary.Stockist, house: String, opens: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(s.boutique).font(.avenir(12, .medium)).foregroundStyle(Color.roomInk)
+                .accessibilityIdentifier("shop.row.\(s.boutique)")
+            Text(s.levelLabel.uppercased()).font(.avenir(8, .semibold)).kerning(0.8)
+                .foregroundStyle(Color.roomInkFaint)
+            Spacer(minLength: 6)
+            if let count = pieces(s, of: house) {
+                Text(count).font(.avenir(10)).monospacedDigit().foregroundStyle(Color.roomInkFaint)
+            }
+            if opens {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color.roomInkFaint).accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 44)                        // HIG 44pt floor
+        .contentShape(Rectangle())
+    }
+
+    /// `house` names the brand the pieces are counted for. `ask` offers the house where the page has no Ask of its own.
+    private func stockistCards(_ list: [MagazineService.EntitySummary.Stockist], house: String? = nil, ask: Bool = false) -> some View {
+        VStack(spacing: 8) { ForEach(list) { s in stockistCard(s, house: house, ask: ask) } }
+    }
+    private func stockistCard(_ s: MagazineService.EntitySummary.Stockist, house: String?, ask: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(s.boutique).font(.didot(18)).foregroundStyle(Color.roomInk)
-            Text((s.levelLabel + (s.inventory > 0 ? " · \(s.inventory) pieces" : " · No online catalogue yet")).uppercased())
+            Text([s.levelLabel, pieces(s, of: house)].compactMap { $0 }.joined(separator: " · ").uppercased())
                 .font(.avenir(9, .medium)).kerning(1).foregroundStyle(Color.roomInkFaint)
-            if s.shoppable, let org = s.orgId {
-                Button { Haptics.select(); onOpenBoutique(org, s.boutique) } label: {
-                    Text("Browse the boutique").font(.avenir(10, .semibold)).kerning(0.8)
+            if let door = door(s.orgId) {
+                Button { open(door, s.boutique) } label: {
+                    Text(door.label).font(.avenir(10, .semibold)).kerning(0.8)
                         .foregroundStyle(Color.roomBackground)
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .background(Color.roomInk, in: .capsule)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).padding(.top, 2)
+                .buttonStyle(.plain).accessibilityIdentifier("shop.open.\(s.boutique)")
             } else if ask {
                 concierge("Ask the house about \(s.boutique)", kind: "shop", subject: s.boutique, prominence: .secondary,
                           context: s.orgId.map { ["unit": "org:\($0)", "org_id": $0] } ?? [:])

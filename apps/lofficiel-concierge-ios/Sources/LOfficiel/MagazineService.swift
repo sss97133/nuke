@@ -213,7 +213,6 @@ enum MagazineService {
             let level: String?           // "exclusive" (Flagship) | "partner" (Stockist)
             let inventory: Int
             var levelLabel: String { level == "exclusive" ? "Flagship" : "Stockist" }
-            var shoppable: Bool { orgId != nil && inventory > 0 }
         }
     }
 

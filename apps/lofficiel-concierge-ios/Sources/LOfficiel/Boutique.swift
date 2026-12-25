@@ -94,6 +94,66 @@ enum BoutiqueService {
     }
 }
 
+// ─── Where a shop's name leads ───────────────────────────────────────────────
+
+/// Its catalogue, its page on the island, or nil: then the name is text, not a button.
+enum ShopDoor {
+    case catalogue(String), place(IslandPlace)
+
+    var label: String {
+        switch self {
+        case .catalogue: "Browse the boutique"
+        case .place: "Details and map"
+        }
+    }
+
+    /// `holdsPiece`: the caller already shows an item of this shop, so there is a catalogue even if the list was never read.
+    /// `places`: false where no guide stands behind the page for a place page to lead back to.
+    @MainActor static func of(_ org: String?, holdsPiece: Bool = false, places: Bool) -> ShopDoor? {
+        guard let org else { return nil }
+        if let shelf = shelf(org) ?? (holdsPiece ? org : nil) { return .catalogue(shelf) }
+        guard places else { return nil }
+        return IslandLive.shared.places.first { $0.org_id?.lowercased() == org.lowercased() }.map(ShopDoor.place)
+    }
+
+    @MainActor private static func shelf(_ org: String) -> String? {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SHELF"] == org { return org }
+        #endif
+        return Shelves.shared.shelf(org)
+    }
+}
+
+/// A shop's place page over the magazine. What a guest follows from it opens in the guide, so the magazine closes first.
+struct ShopPlace: ViewModifier {
+    @Binding var place: IslandPlace?
+    @Environment(GuideStore.self) private var guide: GuideStore?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @State private var left = false
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $place, onDismiss: leave) { shown in
+            if let guide {
+                NavigationStack {
+                    PlacePage(place: shown).toolbar { ToolbarItem(placement: .cancellationAction) { GuideClose() } }
+                }
+                .environment(guide)
+                .preferredColorScheme(scheme)
+                .onChange(of: guide.path) { left = true; place = nil }
+                .onChange(of: guide.tab) { left = true; place = nil }
+            }
+        }
+    }
+
+    private func leave() {
+        guard left else { return }
+        left = false
+        guide?.sheet = nil
+        dismiss()
+    }
+}
+
 // ─── The storefront ──────────────────────────────────────────────────────────
 
 struct BoutiqueSheet: View {

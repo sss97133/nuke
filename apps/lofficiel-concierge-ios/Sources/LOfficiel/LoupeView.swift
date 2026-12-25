@@ -405,7 +405,7 @@ struct DossierSheet: View {
                 // invisible): a shop's pin opens its NATIVE storefront — the
                 // same BoutiqueSheet the reader dock reaches — full catalog,
                 // paging, IG feed. Menus and services stay inline below.
-                if hasStorefront {
+                if storefront != nil {
                     Section {
                         Button {
                             Haptics.touch(); boutiqueOpen = true
@@ -570,8 +570,10 @@ struct DossierSheet: View {
         // Attached to the stack, not the Form — the Form already owns the
         // provenance sheet (the two-`.sheet`-one-view pitfall, b17).
         .sheet(isPresented: $boutiqueOpen) {
-            BoutiqueSheet(orgId: pin.org_id, fallbackName: pin.displayName) { boutiqueOpen = false }
-                .presentationDetents([.large])
+            if let storefront {
+                BoutiqueSheet(orgId: storefront, fallbackName: pin.displayName) { boutiqueOpen = false }
+                    .presentationDetents([.large])
+            }
         }
         .fullScreenCover(item: $igOpen) { start in
             if let ig { IgFeedPager(feed: ig, start: start) { igOpen = nil } }
@@ -671,8 +673,10 @@ struct DossierSheet: View {
 
     /// A shop with a real catalog gets the native storefront door; menus and
     /// services render inline and don't need one.
-    private var hasStorefront: Bool {
-        (dossier?.products ?? []).contains { $0.kind == "retail_item" || $0.kind == "artwork" }
+    private var storefront: String? {
+        let sells = (dossier?.products ?? []).contains { $0.kind == "retail_item" || $0.kind == "artwork" }
+        guard sells, case .catalogue(let shelf) = ShopDoor.of(pin.org_id, holdsPiece: true, places: false) else { return nil }
+        return shelf
     }
 
     /// Product provenance pages — the mirrored page a product's price/claim was
