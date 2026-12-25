@@ -57,6 +57,11 @@ final class ActorTests: XCTestCase {
         XCTAssertEqual(org.actorRoute?.id, "c433d27e-2159-4f8c-b4ae-32a5e44a77cf")
     }
 
+    func testSearchNeverAsksForAuctionMembersWhileTheirPagesAreHidden() {
+        XCTAssertFalse(Config.enableAuctionPeople)
+        XCTAssertEqual(UniversalSearch.firstPageTypes, ["vehicle", "organization", "user"])
+    }
+
     func testAVehiclesOrganizationsReadAsOneRowEachWithTheVenueSaid() {
         XCTAssertEqual(VehicleActorLinks.line(roles: ["sold_by", "consigner"], type: "dealer"), "Sold and consigned by")
         XCTAssertEqual(VehicleActorLinks.line(roles: ["sold_by"], type: "auction_house"), "Sold on")

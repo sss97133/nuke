@@ -824,7 +824,7 @@ struct VehicleDetailView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if let seller = auction.seller_name, !seller.isEmpty {
                             LabeledContent("Seller") {
-                                if let url = WebLink.url(auction.source_url),
+                                if Config.enableAuctionPeople, let url = WebLink.url(auction.source_url),
                                    url.host?.lowercased().replacingOccurrences(of: "www.", with: "") == "bringatrailer.com" {
                                     NavigationLink(seller) {
                                         MarketSellerView(handle: seller)

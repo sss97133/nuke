@@ -364,6 +364,9 @@ final class MapSearchControlsUITests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 8))
         app.buttons["Area activity"].tap()
         XCTAssertTrue(app.navigationBars["Area activity"].waitForExistence(timeout: 8))
+        // The page counts the area's sellers and never lists who they are.
+        XCTAssertTrue(app.staticTexts["Where they were listed"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Top Bring a Trailer sellers"].exists)
         app.navigationBars["Area activity"].buttons["BackButton"].tap()
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
         app.buttons["map.report.dates"].tap()

@@ -918,8 +918,8 @@ struct NukeCardBadgeView: View {
 
 /// The live strip that composes onto any vehicle card or row: LIVE NOW and the source mark, the current bid
 /// beside its label with the countdown, then comment / view / watcher counts, the as-of clock and evidence ids when
-/// known. With `showsBuyers` (owner surfaces: the profile's Live now and the vehicle page) it adds the
-/// possible-buyers and in-market-buyers lists. The bid stays small, next to "Current bid".
+/// known. With `showsBuyers` (owner surfaces: the profile's Live now and the vehicle page) it adds the comments to
+/// answer and, behind Config.enableAuctionPeople, the two buyer lists. The bid stays small, next to "Current bid".
 struct NukeLiveStrip: View {
     let listing: LiveListing
     var title: String? = nil

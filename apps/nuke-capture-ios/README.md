@@ -533,7 +533,7 @@ UTC days, heat 3–6 at the garage-wide quartiles, `HeatRamp` in `DesignSystem.s
 tokens; the day of the photo on screen is outlined; a failed read says "Timeline unavailable"), the record's span
 and non-zero counts, and the VIN (tap to copy) or "No VIN recorded". The pure rules live in `GarageTimeline.swift`
 and are unit-tested (`GarageCardTests`). A card's menu (long press) holds the car's agent (`vehicle-agent` through
-`AgentChatView`, writes allowed), the log book (`vehicle_statements`; Save calls `record_vehicle_statement` with the
+`AgentChatView`, writes allowed; hidden by `Config.enableAgentChat` until the app asks before sending to Anthropic), the log book (`vehicle_statements`; Save calls `record_vehicle_statement` with the
 web log book's parameters) and Garage details. Merging a duplicate, adding photos and pinch resize stay on the web.
 `my_unorganized_photo_count` (the web's inbox badge, capped at 1,000 and shown as
 "1,000+") leads to `SessionConfirmView`, which reviews only this app's dated uploads; the screen says so.

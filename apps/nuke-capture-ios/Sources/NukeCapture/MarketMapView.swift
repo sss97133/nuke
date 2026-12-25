@@ -1795,40 +1795,42 @@ struct ZIPActivityView: View {
                     Text("A vehicle can be on more than one site. Dates are when an auction closed, not proof of a sale.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                activityCard("Top Bring a Trailer sellers") {
-                    if fold.sellers.isEmpty {
-                        Text(loading ? "Loading sellers…" : failed ? "We couldn't load the sellers." : "No sellers we can match here.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Chart(Array(fold.sellers.prefix(5))) { seller in
-                            BarMark(x: .value("Listings", seller.listings.count), y: .value("Seller", seller.name))
-                                .foregroundStyle(.blue.opacity(0.65))
-                                .annotation(position: .trailing) { Text(seller.listings.count.formatted()).font(.caption.monospacedDigit()) }
+                if Config.enableAuctionPeople {
+                    activityCard("Top Bring a Trailer sellers") {
+                        if fold.sellers.isEmpty {
+                            Text(loading ? "Loading sellers…" : failed ? "We couldn't load the sellers." : "No sellers we can match here.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Chart(Array(fold.sellers.prefix(5))) { seller in
+                                BarMark(x: .value("Listings", seller.listings.count), y: .value("Seller", seller.name))
+                                    .foregroundStyle(.blue.opacity(0.65))
+                                    .annotation(position: .trailing) { Text(seller.listings.count.formatted()).font(.caption.monospacedDigit()) }
+                            }
+                            .chartXAxis(.hidden)
+                            .frame(height: CGFloat(min(fold.sellers.count, 5)) * 32 + 8)
                         }
-                        .chartXAxis(.hidden)
-                        .frame(height: CGFloat(min(fold.sellers.count, 5)) * 32 + 8)
-                    }
-                    if !fold.sellers.isEmpty {
-                      NavigationLink("All sellers") {
-                        List {
-                            ForEach(fold.sellers) { seller in
-                                NavigationLink {
-                                    MarketSellerView(handle: seller.name, area: group.id, areaListings: seller.listings.count)
-                                } label: {
-                                    LabeledContent(seller.name, value: "\(seller.listings.count.formatted()) in ZIP")
+                        if !fold.sellers.isEmpty {
+                          NavigationLink("All sellers") {
+                            List {
+                                ForEach(fold.sellers) { seller in
+                                    NavigationLink {
+                                        MarketSellerView(handle: seller.name, area: group.id, areaListings: seller.listings.count)
+                                    } label: {
+                                        LabeledContent(seller.name, value: "\(seller.listings.count.formatted()) in ZIP")
+                                    }
                                 }
                             }
+                            .navigationTitle("ZIP \(group.id) sellers")
+                          }
                         }
-                        .navigationTitle("ZIP \(group.id) sellers")
-                      }
-                    }
-                    if !loading && !failed {
-                      Text("\(NukeDisplay.count(fold.listingCount, "listing", "listings")) for \(fold.linkedVehicleCount) of \(NukeDisplay.count(group.vehicles.count, "vehicle", "vehicles")). A listing isn't always a sale.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if !loading && !failed && fold.ambiguousSellerCount > 0 {
-                        Text("\(NukeDisplay.count(fold.ambiguousSellerCount, "listing", "listings")) left out: no clear seller.")
+                        if !loading && !failed {
+                          Text("\(NukeDisplay.count(fold.listingCount, "listing", "listings")) for \(fold.linkedVehicleCount) of \(NukeDisplay.count(group.vehicles.count, "vehicle", "vehicles")). A listing isn't always a sale.")
                             .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if !loading && !failed && fold.ambiguousSellerCount > 0 {
+                            Text("\(NukeDisplay.count(fold.ambiguousSellerCount, "listing", "listings")) left out: no clear seller.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 activityCard("Makes") {

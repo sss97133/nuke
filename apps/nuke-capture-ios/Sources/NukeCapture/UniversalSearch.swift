@@ -124,7 +124,8 @@ enum UniversalSearch {
         )
     }
     /// Page one also asks for the actors the door matches by name (organizations and people, first page only).
-    static let firstPageTypes = ["vehicle", "organization", "user", "external_identity"]
+    static let firstPageTypes: [String] = ["vehicle", "organization", "user"]
+        + (Config.enableAuctionPeople ? ["external_identity"] : [])
 
     /// A link or a full VIN, by the door's own test (its detectInputType). Either opens a car Nuke has;
     /// neither can add one, which takes a year, make and model.

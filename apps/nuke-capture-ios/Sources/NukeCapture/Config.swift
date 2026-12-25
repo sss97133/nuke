@@ -183,6 +183,15 @@ enum Config {
     /// photo analysis doesn't use the keys, and `quickbooks-connect` refuses a normal account.
     static let enableWalletAndKeys = false
 
+    /// Questions to the car's agent (`vehicle-agent`, `agent-chat`). Off until the app asks first: the question and
+    /// the car's record go to Anthropic (App Review Guideline 5.1.2(i)).
+    static let enableAgentChat = false
+
+    /// Pages and lists about people known only from auction pages: a member's page (from a car, the map or search),
+    /// the sellers of a ZIP, and the likely buyers under an owner's live listing. Off: they never agreed to it
+    /// (App Review Guideline 5.1.1(viii)).
+    static let enableAuctionPeople = false
+
     /// OAuth callback URL for the ASWebAuthenticationSession providers
     /// (Google, GitHub). The scheme is registered in project.yml's
     /// CFBundleURLTypes; this exact URL must also appear in the Supabase
