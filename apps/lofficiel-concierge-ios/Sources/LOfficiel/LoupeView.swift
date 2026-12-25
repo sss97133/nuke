@@ -239,14 +239,8 @@ struct DossierSheet: View {
                 // never faked for scraped handles (the IG Connect rule) ──
                 if let ig {
                     Section {
-                        HStack {
-                            Text("@\(Self.instagramHandle(ig.handle) ?? ig.handle)")
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text(ig.syncedAgo ?? ig.status)
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
+                        Text("@\(Self.instagramHandle(ig.handle) ?? ig.handle)")
+                            .font(.subheadline.weight(.semibold))
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 3),
                                             GridItem(.flexible(), spacing: 3),
                                             GridItem(.flexible(), spacing: 3)], spacing: 3) {
