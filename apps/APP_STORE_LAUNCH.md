@@ -226,14 +226,9 @@ the following data types and purposes:
 |---|---|---|---|---|
 | Photos or Videos | Yes | Yes | No | App Functionality |
 | Precise Location | Yes | Yes | No | App Functionality |
-| Coarse Location | Yes | Yes | No | App Functionality |
 | Email Address | Yes | Yes | No | App Functionality |
-| Other User Content | Yes | Yes | No | App Functionality |
-| Other Financial Info | Yes | Yes | No | App Functionality |
 | User ID | Yes | Yes | No | App Functionality |
-| Device ID | Yes | Yes | No | App Functionality |
 | Product Interaction | Yes | Yes | No | App Functionality, Product Personalization |
-| Other Diagnostic Data | Yes | Yes | No | App Functionality |
 
 "Do you or your third-party partners use data for tracking?" → **No.**
 There are no ad/analytics SDKs in the app; the only dependency is
