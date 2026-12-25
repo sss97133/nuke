@@ -65,7 +65,7 @@ struct GuideSearch: View {
                             HStack {
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(event.title).font(.didot(23,relativeTo:.title3))
-                                    let when = event.hasBarryPortrait ? "Doors at midnight" : event.programme.start == nil ? "Time to confirm" : event.listedStart
+                                    let when = event.hasBarryPortrait ? "Doors at midnight" : event.programme.start == nil ? "Time unconfirmed" : event.listedStart
                                     Text(IslandDay.label(event.day) + "  ·  " + when + "  ·  " + event.place.name)
                                         .font(.footnote).foregroundStyle(.secondary)
                                     if event.finished(store.now) {
@@ -110,7 +110,7 @@ struct GuideSearch: View {
                     if let result {
                         if result.incomplete {
                             VStack(alignment:.leading,spacing:8) {
-                                Text(result.savedOn != nil ? "Couldn’t refresh the full index." :
+                                Text(result.savedOn != nil ? "Couldn’t refresh the full list." :
                                      result.pages.isEmpty ? "The archive couldn’t be searched." : "Only part of the archive was searched.")
                                 Button("Try again") { attempt += 1 }.buttonStyle(.bordered)
                             }.font(.subheadline).padding(.vertical,12)
@@ -234,7 +234,7 @@ struct GuideLibrary: View {
                                 HStack {
                                     CoverCaption(issue:issue,lead:true)
                                     Spacer()
-                                    Image(systemName:"arrow.up.right")
+                                    Image(systemName:"chevron.right").accessibilityHidden(true)
                                 }
                             }.containerRelativeFrame(.horizontal) { w,_ in min(420,w * (short ? 0.88:0.91)) }
                         }.buttonStyle(.plain).accessibilityIdentifier("issue."+issue.slug)
@@ -277,8 +277,11 @@ struct GuidePlans: View {
     @State private var requests = RequestStore.shared
 
     private var heading: some View {
-        Text("My plans").font(Edition.headline).tracking(-1.3)
-            .accessibilityAddTraits(.isHeader)
+        VStack(alignment:.leading,spacing:4) {
+            Text("My plans").font(Edition.headline).tracking(-1.3)
+                .accessibilityAddTraits(.isHeader)
+            Text("Saved on this phone only.").font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
+        }
     }
 
     private var preferences: some View {
@@ -310,14 +313,14 @@ struct GuidePlans: View {
                         else {
                             VStack(alignment:.leading,spacing:9) {
                                 Text(saved.title).font(.title2)
-                                Text(IslandDay.label(saved.day) + " · No longer listed. Check with the desk.")
+                                Text(IslandDay.label(saved.day) + " · No longer listed. Check with the venue before you go.")
                                 Button("Remove bookmark") { store.removeSaved(saved.id) }
                             }.padding(21)
                         }
                     }
                 }
                 if !store.saved.isEmpty {
-                    Text(requests.requests.isEmpty ? "Saving an idea doesn’t reserve a place." : "Check the inbox for replies to your requests.")
+                    Text(requests.requests.isEmpty ? "Saving an idea doesn’t reserve a place." : "Answers from the house appear under Requests.")
                         .font(.footnote).foregroundStyle(Color.roomInkSoft).padding(.horizontal,Edition.margin).padding(.bottom,14)
                 }
                 if let picks = store.planIdeas {
@@ -329,24 +332,30 @@ struct GuidePlans: View {
                 Button { store.sheet = .consult } label: {
                     HStack {
                         VStack(alignment:.leading,spacing:6) {
-                            Text("Plan a stay").font(.didot(25))
+                            Text("Plan your stay").font(.didot(25))
                             Text(store.currentStay?.caption ?? "Find ideas for your dates").foregroundStyle(.secondary).font(.subheadline)
                         }
                         Spacer()
-                        Image(systemName:"arrow.up.right")
+                        Image(systemName:"chevron.right").accessibilityHidden(true)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("plans.consult")
                 Divider().padding(.horizontal,Edition.margin)
-                Button { store.sheet = .operations } label: {
-                    HStack {
-                        Label("Island data & availability",systemImage:"globe.americas")
-                        Spacer()
-                        Image(systemName:"chevron.right")
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).padding(21).accessibilityIdentifier("guide.operations")
+                row("Villas and tables",.operations).accessibilityIdentifier("guide.operations")
+                Divider().padding(.horizontal,Edition.margin)
+                row("Account",.account).accessibilityIdentifier("plans.account")
             }.padding(.bottom,22)
         }.refreshable { await store.refresh(force:true) }
             .task { await requests.refresh() }
+    }
+
+    private func row(_ title: String,_ sheet: GuideSheet) -> some View {
+        Button { store.sheet = sheet } label: {
+            HStack {
+                Text(title).font(.avenir(17,.medium))
+                Spacer()
+                Image(systemName:"chevron.right").accessibilityHidden(true)
+            }.frame(minHeight:44).padding(.horizontal,21).padding(.vertical,9).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private func savedEvent(_ event: GuideEvent,_ saved: SavedDate) -> some View {
@@ -368,7 +377,7 @@ struct GuidePlans: View {
                         BarryPortrait(image:portrait).frame(width:106)
                         VStack(alignment:.leading,spacing:5) {
                             Text(event.title).font(.didot(34,relativeTo:.title)).tracking(-1)
-                            Text(event.place.name + " · " + event.place.area + " ↗").font(.subheadline.weight(.medium))
+                            Text(event.place.name + " · " + event.place.area).font(.subheadline.weight(.medium))
                             Text("Doors from midnight").font(.subheadline)
                             Text("Set time unconfirmed").font(.subheadline)
                             Text(BarryPortrait.credit).font(.caption2).foregroundStyle(.secondary).padding(.top,3)
@@ -418,7 +427,7 @@ struct GuidePlans: View {
                 } else if event.finished(store.now) { Text("Past event").font(.subheadline) }
                 else if poster == nil {
                     Button { store.follow(.event(event.id,.plans)) } label: {
-                        Label("View details",systemImage:"arrow.up.right").font(.subheadline.weight(.medium))
+                        Text("View details").font(.subheadline.weight(.medium))
                             .frame(minHeight:33)
                     }.buttonStyle(.glass).tint(.primary).padding(.top,5)
                 }

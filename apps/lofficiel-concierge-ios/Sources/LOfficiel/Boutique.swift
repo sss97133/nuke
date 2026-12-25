@@ -2,11 +2,11 @@
 // here, IN the app — never Safari (L1). Reads the live feed
 // GET /api/mag/shop/<orgId>?page=N&type=<optional> (James Perse St Barth =
 // 2,739 products). Didot masthead, category chips, a paginated product grid,
-// and a product detail whose only checkout is the concierge inquiry.
+// and a product detail whose only checkout is a question to the house.
 
 import SwiftUI
 
-struct BoutiqueProduct: Identifiable, Hashable {
+struct BoutiqueProduct: Identifiable, Hashable, Codable {
     let id: String
     let name: String
     let description: String?
@@ -17,9 +17,13 @@ struct BoutiqueProduct: Identifiable, Hashable {
     let colors: [String]
 
     var priceText: String? {
-        guard let p = price, p > 0 else { return nil }
-        let sym = (currency == "USD" || currency == nil) ? "$" : "\(currency!) "
-        return "\(sym)\(Int(p))"
+        guard let price, price > 0, let currency else { return nil }
+        return Self.figure(price, currency)
+    }
+    /// A price as the shop gives it, never rounded.
+    static func figure(_ price: Double, _ currency: String) -> String {
+        (["EUR": "€", "USD": "$", "GBP": "£"][currency] ?? "\(currency) ")
+            + (price == price.rounded() ? String(Int(price)) : String(format: "%.2f", price))
     }
 }
 
@@ -33,8 +37,6 @@ struct IgFeedPost: Identifiable, Hashable {
 
 struct BoutiqueInstagram {
     let handle: String
-    let status: String          // connected | expired — rendered honestly, never faked
-    let syncedAgo: String?
     let posts: [IgFeedPost]
 }
 
@@ -81,15 +83,7 @@ enum BoutiqueService {
                 return IgFeedPost(id: id, url: url, caption: m["caption"] as? String,
                                   dateText: taken.map { out.string(from: $0) }, permalink: m["permalink"] as? String)
             }
-            var ago: String? = nil
-            if let syncedRaw = ig["synced_at"] as? String, let d = df.date(from: syncedRaw) ?? plain.date(from: syncedRaw) {
-                let mins = max(0, Int(Date().timeIntervalSince(d) / 60))
-                ago = mins < 60 ? "synced \(mins)m ago" : mins < 1440 ? "synced \(mins / 60)h ago" : "synced \(mins / 1440)d ago"
-            }
-            if !posts.isEmpty {
-                instagram = BoutiqueInstagram(handle: handle, status: (ig["status"] as? String) ?? "connected",
-                                              syncedAgo: ago, posts: posts)
-            }
+            if !posts.isEmpty { instagram = BoutiqueInstagram(handle: handle, posts: posts) }
         }
         return Page(boutique: (j["boutique"] as? String) ?? "Boutique",
                     total: (j["total"] as? Int) ?? products.count, types: types, products: products,
@@ -106,6 +100,7 @@ struct BoutiqueSheet: View {
 
     @State private var boutique = ""
     @State private var total = 0
+    @State private var everything = 0
     @State private var types: [(type: String, n: Int)] = []
     @State private var products: [BoutiqueProduct] = []
     @State private var selectedType: String?
@@ -142,14 +137,16 @@ struct BoutiqueSheet: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Eyebrow("The boutique · St Barth")
+                Eyebrow(hasPhotos ? "The boutique · St Barth" : "St Barth")
                 Text(boutique.isEmpty ? fallbackName : boutique).font(.didot(28)).foregroundStyle(Color.roomInk)
-                if total > 0 { Text("\(total) pieces").font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint) }
+                if total > 0 { Text("\(total) \(hasPhotos ? "piece" : "item")\(total == 1 ? "" : "s")").font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint) }
             }
             Spacer()
             Button { onClose() } label: {
                 Image(systemName: "xmark").font(.subheadline.weight(.semibold)).foregroundStyle(Color.roomInk)
+                    .frame(width: 44, height: 44, alignment: .trailing).contentShape(Rectangle())
             }
+            .accessibilityLabel("Close")
         }
         .padding(.horizontal, 20).padding(.bottom, 4)
     }
@@ -157,7 +154,7 @@ struct BoutiqueSheet: View {
     private var typeChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip("All", n: total, active: selectedType == nil) { pick(nil) }
+                chip("All", n: everything, active: selectedType == nil) { pick(nil) }
                 ForEach(types, id: \.type) { t in
                     chip(t.type, n: t.n, active: selectedType == t.type) { pick(t.type) }
                 }
@@ -179,22 +176,54 @@ struct BoutiqueSheet: View {
         .buttonStyle(.plain)
     }
 
+    /// The shelf's own sections (a menu's "Entrees", "Desserts"), in the order they first appear.
+    private var sections: [String] {
+        products.reduce(into: []) { found, p in
+            if p.image == nil, !found.contains(p.type ?? "") { found.append(p.type ?? "") }
+        }
+    }
+    private var hasPhotos: Bool { products.isEmpty || products.contains { $0.image != nil } }
+
+    private func opens<Face: View>(_ p: BoutiqueProduct, @ViewBuilder face: () -> Face) -> some View {
+        Button { Haptics.select(); detail = p } label: { face() }.buttonStyle(.plain)
+    }
+
     private var grid: some View {
         ScrollView {
             if let ig { igSection(ig) }
-            LazyVGrid(columns: cols, spacing: 18) {
-                ForEach(products) { p in
-                    Button { Haptics.select(); detail = p } label: { card(p) }.buttonStyle(.plain)
-                        .onAppear { if p.id == products.last?.id { Task { await load(reset: false) } } }
+            let pictured = products.filter { $0.image != nil }
+            if !pictured.isEmpty {
+                LazyVGrid(columns: cols, spacing: 18) {
+                    ForEach(pictured) { p in opens(p) { card(p) } }
+                }
+                .padding(20)
+            }
+            if !sections.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(sections, id: \.self) { section in
+                        if !section.isEmpty { Eyebrow(section).padding(.top, 20).accessibilityAddTraits(.isHeader) }
+                        ForEach(products.filter { $0.image == nil && ($0.type ?? "") == section }) { p in opens(p) { row(p) } }
+                    }
+                }
+                .padding(.horizontal, 20).padding(.bottom, 20)
+            }
+            // The end of the list is on screen: the next page.
+            LazyVStack {
+                if !products.isEmpty && !reachedEnd {
+                    Color.clear.frame(height: 1).id(products.count).onAppear { Task { await load(reset: false) } }
                 }
             }
-            .padding(20)
-            if loadFailed && products.isEmpty && !loading {
+            if products.isEmpty && !loading && reachedEnd {
+                Text("Nothing on this page right now.").font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
+                    .frame(maxWidth: .infinity, minHeight: 160)
+            }
+            if loadFailed && !loading {
                 VStack(spacing: 10) {
-                    Text("The boutique didn't answer.")
+                    Text(products.isEmpty ? "\(fallbackName) didn’t load." : "The rest didn’t load.")
                         .font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
-                    Button { Haptics.touch(); Task { await load(reset: true) } } label: {
+                    Button { Haptics.touch(); Task { await load(reset: products.isEmpty) } } label: {
                         Text("Try again").font(.avenir(13, .semibold)).foregroundStyle(Color.roomRed)
+                            .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -205,18 +234,11 @@ struct BoutiqueSheet: View {
         .scrollIndicators(.hidden)
     }
 
-    /// The org's own Instagram — their physics (square grid, 1pt gutters), our
-    /// provenance (owner-verified line, mirrored media, honest freshness).
+    /// The org's own Instagram: a square grid, 1pt gutters. Each post shows its date when opened.
     private func igSection(_ feed: BoutiqueInstagram) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Eyebrow("On Instagram · @\(feed.handle)")
-                Spacer()
-                Text(feed.status == "connected" ? (feed.syncedAgo ?? "") : "reconnect needed")
-                    .font(.avenir(9, .medium))
-                    .foregroundStyle(feed.status == "connected" ? Color.roomInkFaint : .orange)
-            }
-            .padding(.horizontal, 20)
+            Eyebrow("On Instagram · @\(feed.handle)")
+                .padding(.horizontal, 20)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 1), GridItem(.flexible(), spacing: 1), GridItem(.flexible(), spacing: 1)], spacing: 1) {
                 ForEach(feed.posts) { post in
                     Button { Haptics.select(); igOpen = post } label: {
@@ -230,6 +252,7 @@ struct BoutiqueSheet: View {
                         .clipped()
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Instagram photo" + (post.dateText.map { ", \($0)" } ?? ""))
                 }
             }
             Divider().overlay(Color.roomHairline).padding(.top, 12)
@@ -252,22 +275,46 @@ struct BoutiqueSheet: View {
         }
     }
 
+    /// A dish or a piece the shop shows without a photo.
+    private func row(_ p: BoutiqueProduct) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(p.name).font(.avenir(15, .medium)).foregroundStyle(Color.roomInk)
+                Spacer(minLength: 0)
+                if let price = p.priceText { Text(price).font(.avenir(13, .semibold)).foregroundStyle(Color.roomInkSoft) }
+            }
+            if let d = p.description, !d.isEmpty {
+                Text(d).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).lineLimit(3)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .overlay(alignment: .bottom) { Divider().overlay(Color.roomHairline) }
+        .contentShape(Rectangle())
+    }
+
     private func pick(_ type: String?) {
         guard type != selectedType else { return }
         selectedType = type; products = []; page = 1; reachedEnd = false
         Task { await load(reset: true) }
     }
     private func load(reset: Bool) async {
-        guard !loading, reset || !reachedEnd else { return }
-        loading = true; defer { loading = false }
+        guard reset || (!loading && !reachedEnd) else { return }
+        let type = selectedType
+        loading = true; defer { if type == selectedType { loading = false } }
         let next = reset ? 1 : page + 1
-        guard let result = try? await BoutiqueService.shop(orgId: orgId, page: next, type: selectedType) else {
+        let answer = try? await BoutiqueService.shop(orgId: orgId, page: next, type: type)
+        // Another section was picked while this one was on its way.
+        guard type == selectedType else { return }
+        guard let result = answer else {
             // A blank grid must not be the failure state (audit blocker #10).
             loadFailed = true
             return
         }
         loadFailed = false
         boutique = result.boutique; total = result.total
+        if type == nil { everything = result.total }
         if types.isEmpty { types = result.types }
         if reset { products = result.products; if let feed = result.instagram { ig = feed } } else { products += result.products }
         page = next
@@ -277,47 +324,72 @@ struct BoutiqueSheet: View {
 
 // ─── Product detail — the only checkout is a human ───────────────────────────
 
-private struct BoutiqueProductDetail: View {
+struct BoutiqueProductDetail: View {
     let orgId: String
     let product: BoutiqueProduct
     let boutique: String
+    /// Set when it opens from the Closet: the price is from that day.
+    var savedAt: Date? = nil
+    @ObservedObject private var closet = Closet.shared
     @Environment(\.dismiss) private var dismiss
     @State private var enquiring = false
+
+    /// The exact item, at the price the guest sees.
+    private var item: [String: String] {
+        var item = InquiryForm.item(product.id, shop: orgId, price: product.price, currency: product.currency)
+        item["guide_key"] = "product:\(product.id)"
+        if let savedAt, item["price"] != nil { item["price_seen"] = IslandDay.key(savedAt) }
+        return item
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ZStack {
-                    Color.white
-                    if let img = product.image, let u = URL(string: img) {
+                if let img = product.image, let u = URL(string: img) {
+                    ZStack {
+                        Color.white
                         CachedAsyncImage(url: u) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(Color.roomInkSoft) }
                     }
+                    .frame(height: 320).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline))
                 }
-                .frame(height: 320).clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline))
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(boutique.uppercased()).font(.avenir(10, .semibold)).kerning(1.2).foregroundStyle(Color.roomRed)
                     Text(product.name).font(.didot(24)).tracking(-0.2).foregroundStyle(Color.roomInk)
-                    if let price = product.priceText { Text(price).font(.avenir(15, .medium)).foregroundStyle(Color.roomInk) }
+                    if let price = product.priceText {
+                        Text(price).font(.avenir(15, .medium)).foregroundStyle(Color.roomInk)
+                        if let savedAt {
+                            Text("Price seen \(IslandDay.label(IslandDay.key(savedAt), "d MMMM yyyy"))")
+                                .font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
+                        }
+                    }
                 }
+                .padding(.trailing, product.image == nil ? 52 : 0)   // clear of the close button
                 if let d = product.description, !d.isEmpty {
                     Text(d).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
                 }
                 if enquiring {
-                    InquiryForm(subjectKind: "product", subject: "\(boutique) — \(product.name)", slug: orgId, page: 0)
+                    InquiryForm(subjectKind: "product", subject: "\(boutique) — \(product.name)", slug: orgId, page: 0, context: item,
+                                label: product.image == nil ? "Your request" : "Size, colour, anything else")
                 } else {
                     Button { Haptics.select(); enquiring = true } label: {
-                        Text("Order via concierge").font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
+                        Text(product.image == nil ? "Ask about this" : "Ask about this piece").font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
                             .frame(maxWidth: .infinity, minHeight: 50).background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
                     }
                     .buttonStyle(.plain)
-                    Button { Haptics.commit(); Closet.shared.saveProduct(product, boutique: boutique) } label: {
-                        Label("Save to closet", systemImage: "bookmark").font(.avenir(13, .medium)).foregroundStyle(Color.roomInk)
+                    let saved = closet.saved(product)
+                    Button {
+                        Haptics.commit()
+                        if let saved { closet.remove(saved) } else { closet.saveProduct(product, boutique: boutique, orgId: orgId) }
+                    } label: {
+                        Label(saved == nil ? "Save to closet" : "Saved", systemImage: saved == nil ? "bookmark" : "bookmark.fill")
+                            .font(.avenir(13, .medium)).foregroundStyle(Color.roomInk)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(saved == nil ? "Save to Closet" : "Remove from Closet")
                 }
             }
             .padding(20)
@@ -327,15 +399,16 @@ private struct BoutiqueProductDetail: View {
         .overlay(alignment: .topTrailing) {
             Button { dismiss() } label: {
                 Image(systemName: "xmark").font(.subheadline.weight(.semibold)).foregroundStyle(Color.roomInk)
-                    .padding(10).background(.ultraThinMaterial, in: .circle)
+                    .frame(width: 44, height: 44).background(.ultraThinMaterial, in: .circle)
             }
+            .accessibilityLabel("Close")
             .padding(16)
         }
     }
 }
 
 
-// ─── The feed pager — full-bleed, native paging, the dock, one deliberate exit ↗
+// ─── The feed pager — full-bleed, native paging, one deliberate exit
 
 struct IgFeedPager: View {
     let feed: BoutiqueInstagram
@@ -363,8 +436,9 @@ struct IgFeedPager: View {
             Button { Haptics.select(); onClose() } label: {
                 Image(systemName: "xmark")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    .padding(10).background(.white.opacity(0.15), in: .circle)
+                    .frame(width: 44, height: 44).background(.white.opacity(0.15), in: .circle)
             }
+            .accessibilityLabel("Close")
             .padding(.trailing, 16).padding(.top, 8)
         }
         .statusBarHidden()
@@ -383,11 +457,7 @@ struct IgFeedPager: View {
                 HStack(spacing: 14) {
                     Text("@\(feed.handle)").font(.avenir(10, .semibold))
                     if let d = post.dateText { Text(d).font(.avenir(10, .regular)) }
-                    if let link = post.permalink, let u = URL(string: link) {
-                        Link(destination: u) {
-                            Text("View on Instagram ↗").font(.avenir(10, .semibold))
-                        }
-                    }
+                    if let link = post.permalink { PageLink("View on Instagram", link) }
                     Spacer()
                 }
                 .foregroundStyle(.white.opacity(0.75))

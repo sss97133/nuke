@@ -13,13 +13,14 @@ struct MagazineShelfView: View {
     /// the shelf — a control labelled "p. 6" has to arrive at p. 6.
     var openSlug: String? = nil
     var openPage: Int = 1
+    /// The list the Magazine tab already has, shown until a fresh one arrives.
+    var saved: [MagazineService.Issue] = []
 
     @State private var issues: [MagazineService.Issue] = []
-    @State private var loadError: String?
+    @State private var loadFailed = false
     @State private var reading: MagazineService.Issue?
     @State private var readingPage = 1
     @State private var showCloset = false
-    @State private var showHouse = false
     @StateObject private var closet = Closet.shared
     // The room had NO exit — a fullScreenCover with the nav bar hidden and no
     // dismiss anywhere (nav audit 2026-07-18, trap #1: force-quit required).
@@ -56,23 +57,13 @@ struct MagazineShelfView: View {
                             .foregroundStyle(Color.roomInk)
                             .padding(9)
                             .overlay(Circle().stroke(Color.roomHairline, lineWidth: 1))
+                            .frame(width: 44, height: 44, alignment: .topTrailing)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Close the reading room")
                 }
                 HStack(spacing: 8) {
-                    // The publisher's own profile — the magazine drills to its
-                    // house like any other entity (org-profile doctrine).
-                    Button { Haptics.select(); showHouse = true } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "building.columns").font(.system(size: 12))
-                            Text("The house").font(.avenir(11, .semibold))
-                        }
-                        .foregroundStyle(Color.roomInk)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
                     Button { Haptics.select(); showCloset = true } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "square.grid.2x2").font(.system(size: 12))
@@ -85,6 +76,7 @@ struct MagazineShelfView: View {
                         .foregroundStyle(Color.roomInk)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
+                        .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     Spacer()
@@ -92,13 +84,27 @@ struct MagazineShelfView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal).padding(.top, 8).padding(.bottom, 4)
-            // On the header block, not the ScrollView — it already owns a sheet
-            // (the two-`.sheet`-one-view pitfall).
-            .sheet(isPresented: $showHouse) {
-                DossierSheet(pin: .bare(orgId: Config.houseOrgId, name: Config.houseOrgName))
-            }
 
-            if issues.isEmpty && loadError == nil {
+            if loadFailed && issues.isEmpty {
+                ContentUnavailableView {
+                    Label { Text("Couldn’t load the issues").font(.didot(24)) } icon: { Image(systemName: "book") }
+                } actions: {
+                    Button { Task { await load() } } label: { Text("Try again").font(.avenir(15, .medium)) }
+                        .buttonStyle(.glass)
+                }
+                .frame(minHeight: 320)
+            } else if loadFailed {
+                HStack {
+                    Text("Showing the saved catalogue").foregroundStyle(Color.roomInkSoft)
+                        .accessibilityIdentifier("shelf.saved")
+                    Spacer()
+                    Button("Try again") { Task { await load() } }
+                        .foregroundStyle(Color.roomInk)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                        .accessibilityIdentifier("shelf.retry")
+                }
+                .font(.avenir(13)).buttonStyle(.plain).padding(.horizontal)
+            } else if issues.isEmpty {
                 ProgressView("Opening the reading room…")
                     .font(.avenir(13)).tint(Color.roomInkSoft)
                     .frame(maxWidth: .infinity, minHeight: 320)
@@ -118,9 +124,6 @@ struct MagazineShelfView: View {
                 }
             }
             .padding()
-            if let loadError {
-                Text(loadError).font(.avenir(12)).foregroundStyle(Color.roomRed).padding()
-            }
         }
         .background(Color.roomBackground.ignoresSafeArea())
         .onChange(of: issues.count) { _, n in
@@ -143,8 +146,8 @@ struct MagazineShelfView: View {
             .presentationBackground(.ultraThinMaterial)
         }
         .task {
-            do { issues = try await MagazineService.issues() }
-            catch { loadError = "Could not open the library — \(error.localizedDescription)" }
+            if issues.isEmpty { issues = saved }
+            await load()
             #if DEBUG
             // Screenshot loop: drop straight into the reader on the first book.
             if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SCREEN"] == "reader",
@@ -153,10 +156,19 @@ struct MagazineShelfView: View {
         }
     }
 
+    private func load() async {
+        loadFailed = false
+        let shelf = try? await MagazineService.issues()
+        guard !Task.isCancelled else { return }
+        if let shelf, !shelf.isEmpty { issues = shelf }
+        loadFailed = shelf?.isEmpty ?? true
+    }
+
     @ViewBuilder
     private func cover(_ issue: MagazineService.Issue) -> some View {
         Button {
             Haptics.press()
+            readingPage = 1
             reading = issue
         } label: {
             VStack(alignment: .leading, spacing: 6) {

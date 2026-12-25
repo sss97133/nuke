@@ -20,7 +20,7 @@ extension GuideEvent {
         let readings = nights.filter { n in
             n.date == day && n.shift?.lowercased() == meal && n.matches(place) && n.readToday(now)
         }
-        guard readings.count == 1, readings[0].reading != "Unclear" else { return nil }
+        guard readings.count == 1, readings[0].reading != "Not known" else { return nil }
         return readings[0]
     }
     func mapTime(at now:Date) -> String {
@@ -29,7 +29,7 @@ extension GuideEvent {
             return next.label + " " + next.time
         }
         if phase(now) == .started { return "End unconfirmed" }
-        if programme.start == nil { return "Time to confirm" }
+        if programme.start == nil { return "Time unconfirmed" }
         if festival { return "Party " + hour }
         return listedStart
     }
@@ -73,7 +73,7 @@ struct VenueSources: View {
                     Link(destination:flyer) { Label("Original flyer",systemImage:"doc.richtext") }
                         .accessibilityIdentifier("event.flyer")
                     if let profile = p.host?.profile {
-                        Link("Instagram ↗",destination:profile)
+                        Link("Instagram",destination:profile)
                             .accessibilityIdentifier("event.instagram")
                     }
                 }.font(.subheadline.weight(.medium)).buttonStyle(.glass).tint(.primary).controlSize(.large)
@@ -89,7 +89,7 @@ struct VenueSources: View {
                         Text(petite ? "Check tables at La Petite Plage" : "Check tables at La Table du Guanahani")
                             .fixedSize(horizontal:false,vertical:true)
                         Spacer(minLength:0)
-                        Image(systemName:"arrow.up.right").font(.footnote.weight(.medium))
+                        Image(systemName:"chevron.right").font(.footnote.weight(.medium)).accessibilityHidden(true)
                     }.frame(minHeight:44)
                 }.font(.subheadline.weight(.medium)).accessibilityIdentifier("event.hostTables")
                 Text((petite ? "Choose " : "") + IslandDay.label(event.day,"d MMMM yyyy") + " on SevenRooms. Confirm admission separately.")

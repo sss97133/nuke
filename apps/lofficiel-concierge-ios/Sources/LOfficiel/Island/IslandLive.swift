@@ -15,15 +15,12 @@ import SwiftUI
 
 enum IslandEndpoint {
     static let pins = "v_island_pin"
-    static let feed = "v_island_booking_feed"
-    static let header = "v_island_header"
     static let nights = "v_unit_nights"
     static let rates = "v_unit_rates"
     static let listing = "v_unit_listing"
     static let venueNight = "v_venue_night"
     /// Tonight's events (concierge_pulse is private; this view exposes the event fields only).
     static let pulse = "v_island_tonight"
-    static let bookingHistory = "v_island_booking_feed"
     /// One row: newest timestamp per island ledger. Polled as the change signal
     /// (the island tables are not in the Realtime publication).
     static let changes = "v_island_changes"
@@ -109,46 +106,6 @@ struct PinRow: Codable {
                          area: area, lat: lat, lon: lon, bedrooms: bedrooms,
                          state: PinState(loose: tonight_state), metric: tonight_fill,
                          asOf: LooseDate.parse(as_of), orgId: org_id)
-    }
-}
-
-struct FeedRow: Codable {
-    let event_id: LooseID
-    let unit_id: String
-    let area: String?
-    let bedrooms: Int?
-    let night_start: String?
-    let night_end: String?
-    let nights: Int?
-    let change: String?
-    let value_usd: Double?
-    let value_is_estimate: Bool?
-    let rate_source: String?
-    let observed_at: String?
-
-    var card: BookingCard {
-        BookingCard(id: event_id.value, unitId: unit_id, area: area, bedrooms: bedrooms,
-                    nightStart: LooseDate.parse(night_start), nightEnd: LooseDate.parse(night_end),
-                    nights: nights, valueUSD: value_usd, isEstimate: value_is_estimate ?? true,
-                    observedAt: LooseDate.parse(observed_at), change: change, rateSource: rate_source)
-    }
-}
-
-struct HeaderRow: Codable {
-    let key: String
-    let label: String?
-    let value: Double?
-    let low: Double?
-    let high: Double?
-    let unit: String?
-    let as_of: String?
-    let is_estimate: Bool?
-    let method: String?
-    let source: String?
-
-    var fact: IslandFact {
-        IslandFact(key: key, label: label, value: value, low: low, high: high, unit: unit,
-                   asOf: LooseDate.parse(as_of), isEstimate: is_estimate ?? false, method: method, source: source)
     }
 }
 
@@ -239,10 +196,14 @@ enum IslandREST {
 final class IslandLive {
     static let shared = IslandLive()
 
-    private(set) var pins: [IslandPin] = []
-    private(set) var feed: [BookingCard] = []
-    private(set) var facts: [String: IslandFact] = [:]
-    private(set) var tonight: [TonightEvent] = []
+    private var allPins: [IslandPin] = []
+    /// An event keeps its pin only while it is on tonight's list.
+    var pins: [IslandPin] {
+        let listed = Set(tonight.map { "pulse:\($0.id)" })
+        return allPins.filter { $0.kind != .event || listed.contains($0.id) }
+    }
+    private var pulse: [TonightEvent] = []
+    var tonight: [TonightEvent] { pulse.filter { $0.isTonight(.now) } }
     private(set) var venues: [VenueNight] = []
     /// Yachts whose newest stay here hasn't ended.
     private(set) var vessels: [IslandVessel] = []
@@ -283,16 +244,10 @@ final class IslandLive {
     func loadCached() {
         let t0 = Date()
         if let (d, at) = IslandCache.read("pins"), let rows = try? JSONDecoder().decode([PinRow].self, from: d) {
-            pins = rows.compactMap(\.pin); fetchedAt["pins.cache"] = at
-        }
-        if let (d, _) = IslandCache.read("feed"), let rows = try? JSONDecoder().decode([FeedRow].self, from: d) {
-            feed = rows.map(\.card)
-        }
-        if let (d, _) = IslandCache.read("header"), let rows = try? JSONDecoder().decode([HeaderRow].self, from: d) {
-            facts = Dictionary(rows.map { ($0.key, $0.fact) }, uniquingKeysWith: { a, _ in a })
+            allPins = rows.compactMap(\.pin); fetchedAt["pins.cache"] = at
         }
         if let (d, _) = IslandCache.read("pulse"), let rows = try? JSONDecoder().decode([PulseRow].self, from: d) {
-            tonight = rows.map(\.event)
+            pulse = rows.map(\.event)
         }
         if let (d, _) = IslandCache.read("venues"), let rows = try? JSONDecoder().decode([VenueNightRow].self, from: d) {
             venues = rows.map(\.night)
@@ -302,12 +257,10 @@ final class IslandLive {
 
     func refreshAll() async {
         async let a: Void = refreshPins()
-        async let b: Void = refreshFeed()
-        async let c: Void = refreshHeader()
-        async let d: Void = refreshTonight()
-        async let e: Void = refreshVenues()
-        async let f: Void = refreshPlaces()
-        _ = await (a, b, c, d, e, f)
+        async let b: Void = refreshTonight()
+        async let c: Void = refreshVenues()
+        async let d: Void = refreshPlaces()
+        _ = await (a, b, c, d)
     }
 
     private func fetch<Row: Decodable>(_ name: String, _ path: String, _ q: [URLQueryItem], as: Row.Type) async -> [Row]? {
@@ -333,7 +286,7 @@ final class IslandLive {
             .init(name: "select", value: "unit_id,kind,name,area,lat,lon,bedrooms,tonight_state,tonight_fill,as_of,org_id"),
             .init(name: "limit", value: "5000")], as: PinRow.self) {
             let fresh = rows.compactMap(\.pin)
-            if fresh != pins { pins = fresh }
+            if fresh != allPins { allPins = fresh }
         }
     }
 
@@ -358,29 +311,13 @@ final class IslandLive {
         }
     }
 
-    func refreshFeed() async {
-        if let rows = await fetch("feed", IslandEndpoint.feed, [
-            .init(name: "select", value: "event_id,unit_id,area,bedrooms,night_start,night_end,nights,change,value_usd,value_is_estimate,rate_source,observed_at"),
-            .init(name: "order", value: "observed_at.desc"),
-            .init(name: "limit", value: "60")], as: FeedRow.self) {
-            feed = rows.map(\.card)
-        }
-    }
-
-    func refreshHeader() async {
-        if let rows = await fetch("header", IslandEndpoint.header, [
-            .init(name: "select", value: "*")], as: HeaderRow.self) {
-            facts = Dictionary(rows.map { ($0.key, $0.fact) }, uniquingKeysWith: { a, _ in a })
-        }
-    }
-
     func refreshTonight() async {
         // The view holds tonight's window (running now, starting before 06:00 tomorrow island time).
         if let rows = await fetch("pulse", IslandEndpoint.pulse, [
             .init(name: "select", value: "id,org_id,headline,note,venue,area,starts_at,ends_at,source,fits"),
             .init(name: "order", value: "starts_at.asc"),
             .init(name: "limit", value: "200")], as: PulseRow.self) {
-            tonight = rows.map(\.event)
+            pulse = rows.map(\.event)
         }
     }
 
@@ -425,11 +362,8 @@ final class IslandLive {
         let moved = Set(now.keys.filter { now[$0] != lastChanges[$0] })
         guard !moved.isEmpty else { return }
         lastSignal = .now
-        if moved.contains("booking_event_landed_at") || moved.contains("fact_computed_at") {
-            await refreshFeed(); await refreshHeader()
-        }
-        if moved.contains("calendar_read_fetched_at") { await refreshPins(); await refreshHeader() }
-        if moved.contains("unit_observation_observed_at") { await refreshVenues(); await refreshHeader() }
+        if moved.contains("calendar_read_fetched_at") { await refreshPins() }
+        if moved.contains("unit_observation_observed_at") { await refreshVenues() }
         if moved.contains("pulse_created_at") { await refreshTonight(); await refreshPins() }
     }
 
@@ -477,13 +411,5 @@ final class IslandLive {
             .init(name: "unit_id", value: "eq.\(unit)"),
             .init(name: "limit", value: "1")])
         return try JSONDecoder().decode([ListingRow].self, from: data).first
-    }
-    func history(unit: String) async throws -> [BookingCard] {
-        let data = try await IslandREST.get(IslandEndpoint.bookingHistory, query: [
-            .init(name: "select", value: "event_id,unit_id,area,bedrooms,night_start,night_end,nights,change,value_usd,value_is_estimate,rate_source,observed_at"),
-            .init(name: "unit_id", value: "eq.\(unit)"),
-            .init(name: "order", value: "observed_at.desc"),
-            .init(name: "limit", value: "100")])
-        return try JSONDecoder().decode([FeedRow].self, from: data).map(\.card)
     }
 }

@@ -41,7 +41,7 @@ struct Consultation: View {
         let late = suggestions.today && store.time >= "18:00" && draft.period != "day"
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
-                Text(evening ? (draft.from == store.today ? "Tonight" : "One evening") : "What suits us?")
+                Text(evening ? (draft.from == store.today ? "Tonight" : "One evening") : "Plan your stay")
                     .font(.didot(41)).tracking(-1.3)
                 if evening {
                     Text("Evening starts · " + IslandDay.label(draft.from,"EEEE, d MMM yyyy"))
@@ -150,7 +150,7 @@ struct Consultation: View {
                 } else { store.apply(draft) }
                 showChoices = true
             } label: {
-                Label("See my matches",systemImage:"arrow.right")
+                Text("See my matches")
                     .font(.headline).frame(maxWidth:.infinity,minHeight:34)
             }.buttonStyle(.glassProminent).tint(.roomInk).foregroundStyle(Color.roomBackground)
                 .controlSize(.large).padding(.horizontal,21).padding(.bottom,10)
@@ -164,7 +164,7 @@ struct Consultation: View {
             if let startingWith { compared = [startingWith.id] }
             loaded = true
         }
-        .navigationBarTitleDisplayMode(.inline).navigationTitle("L’Officiel")
+        .navigationBarTitleDisplayMode(.inline).navigationTitle(evening ? "Plan your stay" : "")
         .toolbar {
             ToolbarItem(placement:.cancellationAction) { GuideClose() }
         }
@@ -232,7 +232,7 @@ struct MatchResults: View {
                 }
                 if matches.isEmpty {
                     Eyebrow("Nothing fits all the details")
-                    Text("Try different dates or let the desk check other options. We won’t relax your limits.").font(.body)
+                    Text("Try different dates or fewer choices. We only show what fits.").font(.body)
                 } else {
                     if pick == nil { matchHeader(matches) }
                     ForEach(!comparison.isEmpty ? comparison : all ? fits:Array(unique.prefix(5))) { result in
@@ -243,15 +243,15 @@ struct MatchResults: View {
                     }
                 }
                 NavigationLink { GuideEnquiry(event:nil,brief:brief) } label: {
-                    Label("Ask the desk for advice",systemImage:"bubble.left")
+                    Label("Ask the house for advice",systemImage:"bubble.left")
                         .font(.headline).frame(maxWidth:.infinity,minHeight:34)
                 }.buttonStyle(.glass).controlSize(.large).tint(.primary)
                 Text("Matching uses the selected programme and your choices. The host still needs to confirm space.").font(.footnote).foregroundStyle(.secondary)
             }.padding(21).frame(maxWidth:.infinity,alignment:.leading)
-        }.background(Color.roomBackground).navigationTitle("For your stay").navigationBarTitleDisplayMode(.inline)
+        }.background(Color.roomBackground).navigationTitle("Plan your stay").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
-                    Button("Edit brief") { dismiss() }.accessibilityIdentifier("consult.edit")
+                    Button("Edit choices") { dismiss() }.accessibilityIdentifier("consult.edit")
                 }
             }
             .sheet(isPresented:$choosing) { ComparePicker(selected:$compared, ranked:ranked) }
@@ -271,7 +271,7 @@ struct MatchResults: View {
 
     @ViewBuilder private func matchHeader(_ ranked: [GuideMatch]) -> some View {
         if ranked.allSatisfy({ $0.fit == .outside }) {
-            Text("Neither fits this brief.").font(.didot(27))
+            Text("Neither fits your choices.").font(.didot(27))
         } else if ranked.first?.fit == .check {
             Text("Check before choosing").font(.didot(26))
         } else {
@@ -282,7 +282,7 @@ struct MatchResults: View {
     private func matchRow(_ item: GuideMatch, featured: Bool) -> some View {
         NavigationLink { GuideDetail(id:item.id,brief:brief,source:.matches) } label: {
             VStack(alignment:.leading,spacing:9) {
-                if featured { Eyebrow("Our pick for your brief") } else { Divider() }
+                if featured { Eyebrow("Best match") } else { Divider() }
                 HStack(alignment:.center) {
                     VStack(alignment:.leading,spacing:4) {
                         Text(item.event.title).font(.didot(featured ? 34:25,relativeTo:featured ? .title:.title3))

@@ -492,7 +492,10 @@ struct ReaderView: View {
         switch ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_OPEN"] {
         case "contents": showContents = true
         case "grid": showGrid = true
-        case "boutique": boutique = BoutiqueRef(org: "f39d6996-a6b0-4c9d-80b8-e74b641fcc1c", name: "James Perse St Barth")
+        case "boutique":
+            // LOFFICIEL_DEBUG_SHOP=<org id> opens another shelf, such as one without photos.
+            let shop = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SHOP"]
+            boutique = BoutiqueRef(org: shop ?? "f39d6996-a6b0-4c9d-80b8-e74b641fcc1c", name: shop == nil ? "James Perse St Barth" : "The shop")
         default: break
         }
         // Force a ladder rung so the (un-pinch-able) sim can screenshot each rung.
@@ -653,7 +656,7 @@ struct ReaderView: View {
         switch route {
         case .index(let part): return "Index · " + part.rawValue
         case .entity(let kind,_): return kind == "brand" ? "Brand" : "People"
-        case .inquiry: return "Concierge"
+        case .inquiry: return "Ask the house"
         case .piece: return "Fashion credit"
         case .story: return "Story"
         case .cover: return "Cover"

@@ -26,7 +26,7 @@ struct EventClock: Equatable {
             let base = IslandDay.calendar.startOfDay(for:now)
             let days = IslandDay.calendar.dateComponents([.day],from:base,to:IslandDay.date(event.openingDay) ?? base).day ?? 0
             let when = days > 1 ? "In \(days) days" : days == 1 ? "Tomorrow" : "Today"
-            let qualifier = event.hasBarryPortrait ? "Set time unconfirmed" : "Time to confirm"
+            let qualifier = event.hasBarryPortrait ? "Set time unconfirmed" : "Time unconfirmed"
             return Self(days > 1 ? .later:.verify,days > 1 ? "\(days)d":when,when + " · " + qualifier)
         case .started: return Self(.verify,"Check","Start passed · End unconfirmed")
         case .inWindow:

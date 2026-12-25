@@ -179,8 +179,10 @@ private struct DinnerFold: View {
                     Spacer()
                     if options.count > 1 {
                         Button { choice = options[(index + 1) % options.count].shop } label: {
-                            Text("\(index + 1) / \(options.count) →").font(.subheadline.weight(.medium))
-                                .frame(minWidth: 60, minHeight: 44)
+                            HStack(spacing: 4) {
+                                Text("\(index + 1) of \(options.count)")
+                                Image(systemName: "chevron.right")
+                            }.font(.subheadline.weight(.medium)).frame(minWidth: 60, minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityLabel("Next boutique")
                             .accessibilityValue("\(index + 1) of \(options.count)")
                             .accessibilityIdentifier("beforeDinner.next")
@@ -200,10 +202,10 @@ private struct DinnerFold: View {
                 }.font(.subheadline).accessibilityIdentifier("beforeDinner.cover")
             }
             HStack(spacing: 20) {
-                Link((stop.seasonal ? "Special hours" : stop.hours == nil ? "Check hours" : "Listed hours") + " ↗",
+                Link(stop.seasonal ? "Special hours" : stop.hours == nil ? "Check hours" : "Listed hours",
                      destination: shop.source).frame(minHeight: 44).accessibilityIdentifier("beforeDinner.source")
                 if let url = shop.map(in: guide.area) {
-                    Link("Map search ↗", destination: url).frame(minHeight: 44).accessibilityIdentifier("beforeDinner.map")
+                    Link("Map search", destination: url).frame(minHeight: 44).accessibilityIdentifier("beforeDinner.map")
                 }
             }.font(.subheadline.weight(.medium)).tint(.primary)
             Text((stop.hours.map { $0 + " · " } ?? "") + "Checked " + IslandDay.label(guide.checked, "d MMM") + ". Stock unconfirmed.")

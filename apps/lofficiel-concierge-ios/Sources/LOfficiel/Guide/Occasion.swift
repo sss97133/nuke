@@ -58,7 +58,7 @@ struct CostLine: View {
                 } else if event.place.id == "petite" {
                     Text("Regular menu only. Confirm Festive Week prices, drinks and minimum spend.").font(.footnote).foregroundStyle(.secondary)
                 } else if event.place.id == "barry-roof" {
-                    Text("The linked menu file is dated Nov 2027. Check today’s price with Barry.")
+                    Text("Regular menu. Confirm current prices before ordering.")
                         .font(.footnote).foregroundStyle(.secondary)
                 } else if !compact {
                     Text(price.example ? "Food only. Drinks and extras are separate." :

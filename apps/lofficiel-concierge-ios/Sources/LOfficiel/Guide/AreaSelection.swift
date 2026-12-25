@@ -141,7 +141,7 @@ private struct AreaSheet: View {
                     row(place,count:counts[place.name] ?? 0)
                 }
                 if sorted.isEmpty { Text("No matching area").foregroundStyle(.secondary) }
-                Link("Area centres © OpenStreetMap contributors ↗",destination:URL(string:"https://www.openstreetmap.org/copyright")!)
+                Link("Area centres © OpenStreetMap contributors",destination:URL(string:"https://www.openstreetmap.org/copyright")!)
                     .font(.caption).tint(.secondary)
             }
             .listStyle(.plain).navigationTitle("Areas").navigationBarTitleDisplayMode(.inline)

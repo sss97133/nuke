@@ -1,10 +1,13 @@
 // Requests.swift — the instant commit and its ladder.
 //
-// One tap writes one concierge_inquiries row through the concierge_request RPC
-// (client-made id, so a retry never doubles). The id is remembered on the phone
+// One short form writes one concierge_inquiries row through the concierge_request
+// RPC (client-made id, so a retry never doubles). The id is remembered on the phone
 // before the network call. An uncertain receipt remains available for a
 // same-ID retry. The ladder is read back
 // through concierge_request_status (only this device's rows).
+//
+// Every kind passes one gate first: if the house says it can't take requests, the
+// request stays on the phone. Nothing leaves later unless the guest taps again.
 //
 // Nothing is sent to any supplier and no payment is taken. The house is told by
 // concierge-notify, which sweeps new rows every five minutes.
@@ -27,11 +30,11 @@ enum RequestLadder {
     static func label(_ status: String) -> String {
         switch status {
         case "sending": return "Sending…"
-        case "unsent": return "No receipt yet · Retry"
+        case "unsent": return "Not sent yet"
         case "claimed": return "House in touch"
         case "closed": return "Closed"
         case "closed_no_stock": return "Closed — not available"
-        default: return steps.first { $0.key == status }?.label ?? status.replacingOccurrences(of: "_", with: " ")
+        default: return steps.first { $0.key == status }?.label ?? "With the house"
         }
     }
     /// Index on the ladder (claimed sits with connected).
@@ -40,6 +43,32 @@ enum RequestLadder {
         return steps.firstIndex { $0.key == status }
     }
     static func isClosed(_ status: String) -> Bool { status == "closed" || status == "closed_no_stock" }
+    /// Nothing more will happen, so the guest can ask again.
+    static func isFinished(_ status: String) -> Bool { isClosed(status) || status == "delivered" }
+
+    /// What was asked about, in a guest's word.
+    static func kind(_ r: IslandRequest) -> String {
+        switch r.kind {
+        case "island_consult": return "Advice"
+        case "island_event": return "Event"
+        case "ad", "brand", "piece": return "Magazine"
+        case "product": return "Shop"
+        default: return r.kind.capitalizedFirst
+        }
+    }
+
+    /// "Sun 27 Dec 2026, 5 nights, 2 guests", when the guest gave a date and a party.
+    static func when(_ context: [String: String]) -> String? {
+        guard let from = context["from"], IslandDay.date(from) != nil,
+              let guests = (context["guests"] ?? context["party"]).flatMap({ Int($0) }) else { return nil }
+        var day = IslandDay.label(from, "EEE d MMM yyyy")
+        if let through = context["through"], through != from { day += " to " + IslandDay.label(through, "EEE d MMM yyyy") }
+        if let time = context["time"] { day += " at " + time }
+        var words = [day]
+        if let nights = context["nights"].flatMap({ Int($0) }) { words.append("\(nights) " + (nights == 1 ? "night" : "nights")) }
+        words.append("\(guests) " + (guests == 1 ? "guest" : "guests"))
+        return words.joined(separator: ", ")
+    }
 }
 
 @MainActor
@@ -50,6 +79,11 @@ final class RequestStore {
     private(set) var requests: [IslandRequest] = []
     private(set) var lastRefresh: Date?
     private(set) var refreshError: String?
+    /// What the house last said about taking requests in the app. Every control and form reads this one.
+    private(set) var house: GuideDeskStatus.Answer?
+    private var houseAsked = Date.distantPast
+    /// What to tell the guest about a request that left without a clear receipt.
+    private var unclear: [UUID: String] = [:]
     private let key = "island.requests.v1"
 
     /// The device identity the house already keys requests on.
@@ -76,37 +110,92 @@ final class RequestStore {
         requests.first { ($0.context["guide_key"] ?? $0.context["unit"]) == unitKey && !RequestLadder.isClosed($0.status) }
     }
 
-    /// The instant commit. Remembered first, then sent.
+    /// The one still open, or the last one when all are finished.
+    func latest(for unitKey: String) -> IslandRequest? {
+        let asked = requests.filter { ($0.context["guide_key"] ?? $0.context["unit"]) == unitKey }
+        return asked.first { !RequestLadder.isFinished($0.status) } ?? asked.first
+    }
+
+    // ─── The gate ────────────────────────────────────────────────────────────
+
+    /// Why nothing can leave the phone now.
+    var gateLine: String? {
+        switch house {
+        case .closed: return "The house isn’t taking requests in the app right now."
+        case .offline: return "You’re offline."
+        default: return nil
+        }
+    }
+    /// With the gate shut a form only saves, and its button says so.
+    var saves: Bool { gateLine != nil }
+    var sendLabel: String { saves ? "Save on this phone" : "Send to the house" }
+    /// What every form says before the guest asks.
+    var promise: String {
+        gateLine.map { $0 + " You can save your request here and send it later from Plans, under Requests." }
+            ?? "Tell the house what you’re after. The answer appears in Plans, under Requests, on this phone. No checkout, no obligation."
+    }
+
+    /// A yes or a no is kept for three minutes. Anything less clear is asked again.
     @discardableResult
-    func commit(kind: String, subject: String, context: [String: String], message: String? = nil) async -> IslandRequest {
+    func askHouse(fresh: Bool = false) async -> GuideDeskStatus.Answer {
+        if !fresh, let house, house == .open || house == .closed,
+           Date.now.timeIntervalSince(houseAsked) < 180 { return house }
+        let answer = await GuideDeskStatus.ask()
+        house = answer
+        houseAsked = .now
+        return answer
+    }
+
+    /// Why a request is still on the phone.
+    func unsentLine(_ r: IslandRequest) -> String {
+        if let line = unclear[r.id] { return line }
+        guard let gateLine else { return "Saved on this phone. Tap Try again to send it." }
+        return "Saved on this phone, not sent. " + gateLine + (house == .offline ? " Try again when you have a connection." : "")
+    }
+
+    /// The instant commit. Remembered first, then sent, unless the guest was offered only to save it.
+    @discardableResult
+    func commit(kind: String, subject: String, context: [String: String], message: String? = nil, saving: Bool = false) async -> IslandRequest {
         var subject = subject
         #if DEBUG
         if ProcessInfo.processInfo.environment["LOFFICIEL_UITEST"] == "1" { subject = "TEST (app proof, ignore) — " + subject }
         #endif
         var r = IslandRequest(id: UUID(), kind: kind, subject: subject, context: context,
-                              createdAt: .now, status: "sending")
+                              createdAt: .now, status: saving ? "unsent" : "sending")
         r.pendingMessage = message
         if r.isGuide { r.guideMessage = message }
         requests.insert(r, at: 0)
         persist()
-        r = await send(r, message: message)
-        return r
+        return saving ? r : await send(r, message: message)
     }
 
     func retry(_ r: IslandRequest) async {
-        if r.isGuide, !(await GuideDeskStatus.reachable()) {
-            refreshError = "The L’Officiel inbox is unavailable. This enquiry remains on your phone."
-            return
-        }
         guard let current = requests.first(where:{ $0.id == r.id }), current.status == "unsent" else { return }
-        _ = await send(current, message: current.pendingMessage)
+        _ = await send(current, message: current.pendingMessage, fresh: true)
+    }
+
+    /// Takes a request that never left off the phone. The status is read first: after
+    /// a lost receipt the house may have it, and then it has to stay.
+    func remove(_ r: IslandRequest) async {
+        await refresh()
+        guard refreshError == nil else { unclear[r.id] = refreshError; return }
+        guard requests.first(where: { $0.id == r.id })?.status == "unsent" else { return }
+        requests.removeAll { $0.id == r.id }
+        unclear[r.id] = nil
+        persist()
     }
 
     private struct Row: Decodable { let id: UUID; let status: String }
 
-    private func send(_ r: IslandRequest, message: String?) async -> IslandRequest {
+    private func send(_ r: IslandRequest, message: String?, fresh: Bool = false) async -> IslandRequest {
         var r = r
         r.status = "sending"; replace(r)
+        unclear[r.id] = nil
+        await askHouse(fresh: fresh)
+        guard !saves else { return keep(r) }
+        #if DEBUG
+        if GuideStore.testing { return keep(r) }
+        #endif
         struct Params: Encodable {
             let p_id: UUID; let p_client_id: UUID; let p_subject_kind: String
             let p_subject: String; let p_context: [String: String]; let p_message: String?
@@ -122,14 +211,33 @@ final class RequestStore {
             r.acknowledge(receipt.status)
             Haptics.commit()
         } catch {
-            r.status = "unsent"
-            Haptics.reject()
+            if GuideDeskStatus.noConnection(error) {
+                house = .offline
+            } else if (error as? PostgrestError)?.code == "PT429" {
+                unclear[r.id] = "Saved on this phone, not sent. Too many requests in the last hour. Try again later."
+            } else {
+                unclear[r.id] = "Saved on this phone. The house didn’t confirm it. Try again."
+                let kept = keep(r)
+                // The house can have it although the answer was lost on the way.
+                await refresh()
+                guard let known = requests.first(where: { $0.id == r.id }), known.status != "unsent" else { return kept }
+                unclear[r.id] = nil
+                return known
+            }
+            return keep(r)
         }
         replace(r)
-        if r.status != "requested" && r.status != "unsent" {
+        if r.status != "requested" {
             await refresh()
             return requests.first { $0.id == r.id } ?? r
         }
+        return r
+    }
+
+    private func keep(_ r: IslandRequest) -> IslandRequest {
+        var r = r
+        r.status = "unsent"; replace(r)
+        Haptics.reject()
         return r
     }
 
@@ -160,7 +268,7 @@ final class RequestStore {
             refreshError = nil
             lastRefresh = .now
         } catch {
-            refreshError = "Couldn't reach the house. Your requests are kept on this phone."
+            refreshError = "Couldn’t reach the house. Your requests are kept on this phone."
         }
     }
 }
@@ -182,6 +290,19 @@ extension JSONEncoder {
 
 // ─── The control ────────────────────────────────────────────────────────────
 
+/// What the house has to know first, by what is asked for.
+private enum RequestFacts {
+    case stay, table, day, line
+    init(_ kind: String) {
+        switch kind {
+        case "villa", "hotel": self = .stay
+        case "restaurant": self = .table
+        case "activity", "event": self = .day
+        default: self = .line
+        }
+    }
+}
+
 /// One "Request" control. Shows the live ladder state once committed.
 struct RequestControl: View {
     let kind: String
@@ -189,51 +310,208 @@ struct RequestControl: View {
     let unitKey: String
     var context: [String: String] = [:]
     @State private var store = RequestStore.shared
-    @State private var confirming = false
+    @State private var asking = false
     @State private var openTray = false
 
+    private var again: String { RequestFacts(kind) == .line || kind == "event" ? "Ask again" : "Ask about another date" }
+
     var body: some View {
-        let existing = store.request(for: unitKey)
-        Group {
-            if let r = existing {
-                Button {
-                    if r.status == "unsent" { Task { await store.retry(r) } } else { openTray = true }
-                } label: {
+        let last = store.latest(for: context["guide_key"] ?? unitKey)
+        VStack(alignment: .leading, spacing: 10) {
+            if let last {
+                Button { openTray = true } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: r.status == "unsent" ? "exclamationmark.arrow.circlepath"
-                              : (r.status == "sending" ? "paperplane" : "checkmark.circle.fill"))
-                        Text(RequestLadder.label(r.status))
+                        Image(systemName: last.status == "unsent" ? "exclamationmark.arrow.circlepath"
+                              : (last.status == "sending" ? "paperplane" : "checkmark.circle.fill"))
+                        Text(RequestLadder.label(last.status))
                         Spacer(minLength: 0)
-                        Text(AsOf.relative(r.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(AsOf.relative(last.createdAt)).font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
                     }
-                    .font(.body.weight(.semibold))
+                    .font(.avenir(16, .semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12).padding(.horizontal, 16)
                 }
                 .buttonStyle(.glass)
                 .accessibilityIdentifier("request.status")
-            } else {
-                Button { Haptics.press(); confirming = true } label: {
-                    Label("Request", systemImage: "hand.tap")
-                        .font(.body.weight(.semibold))
+                if last.status == "unsent" { UnsentNote(request: last) }
+            }
+            if last.map({ RequestLadder.isFinished($0.status) }) ?? true {
+                Button { Haptics.press(); asking = true } label: {
+                    Label(last == nil ? "Request" : again, systemImage: "hand.tap")
+                        .font(.avenir(16, .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(Color.lofficielRed)
                 .accessibilityIdentifier("request.commit")
+                if let line = store.gateLine {
+                    Text(line).font(.avenir(14)).foregroundStyle(Color.roomInkSoft)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("request.house")
+                }
             }
         }
-        .confirmationDialog("Request \(subject)?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Send request to the house") {
-                Task { await store.commit(kind: kind, subject: subject, context: context.merging(["unit": unitKey]) { a, _ in a }) }
-            }
-            .accessibilityIdentifier("request.confirm")
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The house gets it now and answers here. Nothing is booked or paid until you confirm with them.")
+        .task { await store.askHouse() }
+        // On the stack, not on the button: the button goes once the request is sent.
+        .sheet(isPresented: $asking) {
+            NavigationStack { RequestForm(kind: kind, subject: subject, unitKey: unitKey, context: context) }
         }
         .sheet(isPresented: $openTray) { NavigationStack { RequestsTray() } }
+    }
+}
+
+/// The few facts the house needs and one line. No contact field: the answer comes back to this phone.
+private struct RequestForm: View {
+    let kind: String
+    let subject: String
+    let unitKey: String
+    let context: [String: String]
+    @State private var from: Date
+    @State private var nights = 7
+    @State private var guests = 2
+    @State private var note = ""
+    @State private var sending = false
+    @State private var sent: UUID?
+    @State private var store = RequestStore.shared
+    @Environment(\.dismiss) private var dismiss
+
+    init(kind: String, subject: String, unitKey: String, context: [String: String]) {
+        self.kind = kind
+        self.subject = subject
+        self.unitKey = unitKey
+        self.context = context
+        let day = context["from"] ?? IslandDay.shift(IslandDay.key(.now), RequestFacts(kind) == .stay ? 7 : 1)
+        _from = State(initialValue: IslandDay.clock(day, "20:00") ?? .now)
+    }
+
+    private var facts: RequestFacts { RequestFacts(kind) }
+    private var line: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        Form {
+            if let asked = store.requests.first(where: { $0.id == sent }) {
+                Section { RequestSummary(request: asked) }
+            } else {
+                Section {
+                    Text(subject).font(.didot(22, relativeTo: .title2))
+                    fields
+                } footer: {
+                    Text(store.promise).font(.avenir(13)).accessibilityIdentifier("request.promise")
+                }
+                Section {
+                    Button { send() } label: {
+                        HStack { Text(store.sendLabel); if sending { Spacer(); ProgressView() } }
+                    }
+                    .disabled(sending || (facts == .line && line.isEmpty))
+                    .accessibilityIdentifier("request.send")
+                }
+            }
+        }
+        .font(.avenir(16)).tint(.roomRed)
+        .environment(\.timeZone, IslandDay.zone)
+        .navigationTitle("Ask the house").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.accessibilityIdentifier("request.close") } }
+        .task { await store.askHouse() }
+    }
+
+    @ViewBuilder private var fields: some View {
+        if facts == .table {
+            DatePicker("Day", selection: $from, in: Date.now..., displayedComponents: .date)
+                .accessibilityIdentifier("request.from")
+            DatePicker("Time", selection: $from, in: Date.now..., displayedComponents: .hourAndMinute)
+                .accessibilityIdentifier("request.time")
+        } else if facts != .line {
+            DatePicker(facts == .stay ? "Arrival" : "Day", selection: $from,
+                       in: IslandDay.calendar.startOfDay(for: .now)..., displayedComponents: .date)
+                .accessibilityIdentifier("request.from")
+        }
+        if facts == .stay {
+            Stepper("Nights   \(nights)", value: $nights, in: 1...60).accessibilityIdentifier("request.nights")
+        }
+        if facts != .line {
+            Stepper("Guests   \(guests)", value: $guests, in: 1...40).accessibilityIdentifier("request.guests")
+        }
+        TextField(facts == .line ? "What are you after, and for when?" : "Anything we should know?", text: $note, axis: .vertical)
+            .lineLimit(2...5)
+            .onChange(of: note) { note = String(note.prefix(600)) }
+            .accessibilityIdentifier("request.note")
+    }
+
+    private func send() {
+        guard !sending else { return }
+        sending = true
+        var asked = ["unit": unitKey]
+        if facts != .line {
+            asked["from"] = IslandDay.key(from)
+            asked["guests"] = String(guests)
+        }
+        if facts == .stay { asked["nights"] = String(nights) }
+        if facts == .table {
+            let time = IslandDay.calendar.dateComponents([.hour, .minute], from: from)
+            asked["time"] = String(format: "%02d:%02d", time.hour ?? 20, time.minute ?? 0)
+        }
+        if !line.isEmpty { asked["note"] = line }
+        // The day goes first: the email to the house shows only the start of the message.
+        let message = [RequestLadder.when(asked).map { $0 + "." }, asked["note"]].compactMap { $0 }.joined(separator: "\n")
+        let saving = store.saves
+        Task {
+            sent = await store.commit(kind: kind, subject: subject, context: context.merging(asked) { _, new in new },
+                                      message: message, saving: saving).id
+            sending = false
+        }
+    }
+}
+
+/// After the tap: what was asked, for when, and where the answer comes.
+struct RequestSummary: View {
+    let request: IslandRequest
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(RequestLadder.label(request.status)).font(.didot(22, relativeTo: .title2))
+                .accessibilityIdentifier("request.result")
+            Text(request.subject).font(.avenir(16, .semibold))
+            RequestWords(request: request)
+            if request.status == "unsent" {
+                UnsentNote(request: request)
+            } else {
+                Text("The answer appears in Plans, under Requests, on this phone.").font(.avenir(14))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 4)
+    }
+}
+
+/// The date, the party, the guest's own line, and when the request was made.
+struct RequestWords: View {
+    let request: IslandRequest
+    var body: some View {
+        if let when = RequestLadder.when(request.context) { Text(when).font(.avenir(15)) }
+        if let note = request.context["note"] { Text(note).font(.avenir(15)).foregroundStyle(Color.roomInkSoft) }
+        Text((request.status == "unsent" ? "Saved " : "Asked ") + AsOf.absolute(request.createdAt))
+            .font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
+    }
+}
+
+/// Why a request is still on the phone. Only a tap here sends it or takes it off.
+struct UnsentNote: View {
+    let request: IslandRequest
+    @State private var store = RequestStore.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(store.unsentLine(request)).font(.avenir(14)).foregroundStyle(Color.roomInkSoft)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("request.unsent")
+            HStack {
+                Button("Try again") { Task { await store.retry(request) } }.tint(.primary)
+                    .accessibilityIdentifier("request.retry")
+                Spacer()
+                Button("Remove", role: .destructive) { Task { await store.remove(request) } }
+                    .accessibilityIdentifier("request.remove")
+            }
+            .font(.avenir(15, .semibold)).buttonStyle(.glass).controlSize(.large)
+        }
     }
 }
 
@@ -249,43 +527,40 @@ struct RequestsTray: View {
         List {
             if store.requests.isEmpty {
                 ContentUnavailableView("Nothing requested yet", systemImage: "hand.tap",
-                                       description: Text("Tap Request on any villa, table, event or berth. It lands here with its status."))
+                                       description: Text("Tap Request on a villa, restaurant, hotel or shop. Your request and its answer appear here."))
             }
             ForEach(store.requests) { r in
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(r.subject).font(.headline)
+                            Text(r.subject).font(.avenir(17, .semibold))
                             Spacer()
-                            Text(r.isGuide ? (r.kind == "island_consult" ? "Advice" : "Event") : r.kind.capitalizedFirst)
-                                .font(.caption).foregroundStyle(.secondary)
+                            Text(RequestLadder.kind(r)).font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
                         }
+                        RequestWords(request: r)
                         LadderView(status: r.status)
                         if let placement = r.placement {
-                            Label(placement, systemImage:"calendar.badge.checkmark").font(.callout)
-                            if r.status == "delivered" { Text("Arrival reported by the desk.").font(.caption) }
+                            Label(placement, systemImage:"calendar.badge.checkmark").font(.avenir(15))
+                            if r.status == "delivered" { Text("Arrival reported by the house.").font(.avenir(12)) }
                         }
                         if let reply = r.houseReply {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(reply).font(.callout)
-                                Text("House · \(AsOf.relative(r.houseReplyAt))").font(.caption2).foregroundStyle(.secondary)
+                                Text(reply).font(.avenir(15))
+                                Text("The house · \(AsOf.relative(r.houseReplyAt))").font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .glassEffect(.regular, in: .rect(cornerRadius: 12))
                         }
-                        HStack {
-                            Text("Created \(AsOf.absolute(r.createdAt))")
-                            Spacer()
-                            if let u = r.serverUpdatedAt { Text("updated \(AsOf.relative(u))") }
+                        if let u = r.serverUpdatedAt {
+                            Text("Updated \(AsOf.relative(u))").font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
                         }
-                        .font(.caption2).foregroundStyle(.secondary)
                         if r.status == "unsent" {
-                            Button("Retry") { Task { await store.retry(r) } }.buttonStyle(.glass)
-                        } else if r.isGuide && r.status != "sending" {
+                            UnsentNote(request: r)
+                        } else if r.isGuide && r.status != "sending" && store.house == .open {
                             NavigationLink {
                                 GuideConversation(request:r)
-                            } label: { Label("Conversation",systemImage:"bubble.left.and.bubble.right") }
+                            } label: { Label("Conversation",systemImage:"bubble.left.and.bubble.right").font(.avenir(16)) }
                         }
                     }
                     .padding(.vertical, 4)
@@ -294,12 +569,12 @@ struct RequestsTray: View {
             if legacyCount > 0 {
                 Section {
                     NavigationLink { RequestsView() } label: {
-                        Label("Earlier trip quotes (\(legacyCount))", systemImage: "clock.arrow.circlepath")
+                        Label("Earlier trip quotes (\(legacyCount))", systemImage: "clock.arrow.circlepath").font(.avenir(16))
                     }
                 }
             }
             if let err = store.refreshError {
-                Section { Text(err).font(.footnote).foregroundStyle(.secondary) }
+                Section { Text(err).font(.avenir(13)).foregroundStyle(Color.roomInkSoft) }
             }
         }
         .navigationTitle("Requests")
@@ -309,8 +584,9 @@ struct RequestsTray: View {
                 Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
             }
         }
+        .task { await store.askHouse() }
         .task { await store.refresh() }
-        .refreshable { await store.refresh() }
+        .refreshable { await store.askHouse(fresh: true); await store.refresh() }
         .onReceive(ticker) { _ in Task { await store.refresh() } }
     }
 }
@@ -330,7 +606,7 @@ struct LadderView: View {
                         .frame(height: 5)
                 }
             }
-            Text(RequestLadder.label(status)).font(.subheadline.weight(.semibold))
+            Text(RequestLadder.label(status)).font(.avenir(15, .semibold))
                 .accessibilityIdentifier("ladder.label")
         }
     }

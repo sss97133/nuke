@@ -38,6 +38,37 @@ final class IslandPlacesTests: XCTestCase {
         capture("page " + name)
     }
 
+    /// Opens the request form on a page and closes it again. The house is closed in these
+    /// tests, so the form may only offer to save. The button is read, never tapped.
+    private func form(on name: String, asks fields: [String], not others: [String]) {
+        launch("search")
+        open(name)
+        let ask = app.buttons["request.commit"].firstMatch
+        reach(ask)
+        XCTAssertTrue(app.staticTexts["request.house"].firstMatch.waitForExistence(timeout: 4))
+        ask.tap()
+        let close = app.buttons["request.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        let all = app.descendants(matching: .any)
+        for id in fields + ["request.note"] { XCTAssertTrue(all[id].firstMatch.exists, id) }
+        for id in others { XCTAssertFalse(all[id].firstMatch.exists, id) }
+        let button = app.buttons["request.send"].firstMatch
+        XCTAssertEqual(button.label, "Save on this phone")
+        XCTAssertEqual(button.isEnabled, !fields.isEmpty)
+        capture("request " + name)
+        close.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 6))
+    }
+
+    func testAHotelAsksForTheStay() {
+        form(on: "Eden Rock", asks: ["request.from", "request.nights", "request.guests"], not: ["request.time"])
+    }
+    func testARestaurantAsksForTheTable() {
+        form(on: "Nikki Beach", asks: ["request.from", "request.time", "request.guests"], not: ["request.nights"])
+    }
+    func testAShopAsksForOneLine() {
+        form(on: "Bulgari", asks: [], not: ["request.from", "request.time", "request.nights", "request.guests"])
+    }
     func testEdenRockHasAPage() { launch("search"); open("Eden Rock") }
     func testBulgariHasAPage() { launch("search"); open("Bulgari") }
     func testNikkiBeachListsItsDates() {
