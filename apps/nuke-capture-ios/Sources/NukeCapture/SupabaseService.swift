@@ -144,6 +144,37 @@ enum SupabaseService {
         try await client.auth.signUp(email: email, password: password)
     }
 
+    /// "Forgot password?": asks for an email with a link to choose a new password on nuke.ag. Not the SDK's
+    /// `resetPasswordForEmail`: that adds a code challenge only this phone could answer, and the link opens in a browser.
+    nonisolated static func passwordResetRequest(email: String) -> URLRequest {
+        var url = URLComponents(url: Config.supabaseURL.appendingPathComponent("auth/v1/recover"), resolvingAgainstBaseURL: false)!
+        // Already encoded: `queryItems` would leave the inner "?" as it is.
+        url.percentEncodedQueryItems = [URLQueryItem(name: "redirect_to", value: "https%3A%2F%2Fnuke.ag%2Freset-password%3Ffrom%3Dapp")]
+        var request = URLRequest(url: url.url!)
+        request.httpMethod = "POST"
+        request.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(["email": email])
+        return request
+    }
+
+    /// Sends it and returns what to tell the person.
+    static func sendPasswordReset(email: String) async -> String {
+        #if DEBUG
+        if FixtureBackend.isActive { return passwordResetNote(status: nil) }   // UI tests never reach production
+        #endif
+        let reply = try? await URLSession.shared.data(for: passwordResetRequest(email: email))
+        return passwordResetNote(status: (reply?.1 as? HTTPURLResponse)?.statusCode)
+    }
+
+    nonisolated static func passwordResetNote(status: Int?) -> String {
+        switch status {
+        case 200?: return "If that address has an account, a reset link is on its way."
+        case 429?: return "Too many links were asked for. Try again in an hour."
+        default: return "The link couldn't be sent. Try again, or write to support@nuke.ag."
+        }
+    }
+
     // ─── Third-party OAuth (Google, GitHub) ──────────────────────────────────
     //
     // supabase-swift's signInWithOAuth(provider:redirectTo:configure:) drives
@@ -802,6 +833,25 @@ enum SupabaseService {
         request.setValue("false", forHTTPHeaderField: "x-upsert")
         request.setValue("3600", forHTTPHeaderField: "cache-control")
         return request
+    }
+}
+
+/// What to say when signing in or an account change fails: plain words and the next step, never the server's own text.
+enum AccountFailure {
+    nonisolated static func text(_ error: Error) -> String {
+        if let code = (error as? AuthError)?.errorCode {
+            switch code {
+            case .invalidCredentials: return "That email and password don't match. Check both and try again."
+            case .userAlreadyExists, .emailExists: return "That email already has an account. Choose Sign In above."
+            case .weakPassword: return "Choose a stronger password, at least 6 characters."
+            case .validationFailed: return "That doesn't look like an email address. Check it and try again."
+            case .overRequestRateLimit: return "Too many tries. Wait a few minutes, then try again."
+            case .userBanned: return "This account is closed. If that's a mistake, write to support@nuke.ag."
+            default: break
+            }
+        }
+        if AppleSignIn.friendlyMessage(for: error) == AppleSignIn.offlineFailure { return AppleSignIn.offlineFailure }
+        return "That didn't work. Try again in a moment, or write to support@nuke.ag."
     }
 }
 

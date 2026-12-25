@@ -2,6 +2,7 @@
 // handling of the full name Apple provides once.
 
 import AuthenticationServices
+import Supabase
 import XCTest
 @testable import NukeCapture
 
@@ -204,5 +205,61 @@ final class AppleSignInMessageTests: XCTestCase {
         XCTAssertEqual(message, AppleSignIn.genericFailure)
         XCTAssertFalse(message?.contains("jwt") ?? true)
         XCTAssertEqual(AppleSignIn.friendlyMessage(for: ASAuthorizationError(.failed)), AppleSignIn.genericFailure)
+    }
+}
+
+final class ForgotPasswordTests: XCTestCase {
+    func testTheLinkOpensInAnyBrowserNotOnlyOnThisPhone() throws {
+        let request = SupabaseService.passwordResetRequest(email: "someone@example.com")
+        let url = try XCTUnwrap(request.url)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(url.path, "/auth/v1/recover")
+        XCTAssertEqual(url.query(percentEncoded: true), "redirect_to=https%3A%2F%2Fnuke.ag%2Freset-password%3Ffrom%3Dapp")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value,
+                       "https://nuke.ag/reset-password?from=app")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "apikey"), Config.supabaseAnonKey)
+        // The address and nothing else: a code challenge would tie the link to this phone.
+        let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+        XCTAssertEqual(body, ["email": "someone@example.com"])
+    }
+
+    func testItSaysALinkIsComingOnlyWhenTheServerSaidYes() {
+        XCTAssertEqual(SupabaseService.passwordResetNote(status: 200),
+                       "If that address has an account, a reset link is on its way.")
+        XCTAssertEqual(SupabaseService.passwordResetNote(status: 429),
+                       "Too many links were asked for. Try again in an hour.")
+        for status in [nil, 204, 400, 403, 422, 500] as [Int?] {
+            XCTAssertEqual(SupabaseService.passwordResetNote(status: status),
+                           "The link couldn't be sent. Try again, or write to support@nuke.ag.")
+        }
+    }
+}
+
+final class AccountFailureTests: XCTestCase {
+    private func refusal(_ code: ErrorCode) throws -> AuthError {
+        let url = try XCTUnwrap(URL(string: "https://example.com"))
+        return .api(message: "raw server text", errorCode: code, underlyingData: Data(),
+                    underlyingResponse: try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil)))
+    }
+
+    func testEachRefusalSaysWhatToDoNext() throws {
+        XCTAssertEqual(AccountFailure.text(try refusal(.invalidCredentials)),
+                       "That email and password don't match. Check both and try again.")
+        XCTAssertEqual(AccountFailure.text(try refusal(.userAlreadyExists)),
+                       "That email already has an account. Choose Sign In above.")
+        XCTAssertEqual(AccountFailure.text(try refusal(.userBanned)),
+                       "This account is closed. If that's a mistake, write to support@nuke.ag.")
+        XCTAssertEqual(AccountFailure.text(AuthError.weakPassword(message: "raw server text", reasons: ["length"])),
+                       "Choose a stronger password, at least 6 characters.")
+    }
+
+    func testOfflineSaysSoAndNothingElseShowsTheRawError() throws {
+        XCTAssertEqual(AccountFailure.text(URLError(.notConnectedToInternet)), AppleSignIn.offlineFailure)
+        let raw = NSError(domain: "PostgREST", code: 7, userInfo: [NSLocalizedDescriptionKey: "raw server text"])
+        for error in [try refusal(.unknown), raw, URLError(.badServerResponse)] as [Error] {
+            XCTAssertEqual(AccountFailure.text(error),
+                           "That didn't work. Try again in a moment, or write to support@nuke.ag.")
+        }
     }
 }

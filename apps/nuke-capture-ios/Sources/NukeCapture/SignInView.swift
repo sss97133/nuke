@@ -112,7 +112,7 @@ struct SignInView: View {
     }
 
     /// Shared runner for the ASWebAuthenticationSession OAuth providers
-    /// (Google, GitHub). Spinner + verbatim error surfacing; a user-canceled
+    /// (Google, GitHub). Spinner + a plain sentence on failure; a user-canceled
     /// web sheet is not an error worth showing. SessionStore flips the root
     /// view on the resulting auth change.
     private func runOAuth(_ action: @escaping () async throws -> Void) {
@@ -124,7 +124,7 @@ struct SignInView: View {
             } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
                 // User dismissed the web sheet — silent, like the Apple cancel.
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = AccountFailure.text(error)
             }
             isWorking = false
         }
@@ -162,6 +162,10 @@ struct EmailSignInView: View {
     @State private var password = ""
     @State private var isWorking = false
     @State private var errorMessage: String?
+    @State private var isSendingReset = false
+    @State private var resetNote: String?
+
+    private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         Form {
@@ -204,7 +208,7 @@ struct EmailSignInView: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
-                .disabled(isWorking || email.isEmpty || password.isEmpty)
+                .disabled(isWorking || address.isEmpty || password.isEmpty)
             } footer: {
                 if mode == .createAccount {
                     VStack(alignment: .leading, spacing: 0) {
@@ -213,7 +217,27 @@ struct EmailSignInView: View {
                     }
                 }
             }
+
+            if mode == .signIn {
+                Section {
+                    Button {
+                        sendReset()
+                    } label: {
+                        if isSendingReset {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                        } else {
+                            Text("Forgot password?")
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .disabled(isWorking || isSendingReset)
+                } footer: {
+                    if let resetNote { Text(resetNote) }
+                }
+            }
         }
+        .onChange(of: mode) { errorMessage = nil }
         .navigationTitle("Email")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -226,16 +250,26 @@ struct EmailSignInView: View {
             do {
                 switch mode {
                 case .signIn:
-                    try await SupabaseService.signIn(email: email, password: password)
+                    try await SupabaseService.signIn(email: address, password: password)
                 case .createAccount:
-                    try await SupabaseService.signUp(email: email, password: password)
+                    try await SupabaseService.signUp(email: address, password: password)
                 }
                 // SessionStore observes authStateChanges — the root view
                 // flips on its own; nothing else to do here.
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = AccountFailure.text(error)
             }
             isWorking = false
+        }
+    }
+
+    private func sendReset() {
+        guard !address.isEmpty else { resetNote = "Type your email above first."; return }
+        isSendingReset = true
+        resetNote = nil
+        Task {
+            resetNote = await SupabaseService.sendPasswordReset(email: address)
+            isSendingReset = false
         }
     }
 }
@@ -493,7 +527,7 @@ struct AccountView: View {
         }
     }
 
-    /// Shared async-action runner: spinner + verbatim error surfacing.
+    /// Shared async-action runner: spinner + a plain sentence on failure.
     private func run(_ action: @escaping () async throws -> Void) {
         isWorking = true
         errorMessage = nil
@@ -502,9 +536,7 @@ struct AccountView: View {
                 try await action()
                 dismiss()
             } catch {
-                // Surfaced verbatim on purpose — if the deletion RPC is
-                // missing server-side, this is where we find out honestly.
-                errorMessage = error.localizedDescription
+                errorMessage = AccountFailure.text(error)
             }
             isWorking = false
         }
