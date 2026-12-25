@@ -483,8 +483,8 @@ struct GuideDetail: View {
                     .accessibilityIdentifier("guide.save."+event.id)
                 if upcoming && brief == nil {
                     Button { store.observe(.compare,event); showConsult = true } label: {
-                        actionTitle("Compare","arrow.left.arrow.right")
-                    }.accessibilityLabel("Compare other dates").accessibilityIdentifier("event.compare")
+                        actionTitle("Plan your stay")
+                    }.accessibilityIdentifier("event.compare")
                 }
                 if request != nil {
                     Button { store.sheet = .inbox } label: {
@@ -507,10 +507,12 @@ struct GuideDetail: View {
         }.padding(.horizontal,16).padding(.vertical,9)
     }
 
-    private func actionTitle(_ title:String,_ symbol:String) -> some View {
+    private func actionTitle(_ title:String,_ symbol:String? = nil) -> some View {
         HStack(spacing:6) {
-            Image(systemName:symbol).imageScale(.medium)
-                .contentTransition(reduceMotion ? .identity:.symbolEffect(.replace))
+            if let symbol {
+                Image(systemName:symbol).imageScale(.medium)
+                    .contentTransition(reduceMotion ? .identity:.symbolEffect(.replace))
+            }
             Text(title).lineLimit(1).minimumScaleFactor(0.82)
         }.frame(maxWidth:.infinity,minHeight:50).contentShape(Capsule())
             .glassEffect(.regular.interactive(),in:Capsule())

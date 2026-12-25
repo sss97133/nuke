@@ -1647,6 +1647,26 @@ final class GuideProofTests: XCTestCase {
         capture("Restored stay")
     }
 
+    func testPlannerHasOneNameAndRunsThroughNewYear() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launch()
+        let entry = app.buttons["guide.consult"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout:6))
+        XCTAssertEqual(entry.label,"Plan your stay")
+        tap("guide.consult")
+        tap("consult.results")
+        let dates = app.staticTexts["match.dates"].firstMatch
+        XCTAssertTrue(dates.waitForExistence(timeout:4))
+        XCTAssertTrue(dates.label.contains("24 Dec") && dates.label.contains("1 Jan"),dates.label)
+        tap("consult.edit")
+        tap("Close")
+        app.tabBars.buttons["Plans"].firstMatch.tap()
+        let planned = app.buttons["plans.consult"].firstMatch
+        XCTAssertTrue(planned.waitForExistence(timeout:4))
+        XCTAssertTrue(planned.label.contains("Plan your stay") && planned.label.contains("1 Jan"),planned.label)
+    }
+
     func testCompareFromEventPreservesSelection() {
         tap("guide.row." + black)
         capture("Compare directly")

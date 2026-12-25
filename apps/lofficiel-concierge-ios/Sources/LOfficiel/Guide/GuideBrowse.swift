@@ -329,11 +329,11 @@ struct GuidePlans: View {
                 Button { store.sheet = .consult } label: {
                     HStack {
                         VStack(alignment:.leading,spacing:6) {
-                            Text("Plan a stay").font(.didot(25))
+                            Text("Plan your stay").font(.didot(25))
                             Text(store.currentStay?.caption ?? "Find ideas for your dates").foregroundStyle(.secondary).font(.subheadline)
                         }
                         Spacer()
-                        Image(systemName:"arrow.up.right")
+                        Image(systemName:"chevron.right").accessibilityHidden(true)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("plans.consult")
                 Divider().padding(.horizontal,Edition.margin)

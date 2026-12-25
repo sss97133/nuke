@@ -542,7 +542,7 @@ struct GuideDayView: View {
 
     private var matchButton: some View {
         Button { store.sheet = store.consultation } label: {
-            Text("Match me").font(.footnote.weight(.semibold))
+            Text("Plan your stay").font(.footnote.weight(.semibold))
                 .fixedSize(horizontal:true,vertical:false).frame(minHeight:44)
                 .contentShape(Rectangle())
         }
@@ -601,7 +601,7 @@ struct GuideDayView: View {
                     if let day = store.firstUpcoming {
                         Button("See " + IslandDay.label(day)) { store.select(day) }.buttonStyle(.glass)
                     }
-                    Button("Ask for ideas") { store.sheet = store.consultation }
+                    Button("Plan your stay") { store.sheet = store.consultation }
                 }.padding(.vertical,22)
             }
             if let edition = store.edition {
@@ -624,11 +624,11 @@ struct GuideDayView: View {
             Button { store.sheet = .consult } label: {
                 HStack {
                     VStack(alignment:.leading,spacing:6) {
-                        Text("What suits us?").font(.didot(28))
-                        Text(store.currentStay?.caption ?? "Compare plans for your stay").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Plan your stay").font(.didot(28))
+                        Text(store.currentStay?.caption ?? "Find ideas for your dates").font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Image(systemName:"arrow.up.right").font(.title3)
+                    Image(systemName:"chevron.right").accessibilityHidden(true)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).padding(.vertical,24).accessibilityIdentifier("guide.stay")
         }.padding(.horizontal,Edition.margin).padding(.bottom,24)
