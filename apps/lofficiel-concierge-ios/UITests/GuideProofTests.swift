@@ -2061,6 +2061,7 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(summary.waitForExistence(timeout:4))
         XCTAssertGreaterThan(summary.frame.minY,app.navigationBars.firstMatch.frame.maxY)
         XCTAssertLessThan(summary.frame.minY,app.frame.midY)
+        XCTAssertTrue(summary.label.hasPrefix("31 Dec"))
         XCTAssertTrue(summary.label.contains("2 guests"))
         capture("Large review")
         tap("enquiry.edit")

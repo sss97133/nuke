@@ -83,11 +83,10 @@ struct GuideEnquiry: View {
         let b = visibleBrief
         var text = [subject]
         if let event {
-            text.append(event.programmeTime)
-            text.append("\(b.people) " + (b.people == 1 ? "guest":"guests"))
+            // The day and the guests lead: the house's email shows only the first 120 characters.
+            text = [b.caption, direct ? "\(event.title) · \(event.place.name)" : subject, event.programmeTime]
         }
         if !direct {
-            if event != nil { text.append(b.caption) }
             if !b.selected.isEmpty { text.append(b.selected.joined(separator:", ")) }
             if b.period != "any" { text.append(b.period == "day" ? "Daytime" : "Evening") }
             if !b.area.isEmpty { text.append(b.area) }
