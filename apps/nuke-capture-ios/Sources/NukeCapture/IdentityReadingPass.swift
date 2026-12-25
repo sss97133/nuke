@@ -20,6 +20,9 @@ struct IdentityReadingPass {
     private(set) var refusals: [String: Int] = [:]
     private(set) var stopped = false
     private var consecutiveFailures = 0
+    /// Whole groups refused in a row with no photo named. Sending those singly learns nothing new.
+    static let maxUnnamedGroups = 3
+    private var unnamedGroups = 0
 
     mutating func record(_ ids: [String], splitRefused: Bool, send: ([String]) async -> Reply) async {
         guard !ids.isEmpty, !stopped else { return }
@@ -27,12 +30,17 @@ struct IdentityReadingPass {
         switch await send(ids) {
         case .retained:
             consecutiveFailures = 0
+            unnamedGroups = 0
             retained.formUnion(ids)
             return
         case .refused(let why, let named):
             consecutiveFailures = 0
             reason = why
             let others = ids.filter { !named.contains($0) }
+            if named.isEmpty, splitRefused, ids.count > 1, unnamedGroups >= Self.maxUnnamedGroups {
+                refusals[reason, default: 0] += ids.count
+                return
+            }
             rest = others.count == ids.count ? ids.map { [$0] } : others.isEmpty ? [] : [others]
         case .failed(let code):
             reason = "http_\(code)"
@@ -50,10 +58,12 @@ struct IdentityReadingPass {
         }
         let held = ids.count - rest.reduce(0) { $0 + $1.count }
         if held > 0 { refusals[reason, default: 0] += held }
+        let before = retained.count
         for part in rest {
             guard !Task.isCancelled else { return }
             await record(part, splitRefused: true, send: send)
         }
+        if rest.count == ids.count { unnamedGroups = retained.count == before ? unnamedGroups + 1 : 0 }
     }
 
     static func reply(_ response: AnyJSON, imageIDs: [String]) -> Reply {

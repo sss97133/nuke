@@ -41,6 +41,7 @@ final class AttributionEngine: ObservableObject {
     /// Uses the existing authenticated candidate writer and its private needs-identifier state.
     var candidateProfiles: CandidateProfileRequesting = DeviceCandidateProfileRequester()
     private var qualifiedFollowupKeys = Set<String>()
+    private var readingPassStopped = false
 
     // ─── DB shapes ───────────────────────────────────────────────────────────
     private struct VehicleRow: Decodable {
@@ -165,16 +166,18 @@ final class AttributionEngine: ObservableObject {
     }
 
     /// The durable upload queue supplies exact sources. Old album reads never qualify as identity reads.
-    func runAcknowledged(sources: [IdentityFollowupSource], ocrBudget: Int) async -> Set<String> {
-        guard let userID = SupabaseService.currentUserId else { return [] }
+    func runAcknowledged(sources: [IdentityFollowupSource], ocrBudget: Int) async -> (completed: Set<String>, stopped: Bool) {
+        guard let userID = SupabaseService.currentUserId else { return ([], true) }
         let own = Array(sources.filter { $0.userID == userID && $0.methodVersion == LibraryIngest.identityMethodVersion }.prefix(200))
-        guard !own.isEmpty, !isRunning else { return [] }
+        guard !own.isEmpty else { return ([], false) }
+        guard !isRunning else { return ([], true) }
         qualifiedFollowupKeys = []
+        readingPassStopped = false
         // The keys are published only by a pass that reached its end, one photo at a time: another
         // photo's refusal or profile retry does not hold back the ones whose reading is retained.
         await run(limit: 500, ocrBudget: ocrBudget, acknowledgedSources: own)
-        guard SupabaseService.currentUserId == userID else { return [] }
-        return qualifiedFollowupKeys
+        guard SupabaseService.currentUserId == userID else { return ([], true) }
+        return (qualifiedFollowupKeys, readingPassStopped)
     }
 
     // ─── Automatic-run gate (foreground + post-sync) ─────────────────────────
@@ -387,6 +390,7 @@ final class AttributionEngine: ObservableObject {
         let receiptPass = await recordIdentitySourcePass(receiptGroups, signals: signals, runID: identityRunID,
             method: method, userId: userId, uploadReceipts: receipts, splitRefused: true)
         guard SupabaseService.currentUserId == userId, !Task.isCancelled else { return false }
+        if receiptPass.stopped { return stopReading(receiptPass, sources: acknowledgedSources.count, userId: userId) }
         // A retained unresolved source/privacy read changes the inspection surface even
         // when no identity is qualified and no photo is filed. Failed/document-only
         // passes never publish this event.
@@ -446,6 +450,7 @@ final class AttributionEngine: ObservableObject {
         if !identityGroups.isEmpty {
             let pass = await recordIdentitySourcePass(identityGroups.map { (anchor: $0.anchorImageID, ids: $0.imageIDs) }, signals: signals,
                 runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts)
+            if pass.stopped { return stopReading(pass, sources: acknowledgedSources.count, userId: userId) }
             retainedIdentityIDs.formUnion(pass.retained)
             // A capture fold asks for a profile only when every one of its readings is retained.
             for group in identityGroups where !pass.retained.isSuperset(of: group.imageIDs) { retryIDs.formUnion(group.imageIDs) }
@@ -464,11 +469,12 @@ final class AttributionEngine: ObservableObject {
                   s.row.is_document != true, s.row.doc_flag != true, s.row.is_sensitive != true else { continue }
             if !retainedIdentityIDs.contains(s.row.id) {
                 guard extraIdentityReceipts < 2 else { retryIDs.insert(s.row.id); continue }
+                extraIdentityReceipts += 1
                 guard await recordIdentitySourcePass([(anchor: s.row.id, ids: [s.row.id])], signals: signals,
                     runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts).retained.contains(s.row.id) else {
                     retryIDs.insert(s.row.id); continue
                 }
-                retainedIdentityIDs.insert(s.row.id); extraIdentityReceipts += 1
+                retainedIdentityIDs.insert(s.row.id)
             }
             let full = (knownVehicles.first { $0.id == vid }?.vin?.count ?? 0) == 17
             let conf = full ? ([0: 0.99, 1: 0.97, 2: 0.93][s.vinDist ?? 0] ?? 0.93)
@@ -717,9 +723,7 @@ final class AttributionEngine: ObservableObject {
             "readings_retained": .integer(receiptPass.retained.count), "readings_held": .integer(unretainedIDs.count),
             "reading_refusals": .object(receiptPass.refusals.mapValues { .integer($0) }),
         ]
-        struct Row: Encodable { let event: String; let props: [String: AnyJSON]; let user_id: String?; let path: String }
-        let row = Row(event: "ios_attribution_pass", props: props, user_id: userId, path: "ios/attribution")
-        Task.detached { try? await SupabaseService.client.from("app_events").insert(row).execute() }
+        Self.reportPass(props, userId: userId)
         retryIDs.subtract(completedIDs)
         qualifiedFollowupKeys = followupKeysByImage.filter { !retryIDs.contains($0.key) }.values.reduce(into: []) { $0.formUnion($1) }
         return retryIDs.isEmpty && unretainedIDs.isEmpty
@@ -850,6 +854,22 @@ final class AttributionEngine: ObservableObject {
     /// check-digit-valid VIN or explicitly labelled classic-serial candidates, local classification,
     /// labels, qualified non-document native OCR, source hash and reading clock leave the phone.
     /// Document OCR and pixels stay local in this path.
+    /// The server is not answering: file nothing and leave every photo queued.
+    private func stopReading(_ pass: IdentityReadingPass, sources: Int, userId: String) -> Bool {
+        readingPassStopped = true
+        lastSummary = "Photo readings could not reach the server; nothing was filed and the photos stay queued."
+        Self.reportPass(["reading_stopped": .bool(true), "followups": .integer(sources),
+            "readings_retained": .integer(pass.retained.count),
+            "reading_refusals": .object(pass.refusals.mapValues { .integer($0) })], userId: userId)
+        return false
+    }
+
+    private static func reportPass(_ props: [String: AnyJSON], userId: String) {
+        struct Row: Encodable { let event: String; let props: [String: AnyJSON]; let user_id: String?; let path: String }
+        let row = Row(event: "ios_attribution_pass", props: props, user_id: userId, path: "ios/attribution")
+        Task.detached { try? await SupabaseService.client.from("app_events").insert(row).execute() }
+    }
+
     /// `splitRefused` is for groups that are only transport: a refused group is resent without the photos
     /// the server named, or one at a time when it named none.
     private func recordIdentitySourcePass(_ groups: [(anchor: String, ids: [String])], signals: [Signal], runID: String,

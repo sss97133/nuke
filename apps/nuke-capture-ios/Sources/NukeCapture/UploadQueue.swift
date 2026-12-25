@@ -770,16 +770,32 @@ final class BackgroundUploader: NSObject, ObservableObject {
         let now = Date()
         if !background, let last = lastIdentityAttempt, now.timeIntervalSince(last) >= 0,
            now.timeIntervalSince(last) < 15 { return false }
-        let sources = state.identityBatch(userID: userID, methodVersion: LibraryIngest.identityMethodVersion, limit: background ? 200 : 2, now: now)
-        guard !sources.isEmpty, persist() else { return false }
         identityRunning = true
-        lastIdentityAttempt = now
         defer { identityRunning = false }
         let mayContinue = {
             SupabaseService.currentUserId == userID && !SyncEngine.shared.isPaused &&
             !Task.isCancelled && !SyncEngine.lowPowerHolds &&
             (background ? !SyncEngine.deviceTooHot : ProcessInfo.processInfo.thermalState == .nominal && UIApplication.shared.applicationState == .active)
         }
+        let finished = await IdentityFollowupTurn.run(limit: background ? 200 : 2, mayContinue: mayContinue, next: { size in
+            let batch = self.state.identityBatch(userID: userID, methodVersion: LibraryIngest.identityMethodVersion, limit: size, now: Date())
+            guard !batch.isEmpty, self.persist() else { return [] }
+            self.lastIdentityAttempt = Date()
+            return batch
+        }, read: { sources in
+            let qualified = await self.recoverPrivacy(sources, userID: userID, background: background, mayContinue: mayContinue)
+            guard mayContinue() else { return ([], true) }
+            return await AttributionEngine.shared.runAcknowledged(sources: qualified, ocrBudget: ocrBudget)
+        }, finish: { completed in
+            self.state.finishIdentity(completed)
+            self.persist()
+        })
+        // A turn that finished nothing leaves the charging job free to run the general read.
+        return finished > 0
+    }
+
+    private func recoverPrivacy(_ sources: [IdentityFollowupSource], userID: String, background: Bool,
+                                mayContinue: @escaping () -> Bool) async -> [IdentityFollowupSource] {
         var qualified: [IdentityFollowupSource] = []
         for source in sources {
             // Historical recovery can have an exact uploaded hash but no privacy witness.
@@ -803,12 +819,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
                 lastError = "Photo source review waits for its exact local original and completed privacy read."
             }
         }
-        guard mayContinue() else { return false }
-        let completed = await AttributionEngine.shared.runAcknowledged(sources: qualified, ocrBudget: ocrBudget)
-        state.finishIdentity(completed)
-        persist()
-        // A turn that finished nothing leaves the charging job free to run the general read.
-        return !completed.isEmpty
+        return qualified
     }
 
     private func publish() {

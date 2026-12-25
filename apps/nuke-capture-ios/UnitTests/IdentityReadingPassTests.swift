@@ -63,6 +63,46 @@ final class IdentityReadingPassTests: XCTestCase {
         XCTAssertEqual(offline.refusals, ["unreachable": 2])
     }
 
+    func testARefusalOfEverythingStopsBeingSentSingly() async {
+        let server = Server(held: Set((0..<60).map(String.init)), names: false)
+        var pass = IdentityReadingPass()
+        for n in stride(from: 0, to: 60, by: 3) { await pass.record([n, n + 1, n + 2].map(String.init), splitRefused: true) { server.send($0) } }
+        XCTAssertEqual(server.calls.count, 3 * 4 + 17)
+        XCTAssertEqual(pass.refusals, ["source_changed_or_unqualified": 60])
+    }
+
+    @MainActor
+    private func turn(photos: Int, limit: Int, read: @escaping (Int, [IdentityFollowupSource]) -> (completed: Set<String>, stopped: Bool),
+                      mayContinue: @escaping (Int) -> Bool = { _ in true }) async -> (left: UploadQueueState, finished: Int, slices: [Int]) {
+        var queue = UploadQueueState(), slices: [Int] = []
+        for n in 0..<photos { queue.enqueueIdentity(.init(assetID: "a\(n)", sha256: "h\(n)", userID: "u", methodVersion: "m")) }
+        let finished = await IdentityFollowupTurn.run(limit: limit, mayContinue: { mayContinue(slices.count) },
+            next: { queue.identityBatch(userID: "u", methodVersion: "m", limit: $0, now: Date()) },
+            read: { slices.append($0.count); return read(slices.count, $0) },
+            finish: { queue.finishIdentity($0) })
+        return (queue, finished, slices)
+    }
+
+    @MainActor
+    func testACutOffTurnKeepsTheSlicesThatFinished() async {
+        let result = await turn(photos: 200, limit: 200, read: { n, slice in n < 3 ? (Set(slice.map(\.key)), false) : ([], false) },
+                                mayContinue: { $0 < 3 })
+        XCTAssertEqual(result.finished, 60)
+        XCTAssertEqual(result.left.identityFollowups?.count, 140)
+        XCTAssertEqual(result.left.identityFollowups?.filter { $0.lastAttemptAt == nil }.count, 110, "photos never reached are not marked tried")
+    }
+
+    @MainActor
+    func testATurnStopsOnAnOutageAndNeverRepeatsAPhoto() async {
+        let outage = await turn(photos: 200, limit: 200, read: { _, _ in ([], true) })
+        XCTAssertEqual(outage.slices, [30])
+        let held = await turn(photos: 40, limit: 200, read: { _, _ in ([], false) })
+        XCTAssertEqual(held.slices.reduce(0, +), 40, "each held photo is read once per turn")
+        XCTAssertEqual(held.left.identityFollowups?.count, 40)
+        let foreground = await turn(photos: 40, limit: 2, read: { _, slice in (Set(slice.map(\.key)), false) })
+        XCTAssertEqual(foreground.slices, [2])
+    }
+
     func testTheReplyNamesOnlyRequestedPhotosAndTheMostExactReason() throws {
         func reply(_ json: String) throws -> IdentityReadingPass.Reply {
             IdentityReadingPass.reply(try JSONDecoder().decode(AnyJSON.self, from: Data(json.utf8)), imageIDs: ["a", "b"])
