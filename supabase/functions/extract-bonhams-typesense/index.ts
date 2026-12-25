@@ -524,10 +524,11 @@ Deno.serve(async (req) => {
       }
       const sum = (k: string) => receipts.reduce((a, r) => a + (Number(r[k]) || 0), 0);
       // The creation fold follows the landing: the house's first two catalogue lines become the party and its claim
-      // (fold_asset_creation_claims, bounded to this run's lots plus a small backlog). Its failure is reported, never swallowed.
+      // (fold_asset_creation_claims: this run's lots first, then up to 400 that still wait). It also runs when a page held
+      // nothing new, or the waiting lots would stand still; with none waiting it reads nothing. Its failure is reported, never swallowed.
       let creation: Record<string, unknown> | null = null;
-      if (assetTypeForDepartment(department) === "artwork" && sum("observations_new") > 0) {
-        const { data: fold, error: foldErr } = await supabase.rpc("fold_asset_creation_claims", { p_source_slug: "bonhams", p_limit: Math.min(sum("observations_new") + 100, 1000) });
+      if (assetTypeForDepartment(department) === "artwork") {
+        const { data: fold, error: foldErr } = await supabase.rpc("fold_asset_creation_claims", { p_source_slug: "bonhams", p_limit: Math.min(sum("observations_new") + 400, 1000) });
         creation = foldErr ? { error: foldErr.message } : (fold as Record<string, unknown>);
         if (foldErr) console.error(`[bonhams-typesense] creation fold failed: ${foldErr.message}`);
       }
