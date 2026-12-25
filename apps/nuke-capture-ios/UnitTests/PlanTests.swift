@@ -40,6 +40,21 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(p.agreeingFields, 2)
     }
 
+    /// Most listed cars have one source for each detail and no VIN: nothing agrees, and no VIN failed.
+    func testIdentityIsLeftOutWhenNothingWasCompared() throws {
+        func plan(vin: String) throws -> WorkPlan {
+            try decode(WorkPlan.self, #"{"schema_version":"buying_plan_v1","identity":{"fields":{"make":{"status":"single_source","values":[]},"vin":{"status":"no_source","values":[]}},"vin_decode":{"state":"\#(vin)"}}}"#)
+        }
+        let full = try decode(WorkPlan.self, PlanFixtures.plan)
+        let absent = try plan(vin: "not_applicable_vin_absent_or_not_17")
+        let undecoded = try plan(vin: "no_cached_decode")
+        let failed = try plan(vin: "error_code_not_success")
+        XCTAssertTrue(WorkPlanEstimateView.checksIdentity(full))
+        XCTAssertFalse(WorkPlanEstimateView.checksIdentity(absent))
+        XCTAssertFalse(WorkPlanEstimateView.checksIdentity(undecoded))
+        XCTAssertTrue(WorkPlanEstimateView.checksIdentity(failed))
+    }
+
     func testClaimsCarrySourceDateAndConfidenceHonestly() throws {
         let p = try decode(WorkPlan.self, PlanFixtures.plan)
         XCTAssertTrue(p.claims[0].isExactQuote)
@@ -74,7 +89,8 @@ final class PlanTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any])
         XCTAssertEqual(((json["p_scope"] as? [String: Any])?["ppi_checklist"] as? [Any])?.count, 3)
         XCTAssertEqual(OrderInspectionSheet.notSaid,
-                       ["No access to the car is granted", "The seller must agree before anyone inspects it", "No payment is made"])
+                       ["No inspector is lined up yet", "No access to the car is granted",
+                        "The seller must agree before anyone inspects it", "No payment is made"])
         let noScope = try decode(WorkPlan.self, #"{"schema_version":"buying_plan_v1","inspection_scope":{"ppi_checklist":[]}}"#)
         XCTAssertNil(PlanReaders.orderParams(vehicleId: "v", plan: noScope))
     }

@@ -125,6 +125,15 @@ enum UniversalSearch {
     }
     /// Page one also asks for the actors the door matches by name (organizations and people, first page only).
     static let firstPageTypes = ["vehicle", "organization", "user", "external_identity"]
+
+    /// A link or a full VIN, by the door's own test (its detectInputType). Either opens a car Nuke has;
+    /// neither can add one, which takes a year, make and model.
+    static func isLinkOrVIN(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["^[A-HJ-NPR-Z0-9]{17}$", "https?://", "^www\\.",
+                "^[a-z0-9-]+\\.(com|org|net|io|co|edu|gov|uk|de|fr|ca|au|us|info|biz|me|tv)\\b"]
+            .contains { text.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+    }
 }
 
 /// The search bar's scopes. The door filters its ranked page by listing state; "All" asks for everything.
@@ -215,5 +224,26 @@ enum VehicleSearchToken: Identifiable, Hashable {
             if out.count >= limit { break }
         }
         return out
+    }
+}
+
+// MARK: A failed read, in the words a guest sees
+
+extension ReadFailure {
+    /// The phone has no connection, as opposed to a server that failed.
+    nonisolated static func isOffline(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(code)
+    }
+
+    /// What went wrong and what to do about it: no codes, and none of the server's own words.
+    nonisolated static func plain(_ error: Error) -> String {
+        if isOffline(error) { return "No connection." }
+        if (error as? URLError)?.code == .timedOut || (error as? PostgrestError)?.code == "57014" {
+            return "Nuke took too long to answer. Try again."
+        }
+        if SupabaseService.isAuthFailure(error) { return "Nuke needs you to sign in again." }
+        if error is DecodingError { return "This needs a newer version of the app." }
+        return "Nuke couldn't answer. Try again."
     }
 }

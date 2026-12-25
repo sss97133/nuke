@@ -2,9 +2,10 @@
 // input and one page"; 2026-12-04: the four-page carousel was rejected). Shown once, before sign-in (WelcomeGate).
 //
 // Behind it is a real lot from the same public reads Explore uses (WelcomePhotos), with its own record on glass:
-// source mark, clock, title, bid. The input takes a listing link or a VIN through the search door the web uses
-// (universal-search detects both) and opens that car's page. Below: Sign in with Apple, Look around (Explore
-// signed out) and email. No marketing copy, no scrim: Apple's glass carries the text over the photo.
+// source mark, title, bid, clock. Tapping it opens that car. The input takes a listing link or a VIN through the
+// search door the web uses (universal-search detects both) and opens that car's page; the line under it says so.
+// Below: Sign in with Apple, Look around (Explore signed out), email and the legal links. No marketing copy, no
+// scrim: Apple's glass carries the text over the photo. With no connection the page is plain gray and says so.
 
 import AuthenticationServices
 import SwiftUI
@@ -14,6 +15,7 @@ enum WelcomeLookup: Equatable {
     case vehicle(String)
     case notFound
     case failed
+    case offline
 
     /// The first vehicle the search door returned (it detects VINs and listing URLs itself), by the same rule
     /// Explore's search uses: a vehicle hit, or a VIN hit whose recorded VIN is exactly what was entered.
@@ -26,16 +28,24 @@ enum WelcomeLookup: Equatable {
     var message: String? {
         switch self {
         case .vehicle: return nil
-        case .notFound: return "That car isn't on Nuke yet. Sign in to add it."
+        case .notFound: return "Not on Nuke yet. Sign in and type its year, make and model."
         case .failed: return "Couldn't search right now. Try again."
+        case .offline: return Self.noConnection
         }
+    }
+
+    static let noConnection = "No connection."
+
+    /// The one line under the input: what the last search said, else that the phone is offline, else what the input opens.
+    static func line(_ last: WelcomeLookup?, offline: Bool) -> String {
+        last?.message ?? (offline ? noConnection : "Opens the car's photos, price and past sales.")
     }
 }
 
 struct WelcomeView: View {
     @AppStorage("exploreMode") private var exploreMode = false
     @AppStorage(WelcomeGate.seenKey) private var welcomeSeen = false
-    /// One real lot behind the page: the open auction ending soonest, else the newest ask.
+    /// One real lot behind the page: the open auction of a road car ending soonest, else the newest ask.
     @StateObject private var photos = WelcomePhotoModel(pages: 1)
     @State private var isWorking = false
     @State private var errorMessage: String?
@@ -43,7 +53,7 @@ struct WelcomeView: View {
     @State private var appleNonce: String?
     @State private var query = ""
     @State private var looking = false
-    @State private var lookupMessage: String?
+    @State private var lookup: WelcomeLookup?
     @State private var openVehicle: WelcomeVehicle?
     @FocusState private var inputFocused: Bool
 
@@ -53,17 +63,24 @@ struct WelcomeView: View {
         NavigationStack {
             ZStack {
                 backdrop
-                VStack(alignment: .leading, spacing: 12) {
-                    wordmark
-                    Spacer(minLength: 0)
-                    if let lot { lotStrip(lot) }
-                    input
-                    signIn
+                GeometryReader { page in
+                    // Scrolls only when large text or the keyboard leaves less room than the page needs.
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            wordmark
+                            Spacer(minLength: 0)
+                            if let lot, let vehicleId = lot.vehicleId { lotStrip(lot, vehicleId: vehicleId) }
+                            input
+                            signIn
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 12)
+                        .frame(minHeight: page.size.height)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 12)
             }
-            .background(Color.black)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $openVehicle) { v in
                 VehicleDetailView(vehicleId: v.id, embedInNavigationStack: false)
@@ -76,13 +93,13 @@ struct WelcomeView: View {
     // ─── The lot behind the page ─────────────────────────────────────────────
 
     private var backdrop: some View {
-        Color.black
+        Color(.systemGray4)
             .overlay {
                 if let url = WelcomePhotos.fullScreen(lot?.image) {
                     CachedAsyncImage(url: url, maxPixel: 2400) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        Color.black
+                        Color.clear
                     }
                 }
             }
@@ -103,41 +120,53 @@ struct WelcomeView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// The photo's own record: where it is listed, how long is left, what it is, where the money stands.
-    private func lotStrip(_ lot: ExploreFeedItem) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    if let url = lot.sourceLogoURL { NukeSourceLogo(url: url, name: lot.source) } else { NukePill(text: lot.source) }
-                    if lot.kind == .live, let left = lot.timeLeft(now: context.date) {
-                        Label(left, systemImage: "clock")
-                            .font(.subheadline.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.white)
+    /// The photo's own record, and the way to that car's page: where it is listed, what it is, the money, how long is left.
+    private func lotStrip(_ lot: ExploreFeedItem, vehicleId: UUID) -> some View {
+        Button {
+            open(vehicleId.uuidString.lowercased())
+        } label: {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        if let url = lot.sourceLogoURL { NukeSourceLogo(url: url, name: lot.source) } else { NukePill(text: lot.source) }
+                        Text(lot.kind == .live ? "Live auction" : "For sale")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    Text(lot.title)
+                        .font(.headline)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    HStack(spacing: 8) {
+                        if let amount = lot.amount, amount > 0 {
+                            Text("\(lot.amountLabel)  \(LiveMoney.text(amount, currency: lot.currency))")
+                        }
+                        Spacer(minLength: 0)
+                        if lot.kind == .live, let left = lot.timeLeft(now: context.date) {
+                            Label(left, systemImage: "clock")
+                        }
+                    }
+                    .font(.subheadline.monospacedDigit())
                 }
-                Text(lot.title)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                if let money = NukeDisplay.money(lot.amount) {
-                    Text("\(lot.amountLabel)  \(money)")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.9))
-                }
+                .foregroundStyle(.white)
+                .padding(14)
+                .contentShape(Rectangle())
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect)
         }
-        .accessibilityElement(children: .combine)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .rect)
         .accessibilityIdentifier("welcome.lot")
+    }
+
+    private func open(_ vehicleId: String) {
+        inputFocused = false
+        openVehicle = WelcomeVehicle(id: vehicleId)
     }
 
     // ─── The one input ───────────────────────────────────────────────────────
 
     private var input: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "link")
                     .foregroundStyle(.white.opacity(0.8))
@@ -165,33 +194,34 @@ struct WelcomeView: View {
                     .accessibilityIdentifier("welcome.go")
                 }
             }
-            .padding(.horizontal, 14)
             .frame(minHeight: 54)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            if let lookupMessage {
-                Text(lookupMessage)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .accessibilityIdentifier("welcome.lookupMessage")
-            }
+            Text(WelcomeLookup.line(lookup, offline: photos.offline))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 12)
+                .accessibilityIdentifier("welcome.line")
         }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular.interactive(), in: .rect)
     }
 
     private func look() async {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !looking else { return }
         looking = true
-        lookupMessage = nil
-        let response = try? await UniversalSearch.vehicles(query: text, limit: 5)
-        looking = false
-        let outcome = WelcomeLookup.outcome(response, query: text)
-        lookupMessage = outcome.message
-        if outcome == .notFound { UserDefaults.standard.set(text, forKey: StartCar.pendingTextKey) }
-        if case .vehicle(let id) = outcome {
-            inputFocused = false
-            openVehicle = WelcomeVehicle(id: id)
+        lookup = nil
+        let outcome: WelcomeLookup
+        do {
+            outcome = WelcomeLookup.outcome(try await UniversalSearch.vehicles(query: text, limit: 5), query: text)
+        } catch {
+            outcome = ReadFailure.isOffline(error) ? .offline : .failed
         }
+        looking = false
+        lookup = outcome
+        if outcome == .notFound { UserDefaults.standard.set(StartCar.carried(text), forKey: StartCar.pendingTextKey) }
+        if case .vehicle(let id) = outcome { open(id) }
     }
 
     // ─── The way in ──────────────────────────────────────────────────────────
@@ -257,6 +287,11 @@ struct WelcomeView: View {
                 .disabled(isWorking)
                 .accessibilityIdentifier("welcome.email")
             }
+
+            LegalLinks()
+                .tint(.white)
+                .padding(.horizontal, 14)
+                .glassEffect(.regular, in: .capsule)
         }
     }
 }

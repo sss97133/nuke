@@ -46,7 +46,7 @@ struct OrderInspectionSheet: View {
                     if let receipt {
                         Label(receipt.duplicate ? "You already ordered this inspection." : "Inspection ordered",
                               systemImage: "checkmark.seal.fill").foregroundStyle(.green)
-                        Text("Inspectors can now offer to do it. The seller still has to agree before anyone sees the car.")
+                        Text("Nobody has taken it yet. An inspector has to offer, and the seller has to agree, before anyone sees the car.")
                             .font(.footnote).foregroundStyle(.secondary)
                     } else {
                         Button {
@@ -74,7 +74,8 @@ struct OrderInspectionSheet: View {
         }
     }
 
-    static let notSaid = ["No access to the car is granted", "The seller must agree before anyone inspects it", "No payment is made"]
+    static let notSaid = ["No inspector is lined up yet", "No access to the car is granted",
+                          "The seller must agree before anyone inspects it", "No payment is made"]
 
     private func order() async {
         busy = true

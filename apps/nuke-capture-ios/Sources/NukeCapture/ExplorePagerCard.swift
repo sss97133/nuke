@@ -1050,6 +1050,7 @@ struct ExplorePagerCard: View {
             Button { UIPasteboard.general.string = link.absoluteString } label: { Label("Copy link", systemImage: "doc.on.doc") }
             ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
         }
+        #if DEBUG
         Divider()
         Button { showFrames = true } label: { Label("Every card frame", systemImage: "rectangle.portrait.on.rectangle.portrait") }
         Picker(selection: $pinnedFrame) {
@@ -1060,6 +1061,7 @@ struct ExplorePagerCard: View {
             Label("Card frame", systemImage: "rectangle.portrait")
         }
         .pickerStyle(.menu)
+        #endif
     }
 
     private func choose(_ choice: ExploreSignalEvent.Choice) {

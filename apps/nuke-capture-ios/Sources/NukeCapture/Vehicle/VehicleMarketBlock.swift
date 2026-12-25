@@ -240,8 +240,15 @@ enum VehicleScreenRules {
         return parts.joined(separator: " · ")
     }
 
-    /// A buyer's next step is offered on a car that is on offer and is not the viewer's.
-    static func offersBuyerStep(isOwner: Bool, onOffer: Bool) -> Bool { !isOwner && onOffer }
+    /// Nobody has said they inspect cars or where, and no reader says one covers a car (2026-12-25), so an inspection
+    /// ordered today waits for no one. A reader's answer for the car replaces this.
+    static let inspectorsTakeOrders = false
+
+    /// A buyer's next step is offered on a car that is on offer, is not the viewer's, and has someone to do it.
+    static func offersBuyerStep(isOwner: Bool, onOffer: Bool,
+                                inspectors: Bool = VehicleScreenRules.inspectorsTakeOrders) -> Bool {
+        !isOwner && onOffer && inspectors
+    }
 
     /// The venue's name from the lot's own link; nil when the host is not one the app has a mark for.
     static func venueName(listingURL: String?) -> String? {

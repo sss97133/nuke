@@ -11,8 +11,10 @@ import SwiftUI
 struct WorkPlanEstimateView: View {
     let vehicleId: String
 
+    @EnvironmentObject private var session: SessionStore
     @State private var plan: JobLoad<WorkPlan>
     @State private var ordering = false
+    @State private var signingIn = false
     @State private var orderedJobId: String?
     private let loadOnAppear: Bool
 
@@ -31,11 +33,11 @@ struct WorkPlanEstimateView: View {
                 Section { JobRefusalRow(refusal: refusal) }
             case .loaded(let p):
                 headerSection(p)
-                identitySection(p)
-                claimsSection(p)
-                workSection(p).id("plan-work")
-                partsSection(p)
-                checklistSection(p).id("plan-checklist")
+                if Self.checksIdentity(p) { identitySection(p) }
+                if !p.claims.isEmpty { claimsSection(p) }
+                if !p.operations.isEmpty { workSection(p).id("plan-work") }
+                if !p.pricedParts.isEmpty { partsSection(p) }
+                if !p.checklist.isEmpty { checklistSection(p).id("plan-checklist") }
                 orderSection(p)
             }
         }
@@ -46,7 +48,18 @@ struct WorkPlanEstimateView: View {
         .navigationDestination(item: $orderedJobId) { id in
             JobView(workOrderId: id, titleHint: "Pre-purchase inspection")
         }
+        .sheet(isPresented: $signingIn) { SignInView(onBrowse: { signingIn = false }) }
+        .onChange(of: session.viewerId) { _, account in if account != nil { signingIn = false } }
     }
+
+    /// Something to say about the car's identity: sources that differ or agree, or a VIN that didn't decode. Most listed
+    /// cars have one source for each detail and no VIN, and then there is nothing to compare.
+    static func checksIdentity(_ p: WorkPlan) -> Bool {
+        !p.identityChecks.isEmpty || p.agreeingFields > 0 || vinFailed(p)
+    }
+
+    /// The other states are a VIN that decoded, one nobody has decoded yet, and a car with no 17-character VIN.
+    private static func vinFailed(_ p: WorkPlan) -> Bool { p.vinDecodeState == "error_code_not_success" }
 
     // MARK: Sections
 
@@ -61,14 +74,14 @@ struct WorkPlanEstimateView: View {
                 }
             }
         } footer: {
-            Text(PlanCopy.headline)
+            if !p.checklist.isEmpty { Text(PlanCopy.headline) }
         }
     }
 
     @ViewBuilder private func identitySection(_ p: WorkPlan) -> some View {
         Section {
             let checks = p.identityChecks
-            if checks.isEmpty {
+            if checks.isEmpty, p.agreeingFields > 0 {
                 Text("The details agree across sources (\(p.agreeingFields) checked).").font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(checks, id: \.field) { c in
@@ -76,7 +89,7 @@ struct WorkPlanEstimateView: View {
                                 status: c.status == "conflict" ? .conflicting : .pending,
                                 decay: PlanCopy.identityStatus(c.status))
             }
-            if p.vinDecodeState != nil && p.vinDecodeState != "usable" {
+            if Self.vinFailed(p) {
                 Text("The VIN couldn't be decoded.").font(.footnote).foregroundStyle(.secondary)
             }
         } header: {
@@ -88,9 +101,6 @@ struct WorkPlanEstimateView: View {
 
     @ViewBuilder private func claimsSection(_ p: WorkPlan) -> some View {
         Section {
-            if p.claims.isEmpty {
-                Text("No claims read from the listing.").font(.footnote).foregroundStyle(.secondary)
-            }
             ForEach(p.claims.prefix(6)) { c in claimRow(c) }
             if p.claims.count > 6 {
                 DisclosureGroup("\(p.claims.count - 6) more claims") {
@@ -123,9 +133,6 @@ struct WorkPlanEstimateView: View {
 
     @ViewBuilder private func workSection(_ p: WorkPlan) -> some View {
         Section {
-            if p.operations.isEmpty {
-                Text("No known operations matched the listing's claims.").font(.footnote).foregroundStyle(.secondary)
-            }
             ForEach(p.operations) { op in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(PlanCopy.system(op.system)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -152,11 +159,7 @@ struct WorkPlanEstimateView: View {
 
     @ViewBuilder private func partsSection(_ p: WorkPlan) -> some View {
         Section {
-            let rows = p.pricedParts
-            if rows.isEmpty {
-                Text("No priced parts matched.").font(.footnote).foregroundStyle(.secondary)
-            }
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+            ForEach(Array(p.pricedParts.enumerated()), id: \.offset) { _, r in
                 RootedValueView(label: r.name ?? "Part", value: r.price_current.map { JobMoney.format($0, r.currency ?? "USD") } ?? "Not priced",
                                 status: .projected, decay: "unverified fit")
             }
@@ -187,23 +190,26 @@ struct WorkPlanEstimateView: View {
 
     @ViewBuilder private func orderSection(_ p: WorkPlan) -> some View {
         Section {
-            if SupabaseService.currentUserId == nil {
-                Label("Sign in to order an inspection", systemImage: "person.crop.circle")
-                    .foregroundStyle(.secondary)
-            } else if let params = PlanReaders.orderParams(vehicleId: vehicleId, plan: p) {
-                Button {
-                    ordering = true
-                } label: {
-                    Label("Order inspection", systemImage: "checklist")
-                }
-                .sheet(isPresented: $ordering) {
-                    OrderInspectionSheet(params: params, plan: p) { id in
-                        ordering = false
-                        orderedJobId = id
+            if let params = PlanReaders.orderParams(vehicleId: vehicleId, plan: p) {
+                if session.viewerId == nil {
+                    Button { signingIn = true } label: {
+                        Label("Sign in to order an inspection", systemImage: "person.crop.circle")
+                    }
+                } else {
+                    Button {
+                        ordering = true
+                    } label: {
+                        Label("Order inspection", systemImage: "checklist")
+                    }
+                    .sheet(isPresented: $ordering) {
+                        OrderInspectionSheet(params: params, plan: p) { id in
+                            ordering = false
+                            orderedJobId = id
+                        }
                     }
                 }
-            } else {
-                Text("No checklist to send.").font(.footnote).foregroundStyle(.secondary)
+            } else if p.claims.isEmpty {
+                Text("The listing doesn't say enough to plan from.").font(.footnote).foregroundStyle(.secondary)
             }
         } footer: {
             Text("Read from the listing and Nuke's records. Nothing was saved and no AI was used to make this page.")

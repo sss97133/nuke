@@ -147,6 +147,16 @@ final class StartCarTests: XCTestCase {
         XCTAssertTrue(offline)
     }
 
+    func testAStalledNetworkHoldsTheFirstScreenNoLongerThanTheLimit() async {
+        let start = Date()
+        let stalled = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
+        await GuestRoot.wait(atMost: .milliseconds(50), for: stalled)
+        XCTAssertFalse(stalled.isCancelled, "a late answer is still kept")
+        stalled.cancel()
+        await GuestRoot.wait(atMost: .seconds(60), for: Task {})
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20, "an answer ends the wait at once")
+    }
+
     func testAPickedPhotoLosesItsPlaceAndKeepsItsTime() throws {
         for type in [UTType.jpeg, .heic] {
             let original = try photo(type)
@@ -165,6 +175,19 @@ final class StartCarTests: XCTestCase {
         XCTAssertThrowsError(try PickedPhoto.ready(Data("not a photo".utf8)))
     }
 
+    /// The welcome box takes a link or a VIN, but only a year, make and model can add a car.
+    func testOnlyWhatCanAddACarIsCarriedToTheStartPage() {
+        for typed in ["https://bringatrailer.com/listing/1995-land-rover-defender-90/", "www.example.com/car", "carsandbids.com/auctions/x",
+                      " salls0a45sa123456 ", "Look at this https://example.com/car"] {
+            XCTAssertTrue(UniversalSearch.isLinkOrVIN(typed), typed)
+            XCTAssertEqual(StartCar.carried(typed), "", typed)
+        }
+        for typed in ["1995 Land Rover Defender 90", "1968 Mustang GT.390", "911", ""] {
+            XCTAssertFalse(UniversalSearch.isLinkOrVIN(typed), typed)
+            XCTAssertEqual(StartCar.carried(typed), typed)
+        }
+    }
+
     func testRepliesSayWhatIsMissing() {
         XCTAssertEqual(StartCarReply(status: "started", vehicle_id: "v").mine, "v")
         XCTAssertNil(StartCarReply(status: "started", vehicle_id: "v").message)
@@ -172,6 +195,27 @@ final class StartCarTests: XCTestCase {
         for status in ["on_record", "vin_not_found", "needs_year", "needs_make", "needs_model", "too_many", "unreadable"] {
             XCTAssertNotNil(StartCarReply(status: status, vehicle_id: nil).message, status)
         }
+    }
+
+    /// record_garage_owner_correction refuses a statement with a key missing or a date that isn't a day or null.
+    func testThisIsMyCarSendsOneWholeStatement() throws {
+        func sent(replacing earlier: String?) throws -> [String: Any] {
+            let claim = StartCar.OwnerClaim(p_user_id: "u", p_vehicle_id: "v", p_request_id: "r", p_supersedes: earlier)
+            let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(claim))
+            return try XCTUnwrap(json as? [String: Any])
+        }
+        let first = try sent(replacing: nil)
+        XCTAssertEqual(Set(first.keys), ["p_user_id", "p_vehicle_id", "p_request_id", "p_source_excerpt", "p_correction"])
+        XCTAssertEqual(first["p_source_excerpt"] as? String, "This is my car")
+        let correction = try XCTUnwrap(first["p_correction"] as? [String: Any])
+        XCTAssertEqual(correction.count, 1)
+        let said = try XCTUnwrap(correction["relationship"] as? [String: Any])
+        XCTAssertEqual(Set(said.keys), ["roles", "ownership_denied", "title_status", "disputed", "start_date", "end_date"])
+        XCTAssertEqual(said["roles"] as? [String], ["owner_current"])
+        XCTAssertEqual(said["title_status"] as? String, "unknown", "saying it is theirs is not a title")
+        XCTAssertTrue(said["start_date"] is NSNull)
+        XCTAssertTrue(said["end_date"] is NSNull)
+        XCTAssertEqual(try sent(replacing: "earlier")["p_supersedes"] as? String, "earlier")
     }
 
     private func photo(_ type: UTType) throws -> Data {
