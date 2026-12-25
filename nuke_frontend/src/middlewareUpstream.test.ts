@@ -2,6 +2,8 @@
 // worked and found nothing; a refused or failed read is a 503 with Retry-After. On 2026-10-28 Supabase answered 402 to every
 // request and the API reported it as 404, which hid the outage from every probe.
 // The middleware is called directly with fetch stubbed (the same shape as discovery.test.ts).
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const VEH = 'a90c008a-3379-41d8-9eb2-b4eda365d74c';
@@ -101,6 +103,66 @@ describe('middleware when the data store cannot be read', () => {
       const res = await call(`/vehicle/${VEH}`, 'application/json');
       expect(res!.status).toBe(200);
       expect((await res!.json()).data.id).toBe(VEH);
+    });
+  });
+
+  describe('/vehicle/:id event rows', () => {
+    const SOLD = {
+      id: 'e1', source_platform: 'example_house', source_url: 'https://example.com/lot/1', event_status: 'sold', final_price: 41000,
+      currency_code: 'USD', sold_at: '2024-05-01T00:00:00Z', ended_at: '2024-05-01T00:00:00Z', price_verification: null, sale_truth_role: null,
+    };
+    const LISTING = {
+      id: 'e2', source_platform: 'example_market', source_url: 'https://example.com/ad/2', event_status: 'active', buy_now_price: 38500,
+      currency_code: 'USD', started_at: '2026-01-02T00:00:00Z', created_at: '2026-01-03T00:00:00Z', metadata: null,
+    };
+    const SHELL = '<!doctype html><html><head><title>Nuke</title></head><body><div id="root"></div></body></html>';
+    /** The page with the event read answered by `events`; every other read finds nothing. */
+    async function page(events: () => Response) {
+      const urls: string[] = [];
+      upstream((url) => {
+        if (url === 'https://nuke.ag/') return new Response(SHELL);
+        if (url.includes('vehicle_events')) { urls.push(url); return events(); }
+        if (url.includes('/rest/v1/vehicles?')) return json([ROW]);
+        return json([]);
+      });
+      const res = await call(`/vehicle/${VEH}`, 'text/html');
+      expect(res!.status).toBe(200);
+      return { html: await res!.text(), urls };
+    }
+
+    it('reads the sold events and the listing in one request, each with its own filter, order and limit', async () => {
+      const { html, urls } = await page(() => json([{ sold: [SOLD], listing: [LISTING] }]));
+      expect(urls).toHaveLength(1);
+      const q = new URL(urls[0]).searchParams;
+      expect([q.get('id'), q.get('is_public')]).toEqual([`eq.${VEH}`, 'eq.true']);
+      expect([q.get('sold.event_status'), q.get('sold.final_price'), q.get('sold.order'), q.get('sold.limit')])
+        .toEqual(['eq.sold', 'gt.0', 'sold_at.desc.nullslast', '20']);
+      expect([q.get('listing.event_type'), q.get('listing.order'), q.get('listing.limit')]).toEqual(['eq.listing', 'created_at.desc', '5']);
+      expect(html).toContain('41,000');
+      expect(html).toContain('Asking price $38,500');
+    });
+
+    it('says the sale history could not be read, and shows no listing, when the read is refused', async () => {
+      const { html } = await page(() => refused(500));
+      expect(html).toContain('could not be read at this moment');
+      expect(html).not.toContain('Asking price');
+    });
+
+    it.each([['one part is missing', [{ sold: [] }]], ['the body is not rows', { message: 'maintenance' }]])(
+      'treats the read as failed when %s', async (_what, body) => {
+        expect((await page(() => json(body))).html).toContain('could not be read at this moment');
+      });
+
+    it('reaches the events through a foreign key no later migration drops or renames', () => {
+      const dir = resolve(process.cwd(), '../supabase/migrations');
+      const breaking = readdirSync(dir).filter((f) => f >= '20261225' && f.endsWith('.sql')).filter((f) =>
+        /(DROP CONSTRAINT( IF EXISTS)?|RENAME CONSTRAINT) "?vehicle_events_vehicle_id_fkey/i.test(readFileSync(resolve(dir, f), 'utf8')));
+      expect(breaking).toEqual([]);
+    });
+
+    it('does not claim a failed read when the vehicle has no events', async () => {
+      const { html } = await page(() => json([{ sold: [], listing: [] }]));
+      expect(html).not.toContain('could not be read at this moment');
     });
   });
 
