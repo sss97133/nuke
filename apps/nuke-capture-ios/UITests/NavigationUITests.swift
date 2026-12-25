@@ -619,4 +619,19 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Not on Nuke yet. Sign in and type its year, make and model."].waitForExistence(timeout: 10), app.debugDescription)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "welcome-one-page"; shot.lifetime = .keepAlways; add(shot)
     }
+
+    /// The car behind the page is a way in: tapping what the page says about it opens that car.
+    func testWelcomeOpensTheCarItShows() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
+        app.launchEnvironment["NUKE_FIXTURE_SCENARIO"] = "browse-partial-ask"
+        app.launchEnvironment["NUKE_DEBUG_SCREEN"] = "welcome"
+        app.launch()
+        let lot = app.buttons["welcome.lot"]
+        XCTAssertTrue(lot.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(lot.label.contains("Live auction"), lot.label)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "welcome-live-auction"; shot.lifetime = .keepAlways; add(shot)
+        lot.tap()
+        XCTAssertTrue(app.textFields["welcome.input"].waitForNonExistence(timeout: 10), app.debugDescription)
+    }
 }

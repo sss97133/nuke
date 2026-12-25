@@ -226,3 +226,13 @@ enum VehicleSearchToken: Identifiable, Hashable {
         return out
     }
 }
+
+// MARK: A failed read, in the words a guest sees
+
+extension ReadFailure {
+    /// The phone has no connection, as opposed to a server that failed.
+    nonisolated static func isOffline(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(code)
+    }
+}
