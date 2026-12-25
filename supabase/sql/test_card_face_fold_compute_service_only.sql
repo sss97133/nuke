@@ -38,7 +38,7 @@ CREATE FUNCTION pg_temp.acl() RETURNS text LANGUAGE sql AS $$
 \ir ../migrations/20261225054500_card_face_fold_compute_service_only.sql
 SELECT pg_temp.ok('without the function the step does nothing', pg_temp.acl() IS NULL);
 
-CREATE TABLE public.folded (vehicle_id uuid);
+CREATE TABLE public.folded (car uuid);
 CREATE FUNCTION public.vehicle_card_face_fold_compute(p_ids uuid[]) RETURNS TABLE (vehicle_id uuid) LANGUAGE sql STABLE
   SECURITY DEFINER SET search_path = public AS $$ SELECT unnest(p_ids) $$;
 CREATE FUNCTION public.card_face_fold_run(p_batch integer DEFAULT 1000, p_sweep integer DEFAULT 300, p_fill integer DEFAULT 0)
