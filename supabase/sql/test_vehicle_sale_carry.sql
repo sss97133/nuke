@@ -195,5 +195,24 @@ SELECT pg_temp.ok('a lot page that states another VIN is held', pg_temp.car(29) 
 SELECT pg_temp.ok('a lot page that states the same VIN is written', pg_temp.car(30) = '51700|2011-01-22|sold');
 SELECT pg_temp.ok('an older sale does not replace the price of the car''s own later lot', pg_temp.car(26) = '29700|-|sold');
 SELECT pg_temp.ok('the car''s own model is written', pg_temp.car(27) = '47300|2022-01-22|sold' AND pg_temp.car(28) = '41000|2021-01-22|sold');
+\ir ../migrations/20261225070000_sale_carry_vin_forms.sql
+INSERT INTO vehicles (id, year, model, vin, sale_status, is_for_sale) VALUES
+  (pg_temp.u(31), 1956, 'Bel Air', 'VC56K074015', 'available', false),
+  (pg_temp.u(32), 1956, 'Bel Air', 'A56F165036', 'available', false),
+  (pg_temp.u(33), 2023, 'X5', '5UX83DP03P9N75284', 'available', false),
+  (pg_temp.u(34), 2023, 'X5', '5UX83DP03P9N75285', 'available', false);
+INSERT INTO listing_page_snapshots (listing_url, markdown) VALUES
+  ('https://www.house.example/lots/7/1956-chevrolet-bel-air', E'odometer\n\nVIN / Serial\n\nA56F165036\n\n [ Auction details ]'),
+  ('https://www.house.example/lots/8/1956-chevrolet-bel-air', E'odometer\n\nVIN / Serial\n\nA56F165036\n\n [ Auction details ]'),
+  ('https://house.example/lots/9/2023-bmw-x5', E'** 5,300\n**VIN:** 5UX83DP03P9N75284\n**Title'),
+  ('https://house.example/lots/10/2023-bmw-x5', E'** 5,300\n**VIN:** 5UX83DP03P9N75284\n**Title');
+SELECT pg_temp.sold(31, 31, '2024-05-18', 69300, 'mecum', 'https://house.example/lots/7/1956-chevrolet-bel-air'),
+       pg_temp.sold(32, 32, '2024-05-18', 69300, 'mecum', 'https://house.example/lots/8/1956-chevrolet-bel-air'),
+       pg_temp.sold(33, 33, '2024-05-18', 51000, 'mecum', 'https://house.example/lots/9/2023-bmw-x5'),
+       pg_temp.sold(34, 34, '2024-05-18', 51000, 'mecum', 'https://house.example/lots/10/2023-bmw-x5');
+SELECT public.vehicle_sale_carry_tick(100, 0);
+SELECT pg_temp.ok('"VIN / Serial" and "VIN:" pages of another car are held', pg_temp.car(31) = '-|-|available' AND pg_temp.car(34) = '-|-|available'
+  AND pg_temp.held(31) = 'held_lot_names_another_vin' AND pg_temp.held(34) = 'held_lot_names_another_vin');
+SELECT pg_temp.ok('the same pages of the car itself are written', pg_temp.car(32) = '69300|2024-05-18|sold' AND pg_temp.car(33) = '51000|2024-05-18|sold');
 SELECT pg_temp.ok('still closed to the public', NOT has_function_privilege('anon', 'public.vehicle_sale_carry_plan(uuid[])', 'EXECUTE'));
 \echo PASS
