@@ -122,7 +122,7 @@ final class OfferTests: XCTestCase {
     func testFailureWords() throws {
         func offer(_ m: String) -> String { OfferCopy.offerFailure(PostgrestError(code: "42501", message: m)) }
         func accept(_ m: String) -> String { OfferCopy.acceptFailure(PostgrestError(code: "42501", message: m)) }
-        XCTAssertEqual(offer("Offer unavailable: no_actor_link"), "Link your technician profile first (Account → Technician profile).")
+        XCTAssertEqual(offer("Offer unavailable: no_actor_link"), "Link your technician profile first: open your profile and tap Technician profile.")
         XCTAssertEqual(offer("Offer unavailable: individual_offers_cover_skill_and_inspection"),
                        "You can offer on skill and inspection needs. Tools and shop space are offered by a shop.")
         XCTAssertEqual(offer("Offer unavailable: customer_cannot_offer"), "You're the customer on this job.")
