@@ -4,7 +4,10 @@
  * Every vehicle field write goes through this module:
  * 1. GAP FILL: existing is NULL → write value + extraction_metadata receipt + *_source column
  * 2. CONFIRMATION: existing matches new → add verification receipt (no overwrite), at most one a week per source
- * 3. CONFLICT: existing differs from new → quarantine (no overwrite)
+ * 3. CONFLICT: existing differs from new → quarantine (no overwrite), unless the same conflict is already open
+ *
+ * A batch reads a lot's receipts once, not once per field, and its open conflicts once when it has any. On 2026-12-24
+ * the one-read-per-field lookup was about 592,000 requests in a day (edge logs).
  *
  * This prevents data regression and creates full provenance tracking.
  *
@@ -93,12 +96,81 @@ type ReceiptStatus = "unvalidated" | "valid" | "invalid" | "conflicting" | "low_
  */
 const CONFIRMATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** The latest receipt on file for one field. */
+interface LastReceipt {
+  field_value: unknown;
+  extracted_at: unknown;
+}
+
+/** field → its latest receipt, or null for a field known to have none. A field that is not in the map was not settled. */
+type LotReceipts = Map<string, LastReceipt | null>;
+
+/**
+ * Rows asked for in one lot read. Below the REST row limit (1,000), so a page cut short by either limit is seen as full:
+ * a field missing from a full page may still have a receipt, and is read on its own.
+ */
+const LOT_PAGE = 500;
+
+/** The latest receipt of every field in one read. Null when the read failed: each field then reads its own, as before. */
+async function readLotReceipts(ctx: TetrisContext, fields: string[]): Promise<LotReceipts | null> {
+  try {
+    const { data, error } = await ctx.supabase
+      .from("extraction_metadata")
+      .select("field_name, field_value, extracted_at")
+      .eq("vehicle_id", ctx.vehicleId)
+      .eq("source_url", ctx.listingUrl)
+      .in("field_name", fields)
+      .order("extracted_at", { ascending: false, nullsFirst: false })
+      .limit(LOT_PAGE);
+    if (error || !Array.isArray(data)) throw new Error(error?.message ?? "no rows array");
+
+    const latest: LotReceipts = new Map();
+    for (const row of data) {
+      if (!latest.has(row.field_name)) latest.set(row.field_name, row);
+    }
+    if (data.length < LOT_PAGE) {
+      for (const field of fields) if (!latest.has(field)) latest.set(field, null);
+    }
+    return latest;
+  } catch (e: any) {
+    console.warn(`[tetris] lot receipt read failed, reading per field: ${e?.message}`);
+    return null;
+  }
+}
+
+const conflictKey = (field: string, existing: any, proposed: any): string =>
+  JSON.stringify([field, String(existing ?? ""), String(proposed ?? "")]);
+
+/**
+ * The conflicts already open for this vehicle and listing URL, newest first, one page. A failed read, or a conflict
+ * older than the page, files again: a repeated row is the cheap mistake, a lost conflict is not.
+ */
+async function readOpenConflicts(ctx: TetrisContext, fields: string[]): Promise<Set<string>> {
+  try {
+    const { data, error } = await ctx.supabase
+      .from("bat_quarantine")
+      .select("field_name, existing_value, proposed_value")
+      .eq("vehicle_id", ctx.vehicleId)
+      .eq("listing_url", ctx.listingUrl)
+      .in("field_name", fields)
+      .not("resolved", "is", true)
+      .order("created_at", { ascending: false })
+      .limit(LOT_PAGE);
+    if (error || !Array.isArray(data)) throw new Error(error?.message ?? "no rows array");
+    return new Set(data.map((r: any) => conflictKey(r.field_name, r.existing_value, r.proposed_value)));
+  } catch (e: any) {
+    console.warn(`[tetris] open conflict read failed, filing without it: ${e?.message}`);
+    return new Set();
+  }
+}
+
 /**
  * Write an extraction_metadata receipt row.
  *
  * Deduplicate against the latest row for this (vehicle, field, source_url): the same value is not filed twice. With
  * refileAfterMs (a confirmation) the same value is filed again once that row is that old; a different value, or no
  * row, files at once. The lookup is the existence check; extraction_metadata has no unique key on these three columns.
+ * In a batch the latest row comes from lotReceipts; a field it did not settle is looked up on its own.
  */
 async function writeReceipt(
   ctx: TetrisContext,
@@ -107,20 +179,25 @@ async function writeReceipt(
   metadata: ProvenanceMetadata,
   validationStatus: ReceiptStatus = "unvalidated",
   refileAfterMs = 0,
+  lotReceipts: LotReceipts | null = null,
 ): Promise<void> {
   try {
     const v = String(value ?? "").trim();
     if (!v) return;
 
-    const { data: lastRow } = await ctx.supabase
-      .from("extraction_metadata")
-      .select("field_value, extracted_at")
-      .eq("vehicle_id", ctx.vehicleId)
-      .eq("field_name", field)
-      .eq("source_url", ctx.listingUrl)
-      .order("extracted_at", { ascending: false, nullsFirst: false })
-      .limit(1)
-      .maybeSingle();
+    let lastRow = lotReceipts?.get(field);
+    if (lastRow === undefined) {
+      const { data } = await ctx.supabase
+        .from("extraction_metadata")
+        .select("field_value, extracted_at")
+        .eq("vehicle_id", ctx.vehicleId)
+        .eq("field_name", field)
+        .eq("source_url", ctx.listingUrl)
+        .order("extracted_at", { ascending: false, nullsFirst: false })
+        .limit(1)
+        .maybeSingle();
+      lastRow = data;
+    }
 
     if (lastRow && String(lastRow.field_value || "").trim() === v) {
       // An unreadable clock counts as recent: skipping is the cheap mistake.
@@ -173,13 +250,29 @@ async function quarantine(
   }
 }
 
+type FieldAction = UpsertResult["action"];
+
+const isEmpty = (v: any): boolean => v === null || v === undefined || String(v).trim() === "";
+
+function classify(field: string, proposedValue: any, existingValue: any): FieldAction {
+  if (isEmpty(proposedValue)) return "skipped";
+  if (isEmpty(existingValue)) return "gap_fill";
+  return valuesMatch(existingValue, proposedValue, field) ? "confirmation" : "conflict";
+}
+
+/** What a batch read once for the whole lot. */
+interface LotState {
+  receipts: LotReceipts | null;
+  openConflicts: Set<string>;
+}
+
 /**
  * Upsert a single field with full provenance tracking.
  *
  * Rules:
  * 1. If existing is NULL → GAP FILL: write value + receipt + source column
  * 2. If existing matches proposed → CONFIRMATION: add verification receipt only (throttled, see CONFIRMATION_WINDOW_MS)
- * 3. If existing differs → CONFLICT: quarantine, don't overwrite
+ * 3. If existing differs → CONFLICT: quarantine unless the same conflict is open, don't overwrite
  */
 export async function upsertFieldWithProvenance(
   ctx: TetrisContext,
@@ -187,31 +280,36 @@ export async function upsertFieldWithProvenance(
   proposedValue: any,
   existingValue: any,
   metadata: ProvenanceMetadata,
+  lot?: LotState,
 ): Promise<UpsertResult> {
+  const action = classify(field, proposedValue, existingValue);
+  const receipts = lot?.receipts ?? null;
+
   // Skip null/undefined proposed values
-  if (proposedValue === null || proposedValue === undefined || String(proposedValue).trim() === "") {
+  if (action === "skipped") {
     return { action: "skipped", field, value: null };
   }
 
-  const existingIsEmpty = existingValue === null || existingValue === undefined || String(existingValue).trim() === "";
-
-  if (existingIsEmpty) {
+  if (action === "gap_fill") {
     // GAP FILL
-    await writeReceipt(ctx, field, proposedValue, metadata, "unvalidated");
+    await writeReceipt(ctx, field, proposedValue, metadata, "unvalidated", 0, receipts);
     return { action: "gap_fill", field, value: proposedValue };
   }
 
-  if (valuesMatch(existingValue, proposedValue, field)) {
+  if (action === "confirmation") {
     // CONFIRMATION — don't overwrite, just add verification receipt, at most one per CONFIRMATION_WINDOW_MS for the
     // same value. "valid" is the CHECK's word for a confirmed value ("Confirmed correct" in the creating migration).
     // This sent "confirmed", which the CHECK refuses, so no confirmation receipt ever landed.
-    await writeReceipt(ctx, field, proposedValue, metadata, "valid", CONFIRMATION_WINDOW_MS);
+    await writeReceipt(ctx, field, proposedValue, metadata, "valid", CONFIRMATION_WINDOW_MS, receipts);
     return { action: "confirmation", field, value: proposedValue, existing_value: existingValue };
   }
 
-  // CONFLICT — quarantine the disagreement
-  await quarantine(ctx, field, existingValue, proposedValue, metadata);
-  await writeReceipt(ctx, field, proposedValue, metadata, "conflicting");
+  // CONFLICT — quarantine the disagreement, once while it stays open
+  const openConflicts = lot?.openConflicts ?? await readOpenConflicts(ctx, [field]);
+  if (!openConflicts.has(conflictKey(field, existingValue, proposedValue))) {
+    await quarantine(ctx, field, existingValue, proposedValue, metadata);
+  }
+  await writeReceipt(ctx, field, proposedValue, metadata, "conflicting", 0, receipts);
   return { action: "conflict", field, value: proposedValue, existing_value: existingValue };
 }
 
@@ -241,11 +339,23 @@ export async function batchUpsertWithProvenance(
   const results: UpsertResult[] = [];
   const stats = { gap_fills: 0, confirmations: 0, conflicts: 0, skipped: 0 };
 
+  const fieldsToFile: string[] = [];
+  const conflictFields: string[] = [];
+  for (const [field, proposedValue] of Object.entries(proposedFields)) {
+    const action = classify(field, proposedValue, existingVehicle[field] ?? null);
+    if (action !== "skipped") fieldsToFile.push(field);
+    if (action === "conflict") conflictFields.push(field);
+  }
+  const lot: LotState = {
+    receipts: fieldsToFile.length > 0 ? await readLotReceipts(ctx, fieldsToFile) : null,
+    openConflicts: conflictFields.length > 0 ? await readOpenConflicts(ctx, conflictFields) : new Set(),
+  };
+
   for (const [field, proposedValue] of Object.entries(proposedFields)) {
     const metadata = metadataPerField[field] || defaultMetadata;
     const existingValue = existingVehicle[field] ?? null;
 
-    const result = await upsertFieldWithProvenance(ctx, field, proposedValue, existingValue, metadata);
+    const result = await upsertFieldWithProvenance(ctx, field, proposedValue, existingValue, metadata, lot);
     results.push(result);
 
     switch (result.action) {
