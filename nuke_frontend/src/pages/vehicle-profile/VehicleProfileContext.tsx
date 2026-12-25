@@ -978,24 +978,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
           return;
         }
 
-        if (!isBat || !listingUrl.includes('bringatrailer.com/listing/')) return;
-        const { data, error } = await supabase.functions.invoke('simple-scraper', {
-          body: { url: listingUrl },
-        });
-        if (cancelled) return;
-        if (error) throw error;
-        const images: string[] =
-          (data?.success && Array.isArray(data?.data?.images) ? data.data.images : null) ||
-          (Array.isArray(data?.images) ? data.images : null) || [];
-        const filtered = filterNonPhotoUrls(images);
-        if (filtered.length > 0) {
-          setFallbackListingImageUrls(filtered);
-          try { window.localStorage.setItem(cacheKey, JSON.stringify(filtered.slice(0, 250))); } catch { /* ignore */ }
-          {
-                const photo = firstPhotograph(filtered);
-                if (!leadImageUrl && !heroResolvedRef.current && photo) setLeadImageUrl(photo);
-              }
-        }
+        // A BaT car has only its cached photos here: the scraper that read the lot page was deleted in March 2026.
       } catch { /* ignore */ }
     })();
     return () => { cancelled = true; };

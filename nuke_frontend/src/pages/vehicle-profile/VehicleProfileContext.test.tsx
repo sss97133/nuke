@@ -33,7 +33,6 @@ let root: Root, container: HTMLDivElement, go: ReturnType<typeof useNavigate>;
 let current: ReturnType<typeof useVehicleProfile>, a: string, b: string, merged: string;
 let serial = 0;
 let frames: any[], requests: RequestRecord[], functions: Mock<(name: string, payload: { body: any }) => void>;
-let allowedSyntheticScrapes: Set<string>;
 let popupCalls: { content: React.ReactElement<any>; title: string }[];
 let reply: (request: RequestRecord) => Response | Promise<Response> | undefined;
 
@@ -81,7 +80,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   const id = (tail: string) => `00000000-0000-${String(++serial).padStart(4, '0')}-0000-${tail.padStart(12, '0')}`;
   a = id('1'); b = id('2'); merged = id('3');
-  frames = []; requests = []; reply = () => undefined; allowedSyntheticScrapes = new Set(); popupCalls = [];
+  frames = []; requests = []; reply = () => undefined; popupCalls = [];
   const cache = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => cache.get(key) ?? null,
@@ -103,9 +102,6 @@ beforeEach(() => {
       if (path.startsWith('/functions/v1/')) {
         const name = path.slice('/functions/v1/'.length);
         functions(name, { body: request.body });
-        if (name === 'simple-scraper' && allowedSyntheticScrapes.has(request.body?.url)) {
-          return reply(request) ?? json({ message: 'Missing synthetic scraper response' }, 403);
-        }
         return json({ message: 'Fixture refuses live functions' }, 403);
       }
       if (request.method !== 'GET' && request.method !== 'HEAD'
@@ -130,10 +126,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
-  for (const [name, options] of functions.mock.calls) {
-    expect(name).toBe('simple-scraper');
-    expect(allowedSyntheticScrapes.has((options as any)?.body?.url)).toBe(true);
-  }
+  expect(functions).not.toHaveBeenCalled();
   expect(globalThis.fetch).not.toHaveBeenCalled();
   container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
 });
@@ -584,28 +577,13 @@ it.each(['available', 'withheld', 'changed route'])('uses a screened car preview
 });
 
 it('does not read the other car when the cited tracker does not match the page', async () => {
-  allowedSyntheticScrapes.add(relistUrl);
   reply = r => endpoint(r, 'rpc/vehicle_profile_read', a) ? trackingDocument(merged, b) :
-    r.url.pathname === '/functions/v1/simple-scraper' ? json({ images: [] }) : trackerRequest(r);
+    trackerRequest(r);
   await render();
   await act(async () => vi.advanceTimersByTimeAsync(10));
   expect(current.linkedPhoto).toBeNull();
   expect(requests.some(r => endpoint(r, 'vehicle_images', b))).toBe(false);
-  expect(functions).toHaveBeenCalledWith('simple-scraper', { body: { url: relistUrl } });
-});
-
-it.each(['nested', 'direct'])('keeps explicitly synthetic current BaT %s scraper photos useful', async shape => {
-  const url = 'https://bringatrailer.com/listing/synthetic-current-vehicle/';
-  allowedSyntheticScrapes.add(url);
-  reply = request => request.url.pathname === '/functions/v1/simple-scraper'
-    ? json(shape === 'nested' ? { success: true, data: { images: [fallbackPhoto('current-bat')] } }
-      : { images: [fallbackPhoto('current-bat')] })
-    : endpoint(request, 'rpc/get_vehicle_profile_data', a) ? json({ ...profile(a,
-      { discovery_url: url, profile_origin: 'bat_import' }), images: [] }) : fallbackReply(request);
-  await render();
-  expect(current.vehicle?.id).toBe(a);
-  expect(current.fallbackListingImageUrls).toEqual([fallbackPhoto('current-bat')]);
-  expect(JSON.parse(window.localStorage.getItem(`bat_fallback_images_${a}`)!)).toEqual([fallbackPhoto('current-bat')]);
+  expect(functions).not.toHaveBeenCalled();
 });
 
 it('preserves the existing BaT cache hit without invoking a scraper', async () => {
@@ -618,30 +596,13 @@ it('preserves the existing BaT cache hit without invoking a scraper', async () =
   expect(functions).not.toHaveBeenCalled();
 });
 
-it('preserves synthetic BaT function-error refusal', async () => {
-  const url = 'https://bringatrailer.com/listing/synthetic-denied-vehicle/';
-  allowedSyntheticScrapes.add(url);
-  reply = request => request.url.pathname === '/functions/v1/simple-scraper' ? json({ message: 'fixture denied' }, 403)
-    : endpoint(request, 'rpc/get_vehicle_profile_data', a) ? json({ ...profile(a,
-      { discovery_url: url, profile_origin: 'bat_import' }), images: [] }) : fallbackReply(request);
+it('calls no function for a BaT car with no photos', async () => {
+  reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', a) ? json({ ...profile(a,
+    { discovery_url: 'https://bringatrailer.com/listing/synthetic-no-photos/', profile_origin: 'bat_import' }), images: [] }) : fallbackReply(request);
   await render();
   expect(current.vehicle?.id).toBe(a);
-  expect(current.loading).toBe(false);
   expect(current.fallbackListingImageUrls).toEqual([]);
-});
-
-it('does not publish synthetic BaT scraper photos from the prior vehicle under B', async () => {
-  const url = 'https://bringatrailer.com/listing/synthetic-prior-vehicle/';
-  const old = deferred();
-  allowedSyntheticScrapes.add(url);
-  reply = request => request.url.pathname === '/functions/v1/simple-scraper' ? old.promise
-    : endpoint(request, 'rpc/get_vehicle_profile_data', a) ? json({ ...profile(a,
-    { discovery_url: url, profile_origin: 'bat_import' }), images: [] }) : fallbackReply(request);
-  await render();
-  expect(functions).toHaveBeenCalledWith('simple-scraper', { body: { url } });
-  await visit(b);
-  await release(old, json({ success: true, data: { images: [fallbackPhoto('obsolete-bat')] } }));
-  expect(current.fallbackListingImageUrls).toEqual([fallbackPhoto(b)]);
+  expect(functions).not.toHaveBeenCalled();
 });
 
 type CountKind = 'comments' | 'observations';
