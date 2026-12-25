@@ -518,6 +518,8 @@ struct VehicleDetailView: View {
     @State private var testimonySummary: VehicleTestimonySummary?
     @State private var engagementError = false
     @State private var followBusy = false
+    @State private var followFailure: String?
+    @State private var signingIn = false      // Follow signed out opens Sign in, as saving a car does
     @State private var showComments = false   // the comment thread lives in a summoned sheet
     // COMMENT INTEL — the stored analysis of auction comments (one comment_discoveries row): the compass and the summary
     @State private var commentIntel: CommentSummary?
@@ -528,6 +530,7 @@ struct VehicleDetailView: View {
     @State private var contributeField: VehicleSpec?
     @State private var contributeText = ""
     @State private var contributing = false
+    @State private var contributeFailure: String?
     @State private var contributed: Set<String> = []   // optimistic: fields just submitted
     @State private var galleryOpen = false
     @State private var selectedPhoto: VehicleGalleryImage?  // photo→analysis drill
@@ -1486,7 +1489,7 @@ struct VehicleDetailView: View {
                         Text("Know something about this car? Tap to add it.")
                             .font(.subheadline.weight(.semibold))
                         FlowChips(items: needsToFill.map(\.label))
-                            { idx in contributeField = needsToFill[idx]; contributeText = "" }
+                            { idx in contributeField = needsToFill[idx]; contributeText = ""; contributeFailure = nil }
                     }
                     .padding(.top, footSpecs.isEmpty ? 0 : 14)
                 }
@@ -1514,7 +1517,11 @@ struct VehicleDetailView: View {
                 } header: {
                     Text("What's the \(spec.label.lowercased())?")
                 } footer: {
-                    Text("We save this as coming from you. It gets reviewed and never quietly replaces what's already here.")
+                    if let contributeFailure {
+                        Text(contributeFailure).foregroundStyle(.red)
+                    } else {
+                        Text("We save this as coming from you. It gets reviewed and never quietly replaces what's already here.")
+                    }
                 }
             }
             .navigationTitle("Add \(spec.label)")
@@ -1534,19 +1541,22 @@ struct VehicleDetailView: View {
         let value = contributeText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         contributing = true
+        contributeFailure = nil
         defer { contributing = false }
         struct P: Encodable {
             let p_kind = "specification"; let p_target_type = "vehicle"
             let p_target_id: String; let p_payload: [String: String]
         }
         do {
-            _ = try await SupabaseService.client
+            let reply: InteractionReply = try await SupabaseService.client
                 .rpc("record_interaction",
                      params: P(p_target_id: vehicleId, p_payload: ["field": spec.field, "value": value]))
-                .execute()
+                .execute().value
+            try reply.check()
             contributed.insert(spec.field)   // optimistic — drops the chip
             contributeField = nil
         } catch {
+            contributeFailure = "We couldn't save that. \(ReadFailure.plain(error))"
             NSLog("NukeCapture contribute spec failed: %@", String(describing: error))
         }
     }
@@ -2373,7 +2383,9 @@ struct VehicleDetailView: View {
 
     @ViewBuilder private var followButton: some View {
         if let engagement {
-            Button { Task { await toggleFollow() } } label: {
+            Button {
+                if saveSession.viewerId == nil { signingIn = true } else { Task { await toggleFollow() } }
+            } label: {
                 Label(engagement.is_following ? "Following" : "Follow",
                       systemImage: engagement.is_following ? "checkmark" : "plus")
             }
@@ -2434,6 +2446,15 @@ struct VehicleDetailView: View {
         }
         .padding(.horizontal, NukeSpace.lg)
         .padding(.vertical, NukeSpace.md)
+        .sheet(isPresented: $signingIn) { SignInView(onBrowse: { signingIn = false }) }
+        .onChange(of: saveSession.viewerId) { _, account in
+            if account != nil { signingIn = false }
+        }
+        // An alert, not a line in the row: the toolbar's menu follows too, with this row scrolled away.
+        .alert(engagement?.is_following == true ? "We couldn't unfollow this car" : "We couldn't follow this car",
+               isPresented: Binding(get: { followFailure != nil }, set: { if !$0 { followFailure = nil } })) {
+            Button("OK") { followFailure = nil }
+        } message: { Text(followFailure ?? "") }
     }
 
     private func loadEngagement() async {
@@ -2470,17 +2491,22 @@ struct VehicleDetailView: View {
     }
 
     private func toggleFollow() async {
+        let before = engagement?.is_following
         followBusy = true
         defer { followBusy = false }
         do {
-            _ = try await SupabaseService.client
+            let reply: InteractionReply = try await SupabaseService.client
                 .rpc("record_interaction", params: [
                     "p_kind": "follow", "p_target_type": "vehicle", "p_target_id": vehicleId,
                 ])
-                .execute()
+                .execute().value
+            try reply.check()
             await loadEngagement()
         } catch {
             NSLog("NukeCapture follow failed: %@", String(describing: error))
+            // The writer toggles, so a lost answer may still have landed: read it before anyone taps again.
+            await loadEngagement()
+            if engagement?.is_following == before { followFailure = ReadFailure.plain(error) }
         }
     }
 
@@ -3595,6 +3621,14 @@ struct VehicleValuation: Decodable {
         guard comp_method == "class_stratified" else { return signalsTotal > 0 }
         return signalsFired <= 1 || (input_count ?? 0) <= 1
     }
+}
+
+/// record_interaction refuses with {"ok": false}, inside an answer that succeeded.
+private struct InteractionReply: Decodable {
+    let ok: Bool?
+
+    struct Refused: Error {}
+    func check() throws { if ok == false { throw Refused() } }
 }
 
 /// get_vehicle_engagement(vehicle) → one jsonb object: the engagement ladder's
