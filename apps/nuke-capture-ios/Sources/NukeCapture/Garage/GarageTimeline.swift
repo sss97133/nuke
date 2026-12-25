@@ -327,11 +327,10 @@ enum GarageCardReads {
     private static let reels = CoalescingCache<[GarageReelPhoto]>(ttl: 300, limit: 600)
 
     /// vehicle_profile_read, once per card per ten minutes; nil when the read fails (the card leaves the price off).
+    /// The whole document stays in VehicleProfileReads, so opening the car draws from it.
     static func header(_ vehicleId: String) async -> GarageCardHeader? {
-        (try? await headers.value(vehicleId) {
-            let read: ProfileRead? = try await SupabaseService.client
-                .rpc("vehicle_profile_read", params: ["p_vehicle_id": vehicleId]).execute().value
-            return read.map(GarageCardHeader.init)
+        (try? await headers.value("\(vehicleId)|\(SupabaseService.currentUserId ?? "visitor")") {
+            try await VehicleProfileReads.shared.read(vehicleId).map(GarageCardHeader.init)
         }) ?? nil
     }
 

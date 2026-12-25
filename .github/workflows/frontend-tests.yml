@@ -835,7 +835,7 @@ jobs:
       - name: Verify Bonhams lot pages and titles extract deterministic series, trim, and body_style facets
         run: deno test --no-check --allow-read supabase/functions/extract-bonhams/
       - name: Verify the Bonhams land walk reads and moves its cursor row forward only, and only after a page landed
-        run: deno test --node-modules-dir=none supabase/functions/extract-bonhams-typesense/landCursor.test.ts
+        run: deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/extract-bonhams-typesense/landCursor.test.ts supabase/functions/extract-bonhams-typesense/landWalk.test.ts supabase/functions/extract-bonhams-typesense/landWalkHandler.test.ts
       - name: Verify the Bonhams sale roster keys lots to their lot pages and refuses a short read
         run: deno test --node-modules-dir=none supabase/functions/extract-bonhams-typesense/saleRoster.test.ts supabase/functions/extract-bonhams-typesense/lotOutcome.test.ts supabase/functions/extract-bonhams-typesense/titleParse.test.ts
       - name: Verify Broad Arrow roster cards and lot pages keep every digit of comma and Swiss apostrophe amounts
@@ -844,7 +844,7 @@ jobs:
           deno test --no-check --node-modules-dir=none supabase/functions/extract-broad-arrow/
       - name: Verify Gooding and Mecum lots extract the shared collector series, trim, and body_style facets
         run: |
-          deno test supabase/functions/extract-mecum/
+          deno test --allow-env --allow-read supabase/functions/extract-mecum/
           deno test --node-modules-dir=none supabase/functions/extract-gooding/
       - name: Verify Cars and Bids retained result protection, sections, facets and cache targets
         run: |

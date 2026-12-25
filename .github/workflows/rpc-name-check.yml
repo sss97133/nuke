@@ -1,0 +1,71 @@
+name: Database call names
+
+# Does any shipped code call a database function that is not on production, or with arguments it does not take? On
+# 2026-12-24 one missing name, called about 1,350 times a day, stalled the API in bursts (#5496). Every six hours this
+# compares the calls on main with the live catalog (one read-only statement) and fails on any that is not in
+# scripts/ci/rpc-name-accepted.tsv. It waits for running deploys, so a function that is still deploying does not count
+# as missing. Exit 1 = a new bad call, 2 = could not check.
+
+on:
+  schedule:
+    - cron: '41 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rpc-name-check
+  cancel-in-progress: false
+
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # Isolated prefix, as in live-job-loop-smoke.yml: the root install pulls heavy native deps.
+      - name: Install the Postgres client
+        run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/pgdeps" pg@8.18.0
+
+      - name: Compare calls with the live functions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PG_MODULE: ${{ runner.temp }}/pgdeps/node_modules/pg/lib/index.js
+        run: |
+          set -euo pipefail
+          busy() {
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow supabase-deploy.yml -L 20 --json status \
+              --jq '[.[] | select(.status != "completed")] | length'
+          }
+          head() { git ls-remote origin refs/heads/main | cut -f1; }
+          # Judge main's newest commit with no deploy running. A bad call counts only if main and the deploys are
+          # still the same afterwards: a merge in between can add or drop a function the other side does not know yet.
+          rc=3
+          for _ in $(seq 30); do
+            if [ "$(busy)" != 0 ]; then sleep 30; continue; fi
+            SHA=$(head)
+            git fetch -q --depth=1 origin "$SHA"
+            git checkout -q --detach "$SHA"
+            rc=0
+            node scripts/ci/rpc-name-check.mjs > "$RUNNER_TEMP/report.txt" || rc=$?
+            [ "$rc" = 1 ] || break
+            sleep 20
+            if [ "$(busy)" = 0 ] && [ "$(head)" = "$SHA" ]; then break; fi
+            rc=3
+          done
+          if [ "$rc" = 3 ]; then echo "::warning::Main or its deploys kept changing; nothing was judged"; exit 0; fi
+          cat "$RUNNER_TEMP/report.txt"
+          { echo '```'; cat "$RUNNER_TEMP/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" = 1 ]; then echo "::error::Code calls a database function that production does not have"; fi
+          if [ "$rc" = 2 ]; then echo "::error::Could not compare; this is not a result"; fi
+          exit "$rc"

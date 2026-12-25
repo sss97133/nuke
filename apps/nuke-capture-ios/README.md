@@ -75,11 +75,16 @@ Standing rules the code carries:
 
 - **Images:** every public `vehicle_images` read goes through `VehicleGalleryImage.eligible(_:)`, the web
   gallery's population (`vehicle_image_gallery_eligible` plus the document, duplicate, superseded and
-  null-url exclusions of `fetchVehicleImages.ts`), and page 0 carries the exact count of that same
-  predicate. This is display eligibility, not privacy: the row policy on `vehicle_images` is the gate,
+  null-url exclusions of `fetchVehicleImages.ts`), and a separate request after the first page carries the exact count of that
+  same predicate; paging and "no photos" are decided from the pages, never from the count. This is display eligibility, not privacy: the row policy on `vehicle_images` is the gate,
   and until it checks `vision_gate_status` a reader that drops the predicate can read rejected frames.
   Thumbnails render through `NukeImage.thumb(url, width:)` (the render endpoint, or BaT's `?w=`), never
   the raw original outside the full-screen viewer.
+- **The vehicle screen's lower sections wait for its header:** `VehicleLowerGate` starts them when
+  `vehicle_profile_read` returns or fails, or after 3 s. The comment compass and the comment summary share one
+  `comment_discoveries` row (`CommentSummary.load`); a car without one shows neither.
+- **A car opened from the garage draws the document its card already read.** `VehicleProfileReads` holds
+  `vehicle_profile_read` per viewer for 10 minutes; the vehicle screen shows the held copy and always asks for a fresh one.
 - **Payments open Stripe, never compose an amount.** A job's `pay_invoice` action comes only from the server (`viewer.actions`, offered to the work order customer while a balance is due). `JobPayment.swift` passes back its `work_order_id` to `create-work-order-invoice-checkout` and opens the returned page only when it is https on stripe.com. Nothing is charged until the customer finishes on Stripe; the payment reaches the job through `stripe-webhook`. Collection only: the app shows no payout or release.
 - **Listing submissions are recorded obligations.** Work reads the account's prepared/submitted `listing_exports`
   through its existing own-row policy, showing the latest five with the exact eligible total and read clock.

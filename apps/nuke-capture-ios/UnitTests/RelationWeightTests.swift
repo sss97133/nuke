@@ -29,6 +29,16 @@ final class RelationWeightTests: XCTestCase {
         XCTAssertEqual(p.vehicles.first?.title, "2004 Chevrolet Corvette Z06")
     }
 
+    func testOrgPageTotalSaysWhenItIsAFloor() throws {
+        func header(_ total: String) throws -> String {
+            let json = page.replacingOccurrences(of: "\"vehicles_total\":179", with: total)
+            return try JSONDecoder().decode(OrgPage.self, from: Data(json.utf8)).vehiclesHeader
+        }
+        XCTAssertEqual(try header("\"vehicles_total\":179"), "Vehicles · 1 of 179, most recent contact first")
+        XCTAssertEqual(try header("\"vehicles_total\":179,\"vehicles_total_is_floor\":true"), "Vehicles · 1 of 179+, most recent contact first")
+        XCTAssertEqual(try header("\"vehicles_total\":1,\"vehicles_total_is_floor\":false"), "Vehicles · 1, most recent contact first")
+    }
+
     func testProfileRelationsDecodeWithoutTheOptionalCount() throws {
         let json = """
         {"as_of":"2026-10-15T23:10:00+00:00","half_life_hours":6,"dormant_below":0.0625,"window_hours":48,

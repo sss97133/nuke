@@ -187,6 +187,8 @@ exhibition), holder claims, images as `image_identities` rows keyed by sha256 wi
   with two pages of 250; the department is chosen by `asset_lot_next_department` (the slice department furthest behind the
   house's own count), and `asset_lot_walk_health(source)` is the rows-landed check beside it. The writer keeps an unsold lot's
   high bid (`structured_data.high_bid`).
+  Since `20261225015500_asset_lot_walk_state.sql` the place is a row per department (`asset_lot_walk_state`), moved after each page
+  read and accepted, new lots or not, and the department tried longest ago goes next (`asset_lot_walk_take`).
 - **Mecum Road Art** lands from the retained 2026-10-14 index through the same writer (`scripts/extractors/land_mecum_road_art.py`,
   one-off): `department_code = 'Road Art'` (the house's `lot_type`), `house_group` = the house's model label, the result as the
   house's `sale_result` label, the price as `highest_bid_or_price` (the index does not say hammer vs high bid; recorded as the
@@ -201,6 +203,10 @@ exhibition), holder claims, images as `image_identities` rows keyed by sha256 wi
   technician the owner named). Only the house's laid-out lines are read (first line the artist, second the qualifier); no
   free text is parsed. Readers: `asset_creators(source)` (lots direct / after / other, priced lots, hammer min, median and max
   per currency as stated, sale years: the market by party, as the make table is for cars) and `asset_creation_read(asset)`.
+  What waits for the fold is a list, not a search (`20261225061000_asset_creation_claims_pending.sql`): `record_asset_lots` puts
+  an artwork lot without a claim on `asset_creation_claim_pending` in the transaction that lands it, and the fold takes the
+  newest first and deletes the row with the claim. Lots landed before that file enter the list through
+  `queue_unclaimed_asset_lots`, 2,000 lots by asset id per fold call, until `asset_creation_claim_sweep.done_at` is set.
 - **Still open from section 3:** holding (asset × party × share × as-of) and membership (edition parent/child, series,
   collection; Bonhams prints "from the edition of 250" in the title and Mecum prints the collection in `collection_tax`, both
   retained on the lot row, neither folded yet).

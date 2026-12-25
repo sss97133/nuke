@@ -104,4 +104,21 @@ BEGIN
   PERFORM public.t_assert((SELECT count(*) FROM public.superseded_rows WHERE row_data->>'value' IN ('5.0L, 18,060 Miles', '325')) = 2, 'both replaced values are kept');
 END $$;
 
+-- transmission is correctable since 20261225004000, patched in place the same way; the fields added before it stay.
+ALTER TABLE public.vehicles ADD COLUMN transmission text;
+\ir ../migrations/20261225004000_correct_vehicle_transmission.sql
+\ir ../migrations/20261225004000_correct_vehicle_transmission.sql
+UPDATE public.vehicles SET transmission = '3-Speed Manual';
+DO $$
+DECLARE r jsonb; src CONSTANT jsonb := '{"type":"listing","ref":"https://example.com/lots/2","title":"newer listing of the same VIN","asserted_by":"contract"}';
+BEGIN
+  r := public.correct_vehicle_text_field('10000000-0000-0000-0000-000000000001', 'transmission', '3-Speed Manual', '3 Speed Automatic', src, 'three newer listings state an automatic');
+  PERFORM public.t_assert(r->>'status' = 'corrected' AND r->>'now' = '3 Speed Automatic', format('transmission corrected; got %s', r));
+  PERFORM public.t_assert((SELECT count(*) FROM public.superseded_rows WHERE row_data->>'field' = 'transmission' AND row_data->>'value' = '3-Speed Manual') = 1, 'the replaced gearbox is kept');
+  r := public.correct_vehicle_text_field('10000000-0000-0000-0000-000000000001', 'engine_size', '5.0L', '5.0 L', src, 'fields added earlier still correct');
+  PERFORM public.t_assert(r->>'status' = 'corrected', format('engine_size still correctable; got %s', r));
+  PERFORM public.t_assert(public.t_error($q$SELECT public.correct_vehicle_text_field('10000000-0000-0000-0000-000000000001', 'vin', '2S87D3N143591', 'X', '{"type":"t","ref":"r","title":"t"}', 'ten characters long')$q$)
+            LIKE '%not correctable%', 'vin stays refused');
+END $$;
+
 SELECT 'correct_vehicle_text_field contract: PASS' AS result;

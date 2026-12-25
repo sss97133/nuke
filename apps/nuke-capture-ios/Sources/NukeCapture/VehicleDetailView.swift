@@ -160,64 +160,6 @@ private struct MapSourceComment: Decodable, Identifiable {
     let comment_type: String?
 }
 
-// COMMENT INTEL — stored analysis from popup_vehicle_intel
-private struct CommentIntelDoc: Decodable {
-    let comment_intel: CommentIntelData?
-
-    struct CommentIntelData: Decodable {
-        let key_quotes: [StringOrQuote]?
-        let expert_insights: [StringOrInsight]?
-        let community_concerns: [StringOrConcern]?
-        let price_sentiment: PriceSentiment?
-        let overall_sentiment: String?
-        let comment_count: Int?
-
-        struct PriceSentiment: Decodable {
-            let community_view: String?
-            let overall: String?
-        }
-    }
-
-    enum StringOrQuote: Decodable {
-        case string(String)
-        case object(QuoteObject)
-        struct QuoteObject: Decodable { let quote: String?; let significance: String? }
-        init(from decoder: Decoder) throws {
-            if let s = try? decoder.singleValueContainer().decode(String.self) { self = .string(s) }
-            else { self = .object(try QuoteObject(from: decoder)) }
-        }
-        var text: String {
-            switch self { case .string(let s): return s; case .object(let o): return o.quote ?? "" }
-        }
-    }
-
-    enum StringOrInsight: Decodable {
-        case string(String)
-        case object(InsightObject)
-        struct InsightObject: Decodable { let insight: String? }
-        init(from decoder: Decoder) throws {
-            if let s = try? decoder.singleValueContainer().decode(String.self) { self = .string(s) }
-            else { self = .object(try InsightObject(from: decoder)) }
-        }
-        var text: String {
-            switch self { case .string(let s): return s; case .object(let o): return o.insight ?? "" }
-        }
-    }
-
-    enum StringOrConcern: Decodable {
-        case string(String)
-        case object(ConcernObject)
-        struct ConcernObject: Decodable { let concern: String? }
-        init(from decoder: Decoder) throws {
-            if let s = try? decoder.singleValueContainer().decode(String.self) { self = .string(s) }
-            else { self = .object(try ConcernObject(from: decoder)) }
-        }
-        var text: String {
-            switch self { case .string(let s): return s; case .object(let o): return o.concern ?? "" }
-        }
-    }
-}
-
 // SALE HISTORY — real sale events from vehicle_timeline_events (same table the build-days
 // RPC reads; no new RPC). Deduped by (date|price|listing) because multiple ingest paths
 // write the SAME sale, which the profile otherwise reads as "sold twice" — a rendering
@@ -524,7 +466,9 @@ struct VehicleDetailView: View {
     @State private var profile: ProfileRead?
     @State private var profileError = false
     @State private var images: [VehicleGalleryImage] = []
-    @State private var galleryTotal: Int? = nil    // exact count of the gallery predicate, from page 0
+    @State private var galleryTotal: Int? = nil    // exact count of the gallery predicate, its own read
+    @State private var galleryCountRequest: UUID?  // set when page 0 came back full: a count is owed
+    @State private var galleryRequest: UUID?       // the gallery read whose answer counts
     @State private var loadingMore = false         // a gallery page is in flight
     @State private var reachedEnd = false          // last page returned < pageSize
     @State private var renderingShare = false      // share card is composing
@@ -551,7 +495,11 @@ struct VehicleDetailView: View {
     @State private var bookendAfter: VehicleGalleryImage?    // latest dated frame
     @State private var relationship: VehicleRelationship?   // ASSET window (owner-scoped)
     @State private var loadError: String?
-    @State private var loaded = false
+    @State private var loadedCar: String?
+    private var loaded: Bool { loadedCar == vehicleId }
+    /// Opens the sections below the first screen once the header's document has returned, failed or run out of time.
+    @State private var lowerGate = VehicleLowerGate()
+    private var lowerOpen: Bool { lowerGate.isOpen(vehicleId) }
     // Per-section failure flags — a failed enrichment load must read as "couldn't
     // load · retry", never as a silently-absent (empty) section (Worklight).
     @State private var specsError = false
@@ -571,8 +519,8 @@ struct VehicleDetailView: View {
     @State private var engagementError = false
     @State private var followBusy = false
     @State private var showComments = false   // the comment thread lives in a summoned sheet
-    // COMMENT INTEL — the stored analysis of auction comments (popup_vehicle_intel)
-    @State private var commentIntel: CommentIntelDoc?
+    // COMMENT INTEL — the stored analysis of auction comments (one comment_discoveries row): the compass and the summary
+    @State private var commentIntel: CommentSummary?
     @State private var commentIntelError = false
     // CONTRIBUTE — the user's job: fill what the record needs. The unverified (facade)
     // specs ARE the needs (data-driven, no hardcoded "what matters"); a signed-in user
@@ -697,19 +645,32 @@ struct VehicleDetailView: View {
         .task(id: vehicle?.primary_image_url) { if mapContext == nil { await loadCover() } }
         .task(id: vehicleId) { if mapContext != nil { await loadMapEvidence() } }
         .task(id: vehicleId) { await loadSpecs() }
-        .task(id: vehicleId) { if mapContext == nil { await loadProfileRead() } }
+        .task(id: vehicleId) {
+            guard mapContext == nil else { return }
+            if lowerGate.begin(vehicleId) {
+                // Nothing the last car's document said (its viewer included) stands for this one.
+                profile = nil; commentIntel = nil; commentIntelError = false; galleryTotal = nil
+            }
+            // The garage card's own copy draws the header now, so nothing below has to wait; the fresh one replaces it.
+            if profile == nil, let held = VehicleProfileReads.shared.held(vehicleId) {
+                profile = held
+                await lowerGate.run(vehicleId) {}
+            }
+            await lowerGate.run(vehicleId) { await loadProfileRead() }
+        }
         .task(id: vehicleId) { if mapContext == nil { await loadValuation() } }
         .task(id: vehicleId) { if mapContext == nil { await subscribePulse() } }
-        // Below the fold: start once the header/gallery pass has landed, so the
-        // first screen's reads aren't competing with sections nobody sees yet.
+        // Below the fold: start once the header/gallery pass has landed and the gate is open, so
+        // the first screen's reads aren't competing with sections nobody sees yet.
         .task(id: belowFoldKey + "|" + (saveSession.viewerId ?? "anon")) {
-            if mapContext == nil, loaded { await loadVehicleDays() }
+            if mapContext == nil, belowFoldReady { await loadVehicleDays() }
         }
-        .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadSaleHistory() } }
-        .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadBookends() } }
-        .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadEngagement() } }
-        .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadCommentIntel() } }
-        .task(id: belowFoldKey) { if mapContext == nil, loaded, isOwner { await loadLiveListing() } }
+        .task(id: belowFoldKey) { if mapContext == nil, belowFoldReady { await loadSaleHistory() } }
+        .task(id: belowFoldKey) { if mapContext == nil, belowFoldReady { await loadBookends() } }
+        .task(id: belowFoldKey) { if mapContext == nil, belowFoldReady { await loadEngagement() } }
+        .task(id: "\(vehicleId)|\(lowerOpen)") { if mapContext == nil, lowerOpen { await loadCommentIntel() } }
+        .task(id: belowFoldKey) { if mapContext == nil, belowFoldReady, isOwner { await loadLiveListing() } }
+        .task(id: galleryCountKey) { await loadGalleryCount() }
         .sheet(isPresented: $showComments) {
             VehicleDiscussionSheet(vehicleId: vehicleId, onPosted: { await loadEngagement() })
         }
@@ -1058,12 +1019,12 @@ struct VehicleDetailView: View {
                         commentCompassSection
                         recordedEvents.id("events")
                         // Where it's been: the photo-GPS areas (vehicle_location_areas), the web header popup's read.
-                        VehicleLocationSection(vehicleId: vehicleId).id("location")
+                        if lowerOpen { VehicleLocationSection(vehicleId: vehicleId).id("location") }
                         valuationSection.id("worth")
                         saleHistorySection.id("sales")
                         beforeAfterSection
                         // What the listing's commenters wrote: the stored summary the web profile's card reads.
-                        VehicleCommentSummarySection(vehicleId: vehicleId).id("comments")
+                        VehicleCommentSummarySection(summary: commentIntel).id("comments")
                         // Money is never anonymous (owner rule; web #1001/#1007, source gate #1037:
                         // owner, uploader or contributor read it). The viewer is the database's
                         // verdict from vehicle_profile_read, never a client guess, and a missing
@@ -1080,12 +1041,14 @@ struct VehicleDetailView: View {
                         }
                         photoStrip.id("photos")
                         assetWindow.id("asset")
+                        if lowerOpen {
                         // Work and labor are the owner's sections. Anyone else sees them only when the car has a work
                         // order or an appraised segment to show (owner, 2026-12-04: on a car for sale they were
                         // "hard to understand in the vehicle state").
                         VehicleWorkSection(vehicleId: vehicleId, ownerContext: isOwner, followsMarketState: true).id("work")
                         // The labor appraisal, segment by segment: the web profile's reader and words (one reader, two renderers).
                         VehicleLaborAppraisalSection(vehicleId: vehicleId, hideUnlessAppraised: !isOwner).id("labor")
+                        }
                         specTable.id("specs")
                         webCTA
                     }
@@ -1482,12 +1445,12 @@ struct VehicleDetailView: View {
     private func loadProfileRead() async {
         profileError = false
         do {
-            let read: ProfileRead? = try await SupabaseService.client
-                .rpc("vehicle_profile_read", params: ["p_vehicle_id": vehicleId])
-                .execute()
-                .value
+            let read = try await VehicleProfileReads.shared.read(vehicleId)
+            guard !Task.isCancelled else { return }
             profile = read
         } catch {
+            // Cancelled: the screen went away or moved to another car, whose own read answers.
+            guard !Task.isCancelled else { return }
             profileError = true
             NSLog("NukeCapture profile read failed: %@", String(describing: error))
         }
@@ -1625,11 +1588,11 @@ struct VehicleDetailView: View {
     }
 
     @ViewBuilder private var commentCompassSection: some View {
-        if let intel = commentIntel?.comment_intel {
+        if let intel = commentIntel {
             let themes = CommentCompass.themesFromIntel(
                 insights: (intel.expert_insights ?? []).map(\.text),
                 concerns: (intel.community_concerns ?? []).map(\.text),
-                quotes: (intel.key_quotes ?? []).map(\.text),
+                quotes: (intel.key_quotes ?? []).map(\.quote),
                 priceSentiment: intel.price_sentiment?.overall ?? intel.price_sentiment?.community_view
             )
             if !themes.isEmpty {
@@ -2496,12 +2459,11 @@ struct VehicleDetailView: View {
     private func loadCommentIntel() async {
         commentIntelError = false
         do {
-            let result: CommentIntelDoc = try await SupabaseService.client
-                .rpc("popup_vehicle_intel", params: ["p_vehicle_id": vehicleId])
-                .execute()
-                .value
-            commentIntel = result
+            let row = try await CommentSummary.load(vehicleId: vehicleId)
+            guard !Task.isCancelled else { return }
+            commentIntel = row
         } catch {
+            guard !Task.isCancelled else { return }
             commentIntelError = true
             NSLog("NukeCapture comment intel load failed: %@", String(describing: error))
         }
@@ -2545,7 +2507,7 @@ struct VehicleDetailView: View {
         async let gallery: Void = loadGalleryPage(reset: true)
         async let relationship: Void = loadRelationship()
         _ = await (header, gallery, relationship)
-        loaded = true
+        if !Task.isCancelled { loadedCar = vehicleId }
     }
 
     private func loadHeader() async {
@@ -2570,8 +2532,13 @@ struct VehicleDetailView: View {
 
     private static let galleryPageSize = 60
 
-    /// Keys the deferred below-the-fold loads: they fire once per vehicle, after `loaded`.
-    private var belowFoldKey: String { "\(vehicleId)|\(loaded)" }
+    private var belowFoldReady: Bool { loaded && lowerOpen }
+    /// Keys the deferred below-the-fold loads: they fire once per vehicle, when both are true.
+    private var belowFoldKey: String { "\(vehicleId)|\(belowFoldReady)" }
+
+    /// The count waits with the lower sections; the map's sheet has no header document to wait for.
+    private var galleryCountReady: Bool { mapContext != nil || lowerOpen }
+    private var galleryCountKey: String { "\(vehicleId)|\(galleryCountReady)|\(galleryCountRequest?.uuidString ?? "")" }
 
     private func loadMapEvidence() async {
         guard let context = mapContext, !mapEvidenceLoading else { return }
@@ -2654,41 +2621,64 @@ struct VehicleDetailView: View {
     ///
     /// The population is the web's: the shared predicate `vehicle_image_gallery_eligible`
     /// (nuke_frontend/src/lib/fetchVehicleImages.ts), with the same document, duplicate,
-    /// superseded and null-url exclusions. Page 0 carries the exact count of that same
+    /// superseded and null-url exclusions. loadGalleryCount asks for the exact count of that same
     /// predicate, so the header's "n of N" divides one population (web #1051). The phone's
     /// one difference is stated beside the count: it groups by capture day, so it orders by
     /// taken_at and shows undated frames last.
     private func loadGalleryPage(reset: Bool = false) async {
-        if loadingMore { return }
-        if !reset && reachedEnd { return }
+        // A reset (a new car, a retry) never yields to a page still in flight; that page's late answer is dropped.
+        if !reset && (loadingMore || reachedEnd) { return }
+        let request = UUID()
+        galleryRequest = request
         loadingMore = true
-        defer { loadingMore = false }
+        defer { if galleryRequest == request { loadingMore = false } }
         galleryError = false
         let from = reset ? 0 : images.count
         let to = from + Self.galleryPageSize - 1
         do {
-            let request = VehicleGalleryImage.eligible(SupabaseService.client
+            let query = VehicleGalleryImage.eligible(SupabaseService.client
                 .from(VehicleImageLoader.source)
-                .select(VehicleImageLoader.columns, count: reset ? .exact : nil)
+                .select(VehicleImageLoader.columns)
                 .eq("vehicle_id", value: vehicleId))
             // created_at is only an indexed paging order for a source listing's gallery, never a label.
-            let response = try await request
+            let page: [VehicleGalleryImage] = try await query
                 .order(mapContext == nil ? "taken_at" : "created_at", ascending: false, nullsFirst: false)
-                .order("id", ascending: false).range(from: from, to: to).execute() as PostgrestResponse<[VehicleGalleryImage]>
-            let page = response.value
+                .order("id", ascending: false).range(from: from, to: to).execute().value
+            guard galleryRequest == request, !Task.isCancelled else { return }
             if reset {
                 images = page; reachedEnd = false
-                galleryTotal = response.count      // the exact count of the predicate loaded, from page 0
+                switch VehicleGalleryCount.afterFirstPage(page.count, pageSize: Self.galleryPageSize) {
+                case .known(let n): galleryTotal = n; galleryCountRequest = nil
+                case .ask: galleryTotal = nil; galleryCountRequest = request
+                }
             } else {
                 images.append(contentsOf: page)
             }
             if page.count < Self.galleryPageSize { reachedEnd = true }
         } catch {
+            guard galleryRequest == request, !Task.isCancelled else { return }
             // Only the FIRST page (empty strip) surfaces as an error; a tail-page
             // failure leaves the populated strip intact (images.isEmpty == false).
             if images.isEmpty { galleryError = true }
             NSLog("NukeCapture vehicle gallery page load failed: %@", String(describing: error))
         }
+    }
+
+    /// The exact count of the gallery's own predicate, after the photos. A failure leaves the line at "60 loaded".
+    private func loadGalleryCount() async {
+        guard galleryCountReady, let owed = galleryCountRequest else { return }
+        do {
+            let count = try await VehicleGalleryImage.eligible(SupabaseService.client
+                .from(VehicleImageLoader.source)
+                .select("id", head: true, count: .exact)
+                .eq("vehicle_id", value: vehicleId)).execute().count
+            guard !Task.isCancelled, galleryCountRequest == owed else { return }
+            galleryTotal = count
+        } catch {
+            guard !Task.isCancelled else { return }
+            NSLog("NukeCapture vehicle gallery count failed: %@", String(describing: error))
+        }
+        if galleryCountRequest == owed { galleryCountRequest = nil }
     }
 
     /// Load the spec set with rootedness (get_vehicle_specs). Separate from the
