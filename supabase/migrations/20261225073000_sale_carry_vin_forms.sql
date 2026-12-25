@@ -5,7 +5,7 @@
 --   "**VIN:** <VIN>". Of 173 cars written on 2026-12-25 one got a wagon's sale that way; 1 of 17 planned writes whose
 --   page prints "VIN / Serial" was the same case.
 -- The job stays paused by the governor; it is resumed through job_governor_resume once this is live.
--- Rollback: rollbacks/20261225070000_sale_carry_vin_forms_down.sql
+-- Rollback: rollbacks/20261225073000_sale_carry_vin_forms_down.sql
 BEGIN;
 SET LOCAL statement_timeout = '60s';
 SET LOCAL lock_timeout = '3s';

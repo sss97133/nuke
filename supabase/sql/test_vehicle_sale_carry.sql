@@ -195,7 +195,7 @@ SELECT pg_temp.ok('a lot page that states another VIN is held', pg_temp.car(29) 
 SELECT pg_temp.ok('a lot page that states the same VIN is written', pg_temp.car(30) = '51700|2011-01-22|sold');
 SELECT pg_temp.ok('an older sale does not replace the price of the car''s own later lot', pg_temp.car(26) = '29700|-|sold');
 SELECT pg_temp.ok('the car''s own model is written', pg_temp.car(27) = '47300|2022-01-22|sold' AND pg_temp.car(28) = '41000|2021-01-22|sold');
-\ir ../migrations/20261225070000_sale_carry_vin_forms.sql
+\ir ../migrations/20261225073000_sale_carry_vin_forms.sql
 INSERT INTO vehicles (id, year, model, vin, sale_status, is_for_sale) VALUES
   (pg_temp.u(31), 1956, 'Bel Air', 'VC56K074015', 'available', false),
   (pg_temp.u(32), 1956, 'Bel Air', 'A56F165036', 'available', false),
