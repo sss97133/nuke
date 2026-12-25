@@ -118,13 +118,14 @@ async function candidates() {
   const startedAt = new Date().toISOString();
   const age = memory.full_pass_at ? Date.now() - Date.parse(memory.full_pass_at) : Infinity;
   if (age < FULL_EVERY_MS) {
-    const found = await recentList();
+    // a failed routine read takes the full pass: failing here would post no heartbeat and replay the same memory
+    const found = await recentList().catch((e) => { console.error(`recent read failed, taking a full pass: ${String(e.message || e).slice(0, 160)}`); return null; });
     if (found) return { found, full: false, startedAt };
   }
   try { return { found: await fullList(), full: true, startedAt }; }
   catch (e) {
     // A timed-out full pass costs this fire only the catch-up, and the next fire tries it again. A day without one fails.
-    const found = age < FULL_OVERDUE_MS ? await recentList() : null;
+    const found = age >= FULL_EVERY_MS && age < FULL_OVERDUE_MS ? await recentList() : null;
     if (!found) throw e;
     console.error(`full pass failed, read recent work only: ${String(e.message || e).slice(0, 160)}`);
     return { found, full: false, startedAt };

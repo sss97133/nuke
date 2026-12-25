@@ -36,7 +36,7 @@ process.stdin.on('end', () => {
 });
 `;
 
-async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extraArgs = [], rereads = null, readingOn = true, memory = null, recent = [], fullFails = false } = {}) {
+async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extraArgs = [], rereads = null, readingOn = true, memory = null, recent = [], recentFails = false, fullFails = false } = {}) {
   const calls = { receipts: [], lands: [], queries: [], rereads: [] };
   let port;
   const url = (n) => `http://127.0.0.1:${port}/img/${n}`;
@@ -58,7 +58,7 @@ async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extra
       }
       if (path.startsWith('/rest/v1/job_assay_readings')) return json(200, memory ? [{ reading: memory }] : []);
       const frame = (n) => ({ id: n, vehicle_id: null, image_url: url(n), file_name: null, taken_at: '2019-01-01T00:00:00Z', document_type: 'receipt' });
-      if (path.startsWith('/rest/v1/image_stage_receipts')) { calls.queries.push(path); return json(200, recent.map((n) => ({ observed_at: new Date().toISOString(), vehicle_images: frame(n) }))); }
+      if (path.startsWith('/rest/v1/image_stage_receipts')) { calls.queries.push(path); return recentFails ? json(500, { code: 'XX000' }) : json(200, recent.map((n) => ({ observed_at: new Date().toISOString(), vehicle_images: frame(n) }))); }
       if (path.startsWith('/rest/v1/vehicle_images') && path.includes('&id=in.(')) {
         calls.queries.push(path);
         return json(200, path.match(/&id=in\.\(([^)]*)\)/)[1].split(',').map(frame));
@@ -270,6 +270,14 @@ test('a full pass that fails leaves recent work readable for a day, then fails t
     assert.notEqual(result.code, 0);
     assert.equal(calls.lands.length, 0);
   }, { memory: { full_pass_at: hoursAgo(25) }, recent: ['late.jpg'], fullFails: true });
+});
+
+test('a routine read that fails takes the full pass instead of failing every fire', async () => {
+  await withStandIns(['late.jpg'], ({ calls, summary }) => {
+    assert.equal(calls.queries.filter(isFullRead).length, 2);
+    assert.deepEqual(calls.lands.map((l) => l.image_id), ['late.jpg']);
+    assert.ok(Date.now() - Date.parse(summary.full_pass_at) < 60_000);
+  }, { memory: { full_pass_at: hoursAgo(1), waiting_ids: ['w.jpg'] }, recentFails: true });
 });
 
 test('with photo reading off the memory is carried, not lost', async () => {
