@@ -35,7 +35,7 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year int, make text, model te
 CREATE TABLE public.vehicle_ownerships (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_profile_id uuid);
 CREATE TABLE public.vehicle_user_permissions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid);
 CREATE TABLE public.ownership_verifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid);
-CREATE TABLE public.vehicle_listings (id uuid PRIMARY KEY, vehicle_id uuid, seller_id uuid, buyer_id uuid, status text, final_price_cents bigint);
+CREATE TABLE public.vehicle_listings (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), seller_id uuid, buyer_id uuid, status text, final_price_cents bigint);
 CREATE TABLE public.user_notifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, type text, title text, message text, metadata jsonb);
 
 CREATE FUNCTION public.t_assert(ok boolean, what text) RETURNS void LANGUAGE plpgsql AS $$
