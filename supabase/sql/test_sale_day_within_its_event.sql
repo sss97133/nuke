@@ -78,7 +78,7 @@ DO $$ DECLARE p text := 'barrett-jackson'; BEGIN
   PERFORM pg_temp.ok('a house without a rule is not checked', sale_event_day_problem('mecum', 'https://www.mecum.com/lots/1/', '2026-02-10', '2026-02-10') IS NULL);
   PERFORM pg_temp.ok('one docket event with two modes lands once', (SELECT count(*) = 1 FROM sale_events WHERE sale_event_key = '2027-scottsdale' AND ends_on = '2027-01-31'));
   PERFORM pg_temp.ok('every event this house lists names its year', NOT EXISTS (SELECT 1 FROM sale_events WHERE source_slug = p
-    AND (substring(sale_event_key FROM '(?:19|20)[0-9]{2}')::int NOT IN (extract(year FROM starts_on), extract(year FROM ends_on)) OR ends_on - starts_on > 14 AND sale_event_key <> 'scottsdale-2002')));
+    AND (substring(sale_event_key FROM '(?:19|20)[0-9]{2}')::int NOT IN (extract(year FROM starts_on), extract(year FROM ends_on)) OR ends_on - starts_on > 14)));
 END $$;
 
 -- Inserts
@@ -126,6 +126,9 @@ DO $$ DECLARE r jsonb; b text := '2026-02-10T00:00:00+00:00'; BEGIN
   r := pg_temp.fix(1, 201, '2015-01-15T00:00:00+00:00', '2015-01-14T00:00:00+00:00', '{"precision":"event"}');
   PERFORM pg_temp.ok('a second correction supersedes the first', (SELECT count(*) = 1 AND bool_and(precision = 'event') FROM auction_event_end_date_provenance WHERE superseded_at IS NULL)
     AND (SELECT count(*) = 2 FROM auction_event_end_date_provenance));
+  r := pg_temp.fix(1, 201, '2015-01-14T00:00:00+00:00', NULL, '{}');
+  PERFORM pg_temp.ok('a day can be set to unknown, and its history closes', (pg_temp.ae(1)).auction_end_date IS NULL
+    AND NOT EXISTS (SELECT 1 FROM auction_event_end_date_provenance WHERE superseded_at IS NULL));
   r := pg_temp.fix(3, 103, '2024-05-01T00:00:00+00:00', '2024-05-02T19:00:00+00:00', '{}');
   PERFORM pg_temp.ok('BaT is corrected as before, without a precision', (pg_temp.ae(3)).auction_end_date = '2024-05-02T19:00:00Z' AND (SELECT count(*) = 2 FROM auction_event_end_date_provenance));
   r := pg_temp.fix(4, 104, '2024-05-01T00:00:00+00:00', '2024-05-02T00:00:00+00:00');

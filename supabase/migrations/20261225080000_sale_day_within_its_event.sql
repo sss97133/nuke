@@ -8,7 +8,7 @@
 -- Rows and keys
 --   sale_event_url_rules  one row per house: the pattern that takes the sale event's key out of a lot URL. A second house
 --                         is a row, not code.
---   sale_events           (exists) gains 80 events of this house: first and last day a lot ran, from the house's stored
+--   sale_events           (exists) gains 79 events of this house: first and last day a lot ran, from the house's stored
 --                         docket table (bj_results_stage_v1_20261024) and stored lot pages (run_datetime). New events
 --                         arrive by trigger from bj_docket_sync_state, which the docket jobs already keep.
 --   auction_event_end_date_provenance.precision  gains 'event': only the day of the whole sale is known.
@@ -26,9 +26,9 @@
 --   correct_auction_event_dates (base: live prosrc md5 7f00be16ccd718b6e540860ecd7b127d) accepts any house with a rule
 --     row, takes precision (exact, day, event), required for those houses, and records it in
 --     auction_event_end_date_provenance in the same transaction. Without precision it behaves as before.
--- scottsdale-2002 is one URL event holding two sales: 258 lot numbers occur in both halves, and the half the house dates
--- 2001-01-05 has no car newer than 1999. Its row spans both. scottsdale-1999, 2000, 2003, 2004 and 2005 get no
--- sale_events row, because the house states one placeholder day for every lot; for them only the year is checked.
+-- scottsdale-1999, 2000 and 2002 to 2005 get no sale_events row, because the house states one placeholder day for every
+-- lot; for them only the year is checked. scottsdale-2002 also holds two sales under one URL event: 258 lot numbers occur
+-- in both halves, and the half the house dates 2001-01-05 has no car newer than 1999. That half stays undated.
 -- No auction_events row changes here. Rollback: rollbacks/20261225080000_sale_day_within_its_event_down.sql
 BEGIN;
 SET LOCAL statement_timeout = '60s';
@@ -53,7 +53,7 @@ COMMENT ON TABLE public.sale_event_url_rules IS
   'One row per auction house (auction_events.source): url_pattern''s first group is the sale event key in a lot URL (sale_events.sale_event_key), and the first 4-digit year in the key is the year of the sale. Read by sale_event_day_problem and correct_auction_event_dates.';
 INSERT INTO public.sale_event_url_rules (source_slug, url_pattern, basis) VALUES
   ('barrett-jackson', 'barrett-jackson\.com/([a-z0-9-]*(?:19|20)[0-9]{2}[a-z0-9-]*)/docket/',
-   'Lot URLs are /<event>/docket/vehicle/<lot>-<item id>; the event names its year first or last (2026-scottsdale, scottsdale-2015). All 3,204 stored pages read by 2026-12-24 that name an event and a run day agree on the year.');
+   'Lot URLs are /<event>/docket/vehicle/<lot>-<item id>; the event names its year first or last (2026-scottsdale, scottsdale-2015). All 11,319 stored pages read by 2026-12-24 that name an event and a run day agree on the year.');
 
 CREATE FUNCTION public.sale_event_day_problem(p_source text, p_url text, p_day date, p_loaded_on date)
 RETURNS text
@@ -206,9 +206,11 @@ BEGIN
       IF (SELECT a.auction_end_date FROM auction_events a WHERE a.id = v_id) IS DISTINCT FROM v_new THEN
         RAISE EXCEPTION 'a trigger kept the live auction_end_date';
       END IF;
-      IF r ? 'precision' THEN
+      IF v_ruled OR r ? 'precision' THEN
         UPDATE auction_event_end_date_provenance p SET superseded_at = now()
          WHERE p.auction_event_id = v_id AND p.superseded_at IS NULL;
+      END IF;
+      IF r ? 'precision' THEN
         INSERT INTO auction_event_end_date_provenance (auction_event_id, old_end_date, new_end_date, precision, source, run_id)
         VALUES (v_id, v_ev.auction_end_date, v_new, r ->> 'precision',
                 (r -> 'source' ->> 'type') || ' ' || (r -> 'source' ->> 'ref'), p_asserted_by);
@@ -235,7 +237,6 @@ SELECT public.record_sale_event_roster('barrett-jackson', 'docket_run_days', (
   SELECT jsonb_agg(jsonb_build_object('sale_event_key', e.key, 'name', e.name, 'starts_on', e.a, 'ends_on', e.b))
   FROM (VALUES
     ('eclassics-corvettes-2000', 'Eclassics Corvettes 2000', '2000-10-05', '2000-10-05'),
-    ('scottsdale-2002', 'Scottsdale 2002', '2001-01-05', '2002-01-05'),
     ('petersen-museum-2001', 'Petersen Museum 2001', '2001-06-08', '2001-06-08'),
     ('petersen-museum-2002', 'Petersen Museum 2002', '2002-06-05', '2002-06-05'),
     ('palm-beach-2003', 'Palm Beach 2003', '2003-04-11', '2003-04-13'),
