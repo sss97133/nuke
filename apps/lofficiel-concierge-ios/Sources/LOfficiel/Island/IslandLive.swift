@@ -288,6 +288,17 @@ final class IslandLive {
         _ = await (a, b, c, d)
     }
 
+    /// The counts on Explore the island: what the phone holds at once, then the server's when
+    /// that is over half an hour old.
+    func refreshCounts() async {
+        if allPins.isEmpty { loadCached() }
+        loadSavedVessels()
+        func due(_ name: String) -> Bool { fetchedAt[name].map { Date.now.timeIntervalSince($0) > 1800 } ?? true }
+        if due("venues") { await refreshVenues() }
+        if due("pins") { await refreshPins() }
+        if due("vessels") { await refreshVessels() }
+    }
+
     private func fetch<Row: Decodable>(_ name: String, _ path: String, _ q: [URLQueryItem], as: Row.Type) async -> [Row]? {
         let t0 = Date()
         do {
@@ -349,11 +360,17 @@ final class IslandLive {
     func refreshVenues() async {
         let today = LooseDate.dayString(Date().addingTimeInterval(-4 * 3600)) // island time is UTC−4
         if let rows = await fetch("venues", IslandEndpoint.venueNight, [
-            .init(name: "select", value: "unit_id,org_id,date,shift,venue,platform,request_only,status,observed_at"),
+            .init(name: "select", value: "unit_id,org_id,date,shift,venue,request_only,status,observed_at"),
             .init(name: "date", value: "eq.\(today)"),
             .init(name: "limit", value: "500")], as: VenueNightRow.self) {
             venues = rows.map(\.night)
         }
+    }
+
+    /// Tonight's readings that say something. Lunch is over at 15:00.
+    func tables(_ now: Date) -> [VenueNight] {
+        let lunchOver = IslandDay.calendar.component(.hour, from: now) >= 15
+        return venues.filter { $0.isTonight(now) && $0.table != nil && !(lunchOver && $0.meal == "Lunch") }
     }
 
     // ─── Realtime ───────────────────────────────────────────────────────────

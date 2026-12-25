@@ -18,7 +18,7 @@ extension GuideEvent {
         let meal = programme.tags.contains("dinner") ? "dinner" : programme.tags.contains("lunch") ? "lunch":nil
         guard let meal else { return nil }
         let readings = nights.filter { n in
-            n.date == day && n.shift?.lowercased() == meal && n.matches(place) && n.readToday(now)
+            n.date == day && n.meal?.lowercased() == meal && n.matches(place) && n.isTonight(now)
         }
         guard readings.count == 1, readings[0].reading != "Not known" else { return nil }
         return readings[0]

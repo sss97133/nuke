@@ -177,17 +177,18 @@ struct UnitDossier: View {
     // ─── Restaurant ─────────────────────────────────────────────────────────
 
     @ViewBuilder private var restaurantSections: some View {
-        let services = live.venues.filter { $0.date == IslandDay.key(.now) && $0.matches(pin) }
-        SectionCard(title: "Restaurant calendar") {
+        let services = live.tables(.now).filter { $0.matches(pin) }
+        SectionCard(title: "Tables tonight") {
             VStack(alignment:.leading,spacing:10) {
                 if services.isEmpty {
-                    Text("No service checked for today. Ask the restaurant.").font(.callout).foregroundStyle(.secondary)
+                    Text("No table was checked for tonight. Ask the restaurant.").font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(services) { night in
                     VenueRow(name:night.venue,area:pin.area,night:night)
                 }
-                Text("A time seen online can change. Confirm your preferred service and party size with the venue.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                if !services.isEmpty {
+                    Text(VenueNight.caution).font(.footnote).foregroundStyle(.secondary)
+                }
             }
         }
     }

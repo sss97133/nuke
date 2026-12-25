@@ -35,6 +35,8 @@ struct IslandPlace: Codable, Hashable, Identifiable {
 
     /// In one of the island's lists. A guide venue they don't hold has an id made here.
     var listed: Bool { !place_id.hasPrefix("guide:") }
+    /// The guide venues the lists lack have no kind, and those that take a table or show a menu are restaurants.
+    var servesFood: Bool { kind == IslandKind.restaurant.rawValue || !listed }
     /// A beach or a practical place takes no request.
     var takesRequests: Bool { kind != IslandKind.beach.rawValue && kind != IslandKind.service.rawValue }
 
@@ -206,11 +208,14 @@ struct PlaceRow: View {
     let place: IslandPlace
     var next: GuideEvent?
     var showsArea = true
+    /// A row for a table says these in place of what and where the place is.
+    var title: String?
+    var detail: String?
     var body: some View {
         HStack(spacing:14) {
             VStack(alignment:.leading,spacing:3) {
-                Text(place.title).font(.body.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
-                let detail = [place.label,showsArea ? place.area:nil].compactMap { $0 }.joined(separator:" · ")
+                Text(title ?? place.title).font(.body.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
+                let detail = self.detail ?? [place.label,showsArea ? place.area:nil].compactMap { $0 }.joined(separator:" · ")
                 if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 // One beach's line says that swimming is advised against, so it shows wherever a beach does.
                 if place.kind == IslandKind.beach.rawValue, let about = place.about {
@@ -234,21 +239,26 @@ struct IslandKinds: View {
         VStack(alignment:.leading,spacing:0) {
             Eyebrow("Explore the island").padding(.vertical,13).accessibilityIdentifier("kinds.title")
             Divider()
+            row("Tables tonight","calendar.badge.checkmark",store.tables.count,.tables,id:"tables")
             ForEach(IslandKind.allCases) { kind in
                 let count = kind == .special ? store.specialEvents.count : live.places.filter { $0.kind == kind.rawValue }.count
-                if count > 0 {
-                    Button { store.follow(.browse(kind)) } label: {
-                        HStack(spacing:14) {
-                            Image(systemName:kind.glyph).font(.body).frame(width:26)
-                            Text(kind.title).font(.body.weight(.medium))
-                            Spacer()
-                            Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
-                            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }.frame(minHeight:52).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityIdentifier("kind." + kind.rawValue)
-                    Divider()
-                }
+                row(kind.title,kind.glyph,count,.browse(kind),id:kind.rawValue)
             }
+        }.task { await live.refreshCounts() }
+    }
+
+    @ViewBuilder private func row(_ title:String,_ glyph:String,_ count:Int,_ page:GuidePage,id:String) -> some View {
+        if count > 0 {
+            Button { store.follow(page) } label: {
+                HStack(spacing:14) {
+                    Image(systemName:glyph).font(.body).frame(width:26)
+                    Text(title).font(.body.weight(.medium))
+                    Spacer()
+                    Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                    Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                }.frame(minHeight:52).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("kind." + id)
+            Divider()
         }
     }
 }
@@ -283,6 +293,7 @@ struct IslandBrowse: View {
                     if events.isEmpty { ContentUnavailableView.search(text:term) }
                 } else {
                     let places = all.filter { (area.isEmpty || $0.area == area) && (term.isEmpty || $0.matches(term)) }
+                    if kind == .restaurant && area.isEmpty && term.isEmpty { TablesOpen() }
                     ForEach(shelves(places)) { shelf in
                         if !shelf.id.isEmpty { Eyebrow(shelf.id + " · \(shelf.places.count)").padding(.top,22).padding(.bottom,8); Divider() }
                         ForEach(shelf.places) { place in
@@ -340,7 +351,7 @@ struct PlacePage: View {
     var body: some View {
         let events = store.upcoming(at:place)
         let inside = store.inside(place)
-        let tables = live.venues.filter { $0.date == IslandDay.key(.now) && $0.orgId != nil && $0.orgId == place.org_id }
+        let tables = store.tables(at:place)
         ScrollView {
             VStack(alignment:.leading,spacing:0) {
                 if let photo = place.photo {
@@ -388,8 +399,14 @@ struct PlacePage: View {
                             .font(.subheadline.weight(.medium)).frame(minHeight:48).accessibilityIdentifier("place.all")
                     }
                     if !tables.isEmpty {
-                        Eyebrow("Tables today").padding(.top,26).padding(.bottom,10)
-                        ForEach(tables) { VenueRow(name:$0.venue,area:place.area,night:$0) }
+                        Eyebrow("Tables tonight").padding(.top,26).padding(.bottom,10).accessibilityIdentifier("place.tables")
+                        Divider()
+                        ForEach(tables) { table in
+                            let row = VenueRow(name:table.name,area:nil,night:table.night).padding(.vertical,8).frame(minHeight:52)
+                            if table.page.id == place.id { row }
+                            else { Button { store.follow(.place(table.page)) } label: { row }.buttonStyle(.plain) }
+                            Divider()
+                        }
                     }
                     if !inside.isEmpty {
                         Eyebrow("Restaurants and bars here").padding(.top,26).padding(.bottom,10)
@@ -438,9 +455,7 @@ struct PlacePage: View {
                 link("Show on the map","mappin.and.ellipse",id:"place.map") { store.showMap(place) }
             }
             if shelf != nil {
-                // Every guide venue with a catalogue that the island's list lacks is a restaurant.
-                let menu = place.kind == "restaurant" || !place.listed
-                link(menu ? "Menu":"Shop",menu ? "fork.knife":"bag",id:"place.shelf") { showsShelf = true }
+                link(place.servesFood ? "Menu":"Shop",place.servesFood ? "fork.knife":"bag",id:"place.shelf") { showsShelf = true }
             }
             if let handle = place.handle, let url = IslandEdition.instagram(handle) {
                 link("Instagram","camera",detail:"@" + handle,id:"place.instagram") { openURL(url) }

@@ -134,28 +134,48 @@ struct VenueNight: Identifiable, Hashable, Codable {
 }
 
 extension VenueNight {
-    var reading: String {
-        if requestOnly || status == "request_only" { return "By request" }
+    /// What the restaurant's booking page showed when it was read. It never promises a table.
+    enum Table: String, CaseIterable {
+        case open = "Had a table when checked", request = "By request", full = "Full when checked"
+    }
+    var table: Table? {
+        if requestOnly { return .request }
         switch status {
-        case "free","open": return "Table available"
-        case "taken","booked","full": return "No table"
-        case "blocked","closed": return "Not bookable online"
-        default: return "Not known"
+        case "request","request_only": return .request
+        case "free","open": return .open
+        case "taken","booked","full": return .full
+        default: return nil
+        }
+    }
+    static let caution = "A table can go, or be for another time or party size. Only the restaurant can confirm one."
+    var reading: String {
+        table?.rawValue ?? (status == "blocked" || status == "closed" ? "Not bookable online" : "Not known")
+    }
+
+    /// The source writes DINNER, Dinner, Dîner, LUNCH or NIGHT, or nothing.
+    var meal: String? {
+        switch IslandPlace.plain(shift ?? "") {
+        case "dinner","diner": return "Dinner"
+        case "lunch","dejeuner": return "Lunch"
+        case "night": return "Late night"
+        default: return nil
         }
     }
 
+    /// "Checked yesterday at 16:00", in island time.
     func readTime(_ now:Date) -> String {
         guard let seen = observedAt, seen <= now else { return "Time unknown" }
-        let format = DateFormatter()
-        format.locale = Locale(identifier:"en_GB")
-        format.timeZone = IslandDay.zone
-        format.dateFormat = "d MMM · HH:mm"
-        return "Checked " + format.string(from:seen) + " AST"
+        let day = IslandDay.key(seen), today = IslandDay.key(now)
+        let when = day == today ? "today" : day == IslandDay.shift(today,-1) ? "yesterday" : "on " + IslandDay.label(day,"d MMMM")
+        let clock = IslandDay.calendar.dateComponents([.hour,.minute],from:seen)
+        return "Checked \(when) at " + String(format:"%02d:%02d",clock.hour ?? 0,clock.minute ?? 0)
     }
 
-    func readToday(_ now:Date) -> Bool {
+    /// Whether the reading counts for tonight. One job reads tonight and the next two nights
+    /// once a day at 16:00, so until then the newest reading for tonight is yesterday's.
+    func isTonight(_ now:Date) -> Bool {
         guard let seen = observedAt, seen <= now else { return false }
-        return date == IslandDay.key(now) && date == IslandDay.key(seen)
+        return date == IslandDay.key(now) && now.timeIntervalSince(seen) <= 26 * 3600
     }
 
     func matches(_ pin:IslandPin) -> Bool {
