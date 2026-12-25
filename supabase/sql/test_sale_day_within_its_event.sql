@@ -27,7 +27,7 @@ CREATE TABLE public.auction_events(
 CREATE UNIQUE INDEX idx_auction_events_vehicle_source_url ON public.auction_events (vehicle_id, source_url);
 CREATE TABLE public.auction_event_end_date_provenance(
   id serial PRIMARY KEY, auction_event_id uuid NOT NULL, old_end_date timestamptz, new_end_date timestamptz NOT NULL,
-  precision text NOT NULL, source text NOT NULL, evidence_observation_id uuid, run_id text NOT NULL,
+  precision text NOT NULL, source text NOT NULL, run_id text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(), superseded_at timestamptz,
   CONSTRAINT auction_event_end_date_provenance_precision_check CHECK (precision IN ('exact', 'day')));
 CREATE TABLE public.bj_docket_sync_state(slug text, mode text, event_name text, event_start date, event_end date, PRIMARY KEY (slug, mode));
