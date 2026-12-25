@@ -352,4 +352,123 @@ DO $$ BEGIN
     'and kept as it is';
 END $$;
 
+-- 8. 20261225113500: one auction event per lot when the page reader files it under the car with the VIN and the monitor
+-- holds the car made for the URL (2003-pontiac-sunfire-custom, 2026-12-23: 27 bids on one event, 9 on another).
+-- ALLOW_RAW_TESTIMONY_WRITE: the fixture rows below go to the disposable offline database this file requires.
+\ir fixtures/ingest_bat_live_events_live_20261224.sql
+\ir ../migrations/20261224191500_bat_live_lot_index_key_restore.sql
+\ir ../migrations/20261224235900_bat_live_recovery_cursor.sql
+DO $$ BEGIN ASSERT (SELECT md5(prosrc)='53c996994733b2edeffff610be1d3bf6' FROM pg_proc
+  WHERE oid='public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),'the body production runs is installed'; END $$;
+ALTER TABLE public.vehicles ADD COLUMN vin text,ADD COLUMN merged_into_vehicle_id uuid;
+ALTER TABLE public.auction_events ADD COLUMN duplicate_of uuid,ADD COLUMN created_at timestamptz DEFAULT clock_timestamp();
+-- What extract-bat-core leaves: the event (printed VIN in raw_data) and a comment on the VIN's car, while the monitor's
+-- car still holds the vehicle_events row an older reader made.
+CREATE FUNCTION public.page_reader_files(owner_vin text,printed_vin text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE url text:='https://bringatrailer.com/listing/2000-toyota-land-cruiser-155'; ev uuid; BEGIN
+  UPDATE vehicles SET vin=owner_vin WHERE id='00000000-0000-0000-0000-000000000005';
+  INSERT INTO vehicle_events(vehicle_id,source_platform,source_url,event_status) VALUES
+    ('00000000-0000-0000-0000-000000000002','bat',url,'active'),('00000000-0000-0000-0000-000000000005','bat',url||'/','active');
+  INSERT INTO auction_events(vehicle_id,source,source_url,outcome,raw_data)
+    VALUES('00000000-0000-0000-0000-000000000005','bat',url||'/','live',jsonb_build_object('listing_details',jsonb_build_object('vin',printed_vin)))
+    RETURNING id INTO ev;
+  INSERT INTO auction_comments(auction_event_id,vehicle_id,platform,source_url,content_hash,comment_type,bid_amount)
+    VALUES(ev,'00000000-0000-0000-0000-000000000005','bat',url||'/','page-reader-bid','bid',50);
+END $$;
+CREATE FUNCTION public.lot_events() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(right(e.vehicle_id::text,1)||':'||(SELECT count(*) FROM auction_comments c
+    WHERE c.auction_event_id=e.id AND c.vehicle_id=e.vehicle_id),' ' ORDER BY e.vehicle_id) FROM auction_events e $$;
+GRANT EXECUTE ON FUNCTION public.page_reader_files(text,text),public.lot_events() TO service_role;
+-- The fault, on the body production runs.
+BEGIN; SET LOCAL ROLE service_role;
+DO $$ BEGIN
+  PERFORM page_reader_files('JT3HT05J0Y0000001','JT3HT05J0Y0000001');
+  PERFORM send_comment(1,'public_pusher'); PERFORM send_comment(2,'public_pusher');
+  ASSERT lot_events()='2:2 5:1','the old body splits the lot: '||lot_events();
+END $$;
+ROLLBACK;
+\ir ../migrations/20261225113500_bat_live_one_event_per_lot.sql
+\ir ../migrations/20261225113500_bat_live_one_event_per_lot.sql
+-- Page reader first.
+BEGIN; SET LOCAL ROLE service_role;
+DO $$ BEGIN
+  PERFORM page_reader_files('JT3HT05J0Y0000001','jt3ht05j0y0000001');
+  PERFORM send_comment(1,'public_pusher'); PERFORM send_comment(2,'public_pusher');
+  ASSERT lot_events()='5:3','one event holds every bid: '||lot_events();
+  ASSERT (SELECT count(*)=2 AND bool_and(vehicle_id='00000000-0000-0000-0000-000000000005'
+    AND vehicle_match_signals->>'binding_resolved_by'='lot_event'
+    AND vehicle_match_signals->>'monitor_vehicle_id'='00000000-0000-0000-0000-000000000002') FROM vehicle_observations),
+    'the observations go with it and name the monitor''s car';
+  ASSERT (SELECT count(*)=2 AND bool_and(metadata ? 'live_stream') FROM vehicle_events),'both cars'' lot rows stay current';
+  ASSERT send_comment(2,'missed_comments')->>'duplicates'='1' AND lot_events()='5:3','a replay adds nothing';
+  ASSERT (SELECT count(bat_comment_id)=count(DISTINCT bat_comment_id) FROM auction_comments),'each comment is held once';
+END $$;
+ROLLBACK;
+-- Live writer first: its event is on the monitor's car, and it stays there once the VIN is known. The page reader's half of
+-- this order is supabase/functions/extract-bat-core/lotEvent.test.ts.
+BEGIN; SET LOCAL ROLE service_role;
+DO $$ BEGIN
+  INSERT INTO vehicle_events(vehicle_id,source_platform,source_url,event_status)
+    VALUES('00000000-0000-0000-0000-000000000002','bat','https://bringatrailer.com/listing/2000-toyota-land-cruiser-155','active');
+  PERFORM send_comment(1,'public_pusher');
+  UPDATE auction_events SET raw_data=raw_data||'{"listing_details":{"vin":"JT3HT05J0Y0000001"}}';
+  UPDATE vehicles SET vin='JT3HT05J0Y0000001' WHERE id='00000000-0000-0000-0000-000000000005';
+  INSERT INTO vehicle_events(vehicle_id,source_platform,source_url,event_status)
+    VALUES('00000000-0000-0000-0000-000000000005','bat','https://bringatrailer.com/listing/2000-toyota-land-cruiser-155/','active');
+  PERFORM send_comment(2,'public_pusher');
+  ASSERT lot_events()='2:2','one event holds both comments: '||lot_events();
+END $$;
+ROLLBACK;
+-- A car whose VIN is not the printed one, a short number, and a monitor's car with its own VIN are never joined.
+BEGIN; SET LOCAL ROLE service_role;
+DO $$ DECLARE c record; BEGIN
+  FOR c IN SELECT * FROM (VALUES('JT3HT05J0Y0000009','JT3HT05J0Y0000001',NULL),('FJ40123','FJ40123',NULL),
+    ('JT3HT05J0Y0000001',NULL,NULL),('JT3HT05J0Y0000001','JT3HT05J0Y0000001','JT3HT05J0Y0000009')) x(owner_vin,printed_vin,monitor_vin) LOOP
+    BEGIN
+      PERFORM page_reader_files(c.owner_vin,c.printed_vin);
+      UPDATE vehicles SET vin=c.monitor_vin WHERE id='00000000-0000-0000-0000-000000000002';
+      PERFORM send_comment(1,'public_pusher');
+      ASSERT lot_events()='2:1 5:1','the other car''s event is left alone: '||lot_events()||' '||c::text;
+      RAISE EXCEPTION USING ERRCODE='ZZ001';
+    EXCEPTION WHEN SQLSTATE 'ZZ001' THEN NULL;
+    END;
+  END LOOP;
+END $$;
+ROLLBACK;
+-- A lot that is already split keeps its first event; one marked a duplicate is not chosen.
+BEGIN; SET LOCAL ROLE service_role;
+DO $$ BEGIN
+  PERFORM page_reader_files('JT3HT05J0Y0000001','JT3HT05J0Y0000001');
+  INSERT INTO auction_events(vehicle_id,source,source_url,outcome,created_at,duplicate_of)
+    SELECT '00000000-0000-0000-0000-000000000002','bat',rtrim(source_url,'/'),'live',created_at-interval '1 day',id FROM auction_events;
+  PERFORM send_comment(1,'public_pusher');
+  ASSERT lot_events()='2:0 5:2','the unmarked event is used: '||lot_events();
+END $$;
+ROLLBACK;
+BEGIN; SET LOCAL ROLE service_role;
+SELECT landed_rows(false)=:'live_batch'::jsonb AS same_batch \gset
+ROLLBACK;
+BEGIN; SET LOCAL ROLE service_role;
+SELECT landed_rows(true)=:'live_split'::jsonb AS same_split \gset
+ROLLBACK;
+SELECT set_config('contract.same',:'same_batch'||:'same_split',false) AS same \gset
+DO $$ BEGIN ASSERT current_setting('contract.same')='tt','an ordinary lot lands the same rows as before'; END $$;
+\ir ../rollbacks/20261225113500_bat_live_one_event_per_lot_down.sql
+\ir ../rollbacks/20261225113500_bat_live_one_event_per_lot_down.sql
+DO $$ BEGIN
+  ASSERT (SELECT md5(prosrc)='53c996994733b2edeffff610be1d3bf6' FROM pg_proc WHERE oid='public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),
+    'the undo returns the exact previous body';
+  EXECUTE replace(pg_get_functiondef('public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),'invalid live admission size','another agent edited this');
+END $$;
+\set ON_ERROR_STOP off
+\ir ../migrations/20261225113500_bat_live_one_event_per_lot.sql
+SELECT :'LAST_ERROR_MESSAGE' LIKE '%not the body this change was written for%' AS up_refused \gset
+ROLLBACK;
+\ir ../rollbacks/20261225113500_bat_live_one_event_per_lot_down.sql
+SELECT :'LAST_ERROR_MESSAGE' LIKE '%not the body this change was written for%' AS down_refused \gset
+ROLLBACK;
+\set ON_ERROR_STOP on
+SELECT set_config('contract.refused',:'up_refused'||:'down_refused',false) AS refused \gset
+DO $$ BEGIN ASSERT current_setting('contract.refused')='tt','an unknown body is refused by both files'; END $$;
+
 SELECT 'bat live relisted-lot fold contract passed' AS result;
