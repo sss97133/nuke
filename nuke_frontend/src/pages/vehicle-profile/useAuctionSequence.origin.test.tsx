@@ -150,7 +150,7 @@ it.each([true, false])('preserves untimed retained-activity status with an empty
   expect([...host.querySelectorAll('[role="status"]')].filter(node => node.textContent === message)).toHaveLength(1);
   expect(host.querySelector('.auction-band')).toBeNull();
   expect(host.querySelector('[data-day-drawer]')).toBeNull();
-  expect(nativeReads()).toHaveLength(2);
+  expect(nativeReads()).toHaveLength(1);
 });
 const sourceLinks = () => [...host.querySelectorAll<HTMLAnchorElement>('.auction-band a')].map(link => link.getAttribute('href'));
 const nativeReads = () => reads.filter(r => r.url.pathname === '/rest/v1/auction_comments'
@@ -208,7 +208,7 @@ it.each([valid, 'http://www.bringatrailer.com/listing/SYNTHETIC-ORIGIN-LOT?x=1#c
 ])('keeps supported BaT source %s clickable with its result', async url => {
   hint = url; comments = [comment(url)]; auctions = [auction(url)]; events = [event(url)];
   await draw(); expect(sourceLinks()).toContain(valid); expect(host.textContent).toContain('SOLD $100');
-  expect(nativeReads()).toHaveLength(2); expect(host.querySelector(`.hm-c[data-date="${day}"]`)?.getAttribute('title')).toContain('1 bid');
+  expect(nativeReads()).toHaveLength(1); expect(host.querySelector(`.hm-c[data-date="${day}"]`)?.getAttribute('title')).toContain('1 bid');
   await openReceipt();
   expect(host.querySelector('.day-drawer__auction-list a')?.getAttribute('href')).toBe(`${valid}#comment-123`);
 });
@@ -226,12 +226,12 @@ it.each(foreign)('does not turn foreign event source %s into a second BaT episod
 });
 it('preserves the existing native BaT timeline trigger with source-addressed retained rows', async () => {
   hint = null; timeline.push({ id: 'native-bat', event_type: 'auction_listed', event_date: '2025-01-03', source: 'bat' });
-  await draw(); expect(nativeReads()).toHaveLength(2); expect(sourceLinks()).toContain(valid); expect(host.textContent).toContain('SOLD $100');
+  await draw(); expect(nativeReads()).toHaveLength(1); expect(sourceLinks()).toContain(valid); expect(host.textContent).toContain('SOLD $100');
 });
 it('does not mint a BaT result from foreign rows when a native timeline signal legitimately enables reads', async () => {
   hint = null; timeline.push({ id: 'native-bat', event_type: 'auction_listed', event_date: '2025-01-03', source: 'bat' });
   comments = [comment(foreign[0])]; auctions = [auction(foreign[0])]; events = [event(foreign[0])];
-  await draw(); expect(nativeReads()).toHaveLength(2); expect(sourceLinks()).not.toContain(valid); expect(host.textContent).not.toContain('SOLD $100');
+  await draw(); expect(nativeReads()).toHaveLength(1); expect(sourceLinks()).not.toContain(valid); expect(host.textContent).not.toContain('SOLD $100');
 });
 it('preserves current known-empty cache without repeated native demand', async () => {
   comments = []; auctions = []; events = [];
@@ -242,8 +242,8 @@ it.each([null, 'https://example.invalid/car', 'conceptcarz://synthetic-car'])('k
   hint = url; await draw(); expect(nativeReads()).toHaveLength(0); expect(sourceLinks()).toEqual([]);
 });
 it('preserves useful native cached results with one complete comment read', async () => {
-  await draw(); const before = sourceLinks(); expect(before).toContain(valid); expect(nativeReads()).toHaveLength(2);
-  await draw(); expect(sourceLinks()).toEqual(before); expect(nativeReads()).toHaveLength(2);
+  await draw(); const before = sourceLinks(); expect(before).toContain(valid); expect(nativeReads()).toHaveLength(1);
+  await draw(); expect(sourceLinks()).toEqual(before); expect(nativeReads()).toHaveLength(1);
 });
 it.each(['https://example.invalid/auctions/other-lot', 'not a listing URL'])('does not attribute explicitly unsupported comment URL %s to the current legitimate lot', async url => {
   comments = [comment(url)];
@@ -280,7 +280,7 @@ function assertRetainedBid(amount = '$100') {
 it.each(['vehicle_images', 'auction_events_canonical', 'vehicle_events'])('retains complete native bids and independently readable context when %s refuses', async table => {
   timeline = []; refusedTable = table; await draw(false); assertRetainedBid();
   expect(host.textContent).toContain(incomplete); expect(queryState().status).toBe('error'); expect(queryState().data).toBeUndefined();
-  expect(nativeReads()).toHaveLength(2); for (const name of ['vehicle_images', 'auction_events_canonical', 'vehicle_events']) expect(contextReads(name)).toHaveLength(1);
+  expect(nativeReads()).toHaveLength(1); for (const name of ['vehicle_images', 'auction_events_canonical', 'vehicle_events']) expect(contextReads(name)).toHaveLength(1);
   const band = host.querySelector('.auction-band')!;
   if (table !== 'vehicle_events') expect(band.textContent).toContain('auction end recorded by the extractor');
   else expect(band.textContent).toContain('End clock unknown');
@@ -298,12 +298,12 @@ it.each(['vehicle_images', 'auction_events_canonical', 'vehicle_events'])('refus
 it('keeps complete current native activity and its existing fresh-success cache useful across a real remount', async () => {
   timeline = []; await draw(); assertRetainedBid(); const before = queryState().dataUpdatedAt;
   expect(queryState().status).toBe('success'); expect(host.textContent).not.toContain(incomplete);
-  await remount(); assertRetainedBid(); expect(nativeReads()).toHaveLength(2); expect(queryState().dataUpdatedAt).toBe(before);
+  await remount(); assertRetainedBid(); expect(nativeReads()).toHaveLength(1); expect(queryState().dataUpdatedAt).toBe(before);
 });
 it('preserves initial-error remount refetch behavior rather than caching partial success', async () => {
   timeline = []; refusedTable = 'vehicle_images'; await draw(false); assertRetainedBid();
   expect(queryState().status).toBe('error'); expect(queryState().dataUpdatedAt).toBe(0);
-  await remount(); assertRetainedBid(); expect(nativeReads()).toHaveLength(4); expect(queryState().status).toBe('error');
+  await remount(); assertRetainedBid(); expect(nativeReads()).toHaveLength(2); expect(queryState().status).toBe('error');
   const query = queryClient.getQueryCache().find({ queryKey: sequenceKey(), exact: true })!;
   expect(query.options.staleTime).toBe(60000); expect(query.options.retry).toBe(false); expect(query.queryKey).toEqual(sequenceKey());
 });
@@ -312,13 +312,13 @@ it('retains the latest qualified error rows without replacing old successful cac
   refusedTable = 'vehicle_images'; comments = [{ ...comment(valid), bid_amount: 200 }]; await refetchSequence();
   expect(queryState().status).toBe('error'); expect(queryState().data).toBe(cached); expect(queryState().dataUpdatedAt).toBe(updated);
   expect(queryState().isInvalidated).toBe(true); const before = nativeReads().length;
-  await remount(); expect(nativeReads()).toHaveLength(before + 2); assertRetainedBid('$200');
+  await remount(); expect(nativeReads()).toHaveLength(before + 1); assertRetainedBid('$200');
 });
 it('recovers through the existing explicit refetch without an automatic retry or extra reader', async () => {
   timeline = []; refusedTable = 'vehicle_images'; await draw(false); const first = nativeReads().length;
-  expect(queryState().status).toBe('error'); expect(first).toBe(2);
+  expect(queryState().status).toBe('error'); expect(first).toBe(1);
   refusedTable = null; await refetchSequence(); assertRetainedBid();
-  expect(queryState().status).toBe('success'); expect(host.textContent).not.toContain(incomplete); expect(nativeReads()).toHaveLength(4);
+  expect(queryState().status).toBe('success'); expect(host.textContent).not.toContain(incomplete); expect(nativeReads()).toHaveLength(2);
 });
 it.each(['success', 'partial'] as const)('denies the parent fail-closed after a cached %s without reviving rows or making child reads', async previous => {
   timeline = []; if (previous === 'partial') refusedTable = 'vehicle_images'; await draw(false);
@@ -328,7 +328,9 @@ it.each(['success', 'partial'] as const)('denies the parent fail-closed after a 
 });
 it.each(['success', 'partial'] as const)('withholds the entire comment collection after a failed continuation with previous %s', async previous => {
   timeline = []; if (previous === 'partial') refusedTable = 'vehicle_images'; await draw(false);
-  const before = nativeReads().length; failCommentContinuation = true; await refetchSequence();
+  const before = nativeReads().length; failCommentContinuation = true;
+  comments = Array.from({ length: 250 }, (_, i) => ({ ...comment(valid), id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}` })); // a full page, so a second one is read
+  await refetchSequence();
   expect(nativeReads()).toHaveLength(before + 2); expect(queryState().status).toBe('error');
   expect(host.querySelector('.auction-band')).toBeNull(); expect(sourceLinks()).toEqual([]); expect(host.textContent).toContain(incomplete);
 });
@@ -371,7 +373,7 @@ it.each([
   expect(model.open).toMatchObject({ role: control.role, grain: control.grain, exact: control.exact });
   expect(model.open?.at).toBe(control.start ? new Date(control.start).toISOString() : '2026-09-17T18:00:00.000Z');
   expect(model.items).toHaveLength(1); expect(model.items[0]).toMatchObject({ kind: control.interaction, at: '2026-09-17T18:00:00.000Z', url: `${valid}#comment-123` });
-  expect(nativeReads()).toHaveLength(2); expect(sourceLinks()).toContain(valid); expect(sourceLinks()).toContain(`${valid}#comment-123`);
+  expect(nativeReads()).toHaveLength(1); expect(sourceLinks()).toContain(valid); expect(sourceLinks()).toContain(`${valid}#comment-123`);
   const band = host.querySelector('.auction-band')!;
   expect(band.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 800 96');
   expect(band.querySelectorAll('svg a')).toHaveLength(1);
@@ -398,7 +400,7 @@ it.each([
 ])('qualifies actual untimed native warning for $name', async control => {
   timeline = []; comments = [...(control.keepTimed ? [comment(valid)] : []), untimedRow(control.source)];
   if (control.noKey) { hint = null; auctions = []; events = []; timeline = [{ event_type: 'auction_listed', event_date: day, source: 'bat' }]; }
-  await draw(false); expect(nativeReads()).toHaveLength(2); expect(queryState().status).toBe('success');
+  await draw(false); expect(nativeReads()).toHaveLength(1); expect(queryState().status).toBe('success');
   expect(host.textContent?.includes(untimedStatus)).toBe(control.expected); expect(host.textContent).not.toContain(incomplete);
   const retained = [...host.querySelectorAll<HTMLAnchorElement>('.auction-band svg a')].map(a => a.getAttribute('href'));
   expect(retained).toEqual(control.keepTimed ? [`${valid}#comment-123`] : []);
@@ -407,17 +409,17 @@ it.each([
 });
 it('keeps the warning for an eligible invalid native clock without positioning or reinterpreting it', async () => {
   timeline = []; comments.push(untimedRow(valid, 'not-a-time')); await draw();
-  expect(nativeReads()).toHaveLength(2); expect(host.textContent).toContain(untimedStatus);
+  expect(nativeReads()).toHaveLength(1); expect(host.textContent).toContain(untimedStatus);
   expect([...host.querySelectorAll('.auction-band svg a')].map(a => a.getAttribute('href'))).toEqual([`${valid}#comment-123`]);
 });
 it('does not revive an invalid native duplicate discarded by canonical dedupe as untimed activity', async () => {
   timeline = []; comments.push(untimedRow(valid, 'not-a-time', 123)); await draw();
-  expect(nativeReads()).toHaveLength(2); expect(host.textContent).not.toContain(untimedStatus);
+  expect(nativeReads()).toHaveLength(1); expect(host.textContent).not.toContain(untimedStatus);
   expect([...host.querySelectorAll('.auction-band svg a')].map(a => a.getAttribute('href'))).toEqual([`${valid}#comment-123`]);
 });
 it('retains qualified untimed metadata alongside existing partial-context availability', async () => {
   timeline = []; comments.push(untimedRow(valid)); refusedTable = 'vehicle_images'; await draw();
-  expect(queryState().status).toBe('error'); expect(nativeReads()).toHaveLength(2);
+  expect(queryState().status).toBe('error'); expect(nativeReads()).toHaveLength(1);
   expect(host.textContent).toContain(untimedStatus); expect(host.textContent).toContain(incomplete); expect(sourceLinks()).toContain(`${valid}#comment-123`);
 });
 it('withholds prior qualified untimed metadata after the current parent is denied', async () => {
@@ -442,7 +444,7 @@ it.each([
     bid_amount: control.source?.includes('example.invalid') ? 900 : 200, author_username: 'Duplicate witness' };
   comments = [...(control.only ? [] : [comment(valid)]), ...(control.source === undefined ? [] : [extra])];
   const raw = structuredClone(comments); await draw();
-  expect(nativeReads()).toHaveLength(2); expect(queryState().status).toBe('success'); expect(queryState().data.comments).toEqual(raw); expect(comments).toEqual(raw);
+  expect(nativeReads()).toHaveLength(1); expect(queryState().status).toBe('success'); expect(queryState().data.comments).toEqual(raw); expect(comments).toEqual(raw);
   const marks = [...host.querySelectorAll<HTMLAnchorElement>('.auction-band svg a')];
   expect(marks).toHaveLength(control.amount ? 1 : 0);
   if (control.amount) { expect(marks[0].getAttribute('href')).toBe(`${valid}#comment-123`); expect(marks[0].textContent).toContain(control.amount); expect(marks[0].textContent).toContain(control.author); }

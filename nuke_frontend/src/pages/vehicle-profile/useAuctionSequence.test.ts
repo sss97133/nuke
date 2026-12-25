@@ -58,7 +58,7 @@ it('refreshes an already-read lot through shared query invalidation and shows th
   expect(auction.close?.at).toBe('2026-10-04T17:39:28.000Z');
   expect(auction.price).toBe(123000);
   expect(auction.buyer).toBe('winner');
-  expect(fixture.reads.filter(t => t === 'auction_comments')).toHaveLength(4);
+  expect(fixture.reads.filter(t => t === 'auction_comments')).toHaveLength(2);
   stop();
 });
 
@@ -68,17 +68,22 @@ it('does not enable auction reads for a vehicle with no sourced BaT lot', () => 
   expect(fixture.reads).toEqual([]);
 });
 
-it('reads beyond the API cap and retains raw unknown/microsecond clocks until an empty page', async () => {
-  fixture.serverCap = 64;
+it('pages to the short last page and retains raw unknown/microsecond clocks', async () => {
   fixture.rows.auction_comments = Array.from({length:1001},(_,n) => ({...fixture.rows.auction_comments[0],id:id(n+1),bat_comment_id:n+1,posted_at:n===0?null:n===1000?'2026-10-04T18:00:00.123456+00:00':'2026-10-04T17:37:08Z'}));
   const rows = await fetchNativeAuctionComments('vehicle');
   expect(rows).toHaveLength(1001); expect(rows[0].posted_at).toBeNull();
   expect(rows.at(-1)!.posted_at).toBe('2026-10-04T18:00:00.123456+00:00');
-  expect(fixture.reads.filter(t=>t==='auction_comments')).toHaveLength(17);
+  expect(fixture.reads.filter(t=>t==='auction_comments')).toHaveLength(5);
+});
+
+it.each([[0,1],[249,1],[250,2],[251,2],[500,3]])('reads all %i comments in %i pages, asking again after a page that is exactly full', async (count, pages) => {
+  fixture.rows.auction_comments = Array.from({ length: count }, (_, n) => ({ ...fixture.rows.auction_comments[0], id: id(n + 1) }));
+  expect(await fetchNativeAuctionComments('vehicle')).toHaveLength(count);
+  expect(fixture.reads.filter(t => t === 'auction_comments')).toHaveLength(pages);
 });
 
 it('refuses capped and failed collections instead of returning a partial prefix', async () => {
-  fixture.serverCap=1; fixture.rows.auction_comments.push({...fixture.rows.auction_comments[0],id:id(2)});
+  fixture.rows.auction_comments=Array.from({length:251},(_,n)=>({...fixture.rows.auction_comments[0],id:id(n+1)}));
   await expect(fetchNativeAuctionComments('vehicle',undefined,{maxRows:1})).rejects.toThrow('auction_activity_read_incomplete');
   fixture.failAfter=true;
   await expect(fetchNativeAuctionComments('vehicle')).rejects.toThrow('auction_activity_read_incomplete');
@@ -86,7 +91,8 @@ it('refuses capped and failed collections instead of returning a partial prefix'
 
 it.each(['foreign','repeat','reverse'])('refuses %s native scope/cursor output',async kind=>{
   const row=fixture.rows.auction_comments[0];
-  fixture.pages=kind==='foreign'?[[{...row,vehicle_id:'private-parent'}]]:kind==='repeat'?[[row],[row]]:[[{...row,id:id(2)}],[row]];
+  const full=Array.from({length:250},(_,n)=>({...row,id:id(n+2)}));
+  fixture.pages=kind==='foreign'?[[{...row,vehicle_id:'private-parent'}]]:kind==='repeat'?[full,[full[249]]]:[full,[row]];
   await expect(fetchNativeAuctionComments('vehicle')).rejects.toThrow('auction_activity_read_incomplete');
 });
 

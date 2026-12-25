@@ -13,6 +13,7 @@ import { supabase } from '../../lib/supabase';
 import { readCachedSession } from '../../utils/cachedSession';
 import { useVehiclePermissions } from '../../hooks/useVehiclePermissions';
 import { useAdminAccess } from '../../hooks/useAdminAccess';
+import { auctionCommentStatsKey } from '../../hooks/useAuctionComments';
 import { useViewHistory } from '../../hooks/useViewHistory';
 import { useProfileRead } from './profileDocument';
 import { relistedResult } from './relistedResult';
@@ -282,7 +283,12 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
         setTimelineRead(prev => isCurrentTimeline() ? { vehicleId, primaryRequest: request, state } : prev);
       },
       setAuctionPulse: (next, reads) => {
-        if (isCurrent() && reads) loadedPulseRef.current = { pulse: next, reads };
+        if (isCurrent() && reads) {
+          loadedPulseRef.current = { pulse: next, reads };
+          // The load has just counted this listing's comments; the header's count starts from that answer.
+          const commentCount = reads.comments[0]?.count;
+          if (typeof commentCount === 'number') queryClient.setQueryData(auctionCommentStatsKey(vehicleId, next.listing_url), { commentCount });
+        }
         if (isCurrent()) setAuctionPulse(prev => !isCurrent() ? prev : typeof next === 'function' ? next(prev) : next);
       },
     });

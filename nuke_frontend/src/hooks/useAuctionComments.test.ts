@@ -44,11 +44,13 @@ it('does not borrow comments from other sources or malformed URLs', async () => 
   expect(fixture.from.mock.calls.map(c => c[0])).toEqual(['vehicles']);
 });
 
-it('scopes every live statistic to both slash aliases of the selected listing', async () => {
+it('counts comments in one read, scoped to both slash aliases of the selected listing', async () => {
   const options = useAuctionCommentStats('public','https://bringatrailer.com/listing/public/') as any;
   const read = await options.queryFn();
-  expect(read.commentCount).toBe(8);
-  expect(fixture.calls.filter(c => c[1] === 'in' && c[2] === 'source_url')).toHaveLength(5);
+  expect(read).toEqual({ commentCount: 8 });
+  expect(fixture.from).toHaveBeenCalledTimes(1);
+  expect(fixture.calls).toContainEqual(['auction_comments', 'or', 'bid_amount.is.null,comment_type.neq.bid']);
+  expect(fixture.calls.filter(c => c[1] === 'in' && c[2] === 'source_url')).toHaveLength(1);
   expect(fixture.calls.filter(c => c[1] === 'in').every(c => c[3].join(',') === 'https://bringatrailer.com/listing/public,https://bringatrailer.com/listing/public/')).toBe(true);
 });
 it('does not report zero engagement when a retained-statistic query fails', async () => {

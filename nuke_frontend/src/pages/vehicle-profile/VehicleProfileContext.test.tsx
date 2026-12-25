@@ -137,8 +137,10 @@ afterEach(async () => {
   expect(globalThis.fetch).not.toHaveBeenCalled();
   container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
 });
+let client: QueryClient;
 async function render(strict = false, counts = false) {
-  const app = <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const app = <QueryClientProvider client={client}>
     <MemoryRouter initialEntries={[`/vehicle/${a}`]}><Routes>
       <Route path="/vehicle/:vehicleId" element={<VehicleProfileProvider>{counts ? <CountConsumer /> : <Probe />}</VehicleProfileProvider>} />
       <Route path="/away" element={<div>Away</div>} />
@@ -1092,6 +1094,12 @@ describe('the reread after a load', () => {
     await render();
     expect(current.auctionPulse).toMatchObject({ comment_count: 48 });
     expect(requests.filter(r => endpoint(r, 'auction_comments', a) && r.method === 'HEAD')).toHaveLength(1);
+  });
+
+  it('hands the header the comment count it has just read', async () => {
+    serve(() => [live]);
+    await render();
+    expect(client.getQueryData(['auction-comment-stats', a, url])).toEqual({ commentCount: 48 });
   });
 
   it('still rereads a running lot every minute', async () => {

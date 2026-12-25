@@ -128,16 +128,14 @@ export function useAuctionEpisode(vehicleId: string, expectedSourceUrl?: string 
 }
 
 interface AuctionCommentStats {
-  bidCount: number;
   commentCount: number;
-  lastBidAt: string | null;
-  lastCommentAt: string | null;
-  winnerName: string | null;
-  sellerUsername: string | null;
 }
 
+export const auctionCommentStatsKey = (vehicleId: string | undefined, listingUrl?: string | null) =>
+  ['auction-comment-stats', vehicleId, listingUrl ?? null];
+
 /**
- * Fetches auction comment statistics for a vehicle.
+ * Counts a vehicle's non-bid auction comments.
  * When listingUrl is provided, scopes to that specific listing.
  */
 export function useAuctionCommentStats(
@@ -145,50 +143,13 @@ export function useAuctionCommentStats(
   listingUrl?: string | null,
 ) {
   return useQuery({
-    queryKey: ['auction-comment-stats', vehicleId, listingUrl ?? null],
+    queryKey: auctionCommentStatsKey(vehicleId, listingUrl),
     queryFn: async (): Promise<AuctionCommentStats> => {
-      const [bidCountRes, commentCountRes, lastBidRes, lastCommentRes, sellerRes] = await Promise.all([
-        // bid count
-        (() => {
-          let q = supabase.from('auction_comments').select('id,canonical:auction_events_canonical(id)', { count: 'exact', head: true }).or('auction_event_id.is.null,canonical.not.is.null').eq('vehicle_id', vehicleId!);
-          if (listingUrl) { const url = listingUrl.replace(/\/$/, ''); q = q.in('source_url', [url, `${url}/`]); }
-          return q.not('bid_amount', 'is', null);
-        })(),
-        // comment count (non-bid)
-        (() => {
-          let q = supabase.from('auction_comments').select('id,canonical:auction_events_canonical(id)', { count: 'exact', head: true }).or('auction_event_id.is.null,canonical.not.is.null').eq('vehicle_id', vehicleId!);
-          if (listingUrl) { const url = listingUrl.replace(/\/$/, ''); q = q.in('source_url', [url, `${url}/`]); }
-          return q.or('bid_amount.is.null,comment_type.neq.bid');
-        })(),
-        // last bid
-        (() => {
-          let q = supabase.from('auction_comments').select('posted_at, author_username,canonical:auction_events_canonical(id)').or('auction_event_id.is.null,canonical.not.is.null').eq('vehicle_id', vehicleId!);
-          if (listingUrl) { const url = listingUrl.replace(/\/$/, ''); q = q.in('source_url', [url, `${url}/`]); }
-          return q.not('bid_amount', 'is', null).order('posted_at', { ascending: false }).limit(1).maybeSingle();
-        })(),
-        // last comment
-        (() => {
-          let q = supabase.from('auction_comments').select('posted_at,canonical:auction_events_canonical(id)').or('auction_event_id.is.null,canonical.not.is.null').eq('vehicle_id', vehicleId!);
-          if (listingUrl) { const url = listingUrl.replace(/\/$/, ''); q = q.in('source_url', [url, `${url}/`]); }
-          return q.order('posted_at', { ascending: false }).limit(1).maybeSingle();
-        })(),
-        // seller
-        (() => {
-          let q = supabase.from('auction_comments').select('author_username,canonical:auction_events_canonical(id)').or('auction_event_id.is.null,canonical.not.is.null').eq('vehicle_id', vehicleId!);
-          if (listingUrl) { const url = listingUrl.replace(/\/$/, ''); q = q.in('source_url', [url, `${url}/`]); }
-          return q.eq('is_seller', true).order('posted_at', { ascending: false }).limit(1).maybeSingle();
-        })(),
-      ]);
-
-      for (const result of [bidCountRes, commentCountRes, lastBidRes, lastCommentRes, sellerRes]) { if (result.error) throw result.error; }
-      return {
-        bidCount: typeof bidCountRes.count === 'number' ? bidCountRes.count : 0,
-        commentCount: typeof commentCountRes.count === 'number' ? commentCountRes.count : 0,
-        lastBidAt: (lastBidRes.data as any)?.posted_at ?? null,
-        lastCommentAt: (lastCommentRes.data as any)?.posted_at ?? null,
-        winnerName: ((lastBidRes.data as any)?.author_username ?? '').trim() || null,
-        sellerUsername: ((sellerRes.data as any)?.author_username ?? '').trim() || null,
-      };
+      let q = supabase.from('auction_comments').select('id,canonical:auction_events_canonical(id)', { count: 'exact', head: true }).or('auction_event_id.is.null,canonical.not.is.null').eq('vehicle_id', vehicleId!);
+      if (listingUrl) { const url = listingUrl.replace(/\/$/, ''); q = q.in('source_url', [url, `${url}/`]); }
+      const { count, error } = await q.or('bid_amount.is.null,comment_type.neq.bid');
+      if (error) throw error;
+      return { commentCount: typeof count === 'number' ? count : 0 };
     },
     enabled: !!vehicleId,
     staleTime: 30 * 1000, // 30s — these update frequently during live auctions

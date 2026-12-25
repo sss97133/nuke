@@ -34,6 +34,9 @@ class AuctionContextUnavailable extends Error {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Must stay at or below the API's row cap (1,000, measured 2026-12-25): only then does a short page prove the end. */
+const PAGE_ROWS = 250;
+
 /** Complete the currently readable native collection; never publish a partial prefix. */
 export async function fetchNativeAuctionComments(
   vehicleId: string,
@@ -52,12 +55,11 @@ export async function fetchNativeAuctionComments(
       if (controller.signal.aborted) throw new Error('auction_activity_read_incomplete');
       let query = supabase.from('auction_comments')
         .select('id,vehicle_id,posted_at,comment_type,bid_amount,author_username,is_seller,comment_text,bat_comment_id,source_url,sequence_number,comment_likes,canonical:auction_events_canonical(id)').or('auction_event_id.is.null,canonical.not.is.null')
-        .eq('vehicle_id', vehicleId).order('id', { ascending: true }).limit(250)
+        .eq('vehicle_id', vehicleId).order('id', { ascending: true }).limit(PAGE_ROWS)
         .abortSignal(controller.signal);
       if (after) query = query.gt('id', after);
       const response = await query;
       if (response.error || !Array.isArray(response.data)) throw new Error('auction_activity_read_incomplete');
-      if (!response.data.length) return rows;
       if (rows.length + response.data.length > maxRows) throw new Error('auction_activity_read_incomplete');
       for (const row of response.data) {
         if (!UUID.test(row.id) || row.vehicle_id !== vehicleId || (after && row.id <= after)) {
@@ -66,7 +68,7 @@ export async function fetchNativeAuctionComments(
         rows.push(row as unknown as AuctionCommentRow);
         after = row.id;
       }
-      // Even a short page can be a server cap. Seek until an empty next page.
+      if (response.data.length < PAGE_ROWS) return rows;
       // UUID pagination retains unknown clocks and does not round microseconds.
     }
     throw new Error('auction_activity_read_incomplete');
