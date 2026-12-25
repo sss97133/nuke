@@ -253,6 +253,9 @@ struct ListingMapView: View {
             drill(area); openSheet()
         }
         .ignoresSafeArea(.container, edges: [.top, .bottom])
+        .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+            if counts.count > 1 { shadingKey.padding(.trailing).padding(.bottom, 8) }
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button(action: openSheet) {
@@ -293,6 +296,23 @@ struct ListingMapView: View {
             }
         }
         .sheet(isPresented: $sheet) { inspector }
+    }
+
+    // The shading compares each area with the busiest one, so its key has no numbers.
+    private var shadingKey: some View {
+        HStack(spacing: 6) {
+            Text("Fewer")
+            ForEach(ZIPMapPalette.labels.indices, id: \.self) { bin in
+                Rectangle().fill(Color(uiColor: ZIPMapPalette.color(bin: bin))).frame(width: 12, height: 12)
+            }
+            Text("More")
+        }
+        .font(.caption)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Stronger color means more listed vehicles")
     }
 
     private var countLabel: String {
