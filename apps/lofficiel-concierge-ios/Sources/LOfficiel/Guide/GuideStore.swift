@@ -23,7 +23,7 @@ enum GuidePage: Hashable {
     case place(IslandPlace)
 }
 enum GuideSheet: Identifiable {
-    case calendar, consult, evening, operations, inbox, shelf, today, preferences
+    case calendar, consult, evening, operations, inbox, shelf, today, preferences, account
     case place(IslandPin)
     var id: String {
         switch self {
@@ -35,6 +35,7 @@ enum GuideSheet: Identifiable {
         case .inbox: "inbox"
         case .shelf: "shelf"
         case .preferences: "preferences"
+        case .account: "account"
         case let .place(pin): "place/" + pin.id
         }
     }
@@ -199,6 +200,7 @@ final class GuideStore {
         case "consult": sheet = .consult
         case "calendar": sheet = .calendar
         case "privacy": sheet = .preferences
+        case "account": sheet = .account
         case "search": follow(.search)
         case "detail": if let focus { follow(.event(focus.id)) }
         default: break

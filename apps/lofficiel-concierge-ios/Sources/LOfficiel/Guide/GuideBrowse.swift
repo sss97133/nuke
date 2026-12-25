@@ -344,9 +344,21 @@ struct GuidePlans: View {
                         Image(systemName:"chevron.right")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("guide.operations")
+                Divider().padding(.horizontal,Edition.margin)
+                row("Account",.account).accessibilityIdentifier("plans.account")
             }.padding(.bottom,22)
         }.refreshable { await store.refresh(force:true) }
             .task { await requests.refresh() }
+    }
+
+    private func row(_ title: String,_ sheet: GuideSheet) -> some View {
+        Button { store.sheet = sheet } label: {
+            HStack {
+                Text(title).font(.avenir(17,.medium))
+                Spacer()
+                Image(systemName:"chevron.right").accessibilityHidden(true)
+            }.frame(minHeight:44).padding(.horizontal,21).padding(.vertical,9).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private func savedEvent(_ event: GuideEvent,_ saved: SavedDate) -> some View {

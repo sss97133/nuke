@@ -66,7 +66,6 @@ struct ArchiveMatches: View {
             }
             if archive.savedOn == nil && !modes.isEmpty {
                 filter
-                research
             }
             ForEach(order,id:\.self) { key in
                 if let matches = groups[key], let book = matches.first?.issue {
@@ -181,13 +180,6 @@ struct ArchiveMatches: View {
         }
         .onChange(of:Set(archive.pages.map(\.issue.publisher))) { _,editions in
             if !editions.contains(publisher) { publisher = "" }
-        }
-    }
-
-    @ViewBuilder private var research:some View {
-        if !archive.incomplete && archive.savedOn == nil && pages.contains(where:{ $0.roles.contains(where:\.qualifies) }) {
-            PrintResearch(term:term,pages:pages)
-                .id(publisher + (role?.rawValue ?? ""))
         }
     }
 

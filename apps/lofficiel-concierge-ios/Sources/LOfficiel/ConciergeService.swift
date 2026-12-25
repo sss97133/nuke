@@ -51,8 +51,54 @@ enum ConciergeService {
         )
     }
 
-    static func signOut() async throws {
-        try await client.auth.signOut()
+    /// This phone only unless asked: the same account may be open in Nuke. The session
+    /// leaves the phone before the server hears, so a failed call still signs out.
+    static func signOut(everywhere: Bool = false) async {
+        try? await client.auth.signOut(scope: everywhere ? .global : .local)
+    }
+
+    /// Clears the account's name and profile now and queues its sign-in for closing,
+    /// the same call the Nuke app makes.
+    static func requestAccountDeletion() async throws {
+        try await client.rpc("request_account_deletion").execute()
+    }
+
+    enum PasswordReset { case sent, tooMany, failed }
+
+    /// Asked for directly: `resetPasswordForEmail` ties the mailed link to a key only
+    /// this phone holds, and the link opens on the web page that sets the password.
+    static func requestPasswordReset(email: String) async -> PasswordReset {
+        var parts = URLComponents(url: Config.supabaseURL.appendingPathComponent("auth/v1/recover"),
+                                  resolvingAgainstBaseURL: false)!
+        parts.percentEncodedQueryItems = [URLQueryItem(
+            name: "redirect_to", value: "https%3A%2F%2Fnuke.ag%2Freset-password%3Ffrom%3Dapp")]
+        var req = URLRequest(url: parts.url!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONEncoder().encode(["email": email])
+        let response = try? await URLSession.shared.data(for: req).1
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: return .sent
+        case 429: return .tooMany
+        default: return .failed
+        }
+    }
+
+    /// Why a sign-in failed, in words a guest can act on.
+    static func plainWords(_ error: Error) -> String {
+        if error is URLError { return "No connection. Check it, then try again." }
+        guard let code = (error as? AuthError)?.errorCode else { return "That didn’t go through. Try again in a moment." }
+        switch code {
+        case .invalidCredentials: return "That email and password don’t match an account."
+        case .userAlreadyExists, .emailExists: return "That email already has an account. Sign in instead."
+        case .weakPassword: return "That password is too easy to guess. Try a longer one."
+        case .validationFailed: return "Check the email address, then try again."
+        case .overRequestRateLimit: return "Too many tries. Wait a few minutes, then try again."
+        case .userBanned: return "This account is closed."
+        default: return "That didn’t go through. Try again in a moment."
+        }
     }
 
     // ─── The organ wire ──────────────────────────────────────────────────────

@@ -1767,19 +1767,30 @@ final class GuideProofTests: XCTestCase {
         field.tap()
         field.typeText("Hermes")
         XCTAssertTrue(app.staticTexts["archive.count"].firstMatch.waitForExistence(timeout:5))
-        let research = app.descendants(matching:.any)["archive.research"].firstMatch
-        XCTAssertTrue(research.waitForExistence(timeout:15))
-        research.tap()
-        let login = app.buttons.matching(NSPredicate(format:"label == 'Sign in'")).firstMatch
-        XCTAssertTrue(login.waitForExistence(timeout:4))
-        XCTAssertFalse(app.staticTexts["Index coverage"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["archive.filter"].firstMatch.waitForExistence(timeout:15))
+        XCTAssertFalse(app.descendants(matching:.any)["archive.research"].firstMatch.exists)
         capture("Guest can read print")
-        login.tap()
-        XCTAssertTrue(app.staticTexts["Continue with email"].firstMatch.waitForExistence(timeout:6) || app.buttons["Continue with email"].firstMatch.exists)
-        capture("Existing sign in")
-        tap("Done")
-        XCTAssertTrue(app.staticTexts["archive.count"].firstMatch.waitForExistence(timeout:5))
-        XCTAssertEqual(field.value as? String,"Hermes")
+    }
+
+    /// Looks only: signing in, sending a reset link and deleting are never pressed.
+    func testAccountIsTheLastRowOfPlans() {
+        app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
+        tap("plans.account")
+        XCTAssertTrue(app.staticTexts["Account"].firstMatch.waitForExistence(timeout:5))
+        for page in ["Privacy","Terms","Support"] { XCTAssertTrue(app.buttons[page].firstMatch.exists,page) }
+        XCTAssertFalse(app.buttons["account.delete"].firstMatch.exists)
+        capture("Account, signed out")
+        tap("account.email")
+        let forgot = app.buttons["account.forgot"].firstMatch
+        XCTAssertTrue(forgot.waitForExistence(timeout:4))
+        XCTAssertFalse(app.buttons["account.submit"].firstMatch.isEnabled)
+        capture("Account, by email")
+        tap("account.switch")
+        XCTAssertTrue(forgot.waitForNonExistence(timeout:4))
+        navigateBack()
+        XCTAssertTrue(app.buttons["account.email"].firstMatch.waitForExistence(timeout:4))
+        tap("Close")
+        XCTAssertTrue(app.buttons["plans.account"].firstMatch.waitForExistence(timeout:4))
     }
 
     func testPrintIndexDuringRefresh() {
