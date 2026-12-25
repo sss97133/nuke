@@ -24,7 +24,9 @@ struct RequestsView: View {
                 ContentUnavailableView {
                     Label("Couldn't reach the house", systemImage: "wifi.exclamationmark")
                 } description: {
-                    Text("Your requests are safe — \(labels.count) on file. Pull down to retry.")
+                    Text("Your requests are kept on this phone.")
+                } actions: {
+                    Button("Try again") { Task { loading = true; await refresh() } }.buttonStyle(.glass)
                 }
             } else if statuses.isEmpty && !loading {
                 ContentUnavailableView {
@@ -44,20 +46,21 @@ struct RequestsView: View {
                                 label: labels[r.id] ?? (r.summary ?? "request"),
                                 value: Self.ladder(r.status),
                                 status: Self.rootStatus(r.status),
-                                decay: String(r.created_at.prefix(10))
+                                decay: IslandDay.label(String(r.created_at.prefix(10)), "d MMM yyyy")
                             )
                             if r.lines > 0 {
-                                RootedValueView(label: "lines", value: "\(r.lines)", status: .attributed)
+                                RootedValueView(label: "items", value: "\(r.lines)", status: .attributed)
                             }
                             if r.sourcing_open + r.sourcing_done > 0 {
                                 RootedValueView(
-                                    label: "confirmations",
+                                    label: "confirmed",
                                     value: "\(r.sourcing_done) of \(r.sourcing_open + r.sourcing_done)",
                                     status: r.sourcing_open == 0 ? .attributed : .pending
                                 )
                             }
                             if let a = r.arrival, let d = r.departure {
-                                RootedValueView(label: "dates", value: "\(a) → \(d)", status: .attributed)
+                                RootedValueView(label: "dates", value: IslandDay.label(a, "d MMM") + " to " + IslandDay.label(d, "d MMM"),
+                                                status: .attributed)
                             }
                         }
                         .listRowBackground(Color.white.opacity(0.07))
@@ -69,13 +72,6 @@ struct RequestsView: View {
         .scrollContentBackground(.hidden)
         .navigationTitle("With the house")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink { HouseView() } label: {
-                    Image(systemName: "building.columns").font(.footnote)
-                }
-            }
-        }
         .task { await refresh() }
         .refreshable { await refresh() }
     }
@@ -93,15 +89,15 @@ struct RequestsView: View {
         loading = false
     }
 
-    /// The house's ledger states, in the client's language. Real states only.
+    /// The house's own states, in a guest's words. Real states only.
     static func ladder(_ status: String) -> String {
         switch status {
-        case "assembling":            return "in the darkroom"
-        case "sourcing":              return "the house is confirming"
-        case "proposed":              return "proposal ready"
-        case "confirmed", "payable":  return "held — prices bound"
-        case "booked", "executed":    return "arranged"
-        case "cancelled":             return "withdrawn"
+        case "assembling":            return "Received"
+        case "sourcing":              return "The house is confirming"
+        case "proposed":              return "Proposal ready"
+        case "confirmed", "payable":  return "Confirmed"
+        case "booked", "executed":    return "Arranged"
+        case "cancelled":             return "Cancelled"
         default:                      return status.replacingOccurrences(of: "_", with: " ")
         }
     }
