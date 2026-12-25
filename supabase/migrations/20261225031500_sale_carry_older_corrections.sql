@@ -8,6 +8,8 @@
 --   2. 93 sold auction_events rows from one importer carry January 1, a year with no day. That is not copied as a day.
 --   3. Of the first 129 cars written, one got a lot that belongs to another model (held_lot_names_another_model) and one
 --      an older sale in place of the price from its own later lot (car_page_is_newer). Both are now left alone.
+--   4. About 1.5% of priced lots of one importer (11 of 727 with a VIN on both sides) sit on a car with another VIN. When
+--      the stored page of the lot states a VIN, it must be the car's (held_lot_names_another_vin).
 -- The job was paused for this change and is switched on again at the end.
 -- The cars already held under rule 1 are queued again. Rollback: rollbacks/20261225031500_sale_carry_older_corrections_down.sql
 BEGIN;
@@ -92,6 +94,15 @@ AS $function$
           OR (c ->> 'field' IN ('sale_status', 'auction_outcome') AND c ->> 'original' = 'sold' AND c ->> 'corrected' IS DISTINCT FROM 'sold'
             AND j.sale_status IS DISTINCT FROM 'sold'
             AND regexp_replace(lower(coalesce(j.listing_url, '')), '^https?://(www[.])?|/+$', '', 'g') = regexp_replace(lower(coalesce(j.source_url, '')), '^https?://(www[.])?|/+$', '', 'g')))) THEN 'held_sale_was_corrected_away'
+      -- the stored page of the lot states a VIN and the car carries another one
+      WHEN nullif(btrim(j.vin), '') IS NOT NULL AND (
+        SELECT count(pv.pvin) > 0 AND NOT bool_or(position(pv.pvin IN pv.cvin) > 0 OR position(pv.cvin IN pv.pvin) > 0)
+        FROM (SELECT regexp_replace(substring(p.markdown FROM '([A-Z0-9*-]{5,17})\s+Vin'), '[^A-Z0-9]', '', 'g') AS pvin,
+                     regexp_replace(upper(j.vin), '[^A-Z0-9]', '', 'g') AS cvin
+              FROM listing_page_snapshots p,
+                   regexp_replace(j.source_url, '^https?://(www[.])?|/+$', '', 'g') k
+              WHERE p.listing_url IN ('https://' || k, 'https://www.' || k, 'https://' || k || '/', 'https://www.' || k || '/')) pv
+        WHERE pv.pvin ~ '[0-9]{4}') THEN 'held_lot_names_another_vin'
       -- a lot on another page than the car's own must not name another car
       WHEN regexp_replace(lower(coalesce(j.listing_url, '')), '^https?://(www[.])?|/+$', '', 'g')
            <> regexp_replace(lower(coalesce(j.source_url, '')), '^https?://(www[.])?|/+$', '', 'g') THEN CASE

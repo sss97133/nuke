@@ -33,6 +33,7 @@ CREATE TABLE public.vehicles(
   listing_url text, deleted_at timestamptz, merged_into_vehicle_id uuid, status text DEFAULT 'active',
   is_for_sale boolean, sale_price_currency text, user_id uuid, owner_id uuid, vin text,
   sale_price_usd numeric, sale_price_fx_rate numeric, sale_price_fx_date date, sale_price_fx_source text, sale_price_fx_provider text, updated_at timestamptz);
+CREATE TABLE public.listing_page_snapshots(id serial PRIMARY KEY, listing_url text, markdown text);
 CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid, is_superseded boolean);
 CREATE TABLE public.auction_events(
   id uuid PRIMARY KEY, vehicle_id uuid, source text, source_url text, outcome text, high_bid numeric, winning_bid numeric,
@@ -172,6 +173,14 @@ INSERT INTO vehicles (id, year, model, sale_price, sale_status, is_for_sale, lis
   (pg_temp.u(26), 1935, 'Custom Roadster', 29700, 'sold', false, 'https://bj.example/las-vegas-2017/docket/vehicle/1935-chevrolet-master-1'),
   (pg_temp.u(27), 1985, 'C10 Custom Pickup', NULL, 'available', false, NULL),
   (pg_temp.u(28), 1956, 'F-100', NULL, 'available', false, 'https://bj.example/2020-scottsdale/docket/vehicle/1956-ford-f-100-2');
+INSERT INTO vehicles (id, year, model, vin, sale_status, is_for_sale) VALUES
+  (pg_temp.u(29), 1962, 'Corvette', '20867S100928', 'available', false),
+  (pg_temp.u(30), 1962, 'Corvette', '20867S-111935', 'available', false);
+INSERT INTO listing_page_snapshots (listing_url, markdown) VALUES
+  ('https://www.house.example/lots/5/1962-chevrolet-corvette', E'BLACK\n\nInterior Color\n\n20867S111935\n\nVin'),
+  ('https://house.example/lots/6/1962-chevrolet-corvette', E'BLACK\n\nInterior Color\n\n20867S111935\n\nVin');
+SELECT pg_temp.sold(29, 29, '2011-01-22', 51700, 'mecum', 'https://house.example/lots/5/1962-chevrolet-corvette'),
+       pg_temp.sold(30, 30, '2011-01-22', 51700, 'mecum', 'https://house.example/lots/6/1962-chevrolet-corvette');
 SELECT pg_temp.sold(25, 25, '2016-01-30', 110000, 'mecum', 'https://house.example/lots/1/1967-chevrolet-corvette-coupe'),
        pg_temp.sold(26, 26, '1999-02-03', 14256, 'mecum', 'https://house.example/lots/2/1935-chevrolet-master-roadster'),
        pg_temp.sold(27, 27, '2022-01-22', 47300, 'mecum', 'https://house.example/lots/3/1985-chevrolet-c10-pickup'),
@@ -182,6 +191,8 @@ SELECT pg_temp.ok('a correction that read this sale stands', pg_temp.car(23) = '
 SELECT pg_temp.ok('an undated correction stands', pg_temp.car(17) = '12000|2025-02-02|sold');
 SELECT pg_temp.ok('January 1 is not a sale day', pg_temp.car(24) = '-|-|available' AND pg_temp.held(24) = 'held_sale_day_is_placeholder');
 SELECT pg_temp.ok('a lot of another model is held', pg_temp.car(25) = '-|-|available' AND pg_temp.held(25) = 'held_lot_names_another_model');
+SELECT pg_temp.ok('a lot page that states another VIN is held', pg_temp.car(29) = '-|-|available' AND pg_temp.held(29) = 'held_lot_names_another_vin');
+SELECT pg_temp.ok('a lot page that states the same VIN is written', pg_temp.car(30) = '51700|2011-01-22|sold');
 SELECT pg_temp.ok('an older sale does not replace the price of the car''s own later lot', pg_temp.car(26) = '29700|-|sold');
 SELECT pg_temp.ok('the car''s own model is written', pg_temp.car(27) = '47300|2022-01-22|sold' AND pg_temp.car(28) = '41000|2021-01-22|sold');
 SELECT pg_temp.ok('still closed to the public', NOT has_function_privilege('anon', 'public.vehicle_sale_carry_plan(uuid[])', 'EXECUTE'));
