@@ -29,7 +29,7 @@ extension GuideEvent {
             return next.label + " " + next.time
         }
         if phase(now) == .started { return "End unconfirmed" }
-        if programme.start == nil { return "Time to confirm" }
+        if programme.start == nil { return "Time unconfirmed" }
         if festival { return "Party " + hour }
         return listedStart
     }

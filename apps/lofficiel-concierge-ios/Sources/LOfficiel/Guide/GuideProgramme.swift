@@ -151,7 +151,7 @@ struct IslandEdition: Decodable, Equatable {
             switch basis {
             case "hours": return "Regular hours"
             case "reported": return "Reported · Check with host"
-            default: return "Dated programme"
+            default: return "Announced date"
             }
         }
     }
@@ -472,7 +472,7 @@ struct GuideTimeline {
         }
         let untimed = future.filter { $0.programme.start == nil }
         add("Time unconfirmed",untimed.filter { $0.programme.basis != "hours" })
-        add("Time to check · Regular programme",untimed.filter { $0.programme.basis == "hours" })
+        add("Time unconfirmed · Regular programme",untimed.filter { $0.programme.basis == "hours" })
         add("Start passed · End unconfirmed",uncertain.reversed())
     }
 }
@@ -594,7 +594,7 @@ struct GuideMatch: Identifiable {
                 else { m.reasons.append("The listed price fits €\(maximum) per person.") }
             } else { m.checks.append("Ask about the price before committing.") }
         }
-        if p.start == nil && !m.checks.contains("Check the time first.") { m.checks.append("Start time unconfirmed.") }
+        if p.start == nil && !m.checks.contains("Check the time first.") { m.checks.append("Time unconfirmed.") }
         if p.basis == "reported" { m.checks.append("Reported programme. Confirm details with the host.") }
         if let check = p.check { m.checks.append(check) }
         switch event.phase(now) {
