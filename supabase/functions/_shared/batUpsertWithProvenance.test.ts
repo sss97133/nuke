@@ -9,6 +9,12 @@
 //
 // The second contract is the confirmation throttle: a value re-read unchanged leaves one 'valid' receipt per 7 days for
 // each (vehicle, field, source). Gap fills, conflicts and any changed value file at once.
+//
+// The third contract is the lot read: a batch asks for a lot's receipts once, and for its open conflicts once when it
+// has any. The rows it writes equal those of the version it replaced (fixtures/batUpsertWithProvenance.before.ts), except
+// that a conflict already open (same vehicle, listing URL, field and both values) is not filed a second time.
+import * as before from "./fixtures/batUpsertWithProvenance.before.ts";
+import { writeObservation } from "./observationWriter.ts";
 import {
   batchUpsertWithProvenance,
   upsertFieldWithProvenance,
@@ -33,35 +39,60 @@ function allowedStatuses(): string[] {
 
 type Row = Record<string, unknown>;
 
+/** How a read answers: normally, with PostgREST's returned error, or by throwing (a dropped connection). */
+type ReadMode = "ok" | "error" | "throw";
+type Failing = { extraction_metadata?: ReadMode; bat_quarantine?: ReadMode; listOnly?: boolean };
+
+/** The most rows PostgREST returns, whatever limit the request asks for. */
+const REST_ROW_LIMIT = 1000;
+
 /**
- * The slice of supabase-js the layer uses. extraction_metadata enforces the CHECK the way PostgREST reports it: the
- * error comes back in the result, nothing is thrown, and no row is stored.
+ * The slice of supabase-js the layer uses, with its filters, order and row limit applied. extraction_metadata enforces
+ * the CHECK the way PostgREST reports it: the error comes back in the result, nothing is thrown, and no row is stored.
+ * `requests` lists every request as "read <table>", "read1 <table>" (maybeSingle) or "insert <table>".
  */
-function fakeClient(allowed: string[]) {
+function fakeClient(allowed: string[], fail: Failing = {}, vehicle: Row | null = null) {
   const stored: Row[] = [];
   const refused: Row[] = [];
   const quarantined: Row[] = [];
+  const requests: string[] = [];
+  const tables: Record<string, Row[]> = { extraction_metadata: stored, bat_quarantine: quarantined, vehicles: vehicle ? [vehicle] : [] };
   const client = {
+    rpc: () => Promise.resolve({ data: null, error: null }),
     from(table: string) {
-      if (table === "bat_quarantine") {
-        return { insert: (row: Row) => { quarantined.push(row); return Promise.resolve({ error: null }); } };
-      }
-      if (table !== "extraction_metadata") throw new Error(`unexpected table ${table}`);
-      const filters: Row = {};
-      const query = {
+      const rows = tables[table] ?? [];
+      const tests: ((r: Row) => boolean)[] = [];
+      let sort: { column: string; ascending: boolean } | null = null;
+      let limit = REST_ROW_LIMIT;
+      const read = (single: boolean) => {
+        requests.push(`${single ? "read1" : "read"} ${table}`);
+        const mode = fail.listOnly && single ? "ok" : fail[table as "extraction_metadata" | "bat_quarantine"] ?? "ok";
+        if (mode === "throw") return Promise.reject(new Error("connection closed"));
+        if (mode === "error") return Promise.resolve({ data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } });
+        let hit = rows.filter((r) => tests.every((t) => t(r)));
+        if (sort) {
+          const { column, ascending } = sort;
+          // Nulls last, as the layer asks.
+          const at = (r: Row) => r[column] == null ? (ascending ? Infinity : -Infinity) : Date.parse(String(r[column]));
+          hit = hit.slice().sort((x, y) => ascending ? at(x) - at(y) : at(y) - at(x));
+        }
+        hit = hit.slice(0, Math.min(limit, REST_ROW_LIMIT));
+        return Promise.resolve({ data: single ? hit[0] ?? null : hit, error: null });
+      };
+      // deno-lint-ignore no-explicit-any
+      const query: any = {
         select: () => query,
-        eq: (column: string, value: unknown) => { filters[column] = value; return query; },
-        order: () => query,
-        limit: () => query,
-        maybeSingle: () => {
-          // The latest row for the key: the layer asks for extracted_at descending, limit 1.
-          const hit = stored
-            .filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v))
-            .sort((x, y) => Date.parse(String(y.extracted_at)) - Date.parse(String(x.extracted_at)))[0];
-          return Promise.resolve({ data: hit ?? null, error: null });
-        },
+        eq: (column: string, value: unknown) => { tests.push((r) => r[column] === value); return query; },
+        in: (column: string, values: unknown[]) => { tests.push((r) => values.includes(r[column])); return query; },
+        not: (column: string, _is: string, value: unknown) => { tests.push((r) => r[column] !== value); return query; },
+        order: (column: string, o: { ascending: boolean }) => { sort = { column, ascending: o.ascending }; return query; },
+        limit: (n: number) => { limit = n; return query; },
+        maybeSingle: () => read(true),
+        // deno-lint-ignore no-explicit-any
+        then: (ok: any, bad: any) => read(false).then(ok, bad),
         insert: (row: Row) => {
-          if (row.validation_status != null && !allowed.includes(String(row.validation_status))) {
+          requests.push(`insert ${table}`);
+          if (table === "extraction_metadata" && row.validation_status != null && !allowed.includes(String(row.validation_status))) {
             refused.push(row);
             return Promise.resolve({
               error: {
@@ -70,14 +101,14 @@ function fakeClient(allowed: string[]) {
               },
             });
           }
-          stored.push(row);
+          rows.push(table === "bat_quarantine" ? { resolved: false, created_at: new Date().toISOString(), ...row } : row);
           return Promise.resolve({ error: null });
         },
       };
       return query;
     },
   };
-  return { client, stored, refused, quarantined };
+  return { client, stored, refused, quarantined, requests };
 }
 
 const VEHICLE = "00000000-0000-4000-8000-000000000001";
@@ -221,4 +252,223 @@ Deno.test("the window is per source: another listing URL files its own confirmat
   const other = { supabase: client, vehicleId: VEHICLE, listingUrl: "https://example.com/listing/2", extractionVersion: meta.extraction_version };
   await upsertFieldWithProvenance(other, "model", "911", "911", { ...meta, source_url: other.listingUrl });
   equal(stored.map((r) => r.source_url), [URL_, other.listingUrl]);
+});
+
+// ─── The lot read, against the version it replaced ───────────────────────────────────────────────────────────────────
+
+/** One lot per house: what the vehicle row holds and what the page says, with a gap fill, confirmations and conflicts. */
+const LOTS: Record<string, { url: string; method: string; existing: Row; proposed: Row }> = {
+  bonhams: {
+    url: "https://www.bonhams.com/auction/25838/lot/324/1971-oldsmobile-442-w30-coupe/",
+    method: "typesense_api",
+    existing: { make: "Oldsmobile", model: "442", year: 1971, color: null, sale_price: 50000, sale_date: "2020-01-16", transmission: "Automatic" },
+    proposed: { make: "Oldsmobile", model: "442 W30 Coupe", year: 1971, color: "Red", sale_price: "50000", sale_date: "2020-01-17", transmission: null },
+  },
+  bat: {
+    url: URL_,
+    method: "html_match",
+    existing: { make: "Porsche", model: "911", year: 1995, bat_bids: 12, bat_views: 4100, mileage: null, interior_color: "Black" },
+    proposed: { make: "porsche", model: "911", year: "1995", bat_bids: 14, bat_views: 4300, mileage: 61000, interior_color: " " },
+  },
+  "barrett-jackson": {
+    url: "https://www.barrett-jackson.com/scottsdale-2026/docket/vehicle/1969-chevrolet-camaro-z28-1",
+    method: "json_ld_parse",
+    existing: { make: "Chevrolet", model: "Camaro", year: 1969, engine_size: "302ci V8", transmission: "4-Speed Manual", color: null },
+    proposed: { make: "Chevrolet", model: "Camaro Z/28", year: 1969, engine_size: "302ci V8", transmission: "Manual", color: "Hugger Orange" },
+  },
+};
+type Lot = typeof LOTS[string];
+type Batch = typeof batchUpsertWithProvenance;
+type Fake = ReturnType<typeof fakeClient>;
+
+const run = (batch: Batch, client: unknown, lot: Lot, proposed: Row = lot.proposed) =>
+  batch(client, VEHICLE, lot.url, meta.extraction_version, lot.existing, proposed, {}, { ...meta, source_url: lot.url, extraction_method: lot.method });
+
+/** Every written column except the write clock. */
+const unclocked = (rows: Row[]) => rows.map(({ extracted_at: _e, created_at: _c, ...row }) => row);
+const reads = (f: Fake, table: string) => f.requests.filter((r) => r.endsWith(` ${table}`) && r.startsWith("read"));
+const nonEmpty = (row: Row) => Object.values(row).filter((v) => v != null && String(v).trim() !== "").length;
+const conflicts = (lot: Lot) => run(before.batchUpsertWithProvenance, fakeClient(allowedStatuses()).client, lot).then((r) => r.stats.conflicts);
+
+/** The same lot through both versions, from the same stored rows. */
+async function both(lot: Lot, seed: (f: Fake) => void | Promise<void> = () => {}, fail: Failing = {}, proposed: Row = lot.proposed) {
+  const outcome = async (batch: Batch) => {
+    const f = fakeClient(allowedStatuses(), fail);
+    await seed(f);
+    const had = { stored: f.stored.length, quarantined: f.quarantined.length };
+    f.requests.length = 0;
+    const result = await run(batch, f.client, lot, proposed);
+    return { f, result, receipts: unclocked(f.stored.slice(had.stored)), filed: unclocked(f.quarantined.slice(had.quarantined)) };
+  };
+  return { old: await outcome(before.batchUpsertWithProvenance), now: await outcome(batchUpsertWithProvenance) };
+}
+
+/** Run with console.warn captured: a fallback says so, and a normal run says nothing. */
+async function warnings(work: () => Promise<void>): Promise<string[]> {
+  const real = console.warn;
+  const said: string[] = [];
+  console.warn = (...a: unknown[]) => { said.push(a.join(" ")); };
+  try { await work(); } finally { console.warn = real; }
+  return said;
+}
+
+const receipt = (lot: Lot, field: string, value: string, daysAgo: number | null): Row => ({
+  vehicle_id: VEHICLE, source_url: lot.url, field_name: field, field_value: value, validation_status: "unvalidated",
+  extracted_at: daysAgo === null ? null : new Date(Date.now() - daysAgo * DAY).toISOString(),
+});
+
+for (const [house, lot] of Object.entries(LOTS)) {
+  Deno.test(`${house}: no receipts yet, the rows equal the old version's, from one receipt read and one conflict read`, async () => {
+    const said = await warnings(async () => {
+      const { old, now } = await both(lot);
+      equal(now.result, old.result);
+      equal(now.receipts, old.receipts);
+      equal(now.filed, old.filed);
+      equal(now.receipts.length, nonEmpty(lot.proposed));
+      equal(old.f.requests.filter((r) => r.startsWith("read")).length, nonEmpty(lot.proposed), "old reads");
+      equal(reads(now.f, "extraction_metadata"), ["read extraction_metadata"]);
+      equal(reads(now.f, "bat_quarantine"), ["read bat_quarantine"]);
+    });
+    equal(said, []);
+  });
+
+  Deno.test(`${house}: receipts of every age, the rows equal the old version's`, async () => {
+    const seed = (f: Fake) => {
+      const [a, b, c, d] = Object.entries(lot.proposed).filter(([, v]) => v != null && String(v).trim() !== "").map(([k, v]) => [k, String(v)]);
+      f.stored.push(
+        receipt(lot, a[0], a[1], 8), // same value, past the confirmation window
+        receipt(lot, b[0], "an older value", 1), receipt(lot, b[0], b[1], 3), // the value went away and came back
+        receipt(lot, c[0], c[1], null), receipt(lot, c[0], "dated", 40), // a receipt with no clock sorts last
+        receipt(lot, d[0], d[1], null), // only a receipt with no clock
+        { ...receipt(lot, a[0], a[1], 0), source_url: "https://example.com/other" }, // another source's receipt
+      );
+    };
+    const { old, now } = await both(lot, seed);
+    equal(now.result, old.result);
+    equal(now.receipts, old.receipts);
+    equal(now.filed, old.filed);
+    equal(reads(now.f, "extraction_metadata").length, 1);
+  });
+
+  Deno.test(`${house}: a repeated conflict is not filed again, and nothing else differs`, async () => {
+    const seed = async (f: Fake) => { await run(before.batchUpsertWithProvenance, f.client, lot); };
+    const { old, now } = await both(lot, seed);
+    equal(now.result, old.result); // still reported as a conflict to the caller
+    equal(now.receipts, old.receipts);
+    equal(old.filed.length, await conflicts(lot));
+    equal(now.filed, []);
+  });
+
+  Deno.test(`${house}: a changed conflict is filed, on either side, and only the changed one`, async () => {
+    const seed = async (f: Fake) => { await run(before.batchUpsertWithProvenance, f.client, lot); };
+    const changed = { ...lot.proposed, model: "a different model" };
+    const { old, now } = await both(lot, seed, {}, changed);
+    equal(now.receipts, old.receipts);
+    equal(now.filed, old.filed.filter((r) => r.field_name === "model"));
+    equal(now.filed.map((r) => r.proposed_value), ["a different model"]);
+
+    // the vehicle's own value moved
+    const f = fakeClient(allowedStatuses());
+    await run(batchUpsertWithProvenance, f.client, lot);
+    const n = f.quarantined.length;
+    await run(batchUpsertWithProvenance, f.client, { ...lot, existing: { ...lot.existing, make: "Another make" } });
+    equal(f.quarantined.slice(n).map((r) => [r.field_name, r.existing_value]), [["make", "Another make"]]);
+  });
+
+  Deno.test(`${house}: a conflict that was resolved, or is open for another listing URL, is filed again`, async () => {
+    for (const change of [{ resolved: true }, { listing_url: "https://example.com/other" }]) {
+      const seed = async (f: Fake) => {
+        await run(before.batchUpsertWithProvenance, f.client, lot);
+        for (const row of f.quarantined) Object.assign(row, change);
+      };
+      const { old, now } = await both(lot, seed);
+      equal(now.filed, old.filed);
+    }
+  });
+
+  for (const mode of ["error", "throw"] as const) {
+    Deno.test(`${house}: every receipt read fails (${mode}), the rows equal the old version's`, async () => {
+      const said = await warnings(async () => {
+        const { old, now } = await both(lot, (f) => { f.stored.push(receipt(lot, "make", String(lot.proposed.make), 1)); }, { extraction_metadata: mode });
+        equal(now.result, old.result);
+        equal(now.receipts, old.receipts);
+        equal(now.filed, old.filed);
+        // A thrown read writes no receipt. A returned error was never looked at: the receipt is written, then as now.
+        equal(now.receipts.length, mode === "throw" ? 0 : nonEmpty(lot.proposed));
+      });
+      equal(said.filter((w) => w.includes("lot receipt read failed")).length, 1);
+    });
+
+    Deno.test(`${house}: only the lot read fails (${mode}), each field is read on its own and the rows are equal`, async () => {
+      await warnings(async () => {
+        const { old, now } = await both(lot, (f) => { f.stored.push(receipt(lot, "make", String(lot.proposed.make), 1)); }, { extraction_metadata: mode, listOnly: true });
+        equal(now.receipts, old.receipts);
+        equal(now.receipts.length, nonEmpty(lot.proposed) - 1); // make is on file
+        equal(reads(now.f, "extraction_metadata").length, 1 + nonEmpty(lot.proposed));
+      });
+    });
+
+    Deno.test(`${house}: a failed conflict read (${mode}) files every conflict, as before`, async () => {
+      await warnings(async () => {
+        const seed = async (f: Fake) => { await run(before.batchUpsertWithProvenance, f.client, lot); };
+        const { old, now } = await both(lot, seed, { bat_quarantine: mode });
+        equal(now.receipts, old.receipts);
+        equal(now.filed, old.filed);
+        equal(now.filed.length, await conflicts(lot));
+      });
+    });
+  }
+
+  Deno.test(`${house}: more receipts than the REST row limit, a field past the page is still found`, async () => {
+    const seed = (f: Fake) => {
+      // 1,200 newer receipts for model fill the page; make's and year's only receipts are older than all of them.
+      for (let i = 0; i < 1200; i++) f.stored.push(receipt(lot, "model", `model ${i}`, 1 + i / 10_000));
+      f.stored.push(receipt(lot, "make", String(lot.proposed.make), 3), receipt(lot, "year", String(lot.proposed.year), 9));
+    };
+    const { old, now } = await both(lot, seed);
+    equal(now.result, old.result);
+    equal(now.receipts, old.receipts);
+    equal(now.filed, old.filed);
+    equal(now.receipts.some((r) => r.field_name === "make"), false); // on file, inside the window
+    equal(now.receipts.some((r) => r.field_name === "year"), true); // on file, past the window
+    equal(reads(now.f, "extraction_metadata").length, nonEmpty(lot.proposed)); // the lot read, then all but model
+  });
+
+  Deno.test(`${house}: a full page of open conflicts, one past it is filed once more and then found`, async () => {
+    const f = fakeClient(allowedStatuses());
+    await run(batchUpsertWithProvenance, f.client, lot);
+    const n = f.quarantined.length;
+    for (const row of f.quarantined) row.created_at = new Date(Date.now() - 9 * DAY).toISOString();
+    const model = f.quarantined[0];
+    for (let i = 0; i < 1200; i++) f.quarantined.push({ ...model, proposed_value: `v${i}`, created_at: new Date(Date.now() - DAY).toISOString() });
+    await run(batchUpsertWithProvenance, f.client, lot);
+    equal(f.quarantined.length, 2 * n + 1200);
+    await run(batchUpsertWithProvenance, f.client, lot);
+    equal(f.quarantined.length, 2 * n + 1200);
+  });
+
+  Deno.test(`${house}: through writeObservation, one receipt read and one conflict read, no fallback`, async () => {
+    const f = fakeClient(allowedStatuses(), {}, { id: VEHICLE, ...lot.existing });
+    const said = await warnings(async () => {
+      await writeObservation(f.client, {
+        writer: `extract-${house}`, vehicleId: VEHICLE, fields: lot.proposed, extractionMethod: lot.method,
+        source: { platform: house, url: lot.url, trustScore: 0.85 }, observationKind: "listing",
+        // deno-lint-ignore no-explicit-any
+      } as any);
+    });
+    equal(reads(f, "extraction_metadata"), ["read extraction_metadata"]);
+    equal(reads(f, "bat_quarantine"), ["read bat_quarantine"]);
+    equal(f.stored.length, nonEmpty(lot.proposed));
+    equal(said.filter((w) => w.includes("[tetris]")), []);
+  });
+}
+
+Deno.test("a lot with no conflict makes no conflict read, and one with nothing to file makes no read at all", async () => {
+  const lot = LOTS.bat;
+  const f = fakeClient(allowedStatuses());
+  await run(batchUpsertWithProvenance, f.client, lot, { make: "Porsche", mileage: 61000 });
+  equal(f.requests, ["read extraction_metadata", "insert extraction_metadata", "insert extraction_metadata"]);
+  f.requests.length = 0;
+  await run(batchUpsertWithProvenance, f.client, lot, { make: null, model: " " });
+  equal(f.requests, []);
 });
