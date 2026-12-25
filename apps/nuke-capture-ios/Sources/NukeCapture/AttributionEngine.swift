@@ -153,6 +153,7 @@ final class AttributionEngine: ObservableObject {
     func recentAcknowledgedSources(userID: String) async throws -> [IdentityFollowupSource] {
         guard SupabaseService.currentUserId == userID else { return [] }
         let rows = try await fetchOrphans(userId: userID, limit: 500, uploadedSince: Date().addingTimeInterval(-3 * 86400))
+        await SubjectResolutionEngine.shared.readAhead(userId: userID)
         guard SupabaseService.currentUserId == userID else { return [] }
         let receipts = SubjectResolutionEngine.shared.privacyReceipts(for: Set(rows.compactMap(\.file_hash)), userId: userID)
         return rows.compactMap { row in

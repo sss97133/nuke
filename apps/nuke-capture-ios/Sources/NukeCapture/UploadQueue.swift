@@ -215,16 +215,34 @@ struct UploadQueueState: Codable, Equatable, Sendable {
 /// removed, and work that arrives meanwhile is merged in.
 @MainActor
 final class IdentityFollowupStore {
-    private static let scope = "identity_followups"
+    private nonisolated static let scope = "identity_followups"
     private let rows: QueueRowStore
     private var saved: [IdentityFollowupSource]?
+    /// Rows read off the main thread, waiting for the next `load`.
+    private var ahead: [IdentityFollowupSource]?
+    private var reading: Task<[IdentityFollowupSource]?, Never>?
+    private var forgotten = 0
 
     init(rows: QueueRowStore) { self.rows = rows }
+
+    /// Read and decode the rows off the main thread, so the `load` after it only merges them (about 5,000 rows on a
+    /// full phone). Only an aid: a `load` or `save` that comes first reads for itself, and this read is dropped.
+    func readAhead() async {
+        guard saved == nil, ahead == nil else { return }
+        let rows = self.rows, asOf = forgotten
+        let task = reading ?? Task.detached(priority: .userInitiated) { try? rows.rows(scope: Self.scope) }
+        reading = task
+        let read = await task.value
+        if reading == task { reading = nil }
+        // Once loaded, or loaded and forgotten, the rows may have changed since this read.
+        if saved == nil, forgotten == asOf { ahead = read }
+    }
 
     /// Merge what is on disk under what `state` already holds. Repeated calls after a success do nothing.
     func load(into state: inout UploadQueueState) throws {
         guard saved == nil else { return }
-        let stored: [IdentityFollowupSource] = try rows.rows(scope: Self.scope)
+        let stored: [IdentityFollowupSource] = try ahead ?? rows.rows(scope: Self.scope)
+        ahead = nil
         var held = state.identityFollowups ?? []
         // Same rule as enqueueIdentity: held work for an asset replaces what was stored for it, but keeps its receipt.
         let receipts = Dictionary(stored.map { ($0.key, $0.privacyReceipt) }, uniquingKeysWith: { first, _ in first })
@@ -236,7 +254,7 @@ final class IdentityFollowupStore {
 
     /// After a failed checkpoint the caller may roll its state back to before a load. Read the rows again, so none is
     /// taken for finished work and deleted.
-    func forget() { saved = nil }
+    func forget() { saved = nil; ahead = nil; reading = nil; forgotten += 1 }
 
     func save(_ state: inout UploadQueueState) throws {
         if saved == nil, (state.identityFollowups ?? []).isEmpty { return }
@@ -361,7 +379,8 @@ final class BackgroundUploader: NSObject, ObservableObject {
             state = decoded
         }
         // Builds through 224 kept the follow-ups inside queue.json: rows first, then the file without them.
-        if state.identityFollowups != nil { persist() } else { try? followups.load(into: &state) }
+        // Otherwise the first `resume` reads them, off the main thread; a save before that reads them itself.
+        if state.identityFollowups != nil { persist() }
         if let data = try? Data(contentsOf: copiesURL), let decoded = try? JSONDecoder().decode(PhotoCopyQueue.self, from: data) {
             copies = decoded
         }
@@ -410,6 +429,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
     /// Start every queued item that has no live task. Safe to call on every pass, wake and foreground.
     func resume(retryStored: Bool = true) async {
         guard let userID = SupabaseService.currentUserId else { return }
+        await followups.readAhead()
         try? followups.load(into: &state)
         // Only library photos wait here (a picked one is sent directly). Turned off with photos waiting: they stay here.
         guard await PhotoSharing.shared.allowsLibrary(), SupabaseService.currentUserId == userID else {
@@ -762,7 +782,9 @@ final class BackgroundUploader: NSObject, ObservableObject {
         guard !identityRunning, !Task.isCancelled, !SyncEngine.shared.isPaused, let userID = SupabaseService.currentUserId,
               (background ? !SyncEngine.deviceTooHot : ProcessInfo.processInfo.thermalState == .nominal), !SyncEngine.lowPowerHolds,
               background || UIApplication.shared.applicationState == .active else { return false }
+        await followups.readAhead()
         guard await PhotoSharing.shared.allowsLibrary(), SupabaseService.currentUserId == userID, !identityRunning else { return false }
+        try? followups.load(into: &state)
         let now = Date()
         if !background, let last = lastIdentityAttempt, now.timeIntervalSince(last) >= 0,
            now.timeIntervalSince(last) < 15 { return false }

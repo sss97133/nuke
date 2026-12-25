@@ -8,7 +8,7 @@ struct SubjectResolutionQueue: Codable, Equatable {
     static let maxAttempts = 3
     /// One batch is active at a time, so this is also the whole queue's probe interval while the service can't start.
     static let serviceHold: TimeInterval = 24 * 3600
-    struct Upload: Codable, Equatable {
+    struct Upload: Codable, Equatable, Sendable {
         let localIdentifier: String
         let sourceHash: String
         let acknowledgedAt: Date

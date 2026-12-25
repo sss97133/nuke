@@ -123,4 +123,90 @@ final class QueueRowStoreTests: XCTestCase {
         XCTAssertEqual(next.identityFollowups, [source(2), source(1, sha: 50)])
         XCTAssertEqual(try rowCount(db), 2)
     }
+
+    // MARK: rows read off the main thread
+
+    func testFollowupsReadAheadLoadTheSameAsADirectLoad() async throws {
+        let db = try DatabaseQueue()
+        var seeded = UploadQueueState()
+        seeded.identityFollowups = (0..<6000).map { source($0) }
+        try IdentityFollowupStore(rows: QueueRowStore { db }).save(&seeded)
+        let store = IdentityFollowupStore(rows: QueueRowStore { db })
+        var state = UploadQueueState()
+        state.enqueueIdentity(source(3, sha: 9000)) // arrived before the rows were in
+        await store.readAhead()
+        try store.load(into: &state)
+        var direct = UploadQueueState()
+        direct.enqueueIdentity(source(3, sha: 9000))
+        try IdentityFollowupStore(rows: QueueRowStore { db }).load(into: &direct)
+        XCTAssertEqual(state, direct)
+        XCTAssertEqual(state.identityFollowups?.count, 6000)
+    }
+
+    func testASaveBeforeTheReadAheadFinishesLosesNothing() async throws {
+        let db = try DatabaseQueue()
+        var seeded = UploadQueueState()
+        seeded.identityFollowups = (0..<3000).map { source($0) }
+        try IdentityFollowupStore(rows: QueueRowStore { db }).save(&seeded)
+        let store = IdentityFollowupStore(rows: QueueRowStore { db })
+        var state = UploadQueueState()
+        let reading = Task { await store.readAhead() }
+        await Task.yield() // the read is under way
+        state.enqueueIdentity(source(4000))
+        try store.save(&state)
+        store.forget() // and a later checkpoint failed, so the next load must not use that older read
+        await reading.value
+        var after = UploadQueueState()
+        try store.load(into: &after)
+        XCTAssertEqual(after.identityFollowups?.count, 3001)
+        XCTAssertEqual(after.identityFollowups?.last, source(4000))
+        XCTAssertEqual(try rowCount(db), 3001)
+    }
+
+    func testSubjectQueueReadAheadMatchesAndNeverReplacesANewerQueue() async throws {
+        let db = try DatabaseQueue(), old = try defaults()
+        var seeded = queue(0..<3000)
+        seeded.deferSources([hash(0)], now: Date(timeIntervalSince1970: 1), reason: "head")
+        try SubjectResolutionStore(rows: QueueRowStore { db }, legacy: old).save(seeded, "s")
+        let direct = try SubjectResolutionStore(rows: QueueRowStore { db }, legacy: old).load("s")
+
+        let calm = SubjectResolutionStore(rows: QueueRowStore { db }, legacy: old)
+        await calm.readAhead("s")
+        XCTAssertEqual(try calm.load("s"), direct)
+
+        let store = SubjectResolutionStore(rows: QueueRowStore { db }, legacy: old)
+        let reading = Task { await store.readAhead("s") }
+        await Task.yield()
+        var newer = try store.load("s")
+        newer.acknowledge(localIdentifier: "asset/4000", sourceHash: hash(4000), now: Date(timeIntervalSince1970: 2))
+        try store.save(newer, "s")
+        await reading.value
+        XCTAssertEqual(try store.load("s"), newer)
+        XCTAssertEqual(try rowCount(db), 3001)
+    }
+
+    func testReadAheadLeavesTheOldBlobForLoadToMove() async throws {
+        let db = try DatabaseQueue(), old = try defaults(), q = queue(0..<50)
+        old.set(try JSONEncoder().encode(q), forKey: "s")
+        let store = SubjectResolutionStore(rows: QueueRowStore { db }, legacy: old)
+        await store.readAhead("s")
+        XCTAssertNotNil(old.data(forKey: "s"))
+        XCTAssertEqual(try store.load("s"), q)
+    }
+
+    func testAReadAheadThatCannotOpenIsRetried() async throws {
+        let db = try DatabaseQueue()
+        var seeded = UploadQueueState()
+        seeded.identityFollowups = [source(1)]
+        try IdentityFollowupStore(rows: QueueRowStore { db }).save(&seeded)
+        var locked = true
+        let store = IdentityFollowupStore(rows: QueueRowStore { if locked { throw CocoaError(.fileReadNoPermission) }; return db })
+        var state = UploadQueueState()
+        await store.readAhead()
+        XCTAssertThrowsError(try store.load(into: &state))
+        locked = false
+        await store.readAhead()
+        try store.load(into: &state)
+        XCTAssertEqual(state, seeded)
+    }
 }

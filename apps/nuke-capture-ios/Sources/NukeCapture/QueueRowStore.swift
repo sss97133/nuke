@@ -9,9 +9,11 @@
 import Foundation
 import GRDB
 
-final class QueueRowStore {
+/// Safe from any thread: `opened` is behind `lock`, and GRDB runs one access at a time.
+final class QueueRowStore: @unchecked Sendable {
     private let open: () throws -> DatabaseQueue
     private var opened: DatabaseQueue?
+    private let lock = NSLock()
 
     init(_ open: @escaping () throws -> DatabaseQueue) { self.open = open }
 
@@ -24,6 +26,8 @@ final class QueueRowStore {
 
     /// Retried on the next call after a failure (a wake before the phone's first unlock cannot read files).
     private func database() throws -> DatabaseQueue {
+        lock.lock()
+        defer { lock.unlock() }
         if let opened { return opened }
         let db = try open()
         var m = DatabaseMigrator()

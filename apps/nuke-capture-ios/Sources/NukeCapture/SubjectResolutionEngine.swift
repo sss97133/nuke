@@ -19,6 +19,8 @@ final class SubjectResolutionEngine: ObservableObject {
 
     private func key(_ userId: String) -> String { "subjectResolution.\(SubjectResolutionQueue.method).\(userId.lowercased())" }
     private func load(_ userId: String) throws -> SubjectResolutionQueue { try store.load(key(userId)) }
+    /// Call before the first synchronous read of the queue wherever the caller can wait.
+    func readAhead(userId: String) async { await store.readAhead(key(userId)) }
     private func save(_ queue: SubjectResolutionQueue, _ userId: String) throws { try store.save(queue, key(userId)) }
     private func stillOwnAccount(_ userId: String) -> Bool {
         guard let current = SupabaseService.currentUserId else { return false }
@@ -217,6 +219,8 @@ final class SubjectResolutionEngine: ObservableObject {
               !SyncEngine.shared.isPaused else { return }
         isRunning = true
         defer { isRunning = false }
+        await readAhead(userId: userId)
+        guard stillOwnAccount(userId), !Task.isCancelled else { return }
         do {
             var queue = try load(userId)
             if queue.active == nil {
