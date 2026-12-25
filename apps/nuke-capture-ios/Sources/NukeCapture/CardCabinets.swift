@@ -75,6 +75,17 @@ enum CardCabinets {
         return items.filter { item in (item.vehicleId.flatMap { shelved[$0] } ?? 0) == cabinet }
     }
 
+    /// The cabinets with unshelved live lots counted in cabinet 0 when the read counted none there, so the walk
+    /// reaches lots that joined after the cabinets were read.
+    static func reaching(unshelved count: Int, in cabinets: [CardCabinet]) -> [CardCabinet] {
+        guard count > 0, let i = cabinets.firstIndex(where: { $0.cabinet == 0 }), cabinets[i].total == 0 else { return cabinets }
+        var all = cabinets
+        let c = all[i]
+        all[i] = CardCabinet(cabinet: c.cabinet, cabinet_label: c.cabinet_label, tier_key: c.tier_key,
+                             live: count, asks: 0, live_ids: c.live_ids)
+        return all
+    }
+
     /// Whether the card at `index` opens its cabinet: the first card, or one whose cabinet differs from the card above.
     static func opens(_ index: Int, feed: [ExploreFeedItem], cabinetOf: [String: Int]) -> Int? {
         guard index < feed.count, let c = cabinetOf[feed[index].id] else { return nil }

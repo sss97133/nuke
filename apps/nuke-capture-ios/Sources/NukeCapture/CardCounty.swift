@@ -197,7 +197,7 @@ struct CardCountyNumbers: View {
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.md) {
             if let all = read.all_makes {
-                if let band = read.band, let amount = item.amount, amount > 0 {
+                if let band = read.band, item.currency == "USD", let amount = item.amount, amount > 0 {
                     CardCountyBand(label: band.label, stats: band.stats, amount: amount, amountLabel: item.amountLabel)
                 }
                 grid(all: all, make: read.same_make)
