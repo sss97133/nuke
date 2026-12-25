@@ -99,14 +99,7 @@ struct SignInView: View {
             .textSelection(.enabled)
             .accessibilityIdentifier("account.signedIn")
 
-        Button {
-            errorMessage = nil
-            Task { await ConciergeService.signOut() }
-        } label: {
-            Text("Sign out").font(.avenir(15, .medium)).frame(maxWidth: .infinity, minHeight: 34)
-        }
-        .buttonStyle(.glass)
-        .disabled(isWorking)
+        signOut
 
         Button { confirmingDelete = true } label: {
             Text("Delete account").font(.avenir(15, .medium))
@@ -118,10 +111,24 @@ struct SignInView: View {
         .accessibilityIdentifier("account.delete")
     }
 
+    private var signOut: some View {
+        Button {
+            errorMessage = nil
+            // A deletion under way goes on without this phone; kept, it would read as done once signed out.
+            session.deletion = nil
+            Task { await ConciergeService.signOut() }
+        } label: {
+            Text("Sign out").font(.avenir(15, .medium)).frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.glass)
+        .disabled(isWorking)
+    }
+
     @ViewBuilder private var deletion: some View {
         if session.isSignedIn {
             Text("Your account is being deleted. This usually takes about 15 minutes, and at most 24 hours. Plans on this phone stay here.")
                 .accessibilityIdentifier("account.deleting")
+            signOut
         } else {
             Text("Your account has been deleted.").accessibilityIdentifier("account.deleted")
             if session.deletion == "apple" {
@@ -291,7 +298,7 @@ extension OpenURLAction.Result {
     /// What every `Link` does: a web page opens over the app, never in Safari (L1).
     /// An address still opens in Maps and a number in Phone.
     static func overTheApp(_ url: URL) -> Self {
-        ["http", "https"].contains(url.scheme) && url.host() != "maps.apple.com"
+        ["http", "https"].contains(url.scheme ?? "") && url.host() != "maps.apple.com"
             ? .systemAction(prefersInApp: true) : .systemAction
     }
 }
@@ -307,7 +314,7 @@ struct PageLink: View {
     }
 
     var body: some View {
-        if let url = URL(string: address) {
+        if let url = URL(string: address), ["http", "https"].contains(url.scheme ?? "") {
             Button { isOpen = true } label: {
                 Text(title).font(.avenir(15, .medium)).frame(minHeight: 44).contentShape(Rectangle())
             }

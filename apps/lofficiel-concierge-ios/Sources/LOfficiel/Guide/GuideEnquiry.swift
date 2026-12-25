@@ -124,9 +124,9 @@ struct GuideEnquiry: View {
                         }.buttonStyle(.glass).controlSize(.large).disabled(checking).accessibilityIdentifier("enquiry.recheck")
                         if let event {
                             if let host = event.programme.host, let profile = host.profile {
-                                Link(host.name + " on Instagram",destination:profile).font(.subheadline.weight(.medium))
+                                PageLink(host.name + " on Instagram",profile.absoluteString).foregroundStyle(Color.roomRed)
                             }
-                            Link("Published listing",destination:event.programme.source).font(.subheadline.weight(.medium))
+                            PageLink("Published listing",event.programme.source.absoluteString).foregroundStyle(Color.roomRed)
                         }
                     }
                     if !reviewed {

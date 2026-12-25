@@ -99,10 +99,10 @@ struct IslandPulseView: View {
                         Label("Read L’Officiel",systemImage:"book")
                     }.buttonStyle(.glass).padding(.top,14)
                 } else {
-                    Button("Match me") { store.sheet = store.consultation }.buttonStyle(.glass).padding(.top,14)
+                    Button("Plan your stay") { store.sheet = store.consultation }.buttonStyle(.glass).padding(.top,14)
                 }
                 if let date = store.edition?.checked {
-                    Text("Edition checked " + IslandDay.label(date,"d MMM yyyy") + (store.checkedOnline ? "" : " · On device"))
+                    Text("Checked " + IslandDay.label(date,"d MMM yyyy") + (store.checkedOnline ? "" : " · Saved copy"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(.horizontal,21).padding(.vertical,14)

@@ -151,7 +151,7 @@ struct IslandEdition: Decodable, Equatable {
             switch basis {
             case "hours": return "Regular hours"
             case "reported": return "Reported · Check with host"
-            default: return "Dated programme"
+            default: return "Announced date"
             }
         }
     }
@@ -343,7 +343,10 @@ struct GuideEvent: Hashable, Identifiable {
         return parts.joined(separator: "  ·  ") + (isParty ? "\nEvent start · Set time unconfirmed" : "")
     }
     var terms: String {
-        ([title, place.name, place.area, day, programme.series ?? "", programme.articleTitle ?? "", IslandDay.label(day, "d MMMM EEEE")] + programme.tags).joined(separator:" ")
+        let named: [String?] = [title, place.name, place.area, day, programme.series, programme.articleTitle,
+                                programme.host?.name, IslandDay.label(day, "d MMMM EEEE")]
+        let artists: [String] = (programme.artists ?? []).map(\.name)
+        return (named.compactMap { $0 } + programme.tags + artists).joined(separator:" ")
     }
     var image: URL? { programme.photo ?? place.photo }
 
@@ -472,7 +475,7 @@ struct GuideTimeline {
         }
         let untimed = future.filter { $0.programme.start == nil }
         add("Time unconfirmed",untimed.filter { $0.programme.basis != "hours" })
-        add("Time to check · Regular programme",untimed.filter { $0.programme.basis == "hours" })
+        add("Time unconfirmed · Regular programme",untimed.filter { $0.programme.basis == "hours" })
         add("Start passed · End unconfirmed",uncertain.reversed())
     }
 }
@@ -556,9 +559,9 @@ struct GuideMatch: Identifiable {
     var fit: Fit { !exclusions.isEmpty ? .outside : !checks.isEmpty ? .check : .suitable }
     var verdict: String {
         switch fit {
-        case .outside: return "Outside the brief"
+        case .outside: return "Doesn’t fit your stay"
         case .check: return "Check first"
-        case .suitable: return "Fits your brief"
+        case .suitable: return "Fits your stay"
         }
     }
     var explanation: String {
@@ -594,7 +597,7 @@ struct GuideMatch: Identifiable {
                 else { m.reasons.append("The listed price fits €\(maximum) per person.") }
             } else { m.checks.append("Ask about the price before committing.") }
         }
-        if p.start == nil && !m.checks.contains("Check the time first.") { m.checks.append("Start time unconfirmed.") }
+        if p.start == nil && !m.checks.contains("Check the time first.") { m.checks.append("Time unconfirmed.") }
         if p.basis == "reported" { m.checks.append("Reported programme. Confirm details with the host.") }
         if let check = p.check { m.checks.append(check) }
         switch event.phase(now) {
@@ -605,7 +608,7 @@ struct GuideMatch: Identifiable {
             if p.basis == "hours" { m.reasons.append("On the regular schedule.") }
         }
         let hits = GuideBrief.interests.filter { b.tastes.contains($0.0) && p.tags.contains($0.0) }
-        if !b.tastes.isEmpty && hits.isEmpty { m.exclusions.append("No stated interest in common.") }
+        if !b.tastes.isEmpty && hits.isEmpty { m.exclusions.append("None of the interests you chose.") }
         if b.tastes.contains("family") && !p.tags.contains("family") { m.exclusions.append("Family access unconfirmed.") }
         // A DJ is not evidence of dinner, or of a quiet room. A partial
         // match stays available for discussion without becoming our pick.

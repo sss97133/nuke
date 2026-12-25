@@ -83,6 +83,8 @@ final class IslandProofTests: XCTestCase {
         record("hub_first_pins_warm", Date().timeIntervalSince(t1))
         sleep(2)
         shot("02-hub-warm")
+        // The booking figures above the map are gone, with the sheets they opened.
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'datum.header.'")).count, 0)
     }
 
     func test03_FilterAndPinDossier() {

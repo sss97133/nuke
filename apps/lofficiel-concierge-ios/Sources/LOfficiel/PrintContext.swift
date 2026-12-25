@@ -51,9 +51,9 @@ extension MagazineService {
         enum Role: String, CaseIterable {
             case piece = "Product"
             case house = "Brand mention"
-            case retail = "Retail / directory"
+            case retail = "Shop listing"
             case other = "Other name"
-            case review = "Needs review"
+            case review = "Not sure"
 
             var qualifies: Bool { self == .piece || self == .house }
         }
@@ -101,7 +101,7 @@ extension MagazineService {
                 let rightGap = end < hi ? text[words[end-1].endIndex..<words[end].startIndex] : ""
                 let (role,why) = classify(left,right,phrase,neighbors,persons,locations,pageType,supported,
                                          garmentWords:garmentWords,joined:rightGap.allSatisfy { $0 == " " })
-                let note = list && role == .review ? "The name appears in a client list. The relationship needs separate evidence." : why
+                let note = list && role == .review ? "The name appears in a list of clients." : why
                 decisions.append(.init(role:role,reason:note,excerpt:excerpt))
                 i = end
             }
