@@ -257,6 +257,11 @@ struct WelcomeView: View {
                 .disabled(isWorking)
                 .accessibilityIdentifier("welcome.email")
             }
+
+            LegalLinks()
+                .tint(.white)
+                .padding(.horizontal, 14)
+                .glassEffect(.regular, in: .capsule)
         }
     }
 }
