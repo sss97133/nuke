@@ -891,7 +891,7 @@ struct BrandIssuePager: View {
                     // The secondary escape hatch — explicit, never the default.
                     Button { openFullIssue() } label: {
                         if opening { ProgressView() }
-                        else { Label("open the issue", systemImage: "arrow.up.forward.square").font(.subheadline) }
+                        else { Text("Open the issue").font(.subheadline) }
                     }
                     .disabled(opening)
                 }

@@ -908,7 +908,7 @@ struct AnalystDock: View {
                     Text(reference(book) + " · p. \(page)").font(.footnote).foregroundStyle(Color.roomInkSoft)
                 }.multilineTextAlignment(.leading)
                 Spacer(minLength:0)
-                Image(systemName:"arrow.up.right").font(.footnote)
+                Image(systemName:"chevron.right").font(.footnote).accessibilityHidden(true)
             }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1054,7 +1054,7 @@ struct AnalystDock: View {
                         .font(.footnote).foregroundStyle(Color.roomInkSoft)
                 }.multilineTextAlignment(.leading)
                 Spacer(minLength:0)
-                Image(systemName:"arrow.up.right").font(.footnote)
+                Image(systemName:"chevron.right").font(.footnote).accessibilityHidden(true)
             }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1347,7 +1347,7 @@ struct AnalystDock: View {
                             }
                             HStack(spacing:7) {
                                 Text("p. \(item.page)").font(.subheadline).monospacedDigit()
-                                Image(systemName:"arrow.up.right").font(.caption)
+                                Image(systemName:"chevron.right").font(.caption).accessibilityHidden(true)
                             }.foregroundStyle(Color.roomRed).fixedSize()
                         }
                         .frame(minWidth:48,minHeight:48).contentShape(Rectangle())
@@ -1651,7 +1651,7 @@ private struct PieceDetail: View {
                     HStack {
                         Text(credit.imageOnly ? "View photograph · p. \(page)" : "View printed credit · p. \(page)").font(.subheadline)
                         Spacer()
-                        Image(systemName:"arrow.up.right")
+                        Image(systemName:"chevron.right").accessibilityHidden(true)
                     }.frame(minHeight:44)
                 }.foregroundStyle(Color.roomInk).contentShape(Rectangle())
             }
@@ -1696,8 +1696,8 @@ private struct PieceDetail: View {
         }
     }
 
-    /// One real product row: packshot + name + "€price · in the boutique". Tap
-    /// opens the native in-app boutique (never leaves the book — L1), no ↗.
+    /// One real product row: packshot, name, price. Tap opens the native in-app
+    /// boutique (never leaves the book — L1).
     private func shopRow(_ link: MagazineService.ShopLink) -> some View {
         HStack(spacing: 12) {
             CachedAsyncImage(url: link.image.flatMap { URL(string: $0) }) { img in
@@ -1715,9 +1715,10 @@ private struct PieceDetail: View {
         .contentShape(Rectangle()).padding(.vertical, 6)
     }
     private func priceLine(_ link: MagazineService.ShopLink) -> String {
+        // The site leaves out a price once the shop's own figure is old: the piece may be gone too.
+        guard let price = link.price else { return "Price on request" }
         let sym = link.currency == "EUR" ? "€" : (link.currency == "USD" ? "$" : "\(link.currency) ")
-        let price = link.price.map { "\(sym)\(Int($0.rounded()))" } ?? "price on request"
-        return "\(price) · in the boutique"
+        return "\(sym)\(Int(price.rounded())) · in the boutique"
     }
 }
 
