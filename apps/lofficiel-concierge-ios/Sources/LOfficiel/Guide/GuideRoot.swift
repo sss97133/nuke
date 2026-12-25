@@ -488,6 +488,7 @@ struct GuideDayView: View {
                     .minimumScaleFactor(0.61).lineLimit(1)
                     .contentTransition(.opacity)
                     .accessibilityAddTraits(.isHeader)
+                savedNote
                 PulseControls(overPhoto:true)
             }
             .frame(maxWidth:.infinity,alignment:.leading)
@@ -521,6 +522,7 @@ struct GuideDayView: View {
                     EditionDate()
                     Text(store.dayTitle).font(.didot(35)).tracking(-1.1)
                         .minimumScaleFactor(0.7).lineLimit(size.isAccessibilitySize ? nil:1)
+                    savedNote
                 }
                 Spacer(minLength:4)
                 if !size.isAccessibilitySize && !sidebar { DayArrows() }
@@ -532,6 +534,14 @@ struct GuideDayView: View {
             }.padding(.horizontal,Edition.margin)
             PulseControls().padding(.horizontal,Edition.margin)
         }.padding(.top,top+5).padding(.bottom,sidebar ? 14:5)
+    }
+
+    /// Only once a look for a newer guide has failed, never while the first one runs.
+    @ViewBuilder private var savedNote: some View {
+        if store.reached == false, let edition = store.edition {
+            Text("Saved guide, checked " + IslandDay.label(edition.checked,"d MMM"))
+                .font(.avenir(13,.medium)).accessibilityIdentifier("guide.saved")
+        }
     }
 
     private func programmeLine(onCover:Bool) -> some View {

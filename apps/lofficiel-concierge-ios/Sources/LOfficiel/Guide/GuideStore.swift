@@ -97,7 +97,9 @@ final class GuideStore {
     private(set) var declinedKeeping = false
     private var draftGuests: [String:Int] = [:]
     private(set) var brief: GuideBrief?
-    private(set) var checkedOnline = false
+    /// Whether the last look for a newer guide got through. Nil until one has ended.
+    private(set) var reached: Bool?
+    var checkedOnline: Bool { reached == true }
     var issues: [MagazineService.Issue] = []
     var shelfError = false
     private(set) var shelfChecked = false
@@ -416,7 +418,10 @@ final class GuideStore {
     }
     func refresh(force: Bool = false) async {
         #if DEBUG
-        if Self.testing { return }
+        if Self.testing {
+            if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_OFFLINE"] != nil { reached = false }
+            return
+        }
         #endif
         guard !updating, force || lastAttempt.map({ Date().timeIntervalSince($0) > 240 }) ?? true else { return }
         updating = true
@@ -428,23 +433,25 @@ final class GuideStore {
         async let calendars: Void = IslandLive.shared.refreshVenues()
         async let places: Void = IslandLive.shared.refreshPlaces()
         _ = await (edition,shelf,inquiries,calendars,places)
+        // Back in the app after a failure, the guide is looked for again at once.
+        if !checkedOnline { lastAttempt = nil }
     }
 
     private func refreshEdition() async {
         guard let url = URL(string:MagazineService.webBase + "/api/island/guide") else { return }
         do {
             let (bytes, response) = try await URLSession.shared.data(for: URLRequest(url:url, timeoutInterval:10))
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { checkedOnline = false; return }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { reached = false; return }
             let document = try IslandEdition.decode(bytes)
             guard document.revision > (edition?.revision ?? 0) || document == edition else {
-                checkedOnline = false
+                reached = nil // The guide on this phone is the newer one.
                 return
             }
             install(document)
             remind()
-            checkedOnline = true
+            reached = true
             IslandCache.write(Self.editionKey,bytes)
-        } catch { checkedOnline = false }
+        } catch { if !Task.isCancelled { reached = false } }
     }
 
     func fetchShelf() async {
