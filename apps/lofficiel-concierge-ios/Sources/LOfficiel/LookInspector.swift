@@ -79,7 +79,7 @@ struct LookInspector: View {
                         Text("\(ref.collection) · Look \(ref.look)").font(.subheadline.weight(.medium))
                         if ref.visual { Text("Visual match").font(.caption).foregroundStyle(.secondary) }
                     }
-                    Text(piece.imageOnly ? "Image annotation · p. \(piece.printedPage)" : "Credit · p. \(piece.printedPage)")
+                    Text(piece.imageOnly ? "Seen in the photograph · p. \(piece.printedPage)" : "Credit · p. \(piece.printedPage)")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength:0)
@@ -112,7 +112,7 @@ struct RunwayComparison: View {
                     .accessibilityLabel("Enlarge the runway photograph")
             }
             Link(destination:reference.source) {
-                Label(reference.credit,systemImage:"arrow.up.right").font(.footnote)
+                Text(reference.credit).font(.footnote)
                     .multilineTextAlignment(.leading).frame(minHeight:30)
             }
             if reference.visual {
@@ -123,7 +123,7 @@ struct RunwayComparison: View {
                 Eyebrow("Also worn by")
                 ForEach(reference.appearances,id:\.source) { appearance in
                     Link(destination:appearance.source) {
-                        Label(appearance.title,systemImage:"arrow.up.right")
+                        Text(appearance.title)
                             .font(.subheadline).multilineTextAlignment(.leading)
                     }.accessibilityIdentifier("piece.appearance")
                 }
@@ -170,7 +170,7 @@ struct OtherCredits: View {
                             Text([hit.issue.brandName,hit.issue.caption,"p. \(hit.page)"].joined(separator:" · "))
                                 .font(.subheadline).multilineTextAlignment(.leading)
                             Spacer()
-                            Image(systemName:"arrow.up.right")
+                            Image(systemName:"chevron.right").accessibilityHidden(true)
                         }
                     }.buttonStyle(.plain).accessibilityIdentifier("piece.other." + hit.id)
                 }

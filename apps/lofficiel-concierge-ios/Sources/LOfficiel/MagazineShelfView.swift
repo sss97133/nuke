@@ -168,6 +168,7 @@ struct MagazineShelfView: View {
     private func cover(_ issue: MagazineService.Issue) -> some View {
         Button {
             Haptics.press()
+            readingPage = 1
             reading = issue
         } label: {
             VStack(alignment: .leading, spacing: 6) {

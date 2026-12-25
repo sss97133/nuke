@@ -1717,8 +1717,7 @@ private struct PieceDetail: View {
     private func priceLine(_ link: MagazineService.ShopLink) -> String {
         // The site leaves out a price once the shop's own figure is old: the piece may be gone too.
         guard let price = link.price else { return "Price on request" }
-        let sym = link.currency == "EUR" ? "€" : (link.currency == "USD" ? "$" : "\(link.currency) ")
-        return "\(sym)\(Int(price.rounded())) · in the boutique"
+        return BoutiqueProduct.figure(price, link.currency) + " · in the boutique"
     }
 }
 

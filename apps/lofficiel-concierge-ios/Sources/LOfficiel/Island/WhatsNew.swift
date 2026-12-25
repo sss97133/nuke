@@ -26,9 +26,9 @@ enum WhatsNew {
 
     static let landing: [(glyph: String, title: String, detail: String)] = [
         ("calendar", "Reading restaurant calendars",
-         "Slot seen means a time appeared when the booking page was checked. The restaurant confirms tables, admission and the size of your party."),
+         "Table available means a time appeared when the booking page was checked. The restaurant confirms tables, admission and the size of your party."),
         ("bookmark", "Plans and requests",
-         "Saving an event keeps a reminder. A table needs a separate confirmation. If the desk is offline you can copy your enquiry without sending it."),
+         "Saving an event keeps a reminder. A table needs a separate confirmation. If the house isn’t taking requests, you can save yours on this phone."),
         ("house", "Villa calendars",
          "Dates marked taken or released reflect changes to a calendar. They cannot establish who booked or what was paid.")
     ]
