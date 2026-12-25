@@ -112,7 +112,7 @@ function extractTakenAt(exifData) {
     }
   }
   
-  return new Date().toISOString();
+  return null;
 }
 
 async function syncImages() {
@@ -236,7 +236,7 @@ async function syncImages() {
           let exifData = {};
           let deviceInfo = { fingerprint: null };
           let ghostUserId = null;
-          let takenAt = new Date().toISOString();
+          let takenAt = null;
 
           try {
             const tags = ExifReader.load(imageArrayBuffer);

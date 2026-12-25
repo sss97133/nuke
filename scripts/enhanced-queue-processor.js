@@ -72,7 +72,7 @@ async function enhanceVehicle(vehicleId, listingUrl) {
           image_urls: imageUrls,
           source: 'import_queue_enhanced',
           run_analysis: true, // Enable AI analysis
-          listed_date: vehicle.origin_metadata?.listed_date || new Date().toISOString().split('T')[0]
+          listed_date: vehicle.origin_metadata?.listed_date
         })
       });
 

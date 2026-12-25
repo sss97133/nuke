@@ -152,7 +152,7 @@ async function importImages(vehicleId, imageUrls, listingUrl, importUserId) {
             user_id: importUserId,
             is_primary: i === 0,
             source: 'backfill',
-            taken_at: new Date().toISOString(),
+            taken_at: null, // capture time unknown
             exif_data: {
               source_url: imageUrl,
               discovery_url: listingUrl,

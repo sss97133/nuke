@@ -3844,7 +3844,7 @@ async function handleFindSubjectsNeedingAtoms(args: Record<string, unknown>): Pr
       .select("id, vehicle_id, image_url, taken_at, angle")
       .limit(Math.min(limit * 5, 500));
     if (vehicle_id_param) {
-      candidatesQ = candidatesQ.eq("vehicle_id", vehicle_id_param).order("taken_at", { ascending: false });
+      candidatesQ = candidatesQ.eq("vehicle_id", vehicle_id_param).order("taken_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
       if (recent_only) candidatesQ = candidatesQ.gte("taken_at", ninetyDaysAgo);
     }
   } else if (subject_kind === "vehicle") {

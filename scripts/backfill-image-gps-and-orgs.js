@@ -71,7 +71,7 @@ async function extractGPSFromImages(vehicleId = null) {
       
       if (exif && exif.latitude && exif.longitude) {
         const locationName = await reverseGeocode(exif.latitude, exif.longitude);
-        const takenAt = exif.DateTimeOriginal || image.taken_at || new Date();
+        const takenAt = exif.DateTimeOriginal || image.taken_at || null;
         
         await supabase
           .from('vehicle_images')
