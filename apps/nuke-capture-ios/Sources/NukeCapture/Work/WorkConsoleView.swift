@@ -116,11 +116,11 @@ final class WorkConsoleReader: ObservableObject {
         async let s: Void = loadSignatures()
         async let j: Void = loadJobs()
         async let i: Void = loadIdentity()
-        async let m: Void = loadInbox()
         async let r: Void = loadOpen()
         async let n: Void = loadNotifications()
         async let l: Void = loadListings()
-        _ = await (s, j, i, m, r, n, l)
+        if Config.enableMemberMessages { await loadInbox() }
+        _ = await (s, j, i, r, n, l)
     }
 
     func loadListings() async {
@@ -222,7 +222,7 @@ struct WorkConsoleContent: View {
             PrioritiesSection()
             MoneyConfirmationsSection(onDecided: onMoneyDecided)
             signatureSection
-            ContactInboxSection(inbox: inbox, onChanged: onInboxChanged)
+            if Config.enableMemberMessages { ContactInboxSection(inbox: inbox, onChanged: onInboxChanged) }
             NotificationsSection(page: notifications, onChanged: onNotificationsChanged)
             jobsSection
             JobsLookingSection(open: open, bridge: { if case .loaded(let me) = identity { return me.bridge } else { return nil } }())
