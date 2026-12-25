@@ -1,6 +1,5 @@
 import SwiftUI
 import MapKit
-import SafariServices
 
 struct GuideDetail: View {
     let id: String
@@ -354,10 +353,6 @@ struct GuideDetail: View {
                         store.select(store.today); store.returnTo(.guide)
                     }.buttonStyle(.glass).padding(.vertical,14)
                 }
-            } else if let destination = Self.organizerLink(event.id) {
-                Link("For organizers and photographers ↗",destination:destination)
-                    .font(.footnote.weight(.medium)).frame(minHeight:44)
-                    .foregroundStyle(.secondary).padding(.top,14)
             }
         }.padding(.horizontal,Edition.margin)
             .padding(.top,showHeadline ? 0:20)
@@ -397,12 +392,6 @@ struct GuideDetail: View {
         }.buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected:[])
             .accessibilityIdentifier(more ? "event.more":"event.less")
-    }
-
-    private static func organizerLink(_ id: String) -> URL? {
-        guard var link = URLComponents(string:MagazineService.webBase + "/island/guide/host") else { return nil }
-        link.queryItems = [URLQueryItem(name:"event",value:id)]
-        return link.url
     }
 
     @ViewBuilder private func profiles(_ event: GuideEvent) -> some View {
@@ -451,7 +440,7 @@ struct GuideDetail: View {
                 }.frame(minHeight:44).contentShape(Rectangle())
             }.tint(.primary).accessibilityIdentifier("event.menu")
             if place == "barry-roof" {
-                Text("Barry’s linked menu is dated November 2027. Confirm current prices before ordering.")
+                Text("Regular menu. Confirm current prices before ordering.")
                     .font(.footnote.weight(.medium))
             } else if place == "petite" {
                 Text("Regular menu. Ask the venue about Festive Week pricing.").font(.footnote.weight(.medium))
