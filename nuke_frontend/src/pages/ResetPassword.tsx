@@ -1,36 +1,37 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+
+const supportMail = <a className="underline" href="mailto:support@nuke.ag">support@nuke.ag</a>;
 
 const ResetPassword: React.FC = () => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
+  const [error, setError] = useState<React.ReactNode>(null);
+  const [step, setStep] = useState<'checking' | 'form' | 'expired' | 'saved'>('checking');
+  // Both iPhone apps ask for their reset email with ?from=app.
+  const fromApp = new URLSearchParams(useLocation().search).get('from') === 'app';
 
   useEffect(() => {
-    // Check if we have the required tokens from the email link
-    const accessToken = searchParams.get('access_token');
-    const refreshToken = searchParams.get('refresh_token');
-    
-    if (!accessToken || !refreshToken) {
-      setError('Invalid reset link. Please request a new password reset.');
-      return;
-    }
-
-    // Set the session with the tokens from the URL
-    supabase.auth.setSession({
-      access_token: accessToken,
-      refresh_token: refreshToken,
+    const settle = (session: Session | null) => {
+      // The sign-in library takes a link's keys out of the address once it has used them. If they are still there,
+      // the link failed, and any session is from before it and may belong to someone else.
+      const failed = /[?&#](access_token|code|error)=/.test(window.location.search + window.location.hash);
+      setStep(session && !failed ? 'form' : 'expired');
+    };
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') settle(session);
     });
-  }, [searchParams]);
+    // The link is usually read before this page is up. getSession waits for that and gives the session it opened.
+    supabase.auth.getSession().then(({ data }) => settle(data.session), () => settle(null));
+    return () => subscription.unsubscribe();
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     if (!password || !confirmPassword) {
       setError('Please fill in all fields');
       return;
@@ -56,16 +57,12 @@ const ResetPassword: React.FC = () => {
 
       if (error) throw error;
 
-      setMessage('Password updated successfully! Redirecting to login...');
-      
-      // Sign out and redirect to login after a short delay
-      setTimeout(async () => {
-        await supabase.auth.signOut();
-        navigate('/login');
-      }, 2000);
-
+      setStep('saved');
     } catch (err: any) {
-      setError(err.message || 'Failed to update password');
+      if (err?.name === 'AuthSessionMissingError') setStep('expired');
+      else if (err?.code === 'same_password') setError('That is already your password. Sign in with it, or choose a different one.');
+      else if (err?.code === 'weak_password') setError('That password is too easy to guess. Choose a longer one.');
+      else setError(<>Your new password wasn't saved. Check your connection and try again, or write to {supportMail}.</>);
     } finally {
       setLoading(false);
     }
@@ -73,12 +70,32 @@ const ResetPassword: React.FC = () => {
 
   return (
     <div className="container" style={{ maxWidth: '400px', margin: '0 auto', paddingTop: '40px' }}>
-        <div className="card">
-          <div className="card-header">Set New Password</div>
+        <div className="card" aria-live="polite">
+          <div className="card-header">
+            {step === 'expired' ? 'This link no longer works' : step === 'saved' ? 'Your new password is saved' : 'Set New Password'}
+          </div>
           <div className="card-body">
-            <p className="text-small text-muted" style={{ marginBottom: '16px' }}>
-              Enter your new password below.
-            </p>
+            {step === 'checking' && <p>Checking your link.</p>}
+
+            {step === 'expired' && (
+              <div className="space-y-4">
+                <p>A reset link opens once and lasts 24 hours.</p>
+                <p>
+                  {fromApp
+                    ? 'To get a new one, go back to the app and choose “Forgot password?” again.'
+                    : <>To get a new one, choose “Forgot password?” on the <Link className="underline" to="/login">sign-in page</Link>.</>}
+                </p>
+                <p>If no email comes, write to {supportMail}.</p>
+              </div>
+            )}
+
+            {step === 'saved' && (
+              <p>
+                {fromApp
+                  ? 'Go back to the app and sign in with it.'
+                  : <>You're signed in here. The same password works in the iPhone apps. <Link className="underline" to="/">Go to the home page</Link></>}
+              </p>
+            )}
 
             {error && (
               <div className="alert alert-error" style={{ marginBottom: '16px' }}>
@@ -86,56 +103,54 @@ const ResetPassword: React.FC = () => {
               </div>
             )}
 
-            {message && (
-              <div className="alert alert-success" style={{ marginBottom: '16px' }}>
-                {message}
-              </div>
+            {step === 'form' && (
+              <form onSubmit={handleSubmit}>
+                <div className="form-group" style={{ marginBottom: '16px' }}>
+                  <label htmlFor="new-password" className="form-label">
+                    New Password
+                  </label>
+                  <input
+                    id="new-password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="form-input"
+                    placeholder="Enter new password"
+                    required
+                    disabled={loading}
+                    minLength={6}
+                    autoComplete="new-password"
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: '16px' }}>
+                  <label htmlFor="confirm-password" className="form-label">
+                    Confirm Password
+                  </label>
+                  <input
+                    id="confirm-password"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="form-input"
+                    placeholder="Confirm new password"
+                    required
+                    disabled={loading}
+                    minLength={6}
+                    autoComplete="new-password"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="button button-primary"
+                  style={{ width: '100%' }}
+                  disabled={loading}
+                >
+                  {loading ? 'Updating Password...' : 'Update Password'}
+                </button>
+              </form>
             )}
-
-            <form onSubmit={handleSubmit}>
-              <div className="form-group" style={{ marginBottom: '16px' }}>
-                <label htmlFor="new-password" className="form-label">
-                  New Password
-                </label>
-                <input
-                  id="new-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="form-input"
-                  placeholder="Enter new password"
-                  required
-                  disabled={loading}
-                  minLength={6}
-                />
-              </div>
-
-              <div className="form-group" style={{ marginBottom: '16px' }}>
-                <label htmlFor="confirm-password" className="form-label">
-                  Confirm Password
-                </label>
-                <input
-                  id="confirm-password"
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="form-input"
-                  placeholder="Confirm new password"
-                  required
-                  disabled={loading}
-                  minLength={6}
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="button button-primary"
-                style={{ width: '100%' }}
-                disabled={loading}
-              >
-                {loading ? 'Updating Password...' : 'Update Password'}
-              </button>
-            </form>
           </div>
         </div>
       </div>
