@@ -204,21 +204,44 @@ final class IdentityReadingPassTests: XCTestCase {
         XCTAssertEqual(source.heldUntil, now.addingTimeInterval(15 * 60))
     }
 
+    func testOnlyAGroupThatNeedsEveryPhotoSkipsAWaitingOne() {
+        XCTAssertFalse(IdentityReadingPass.shouldSend(["a", "b"], waiting: ["b"], splitRefused: false))
+        XCTAssertTrue(IdentityReadingPass.shouldSend(["a", "b"], waiting: ["c"], splitRefused: false))
+        XCTAssertTrue(IdentityReadingPass.shouldSend(["a", "b"], waiting: ["b"], splitRefused: true))
+    }
+
+    /// Decoded from the server's own reply shape, so a renamed field shows up here.
+    func testTheServersReplyDecidesTheWait() async {
+        func hold(_ reply: [String: AnyJSON]) async -> IdentityReadingPass.Hold? {
+            var pass = IdentityReadingPass()
+            await pass.record(["a"], splitRefused: true) { IdentityReadingPass.reply(.object(reply), imageIDs: $0) }
+            return pass.held["a"]
+        }
+        let named: AnyJSON = .array([.string("a")])
+        let version = await hold(["status": "refused", "refusal": "source_changed_or_unqualified", "refused_image_ids": named])
+        XCTAssertEqual(version, .aboutPhoto)
+        let storage = await hold(["status": "refused", "refusal": "source_not_ready", "refusal_detail": "subject_privacy_storage_failed"])
+        XCTAssertEqual(storage, .shortRetry)
+        let waiting = await hold(["status": "refused", "refusal": "source_not_ready", "refused_image_ids": named,
+                                  "refusal_detail": "subject_privacy_not_ready"])
+        XCTAssertEqual(waiting, .shortRetry)
+    }
+
     @MainActor
     func testATimedTurnTakesSmallSlicesAndStopsAtItsLimit() async {
         var queue = UploadQueueState(), slices: [Int] = []
         for n in 0..<50 { queue.enqueueIdentity(.init(assetID: "a\(n)", sha256: "h\(n)", userID: "u", methodVersion: "m")) }
-        func turn(allowedSlices: Int) async {
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        func turn(secondsPerSlice: TimeInterval) async {
             slices = []
-            _ = await IdentityFollowupTurn.run(limit: 20, sliceSize: IdentityFollowupTurn.timedSliceSize,
-                mayContinue: { slices.count < allowedSlices },
+            _ = await IdentityFollowupTurn.run(limit: 20, timeLimit: 60, clock: { clock }, mayContinue: { true },
                 next: { queue.identityBatch(userID: "u", methodVersion: "m", limit: $0, now: Date()) },
-                read: { slices.append($0.count); return (Set($0.map(\.key)), [:], false) },
+                read: { slices.append($0.count); clock += secondsPerSlice; return (Set($0.map(\.key)), [:], false) },
                 finish: { done, _ in queue.finishIdentity(done) })
         }
-        await turn(allowedSlices: 1)
+        await turn(secondsPerSlice: 60)
         XCTAssertEqual(slices, [10])
-        await turn(allowedSlices: 99)
+        await turn(secondsPerSlice: 59)
         XCTAssertEqual(slices, [10, 10])
         XCTAssertEqual(queue.identityFollowups?.count, 20)
     }

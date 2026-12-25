@@ -817,9 +817,8 @@ final class BackgroundUploader: NSObject, ObservableObject {
             !Task.isCancelled && !SyncEngine.lowPowerHolds &&
             (background ? !SyncEngine.deviceTooHot : ProcessInfo.processInfo.thermalState == .nominal && UIApplication.shared.applicationState == .active)
         }
-        let finished = await IdentityFollowupTurn.run(limit: background ? min(200, ocrBudget) : 2,
-            sliceSize: timeLimit == nil ? IdentityFollowupTurn.sliceSize : IdentityFollowupTurn.timedSliceSize,
-            mayContinue: { mayContinue() && Date().timeIntervalSince(now) < (timeLimit ?? .infinity) }, next: { size in
+        let finished = await IdentityFollowupTurn.run(limit: background ? min(200, ocrBudget) : 2, timeLimit: timeLimit,
+                                                      mayContinue: mayContinue, next: { size in
             let batch = self.state.identityBatch(userID: userID, methodVersion: LibraryIngest.identityMethodVersion, limit: size, now: Date())
             guard !batch.isEmpty, self.persist() else { return [] }
             self.lastIdentityAttempt = Date()

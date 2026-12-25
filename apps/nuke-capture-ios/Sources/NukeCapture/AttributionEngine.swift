@@ -891,8 +891,7 @@ final class AttributionEngine: ObservableObject {
                                          splitRefused: Bool = false) async -> IdentityReadingPass {
         let byID = Dictionary(uniqueKeysWithValues: signals.map { ($0.row.id, $0) })
         var pass = IdentityReadingPass()
-        // Every reading in a group must be retained, so a group with a held photo is not sent.
-        for group in groups where heldImageIDs.isDisjoint(with: group.ids) {
+        for group in groups where IdentityReadingPass.shouldSend(group.ids, waiting: heldImageIDs, splitRefused: splitRefused) {
             let remaining = group.ids.filter { byID[$0] != nil && $0 != group.anchor }
             let batches = remaining.isEmpty ? [[group.anchor]] : stride(from: 0, to: remaining.count, by: 2).map {
                 [group.anchor] + Array(remaining[$0..<min($0 + 2, remaining.count)])

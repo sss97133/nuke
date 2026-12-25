@@ -93,6 +93,21 @@ final class QueueRowStoreTests: XCTestCase {
         XCTAssertEqual(restarted.identityFollowups?.count, 2)
     }
 
+    func testShortRetriesKeepDoublingAcrossRestarts() throws {
+        let db = try DatabaseQueue(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        var state = UploadQueueState(), minutes: [Double] = []
+        state.identityFollowups = [source(0)]
+        for _ in 0..<3 {
+            state.holdIdentity([source(0).key: .shortRetry], now: now)
+            try IdentityFollowupStore(rows: QueueRowStore { db }).save(&state)
+            var restarted = state.checkpoint
+            try IdentityFollowupStore(rows: QueueRowStore { db }).load(into: &restarted)
+            state = restarted
+            minutes.append(try XCTUnwrap(state.identityFollowups?.first?.heldUntil).timeIntervalSince(now) / 60)
+        }
+        XCTAssertEqual(minutes, [15, 30, 60])
+    }
+
     func testFollowupsLeaveTheCheckpointAndSurviveAKillBetweenTheTwoWrites() throws {
         let db = try DatabaseQueue()
         var state = UploadQueueState()

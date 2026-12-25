@@ -42,6 +42,12 @@ struct IdentityReadingPass {
     static let maxUnnamedGroups = 3
     private var unnamedGroups = 0
 
+    /// A group that needs every reading retained cannot complete while one photo waits. The queue's own
+    /// groups are only transport and are always sent.
+    static func shouldSend(_ ids: [String], waiting: Set<String>, splitRefused: Bool) -> Bool {
+        splitRefused || waiting.isDisjoint(with: ids)
+    }
+
     mutating func record(_ ids: [String], splitRefused: Bool, send: ([String]) async -> Reply) async {
         guard !ids.isEmpty, !stopped else { return }
         let reason: String, rest: [[String]]
