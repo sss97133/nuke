@@ -2,8 +2,9 @@
 -- as trailing columns of v_island_place. The first 11 columns are unchanged: older builds read them by name.
 --
 -- island.place_phone_check  which number in organizations.phone is the business's own line, from a page we opened.
---                           A landline shows without a row. A mobile, or an 87 number (in use on Saint-Martin too),
---                           needs one. own_no 0 hides a number that is somebody else's or that we can't tell.
+--                           A landline in the exchanges this island's places use (27, 29, 51, 52, 77) shows without a
+--                           row. Any other number (a mobile, 87 which Saint-Martin uses too) needs one. own_no 0 hides
+--                           a number that is somebody else's or that we can't tell.
 --                           The row copies the phone it judged, so correcting organizations.phone voids it.
 -- island.place_about        one plain line per place, reworded from the description on the page it names.
 -- public.v_island_place     a number two listed places share, a mainland number and an e-mail typed into the
@@ -79,8 +80,9 @@ SELECT o.id, o.phone, v.own_no, coalesce(v.source_url, o.website), v.read_on
   ('3140f245-1a6a-4f3c-83fe-d0c225fe1351', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/nyama/', DATE '2026-07-04'),  -- NYAMA ST BARTH
   ('d4025441-da92-4958-b16e-277b789e701c', 1, 'https://www.access.sb/en/st-barts/restaurants/lunch/ticorail/', DATE '2026-07-04'),  -- TI'CORAIL
   ('1c44cb21-1f75-48b3-94d5-660e2ca3ea40', 1, 'https://www.access.sb/en/st-barts/services/sushi-delivery/yosushimania-sb/', DATE '2026-07-04'),  -- YO SUSHI MANIA
-  ('beb20810-0e58-492c-a107-497af4315ce1', 0, 'https://www2.luxuryhomes-stbarth.com/contact/', DATE '2026-12-25'),  -- RENATO NUCCI
-  ('0eed1de5-4de5-4105-afeb-6e62f54bef44', 0, 'https://www.directory-saintbarth.com/fr/categorie/bijouterie-joaillerie-horlogerie', DATE '2026-01-30')  -- listed under its owners name
+  ('d5c57172-e35f-44b0-9c11-63838a51ea12', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/les-bananiers/', DATE '2026-12-25'),  -- LES BANANIERS
+  ('beb20810-0e58-492c-a107-497af4315ce1', 0, 'https://www2.luxuryhomes-stbarth.com/contact/', DATE '2026-12-25'),  -- an estate agency at the same address prints it as its own
+  ('0eed1de5-4de5-4105-afeb-6e62f54bef44', 0, 'https://www.directory-saintbarth.com/fr/categorie/bijouterie-joaillerie-horlogerie', DATE '2026-01-30')  -- listed under its owner's name
   ) v(org_id, own_no, source_url, read_on)
   JOIN public.organizations o ON o.id = v.org_id::uuid
  WHERE o.phone IS NOT NULL AND coalesce(v.source_url, o.website) IS NOT NULL;
@@ -200,7 +202,7 @@ numbered AS (
 reached AS (
   SELECT n.*,
          CASE WHEN count(*) OVER (PARTITION BY n.tel) = 1
-               AND coalesce(n.own_no > 0, n.tel ~ '^\+590590(?!87)') THEN n.tel END AS phone_shown,
+               AND coalesce(n.own_no > 0, n.tel ~ '^\+590590(27|29|51|52|77)') THEN n.tel END AS phone_shown,
          CASE WHEN n.address !~ '@|^B\.P\.'
                AND regexp_replace(lower(translate(n.address, '-', ' ')), '^st ', 'saint ')
                    IS DISTINCT FROM lower(translate(n.area, '-', ' '))
