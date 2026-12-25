@@ -710,7 +710,7 @@ struct GuideMap: View {
         let credits = IslandVessel.creditNames(yachts)
         return Button { listsYachts = true } label: {
             VStack(alignment:.leading,spacing:1) {
-                Label("\(yachts.count) yachts · heard \(AsOf.relative(newest))",systemImage:"ferry.fill")
+                Label("\(yachts.count) yachts · last seen \(AsOf.relative(newest))",systemImage:"ferry.fill")
                 if !credits.isEmpty { Text(credits).font(.caption2).foregroundStyle(.secondary) }
             }
             .font(.caption.weight(.medium)).padding(.horizontal,10).padding(.vertical,6)
