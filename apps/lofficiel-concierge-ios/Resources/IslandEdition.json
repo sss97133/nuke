@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "checked": "2026-12-24",
-  "revision": 2026122407,
+  "checked": "2026-12-25",
+  "revision": 2026122503,
   "cover": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-81.jpg",
   "bay": "https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/magazines/lofficiel-stbarth-05/page-87.jpg",
   "places": [
@@ -74,7 +74,10 @@
       "id": "wall",
       "name": "Wall House & Hôtel territorial",
       "area": "Gustavia",
-      "address": "Wall House, La Pointe, Gustavia, Saint-Barthélemy"
+      "address": "Wall House, La Pointe, Gustavia, Saint-Barthélemy",
+      "latitude": 17.898265,
+      "longitude": -62.852138,
+      "mapSource": "https://museesstbarth.com/fr/page/wall-house-index"
     },
     {
       "id": "ajoe",
@@ -190,10 +193,10 @@
       "name": "La Guérite Beach",
       "area": "Saint-Jean",
       "orgId": "176554a2-4266-4ae4-a9ce-47273bab553a",
-      "latitude": 17.901476,
-      "longitude": -62.837141,
+      "latitude": 17.902649,
+      "longitude": -62.834296,
       "address": "Baie de Saint-Jean",
-      "mapSource": "https://www.restaurantlaguerite.com/saint-barth-beach/"
+      "mapSource": "https://stbarthexperience.com/events/la-guerite-beach-the-love-boat"
     },
     {
       "id": "zuma",
@@ -210,8 +213,8 @@
       "name": "Le Café",
       "area": "Gustavia",
       "address": "1 rue Jeanne d’Arc, Gustavia",
-      "latitude": 17.895806,
-      "longitude": -62.850556,
+      "latitude": 17.894494,
+      "longitude": -62.850099,
       "mapSource": "https://www.openstreetmap.org/way/1315482819",
       "instagram": "lecafestbarth"
     },
@@ -231,7 +234,10 @@
       "name": "Space Gallery",
       "area": "Gustavia",
       "address": "Carré d’Or, Gustavia",
-      "instagram": "spacegallerystbarth"
+      "instagram": "spacegallerystbarth",
+      "latitude": 17.89848,
+      "longitude": -62.84988,
+      "mapSource": "https://spacegallerystbarth.com/show/space-gallery-st-barth-winter-group-show-december-2026-saint-barth"
     },
     {
       "id": "cave",
@@ -269,9 +275,9 @@
       "orgId": "162ba8e0-f587-400b-9e74-7c4998b80fe7",
       "address": "2 rue des Dinzey, Gustavia",
       "instagram": "barrystbarth",
-      "latitude": 17.8946664,
-      "longitude": -62.8491389,
-      "mapSource": "https://www.directory-saintbarth.com/fr/recherche?q=BARRY%20CLUB"
+      "latitude": 17.895813,
+      "longitude": -62.847848,
+      "mapSource": "https://stbarthexperience.com/events/barry-deep-omawav-et-terranova"
     },
     {
       "id": "barry-roof",
@@ -279,9 +285,9 @@
       "area": "Gustavia",
       "address": "2 rue des Dinzey, Gustavia",
       "instagram": "barrystbarth",
-      "latitude": 17.8946664,
-      "longitude": -62.8491389,
-      "mapSource": "https://www.directory-saintbarth.com/fr/recherche?q=BARRY%20CLUB"
+      "latitude": 17.895813,
+      "longitude": -62.847848,
+      "mapSource": "https://stbarthexperience.com/events/barry-deep-omawav-et-terranova"
     },
     {
       "id": "pablo",
@@ -354,7 +360,10 @@
       "id": "cine-ajoe",
       "name": "Ciné AJOE",
       "area": "Lorient",
-      "address": "1148 route de Lorient, Lorient, Saint-Barthélemy"
+      "address": "1148 route de Lorient, Lorient, Saint-Barthélemy",
+      "latitude": 17.905966,
+      "longitude": -62.823404,
+      "mapSource": "https://www.cine-ajoe.fr/event-details/billie-a-la-croisee-des-mondes"
     },
     {
       "id": "langosteria",
@@ -364,7 +373,7 @@
       "orgId": "0358df78-bfd9-4f9e-9475-c795a484c89e",
       "latitude": 17.91914,
       "longitude": -62.85449,
-      "mapSource": "https://www.openstreetmap.org/node/12469032667"
+      "mapSource": "https://www.langosteria.com/en/langosteria-st-barth"
     },
     {
       "id": "cabane",
@@ -388,7 +397,8 @@
     {
       "id": "nao-riviera",
       "name": "NAŌ Riviera",
-      "area": "Saint-Jean"
+      "area": "Saint-Jean",
+      "address": "Baie de Saint-Jean"
     },
     {
       "id": "modjo",
@@ -428,7 +438,10 @@
       "area": "Anse des Cayes",
       "orgId": "ee38eb72-309f-41b1-a136-fa01f4f27af2",
       "address": "Anse des Cayes",
-      "instagram": "hotelmanapany"
+      "instagram": "hotelmanapany",
+      "latitude": 17.911139,
+      "longitude": -62.844194,
+      "mapSource": "https://www.openstreetmap.org/way/364909863"
     },
     {
       "id": "solis",
@@ -450,7 +463,10 @@
       "name": "CLIC",
       "area": "Gustavia",
       "orgId": "2741f557-280d-4129-897e-3958b3134beb",
-      "address": "Rue de la République, Gustavia"
+      "address": "Rue de la République, Gustavia",
+      "latitude": 17.89858,
+      "longitude": -62.8502,
+      "mapSource": "https://www.access.sb/en/le-mag/clic/"
     },
     {
       "id": "kinugawa",
@@ -464,31 +480,80 @@
       "area": "Gustavia",
       "orgId": "3fd76781-9ccc-44de-92c6-bb9a24ecb8ac",
       "instagram": "blackgingersbh",
-      "address": "Rue Samuel Fahlberg, Gustavia"
+      "address": "Rue Samuel Fahlberg, Gustavia",
+      "latitude": 17.895996,
+      "longitude": -62.847959,
+      "mapSource": "https://www.openstreetmap.org/way/363686750"
     },
     {
       "id": "cream",
       "name": "Cream",
-      "area": "Gustavia"
+      "area": "Gustavia",
+      "address": "14 rue du Général de Gaulle, Gustavia",
+      "latitude": 17.896742,
+      "longitude": -62.848573,
+      "mapSource": "https://www.access.sb/en/st-barts/restaurants/dinner/cream/"
     },
     {
       "id": "la-casina",
       "name": "La Casina",
       "area": "Saint-Jean",
-      "address": "Centre Vaval, Saint-Jean"
+      "address": "Centre Vaval, Saint-Jean",
+      "latitude": 17.9013,
+      "longitude": -62.83314,
+      "mapSource": "https://stbarthexperience.com/events/la-casina-reveillon-la-prima-notte"
     },
     {
       "id": "le-repaire",
       "name": "Le Repaire",
       "area": "Gustavia",
       "orgId": "6b5787ea-d1a0-49c8-8ee8-ce93e5800d3d",
-      "address": "Rue de la République, Gustavia"
+      "address": "Rue de la République, Gustavia",
+      "latitude": 17.899235,
+      "longitude": -62.850429,
+      "mapSource": "https://www.openstreetmap.org/way/362260868"
     },
     {
       "id": "sb-market",
       "name": "Saint-Barth Market",
       "area": "Gustavia",
       "address": "Rue du Général-de-Gaulle, Gustavia"
+    },
+    {
+      "id": "colombier-chapel",
+      "name": "Colombier Chapel",
+      "area": "Colombier",
+      "address": "Chapelle de Colombier, Saint-Barthélemy",
+      "latitude": 17.912095,
+      "longitude": -62.853133,
+      "mapSource": "https://www.openstreetmap.org/way/1193995016"
+    },
+    {
+      "id": "al-mare",
+      "name": "Al Mare at Le Sereno",
+      "area": "Grand Cul-de-Sac",
+      "address": "Le Sereno, Grand Cul-de-Sac",
+      "orgId": "6ab47809-a5d5-4493-90d1-41185eabc608",
+      "latitude": 17.9102,
+      "longitude": -62.8041,
+      "mapSource": "https://www.access.sb/fr/st-barth/restaurants/diner/le-sereno-restaurant/"
+    },
+    {
+      "id": "amnios",
+      "name": "Amnios",
+      "area": "Grand Cul-de-Sac",
+      "address": "76 route du Grand Cul-de-Sac",
+      "orgId": "00d2f838-b103-406a-8dda-bf98e0d35f03",
+      "latitude": 17.909903,
+      "longitude": -62.804977,
+      "mapSource": "https://stbarthexperience.com/events/amnios"
+    },
+    {
+      "id": "grain-de-sel",
+      "name": "Le Grain de Sel",
+      "area": "Grande Saline",
+      "address": "Saline",
+      "orgId": "9a201894-ab8e-45c2-8c17-f861adad425a"
     }
   ],
   "programmes": [
@@ -514,7 +579,7 @@
       "fromPrice": true,
       "basis": "hours",
       "take": "Come for the flow. Stay for a swim.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-25"
     },
     {
       "id": "nao",
@@ -553,7 +618,7 @@
         "dance",
         "beach"
       ],
-      "description": "An afternoon by the water with the beach club’s resident programme. The venue gives no exact set time.",
+      "description": "An afternoon by the water with the beach club’s DJs. The venue gives no exact set time.",
       "source": "https://www.nao-restaurants.com/en/saint-barthelemy",
       "basis": "hours",
       "take": "Save the afternoon for the beach DJs.",
@@ -580,7 +645,7 @@
           }
         ]
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-25"
     },
     {
       "id": "village",
@@ -665,7 +730,7 @@
       "source": "https://www.gypsea-stbarth.com/news-agenda/sunday-lunch-st-barts-long-lunch-society",
       "basis": "hours",
       "take": "Leave the afternoon free.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-25"
     },
     {
       "id": "christmas",
@@ -785,11 +850,10 @@
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
       },
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "more": [
         "https://stbarthexperience.com/events/nikki-beach-saturdance-amazing-sundays-et-monday-cure"
-      ],
-      "check": "One local listing gives the 26 December date. Confirm it with Nikki Beach."
+      ]
     },
     {
       "id": "sundays",
@@ -856,7 +920,20 @@
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
       },
-      "checked": "2026-12-24"
+      "checked": "2026-12-24",
+      "more": [
+        "https://saint-barth.org/guides/st-barts-new-year/"
+      ],
+      "notes": [
+        {
+          "day": "2026-12-31",
+          "checked": "2026-12-24",
+          "name": "Nikki Beach",
+          "instagram": "nikkibeachsaintbarth",
+          "source": "https://saint-barth.org/guides/st-barts-new-year/",
+          "detail": "Nikki Beach lists this lunch every day to 3 January. A local guide says there is none on the 31st, only dinner from 20:30. Ask before you go."
+        }
+      ]
     },
     {
       "id": "mosimann",
@@ -917,7 +994,7 @@
         "url": "https://nikkibeach.com/saint-barth/menus/",
         "checked": "2026-12-15"
       },
-      "checked": "2026-12-15"
+      "checked": "2026-12-25"
     },
     {
       "id": "super-whomadewho",
@@ -933,7 +1010,7 @@
         "beach",
         "live"
       ],
-      "description": "A hybrid DJ set to open the festival on Sunday.",
+      "description": "A hybrid DJ set to open the festival on Sunday. A table needs a 50% deposit, which is no longer refundable.",
       "source": "https://superisland.fr/artist/whomadewho",
       "start": "12:00",
       "end": "21:00",
@@ -943,7 +1020,7 @@
         "https://www.gypsea-stbarth.com/news-agenda/whomadewho-super-island"
       ],
       "take": "Open the week with a hybrid set on the sand.",
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "WhoMadeWho",
@@ -952,7 +1029,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/whomadewho/"
         }
-      ]
+      ],
+      "article": "https://www.lofficielstbarth.com/night/super-island-festival-gyp-sea-saint-barth",
+      "articleTitle": "Super Island: Seven days, Seven nights",
+      "price": 750,
+      "fromPrice": true,
+      "priceNote": "Minimum spend in the Prime area, for four or more. Sunbeds are €500 each. A bar table is €2,000 for up to eight, a lounge €3,500 for up to ten."
     },
     {
       "id": "super-black-coffee",
@@ -968,7 +1050,7 @@
         "beach",
         "deep"
       ],
-      "description": "Long, layered grooves moving between deep house, Afro-house, soul and jazz. Make an afternoon of it and leave the evening open.",
+      "description": "Long, layered grooves moving between deep house, Afro-house, soul and jazz. Make an afternoon of it and leave the evening open. A table needs a 50% deposit, which is no longer refundable.",
       "source": "https://superisland.fr/artist/black-coffee",
       "start": "12:00",
       "end": "21:00",
@@ -978,7 +1060,7 @@
         "https://www.gypsea-stbarth.com/news-agenda/black-coffee-super-island"
       ],
       "take": "Deep house in daylight.",
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "Black Coffee",
@@ -987,7 +1069,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/realblackcoffee/"
         }
-      ]
+      ],
+      "article": "https://www.lofficielstbarth.com/night/super-island-festival-gyp-sea-saint-barth",
+      "articleTitle": "Super Island: Seven days, Seven nights",
+      "price": 6000,
+      "fromPrice": true,
+      "priceNote": "Minimum spend in the Ultra area, for four or more. A bar table is €15,000 for up to eight, a lounge €25,000 for up to ten."
     },
     {
       "id": "super-fisher",
@@ -1002,7 +1089,7 @@
         "dance",
         "beach"
       ],
-      "description": "An afternoon beach party in the middle of the festive week.",
+      "description": "An afternoon beach party in the middle of the festive week. A table needs a 50% deposit, which is no longer refundable.",
       "source": "https://superisland.fr/artist/fisher",
       "start": "12:00",
       "end": "21:00",
@@ -1012,7 +1099,7 @@
         "https://www.gypsea-stbarth.com/news-agenda/fisher-super-island"
       ],
       "take": "Give the afternoon over to dancing.",
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "FISHER",
@@ -1021,7 +1108,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/followthefishtv/"
         }
-      ]
+      ],
+      "article": "https://www.lofficielstbarth.com/night/super-island-festival-gyp-sea-saint-barth",
+      "articleTitle": "Super Island: Seven days, Seven nights",
+      "price": 3000,
+      "fromPrice": true,
+      "priceNote": "Minimum spend in the Ultra area, for four or more. A bar table is €8,000 for up to eight, a lounge €10,000 for up to ten."
     },
     {
       "id": "super-dj-tennis-kaz-james",
@@ -1036,7 +1128,7 @@
         "dance",
         "beach"
       ],
-      "description": "A back-to-back set on the afternoon before New Year’s Eve.",
+      "description": "A back-to-back set on the afternoon before New Year’s Eve. A table needs a 50% deposit, which is no longer refundable.",
       "source": "https://superisland.fr/artist/dj-tennis-kaz-james",
       "start": "12:00",
       "end": "21:00",
@@ -1046,7 +1138,7 @@
         "https://www.gypsea-stbarth.com/news-agenda/dj-tennis-kaz-james-super-island"
       ],
       "take": "Two DJs, back to back before the big night.",
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "Kaz James",
@@ -1062,7 +1154,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/djtennis/"
         }
-      ]
+      ],
+      "article": "https://www.lofficielstbarth.com/night/super-island-festival-gyp-sea-saint-barth",
+      "articleTitle": "Super Island: Seven days, Seven nights",
+      "price": 750,
+      "fromPrice": true,
+      "priceNote": "Minimum spend in the Prime area, for four or more. Sunbeds are €500 each. A bar table is €2,500 for up to eight, a lounge €3,000 for up to ten."
     },
     {
       "id": "super-peggy-gou",
@@ -1079,7 +1176,7 @@
         "disco",
         "celebration"
       ],
-      "description": "House, disco and techno for a group that wants to spend New Year’s Eve dancing on Saint-Jean Bay. Most table areas showed as sold out online on 24 December. Ask what is left.",
+      "description": "House, disco and techno for a group that wants to spend New Year’s Eve dancing on Saint-Jean Bay. Most table areas showed as sold out online on 25 December. Ask what is left.",
       "source": "https://superisland.fr/artist/peggy-gou",
       "start": "20:00",
       "minTable": 4,
@@ -1088,7 +1185,7 @@
         "https://www.gypsea-stbarth.com/news-agenda/peggy-gou-super-island"
       ],
       "take": "Dance into January.",
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "Peggy Gou",
@@ -1097,7 +1194,13 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/peggygou_/"
         }
-      ]
+      ],
+      "article": "https://www.lofficielstbarth.com/night/super-island-festival-gyp-sea-saint-barth",
+      "articleTitle": "Super Island: Seven days, Seven nights",
+      "price": 10000,
+      "fromPrice": true,
+      "priceNote": "Minimum spend backstage, for four or more. Super Cabana 2 is on request; Ultra, Prime, lounge and bar tables showed as sold out on 25 December.",
+      "check": "Half is paid ahead. Ask about cancellation before you pay."
     },
     {
       "id": "super-moojo-villanova-matteo-diop",
@@ -1112,7 +1215,7 @@
         "dance",
         "beach"
       ],
-      "description": "Three artists for the first afternoon of the new year.",
+      "description": "Three artists for the first afternoon of the new year. A table needs a 50% deposit, which is no longer refundable.",
       "source": "https://superisland.fr/artist/moojo-villanova-matteo-diop",
       "start": "12:00",
       "end": "21:00",
@@ -1122,7 +1225,7 @@
         "https://www.gypsea-stbarth.com/news-agenda/moojo-villanova-matteo-diop-super-island"
       ],
       "take": "For the friends still keen to dance on the first.",
-      "checked": "2026-12-15",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "Moojo",
@@ -1145,7 +1248,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/matteodiop/"
         }
-      ]
+      ],
+      "article": "https://www.lofficielstbarth.com/night/super-island-festival-gyp-sea-saint-barth",
+      "articleTitle": "Super Island: Seven days, Seven nights",
+      "price": 350,
+      "fromPrice": true,
+      "priceNote": "Minimum spend in the Prime area, for four or more. Sunbeds are €200 each. A bar table is €1,500 for up to eight, a lounge €2,000 for up to ten."
     },
     {
       "id": "super-miguelle-tons",
@@ -1160,7 +1268,7 @@
         "dance",
         "beach"
       ],
-      "description": "The closing beach party of Super Island.",
+      "description": "The closing beach party of Super Island. A table needs a 50% deposit, not refundable within eight days of the party.",
       "source": "https://superisland.fr/artist/miguelle-tons",
       "start": "12:00",
       "end": "21:00",
@@ -1170,7 +1278,7 @@
         "https://www.gypsea-stbarth.com/news-agenda/miguelle-tons-super-island"
       ],
       "take": "One last afternoon on the festival beach.",
-      "checked": "2026-12-15",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "Miguelle & Tons",
@@ -1179,7 +1287,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/miguelleandtons/"
         }
-      ]
+      ],
+      "article": "https://www.lofficielstbarth.com/night/super-island-festival-gyp-sea-saint-barth",
+      "articleTitle": "Super Island: Seven days, Seven nights",
+      "price": 500,
+      "fromPrice": true,
+      "priceNote": "Minimum spend in the Prime area, for four or more. Sunbeds are €500 each. A bar table is €2,000 for up to eight, a lounge €3,000 for up to ten."
     },
     {
       "id": "toiny-nye",
@@ -1195,7 +1308,7 @@
         "celebration"
       ],
       "description": "A seaside dinner followed by cocktails and a show. The holiday programme replaces the usual Thursday hours.",
-      "source": "https://letoiny.com/",
+      "source": "https://letoiny.com/nye-beach-extravaganza/",
       "start": "20:30",
       "steps": [
         [
@@ -1216,7 +1329,7 @@
         "name": "Le Toiny",
         "instagram": "hotelletoinystbarth"
       },
-      "checked": "2026-12-24"
+      "checked": "2026-12-25"
     },
     {
       "id": "nikki-nye",
@@ -1591,7 +1704,7 @@
       "article": "https://www.lofficielstbarth.com/art/camellia-menard-st-barth-through-the-lens",
       "articleTitle": "St Barth Through the Lens · Jenny Mannerheim",
       "take": "See a decade of island portraits at La Cave.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-25"
     },
     {
       "id": "venet-tue",
@@ -1768,11 +1881,13 @@
         "2026-12-21",
         "2026-12-22",
         "2026-12-23",
+        "2026-12-25",
         "2026-12-26",
         "2026-12-27",
         "2026-12-28",
         "2026-12-29",
         "2026-12-30",
+        "2027-01-01",
         "2027-01-02",
         "2027-01-03",
         "2027-01-04",
@@ -1801,54 +1916,79 @@
       "basis": "hours",
       "start": "18:00",
       "more": [
-        "https://www.bonitosbh.com/music"
+        "https://www.bonitosbh.com/music",
+        "https://www.sevenrooms.com/reservations/bonitostbarth"
       ],
       "take": "Dinner above the harbour. Ask when the DJ starts.",
       "host": {
         "name": "Bonito",
         "instagram": "bonitostbarth"
       },
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "notes": [
         {
+          "day": "2026-12-25",
+          "checked": "2026-12-25",
+          "name": "Bonito",
+          "instagram": "bonitostbarth",
+          "source": "https://www.bonitosbh.com/",
+          "detail": "The restaurant says it opens every day from 18:00. Call first on Christmas Day."
+        },
+        {
           "day": "2026-12-26",
-          "checked": "2026-12-24",
+          "checked": "2026-12-25",
           "name": "Bonito",
           "instagram": "bonitostbarth",
           "source": "https://stbarthexperience.com/events/bonito-festive-season",
-          "detail": "Reported line-up: live Cuban music, Al Sax and Chesster. Music times not published."
+          "detail": "A local guide lists live Cuban music, with Al Sax on saxophone and Shushupe. Ask the restaurant for the music times. Dinner has a minimum spend of €240 a person."
         },
         {
           "day": "2026-12-27",
-          "checked": "2026-12-24",
+          "checked": "2026-12-25",
           "name": "Bonito",
           "instagram": "bonitostbarth",
           "source": "https://stbarthexperience.com/events/bonito-festive-season",
-          "detail": "Reported line-up: Cuban music, Al Sax and Sushupe. Music times not published."
+          "detail": "A local guide lists live Cuban music, with Al Sax on saxophone and Shushupe. Ask the restaurant for the music times. Dinner has a minimum spend of €240 a person."
         },
         {
           "day": "2026-12-28",
-          "checked": "2026-12-24",
+          "checked": "2026-12-25",
           "name": "Bonito",
           "instagram": "bonitostbarth",
           "source": "https://stbarthexperience.com/events/bonito-festive-season",
-          "detail": "Reported line-up: an international guest, not yet named. Music times not published."
+          "detail": "A local guide lists DJ Chester. Ask the restaurant for the music times. Dinner has a minimum spend of €240 a person."
         },
         {
           "day": "2026-12-29",
-          "checked": "2026-12-24",
+          "checked": "2026-12-25",
           "name": "Bonito",
           "instagram": "bonitostbarth",
           "source": "https://stbarthexperience.com/events/bonito-festive-season",
-          "detail": "Reported line-up: Al Sax and Sushupe. Music times not published."
+          "detail": "A local guide lists Al Sax and Coba Sound System. Ask the restaurant for the music times. Dinner has a minimum spend of €240 a person."
         },
         {
           "day": "2026-12-30",
-          "checked": "2026-12-24",
+          "checked": "2026-12-25",
           "name": "Bonito",
           "instagram": "bonitostbarth",
           "source": "https://stbarthexperience.com/events/bonito-festive-season",
-          "detail": "Reported line-up: Al Sax and ChinoNegro. Music times not published."
+          "detail": "A local guide lists Al Sax and ChinoNegro. Ask the restaurant for the music times. Dinner has a minimum spend of €240 a person."
+        },
+        {
+          "day": "2027-01-01",
+          "checked": "2026-12-25",
+          "name": "Bonito",
+          "instagram": "bonitostbarth",
+          "source": "https://stbarthexperience.com/events/bonito-festive-season",
+          "detail": "A local guide lists DJ Moretti with Al Sax. Ask the restaurant for the music times. Dinner has a minimum spend of €240 a person."
+        },
+        {
+          "day": "2027-01-02",
+          "checked": "2026-12-25",
+          "name": "Bonito",
+          "instagram": "bonitostbarth",
+          "source": "https://stbarthexperience.com/events/bonito-festive-season",
+          "detail": "A local guide lists DJ Moretti with Al Sax, and live Cuban music. Ask the restaurant for the music times. Dinner has a minimum spend of €240 a person."
         }
       ]
     },
@@ -1913,10 +2053,12 @@
         "2026-12-21",
         "2026-12-22",
         "2026-12-23",
+        "2026-12-25",
         "2026-12-27",
         "2026-12-28",
         "2026-12-29",
         "2026-12-30",
+        "2027-01-01",
         "2027-01-03",
         "2027-01-04",
         "2027-01-05",
@@ -1979,7 +2121,25 @@
       "more": [
         "https://beefbar.com/st-barth/"
       ],
-      "checked": "2026-12-24"
+      "checked": "2026-12-25",
+      "notes": [
+        {
+          "day": "2026-12-25",
+          "checked": "2026-12-25",
+          "name": "Beefbar at Fouquet’s",
+          "instagram": "beefbar_stbarth",
+          "source": "https://www.hotelsbarriere.com/en/collection-fouquet-s/saint-barth/restaurants-and-bars/beefbar",
+          "detail": "The hotel says Beefbar is open daily. Call first on Christmas Day."
+        },
+        {
+          "day": "2027-01-01",
+          "checked": "2026-12-25",
+          "name": "Beefbar at Fouquet’s",
+          "instagram": "beefbar_stbarth",
+          "source": "https://www.hotelsbarriere.com/en/collection-fouquet-s/saint-barth/restaurants-and-bars/beefbar",
+          "detail": "The hotel says Beefbar is open daily. Call first on New Year’s Day."
+        }
+      ]
     },
     {
       "id": "beefbar-saturday",
@@ -2096,11 +2256,13 @@
         "2026-12-21",
         "2026-12-22",
         "2026-12-23",
+        "2026-12-25",
         "2026-12-26",
         "2026-12-27",
         "2026-12-28",
         "2026-12-29",
         "2026-12-30",
+        "2027-01-01",
         "2027-01-02",
         "2027-01-03",
         "2027-01-04",
@@ -2123,7 +2285,7 @@
       "tags": [
         "dinner"
       ],
-      "description": "Dinner in Gustavia on rue de la République. The bar has its own hours.",
+      "description": "Dinner in Gustavia on rue de la République. The bar is open from 18:00 to 02:00.",
       "source": "https://www.zumarestaurant.com/en/saint-barth",
       "basis": "hours",
       "start": "18:30",
@@ -2134,7 +2296,25 @@
         "url": "https://www.zumarestaurant.com/en/saint-barth/menu",
         "checked": "2026-12-15"
       },
-      "checked": "2026-12-24"
+      "checked": "2026-12-25",
+      "notes": [
+        {
+          "day": "2026-12-25",
+          "checked": "2026-12-25",
+          "name": "Zuma",
+          "instagram": "zumasaintbarth",
+          "source": "https://www.zumarestaurant.com/en/saint-barth",
+          "detail": "Zuma lists dinner every day from 18:30. Call first on Christmas Day."
+        },
+        {
+          "day": "2027-01-01",
+          "checked": "2026-12-25",
+          "name": "Zuma",
+          "instagram": "zumasaintbarth",
+          "source": "https://www.zumarestaurant.com/en/saint-barth",
+          "detail": "Zuma lists dinner every day from 18:30. Call first on New Year’s Day."
+        }
+      ]
     },
     {
       "id": "piano",
@@ -2272,7 +2452,7 @@
         "dance",
         "beach"
       ],
-      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "description": "A DJ set at the beach in Saint-Jean. Check the table terms with the beach club.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
@@ -2280,10 +2460,10 @@
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
         "https://stbarthexperience.com/events/la-guerite-festival-david-guetta"
       ],
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "start": "16:00",
       "end": "22:00",
-      "check": "The hours come from one local listing. Confirm them with the beach club.",
+      "check": "Adults only, with ID asked at the door. Two local guides give these hours. Confirm them with the beach club.",
       "artists": [
         {
           "name": "David Guetta",
@@ -2307,7 +2487,7 @@
         "dance",
         "beach"
       ],
-      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "description": "A DJ set at the beach in Saint-Jean. Check the table terms with the beach club.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
@@ -2315,10 +2495,10 @@
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
         "https://stbarthexperience.com/events/la-guerite-festival-adriatique"
       ],
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "start": "16:00",
       "end": "22:00",
-      "check": "The hours come from one local listing. Confirm them with the beach club.",
+      "check": "Adults only, with ID asked at the door. Two local guides give these hours. Confirm them with the beach club.",
       "artists": [
         {
           "name": "Adriatique",
@@ -2342,7 +2522,7 @@
         "dance",
         "beach"
       ],
-      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "description": "A DJ set at the beach in Saint-Jean. Check the table terms with the beach club.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
@@ -2350,10 +2530,10 @@
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
         "https://stbarthexperience.com/events/la-guerite-festival-anotr"
       ],
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "start": "16:00",
       "end": "22:00",
-      "check": "The hours come from one local listing. Confirm them with the beach club.",
+      "check": "Adults only, with ID asked at the door. Two local guides give these hours. Confirm them with the beach club.",
       "artists": [
         {
           "name": "ANOTR",
@@ -2378,7 +2558,7 @@
         "beach",
         "celebration"
       ],
-      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "description": "A DJ set at the beach in Saint-Jean. Check the table terms with the beach club.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
@@ -2386,7 +2566,7 @@
         "https://stbarthexperience.com/events/la-guerite-festival",
         "https://rufusdusol.com/djsets"
       ],
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "start": "20:30",
       "steps": [
         [
@@ -2398,7 +2578,7 @@
           "Club tables"
         ]
       ],
-      "check": "The times come from a local listing. Another report has the DJ set from 21:00.",
+      "check": "Adults only, with ID asked at the door. The times come from a local listing. Another report has the DJ set from 21:00.",
       "artists": [
         {
           "name": "RÜFÜS DU SOL",
@@ -2422,14 +2602,17 @@
         "dance",
         "beach"
       ],
-      "description": "The reported line-up places this DJ set at the beach in Saint-Jean. Published hours differ. Check the arrival time and table terms directly with the beach club.",
+      "description": "A DJ set at the beach in Saint-Jean. Check the table terms with the beach club.",
       "source": "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up",
       "basis": "reported",
       "more": [
         "https://stbarthexperience.com/events/la-guerite-festival",
         "https://www.saintbarth.com/guide/new-years-eve-st-barths/"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-25",
+      "start": "16:00",
+      "end": "22:00",
+      "check": "Adults only, with ID asked at the door. Two local guides give these hours. Confirm them with the beach club."
     },
     {
       "id": "nao-marten-lou",
@@ -2976,7 +3159,7 @@
           }
         ]
       },
-      "checked": "2026-12-15",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "DJ Ruckus",
@@ -3009,7 +3192,7 @@
         "https://stbarthexperience.com/fr/events/la-petite-plage-festive-week",
         "https://sbhexpweb.s3.bhs.io.cloud.ovh.net/vendors/98a26b7a-ebd3-4b08-a5f3-80eaa8051f77/listing/f3219c11-244c-40a7-a5e3-a644b7e29a6f/original.jpg"
       ],
-      "take": "One last night on the quay.",
+      "take": "Dinner on the quay, then Arodes.",
       "host": {
         "name": "La Petite Plage",
         "instagram": "lapetiteplagestbarthelemy",
@@ -3036,7 +3219,7 @@
           }
         ]
       },
-      "checked": "2026-12-15",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "Arodes",
@@ -3440,7 +3623,7 @@
         "https://www.sevenrooms.com/explore/latableduguanahani/reservations/create/search?date=2027-01-01&lang=en"
       ],
       "take": "Let brunch turn into cocktails by the pool.",
-      "checked": "2026-12-15"
+      "checked": "2026-12-25"
     },
     {
       "id": "carousel",
@@ -3480,6 +3663,11 @@
         "2026-12-21",
         "2026-12-22",
         "2026-12-23",
+        "2026-12-26",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2027-01-02",
         "2027-01-04",
         "2027-01-05",
         "2027-01-06",
@@ -3532,7 +3720,49 @@
         "https://www.barrysbh.com/rooftop/",
         "https://www.barrysbh.com/media/files/barry-rooftop-menu.pdf?v=da485ff31233"
       ],
-      "checked": "2026-12-15"
+      "checked": "2026-12-25",
+      "notes": [
+        {
+          "day": "2026-12-26",
+          "checked": "2026-12-25",
+          "name": "Barry Rooftop",
+          "instagram": "barrystbarth",
+          "source": "https://www.barrysbh.com/rooftop/",
+          "detail": "The rooftop lists dinner Monday to Saturday. Its festive-week menu is not published. Call first."
+        },
+        {
+          "day": "2026-12-28",
+          "checked": "2026-12-25",
+          "name": "Barry Rooftop",
+          "instagram": "barrystbarth",
+          "source": "https://www.barrysbh.com/rooftop/",
+          "detail": "The rooftop lists dinner Monday to Saturday. Its festive-week menu is not published. Call first."
+        },
+        {
+          "day": "2026-12-29",
+          "checked": "2026-12-25",
+          "name": "Barry Rooftop",
+          "instagram": "barrystbarth",
+          "source": "https://www.barrysbh.com/rooftop/",
+          "detail": "The rooftop lists dinner Monday to Saturday. Its festive-week menu is not published. Call first."
+        },
+        {
+          "day": "2026-12-30",
+          "checked": "2026-12-25",
+          "name": "Barry Rooftop",
+          "instagram": "barrystbarth",
+          "source": "https://www.barrysbh.com/rooftop/",
+          "detail": "The rooftop lists dinner Monday to Saturday. Its festive-week menu is not published. Call first."
+        },
+        {
+          "day": "2027-01-02",
+          "checked": "2026-12-25",
+          "name": "Barry Rooftop",
+          "instagram": "barrystbarth",
+          "source": "https://www.barrysbh.com/rooftop/",
+          "detail": "The rooftop lists dinner Monday to Saturday. Its festive-week menu is not published. Call first."
+        }
+      ]
     },
     {
       "id": "barry-chesster",
@@ -3546,7 +3776,7 @@
         "dance",
         "music"
       ],
-      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 26 December. Check the door and set times independently.",
+      "description": "For the end of the night in Gustavia. Barry’s listing has the club opening at midnight on the night of 25 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
         "https://www.barrysbh.com/club/",
@@ -3555,8 +3785,13 @@
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-24",
-      "end": "05:00"
+      "checked": "2026-12-25",
+      "end": "05:00",
+      "price": 600,
+      "fromPrice": true,
+      "minTable": 4,
+      "priceNote": "Minimum spend in the Black Room, one table for four to six. It covers spirits and champagne, not food, wine or cocktails. Royal tables from €1,000 a person.",
+      "check": "Over-18s only; photo ID may be asked for. Tables are paid in full ahead and can no longer be refunded."
     },
     {
       "id": "barry-guy-gerber",
@@ -3579,9 +3814,9 @@
         "https://festive.barrysbh.com/"
       ],
       "artwork": "https://festive.barrysbh.com/photos/guy-gerber.jpg",
-      "check": "Doors open at midnight at the end of 26 December. Ask the club about the set time.",
+      "check": "Doors open at midnight at the end of 26 December. Ask the club about the set time. Over-18s only; photo ID may be asked for. Tables are paid in full ahead and can no longer be refunded.",
       "series": "Barry Festive",
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "start": "00:00",
       "nextDay": true,
       "end": "05:00",
@@ -3593,7 +3828,11 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/guygerber/"
         }
-      ]
+      ],
+      "price": 600,
+      "fromPrice": true,
+      "minTable": 4,
+      "priceNote": "Minimum spend in the Black Room, one table for four to six. It covers spirits and champagne, not food, wine or cocktails. Royal tables from €1,000 a person."
     },
     {
       "id": "barry-deep-dish",
@@ -3607,7 +3846,7 @@
         "dance",
         "music"
       ],
-      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 28 December. Check the door and set times independently.",
+      "description": "For the end of the night in Gustavia. Barry’s listing has the club opening at midnight on the night of 27 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
         "https://www.barrysbh.com/club/",
@@ -3616,7 +3855,7 @@
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "end": "05:00",
       "artists": [
         {
@@ -3626,7 +3865,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/deepdish/"
         }
-      ]
+      ],
+      "price": 600,
+      "fromPrice": true,
+      "minTable": 4,
+      "priceNote": "Minimum spend in the Black Room, one table for four to six. It covers spirits and champagne, not food, wine or cocktails. Royal tables from €1,000 a person.",
+      "check": "Over-18s only; photo ID may be asked for. Tables are paid in full ahead and can no longer be refunded."
     },
     {
       "id": "barry-nic-fanciulli",
@@ -3640,7 +3884,7 @@
         "dance",
         "music"
       ],
-      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 29 December. Check the door and set times independently.",
+      "description": "For the end of the night in Gustavia. Barry’s listing has the club opening at midnight on the night of 28 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
         "https://www.barrysbh.com/club/",
@@ -3649,7 +3893,7 @@
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "end": "05:00",
       "artists": [
         {
@@ -3659,7 +3903,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/nicfanciulli/"
         }
-      ]
+      ],
+      "price": 1000,
+      "fromPrice": true,
+      "minTable": 4,
+      "priceNote": "Minimum spend in the Black Room, one table for four to six. It covers spirits and champagne, not food, wine or cocktails. Royal tables from €2,000 a person.",
+      "check": "Over-18s only; photo ID may be asked for. Tables are paid in full ahead and can no longer be refunded."
     },
     {
       "id": "barry-louie-vega",
@@ -3673,7 +3922,7 @@
         "dance",
         "music"
       ],
-      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 30 December. Check the door and set times independently.",
+      "description": "For the end of the night in Gustavia. Barry’s listing has the club opening at midnight on the night of 29 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
         "https://www.barrysbh.com/club/",
@@ -3682,7 +3931,7 @@
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "end": "05:00",
       "artists": [
         {
@@ -3692,7 +3941,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/louievega/"
         }
-      ]
+      ],
+      "price": 1000,
+      "fromPrice": true,
+      "minTable": 4,
+      "priceNote": "Minimum spend in the Black Room, one table for four to six. It covers spirits and champagne, not food, wine or cocktails. Royal tables from €2,000 a person.",
+      "check": "Over-18s only; photo ID may be asked for. Tables are paid in full ahead and can no longer be refunded."
     },
     {
       "id": "barry-claptone",
@@ -3706,7 +3960,7 @@
         "dance",
         "music"
       ],
-      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 31 December. Check the door and set times independently.",
+      "description": "For the end of the night in Gustavia. Barry’s listing has the club opening at midnight on the night of 30 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
         "https://www.barrysbh.com/club/",
@@ -3715,7 +3969,7 @@
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "end": "05:00",
       "artists": [
         {
@@ -3725,7 +3979,12 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/claptone.official/"
         }
-      ]
+      ],
+      "fromPrice": true,
+      "minTable": 4,
+      "check": "Over-18s only; photo ID may be asked for. Tables are paid in full ahead and can no longer be refunded.",
+      "price": 2000,
+      "priceNote": "Minimum spend at a Royal table, for four or more. It covers spirits and champagne, not food, wine or cocktails. The Black Room is full (checked 25 December)."
     },
     {
       "id": "barry-nye",
@@ -3740,7 +3999,7 @@
         "music",
         "celebration"
       ],
-      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 1 January. Check the door and set times independently.",
+      "description": "For the end of the night in Gustavia. Barry’s listing has the club opening at midnight on the night of 31 December. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
         "https://www.barrysbh.com/club/",
@@ -3749,8 +4008,13 @@
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-24",
-      "end": "05:00"
+      "checked": "2026-12-25",
+      "end": "05:00",
+      "price": 400,
+      "fromPrice": true,
+      "minTable": 4,
+      "priceNote": "Minimum spend in the Black Room, one table for four to six. It covers spirits and champagne, not food, wine or cocktails. Royal tables from €600 a person.",
+      "check": "Over-18s only; photo ID may be asked for. Tables are paid in full ahead and can no longer be refunded."
     },
     {
       "id": "barry-sempere",
@@ -3764,15 +4028,22 @@
         "dance",
         "music"
       ],
-      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 2 January. Check the door and set times independently.",
+      "description": "For the end of the night in Gustavia. Barry’s listing has the club opening at midnight on the night of 1 January. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
-        "https://www.barrysbh.com/club/"
+        "https://www.barrysbh.com/club/",
+        "https://festive.barrysbh.com/"
       ],
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-15"
+      "checked": "2026-12-25",
+      "price": 400,
+      "fromPrice": true,
+      "minTable": 4,
+      "priceNote": "Minimum spend in the Black Room, one table for four to six. It covers spirits and champagne, not food, wine or cocktails. Royal tables from €600 a person.",
+      "check": "Over-18s only; photo ID may be asked for. Tables are paid in full ahead and can no longer be refunded.",
+      "end": "05:00"
     },
     {
       "id": "barry-mestiza",
@@ -3786,15 +4057,16 @@
         "dance",
         "music"
       ],
-      "description": "For the end of the night in Gustavia. The listing puts the club opening at midnight on 3 January. Check the door and set times independently.",
+      "description": "For the end of the night in Gustavia. Barry’s listing has the club opening at midnight on the night of 2 January. Check the door and set times independently.",
       "source": "https://stbarthexperience.com/fr/events/barry-festive-line-up",
       "more": [
-        "https://www.barrysbh.com/club/"
+        "https://www.barrysbh.com/club/",
+        "https://festive.barrysbh.com/"
       ],
       "basis": "reported",
       "start": "00:00",
       "nextDay": true,
-      "checked": "2026-12-15",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "Mëstiza",
@@ -3803,7 +4075,13 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/mestiza.music/"
         }
-      ]
+      ],
+      "price": 1000,
+      "fromPrice": true,
+      "minTable": 4,
+      "priceNote": "Minimum spend in the Black Room, one table for four to six. It covers spirits and champagne, not food, wine or cocktails. Royal tables from €2,000 a person.",
+      "check": "Over-18s only; photo ID may be asked for. Tables are paid in full ahead and can no longer be refunded.",
+      "end": "05:00"
     },
     {
       "id": "pablo-raf",
@@ -3845,8 +4123,8 @@
       "more": [
         "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
       ],
-      "take": "Start the year above the port.",
-      "checked": "2026-12-24",
+      "take": "A rooftop night above the port.",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "Villanova",
@@ -3863,26 +4141,6 @@
           "countSource": "https://www.instagram.com/matteodiop/"
         }
       ]
-    },
-    {
-      "id": "pablo-bernardini",
-      "venue": "pablo",
-      "title": "Nico Bernardini",
-      "days": [
-        "2026-12-27"
-      ],
-      "period": "evening",
-      "tags": [
-        "music",
-        "dance"
-      ],
-      "description": "A rooftop night facing the port of Gustavia. The venue usually opens at 18:00. Check the party time and entry arrangements with Pablo.",
-      "source": "https://stbarthexperience.com/events/pablo-festive-week",
-      "basis": "reported",
-      "more": [
-        "https://www.access.sb/en/st-barts/restaurants/dinner/pablo-sb/"
-      ],
-      "checked": "2026-12-24"
     },
     {
       "id": "pablo-kitty-cash",
@@ -4435,11 +4693,14 @@
         "2026-12-21",
         "2026-12-22",
         "2026-12-23",
+        "2026-12-25",
         "2026-12-26",
         "2026-12-27",
         "2026-12-28",
         "2026-12-29",
         "2026-12-30",
+        "2026-12-31",
+        "2027-01-01",
         "2027-01-02",
         "2027-01-03",
         "2027-01-04",
@@ -4464,21 +4725,55 @@
         "beach",
         "relaxed"
       ],
-      "description": "Lunch on the sand at Flamands. The kitchen serves through the afternoon. At 17:30 the menu changes to tapas and cocktails.",
+      "description": "Lunch on the sand at Flamands. The kitchen serves through the afternoon. On most days the menu changes to tapas and cocktails at 17:30.",
       "source": "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/la-cabane/",
       "start": "12:00",
       "end": "17:30",
       "basis": "hours",
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "more": [
         "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/"
       ],
-      "take": "Take lunch on the sand. Tapas from 17:30.",
+      "take": "Take lunch on the sand.",
       "menu": {
         "label": "Lunch menu at La Cabane",
         "url": "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/la-cabane/",
         "checked": "2026-12-15"
-      }
+      },
+      "notes": [
+        {
+          "day": "2026-12-25",
+          "checked": "2026-12-25",
+          "name": "La Cabane",
+          "instagram": "chevalblancstbarth",
+          "source": "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/",
+          "detail": "The hotel says La Cabane is open daily. Call first on Christmas Day."
+        },
+        {
+          "day": "2026-12-30",
+          "checked": "2026-12-25",
+          "name": "La Cabane",
+          "instagram": "chevalblancstbarth",
+          "source": "https://www.sevenrooms.com/reservations/lacabane",
+          "detail": "The hotel’s booking calendar shows an event here from 17:00 that day instead of the sunset tapas. Lunch is still offered."
+        },
+        {
+          "day": "2026-12-31",
+          "checked": "2026-12-25",
+          "name": "La Cabane",
+          "instagram": "chevalblancstbarth",
+          "source": "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/",
+          "detail": "The hotel says La Cabane is open daily. Call first on New Year’s Eve."
+        },
+        {
+          "day": "2027-01-01",
+          "checked": "2026-12-25",
+          "name": "La Cabane",
+          "instagram": "chevalblancstbarth",
+          "source": "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/",
+          "detail": "The hotel says La Cabane is open daily. Call first on New Year’s Day."
+        }
+      ]
     },
     {
       "id": "cabane-sunset",
@@ -4498,7 +4793,6 @@
         "2026-12-27",
         "2026-12-28",
         "2026-12-29",
-        "2026-12-30",
         "2027-01-02",
         "2027-01-03",
         "2027-01-04",
@@ -4528,7 +4822,7 @@
       "start": "17:30",
       "end": "20:00",
       "basis": "hours",
-      "checked": "2026-12-24",
+      "checked": "2026-12-25",
       "more": [
         "https://www.chevalblanc.com/en/maison/st-barth/restaurants-and-bars/"
       ],
@@ -4702,11 +4996,15 @@
         "celebration",
         "beach"
       ],
-      "description": "A five-course dinner by the sea on Saint-Jean Bay, then a party and fireworks. The price is not published.",
+      "description": "A five-course dinner by the sea on Saint-Jean Bay, then a party and fireworks. The house has not published a price.",
       "source": "https://stbarthexperience.com/events/nao-riviera-reveillon-du-nouvel-an",
       "basis": "reported",
       "start": "21:00",
-      "checked": "2026-12-24"
+      "checked": "2026-12-25",
+      "check": "A 3 December report lists NAŌ Beach’s New Year menu from €950 a person, with no minors at the second seating. Confirm the room and the price.",
+      "more": [
+        "https://blog.corcoranstbarth.com/st-barth-nye-2026-the-festive-week-line-up"
+      ]
     },
     {
       "id": "beefbar-nye",
@@ -4722,12 +5020,12 @@
         "live",
         "celebration"
       ],
-      "description": "A sharing menu with live saxophone above Gustavia harbour. There is one seating, and arrival is flexible.",
+      "description": "A sharing menu with live saxophone above Gustavia harbour. One seating with flexible arrival: most guests come between 20:30 and 21:00.",
       "source": "https://www.saintbarth.com/new-years-eve-prices-st-barths/",
       "basis": "reported",
       "price": 980,
       "priceNote": "Includes one glass of champagne. Other drinks are extra.",
-      "checked": "2026-12-24"
+      "checked": "2026-12-25"
     },
     {
       "id": "pres-nye",
@@ -4780,7 +5078,7 @@
         "celebration",
         "family"
       ],
-      "description": "A free open-air concert outside the Hôtel de la Collectivité at La Pointe.",
+      "description": "A free open-air concert outside the Hôtel de la Collectivité at La Pointe, with fireworks over the harbour at midnight. The quays are the other place to watch.",
       "source": "https://stbarthexperience.com/events/fetes-du-jour-de-l-an",
       "basis": "reported",
       "start": "21:00",
@@ -4788,8 +5086,8 @@
       "more": [
         "https://www.journaldesaintbarth.com/fr/actualites/culture-loisirs/hugel-david-guetta-black-coffee-la-bataille-des-dj-pour-la-festive-202612231638.html"
       ],
-      "check": "The 21:00 start comes from one local listing.",
-      "checked": "2026-12-24",
+      "check": "Rue Augustin-Cagan and rue de la Presqu’île close at 17:30 on 31 December. Parked cars can be towed. Shuttle hours are not published.",
+      "checked": "2026-12-25",
       "artists": [
         {
           "name": "Destra",
@@ -4798,27 +5096,73 @@
           "counted": "2026-12-24",
           "countSource": "https://www.instagram.com/destragarcia/"
         }
+      ],
+      "steps": [
+        [
+          "19:00",
+          "Refreshment stand"
+        ],
+        [
+          "21:00",
+          "Concert"
+        ],
+        [
+          "Midnight",
+          "Fireworks"
+        ]
       ]
+    },
+    {
+      "id": "new-year-fireworks",
+      "venue": "wall",
+      "title": "New Year fireworks over the harbour",
+      "days": [
+        "2026-12-31"
+      ],
+      "period": "evening",
+      "tags": [
+        "celebration",
+        "family"
+      ],
+      "description": "Fireworks at midnight over Gustavia harbour, free to watch. The places to watch are the quays and La Pointe.",
+      "source": "https://www.saintbarth.com/guide/new-years-eve-st-barths/",
+      "basis": "reported",
+      "start": "00:00",
+      "nextDay": true,
+      "walkIn": true,
+      "more": [
+        "https://stbarthexperience.com/events/fetes-du-jour-de-l-an"
+      ],
+      "take": "Free, at midnight, over the harbour.",
+      "checked": "2026-12-25",
+      "check": "Two local guides give midnight. One says the island’s own programme is not out yet. Check again on the day."
     },
     {
       "id": "solis-festive",
       "venue": "solis",
-      "title": "Festive week at Solis",
+      "title": "Festive menu at Solis",
       "days": [
-        "2026-12-24"
+        "2026-12-24",
+        "2026-12-25",
+        "2026-12-26",
+        "2026-12-27",
+        "2026-12-28",
+        "2026-12-29",
+        "2026-12-30",
+        "2026-12-31"
       ],
-      "period": "unknown",
+      "period": "day",
       "tags": [
         "lunch",
         "dinner"
       ],
-      "description": "Solis opens its festive week at Pointe Milou. No Christmas Eve menu has been published.",
-      "source": "https://www.saintbarth.com/christmas-eve-st-barths-2026/",
+      "description": "A festive menu from midday to 22:00 at Pointe Milou, every day until the 31st. Dishes run from €22 to €90. On the 31st the Sunset Club lunch starts at 13:00.",
+      "source": "https://www.saintbarth.com/whats-open-christmas-day-st-barths-2026/",
       "basis": "reported",
       "start": "12:00",
       "end": "22:00",
-      "check": "Ask the hotel for the Christmas Eve menu and price.",
-      "checked": "2026-12-24"
+      "check": "The dates come from the hotel’s notice in Le News. Call to book.",
+      "checked": "2026-12-25"
     },
     {
       "id": "anglican-carols",
@@ -4839,6 +5183,153 @@
       "start": "18:30",
       "noTable": true,
       "checked": "2026-12-24"
+    },
+    {
+      "id": "mass-colombier-christmas",
+      "venue": "colombier-chapel",
+      "title": "Christmas Mass",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "day",
+      "tags": [
+        "family",
+        "culture"
+      ],
+      "description": "Christmas morning Mass at the chapel in Colombier.",
+      "source": "https://saint-barthelemy.catholique-guadeloupe.org/?view=celebration_liste",
+      "start": "07:30",
+      "noTable": true,
+      "checked": "2026-12-25",
+      "more": [
+        "https://www.saintbarth.com/christmas-mass-st-barths-2026/"
+      ]
+    },
+    {
+      "id": "mass-lorient-christmas",
+      "venue": "lorient-catholic",
+      "title": "Christmas Mass",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "day",
+      "tags": [
+        "family",
+        "culture"
+      ],
+      "description": "Christmas morning Mass at the Catholic church in Lorient.",
+      "source": "https://saint-barthelemy.catholique-guadeloupe.org/?view=celebration_liste",
+      "start": "09:00",
+      "noTable": true,
+      "checked": "2026-12-25",
+      "more": [
+        "https://www.saintbarth.com/christmas-mass-st-barths-2026/"
+      ]
+    },
+    {
+      "id": "anglican-christmas",
+      "venue": "anglican",
+      "title": "Christmas Day service",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "day",
+      "tags": [
+        "family",
+        "culture"
+      ],
+      "description": "The Christmas Day service at the Anglican church in Gustavia.",
+      "source": "https://www.stbartholomewsanglicanchurch.com/",
+      "start": "10:00",
+      "noTable": true,
+      "checked": "2026-12-25",
+      "more": [
+        "https://www.saintbarth.com/christmas-mass-st-barths-2026/"
+      ]
+    },
+    {
+      "id": "mass-gustavia-saturday",
+      "venue": "gustavia-catholic",
+      "title": "Saturday Mass",
+      "days": [
+        "2026-12-26"
+      ],
+      "period": "evening",
+      "tags": [
+        "family",
+        "culture"
+      ],
+      "description": "Saturday evening Mass at the Catholic church in Gustavia.",
+      "source": "https://saint-barthelemy.catholique-guadeloupe.org/?view=celebration_liste",
+      "start": "17:30",
+      "noTable": true,
+      "checked": "2026-12-25",
+      "more": [
+        "https://www.saintbarth.com/christmas-mass-st-barths-2026/"
+      ]
+    },
+    {
+      "id": "mass-colombier-sunday",
+      "venue": "colombier-chapel",
+      "title": "Sunday Mass",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "day",
+      "tags": [
+        "family",
+        "culture"
+      ],
+      "description": "Sunday Mass at the chapel in Colombier.",
+      "source": "https://saint-barthelemy.catholique-guadeloupe.org/?view=celebration_liste",
+      "start": "07:00",
+      "noTable": true,
+      "checked": "2026-12-25",
+      "more": [
+        "https://www.saintbarth.com/christmas-mass-st-barths-2026/"
+      ]
+    },
+    {
+      "id": "mass-lorient-sunday",
+      "venue": "lorient-catholic",
+      "title": "Sunday Mass",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "day",
+      "tags": [
+        "family",
+        "culture"
+      ],
+      "description": "Sunday Mass at the Catholic church in Lorient.",
+      "source": "https://saint-barthelemy.catholique-guadeloupe.org/?view=celebration_liste",
+      "start": "08:30",
+      "noTable": true,
+      "checked": "2026-12-25",
+      "more": [
+        "https://www.saintbarth.com/christmas-mass-st-barths-2026/"
+      ]
+    },
+    {
+      "id": "mass-gustavia-sunday",
+      "venue": "gustavia-catholic",
+      "title": "Sunday Mass",
+      "days": [
+        "2026-12-27"
+      ],
+      "period": "day",
+      "tags": [
+        "family",
+        "culture"
+      ],
+      "description": "Sunday Mass at the Catholic church in Gustavia.",
+      "source": "https://saint-barthelemy.catholique-guadeloupe.org/?view=celebration_liste",
+      "start": "10:30",
+      "noTable": true,
+      "checked": "2026-12-25",
+      "more": [
+        "https://www.saintbarth.com/christmas-mass-st-barths-2026/"
+      ]
     },
     {
       "id": "modjo-saisonniers",
@@ -4930,6 +5421,64 @@
       "price": 110,
       "check": "The hotel sells no day pass that day.",
       "checked": "2026-12-24"
+    },
+    {
+      "id": "al-mare-christmas",
+      "venue": "al-mare",
+      "title": "Christmas lunch with Soley",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "day",
+      "tags": [
+        "lunch",
+        "live",
+        "celebration"
+      ],
+      "description": "Christmas lunch on the lagoon at Le Sereno, with Soley playing live. Ask the hotel for the menu and price.",
+      "source": "https://www.saintbarth.com/whats-open-christmas-day-st-barths-2026/",
+      "basis": "reported",
+      "start": "12:30",
+      "checked": "2026-12-25"
+    },
+    {
+      "id": "amnios-christmas",
+      "venue": "amnios",
+      "title": "A Christmas menu for two",
+      "days": [
+        "2026-12-25",
+        "2026-12-26"
+      ],
+      "period": "unknown",
+      "tags": [
+        "lunch",
+        "celebration"
+      ],
+      "description": "A menu for two to share at Grand Cul-de-Sac, on the 25th and 26th.",
+      "source": "https://www.saintbarth.com/whats-open-christmas-day-st-barths-2026/",
+      "basis": "reported",
+      "price": 55,
+      "check": "Call for the serving hours.",
+      "checked": "2026-12-25",
+      "priceNote": "A menu for two to share, priced per person."
+    },
+    {
+      "id": "grain-de-sel-christmas",
+      "venue": "grain-de-sel",
+      "title": "Christmas Day at Le Grain de Sel",
+      "days": [
+        "2026-12-25"
+      ],
+      "period": "unknown",
+      "tags": [
+        "lunch",
+        "dinner"
+      ],
+      "description": "Open for lunch and dinner on Christmas Day at Saline.",
+      "source": "https://www.saintbarth.com/whats-open-christmas-day-st-barths-2026/",
+      "basis": "reported",
+      "check": "Call for the serving hours.",
+      "checked": "2026-12-25"
     },
     {
       "id": "arawak-golden",
@@ -5379,8 +5928,11 @@
           "Dinner"
         ]
       ],
-      "check": "The seller of the tables is the only source. Ask for the current price.",
-      "checked": "2026-12-24"
+      "check": "The seller of the tables is the only source. A paid booking cannot be cancelled.",
+      "checked": "2026-12-25",
+      "price": 3000,
+      "fromPrice": true,
+      "priceNote": "Individual ticket. Tender transfers included, bottles extra. Tables for six from €30,000."
     },
     {
       "id": "arawak-nye",
@@ -5538,7 +6090,13 @@
       "basis": "reported",
       "noTable": true,
       "check": "Doors open at 02:00 on 1 January. The entry price is not published.",
-      "checked": "2026-12-24"
+      "checked": "2026-12-25",
+      "steps": [
+        [
+          "02:00, 1 Jan",
+          "Doors open"
+        ]
+      ]
     },
     {
       "id": "manapany-new-year",

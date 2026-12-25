@@ -101,6 +101,7 @@
 		E78AEBB8152058851354873F /* Requests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E801113BF61DED5EE7B490B5 /* Requests.swift */; };
 		ECC3DD1F1B10EDB38BF4856C /* GuideConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7539EFA0AF373BAA4E3999F5 /* GuideConversation.swift */; };
 		EE5BF89D507B4CFA0693D7A5 /* BeforeDinner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1316B6F3A1C70DDACBF8B2C6 /* BeforeDinner.swift */; };
+		F1BA8AE1192E21C3F8E0372F /* VesselModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8796BB29F983A794B924FD99 /* VesselModel.swift */; };
 		F6ED2396458F7269050724EB /* GuideEnquiry.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABFE127B47096EFA7714128A /* GuideEnquiry.swift */; };
 		F6FF94B81E51FEBEAC123698 /* IslandPlacesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BE3875B8EE4D52A9D5445F0 /* IslandPlacesTests.swift */; };
 		F7CAAAEEA8B95F8BAC389E37 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFABC6B137256B206A09B398 /* Theme.swift */; };
@@ -173,6 +174,7 @@
 		78009DED0ABD4F1E3EA1F802 /* IslandPlaces.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = IslandPlaces.json; sourceTree = "<group>"; };
 		7AC9B215F879F186439A4FA8 /* HouseModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseModel.swift; sourceTree = "<group>"; };
 		7ED19263A17BC7DCB13F93FC /* ScanTextCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanTextCheck.swift; sourceTree = "<group>"; };
+		8796BB29F983A794B924FD99 /* VesselModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VesselModel.swift; sourceTree = "<group>"; };
 		8965D4FA2598C635FF5995F8 /* DarkroomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarkroomView.swift; sourceTree = "<group>"; };
 		89F39BA1E373B19F1537563A /* RequestState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestState.swift; sourceTree = "<group>"; };
 		8B82ACA68CE05926926C4734 /* BarryGuyGerber.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = BarryGuyGerber.jpg; sourceTree = "<group>"; };
@@ -400,6 +402,7 @@
 				E47FD306E5A04474F3A31FE4 /* ReaderTaste.swift */,
 				7ED19263A17BC7DCB13F93FC /* ScanTextCheck.swift */,
 				AD8E765682CEFB95D5B84516 /* VenueMark.swift */,
+				8796BB29F983A794B924FD99 /* VesselModel.swift */,
 				590B13EB4025B8E32CE7492B /* VesselYear.swift */,
 			);
 			path = Guide;
@@ -595,6 +598,7 @@
 				F7CAAAEEA8B95F8BAC389E37 /* Theme.swift in Sources */,
 				4264271FEB4A3937890450B2 /* UnitDossier.swift in Sources */,
 				05CA81DE1568F0A4B246E2EA /* VenueMark.swift in Sources */,
+				F1BA8AE1192E21C3F8E0372F /* VesselModel.swift in Sources */,
 				55B4E64CD9AE2E4D23C61284 /* VesselYear.swift in Sources */,
 				BE5C6895308A88695A8D44E5 /* WhatsNew.swift in Sources */,
 				8E6D1558F25FF7D4EB4E3CC0 /* ZoomableSpread.swift in Sources */,
