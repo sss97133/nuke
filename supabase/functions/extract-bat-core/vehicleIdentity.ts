@@ -66,7 +66,7 @@ export async function resolveBatVehicleIdentity(db: any, input: {
 /**
  * Take the VIN out of a vehicles fill when another vehicle has the number, before the write. The lot's URL picked this car,
  * so it stays on it without the column. The refused write came back on every read of the lot, twice (the fill, then the
- * observation's gap-fill): 160 refusals on 43 numbers in the 24 hours to 2026-12-25 03:00Z. Returns the vehicle that has the
+ * observation's gap-fill): 97 refused fills on 34 numbers in the 24 hours to 2026-12-25 03:00Z. Returns the vehicle that has the
  * number. A failed lookup leaves the fill as it was: the write itself still decides.
  */
 export async function withholdTakenVin(db: any, vehicleId: string, fill: Record<string, unknown>, currentMake?: string | null): Promise<{ id: string; deleted: boolean } | null> {
