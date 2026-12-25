@@ -167,10 +167,22 @@ SELECT pg_temp.ok('before the fix the older correction blocks', pg_temp.held(21)
 \ir ../migrations/20261225031500_sale_carry_older_corrections.sql
 SELECT pg_temp.ok('the blocked cars are queued again', (SELECT count(*) >= 3 FROM vehicle_sale_carry_queue WHERE reason = 'rule_changed'));
 INSERT INTO vehicle_sale_carry_queue (vehicle_id, reason) VALUES (pg_temp.u(24), 'test');
+INSERT INTO vehicles (id, year, model, sale_price, sale_status, is_for_sale, listing_url) VALUES
+  (pg_temp.u(25), 1967, 'CAMARO SS 2 DOOR COUPE', NULL, 'available', false, NULL),
+  (pg_temp.u(26), 1935, 'Custom Roadster', 29700, 'sold', false, 'https://bj.example/las-vegas-2017/docket/vehicle/1935-chevrolet-master-1'),
+  (pg_temp.u(27), 1985, 'C10 Custom Pickup', NULL, 'available', false, NULL),
+  (pg_temp.u(28), 1956, 'F-100', NULL, 'available', false, 'https://bj.example/2020-scottsdale/docket/vehicle/1956-ford-f-100-2');
+SELECT pg_temp.sold(25, 25, '2016-01-30', 110000, 'mecum', 'https://house.example/lots/1/1967-chevrolet-corvette-coupe'),
+       pg_temp.sold(26, 26, '1999-02-03', 14256, 'mecum', 'https://house.example/lots/2/1935-chevrolet-master-roadster'),
+       pg_temp.sold(27, 27, '2022-01-22', 47300, 'mecum', 'https://house.example/lots/3/1985-chevrolet-c10-pickup'),
+       pg_temp.sold(28, 28, '2021-01-22', 41000, 'mecum', 'https://house.example/lots/4/1956-ford-f100-pickup');
 SELECT public.vehicle_sale_carry_tick(100, 0);
 SELECT pg_temp.ok('a later sale at another house is written', pg_temp.car(21) = '71500|2024-01-15|sold' AND pg_temp.car(22) = '72600|2025-04-24|sold');
 SELECT pg_temp.ok('a correction that read this sale stands', pg_temp.car(23) = '-|-|-' AND pg_temp.held(23) = 'held_sale_was_corrected_away');
 SELECT pg_temp.ok('an undated correction stands', pg_temp.car(17) = '12000|2025-02-02|sold');
 SELECT pg_temp.ok('January 1 is not a sale day', pg_temp.car(24) = '-|-|available' AND pg_temp.held(24) = 'held_sale_day_is_placeholder');
+SELECT pg_temp.ok('a lot of another model is held', pg_temp.car(25) = '-|-|available' AND pg_temp.held(25) = 'held_lot_names_another_model');
+SELECT pg_temp.ok('an older sale does not replace the price of the car''s own later lot', pg_temp.car(26) = '29700|-|sold');
+SELECT pg_temp.ok('the car''s own model is written', pg_temp.car(27) = '47300|2022-01-22|sold' AND pg_temp.car(28) = '41000|2021-01-22|sold');
 SELECT pg_temp.ok('still closed to the public', NOT has_function_privilege('anon', 'public.vehicle_sale_carry_plan(uuid[])', 'EXECUTE'));
 \echo PASS

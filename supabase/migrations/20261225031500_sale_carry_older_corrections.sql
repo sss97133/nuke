@@ -6,6 +6,9 @@
 --      against a sale of 2024-04-05). The evidence date is in the correction (source.latest_auction_end_at,
 --      source.latest_run_on); a correction dated more than 3 days before the sale is now skipped.
 --   2. 93 sold auction_events rows from one importer carry January 1, a year with no day. That is not copied as a day.
+--   3. Of the first 129 cars written, one got a lot that belongs to another model (held_lot_names_another_model) and one
+--      an older sale in place of the price from its own later lot (car_page_is_newer). Both are now left alone.
+-- The job was paused for this change and is switched on again at the end.
 -- The cars already held under rule 1 are queued again. Rollback: rollbacks/20261225031500_sale_carry_older_corrections_down.sql
 BEGIN;
 SET LOCAL statement_timeout = '60s';
@@ -24,7 +27,7 @@ CREATE OR REPLACE FUNCTION public.vehicle_sale_carry_plan(p_vehicles uuid[])
 AS $function$
   WITH pick AS (
     SELECT v.id, v.year, v.sale_price, v.sale_date::date AS sale_date, v.sale_status, v.auction_outcome, v.is_for_sale,
-           v.sale_price_currency, v.user_id, v.owner_id, v.vin, v.listing_url, v.provenance_metadata,
+           v.model, v.sale_price_currency, v.user_id, v.owner_id, v.vin, v.listing_url, v.provenance_metadata,
            e.id AS eid, e.source, e.source_url, e.winning_bid, e.hammer_price, e.gross_price, e.currency_code,
            e.lot_category, e.price_basis_conflict, (e.auction_end_date AT TIME ZONE 'UTC')::date AS sold_on,
            (e.created_at AT TIME ZONE 'UTC')::date AS loaded_on, e.raw_data AS lot
@@ -54,6 +57,9 @@ AS $function$
       WHEN abs(j.winning_bid - j.year) <= 1 THEN 'held_price_is_model_year'
       WHEN substring(j.source_url FROM '-((?:19|20)[0-9]{2})/') <> extract(year FROM j.sold_on)::text THEN 'held_sale_day_disagrees_with_page'
       WHEN j.sale_date > j.sold_on + 3 THEN 'car_has_newer_sale'
+      -- the car's own page is a lot at a later auction than this sale; its price is not replaced by an older one
+      WHEN substring(j.listing_url FROM '/(?:[a-z-]+-)?((?:19|20)[0-9]{2})(?:-[a-z-]+)?/docket/')::integer > extract(year FROM j.sold_on)
+        THEN 'car_page_is_newer'
       WHEN j.same_day AND j.same_price AND (j.sale_status = 'sold' OR j.on_market_since) THEN 'current'
       WHEN j.user_id IS NOT NULL OR j.owner_id IS NOT NULL THEN 'held_owned_car'
       WHEN j.lot_category IS NOT NULL AND j.lot_category NOT IN ('car', 'motorcycle') THEN 'held_not_a_car_lot'
@@ -92,6 +98,15 @@ AS $function$
         WHEN abs(substring(j.source_url FROM '/(?:marketplace-)?((?:19|20)[0-9]{2})-[^/]*/?$')::integer - j.year) > 0 THEN 'held_lot_names_another_year'
         WHEN regexp_replace(upper(coalesce(j.lot #>> '{listing_details,vin}', j.lot ->> 'vin', '')), '[^A-Z0-9]', '', 'g')
              NOT IN ('', regexp_replace(upper(coalesce(j.vin, '')), '[^A-Z0-9]', '', 'g')) THEN 'held_lot_names_another_vin'
+        -- the lot's address must carry a word of the car's model (body words do not count): a 1967 Corvette's lot sat on a Camaro
+        WHEN nullif(btrim(j.model), '') IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM regexp_split_to_table(lower(coalesce(j.model, '')), '[^a-z0-9]+') WITH ORDINALITY w(word, n)
+          WHERE length(w.word) > 1 AND w.word NOT IN ('custom', 'coupe', 'convertible', 'sedan', 'pickup', 'door', 'roadster', 'hardtop',
+                  'wagon', 'truck', 'edition', 'hatchback', 'cabriolet', 'fastback', 'special', 'series', 'dr', 'cpe', 'conv')
+            AND position(w.word IN regexp_replace(lower(j.source_url), '^https?://[^/]+|[^a-z0-9]', '', 'g')) > 0)
+          AND position(coalesce(nullif(substring(regexp_replace(lower(coalesce(j.model, '')), '[^a-z0-9]', '', 'g') FROM '^[a-z]{1,2}[0-9]+'), ''), '?')
+                       IN regexp_replace(lower(j.source_url), '^https?://[^/]+|[^a-z0-9]', '', 'g')) = 0
+          THEN 'held_lot_names_another_model'
         ELSE 'write' END
       ELSE 'write' END AS verdict
     FROM judged j
@@ -116,4 +131,10 @@ $function$;
 INSERT INTO public.vehicle_sale_carry_queue (vehicle_id, reason)
 SELECT h.vehicle_id, 'rule_changed' FROM public.vehicle_sale_carry_held h WHERE h.verdict = 'held_sale_was_corrected_away'
 ON CONFLICT DO NOTHING;
+
+DO $cron$ BEGIN
+  IF to_regnamespace('cron') IS NOT NULL THEN
+    PERFORM cron.alter_job(jobid, active := true) FROM cron.job WHERE jobname = 'vehicle-sale-carry';
+  END IF;
+END $cron$;
 COMMIT;
