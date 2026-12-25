@@ -58,8 +58,16 @@ struct IslandVessel: Codable, Identifiable, Hashable {
     let year_ends: String?
     let seasons_at_least: Int?
     let season_sources: [VesselSeason]?
+    /// Degrees from north the bow points, as broadcast with the last position.
+    let heading: Double?
+    let model_url: String?
+    let model_pin_url: String?
+    /// Seen straight down, bow at the top, filling exactly the metres below.
+    let model_plan_url: String?
+    let model_plan_length_m: Double?
+    let model_plan_beam_m: Double?
 
-    static let columns = "vessel_id,name,rig,length_m,flag,lat,lon,first_heard,last_heard,presence,reported_owner,owner_wording,owner_source,owner_source_url,owner_source_date,support_vessel_to,position_credit,builder,built,refit,former_names,exterior_designer,interior_designer,gross_tons,guests,cabins,crew,top_speed_kn,charter_status,rate_low,rate_high,rate_currency,rate_season,toys,tenders,photos,photo_credit,profile_source,profile_source_url,profile_read_date,charter_company,charter_source_url,stories,previous_visit,pin_url,year_marks,year_ends,seasons_at_least,season_sources"
+    static let columns = "vessel_id,name,rig,length_m,flag,lat,lon,first_heard,last_heard,presence,reported_owner,owner_wording,owner_source,owner_source_url,owner_source_date,support_vessel_to,position_credit,builder,built,refit,former_names,exterior_designer,interior_designer,gross_tons,guests,cabins,crew,top_speed_kn,charter_status,rate_low,rate_high,rate_currency,rate_season,toys,tenders,photos,photo_credit,profile_source,profile_source_url,profile_read_date,charter_company,charter_source_url,stories,previous_visit,pin_url,year_marks,year_ends,seasons_at_least,season_sources,heading,model_url,model_pin_url,model_plan_url,model_plan_length_m,model_plan_beam_m"
 
     var id: String { vessel_id.value }
     var title: String { name.map { $0.isEmpty ? "Unnamed yacht" : $0.capitalized } ?? "Unnamed yacht" }
@@ -68,6 +76,7 @@ struct IslandVessel: Codable, Identifiable, Hashable {
     var firstHeard: Date? { LooseDate.parse(first_heard) }
     var heardLately: Bool { presence == "heard_here" }
     var metres: Double { length_m ?? 0 }
+    var modelURL: URL? { model_url.flatMap(URL.init(string:)) }
     var shape: String {
         [length_m.map { "\(Int($0.rounded())) m" },
          rig == "sail" ? "sailing yacht" : "motor yacht",
@@ -136,11 +145,19 @@ struct VesselStory: Codable, Hashable {
     let url: String?
 }
 
-/// The yacht itself, cut out of its photo and sized by length; a symbol when there is no photo to cut.
+/// How the map lies under the yachts, kept apart so a pinch redraws only them.
+@Observable final class MapGround {
+    var pointsPerMetre = 0.0
+    var heading = 0.0
+}
+
+/// The yacht itself, from its model or cut out of its photo, and sized by length; a symbol when there is no photo to cut.
 /// Faded when it hasn't been heard for two days.
+/// Close in, a yacht with a model and a heading lies on the chart from above, at its true size and the way it points.
 struct VesselMark: View {
     let vessel: IslandVessel
     var named = false
+    var ground: MapGround?
     private var side: CGFloat { vessel.metres >= 60 ? 26 : vessel.metres >= 40 ? 21 : 16 }
     private var span: CGFloat { min(84, max(34, vessel.metres * 0.72)) }
     var body: some View {
@@ -153,7 +170,20 @@ struct VesselMark: View {
         }
     }
     @ViewBuilder private var mark: some View {
-        if let pin = vessel.pin_url {
+        if let ground, let plan = vessel.model_plan_url, let heading = vessel.heading,
+           let length = vessel.model_plan_length_m, let beam = vessel.model_plan_beam_m,
+           length * ground.pointsPerMetre >= 44 {
+            let long = length * ground.pointsPerMetre, wide = beam * ground.pointsPerMetre
+            let turn = Angle.degrees(heading - ground.heading)
+            let c = abs(cos(turn.radians)), s = abs(sin(turn.radians))
+            CachedAsyncImage(url: NukeImage.thumb(plan, width: 260, quality: 90)) { $0.resizable() } placeholder: { Color.clear }
+                .frame(width: wide, height: long)
+                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                .rotationEffect(turn)
+                .frame(width: max(28, long * s + wide * c), height: max(28, long * c + wide * s))
+                .opacity(vessel.heardLately ? 1 : 0.55)
+                .contentShape(Rectangle())
+        } else if let pin = vessel.model_pin_url ?? vessel.pin_url {
             CachedAsyncImage(url: NukeImage.thumb(pin, width: 260)) { $0.resizable().scaledToFit() } placeholder: { symbol }
                 .frame(width: span, height: span * 0.62)
                 .opacity(vessel.heardLately ? 1 : 0.55)
@@ -226,6 +256,10 @@ struct VesselSheet: View {
     @State private var asks = false
     var body: some View {
         List {
+            if let model = vessel.modelURL {
+                Section { VesselModel(vessel: vessel, url: model) }
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
             if !vessel.photoURLs.isEmpty {
                 Section { VesselPhotos(vessel: vessel) }
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)

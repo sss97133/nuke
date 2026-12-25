@@ -50,6 +50,7 @@ struct GuideMap: View {
     @AppStorage("mapYachts") private var showsYachts = true
     @State private var live = IslandLive.shared
     @State private var harbourScale = false
+    @State private var ground = MapGround()
     @State private var vessel: IslandVessel?
     @State private var listsYachts = false
     // A position is only true for today, so another date shows no yachts.
@@ -419,6 +420,10 @@ struct GuideMap: View {
             box = value.rect
             angle = value.camera.heading * .pi / 180
         }
+        func pointsPerMetre(in size:CGSize) -> Double {
+            guard size.width > 0, size.height > 0, !box.isEmpty else { return 0 }
+            return (size.width*abs(cos(angle)) + size.height*abs(sin(angle))) / box.width * MKMapPointsPerMeterAtLatitude(centre.coordinate.latitude)
+        }
         func project(_ spots:[(id:String,at:CLLocationCoordinate2D)],in size:CGSize) -> [String:CGPoint] {
             let c = cos(angle),s = sin(angle)
             guard size.width > 0, size.height > 0, !box.isEmpty else { return [:] }
@@ -463,7 +468,7 @@ struct GuideMap: View {
                 ForEach(clear.sorted { ($0.id == approached ? 0:1,$0.metres) > ($1.id == approached ? 0:1,$1.metres) }) { yacht in
                     Annotation(yacht.title,coordinate:yacht.coordinate) {
                         if harbourScale {
-                            Button { vessel = yacht } label: { VesselMark(vessel:yacht,named:approached == yacht.id) }
+                            Button { vessel = yacht } label: { VesselMark(vessel:yacht,named:approached == yacht.id,ground:ground) }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(yacht.title + ", " + yacht.shape)
                                 .accessibilityIdentifier("map.vessel")
@@ -503,6 +508,10 @@ struct GuideMap: View {
                 .onGeometryChange(for:CGSize.self) { $0.size } action: { size in
                     mapSize = size
                     project(footprint)
+                }
+                .onMapCameraChange(frequency:.continuous) { context in
+                    ground.pointsPerMetre = Footprint(context).pointsPerMetre(in:mapSize)
+                    ground.heading = context.camera.heading
                 }
                 .onMapCameraChange(frequency:.onEnd) { context in
                     let value = Footprint(context)
