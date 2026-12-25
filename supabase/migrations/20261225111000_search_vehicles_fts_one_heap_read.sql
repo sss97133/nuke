@@ -1,8 +1,10 @@
 -- search_vehicles_fts: score the pool from the pages already read.
 --
--- Why: the first search of a term took 2 to 8 s in the edge logs of 2026-12-24/25 and about 0.2 s when repeated. The
--- pool steps read up to 1,500 matching rows, then scoring looked every pooled car up again by id. Each lookup reads a
--- random page of an id index. In stage timings on production (2026-12-25) scoring was 13 to 69% of a first call.
+-- Why: the pool steps read up to 1,500 matching rows, then scoring looked every pooled car up again by id. Each lookup
+-- reads a page of an id index. On production (2026-12-25) that added 0.3 to 0.6 s to a first search of the biggest makes
+-- while the id index was cold, and about 0.04 s (median of 60 terms) once it was mostly cached. Repeats do not change.
+-- Not fixed here: a year with a broad name (1973 porsche 911) and two-character terms (k5) still take 6 to 8 s cold.
+-- The pool step takes that time.
 --
 -- What: the pool carries row addresses (ctid) instead of ids, so scoring goes straight to rows whose pages are in memory.
 -- The function becomes STABLE, which it already was in effect: it only reads. STABLE is required, because all its
