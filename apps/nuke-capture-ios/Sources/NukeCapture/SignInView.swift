@@ -325,6 +325,7 @@ struct AccountView: View {
     @ObservedObject private var sync = SyncEngine.shared
     @ObservedObject private var sharing = PhotoSharing.shared
     @State private var isTechnician = false
+    @AppStorage(ExploreSignalLog.uploadFlagKey) private var sharesActivity = true
     @State private var confirmingDeletion = false
     @State private var isWorking = false
     @State private var errorMessage: String?
@@ -449,6 +450,8 @@ struct AccountView: View {
                         Text("Re-detects your work sites and re-confirms what uploads. Already-uploaded photos are not sent again.")
                     }
                 }
+
+                ExploreActivitySection(isOn: Binding(get: { sharesActivity }, set: { ExploreActivitySection.save($0) }))
 
                 Section {
                     NavigationLink("Card finishes") { FoilGalleryView() }
