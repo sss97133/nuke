@@ -9,7 +9,7 @@
 // viewer's match, for technicians), and Capture (the Engine's
 // sections, unchanged, shown only with the photo grant). The tab itself is signed-in only
 // because these are personal queues. Every list is what a server reader returned for this
-// account; a reader that is missing or refuses renders "Not available yet" and why.
+// account; a reader that is missing or refuses renders "Not available right now" and why.
 
 import SwiftUI
 

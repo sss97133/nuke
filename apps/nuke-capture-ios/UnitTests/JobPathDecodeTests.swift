@@ -350,8 +350,8 @@ final class JobPathDecodeTests: XCTestCase {
         let missing = PostgrestError(code: "PGRST202", message: "Could not find the function public.my_work_orders")
         let r = JobReaders.refusal(JobReaders.workOrdersName, missing)
         XCTAssertEqual(r.kind, .readerPending)
-        XCTAssertEqual(r.title, "Not available yet")
-        XCTAssertEqual(r.detail, "This part of Nuke is still being built.")
+        XCTAssertEqual(r.title, "Not available right now")
+        XCTAssertEqual(r.detail, "Nuke couldn't open this. Try again later.")
         XCTAssertEqual(r.reader, "my_work_orders")
     }
 

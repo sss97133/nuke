@@ -3,7 +3,7 @@
 // Every call goes through SupabaseService.client to a server reader (R4 §4 #1–#6). The phone
 // adds no query of its own for job state and gates nothing on sign-in: data is open by default,
 // so the reader decides who may read. A reader that is not deployed, or that refuses, becomes a
-// JobRefusal in plain words ("Not available yet" and why), so a screen shows that instead of
+// JobRefusal in plain words ("Not available right now" and why), so a screen shows that instead of
 // placeholder rows (C0). The reader name is kept for DEBUG disclosure only.
 
 import Foundation
@@ -291,7 +291,7 @@ enum JobReaders {
     }
 
     static func pending(_ reader: String) -> JobRefusal {
-        JobRefusal(reader: reader, kind: .readerPending, title: "Not available yet",
-                   detail: "This part of Nuke is still being built.")
+        JobRefusal(reader: reader, kind: .readerPending, title: "Not available right now",
+                   detail: "Nuke couldn't open this. Try again later.")
     }
 }

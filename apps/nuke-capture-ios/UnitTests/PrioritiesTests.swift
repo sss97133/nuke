@@ -32,9 +32,9 @@ final class PrioritiesTests: XCTestCase {
         XCTAssertEqual(try JobReaders.decode(PriorityList.self, from: Data("[]".utf8)).rows, [])
     }
 
-    func testMissingReaderIsNotAvailableYet() {
+    func testMissingReaderIsNotAvailableRightNow() {
         let r = JobReaders.pending(PriorityReaders.name)
         XCTAssertEqual(r.kind, .readerPending)
-        XCTAssertEqual(r.title, "Not available yet")
+        XCTAssertEqual(r.title, "Not available right now")
     }
 }

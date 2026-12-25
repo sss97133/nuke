@@ -185,7 +185,7 @@ struct ActorProfileView: View {
                 } else if loaded {
                     ContentUnavailableView("Not a public profile",
                                            systemImage: "person.crop.circle.badge.questionmark",
-                                           description: Text("This profile is private or not available yet."))
+                                           description: Text("This profile is private or not available."))
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 }

@@ -3,7 +3,7 @@
 // The server ranks the vehicles worth looking at today from your own photos (the lot is found from
 // your photo GPS), open work orders, requirements and balances. Each row shows its reasons in plain
 // words. Money figures built from an assumed rate say so. If the reader isn't deployed the section
-// says "Not available yet" instead of failing the screen.
+// says "Not available right now" instead of failing the screen.
 
 import SwiftUI
 import Supabase
