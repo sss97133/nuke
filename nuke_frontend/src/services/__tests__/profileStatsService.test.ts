@@ -122,7 +122,7 @@ describe('public source-account comments', () => {
     const native = fixture.reads.find(r => r.table === 'bat_listings')!;
     expect(native.or).toContain('seller_username.eq."fixture"');
     expect(native.or).toContain('seller_external_identity_id.in.(source-account)');
-    expect(fixture.reads.some(r => r.table === 'vehicle_events' && r.filters.some(([key]) => key === 'seller_external_identity_id'))).toBe(false);
+    expect(fixture.reads.some(r => r.table === 'vehicle_events' && r.filters.some(([key]: [string, unknown]) => key === 'seller_external_identity_id'))).toBe(false);
   });
 
   it('does not present failed native listing reads as zero seller activity', async () => {
