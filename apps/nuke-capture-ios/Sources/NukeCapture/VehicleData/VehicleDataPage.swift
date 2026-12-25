@@ -23,13 +23,13 @@ struct VehicleDataPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: NukeSpace.lg) {
-                sectionHeader("THIS CAR", "Keys and edges")
+                sectionHeader("THIS CAR", "What we know about it")
                 VehicleEdgesLoader(vehicleId: vehicleId) { edges in
                     VehicleKeysCard(vehicleId: vehicleId, edges: edges)
                     VehicleEdgesCard(vehicleId: vehicleId, edges: edges)
                 }
                 if let make, let model {
-                    sectionHeader("THE POPULATION",
+                    sectionHeader("CARS LIKE IT",
                                   NukeDisplay.vehicleName(year: context?.year, make: make, model: model) ?? "\(make) \(model)")
                     CohortCoverageCard(make: make, model: model, year: context?.year)
                     CohortSellersCard(vehicleId: vehicleId, make: make, model: model, year: context?.year)
@@ -37,7 +37,7 @@ struct VehicleDataPage: View {
                 } else if context == nil {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 80)
                 } else {
-                    NeedsDataLine(text: "This record has no make and model yet, so it can’t be placed in a population.")
+                    NeedsDataLine(text: "We don't have a make and model for this car yet.")
                         .nukeCard()
                 }
             }
@@ -98,16 +98,16 @@ struct CohortCoverageCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            Text("How well the cohort is backed").font(.subheadline.weight(.semibold))
+            Text("How much we know about cars like it").font(.subheadline.weight(.semibold))
             switch phase {
             case .loading:
                 ProgressView().frame(maxWidth: .infinity, minHeight: 40)
             case .failed:
-                NeedsDataLine(text: "Coverage didn’t load.")
+                NeedsDataLine(text: "We couldn't load this.")
                 Button("Try again") { Task { await load() } }.buttonStyle(.glass)
             case .ready(let c):
                 if c.population == 0 {
-                    NeedsDataLine(text: "No public records in this cohort.")
+                    NeedsDataLine(text: "No public records of cars like it yet.")
                 } else {
                     coverageBar("VIN recorded", c.vin_recorded, of: c.population)
                     coverageBar("VIN read from a photo", c.vin_from_photo, of: c.population)
@@ -115,14 +115,12 @@ struct CohortCoverageCard: View {
                     coverageBar("Title status recorded", c.title_recorded, of: c.population)
                     if let mix = c.source_mix, !mix.isEmpty {
                         // The cohort's sources, one strip: the whole population, not this car's keys.
-                        Text("Where the cohort’s records came from").font(.caption.weight(.semibold)).padding(.top, 4)
+                        Text("Where these records came from").font(.caption.weight(.semibold)).padding(.top, 4)
                         GroupStrip(segments: VehicleGraphGroups.segments(
                             mix.map { (id: $0.source, label: VehicleGraphGroups.sourceName($0.source), n: $0.n) }))
                     }
                 }
             }
-            Text("vehicle_cohort_field_coverage · public.vehicles")
-                .font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
         }
         .nukeCard()
         .accessibilityIdentifier("vehicle-data-coverage")
