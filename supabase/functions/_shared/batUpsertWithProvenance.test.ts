@@ -62,7 +62,7 @@ function fakeClient(allowed: string[], fail: Failing = {}, vehicle: Row | null =
     from(table: string) {
       const rows = tables[table] ?? [];
       const tests: ((r: Row) => boolean)[] = [];
-      let sort: { column: string; ascending: boolean } | null = null;
+      let sort: { column: string; ascending: boolean; nullsFirst: boolean } | null = null;
       let limit = REST_ROW_LIMIT;
       const read = (single: boolean) => {
         requests.push(`${single ? "read1" : "read"} ${table}`);
@@ -71,9 +71,8 @@ function fakeClient(allowed: string[], fail: Failing = {}, vehicle: Row | null =
         if (mode === "error") return Promise.resolve({ data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } });
         let hit = rows.filter((r) => tests.every((t) => t(r)));
         if (sort) {
-          const { column, ascending } = sort;
-          // Nulls last, as the layer asks.
-          const at = (r: Row) => r[column] == null ? (ascending ? Infinity : -Infinity) : Date.parse(String(r[column]));
+          const { column, ascending, nullsFirst } = sort;
+          const at = (r: Row) => r[column] == null ? (ascending === nullsFirst ? -Infinity : Infinity) : Date.parse(String(r[column]));
           hit = hit.slice().sort((x, y) => ascending ? at(x) - at(y) : at(y) - at(x));
         }
         hit = hit.slice(0, Math.min(limit, REST_ROW_LIMIT));
@@ -85,7 +84,8 @@ function fakeClient(allowed: string[], fail: Failing = {}, vehicle: Row | null =
         eq: (column: string, value: unknown) => { tests.push((r) => r[column] === value); return query; },
         in: (column: string, values: unknown[]) => { tests.push((r) => values.includes(r[column])); return query; },
         not: (column: string, _is: string, value: unknown) => { tests.push((r) => r[column] !== value); return query; },
-        order: (column: string, o: { ascending: boolean }) => { sort = { column, ascending: o.ascending }; return query; },
+        // Postgres puts nulls first under DESC unless the request says otherwise.
+        order: (column: string, o: { ascending: boolean; nullsFirst?: boolean }) => { sort = { column, ascending: o.ascending, nullsFirst: o.nullsFirst ?? !o.ascending }; return query; },
         limit: (n: number) => { limit = n; return query; },
         maybeSingle: () => read(true),
         // deno-lint-ignore no-explicit-any
@@ -101,7 +101,11 @@ function fakeClient(allowed: string[], fail: Failing = {}, vehicle: Row | null =
               },
             });
           }
-          rows.push(table === "bat_quarantine" ? { resolved: false, created_at: new Date().toISOString(), ...row } : row);
+          // existing_value and proposed_value are text columns: a number comes back as its text.
+          const text = (v: unknown) => v == null ? null : String(v);
+          rows.push(table === "bat_quarantine"
+            ? { resolved: false, created_at: new Date().toISOString(), ...row, existing_value: text(row.existing_value), proposed_value: text(row.proposed_value) }
+            : row);
           return Promise.resolve({ error: null });
         },
       };

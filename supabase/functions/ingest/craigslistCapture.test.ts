@@ -91,6 +91,9 @@ function world(w: World = {}) {
       case "vehicle_location_observations":
         if (c.ops.some((o) => o[0] === "insert")) return {};
         return { data: w.placeSeen ? [{ id: "place-0" }] : [] };
+      case "extraction_metadata": // the writer's lot read: no receipts, no open conflicts
+      case "bat_quarantine":
+        return op(c, "insert") || op(c, "maybeSingle") ? {} : { data: [] };
       default:
         return {};
     }
