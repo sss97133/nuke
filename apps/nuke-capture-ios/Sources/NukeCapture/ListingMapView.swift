@@ -48,7 +48,6 @@ enum ListingBoundaries {
     @Published private(set) var needsFirstPage = false
     @Published private(set) var viewer: String?
     private(set) var qualifiedOpenIDs: [UUID]?
-    @Published private(set) var snapshotTime: Date?
     private struct NationalSummary: Codable {
         var at: Date
         var total: Int
@@ -104,7 +103,6 @@ enum ListingBoundaries {
         let coarseCount = stored.coarseCount ?? max(0, stored.total - stored.areas.reduce(0) { $0 + $1.count })
         page = MapListingPage(total: stored.total, coarse_count: coarseCount, area_level: "state", areas: stored.areas,
                               vehicles: [], next_offset: nil, coverage_ready: true, as_of: stored.asOf)
-        snapshotTime = stored.at
     }
     private var cache: [MapListingQuery: (date: Date, page: MapListingPage, rowsLoaded: Bool)] = [:]
 
@@ -112,7 +110,7 @@ enum ListingBoundaries {
         let query = request.query
         if displayed != query || viewer != request.viewer || query.requestedViewPeriod != nil && request.offset == 0 {
             displayed = query; viewer = request.viewer
-            vehicles = []; page = nil; snapshotTime = nil; qualifiedOpenIDs = nil
+            vehicles = []; page = nil; qualifiedOpenIDs = nil
         }
         loading = true; failed = false; historyIssue = nil; historyCoverage = nil; needsFirstPage = false
         if query.requestedViewPeriod == nil, request.offset == 0, request.revision == 0,
@@ -157,14 +155,14 @@ enum ListingBoundaries {
                 if let data = try? JSONEncoder().encode(snapshot) { UserDefaults.standard.set(data, forKey: Self.nationalKey) }
             }
             qualifiedOpenIDs = opened
-            page = result; loading = false; snapshotTime = nil
+            page = result; loading = false
         } catch {
             guard !Task.isCancelled else { return }
             loading = false; failed = true
             if let history = error as? MapListingPage.HistoryError {
                 historyIssue = history == .tooBroad
-                    ? "This period contains more than 500 opened vehicles."
-                    : "Account-verified Explore history is unavailable. You can search by the seller’s posting date."
+                    ? "You opened more than 500 vehicles in that time. Pick a shorter one."
+                    : "We can't tell which vehicles you opened. You can search by the date they were posted."
                 page = nil; vehicles = []
             }
         }
@@ -299,16 +297,15 @@ struct ListingMapView: View {
 
     private var countLabel: String {
         if let page {
-            if !page.coverage_ready { return page.total == 0 ? "Indexing listings…" : "\(page.total.formatted()) indexed so far" }
-            let count = NukeDisplay.count(page.total, "listed vehicle", "listed vehicles")
-            return results.snapshotTime == nil ? count : count + " · cached"
+            if !page.coverage_ready { return page.total == 0 ? "Loading listings…" : "\(page.total.formatted()) so far" }
+            return NukeDisplay.count(page.total, "listed vehicle", "listed vehicles")
         }
-        return results.failed ? "Listings unavailable" : "Reading listings…"
+        return results.failed ? "We couldn't load the listings" : "Loading listings…"
     }
 
     private func countWithClock(short: Bool) -> String {
         guard let page else { return countLabel }
-        guard let date = ProfileClock.date(page.as_of) else { return countLabel + " · clock unknown" }
+        guard let date = ProfileClock.date(page.as_of) else { return countLabel + " · date unknown" }
         if short {
             return countLabel + " · " + date.formatted(.dateTime.month(.abbreviated).day())
         }
@@ -320,10 +317,10 @@ struct ListingMapView: View {
             List {
                 if let period = scope.requestedViewPeriod {
                     Section {
-                        Text(results.historyIssue ?? "Opened in Explore " + period + ". " + (results.historyCoverage ?? "Reading available history…"))
+                        Text(results.historyIssue ?? "Opened in Explore " + period + ". " + (results.historyCoverage ?? "Loading your history…"))
                         if session.viewerId != nil, sharingEnabled {
                             historyToggle
-                            Text("This iPhone keeps up to 2,000 map opens for 30 days. Turning this off clears this account’s map history here.")
+                            Text("This iPhone remembers the vehicles you open on the map for 30 days, up to 2,000. Turning this off erases them from this iPhone.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Button("Use posted dates") {
@@ -373,7 +370,7 @@ struct ListingMapView: View {
                         if suggestedFor != suggestionRequest {
                             ProgressView("Checking wider areas…")
                         } else if suggestionFailed {
-                            Button("Retry wider-area suggestions") { suggestionRevision += 1 }
+                            Button("Try nearby areas again") { suggestionRevision += 1 }
                         }
                     }
                 }
@@ -410,12 +407,12 @@ struct ListingMapView: View {
                         NavigationLink(value: InspectorRoute.timing(scope)) { Label("Sale timing", systemImage: "calendar") }
                     }
                     if let zip = scope.zip {
-                        Button("Recorded ZIP activity", systemImage: "map") { sheet = false; showZIPActivity(zip) }
+                        Button("Vehicles seen in ZIP \(zip)", systemImage: "map") { sheet = false; showZIPActivity(zip) }
                     }
                     if page.total > 0 || !page.coverage_ready {
                         Section(countWithClock(short: false)) {
                             if results.vehicles.isEmpty && page.total == 0 {
-                                Text("Listing coverage is updating.").foregroundStyle(.secondary)
+                                Text("Some listings are still being added.").foregroundStyle(.secondary)
                             }
                             ForEach(results.vehicles) { listingCard($0) }
                             if let next = page.next_offset, !results.loading, !results.failed, !results.vehicles.isEmpty {
@@ -424,15 +421,15 @@ struct ListingMapView: View {
                         }
                     }
                 }
-                if results.loading || page == nil && !results.failed { ProgressView("Reading listings…") }
+                if results.loading || page == nil && !results.failed { ProgressView("Loading listings…") }
                 if results.failed {
-                    Button(results.needsFirstPage ? "Refresh changed listings" : "Retry listing search", systemImage: "arrow.clockwise") {
+                    Button(results.needsFirstPage ? "The list changed. Load it again" : "Try again", systemImage: "arrow.clockwise") {
                         if results.needsFirstPage { offset = 0; pagingScope = nil }
                         revision += 1
                     }
                 }
                 if geometryFailed {
-                    Button("Retry area outlines", systemImage: "arrow.clockwise") { Task { await updateGeometry() } }
+                    Button("Load the map areas again", systemImage: "arrow.clockwise") { Task { await updateGeometry() } }
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
@@ -565,7 +562,7 @@ struct ListingMapView: View {
                 .accessibilityLabel(saved ? "Unsave \(vehicle.title)" : "Save \(vehicle.title)")
                 .accessibilityIdentifier("listing.bookmark.\(vehicle.id.uuidString.lowercased())")
             } else if bookmarkReadFailed {
-                Button("Retry bookmarks") { bookmarkRevision += 1 }
+                Button("Try again") { bookmarkRevision += 1 }
             } else { ProgressView().accessibilityLabel("Reading bookmark") }
         } else {
             Button("Save", systemImage: "bookmark") {
