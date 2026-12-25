@@ -11,6 +11,9 @@ END
 $$;
 CREATE SCHEMA island;
 GRANT USAGE ON SCHEMA island TO service_role;
+-- as on Supabase: these roles get everything on a new view, and a view they could write through is refused
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+\ir ../migrations/20261014214500_view_write_guard.sql
 -- columns public.v_island_place reads
 CREATE TABLE public.organizations (id uuid PRIMARY KEY, business_name text, phone text, address text, city text, website text, source_url text,
   latitude numeric, longitude numeric, metadata jsonb NOT NULL DEFAULT '{}', created_at timestamptz NOT NULL DEFAULT '2026-07-04');
@@ -130,6 +133,12 @@ BEGIN
     RAISE EXCEPTION 'a line longer than 200 characters landed';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
+END $$;
+
+-- the file lands whole or not at all: stopped before its last line, the view would answer every phone "permission denied"
+DO $$ BEGIN
+  ASSERT (SELECT count(DISTINCT xmin::text) = 1 FROM pg_class
+           WHERE oid IN ('island.place_phone_check'::regclass, 'island.place_about'::regclass, 'public.v_island_place'::regclass)), 'the migration is not one transaction';
 END $$;
 
 -- no page, no number, whatever its first digits

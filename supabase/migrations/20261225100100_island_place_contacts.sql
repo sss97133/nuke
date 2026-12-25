@@ -13,8 +13,9 @@
 -- public.v_island_place     a number two listed places share, a mainland number and an e-mail typed into the
 --                           address field are left out; an address that only repeats the area is too.
 
-SET lock_timeout = '5s';
-SET statement_timeout = '60s';
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 
 CREATE TABLE island.place_phone_check (
   org_id     uuid PRIMARY KEY REFERENCES public.organizations(id),
@@ -298,3 +299,5 @@ REVOKE ALL ON public.v_island_place FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.v_island_place TO anon, authenticated, service_role;
 -- writes revoked first, then it runs as its owner to read island.* (20261210203000 pattern)
 ALTER VIEW public.v_island_place RESET (security_invoker);
+
+COMMIT;
