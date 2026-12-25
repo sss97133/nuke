@@ -1,7 +1,7 @@
 -- Empty disposable PG17 only: scripts/ci/run-db-contracts.sh test_concierge_shop_public_reader.sql
 -- Proves 20261225081200_concierge_shop_public_reader.sql: a visitor with no key gets a shop's public shelf, its types and
 -- the shop list; a price, range, old price or stock flag shows only when the item was read in the last 7 days; items that
--- are not public, retired or superseded never show; provenance is cut to the item's page; the table stays closed.
+-- are not public, retired or superseded never show; only the shelf's own fields leave, provenance is cut to the item's page; the table stays closed.
 -- Starts from the live functions, table shape, grants and row security as read on 2026-12-24.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -110,7 +110,8 @@ INSERT INTO public.organizations VALUES
 INSERT INTO public.concierge_products (org_id, name, price, currency, observed_at, provenance, media, structured_data, access_tier, status, is_superseded)
 SELECT 'b0000000-0000-0000-0000-000000000001', v.name, 100, 'USD', now() - v.age,
        '{"url": "https://shop.example/p", "connection": "internal-id"}', v.media::jsonb,
-       '{"product_type": "Dress", "brand": "House", "price_min": 90, "price_max": 110, "compare_at_price": 200, "available": true, "availability": "in_stock"}',
+       '{"product_type": "Dress", "brand": "House", "price_min": 90, "price_max": 110, "compare_at_price": 200, "available": true, "availability": "in_stock",
+         "colors": ["red"], "variant_count": 2, "variants": [{"name": "S", "price": 95}], "price_note": "was 300 in July", "market_variable": true}',
        v.tier, v.status, v.old
   FROM (VALUES
     ('A fresh', interval '1 hour', '[{"src": "a.jpg"}]', 'public', 'live', false),
@@ -149,6 +150,9 @@ SELECT public.t_assert((SELECT bool_and(sd::jsonb ?& ARRAY['price_min', 'price_m
 SELECT public.t_assert((SELECT bool_and(NOT sd::jsonb ?| ARRAY['price_min', 'price_max', 'compare_at_price', 'available', 'availability']
    AND sd::jsonb ? 'product_type' AND price IS NULL AND seen IS NOT NULL) FROM shelf WHERE left(name, 1) IN ('C', 'D')),
   'an old item keeps its type and its date and loses every figure');
+SELECT public.t_assert((SELECT string_agg(DISTINCT left(name, 1) || ' ' || (SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(sd::jsonb) k), ' | ')
+  = 'A availability,available,brand,colors,compare_at_price,price_max,price_min,product_type,variant_count | C brand,colors,product_type,variant_count'
+  FROM shelf WHERE left(name, 1) IN ('A', 'C')), 'only the shelf''s own fields leave: no price notes, no priced variants, no working notes');
 SELECT public.t_assert((SELECT bool_and(prov::jsonb = '{"url": "https://shop.example/p"}') FROM shelf),
   'provenance is cut to the item''s own page');
 SELECT public.t_assert((SELECT r->>'boutique' = 'Boutique One' AND r->>'count_all' = '4' AND r->>'count_photographed' = '3' AND r->>'total' = '3'

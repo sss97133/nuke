@@ -10,7 +10,8 @@
 --
 -- After: the functions run as their owner and return only live, current, public-tier rows, so the shelf needs no key. A
 -- price, price range, old price or stock flag is returned only inside the same 7 days; past that the item stays and the
--- figure is null. Each item says when it was read. Provenance is cut to the item's own page. Arguments do not change.
+-- figure is null. Each item says when it was read. structured_data is cut to the fields a shelf shows (it also holds
+-- price notes, priced variants and the reader's working notes), provenance to the item's own page. Arguments do not change.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -39,10 +40,7 @@ CREATE OR REPLACE FUNCTION public.mag_shop_products(
 RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $function$
   WITH shelf AS (
     SELECT cp.id, cp.name, cp.description, cp.currency, cp.media, cp.observed_at, cp.provenance->>'url' AS url,
-           CASE WHEN fresh.ok THEN cp.price END AS price,
-           CASE WHEN fresh.ok OR jsonb_typeof(cp.structured_data) IS DISTINCT FROM 'object' THEN cp.structured_data
-                ELSE cp.structured_data - ARRAY['price_min', 'price_max', 'compare_at_price', 'available', 'availability']
-           END AS structured_data,
+           CASE WHEN fresh.ok THEN cp.price END AS price, fresh.ok AS is_fresh, cp.structured_data AS facts,
            (cp.media IS NOT NULL AND cp.media <> '{}'::jsonb AND cp.media <> '[]'::jsonb) AS has_media
       FROM concierge_products cp
      CROSS JOIN LATERAL (SELECT coalesce(cp.observed_at >= now() - interval '7 days', false) AS ok) fresh
@@ -58,7 +56,11 @@ RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', '
     'total', (SELECT count(*) FROM filtered),
     'products', coalesce((
       SELECT json_agg(json_build_object('id', id, 'name', name, 'description', description, 'price', price,
-               'currency', currency, 'media', media, 'structured_data', structured_data,
+               'currency', currency, 'media', media, 'structured_data',
+               (SELECT coalesce(jsonb_object_agg(f.key, f.value), '{}'::jsonb)
+                  FROM jsonb_each(CASE WHEN jsonb_typeof(facts) = 'object' THEN facts ELSE '{}'::jsonb END) f
+                 WHERE f.key IN ('product_type', 'brand', 'vendor', 'colors', 'variant_count')
+                    OR (is_fresh AND f.key IN ('price_min', 'price_max', 'compare_at_price', 'available', 'availability'))),
                'provenance', json_build_object('url', url), 'observed_at', observed_at))
         FROM (SELECT * FROM filtered
                ORDER BY CASE WHEN p_order = 'name' THEN name END ASC,
@@ -88,7 +90,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
 $function$;
 
 COMMENT ON FUNCTION public.mag_shop_products(uuid, text, text, boolean, integer, integer, text) IS
-  'A shop''s public shelf for any caller. Price, range, old price and stock only when the item was read in the last 7 days (the window concierge_product_bindable sells inside).';
+  'A shop''s public shelf for any caller. Price, range, old price and stock only when the item was read in the last 7 days (the window concierge_product_bindable sells inside). structured_data carries the shelf''s own fields only.';
 COMMENT ON FUNCTION public.mag_shop_types(uuid) IS 'Product types on a shop''s public shelf with their counts, for any caller.';
 COMMENT ON FUNCTION public.mag_shop_directory() IS 'Shops with a public shelf and how many items each holds, for any caller.';
 GRANT EXECUTE ON FUNCTION public.mag_shop_products(uuid, text, text, boolean, integer, integer, text),
