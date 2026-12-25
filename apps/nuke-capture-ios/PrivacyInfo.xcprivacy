@@ -23,9 +23,13 @@
                             pass (app_events), sharing accounts only.
     • Product Interaction — signed-in Explore views, opens and choices used
                             for the person's private activity and Browse.
+    • Search History      — a name typed to find a person or a technician is
+                            part of the request's address (ProfileTab,
+                            JobReaders), which the database host logs.
+    • Purchase History    — an invoice paid from a job: the amount, the time
+                            and the payer's account (JobPayment).
 
-  Turning on Config.enableMemberMessages adds Emails or Text Messages;
-  Config.enablePaperworkScan adds Purchase History.
+  Turning on Config.enableMemberMessages adds Emails or Text Messages.
 
   All collection is linked to the user's identity (it lands in their own
   account). Product Interaction also supports Product Personalization.
@@ -158,6 +162,30 @@
         <dict>
             <key>NSPrivacyCollectedDataType</key>
             <string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeSearchHistory</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypePurchaseHistory</string>
             <key>NSPrivacyCollectedDataTypeLinked</key>
             <true/>
             <key>NSPrivacyCollectedDataTypeTracking</key>
