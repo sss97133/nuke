@@ -859,27 +859,10 @@ enum AccountFailure {
 /// working network), which sent the reader to the wrong cause.
 enum ReadFailure {
     nonisolated static func text(_ error: Error, fallback: String? = nil) -> String {
-        if let u = error as? URLError {
-            switch u.code {
-            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
-                return "No network connection."
-            case .timedOut:
-                return "The server did not answer in time."
-            default:
-                return fallback ?? "The request failed (\(u.code.rawValue))."
-            }
-        }
-        if SupabaseService.isAuthFailure(error) { return "The server refused this sign-in. Sign in again." }
-        if let e = error as? HTTPError {
-            return e.response.statusCode >= 500
-                ? "The server failed to answer (HTTP \(e.response.statusCode)). Retry usually works."
-                : "The server refused the read (HTTP \(e.response.statusCode))."
-        }
-        if let e = error as? PostgrestError, e.code == "57014" {
-            return "The database ran out of time on this read."
-        }
-        if error is DecodingError { return "This needs a newer version of the app." }
-        return fallback ?? "The read failed: \(error.localizedDescription)"
+        if isOffline(error) { return "No network connection." }
+        let named = (error as? URLError)?.code == .timedOut || (error as? PostgrestError)?.code == "57014"
+            || error is HTTPError || error is DecodingError || SupabaseService.isAuthFailure(error)
+        return named ? plain(error) : fallback ?? plain(error)
     }
 }
 
