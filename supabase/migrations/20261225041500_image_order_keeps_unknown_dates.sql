@@ -7,6 +7,8 @@
 --
 -- Both are service_role only, and no job calls them (checked 2026-12-24). CREATE OR REPLACE keeps their grants.
 --
+-- guardrail-allow(testimony-write): fix_vehicle_images_for_vehicle: existing repair function, redefined with its own position and is_primary updates; the only change removes its write to taken_at
+--
 -- Undo: supabase/sql/revert_20261225041500_image_order_keeps_unknown_dates.sql
 -- Contract: supabase/sql/test_image_order_keeps_unknown_dates.sql
 
