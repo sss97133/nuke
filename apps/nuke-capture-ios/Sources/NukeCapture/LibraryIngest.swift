@@ -107,16 +107,20 @@ final class LibraryIngest: ObservableObject {
     /// Full processing (EXIF + content phash + T0 verdict). Two sub-passes: a bounded
     /// head re-scan so NEW arrivals get phash/classify without a whole re-walk, then
     /// the deep backlog resumed from the cursor. Hosted by the BGProcessingTask.
-    func runBackfillBatch(budget: Int = 4000) async {
+    /// `timeLimit` stops new reads from starting; one already running finishes (an iCloud original: 90 s at
+    /// most). Returns false when the limit ended it with work left.
+    @discardableResult
+    func runBackfillBatch(budget: Int = 4000, timeLimit: TimeInterval? = nil) async -> Bool {
+        let deadline = timeLimit.map { Date().addingTimeInterval($0) } ?? .distantFuture
         // Human groups are the first context for the independent local pass. The
         // existing power/Wi-Fi background job hosts it; no paid inference is added.
         await LibraryStore.shared.refreshAlbums()
         // The charging job may bring an optimized-away original down from iCloud; with the app
         // open, only what is on the phone is read.
         await runAlbumReview(budget: min(budget, 256),
-                             allowNetwork: UIApplication.shared.applicationState == .background)
+                             allowNetwork: UIApplication.shared.applicationState == .background, deadline: deadline)
         let total = LibraryStore.shared.count
-        guard total > 0 else { return }
+        guard total > 0 else { return true }
         // Deletions shift the frontier ABOVE the position cursor, so a shrunk library
         // means the cursor is stale and could skip a band — reset and re-walk from the
         // top (the skip-set keeps the already-done prefix cheap). Additions only grow
@@ -127,15 +131,16 @@ final class LibraryIngest: ObservableObject {
         }
         // New arrivals at the top: full-process the newest window (mostly skip-set hits
         // once steady) so recent days get their phash + vehicle counts.
-        await walk(startIndex: 0, positionEnd: min(512, total), workBudget: min(budget, 512), advanceCursor: false, mode: .full)
+        await walk(startIndex: 0, positionEnd: min(512, total), workBudget: min(budget, 512), advanceCursor: false, mode: .full, deadline: deadline)
         // Resume the deep backlog from the cursor.
         let start = min(max(0, cursor), total)
         if start >= total {
             backlogComplete = true
             UserDefaults.standard.set(true, forKey: completeKey)
-            return
+            return Date() < deadline
         }
-        await walk(startIndex: start, positionEnd: total, workBudget: budget, advanceCursor: true, mode: .full)
+        await walk(startIndex: start, positionEnd: total, workBudget: budget, advanceCursor: true, mode: .full, deadline: deadline)
+        return Date() < deadline
     }
 
     /// The album review reads originals with accurate OCR, seconds of Neural Engine per photo.
@@ -167,7 +172,8 @@ final class LibraryIngest: ObservableObject {
     /// membership is context, never an inferred vehicle ID. A whole-library pass
     /// prioritizes albums, then visits the remaining visible photos exactly once.
     /// The cursor is only a resume hint; source/method versions govern cache reuse.
-    func runAlbumReview(albumId: String? = nil, budget: Int = 400, allowNetwork: Bool = false) async {
+    func runAlbumReview(albumId: String? = nil, budget: Int = 400, allowNetwork: Bool = false,
+                        deadline: Date = .distantFuture) async {
         guard !running, budget > 0 else { return }
         guard let catalog = LibraryStore.shared.albumCatalog,
               catalog.accessScope == "full" || (catalog.accessScope == "limited" && albumId == nil) else {
@@ -197,7 +203,7 @@ final class LibraryIngest: ObservableObject {
         var pendingReasons: [String: Int] = [:]
         do {
             for step in 0..<photos.count {
-                guard !Task.isCancelled, !SyncEngine.deviceTooHotOrLow else { break }
+                guard !Task.isCancelled, !SyncEngine.deviceTooHotOrLow, Date() < deadline else { break }
                 let index = (start + step) % photos.count
                 let photo = photos[index]
                 let prior = try await Task.detached { try LocalStore.shared.albumImageReview(for: photo, methodVersion: method) }.value
@@ -382,7 +388,8 @@ final class LibraryIngest: ObservableObject {
 
     // MARK: The walk
 
-    private func walk(startIndex: Int, positionEnd: Int, workBudget: Int, advanceCursor: Bool, mode: Mode) async {
+    private func walk(startIndex: Int, positionEnd: Int, workBudget: Int, advanceCursor: Bool, mode: Mode,
+                      deadline: Date = .distantFuture) async {
         guard !running else { return }
         running = true
         defer { running = false }
@@ -396,7 +403,7 @@ final class LibraryIngest: ObservableObject {
         var i = startIndex
         var processed = 0   // assets we actually attempted to load (the budget unit)
 
-        while i < end && processed < workBudget && !Task.isCancelled && !SyncEngine.deviceTooHotOrLow {
+        while i < end && processed < workBudget && !Task.isCancelled && !SyncEngine.deviceTooHotOrLow && Date() < deadline {
             let batchEnd = min(i + batchSize, end)
 
             // Snapshot this batch off the live PHFetchResult (main-actor read).
@@ -424,7 +431,7 @@ final class LibraryIngest: ObservableObject {
 
             // Process the slice in small concurrent lanes for throughput.
             var lo = 0
-            while lo < slice.count && !Task.isCancelled {
+            while lo < slice.count && !Task.isCancelled && Date() < deadline {
                 let group = Array(slice[lo ..< min(lo + lanes, slice.count)])
                 let wrote = await withTaskGroup(of: Bool.self) { g -> Int in
                     for item in group { g.addTask(priority: .utility) { await Self.processOne(item, mode: mode) } }
@@ -440,7 +447,7 @@ final class LibraryIngest: ObservableObject {
             // Advance the cursor ONLY over a fully-scanned batch — never past an
             // asset a budget cutoff or cancellation skipped. Record the library size
             // at advance so a later shrink (deletion) can invalidate the position.
-            if budgetHit || Task.isCancelled { break }
+            if budgetHit || Task.isCancelled || lo < slice.count { break }
             i = batchEnd
             if advanceCursor {
                 cursor = i

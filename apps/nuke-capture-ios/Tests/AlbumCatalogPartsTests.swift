@@ -201,6 +201,90 @@ final class AlbumCatalogPartsTests: XCTestCase {
         XCTAssertTrue(next.payloadJSON.lowercased().contains(first.requestId.lowercased()))
     }
 
+    /// The part of bulk_add_to_image_set that decides: a known request is accepted again, a wrong
+    /// predecessor is answered with the capture the server holds.
+    private final class Server {
+        var current: [String: String] = [:], accepted: [NativeAlbumCaptureRequest] = [], requests = 0
+        func receive(_ request: NativeAlbumCaptureRequest) throws -> NativeAlbumReceipt {
+            requests += 1
+            let id = request.requestId.lowercased()
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(request.payloadJSON.utf8)) as? [String: Any])
+            if !accepted.contains(where: { $0.requestId.lowercased() == id }) {
+                guard (json["previous_capture_id"] as? String)?.lowercased() == current[request.albumId] else {
+                    return NativeAlbumReceipt(status: "predecessor_conflict", current_capture_id: current[request.albumId], current_set_id: "s")
+                }
+                accepted.append(request); current[request.albumId] = id
+            }
+            return NativeAlbumReceipt(status: "retained", image_set_id: "s", capture_id: id, is_current: current[request.albumId] == id)
+        }
+    }
+
+    /// Two copies of one phone's record; `ahead` has delivered an event later than the target `behind` remembers.
+    @MainActor private func adoptLater(_ later: [LocalPhotoAlbum], then: [LocalPhotoAlbum]) async throws -> (Server, LocalStore, Int) {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue), server = Server()
+        try store.recordAlbumCatalog(catalog([album("a", "Start", []), album("b", "Still", [])]))
+        _ = await NativeAlbumCatchUp.run(store: store, userId: "u", budget: 9, isCurrent: { true }, send: server.receive)
+        for index in 1...40 { try store.recordAlbumCatalog(catalog([album("a", "Name \(index)", []), album("b", "Still", [])])) }
+        XCTAssertEqual(try names([XCTUnwrap(store.nextNativeAlbumCapture(userId: "u"))]), ["Name 40"])   // now the target
+        try store.recordAlbumCatalog(catalog(later))
+        let ahead = try DatabaseQueue(); try queue.backup(to: ahead)
+        try await ahead.write { try $0.execute(sql: "UPDATE native_album_account_cursor SET targetRowId=NULL,catalogRowId=(SELECT MAX(rowid)-1 FROM photo_album_catalog)") }
+        let first = await NativeAlbumCatchUp.run(store: try LocalStore(databaseQueue: ahead), userId: "u", budget: 9, isCurrent: { true }, send: server.receive)
+        XCTAssertEqual(first.captured, 1)
+        try store.recordAlbumCatalog(catalog(then))
+        let before = server.requests
+        let outcome = await NativeAlbumCatchUp.run(store: store, userId: "u", budget: 9, isCurrent: { true }, send: server.receive)
+        XCTAssertNil(outcome.error); XCTAssertFalse(outcome.needsReview)
+        XCTAssertNil(try store.nextNativeAlbumCapture(userId: "u"))
+        return (server, store, server.requests - before)
+    }
+
+    @MainActor func testAdoptingACaptureLaterThanTheTargetNeverSendsTheOlderStateOverIt() async throws {
+        let still = album("b", "Still", [])
+        let (server, _, requests) = try await adoptLater([album("a", "Later", []), still], then: [album("a", "Latest", []), still])
+        XCTAssertEqual(try names(server.accepted), ["Start", "Still", "Later", "Latest"])
+        XCTAssertEqual(requests, 2)                                   // the conflict, then the newest state
+    }
+
+    @MainActor func testAdoptingALaterRemovalDoesNotBringTheAlbumBack() async throws {
+        let still = album("b", "Still", [])
+        let (server, _, requests) = try await adoptLater([still], then: [still, album("c", "New", [])])
+        XCTAssertEqual(try names(server.accepted), ["Start", "Still", "Start", "New"])
+        XCTAssertTrue(server.accepted[2].payloadJSON.contains("\"present\":false"))
+        XCTAssertEqual(requests, 2)
+    }
+
+    @MainActor func testEveryAdoptedConflictUsesTheBudget() async throws {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
+        for index in 1...20 { try store.recordAlbumCatalog(catalog([album("a", "Name \(index)", [])])) }
+        // A server that always answers with yet another of this phone's captures.
+        let probe = try DatabaseQueue(); try queue.backup(to: probe)
+        try await probe.write { try $0.execute(sql: "INSERT INTO native_album_account_cursor(userId,catalogRowId) VALUES ('u',0)") }
+        let ids = try send(LocalStore(databaseQueue: probe), "u").map(\.requestId)
+        XCTAssertEqual(ids.count, 20)
+        var requests = 0
+        let outcome = await NativeAlbumCatchUp.run(store: store, userId: "u", budget: 5, isCurrent: { true }) { _ in
+            requests += 1
+            return NativeAlbumReceipt(status: "predecessor_conflict", current_capture_id: ids[requests - 1], current_set_id: "s")
+        }
+        XCTAssertEqual(requests, 5)
+        XCTAssertEqual(outcome.captured, 0); XCTAssertFalse(outcome.needsReview); XCTAssertNil(outcome.error)
+    }
+
+    @MainActor func testARefusalEndsTheRunAndTheSameRequestIsSentNextTime() async throws {
+        struct Refused: Error {}
+        let store = try LocalStore(databaseQueue: DatabaseQueue()), server = Server()
+        try store.recordAlbumCatalog(catalog([album("a", "One", []), album("b", "Two", [])]))
+        var refused: [String] = []
+        let outcome = await NativeAlbumCatchUp.run(store: store, userId: "u", budget: 8, isCurrent: { true }) {
+            refused.append($0.requestId); throw Refused()
+        }
+        XCTAssertTrue(outcome.error is Refused); XCTAssertEqual(refused.count, 1)
+        _ = await NativeAlbumCatchUp.run(store: store, userId: "u", budget: 8, isCurrent: { true }, send: server.receive)
+        XCTAssertEqual(server.accepted.first?.requestId, refused[0])
+        XCTAssertEqual(try names(server.accepted), ["One", "Two"])
+    }
+
     /// A refusal (400) writes nothing; a conflict naming a capture that is not ours writes nothing either.
     func testRefusedOrConflictingRequestKeepsTheCaptureAndIsRetriedWithTheSameId() throws {
         let (queue, path) = try fileQueue()

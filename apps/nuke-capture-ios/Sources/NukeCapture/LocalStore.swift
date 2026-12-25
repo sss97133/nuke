@@ -1021,15 +1021,14 @@ final class LocalStore {
             let visible = Set(albums.map(\.id))
             var states: [(LocalPhotoAlbum, Bool)] = albums.map { ($0, true) }
             for old in known where !visible.contains(old["albumId"]) {
-                let previous = try nativeCapture(from: old, userId: userId)
-                let source = try nativeSourceJSON(previous.payloadJSON)
-                states.append((LocalPhotoAlbum(id: previous.albumId, name: source["name"] as? String,
-                    folderPath: source["folder_path"] as? [String] ?? [], sourceKind: source["source_kind"] as? String ?? "unknown", photos: []), false))
+                states.append((try nativeRemovedAlbum(old, userId: userId), false))
             }
             for (album, present) in states.sorted(by: { $0.0.id < $1.0.id }) {
                 let source = nativeSource(album, present: present)
                 let prior = byId[album.id]
                 if let prior {
+                    // The server already holds a later state of this album (adopted below): never send an older one over it.
+                    if prior["catalogRowId"] as Int64 > rowId { continue }
                     let oldJSON: String = prior["payloadJSON"]
                     if try nativeJSON(nativeSourceJSON(oldJSON)) == nativeJSON(source) { continue }
                 }
@@ -1057,6 +1056,14 @@ final class LocalStore {
         return NativeAlbumEvent(rowId: rowId, accessScope: catalog.accessScope, observedAt: catalog.observedAt, albums: { catalog.albums })
     }
 
+    /// A known album that an event no longer contains, as its last capture described it.
+    private static func nativeRemovedAlbum(_ receipt: Row, userId: String) throws -> LocalPhotoAlbum {
+        let previous = try nativeCapture(from: receipt, userId: userId)
+        let source = try nativeSourceJSON(previous.payloadJSON)
+        return LocalPhotoAlbum(id: previous.albumId, name: source["name"] as? String,
+            folderPath: source["folder_path"] as? [String] ?? [], sourceKind: source["source_kind"] as? String ?? "unknown", photos: [])
+    }
+
     private static func nativeSource(_ album: LocalPhotoAlbum, present: Bool) -> [String: Any] {
         ["local_id": album.id, "name": album.name as Any? ?? NSNull(),
          "folder_path": album.folderPath, "source_kind": album.sourceKind, "present": present,
@@ -1082,7 +1089,7 @@ final class LocalStore {
     /// from there. False means it came from somewhere else and needs review.
     func adoptNativeAlbumCapture(after request: NativeAlbumCaptureRequest, currentCaptureId: String, setId: String) throws -> Bool {
         let found: NativeAlbumCaptureRequest? = try dbQueue.read { db in
-            let receipt = try Row.fetchOne(db, sql: "SELECT catalogRowId,captureId FROM native_album_sync_receipt WHERE userId=? AND albumId=?",
+            let receipt = try Row.fetchOne(db, sql: "SELECT * FROM native_album_sync_receipt WHERE userId=? AND albumId=?",
                                            arguments: [request.userId, request.albumId])
             let events = try Row.fetchAll(db, sql: "SELECT rowid,id FROM photo_album_catalog WHERE rowid>? ORDER BY rowid",
                                           arguments: [receipt?["catalogRowId"] as Int64? ?? 0])
@@ -1090,9 +1097,10 @@ final class LocalStore {
                 Self.nativeRequestId(request.userId + ":" + ($0["id"] as String) + ":" + request.albumId).lowercased() == currentCaptureId.lowercased()
             }) else { return nil }
             let event = try Self.nativeAlbumEvent(match["rowid"], in: db)
-            guard let album = try event.albums().first(where: { $0.id == request.albumId }) else { return nil }
+            let present = try event.albums().first(where: { $0.id == request.albumId })
+            guard let album = try present ?? receipt.map({ try Self.nativeRemovedAlbum($0, userId: request.userId) }) else { return nil }
             return try Self.nativeRequest(db, userId: request.userId, event: event, album: album,
-                                          source: Self.nativeSource(album, present: true), previous: receipt?["captureId"])
+                                          source: Self.nativeSource(album, present: present != nil), previous: receipt?["captureId"])
         }
         guard let found else { return false }
         try acknowledgeNativeAlbumCapture(found, setId: setId, captureId: currentCaptureId)

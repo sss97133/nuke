@@ -501,32 +501,33 @@ struct NukeCaptureApp: App {
         scheduleBackgroundBackfill()
 
         let work = Task { @MainActor in
-            // First, because the drain can use the whole window: both are short and bounded.
-            await LibraryIngest.shared.syncNativeAlbums(budget: 32)
-            await LibraryIngest.shared.compactAlbumHistory(limit: 60, reclaim: true)
-            // BUG #1: the processing task is the real drain organ — it runs
-            // sync() (new on-site photos) AND drainBackfill() (history) until
-            // empty, gated to un-metered Wi-Fi (charging is the requiresExternalPower
-            // half below). Screen-off ingestion lives here.
-            let drained = await SyncEngine.shared.drainUntilEmpty(
-                requireWiFi: Config.backfillRequiresWiFi
-            )
-            // Cheap-local-then-network: index a budgeted slice of the WHOLE library
-            // into the local store (true EXIF → LocalStore) so the day receipt grows
-            // offline. Resumable via its own cursor; this is the deep-backlog organ.
-            await LibraryIngest.shared.runBackfillBatch()
-            // Reverse of runCloudBackfill: push the on-device Apple Vision tags UP to
-            // vehicle_images (exif-uuid bridge). Idempotent; resumes via its own cursor.
-            await LocalTagPush.run()
-            // Then ATTRIBUTE: route the day's freshly-uploaded orphans home
-            // on-device (VIN-match + session inheritance). This is the nightly
-            // charging-window slot — upload, then send photos to their vehicle.
-            // Prioritize this upload backlog. Fresh reads use LibraryIngest's original-byte
-            // reader and are retained for later zero-OCR foreground passes.
-            if !SyncEngine.deviceTooHotOrLow, !Task.isCancelled,
-               !(await BackgroundUploader.shared.drainIdentityFollowups(ocrBudget: 200, background: true)) {
-                await AttributionEngine.shared.run(limit: 500, ocrBudget: 200)
+            // Every step asks first: iOS may have ended the job, or the phone got too hot.
+            @MainActor func mayGoOn() -> Bool { !Task.isCancelled && !SyncEngine.deviceTooHotOrLow }
+            let ingest = LibraryIngest.shared
+            await ingest.compactAlbumHistory(limit: 10)
+            // New photos before the library. BUG #1: this job is the real drain organ: sync() (new on-site
+            // photos) and drainBackfill() (history) until empty, on un-metered Wi-Fi.
+            var drained = false
+            if mayGoOn() {
+                drained = await SyncEngine.shared.drainUntilEmpty(requireWiFi: Config.backfillRequiresWiFi)
             }
+            // Index the library into the local store, resumable by its own cursor. Bounded in time here:
+            // its reads can fill the whole job, and the steps below then never ran.
+            var batchDone = true
+            if mayGoOn() { batchDone = await ingest.runBackfillBatch(timeLimit: 120) }
+            // On-device Vision tags up to vehicle_images (exif-uuid bridge), then the albums.
+            if mayGoOn() { await LocalTagPush.run() }
+            if mayGoOn() { await ingest.syncNativeAlbums(budget: 32) }
+            // Send the day's freshly uploaded photos to their vehicle. The upload backlog has priority; fresh
+            // reads use LibraryIngest's original-byte reader and are kept for later zero-OCR passes.
+            var identityDone = false
+            if mayGoOn() {
+                identityDone = await BackgroundUploader.shared.drainIdentityFollowups(ocrBudget: 200, background: true)
+            }
+            if mayGoOn() { await ingest.compactAlbumHistory(limit: 50, reclaim: true) }
+            if !identityDone, mayGoOn() { await AttributionEngine.shared.run(limit: 500, ocrBudget: 200) }
+            // What the time limit left of the library.
+            if !batchDone, mayGoOn() { await ingest.runBackfillBatch() }
             // Reschedule when work remains — the upload queue still has assets, the
             // drain bailed early (metered link / paused / cancelled), or the
             // local-store backlog isn't fully indexed yet.

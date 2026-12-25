@@ -18,6 +18,7 @@ mkdir -p "$test_dir/Sources/NukeAlbumLedger" "$test_dir/Tests/NukeAlbumLedgerTes
 cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/LocalStore.swift" "$test_dir/Sources/NukeAlbumLedger/"
 cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/SourceInbox.swift" "$test_dir/Sources/NukeAlbumLedger/"
 cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/AlbumCatalogParts.swift" "$test_dir/Sources/NukeAlbumLedger/"
+cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/NativeAlbumCatchUp.swift" "$test_dir/Sources/NukeAlbumLedger/"
 cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/LibraryCandidateDiscovery.swift" "$test_dir/Sources/NukeAlbumLedger/"
 cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/ProfileClock.swift" "$test_dir/Sources/NukeAlbumLedger/"
 cp "$repo_root/apps/nuke-capture-ios/Tests/PhotoAlbumLedgerTests.swift" "$test_dir/Tests/NukeAlbumLedgerTests/"

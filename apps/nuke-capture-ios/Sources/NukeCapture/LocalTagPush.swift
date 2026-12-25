@@ -96,17 +96,6 @@ enum LocalTagPush {
         let p_native_album: AnyJSON
         let p_readings: [NativeAlbumByteWitness]
     }
-    private struct Receipt: Decodable {
-        let status: String
-        let image_set_id: String?
-        let capture_id: String?
-        let current_capture_id: String?
-        let current_set_id: String?
-        let is_current: Bool?
-        let source_count: Int?
-        let linked_count: Int?
-        let unlinked_count: Int?
-    }
 
     static func run(budget: Int = 8) async -> String? {
         guard !running, budget > 0, let userId = SupabaseService.currentUserId else { return nil }
@@ -115,28 +104,12 @@ enum LocalTagPush {
         var captured = 0, linked = 0
         var pendingGroups = Set<String>()
         do {
-            for _ in 0..<budget {
-                guard !Task.isCancelled, SupabaseService.currentUserId == userId else { break }
-                guard let request = try await Task.detached(operation: {
-                    try LocalStore.shared.nextNativeAlbumCapture(userId: userId)
-                }).value else { break }
-                let receipt = try await send(request, readings: [])
-                guard SupabaseService.currentUserId == userId else { break }
-                if receipt.status == "predecessor_conflict", let current = receipt.current_capture_id,
-                   let setId = receipt.current_set_id,
-                   try await Task.detached(operation: {
-                       try LocalStore.shared.adoptNativeAlbumCapture(after: request, currentCaptureId: current, setId: setId)
-                   }).value { continue }
-                guard receipt.status == "retained", receipt.is_current == true,
-                      let setId = receipt.image_set_id, let captureId = receipt.capture_id else {
-                    return "Album sync needs source-lineage review. Your local record is retained."
-                }
-                try await Task.detached {
-                    try LocalStore.shared.acknowledgeNativeAlbumCapture(request, setId: setId, captureId: captureId)
-                }.value
-                captured += 1
-                if (receipt.unlinked_count ?? 0) > 0 { pendingGroups.insert(request.albumId) }
-            }
+            let outcome = await NativeAlbumCatchUp.run(store: .shared, userId: userId, budget: budget,
+                isCurrent: { SupabaseService.currentUserId == userId }, send: { try await send($0, readings: []) })
+            captured = outcome.captured
+            pendingGroups = outcome.pendingGroups
+            if let error = outcome.error { throw error }
+            if outcome.needsReview { return "Album sync needs source-lineage review. Your local record is retained." }
             let method = LibraryIngest.albumMethodVersion
             for _ in 0..<min(4, budget) {
                 guard !Task.isCancelled, SupabaseService.currentUserId == userId else { break }
@@ -167,7 +140,7 @@ enum LocalTagPush {
         }
     }
 
-    private static func send(_ request: NativeAlbumCaptureRequest, readings: [NativeAlbumByteWitness]) async throws -> Receipt {
+    private static func send(_ request: NativeAlbumCaptureRequest, readings: [NativeAlbumByteWitness]) async throws -> NativeAlbumReceipt {
         let source = try JSONDecoder().decode(AnyJSON.self, from: Data(request.payloadJSON.utf8))
         return try await SupabaseService.client.rpc("bulk_add_to_image_set",
             params: Params(p_native_album: source, p_readings: readings)).execute().value
