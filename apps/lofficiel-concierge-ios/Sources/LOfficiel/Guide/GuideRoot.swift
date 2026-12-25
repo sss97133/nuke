@@ -606,7 +606,7 @@ struct GuideDayView: View {
             }
             if let edition = store.edition {
                 HStack {
-                    Text("Selected events · Island time\nChecked " + IslandDay.label(edition.checked,"d MMM yyyy") + (store.checkedOnline ? "" : " · On device"))
+                    Text("Selected events · Island time\nChecked " + IslandDay.label(edition.checked,"d MMM yyyy") + (store.checkedOnline ? "" : " · Saved copy"))
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     DayArrows()
@@ -614,7 +614,7 @@ struct GuideDayView: View {
                 if let story = issue {
                     Button(action:openPhotograph) {
                         VStack(alignment:.leading,spacing:4) {
-                            Text("\(story.photo.story.title) · p. \(story.photo.page) ↗").font(.footnote.weight(.medium))
+                            Text("\(story.photo.story.title) · p. \(story.photo.page)").font(.footnote.weight(.medium))
                             Text("Photography by " + story.photo.story.photographer).font(.caption).foregroundStyle(.secondary)
                         }.frame(minHeight:44)
                     }.buttonStyle(.plain).accessibilityIdentifier("guide.coverStory")

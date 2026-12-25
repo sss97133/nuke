@@ -207,7 +207,7 @@ struct GuideDetail: View {
                 VStack(alignment:.leading,spacing:4) {
                     Text(place.name).font(.body.weight(.semibold))
                     if let address = place.address, let link = Self.addressLink(address) {
-                        Link(address + " ↗",destination:link).font(.subheadline)
+                        Link(address,destination:link).font(.subheadline)
                     } else { Text(place.area).font(.subheadline).foregroundStyle(.secondary) }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
@@ -331,7 +331,7 @@ struct GuideDetail: View {
                 Link(destination:article) {
                     VStack(alignment:.leading,spacing:7) {
                         Eyebrow("From L’Officiel")
-                        Text(title + " ↗").font(.didot(22,relativeTo:.title3)).foregroundStyle(Color.roomInk)
+                        Text(title).font(.didot(22,relativeTo:.title3))
                     }.padding(.vertical,17)
                 }
             }
@@ -346,7 +346,7 @@ struct GuideDetail: View {
                     NavigationLink {
                         GuideDetail(id:next.id)
                     } label: {
-                        Text("Next listing · " + IslandDay.label(next.day,"EEE d MMM") + " →")
+                        Text("Next listing · " + IslandDay.label(next.day,"EEE d MMM"))
                     }.buttonStyle(.glass).padding(.vertical,14)
                 } else {
                     Button("See today’s programme") {
@@ -410,7 +410,7 @@ struct GuideDetail: View {
         }
     }
     private func handle(_ person: GuideProfile) -> some View {
-        Text("@" + person.handle + " ↗").foregroundStyle(.secondary)
+        Text("@" + person.handle).foregroundStyle(.secondary)
     }
 
     private func publicHost(_ host: IslandEdition.PublicHost, reported: Bool) -> some View {
@@ -419,12 +419,12 @@ struct GuideDetail: View {
             Text(host.name).font(.headline)
             if let detail = host.detail { Text(detail).font(.subheadline).lineSpacing(2) }
             if let url = host.profile, let username = host.instagram {
-                Link("Instagram · @" + username + " ↗",destination:url)
+                Link("Instagram · @" + username,destination:url)
                     .font(.subheadline.weight(.medium)).frame(minHeight:44)
                     .accessibilityIdentifier("event.instagram")
             }
             if let url = host.source {
-                Link("Source for this date ↗",destination:url).font(.footnote.weight(.semibold)).frame(minHeight:44)
+                Link("Source for this date",destination:url).font(.footnote.weight(.semibold)).frame(minHeight:44)
             }
         }.padding(.top,16)
     }
@@ -582,7 +582,7 @@ struct EvidenceView: View {
                         if let location = event.locationReference {
                             Divider()
                             Link((event.place.usesOpenStreetMap ? "View map · " : "Address source · ") +
-                                 (location.host ?? "Source") + " ↗",destination:location)
+                                 (location.host ?? "Source"),destination:location)
                                 .font(.subheadline).tint(.primary).accessibilityIdentifier("source.location")
                             if event.place.usesOpenStreetMap {
                                 Link("© OpenStreetMap contributors",destination:URL(string:"https://www.openstreetmap.org/copyright")!)

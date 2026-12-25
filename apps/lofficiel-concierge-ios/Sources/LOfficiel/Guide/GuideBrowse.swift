@@ -110,7 +110,7 @@ struct GuideSearch: View {
                     if let result {
                         if result.incomplete {
                             VStack(alignment:.leading,spacing:8) {
-                                Text(result.savedOn != nil ? "Couldn’t refresh the full index." :
+                                Text(result.savedOn != nil ? "Couldn’t refresh the full list." :
                                      result.pages.isEmpty ? "The archive couldn’t be searched." : "Only part of the archive was searched.")
                                 Button("Try again") { attempt += 1 }.buttonStyle(.bordered)
                             }.font(.subheadline).padding(.vertical,12)
@@ -374,7 +374,7 @@ struct GuidePlans: View {
                         BarryPortrait(image:portrait).frame(width:106)
                         VStack(alignment:.leading,spacing:5) {
                             Text(event.title).font(.didot(34,relativeTo:.title)).tracking(-1)
-                            Text(event.place.name + " · " + event.place.area + " ↗").font(.subheadline.weight(.medium))
+                            Text(event.place.name + " · " + event.place.area).font(.subheadline.weight(.medium))
                             Text("Doors from midnight").font(.subheadline)
                             Text("Set time unconfirmed").font(.subheadline)
                             Text(BarryPortrait.credit).font(.caption2).foregroundStyle(.secondary).padding(.top,3)
