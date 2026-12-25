@@ -6,6 +6,8 @@
 -- FIX. The same condition inside CASE WHEN (...) THEN true ELSE false END. WHERE drops false and unknown alike, so the
 -- rows are the same. The row is still found by the vehicle's id. Settings, volatility and grants stay as they are.
 -- Undo: supabase/sql/revert_20261225011700_profile_read_direct_close_plans_fast.sql
+-- The cost: the old plan could use parts of the OR to drop a lot at its first table. A lot this branch turns down can
+-- now read up to 120 more buffers (about 10 ms, 2 of 6 lots measured).
 -- Contracts: supabase/sql/test_profile_read_direct_close_plans_fast.sql (same profiles), test_replay_reader_gaps.sql (body, undo)
 BEGIN;
 SET LOCAL lock_timeout = '5s';
