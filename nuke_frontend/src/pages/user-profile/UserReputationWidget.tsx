@@ -5,7 +5,7 @@ import { CollapsibleWidget } from '../../components/ui/CollapsibleWidget';
 interface ScoreConfig {
   label: string;
   key: string;
-  /** `failed` names the lists whose read failed: a score built on one is unknown, not low. */
+  /** `failed` names the lists whose read failed or has not answered: a score built on one is unknown, not low. */
   getValue: (profile: any, stats: any, failed: string[]) => number | null;
   maxValue: number;
 }
@@ -21,7 +21,7 @@ const SCORES: ScoreConfig[] = [
     label: 'Contributions',
     key: 'contributions',
     getValue: (_p, s, failed) => {
-      if (failed.includes('listings') || failed.includes('bids')) return null;
+      if (['listings', 'bids', 'comments'].some((r) => failed.includes(r))) return null;
       const c = (s?.total_comments || 0) + (s?.total_listings || 0) + (s?.total_bids || 0);
       return c > 0 ? Math.min(100, c) : null;
     },
@@ -46,7 +46,8 @@ const SCORES: ScoreConfig[] = [
       if (failed.includes('bids') || failed.includes('auction_wins')) return null;
       const wins = s?.total_auction_wins || 0;
       const bids = s?.total_bids || 0;
-      if (bids === 0) return null;
+      // More wins than captured bids means the bid record is incomplete, not a rate above 100%.
+      if (bids === 0 || wins > bids) return null;
       return Math.round((wins / bids) * 100);
     },
     maxValue: 100,
@@ -61,7 +62,8 @@ const SCORES: ScoreConfig[] = [
 
 const UserReputationWidget: React.FC = () => {
   const { profile, stats, comprehensiveData } = useUserProfile();
-  const failed: string[] = comprehensiveData?.reads_failed ?? [];
+  const failed: string[] = [...(comprehensiveData?.reads_failed ?? []), ...(comprehensiveData?.reads_pending ?? [])];
+  const successRate = SCORES.find((s) => s.key === 'auction-success')!.getValue(profile, stats, failed);
 
   const hasAnyScore = SCORES.some((s) => s.getValue(profile, stats, failed) != null);
   if (!hasAnyScore) return null;
@@ -71,11 +73,7 @@ const UserReputationWidget: React.FC = () => {
       className="up-reputation"
       data-reputation-score={profile?.reputation_score ?? undefined}
       data-verification-level={profile?.verification_status ?? undefined}
-      data-auction-success-rate={
-        stats && stats.total_bids > 0 && !failed.includes('auction_wins')
-          ? Math.round(((stats.total_auction_wins || 0) / stats.total_bids) * 100)
-          : undefined
-      }
+      data-auction-success-rate={successRate ?? undefined}
     >
       <CollapsibleWidget variant="profile" title="Reputation Scores">
         {SCORES.map((score) => {

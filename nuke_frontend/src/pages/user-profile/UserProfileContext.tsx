@@ -169,16 +169,18 @@ export const UserProfileProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setPhotoLibraryError(null);
     try {
       if (externalIdentityId) {
-        // External identity (unclaimed BaT user)
-        const data = await getPublicProfileByExternalIdentity(externalIdentityId);
-        if (loadingForUidRef.current !== loadKey) return;
-        if (data) {
-          setProfile(data.profile as any);
-          setStats(data.stats);
-          setComprehensiveData(data as any);
-          buildEventsFromComprehensive(data as any);
-        }
-        setLoading(false);
+        // External identity (unclaimed auction-house member): paint on the identity, then as each read lands.
+        const show = (data: Awaited<ReturnType<typeof getPublicProfileByExternalIdentity>>) => {
+          if (loadingForUidRef.current !== loadKey) return;
+          if (data) {
+            setProfile(data.profile as any);
+            setStats(data.stats);
+            setComprehensiveData(data as any);
+            buildEventsFromComprehensive(data as any);
+          }
+          setLoading(false);
+        };
+        show(await getPublicProfileByExternalIdentity(externalIdentityId, show));
         return;
       }
 

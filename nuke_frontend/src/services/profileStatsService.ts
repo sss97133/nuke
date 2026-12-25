@@ -31,8 +31,18 @@ export interface UserProfileData {
   success_stories: any[];
   comments_of_note: any[];
   /** Lists that are empty because their read failed. The page says so instead of showing none. */
-  reads_failed: Array<'listings' | 'bids' | 'auction_wins'>;
+  reads_failed: ProfileRead[];
+  /** Reads that have not answered yet; their lists are empty and their totals are not zero. */
+  reads_pending?: ProfileRead[];
+  /** Lists cut at the page limit: the total is at least this many, not exactly this many. */
+  reads_capped?: ProfileRead[];
+  /** The house an unclaimed member belongs to. */
+  platform?: string | null;
 }
+
+export type ProfileRead = 'listings' | 'comments' | 'bids' | 'auction_wins' | 'first_activity';
+
+const PAGE = 100;
 
 export interface SellerVehicleRecord {
   vehicle_id: string;
@@ -119,13 +129,12 @@ export async function getUserProfileData(userId: string): Promise<UserProfileDat
             .order('auction_end_date', { ascending: false, nullsFirst: false })
             .limit(100)
         : EMPTY,
-      // Bids (BaT listings where user is buyer)
+      // Bids (auctions on any house where the user is the buyer)
       identityIds.length > 0
         ? supabase
             .from('vehicle_events')
             .select(`*, ${VEHICLE_EMBED}`)
             .in('buyer_external_identity_id', identityIds)
-            .eq('source_platform', 'bat')
             .order('ended_at', { ascending: false })
             .limit(100)
         : EMPTY,
@@ -142,7 +151,7 @@ export async function getUserProfileData(userId: string): Promise<UserProfileDat
         .select(`*, ${VEHICLE_EMBED}`)
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
-        .limit(100),
+        .limit(PAGE + 1),
       // Auction wins
       identityIds.length > 0
         ? supabase
@@ -150,9 +159,8 @@ export async function getUserProfileData(userId: string): Promise<UserProfileDat
             .select(`*, ${VEHICLE_EMBED}`)
             .in('buyer_external_identity_id', identityIds)
             .eq('event_status', 'sold')
-            .eq('source_platform', 'bat')
             .order('ended_at', { ascending: false })
-            .limit(50)
+            .limit(PAGE + 1)
         : EMPTY,
       // profile_stats — garage-wide counts refreshed by recompute_profile_stats.
       supabase
@@ -172,12 +180,12 @@ export async function getUserProfileData(userId: string): Promise<UserProfileDat
   // header COMMENTS door (reads c.comment_text, c.posted_at, c.auction?.vehicle)
   // renders unchanged: alias created_at→posted_at and lift the embedded vehicle
   // under `auction.vehicle`.
-  const platformComments = (auctionCommentsRes.data || []).map((c: any) => ({
+  const platformComments = (auctionCommentsRes.data || []).slice(0, PAGE).map((c: any) => ({
     ...c,
     posted_at: c.created_at,
     auction: { vehicle: c.vehicle },
   }));
-  const auctionWins = auctionWinsRes.data;
+  const auctionWins = auctionWinsRes.data?.slice(0, PAGE);
   const profileStatsRow = (profileStatsRes as any)?.data ?? null;
 
   // Calculate stats.
@@ -206,16 +214,24 @@ export async function getUserProfileData(userId: string): Promise<UserProfileDat
     auction_wins: auctionWins || [],
     reads_failed: [...('error' in batBidsRes && batBidsRes.error ? ['bids' as const] : []),
       ...('error' in auctionWinsRes && auctionWinsRes.error ? ['auction_wins' as const] : [])],
+    reads_capped: [...((auctionCommentsRes.data?.length ?? 0) > PAGE ? ['comments' as const] : []),
+      ...((auctionWinsRes.data?.length ?? 0) > PAGE ? ['auction_wins' as const] : [])],
     success_stories: [],
     comments_of_note: [],
   };
 }
 
 /**
- * Get public profile data by external identity (for unclaimed BaT users)
- * Shows their activity even if they haven't claimed their identity yet
+ * Get public profile data by external identity (for unclaimed auction-house members)
+ * Shows their activity even if they haven't claimed their identity yet.
+ *
+ * The five activity reads run side by side. `onPartial` is called once the identity is known and again as
+ * each read answers, so a slow read holds back only its own section. The returned value is the last one.
  */
-export async function getPublicProfileByExternalIdentity(externalIdentityId: string): Promise<UserProfileData | null> {
+export async function getPublicProfileByExternalIdentity(
+  externalIdentityId: string,
+  onPartial?: (data: UserProfileData) => void,
+): Promise<UserProfileData | null> {
   // Get the external identity
   const { data: externalIdentity, error: identityError } = await supabase
     .from('external_identities')
@@ -230,94 +246,104 @@ export async function getPublicProfileByExternalIdentity(externalIdentityId: str
     return getUserProfileData(externalIdentity.claimed_by_user_id);
   }
 
-  // Create a synthetic profile for display
-  const syntheticProfile = {
-    id: `external-${externalIdentity.id}`,
-    username: externalIdentity.handle,
-    full_name: externalIdentity.display_name || externalIdentity.handle,
-    avatar_url: null,
-    bio: null,
-    location: null,
-    created_at: externalIdentity.created_at ?? null,
-    member_since: null as string | null,
+  const lists = { listings: [] as any[], comments: [] as any[], bids: [] as any[], auction_wins: [] as any[] };
+  const pending = new Set<ProfileRead>(['listings', 'comments', 'bids', 'auction_wins', 'first_activity']);
+  const failed = new Set<ProfileRead>();
+  const capped = new Set<ProfileRead>();
+  let bidCount: number | null = null;
+  let memberSince: string | null = null;
+
+  const snapshot = (): UserProfileData => ({
+    // A synthetic profile for display
+    profile: {
+      id: `external-${externalIdentity.id}`,
+      username: externalIdentity.handle,
+      full_name: externalIdentity.display_name || externalIdentity.handle,
+      avatar_url: null,
+      bio: null,
+      location: null,
+      created_at: externalIdentity.created_at ?? null,
+      member_since: memberSince,
+    },
+    stats: {
+      total_listings: lists.listings.length,
+      total_bids: bidCount ?? lists.bids.length,
+      total_comments: lists.comments.length,
+      total_auction_wins: lists.auction_wins.length,
+      total_success_stories: 0,
+      member_since: memberSince,
+    },
+    ...lists,
+    reads_failed: [...failed],
+    reads_pending: [...pending],
+    reads_capped: [...capped],
+    platform: externalIdentity.platform,
+    success_stories: [],
+    comments_of_note: [],
+  });
+
+  const read = async (name: ProfileRead, query: PromiseLike<{ data: any; error: any; count?: number | null }>, land: (rows: any[], count: number | null) => void) => {
+    try {
+      const { data, error, count } = await query;
+      if (error) throw error;
+      land(data || [], count ?? null);
+    } catch (err) {
+      console.warn(`[profileStats] ${name} read failed:`, err);
+      failed.add(name);
+    }
+    pending.delete(name);
+    onPartial?.(snapshot());
+  };
+  // The lists read one row past the page, which tells "100" from "100 or more" without a count.
+  const page = (name: keyof typeof lists) => (rows: any[]) => {
+    if (rows.length > PAGE) capped.add(name);
+    lists[name] = rows.slice(0, PAGE);
   };
 
-  // Get listings where this identity is seller
-  const { data: listings, error: listingsError } = await supabase
+  // An identity belongs to one house. Naming it keeps these reads in idx_vehicle_events_{seller,buyer}_platform_ended
+  // order, so they stop at the page instead of reading and sorting every event the member has.
+  const events = (side: 'seller_external_identity_id' | 'buyer_external_identity_id') => supabase
     .from('vehicle_events')
     .select(`
       *,
       vehicle:vehicles(${PROFILE_VEHICLE_COLUMNS})
     `)
-    .eq('seller_external_identity_id', externalIdentity.id)
-    .eq('source_platform', 'bat')
-    .order('ended_at', { ascending: false })
-    .limit(100);
+    .eq(side, externalIdentity.id)
+    .eq('source_platform', externalIdentity.platform);
 
-  // Read the canonical author relation once (external_identity_id: canonical,
-  // indexed, 99.9% filled; the retired twin stays NULL on rows since 2026-03).
-  const { data: auctionComments, error: commentsError } = await supabase
-    .from('auction_comments')
-    .select(`
+  onPartial?.(snapshot());
+  await Promise.all([
+    read('listings', events('seller_external_identity_id')
+      .order('ended_at', { ascending: false }).limit(PAGE + 1), page('listings')),
+    read('auction_wins', events('buyer_external_identity_id').eq('event_status', 'sold')
+      .order('ended_at', { ascending: false }).limit(PAGE + 1), page('auction_wins')),
+    // Read the canonical author relation once (external_identity_id: canonical,
+    // indexed, 99.9% filled; the retired twin stays NULL on rows since 2026-03).
+    read('comments', supabase
+      .from('auction_comments')
+      .select(`
       *,
       auction:auction_events_canonical(*, vehicle:vehicles(${PROFILE_VEHICLE_COLUMNS}))
     ,canonical:auction_events_canonical(id)`).or('auction_event_id.is.null,canonical.not.is.null')
-    .eq('external_identity_id', externalIdentity.id)
-    .is('bid_amount', null)
-    .order('posted_at', { ascending: false })
-    .limit(100);
-  if (commentsError) throw commentsError;
-  const [bidRead, firstActivityRead] = await Promise.all([
-    supabase.from('auction_comments')
+      .eq('external_identity_id', externalIdentity.id)
+      .is('bid_amount', null)
+      .order('posted_at', { ascending: false })
+      .limit(PAGE + 1),
+      // Preserve the existing BaT source-link shape without duplicating comments.
+      (rows) => page('comments')(rows.map(comment => comment.platform === 'bat'
+        ? { ...comment, listing: comment.auction }
+        : comment))),
+    read('bids', supabase.from('auction_comments')
       .select(`id, vehicle_id, auction_event_id, bid_amount, posted_at, auction:auction_events_canonical(*, vehicle:vehicles(${PROFILE_VEHICLE_COLUMNS})),canonical:auction_events_canonical(id)`, { count: 'exact' }).or('auction_event_id.is.null,canonical.not.is.null')
       .eq('external_identity_id', externalIdentity.id).not('bid_amount', 'is', null)
-      .order('posted_at', { ascending: false }).limit(100),
-    supabase.from('auction_comments').select('posted_at,canonical:auction_events_canonical(id)').or('auction_event_id.is.null,canonical.not.is.null')
+      .order('posted_at', { ascending: false }).limit(PAGE),
+      (rows, count) => { lists.bids = rows; bidCount = count; }),
+    read('first_activity', supabase.from('auction_comments').select('posted_at,canonical:auction_events_canonical(id)').or('auction_event_id.is.null,canonical.not.is.null')
       .eq('external_identity_id', externalIdentity.id).not('posted_at', 'is', null)
       .order('posted_at', { ascending: true }).limit(1),
+      (rows) => { memberSince = rows[0]?.posted_at ?? null; }),
   ]);
-  if (bidRead.error) throw bidRead.error;
-  if (firstActivityRead.error) throw firstActivityRead.error;
-  syntheticProfile.member_since = firstActivityRead.data?.[0]?.posted_at ?? null;
-  // Preserve the existing BaT source-link shape without duplicating comments.
-  const comments = (auctionComments || []).map(comment => comment.platform === 'bat'
-    ? { ...comment, listing: comment.auction }
-    : comment);
-
-  // Get auction wins
-  const { data: auctionWins, error: winsError } = await supabase
-    .from('vehicle_events')
-    .select(`
-      *,
-      vehicle:vehicles(${PROFILE_VEHICLE_COLUMNS})
-    `)
-    .eq('buyer_external_identity_id', externalIdentity.id)
-    .eq('event_status', 'sold')
-    .eq('source_platform', 'bat')
-    .order('ended_at', { ascending: false })
-    .limit(50);
-
-  // Calculate stats
-  const stats: ProfileStats = {
-    total_listings: listings?.length || 0,
-    total_bids: bidRead.count ?? bidRead.data?.length ?? 0,
-    total_comments: comments.length,
-    total_auction_wins: auctionWins?.length || 0,
-    total_success_stories: 0,
-    member_since: syntheticProfile.member_since,
-  };
-
-  return {
-    profile: syntheticProfile,
-    stats,
-    listings: listings || [],
-    bids: bidRead.data || [],
-    comments,
-    auction_wins: auctionWins || [],
-    reads_failed: [...(listingsError ? ['listings' as const] : []), ...(winsError ? ['auction_wins' as const] : [])],
-    success_stories: [],
-    comments_of_note: [],
-  };
+  return snapshot();
 }
 
 /**
@@ -337,7 +363,7 @@ export async function getOrganizationProfileData(orgId: string, preloaded?: { id
     organization = data;
   }
 
-  // Get listings (vehicle_events for BaT + auction events)
+  // Get listings (vehicle_events + auction events)
   const { data: batEvents } = await supabase
     .from('vehicle_events')
     .select(`
@@ -345,7 +371,6 @@ export async function getOrganizationProfileData(orgId: string, preloaded?: { id
       vehicle:vehicles(${PROFILE_VEHICLE_COLUMNS})
     `)
     .eq('source_organization_id', orgId)
-    .eq('source_platform', 'bat')
     .order('ended_at', { ascending: false })
     .limit(100);
 
@@ -425,7 +450,7 @@ export async function getOrganizationProfileData(orgId: string, preloaded?: { id
     const identityIds = externalIdentities?.map(ei => ei.id) || [];
     
     if (identityIds.length > 0) {
-      // ghost-ref 2026-07-12: bat_comments does not exist — repointed to unified auction_comments (platform='bat'); see docs/ledger/FINISH_ROADMAP.md
+      // ghost-ref 2026-07-12: bat_comments does not exist — repointed to unified auction_comments; see docs/ledger/FINISH_ROADMAP.md
       const { data: batComments } = await supabase
         .from('auction_comments')
         .select(`
@@ -437,7 +462,6 @@ export async function getOrganizationProfileData(orgId: string, preloaded?: { id
         // by idx_auction_comments_external_identity (#680). The retired twin
         // author_external_identity_id is NULL on every row since 2026-03.
         .in('external_identity_id', identityIds)
-        .eq('platform', 'bat')
         .order('posted_at', { ascending: false })
         .limit(100);
 
@@ -454,7 +478,6 @@ export async function getOrganizationProfileData(orgId: string, preloaded?: { id
     `)
     .eq('source_organization_id', orgId)
     .eq('event_status', 'sold')
-    .eq('source_platform', 'bat')
     .order('ended_at', { ascending: false })
     .limit(50);
 
@@ -480,7 +503,7 @@ export async function getOrganizationProfileData(orgId: string, preloaded?: { id
     const trackRecordVehicles: SellerVehicleRecord[] = [];
     const rawRows: Array<{ vehicle_id: string; relationship_type: string; vehicle: any }> = [];
     let offset = 0;
-    const PAGE = 500;
+    const BATCH = 500;
 
     while (offset < 5000) { // Safety cap
       const { data: batch, error: batchErr } = await supabase
@@ -492,7 +515,7 @@ export async function getOrganizationProfileData(orgId: string, preloaded?: { id
         `)
         .eq('organization_id', orgId)
         .in('relationship_type', SELLER_TYPES)
-        .range(offset, offset + PAGE - 1);
+        .range(offset, offset + BATCH - 1);
 
       if (batchErr || !batch || batch.length === 0) break;
 
@@ -502,8 +525,8 @@ export async function getOrganizationProfileData(orgId: string, preloaded?: { id
         rawRows.push({ vehicle_id: v.id, relationship_type: row.relationship_type || 'sold_by', vehicle: v });
       }
 
-      if (batch.length < PAGE) break;
-      offset += PAGE;
+      if (batch.length < BATCH) break;
+      offset += BATCH;
     }
 
     // Relationship type priority: specific roles beat generic

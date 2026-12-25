@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { useUserProfile } from './UserProfileContext';
+import { publicSourceName } from '../../lib/publicCopy';
+import type { ProfileRead } from '../../services/profileStatsService';
 
 /**
  * UserHeader -- Sticky header bar showing user identity and stats.
@@ -56,6 +58,11 @@ const UserHeader: React.FC = () => {
   // External bid events come from the canonical auction log. Claimed-account
   // purchase records remain distinct and are not labeled as bid events.
   const auctionsWon = stats?.total_auction_wins ?? 0;
+  const pending = (read: ProfileRead) => comprehensiveData?.reads_pending?.includes(read) ?? false;
+  /** A list cut at the page limit is "100+", never "100". */
+  const total = (read: ProfileRead, n: number) => `${n}${comprehensiveData?.reads_capped?.includes(read) ? '+' : ''}`;
+  const house = houseName(comprehensiveData?.platform);
+  const listingLabel = `${house.toUpperCase()} LISTING RECORDS`.trim();
   // IMAGES is intentionally NOT shown here: profile_stats.total_images is a
   // stale cron snapshot (23,376 vs 22,728 live) and RECENT PHOTOS already shows
   // the live count — two image totals on one page is a contradiction.
@@ -123,6 +130,7 @@ const UserHeader: React.FC = () => {
             {recordedVehicles}
           </button>
         )}
+        {pending('listings') && <PendingPill label={listingLabel} />}
         {totalListings > 0 && (
           <button
             type="button"
@@ -130,15 +138,17 @@ const UserHeader: React.FC = () => {
             aria-expanded={openDoor === 'listings'}
             onClick={() => toggleDoor('listings')}
           >
-            <span className="up-stat-pill__label">BAT LISTING RECORDS</span>
-            {totalListings}
+            <span className="up-stat-pill__label">{listingLabel}</span>
+            {total('listings', totalListings)}
           </button>
         )}
+        {pending('bids') && <PendingPill label="CAPTURED BIDS" />}
         {isExternalIdentity && (stats?.total_bids ?? 0) > 0 && (
           <button type="button" className="up-stat-pill up-stat-pill--door" aria-expanded={openDoor === 'bids'} onClick={() => toggleDoor('bids')}>
             <span className="up-stat-pill__label">CAPTURED BIDS</span>{stats?.total_bids}
           </button>
         )}
+        {pending('comments') && <PendingPill label="COMMENTS" />}
         {totalComments > 0 && (
           <button
             type="button"
@@ -147,13 +157,14 @@ const UserHeader: React.FC = () => {
             onClick={() => toggleDoor('comments')}
           >
             <span className="up-stat-pill__label">COMMENTS</span>
-            {totalComments}
+            {total('comments', totalComments)}
           </button>
         )}
+        {pending('auction_wins') && <PendingPill label="AUCTIONS WON" />}
         {auctionsWon > 0 && (
           <span className="up-stat-pill">
             <span className="up-stat-pill__label">AUCTIONS WON</span>
-            {auctionsWon}
+            {total('auction_wins', auctionsWon)}
           </span>
         )}
         <FailedReads failed={comprehensiveData?.reads_failed} />
@@ -182,6 +193,7 @@ const UserHeader: React.FC = () => {
           listings={comprehensiveData?.listings || []}
           comments={comprehensiveData?.comments || []}
           bids={comprehensiveData?.bids || []}
+          house={house}
           onClose={() => setOpenDoor(null)}
         />
       )}
@@ -197,11 +209,25 @@ const UserHeader: React.FC = () => {
 // ---------------------------------------------------------------------------
 
 /** Says a list could not be read, so a missing count is not taken for none. Nothing when every read worked. */
-const FAILED_READ_LABEL = { listings: 'listing', bids: 'bid', auction_wins: 'auction-win' };
-export const FailedReads: React.FC<{ failed?: Array<keyof typeof FAILED_READ_LABEL> }> = ({ failed }) => {
+const FAILED_READ_LABEL: Record<ProfileRead, string> = {
+  listings: 'listing', comments: 'comment', bids: 'bid', auction_wins: 'auction-win', first_activity: 'first-activity',
+};
+export const FailedReads: React.FC<{ failed?: ProfileRead[] }> = ({ failed }) => {
   if (!failed?.length) return null;
   const what = failed.map((f) => FAILED_READ_LABEL[f]).join(' and ');
   return <p role="status" className="up-header__meta">{what[0].toUpperCase() + what.slice(1)} records could not load. Totals are unknown.</p>;
+};
+
+const PendingPill: React.FC<{ label: string }> = ({ label }) => (
+  <span className="up-stat-pill" aria-busy="true"><span className="up-stat-pill__label">{label}</span>LOADING</span>
+);
+
+/** The member's own house, or '' for one without a public name. A claimed account carries no house: its listing
+ *  records come from the BaT table. */
+const houseName = (platform?: string | null): string => {
+  if (!platform || platform === 'bat') return 'BaT';
+  const name = publicSourceName(platform);
+  return name === publicSourceName(null) ? '' : name;
 };
 
 const vehLabel = (v: any): string =>
@@ -221,12 +247,13 @@ const StatDoorPanel: React.FC<{
   listings: any[];
   comments: any[];
   bids: any[];
+  house: string;
   onClose: () => void;
-}> = ({ door, recordedVehicles, listings, comments, bids, onClose }) => {
+}> = ({ door, recordedVehicles, listings, comments, bids, house, onClose }) => {
   const title =
     door === 'worked' ? `RECORDED VEHICLES · ${recordedVehicles ?? 0}`
-      : door === 'listings' ? `BAT LISTING RECORDS · ${listings.length} LOADED`
-        : door === 'bids' ? `CAPTURED BIDS · ${bids.length} LOADED` : `COMMENTS · ${comments.length}`;
+      : door === 'listings' ? `${house.toUpperCase()} LISTING RECORDS · ${listings.length} LOADED`.trim()
+        : door === 'bids' ? `CAPTURED BIDS · ${bids.length} LOADED` : `COMMENTS · ${comments.length} LOADED`;
 
   return (
     <div className="up-stat-door" role="region" aria-label={title}>
@@ -251,7 +278,7 @@ const StatDoorPanel: React.FC<{
 
       {door === 'listings' && (
         <div className="up-stat-door__body">
-          <div className="up-stat-door__empty">Captured BaT records for linked source handles. Total consignment history is unknown.</div>
+          <div className="up-stat-door__empty">Captured {house} records for linked source handles. Total consignment history is unknown.</div>
           {listings.length === 0 ? (
             <div className="up-stat-door__empty">No listings.</div>
           ) : (
@@ -261,7 +288,7 @@ const StatDoorPanel: React.FC<{
                 href={l.vehicle?.id ? `/vehicle/${l.vehicle.id}` : (l.source_url || '#')}
                 className="up-stat-door__row"
               >
-                <span className="up-stat-door__row-main">{l.vehicle ? vehLabel(l.vehicle) : l.bat_listing_title || 'BAT LISTING'}</span>
+                <span className="up-stat-door__row-main">{l.vehicle ? vehLabel(l.vehicle) : l.bat_listing_title || `${house.toUpperCase()} LISTING`.trim()}</span>
                 <span className="up-stat-door__row-meta">
                   {l.event_status ? String(l.event_status).toUpperCase() : 'LISTED'}
                   {l.sale_price ? ` · $${Number(l.sale_price).toLocaleString()}` : ''}

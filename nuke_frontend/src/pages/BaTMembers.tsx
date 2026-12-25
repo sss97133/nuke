@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { publicSourceName } from '../lib/publicCopy';
 import '../styles/unified-design-system.css';
 
 interface BaTMember {
@@ -61,15 +62,13 @@ export default function BaTMembers() {
             const { count: commentCount } = await supabase
               .from('auction_comments')
               .select('*,canonical:auction_events_canonical(id)', { count: 'exact', head: true }).or('auction_event_id.is.null,canonical.not.is.null')
-              .eq('external_identity_id', member.id)
-              .eq('platform', 'bat');
+              .eq('external_identity_id', member.id);
 
             // Get listing count (as seller)
             const { count: listingCount } = await supabase
               .from('vehicle_events')
               .select('*', { count: 'exact', head: true })
-              .eq('seller_external_identity_id', member.id)
-              .eq('source_platform', 'bat');
+              .eq('seller_external_identity_id', member.id);
 
             actualCommentsCount = commentCount || 0;
             actualListingsCount = listingCount || 0;
@@ -125,11 +124,13 @@ export default function BaTMembers() {
     }
   };
 
+  const house = platformFilter === 'bat' ? 'BaT' : publicSourceName(platformFilter);
+
   if (loading) {
     return (
       <div style={{ padding: '20px', maxWidth: '1200px', margin: '0 auto' }}>
         <div style={{ textAlign: 'center', padding: '40px', fontSize: '12px' }}>
-          Loading BaT members...
+          Loading {house} members...
         </div>
       </div>
     );
@@ -140,10 +141,10 @@ export default function BaTMembers() {
       {/* Header */}
       <div style={{ marginBottom: '20px' }}>
         <h1 style={{ fontSize: '21px', fontWeight: 700, marginBottom: '6px' }}>
-          BaT Members
+          {house} Members
         </h1>
         <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-          Browse Bring a Trailer members and their activity
+          Browse {publicSourceName(platformFilter)} members and their activity
         </p>
       </div>
 
@@ -192,7 +193,7 @@ export default function BaTMembers() {
 
       {/* Stats */}
       <div style={{ marginBottom: '20px', fontSize: '11px', color: 'var(--text-muted)' }}>
-        Showing {members.length} {platformFilter === 'bat' ? 'BaT' : 'Cars & Bids'} members
+        Showing {members.length} {house} members
         {searchQuery && ` matching "${searchQuery}"`}
       </div>
 

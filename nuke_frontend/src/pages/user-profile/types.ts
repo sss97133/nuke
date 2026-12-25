@@ -2,6 +2,8 @@
  * User Profile types — mirrors vehicle-profile/types.ts pattern.
  */
 
+import type { ProfileRead } from '../../services/profileStatsService';
+
 export interface UserProfile {
   id: string;
   username: string | null;
@@ -64,8 +66,12 @@ export interface UserComprehensiveData {
   auction_wins: any[];
   success_stories: any[];
   comments_of_note: any[];
-  /** Lists that are empty because their read failed. */
-  reads_failed?: Array<'listings' | 'bids' | 'auction_wins'>;
+  /** Lists that are empty because their read failed, has not answered yet, or was cut at the page limit. */
+  reads_failed?: ProfileRead[];
+  reads_pending?: ProfileRead[];
+  reads_capped?: ProfileRead[];
+  /** The house an unclaimed member belongs to. */
+  platform?: string | null;
 }
 
 export interface ContributionEvent {
