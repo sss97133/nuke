@@ -60,4 +60,84 @@ BEGIN
   ) THEN RAISE EXCEPTION 'The live writer changed outside the lot event lookup'; END IF;
 END
 $one_event$;
+
+-- Production's body before 20261225113500.
+DO $known_body$
+BEGIN
+  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid='public.preserve_bat_live_projection()'::regprocedure) NOT IN ('490a55344af51edea1ca1ffdeb8579f1','2cbf159dd64d06240689cb1e705c0055') THEN
+    RAISE EXCEPTION 'preserve_bat_live_projection is not a body this change was written for; recheck it';
+  END IF;
+END
+$known_body$;
+CREATE OR REPLACE FUNCTION public.preserve_bat_live_projection()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'public'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+DECLARE
+  old_data jsonb;
+  new_data jsonb;
+  old_live jsonb;
+  new_live jsonb;
+  old_at timestamptz;
+  new_at timestamptz;
+BEGIN
+  IF TG_TABLE_NAME = 'vehicle_events' THEN
+    old_data := OLD.metadata;
+    new_data := NEW.metadata;
+    old_live := old_data -> 'live_stream';
+    IF old_live IS NULL THEN RETURN NEW; END IF;
+    new_live := new_data -> 'live_stream';
+    -- Organization/image metadata maintenance does not rewrite an auction fact.
+    IF old_live IS NOT DISTINCT FROM new_live
+      AND (OLD.event_status, OLD.ended_at, OLD.sold_at, OLD.current_price, OLD.final_price,
+           OLD.bid_count, OLD.view_count, OLD.watcher_count, OLD.high_bid)
+          IS NOT DISTINCT FROM
+          (NEW.event_status, NEW.ended_at, NEW.sold_at, NEW.current_price, NEW.final_price,
+           NEW.bid_count, NEW.view_count, NEW.watcher_count, NEW.high_bid)
+    THEN
+      RETURN NEW;
+    END IF;
+  ELSE
+    old_data := OLD.raw_data;
+    new_data := NEW.raw_data;
+    old_live := old_data -> 'live_stream';
+    IF old_live IS NULL THEN RETURN NEW; END IF;
+    new_live := new_data -> 'live_stream';
+    IF old_live IS NOT DISTINCT FROM new_live
+      AND (OLD.outcome, OLD.auction_end_date, OLD.high_bid, OLD.winning_bid, OLD.winning_bidder,
+           OLD.total_bids, OLD.comments_count, OLD.page_views, OLD.watchers)
+          IS NOT DISTINCT FROM
+          (NEW.outcome, NEW.auction_end_date, NEW.high_bid, NEW.winning_bid, NEW.winning_bidder,
+           NEW.total_bids, NEW.comments_count, NEW.page_views, NEW.watchers)
+    THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.vehicle_observations o
+    WHERE o.id = coalesce(new_live->>'last_observation_id', new_live->>'observation_id')::uuid
+      AND o.vehicle_id = NEW.vehicle_id
+      AND o.extraction_method = 'bat_public_live_v1'
+      AND o.xmin = (pg_current_xact_id()::text::bigint % 4294967296)::text::xid
+  ) THEN
+    RETURN NEW;
+  END IF;
+
+  old_at := coalesce(old_live->>'last_frame_received_at', old_live->>'received_at')::timestamptz;
+  new_at := (new_data #>> '{source_read,at}')::timestamptz;
+  IF new_at IS NULL OR (old_at IS NOT NULL AND new_at <= old_at) THEN
+    RETURN OLD;
+  END IF;
+
+  IF TG_TABLE_NAME = 'vehicle_events' THEN
+    NEW.metadata := NEW.metadata || jsonb_build_object('live_stream', old_live);
+  ELSE
+    NEW.raw_data := NEW.raw_data || jsonb_build_object('live_stream', old_live);
+  END IF;
+  RETURN NEW;
+END;
+$function$;
 COMMIT;

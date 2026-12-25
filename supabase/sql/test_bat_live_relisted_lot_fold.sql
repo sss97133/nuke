@@ -387,6 +387,8 @@ DO $$ BEGIN
   ASSERT lot_events()='2:2 5:1','the old body splits the lot: '||lot_events();
 END $$;
 ROLLBACK;
+-- Production's guard on both rows reads this column; the older one in the intake migration did not.
+ALTER TABLE vehicle_events ADD COLUMN IF NOT EXISTS high_bid numeric;
 \ir ../migrations/20261225113500_bat_live_one_event_per_lot.sql
 \ir ../migrations/20261225113500_bat_live_one_event_per_lot.sql
 -- Page reader first.
@@ -399,7 +401,12 @@ DO $$ BEGIN
     AND vehicle_match_signals->>'binding_resolved_by'='lot_event'
     AND vehicle_match_signals->>'monitor_vehicle_id'='00000000-0000-0000-0000-000000000002') FROM vehicle_observations),
     'the observations go with it and name the monitor''s car';
-  ASSERT (SELECT count(*)=2 AND bool_and(metadata ? 'live_stream') FROM vehicle_events),'both cars'' lot rows stay current';
+  ASSERT (SELECT count(*)=2 AND bool_and(metadata->'live_stream'->>'last_comment_id'=(SELECT newer::text FROM comment_ids))
+    FROM vehicle_events),'both cars'' lot rows take the second update too';
+  -- ALLOW_RAW_TESTIMONY_WRITE: a fixture row in the disposable offline database this file requires.
+  UPDATE vehicle_events SET source_url='https://bringatrailer.com/listing/another-lot',current_price=1
+    WHERE vehicle_id='00000000-0000-0000-0000-000000000002';
+  ASSERT (SELECT count(*)=0 FROM vehicle_events WHERE current_price=1),'an observation of another lot on another car moves nothing';
   ASSERT send_comment(2,'missed_comments')->>'duplicates'='1' AND lot_events()='5:3','a replay adds nothing';
   ASSERT (SELECT count(bat_comment_id)=count(DISTINCT bat_comment_id) FROM auction_comments),'each comment is held once';
 END $$;
@@ -417,6 +424,20 @@ DO $$ BEGIN
     VALUES('00000000-0000-0000-0000-000000000005','bat','https://bringatrailer.com/listing/2000-toyota-land-cruiser-155/','active');
   PERFORM send_comment(2,'public_pusher');
   ASSERT lot_events()='2:2','one event holds both comments: '||lot_events();
+END $$;
+ROLLBACK;
+-- The same order when the page reader moves the lot's only vehicle_events row to the VIN's car, as its update by listing key does.
+-- ALLOW_RAW_TESTIMONY_WRITE: the fixture row below goes to the disposable offline database this file requires.
+BEGIN; SET LOCAL ROLE service_role;
+DO $$ BEGIN
+  INSERT INTO vehicle_events(vehicle_id,source_platform,source_url,event_status)
+    VALUES('00000000-0000-0000-0000-000000000002','bat','https://bringatrailer.com/listing/2000-toyota-land-cruiser-155','active');
+  PERFORM send_comment(1,'public_pusher');
+  UPDATE vehicle_events SET vehicle_id='00000000-0000-0000-0000-000000000005';
+  PERFORM send_comment(2,'public_pusher');
+  ASSERT lot_events()='2:2','one event holds both comments after the move: '||lot_events();
+  ASSERT (SELECT count(*)=1 AND bool_and(metadata->'live_stream'->>'last_comment_id'=(SELECT newer::text FROM comment_ids)) FROM vehicle_events),
+    'and the moved row stays current';
 END $$;
 ROLLBACK;
 -- A car whose VIN is not the printed one, a short number, and a monitor's car with its own VIN are never joined.
@@ -458,17 +479,21 @@ DO $$ BEGIN ASSERT current_setting('contract.same')='tt','an ordinary lot lands 
 DO $$ BEGIN
   ASSERT (SELECT md5(prosrc)='53c996994733b2edeffff610be1d3bf6' FROM pg_proc WHERE oid='public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),
     'the undo returns the exact previous body';
+  ASSERT (SELECT md5(prosrc)='2cbf159dd64d06240689cb1e705c0055' FROM pg_proc WHERE oid='public.preserve_bat_live_projection()'::regprocedure),
+    'and production''s guard body';
   EXECUTE replace(pg_get_functiondef('public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure),'invalid live admission size','another agent edited this');
 END $$;
+CREATE TEMP TABLE bodies AS SELECT oid,md5(prosrc) body FROM pg_proc
+  WHERE oid IN ('public.ingest_bat_live_events(jsonb,jsonb)'::regprocedure,'public.preserve_bat_live_projection()'::regprocedure);
 \set ON_ERROR_STOP off
 \ir ../migrations/20261225113500_bat_live_one_event_per_lot.sql
-SELECT :'LAST_ERROR_MESSAGE' LIKE '%not the body this change was written for%' AS up_refused \gset
 ROLLBACK;
+SELECT count(*)=2 AS up_refused FROM bodies b JOIN pg_proc p ON p.oid=b.oid AND md5(p.prosrc)=b.body \gset
 \ir ../rollbacks/20261225113500_bat_live_one_event_per_lot_down.sql
-SELECT :'LAST_ERROR_MESSAGE' LIKE '%not the body this change was written for%' AS down_refused \gset
 ROLLBACK;
+SELECT count(*)=2 AS down_refused FROM bodies b JOIN pg_proc p ON p.oid=b.oid AND md5(p.prosrc)=b.body \gset
 \set ON_ERROR_STOP on
 SELECT set_config('contract.refused',:'up_refused'||:'down_refused',false) AS refused \gset
-DO $$ BEGIN ASSERT current_setting('contract.refused')='tt','an unknown body is refused by both files'; END $$;
+DO $$ BEGIN ASSERT current_setting('contract.refused')='tt','both files leave both functions alone when one body is unknown'; END $$;
 
 SELECT 'bat live relisted-lot fold contract passed' AS result;
