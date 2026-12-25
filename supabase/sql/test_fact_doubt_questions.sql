@@ -222,7 +222,10 @@ BEGIN
   ASSERT e ->> 'subject' = '70-76 SHAKER HOOD', 'list price dropped: ' || (e ->> 'subject');
   ASSERT e #>> '{answer,words}' = 'The part is visible and installed on the car in the cited photo.';
   -- nothing private
-  txt := res::text;
+  -- clocks are cut first: a run at :37.27 seconds printed "…:37.27…" and read as the private amount 37.27
+  txt := regexp_replace(res::text, '\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?', '<clock>', 'g');
+  ASSERT regexp_replace('"2026-12-25T01:56:37.273+00:00" 37.27', '\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?', '<clock>', 'g')
+    = '"<clock>+00:00" 37.27', 'a clock is cut and an amount is kept';
   ASSERT txt NOT LIKE '%Classic Industries%' AND txt NOT LIKE '%652.99%' AND txt NOT LIKE '%37.27%' AND txt NOT LIKE '%45.00%'
      AND txt NOT LIKE '%vendor%' AND txt NOT LIKE '%total_price%' AND txt NOT LIKE '%' || U::text || '%' AND txt NOT LIKE '%params%', 'private content leaked';
   -- visibility
