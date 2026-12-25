@@ -57,16 +57,24 @@ final class LiveHousesUITests: XCTestCase {
 
     func testExploreShowsTheOtherHousesLots() {
         let app = launch("feed")
-        for _ in 0..<12 where !text(app, "£41,500").exists { app.swipeUp() }
-        XCTAssertTrue(text(app, "£41,500").exists, app.debugDescription)
+        let bid = text(app, "£41,500")
+        let middle = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 160)
+        func onScreen() -> Bool { bid.exists && middle.contains(CGPoint(x: bid.frame.midX, y: bid.frame.midY)) }
+        for _ in 0..<24 where !onScreen() {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
+        }
+        XCTAssertTrue(onScreen(), app.debugDescription)
         shot("two-houses-feed")
     }
 
     func testMapCountsTheOtherHousesLots() {
         let app = launch("live")
         XCTAssertTrue(text(app, "7 open lots").waitForExistence(timeout: 30), app.debugDescription)
-        app.buttons["Map"].firstMatch.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        text(app, "Browse live auctions by make").tap()
+        let jaguar = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Jaguar, 1 lots")).firstMatch
+        XCTAssertTrue(jaguar.waitForExistence(timeout: 8), app.debugDescription)
         shot("two-houses-map")
     }
 }
