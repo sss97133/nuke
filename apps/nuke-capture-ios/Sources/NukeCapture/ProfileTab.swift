@@ -28,6 +28,9 @@ struct ProfileRow: Decodable, Identifiable {
     let location: String?
     let city: String?
     let role: String?
+
+    /// What a list calls this person: the username, else their name. Never an id.
+    var listName: String { username ?? full_name ?? "No name" }
 }
 
 /// get_user_producer_signals → the profile's live + lifetime work read.
@@ -144,17 +147,17 @@ struct DayReceipt: Decodable {
     let is_owner_view: Bool?
 }
 
-// ─── Tab root: own profile (or the sample) + handle search ──────────────────
+// ─── Tab root: own profile (or the sample) + profile search ──────────────────
 
 struct ProfileTab: View {
-    /// Signed-in user id, or nil (explore mode: handle search and the Sign In door, no profile of anyone's
+    /// Signed-in user id, or nil (explore mode: profile search and the Sign in door, no profile of anyone's
     /// standing in as a sample). A visitor sees the public view of whichever profile they open.
     let ownUserId: String?
     /// Explore mode: the door back to sign-in (toolbar). nil when signed in.
     var onSignIn: (() -> Void)? = nil
     @State private var query = ""
     @State private var results: [ProfileRow] = []
-    @State private var searchError = false   // a failed handle search ≠ "no such user"
+    @State private var searchError = false   // a failed search ≠ "no such user"
     @State private var searchFailureText: String?
     @State private var searching = false
     @State private var searchRequests = ReadRequestGuard()
@@ -164,6 +167,14 @@ struct ProfileTab: View {
     static func rootUserId(signedInAs ownUserId: String?) -> String? {
         guard let id = ownUserId?.trimmingCharacters(in: .whitespaces), !id.isEmpty else { return nil }
         return id
+    }
+
+    /// PostgREST filter: the typed words anywhere in the username or the full name. The pattern is quoted,
+    /// so a comma, a parenthesis or a quote in a name is searched for and never read as part of the filter.
+    static func searchFilter(_ term: String) -> String {
+        let quoted = term.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "username.ilike.\"%\(quoted)%\",full_name.ilike.\"%\(quoted)%\""
     }
 
     var body: some View {
@@ -177,7 +188,7 @@ struct ProfileTab: View {
                         ContentUnavailableView {
                             Label("Find a profile", systemImage: "person.crop.circle")
                         } description: {
-                            Text("Search a handle to open the public view of that profile. Sign in to see your own.")
+                            Text("Search by name or username. Sign in to see your own.")
                         } actions: {
                             if let onSignIn {
                                 Button("Sign in", action: onSignIn)
@@ -188,28 +199,21 @@ struct ProfileTab: View {
                 } else if searching {
                     ProgressView("Searching profiles…")
                 } else if searchError && results.isEmpty {
-                    // The search request failed — never read as "no such handle".
-                    ContentUnavailableView {
-                        Label("Couldn't search", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(searchFailureText ?? "The search failed.")
-                    } actions: {
-                        Button("Retry") {
-                            Task { await search(query.trimmingCharacters(in: .whitespaces)) }
-                        }
-                        .buttonStyle(.borderedProminent)
+                    // The search request failed — never read as "no such person".
+                    NukeLoadFailed(title: "We couldn't search", message: searchFailureText) {
+                        Task { await search(query.trimmingCharacters(in: .whitespaces)) }
                     }
                 } else if results.isEmpty {
                     ContentUnavailableView("No profiles found", systemImage: "person.crop.circle.badge.questionmark",
-                                           description: Text("Try another handle."))
+                                           description: Text("Try another name."))
                 } else {
                     List(results) { row in
                         NavigationLink {
                             ProfileView(userId: row.id.uuidString.lowercased(), isOwn: false, onSignIn: onSignIn)
                         } label: {
                             VStack(alignment: .leading) {
-                                Text(row.username ?? row.id.uuidString.prefix(8).lowercased())
-                                if let name = row.full_name {
+                                Text(row.listName)
+                                if row.username != nil, let name = row.full_name {
                                     Text(name)
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
@@ -224,7 +228,7 @@ struct ProfileTab: View {
             .toolbar {
                 if let onSignIn {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Sign In", action: onSignIn)
+                        Button("Sign in", action: onSignIn)
                     }
                 } else if ownUserId != nil {
                     // Own profile → the account sheet (sign out, deletion,
@@ -242,7 +246,7 @@ struct ProfileTab: View {
             .sheet(isPresented: $showAccount) {
                 AccountView()
             }
-            .searchable(text: $query, prompt: "Handle")
+            .searchable(text: $query, prompt: "Name or username")
             .task(id: query) {
                 let term = query.trimmingCharacters(in: .whitespaces)
                 let request = beginSearch(term)
@@ -271,7 +275,7 @@ struct ProfileTab: View {
             let rows: [ProfileRow] = try await SupabaseService.client
                 .from("profiles")
                 .select("id,username,full_name")
-                .ilike("username", pattern: "%\(term)%")
+                .or(Self.searchFilter(term))
                 .limit(25)
                 .execute()
                 .value
@@ -280,7 +284,7 @@ struct ProfileTab: View {
         } catch {
             guard !Task.isCancelled, searchRequests.isCurrent(request), query.trimmingCharacters(in: .whitespaces) == term else { return }
             searchError = true
-            searchFailureText = ReadFailure.text(error)
+            searchFailureText = ReadFailure.plain(error)
             NSLog("NukeCapture profile search failed: %@", String(describing: error))
         }
     }
