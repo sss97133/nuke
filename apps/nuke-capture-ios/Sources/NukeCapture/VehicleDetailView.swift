@@ -651,6 +651,11 @@ struct VehicleDetailView: View {
                 // Nothing the last car's document said (its viewer included) stands for this one.
                 profile = nil; commentIntel = nil; commentIntelError = false; galleryTotal = nil
             }
+            // The garage card's own copy draws the header now, so nothing below has to wait; the fresh one replaces it.
+            if profile == nil, let held = VehicleProfileReads.shared.held(vehicleId) {
+                profile = held
+                await lowerGate.run(vehicleId) {}
+            }
             await lowerGate.run(vehicleId) { await loadProfileRead() }
         }
         .task(id: vehicleId) { if mapContext == nil { await loadValuation() } }
@@ -1440,10 +1445,7 @@ struct VehicleDetailView: View {
     private func loadProfileRead() async {
         profileError = false
         do {
-            let read: ProfileRead? = try await SupabaseService.client
-                .rpc("vehicle_profile_read", params: ["p_vehicle_id": vehicleId])
-                .execute()
-                .value
+            let read = try await VehicleProfileReads.shared.read(vehicleId)
             guard !Task.isCancelled else { return }
             profile = read
         } catch {

@@ -1,0 +1,1362 @@
+# Live public functions whose body is not the one in supabase/migrations. Columns: function, md5(prosrc), md5 of the
+# latest migration body (- when no migration creates it), 12 hex each. Made by function-drift-check.mjs --write-accepted.
+# commit aa2089db6f10235c8ed1f8553be461f396d8ad9b
+_jsonb_numeric(p jsonb, k text)	5181616d683a	-
+_touch_updated_at()	5b733ab523ba	-
+accounting_vehicle_costs_unprojected(p_vehicle_id uuid)	d81abcaa667b	-
+activate_auction_listing(p_listing_id uuid, p_use_scheduled_time boolean)	3db111ae632f	715cf349b1f8
+activate_retained_listing_property_intake()	e335450687a0	ad5852846c16
+actor_profile_read(p_kind text, p_id uuid)	ab1db494465f	d65d5e0309b6
+add_ai_extraction(p_image_id uuid, p_extraction_data jsonb)	681996778d0b	2ce87f28ec65
+add_camera_position(p_image_id uuid, p_vehicle_id uuid, p_subject_key text, p_x_mm numeric, p_y_mm numeric, p_z_mm numeric, p_azimuth_deg numeric, p_elevation_deg numeric, p_distance_mm numeric, p_subject_x_mm numeric, p_subject_y_mm numeric, p_subject_z_mm numeric, p_focal_length_mm numeric, p_confidence numeric, p_source text, p_source_version text, p_evidence jsonb)	c51551b4bf87	-
+add_chat_message(stream_id_param uuid, user_id_param uuid, message_param text, timestamp_offset_param integer)	9869ff395c76	-
+add_context_to_existing_tags()	02ede9d1c849	-
+add_coordinate_observation(p_image_id uuid, p_vehicle_id uuid, p_x numeric, p_y numeric, p_z numeric, p_confidence numeric, p_source text, p_source_version text, p_source_model text, p_distance_m numeric, p_evidence jsonb)	aa79bb2876f2	-
+add_credits_to_user(p_user_id uuid, p_credits integer)	4cd30c8e2f3d	d7865e50cbe5
+add_image_tag(p_image_id uuid, p_tag_text text, p_tag_type character varying, p_x_position numeric, p_y_position numeric, p_user_id uuid)	53297ac54702	-
+add_photo_comment(p_image_id uuid, p_comment text)	9c6000932731	10f3c4aebef8
+add_shop_license_atomic(p_shop_id uuid, p_location_id uuid, p_license_type text, p_license_number text, p_issuing_authority text, p_issuing_state text, p_issued_date date, p_expiration_date date)	d643180aff98	-
+add_subject_observation(p_image_id uuid, p_vehicle_id uuid, p_subject_key text, p_subject_x numeric, p_subject_y numeric, p_subject_z numeric, p_subject_distance_m numeric, p_vehicle_x numeric, p_vehicle_y numeric, p_vehicle_z numeric, p_secondary_subjects jsonb, p_framing_quality numeric, p_subject_coverage_pct numeric, p_confidence numeric, p_source text, p_source_version text, p_source_model text, p_evidence jsonb)	d8eb435c8655	-
+admin_pulse()	0316c86b86a0	-
+aed_backfill_shard(p_prefix text, p_run text)	a268f53e56b3	-
+aeo_new_dealers_weekly(p_week_start date)	60e211c200d1	9073d29fd617
+ai_credit_available_cents(p_user_id uuid)	18e0ab4c8f7c	-
+allocate_credits_to_vehicle(p_vehicle_id uuid, p_credits integer, p_message text, p_anonymous boolean)	2c4bd321ce61	4bbed9bd193a
+analysis_queue_defer_non_analyzable()	076dc079adaa	-
+analyze_build_patterns(target_vehicle_id uuid)	4c3369010cb5	-
+analyze_organization_receipts(p_organization_id uuid)	9af5d5017dbb	-
+apply_approved_verification()	699bcbd9d1f1	ebab1f8a843a
+apply_auto_approval_for_image()	3f5053338f86	57d85a87c025
+apply_broadcast_organization_delta(org_id uuid, before_state jsonb, after_state jsonb)	c3bd2f1c07b8	e8df860e0a1d
+apply_category_type_basis(p_vehicle_id uuid, r jsonb)	8c27951080c4	27448922704a
+apply_description_discoveries(batch_limit integer)	dd23ac81400f	-
+apply_field_consensus_safe(p_vehicle_id uuid, p_field text, p_dry_run boolean, p_since interval, p_limit integer, p_run_id uuid)	f2d00c69cdc4	-
+apply_make_domain_basis(p_vehicle_id uuid, r jsonb)	8a70d8ff2812	-
+apply_make_token_split(p_vehicle_ids uuid[], p_apply boolean)	af25b4c7ff3c	-
+apply_map_listing_batch_ids(p_ids uuid[])	39b808ed3b33	-
+apply_sale_evidence_relationships(p_vehicle_id uuid, p_dry_run boolean, p_limit integer, p_run_id uuid)	37e30bfbf988	-
+apply_vin_ymm_evidence(p_vehicle_id uuid, p_dry_run boolean, p_since interval, p_limit integer, p_run_id uuid)	638b4d34dae9	-
+approve_organization_claim_owner_agent(p_verification_id uuid, p_review_note text, p_authorization_quote text, p_agent_session text)	d5998aac52c3	fad4c5567361
+approve_role_application(application_id uuid, reviewer_id uuid, reviewer_notes text)	ee06c4240fde	-
+ars_or(a boolean, b boolean)	bcfb4fd979ec	-
+assay_bat_sale_intake()	320a19fe9d89	2f837f4ed7de
+assay_card_face_live_folds(p_max_missing integer, p_stale_after interval, p_max_stale integer, p_raise boolean)	5fda1e35d124	1fece5e03b21
+assay_cron_notice_risk()	8fb050243581	fa30b18752e3
+assay_model_fold()	194d827fd222	98489c246109
+assay_photo_reading_flow(p_raise boolean)	9abcab3be6c9	3d4148c2a23a
+assay_retained_listing_properties()	d2660077879c	fed8f420f9ab
+assay_sale_residual_fold()	c4c0a4a1ff3e	96fe15333b87
+assay_subscription_readers()	2050ae85b210	af390e121e63
+assay_vehicle_metric_fold()	fd39eac92a18	e4ae1298fa54
+assay_vin_reference_intake()	95dbb66e4a68	ffb2f9625026
+assert_admin()	83d8ac763491	-
+asset_lot_coverage(p_source_slug text)	79a87f1abe77	54dcd0375e13
+asset_lot_next_department(p_source_slug text, p_departments text[])	02d116109ef5	9a7f8a7d8448
+asset_profile_read(p_asset_id uuid)	f1b99db11699	389071d166a6
+assign_field_forensically(p_vehicle_id uuid, p_field_name text, p_value text, p_context text, p_source text, p_existing_vehicle_data jsonb)	a577d3ffce93	a74f530ca31e
+attribute_receipt_to_work(p_receipt_id uuid, p_vehicle_id uuid, p_work_order_id uuid, p_work_order_quote_id uuid, p_timeline_event_id uuid, p_spend_category text, p_notes text)	11aacd5d8594	a55dedd98b47
+attribute_testimony(p_image_id uuid, p_proof_observation_id uuid, p_expected_source jsonb)	7fe058e1dc07	90280f53cd79
+auction_calendar_read(p_days integer, p_house text, p_sale_key text, p_limit integer, p_offset integer)	c4af4787ee23	eed2337045ab
+auto_approve_vehicle_content(p_vehicle_id uuid, p_user_id uuid)	681bbbdb33a9	b9a15a770eb7
+auto_classify_vehicle()	20786f57296a	6fafd74296cb
+auto_collect_field_evidence()	04e395f06db5	582f028be281
+auto_complete_transfer_obligation()	952db74ceb33	-
+auto_create_transfer_on_auction_close()	a9032c229799	e33a30627f2e
+auto_expire_new_arrivals()	2b5956c70b03	-
+auto_extract_bat_data_if_needed()	35d5221ed07e	c73b5808952d
+auto_link_gps_organizations(p_vehicle_id uuid, p_auto_approve boolean)	5081a0a0bb81	-
+auto_link_vehicle_to_origin_org()	f609c9873e5b	5e9fc34680f5
+auto_link_vehicle_to_origin_org_ins_stmt()	822762ed08ce	-
+auto_match_manuals_to_vehicle(vehicle_uuid uuid)	1ca390c3c71d	-
+auto_merge_duplicates_with_notification(p_primary_vehicle_id uuid, p_duplicate_vehicle_id uuid, p_match_type text, p_confidence integer, p_merged_by_user_id uuid)	2b0a1702edc8	930c69c624ff
+auto_normalize_vehicle_model()	5b9d8a726007	-
+auto_populate_vehicle_specs(p_vehicle_id uuid, p_year integer, p_make text, p_model text, p_trim text, p_body_style text)	c936bec47c29	f8c570a9c537
+auto_process_org_image_to_contribution()	deb679e4110f	-
+auto_process_receipt_on_upload()	1a0c1b770f78	-
+auto_promote_vehicle_status()	2dc88942cebb	-
+auto_queue_backfills()	ca5689e6a2b0	5fd021fa143c
+auto_set_auction_source()	96723fde1cec	39afb3c5179c
+auto_set_import_queue_source()	8b0a192cd392	-
+auto_tag_organization_from_receipt()	d6cf62992b30	416824f13226
+award_contribution_points(target_user_id uuid, contrib_type public.contribution_type, entity_id uuid, entity_type text, base_points integer)	1b25ed5c1cff	-
+award_points(p_user_id uuid, p_category text, p_points integer, p_reason text)	1985e3a71e49	73daa39e176d
+award_vehicle_milestones()	b0c212dc9645	-
+backfill_bat_bids_from_comments()	bf603af981c5	e9bd8b8440dc
+backfill_bat_platform_to_canonical_org(p_batch_size integer, p_after_id uuid)	9f3279b25b64	-
+backfill_classiccars_location_from_slug(p_limit integer)	e5062787f746	-
+backfill_image_counts_safe(p_batch_size integer)	a8040ad44482	-
+backfill_missing_bat_external_listings(p_limit integer)	9e45507a0b5e	-
+backfill_org_vehicles_from_external_listings(p_batch_size integer)	2d1aee0845fb	7c739b69d443
+backfill_organization_profile_stats(p_org_id uuid)	e51835f5b2c7	80e82209ec00
+backfill_organization_status(p_batch_size integer)	978f05173bc9	-
+backfill_photo_analysis(p_batch_size integer)	adc1ffaa132b	-
+backfill_price_basis_batch_v3(p_tbl text, p_run_id text, p_limit integer)	dcda80a028a5	76eeece8ac60
+backfill_primary_image_url(batch_size integer)	84437ee046d3	3fd4402327d1
+backfill_sold_status_from_external_listings()	d76869565940	be1aba054a86
+backfill_surface_coords(batch_limit integer)	f647268d602e	-
+backfill_timeline_event_for_image(p_vehicle_id uuid, p_user_id uuid, p_image_id uuid, p_image_url text, p_event_date date, p_filename text)	0ca3b7b9665f	-
+backfill_vehicle_activity(p_budget_ms integer, p_batch integer)	1ce773d44b4f	-
+backfill_vehicle_analysis_tiers(p_limit integer, p_confidence_threshold integer, p_only_null boolean)	3fd4f4ff2880	-
+backfill_vehicle_counts(p_batch_size integer)	778dfdfc41bb	-
+backfill_vehicle_data_from_bat_listings()	4f5a0bf392a9	-
+backfill_vehicle_image_positions(p_vehicle_limit integer)	ccf43d98bf54	-
+backfill_vehicle_org_claims_from_bat_listings(p_batch_size integer)	39eb2230c640	-
+backfill_vehicle_org_claims_from_bat_listings(p_batch_size integer, p_after_id uuid)	8f673f5b678c	-
+backfill_vehicle_quality_scores(batch_limit integer)	62fd1be70950	-
+backfill_vin_find_candidates(p_batch_size integer, p_offset integer, p_platform text)	bfa76749d696	8a1561c9133c
+bat_listing_url_key(u text)	51a3f9409df0	-
+bat_live_admission_bindings(p_monitor_ids uuid[])	e00559615949	78552e6e527f
+bat_live_pull_run(p_lots integer, p_force_sync boolean)	5c9aa8c24816	89cfed772278
+bat_rep_live_lots()	8637a67bd306	02e42d287edf
+bat_rep_lot_watch_run()	6617226984aa	b60431a72ea1
+bat_seller_profile(p_handle text, p_limit integer)	c758420b2584	9a4a8d4709c9
+batch_apply_bat_parsed(results jsonb)	67e4cf78848a	-
+batch_grade_vehicles(p_limit integer)	afb928f63cc3	-
+batch_recalc_all_quality(batch_size integer)	ac7d89a1e424	-
+batch_recalc_quality(batch_size integer, min_score integer)	7d5a70b6a07f	-
+batch_recalculate_quality_scores(batch_size integer)	1f69781a7c31	de59b2015a5b
+boost_confidence_from_related_images(p_vehicle_id uuid)	8f747d11d9b6	-
+browse_source_clocks(p_started timestamp with time zone, p_ended timestamp with time zone, p_meta jsonb, OUT listed_at timestamp with time zone, OUT ends_at timestamp with time zone, OUT happened_at timestamp with time zone)	5d17abf40dfc	-
+browse_source_sold_price(p_status text, p_final numeric, p_vehicle_sale_status text, p_vehicle_sale_price integer, p_vehicle_is_this_source boolean)	cab31ca7bd79	92256be083ba
+browse_source_status(p_word text, p_final numeric, p_sold_at timestamp with time zone, p_starts_at timestamp with time zone, p_ends_at timestamp with time zone, p_updated_at timestamp with time zone, p_now timestamp with time zone)	cef37dc8fd08	27575f672598
+build_class_for(p_make text, p_model text)	e277aff19d59	-
+build_extraction_consensus(p_extractions jsonb)	c3ed463a9b27	67dd6baec15a
+build_field_consensus(p_vehicle_id uuid, p_field_name text, p_auto_assign boolean)	a01ab85a0d34	c6c1e6493feb
+bulk_add_to_image_set(p_native_album jsonb, p_readings jsonb)	127153da4d16	606d0ce1fa71
+bundle_org_images_into_work_orders()	26fcef746e7c	-
+buyer_intelligence_summary()	8d247f976de6	-
+calculate_ai_vehicle_valuation(p_vehicle_id uuid)	976d48da97bd	-
+calculate_bid_increment(current_bid_cents bigint)	d16d23603999	15014fc8232c
+calculate_daily_engagement_layer(p_user_id uuid, p_vehicle_id uuid)	4d45af98cb65	77b6c4e15575
+calculate_doc_quality_layer(p_user_id uuid, p_vehicle_id uuid)	4862530c8d05	1917a2095b29
+calculate_documented_work_value(p_vehicle_id uuid)	98047fbfd790	-
+calculate_event_tci(p_event_id uuid)	51044a102ce9	87259e8e0bb2
+calculate_event_tci_with_rates(p_event_id uuid)	1ed9f19f6144	-
+calculate_gps_distance(lat1 double precision, lng1 double precision, lat2 double precision, lng2 double precision)	49489b0e930c	8d49e628abe1
+calculate_lens_angle_of_view(focal_length_mm numeric, sensor_size_mm numeric, crop_factor numeric)	81d17a2f5653	e2add814ef71
+calculate_material_quality_layer(p_vehicle_id uuid)	f7524deb7346	60f6f6025fb0
+calculate_max_consecutive_days(date_array date[])	74018e4c9074	6e98d3403729
+calculate_organization_value(org_id uuid)	eb948ed84a80	-
+calculate_platform_revenue()	2c7cebb951b7	-
+calculate_portfolio_value_server()	d1333eec0c57	-
+calculate_profile_completion(user_uuid uuid)	076d7cd01440	f3fe2d1d6ef4
+calculate_project_roi(p_work_order_id uuid)	199996d28f0d	-
+calculate_purchase_agreement_totals(agreement_id uuid)	0500b297869d	-
+calculate_sensor_plane_angle(camera_x numeric, camera_y numeric, camera_z numeric, subject_x numeric, subject_y numeric, subject_z numeric, camera_yaw numeric, camera_pitch numeric)	bc4901a8b4f9	6c5a73b12b6f
+calculate_shop_fees(p_business_id uuid, p_contract_id uuid, p_subtotal numeric)	d6c21e47ddc2	-
+calculate_subject_to_camera_angle(camera_x numeric, camera_y numeric, camera_z numeric, subject_x numeric, subject_y numeric, subject_z numeric, subject_orientation_yaw numeric)	ef75125c5a7f	-
+calculate_temporal_value_layer(p_user_id uuid, p_vehicle_id uuid)	2f6dbdcc5ad5	1c80cc900581
+calculate_tool_depreciation(p_tool_id uuid, p_as_of_date date)	9bc7f9c2c27a	-
+calculate_tool_skill_level(p_user_id uuid, p_category text)	0828f4e3a529	-
+calculate_turnaround_time(p_event_id uuid)	39997253dc08	d1657d08e57f
+calculate_user_reputation(target_user_id uuid)	d459280563a8	-
+calculate_vehicle_completion_algorithmic(p_vehicle_id uuid)	ffb204714c22	994e3bbd64c8
+calculate_vehicle_data_completeness(p_vehicle_id uuid)	02a8b23e5bc0	7e14e7060810
+calculate_vehicle_quality_score(vehicle_row public.vehicles)	94f2a2ed9b5d	319aa964157b
+calculate_venue_spread(hammer_price numeric)	ce8392639823	-
+call_mecum_extraction_edge_function()	cac006e8ad6e	-
+can_invest_in_offering(p_user_id uuid, p_offering_id uuid, p_amount numeric)	f7e02adf15e3	e3b348d9f135
+cancel_market_order(p_order_id uuid)	01a36ae4e06b	-
+canonical_make_by_model_rule(p_make text, p_model text, p_year integer)	6667918cd5bd	-
+canonical_make_id_by_alias(p_make text)	c094f5660366	-
+canonical_make_model_rule_match(p_make text, p_model text, p_year integer)	56e70187f5f1	8561c41d7b55
+canonicalize_vehicle_url(p_url text)	6886c2201bbe	-
+capture_color_family(p text)	f9b6cd2321fb	-
+capture_day_replan_state(p_user uuid, p_day date)	8fea9b568f20	42378613b6e1
+capture_decision_checkpoint_refiling_stmt()	4c2a19137571	-
+capture_documents_land_by_vin(p_user uuid, p_run uuid, p_dry boolean, p_limit integer)	c3d5e277e28d	d99c6ccf7994
+capture_exact_copy_revert_v1(p_run uuid)	ba8a9c372def	5718e6b80f6b
+capture_exact_copy_v1(p_user uuid, p_run uuid, p_only uuid[], p_dry boolean, p_cap integer)	c510badc62ad	9ed4967a2826
+capture_field_decision_del_stmt()	19e51fd17011	-
+capture_field_decision_ins_stmt()	f649e21fb1a0	-
+capture_field_decision_upd_stmt()	76f078da7972	-
+capture_filing_trust(p_image uuid, p_vehicle uuid, p_source text)	3a577be289e1	-
+capture_image_is_screen(p_meta jsonb, p_exif jsonb, p_filename text)	d9745876922d	-
+capture_landing_finalize_plan(p_chunk uuid)	97341c020d5d	e79e57c9d9e0
+capture_landing_tick()	99fa28c7962a	1a52e94eae20
+capture_landing_unfiled_exists(p_user uuid, p_from timestamp with time zone, p_to timestamp with time zone)	6aa9f93157a9	c0c7144348db
+capture_ledger_scoped_frames(p_uid uuid, p_tz text, p_from date, p_to date, p_image_ids uuid[])	4f785ccd7a90	-
+capture_library_coverage_v1(p_uid uuid, p_tz text, p_from date, p_to date, p_library_sources text[])	897932dceffd	-
+capture_relay_default_vehicle_fn()	adffe6133fdc	-
+capture_relay_hint_guard_fn()	df4bd8d9a82b	-
+capture_session_summary(p_since timestamp with time zone)	6ba9b3a08745	-
+capture_set_review_sweep(p_user uuid, p_rearm_limit integer)	8b99a1ca232e	9fcea932adfc
+capture_sets_arm_on_text_read()	aea4b3d79a03	b5c41a86d961
+capture_sets_build(p_user uuid, p_gap_s integer, p_radius_m numeric, p_oncar_conf numeric, p_doc_conf numeric)	893bb0b8de1c	e34a992da61d
+capture_upload_appearance()	753b2a33995b	378cca451799
+capture_upload_status_fn()	03ecd0701caa	-
+capture_vin_plausible(p text)	efd2b8e55de6	-
+card_claims_run(p_batch integer)	e61ba3268832	3d48ee02e69e
+card_cohort(p_vehicle_ids uuid[])	b0835175eaed	f122954da033
+card_cohort_fold_run(p_asks integer)	15909cf0f56f	a18aad322263
+card_cohorts_with_current_production(p_vehicle_ids uuid[])	d41d8cd98f00	83e2989ddf91
+card_county_fold_run(p_budget_ms integer)	60f005287356	f1c778690649
+card_county_home_refresh(p_limit integer, p_use_ccb boolean)	6e325e2451e0	-
+card_face_fold_run(p_batch integer, p_sweep integer, p_fill integer)	df959b12923d	c181f3652b00
+card_listing_horsepower(p_text text)	8e8aa1af1ae8	b82db73b2851
+card_listing_specs(p_text text)	80605e6af740	20a6b93fcbe7
+card_numbers_run(p_batch integer)	90ae0816cdcf	68568c5c64cb
+card_print_credit(p_design_key text, p_frame_key text, p_vehicle_id uuid, p_copy_id uuid)	d41d8cd98f00	-
+card_zone_readiness(p_vehicle_ids uuid[])	fce28bfffe66	5390d573419a
+cartesian_to_spherical(x_mm numeric, y_mm numeric, z_mm numeric)	06b53325b31a	-
+cascade_parts_evidence(p_vehicle_id uuid)	a2a79c7895e9	7aa67e6d434c
+cascade_technician_evidence(p_vehicle_id uuid)	6746dc74c079	-
+categorize_receipt_spend(p_vendor_name text, p_description text, p_category text)	15d99dd3ac6f	97c570cd58c4
+category_make_rule_match(p_make text, p_canonical_make_id uuid, p_model text, p_year integer, p_vehicle_type text)	af628796f637	-
+cc_latest_snapshot_states(p_lots jsonb)	737975c025fd	f53ff0db340c
+check_auction_readiness(p_listing_id uuid)	b81df37f871a	8e6deb575fb5
+check_import_url()	dbfb231e5ffd	-
+check_journal_balance()	1981db50f848	-
+check_mvps_zone_coverage(p_zones text[])	3ea8f1506a84	-
+check_observation_media_links()	a979c105ec3f	1d5114686260
+check_ownership_verification_status(p_user_id uuid, p_vehicle_id uuid)	861ce6d723a7	-
+check_property_availability(p_property_id uuid, p_check_in date, p_check_out date)	6a0bd37c9bb2	-
+check_vehicle_images_on_insert()	35d5221ed07e	ae823e8d2efe
+citation_required_write_check()	495332a8f901	-
+city_band_geocode(p_city text, p_state text, OUT latitude numeric, OUT longitude numeric)	79c8156a875e	-
+claim_bat_sale_snapshots(p_worker text, p_limit integer)	d2bf3e61ba43	0f6ea9ba48e7
+claim_cars_bids_control_retry(p_worker uuid)	b22b8e52d8ae	65b9ab0c08b6
+claim_contributor_intake_reevaluation(p_limit integer)	a34d4be99e64	578887e4ae83
+claim_derivation_work(p_worker text, p_batch_size integer, p_user_id uuid)	aa9b2583c4c0	08c9bd22f8b9
+claim_extraction_batch(p_platform text, p_batch_size integer, p_worker_id text)	75bb2aeb7e7d	-
+claim_ghost_user(p_user_id uuid, p_device_fingerprint text)	99c56c369011	721333768a62
+claim_image_stage_work(p_stage text, p_limit integer, p_lease_seconds integer, p_user_id uuid)	09a0f8889423	7c8f56b6722a
+claim_import_queue_batch_by_domain(p_domain_pattern text, p_batch_size integer, p_max_attempts integer, p_worker_id text, p_lock_ttl_seconds integer)	13c27f234738	-
+claim_import_queue_batch_by_source_id(p_source_id uuid, p_batch_size integer, p_max_attempts integer, p_worker_id text, p_lock_ttl_seconds integer)	318cfdc09758	-
+claim_organization(p_organization_id uuid, p_method text, p_evidence jsonb)	7f42d8a622a2	2dfca023c307
+claim_photo_pipeline_batch(p_limit integer, p_lease_seconds integer)	1b1f22c529ea	0c3285789eed
+claim_revision_items(p_source_slug text, p_worker text, p_limit integer, p_actions text[])	0fbc085f4c65	-
+claim_user_profile_queue_batch(p_batch_size integer, p_lock_duration_minutes integer)	4f0b6edd1886	3bbb80215d5d
+classified_ask_board(p_hours integer, p_lat double precision, p_lng double precision, p_radius_mi integer, p_min_taste integer, p_tier text, p_sort text, p_limit integer, p_offset integer, p_regions text[], p_sources text[], p_before_listed_at timestamp with time zone, p_before_id uuid, p_new_since timestamp with time zone, p_cabinet smallint)	b06275264a65	32e3b4acaa59
+classified_ask_board__backup_20261201(p_hours integer, p_lat double precision, p_lng double precision, p_radius_mi integer, p_min_taste integer, p_tier text, p_sort text, p_limit integer, p_offset integer)	239beb96dbaf	-
+classified_ask_board__backup_20261201_created(p_hours integer, p_lat double precision, p_lng double precision, p_radius_mi integer, p_min_taste integer, p_tier text, p_sort text, p_limit integer, p_offset integer)	5427ce088ba2	-
+classified_ask_board_scoped(p_make text, p_family_id uuid, p_family_name text, p_model text, p_year_min integer, p_year_max integer, p_hours integer, p_lat double precision, p_lng double precision, p_radius_mi integer, p_min_taste integer, p_tier text, p_sort text, p_limit integer, p_offset integer, p_regions text[], p_sources text[], p_before_listed_at timestamp with time zone, p_before_id uuid, p_new_since timestamp with time zone, p_cabinet smallint)	477e34c2ec4d	-
+classified_ask_finds(p_low_ask boolean, p_ebay_private boolean, p_make text, p_family_id uuid, p_family_name text, p_model text, p_year_min integer, p_year_max integer, p_hours integer, p_lat double precision, p_lng double precision, p_radius_mi integer, p_min_taste integer, p_tier text, p_sort text, p_limit integer, p_offset integer, p_regions text[], p_sources text[], p_before_listed_at timestamp with time zone, p_before_id uuid, p_new_since timestamp with time zone, p_cabinet smallint)	b23b9ccc0dc4	-
+classified_asks_live_compute(p_vehicle_ids uuid[])	01a80bd709db	07c01986f8aa
+classified_asks_live_refold_stage(p_inline boolean)	eee68ad6b5ce	-
+classified_low_ask_until(card jsonb, event_id uuid, vehicle_id uuid, family_id uuid, model_year integer, ask numeric, as_at timestamp with time zone)	50dce8da8ceb	a5dbc58259f0
+classified_marketplace_ask_screen(car uuid, link text, ask numeric, witness timestamp with time zone)	47c05f602f0b	82da3d23b654
+classified_marketplace_ask_terms(car uuid, link text, ask numeric, witness timestamp with time zone)	d42b27c24ed5	84a9bacdcead
+classify_auction_source_batch(batch_size integer)	64dbdf247b46	-
+classify_buyer_segment(p_purchases_over_100k integer, p_vehicles_sold integer, p_max_same_make_purchased integer, p_vehicles_purchased integer, p_total_comments integer, p_total_bids integer)	31ba07170cbd	-
+classify_drivetrain(dt text)	1a3443260aa9	-
+classify_listing_kind(p_model text, p_vin text)	0458a0eec7c2	-
+classify_transmission(trans text)	1f4ffaea3f0e	-
+classify_vehicle_build_class(p_vehicle_ids uuid[])	a0a04d010e41	08f635bb2a93
+clean_garbage_bids_batch(batch_size integer)	badb3bc5316c	-
+cleanup_allowed_sessions()	25fef83e272f	-
+cleanup_bonhams_junk(batch_limit integer)	deaeea4ec309	-
+cleanup_duplicate_images_on_upload()	25c739841fd8	-
+cleanup_ended_auctions(batch_limit integer)	c385dd599ecd	-
+cleanup_import_queue()	0b6003794aad	-
+cleanup_import_queue(batch_limit integer)	9fc82a73845b	-
+cleanup_old_invite_code_attempts()	8c753962c3fb	-
+cleanup_old_quality_snapshots()	e8017a8578ba	-
+clip_carrier_backfill(p_limit integer)	aca85909df3c	df2d94fd8dfe
+close_deal_on_sale()	64ff12b52e0e	2ebb45f02eb3
+cluster_vehicle_images_by_session(p_vehicle_id uuid, p_session_gap_minutes integer)	6ceb862f5829	-
+cohort_sellers(p_make text, p_model text, p_year integer, p_limit integer)	306e737bec03	ec8ded50e4c9
+complete_sweep_location(p_queue_id uuid, p_listings_found integer, p_new_listings integer, p_price_changes integer, p_query_time_ms integer, p_error text)	492d7fbc0f0f	-
+component_reading_matches(p public.vehicle_observations, c public.vehicle_observations, i public.vehicle_images)	3d5f57e76293	2b7851b16e73
+compute_ai_driven_vehicle_value(p_vehicle_id uuid)	9cbce0b1b550	987742b927e4
+compute_and_store_primary_focus(p_organization_id uuid)	d19afe37d33c	875fa308f47a
+compute_auction_readiness(p_vehicle_id uuid)	9b79481f1ffd	2a2a4c3a2b9f
+compute_decayed_confidence(p_base_confidence numeric, p_observed_at timestamp with time zone, p_kind text)	234d2beb8652	-
+compute_enrichment_priority(p_taste_score smallint, p_scraped_at timestamp with time zone, p_half_life_days integer)	26e4d96f49c2	-
+compute_inferred_value(p_vehicle_id uuid, p_date date)	cf2291561993	5dfcc8a10908
+compute_inferred_value_v2(p_vehicle_id uuid, p_date date, p_minutes_per_photo integer)	a3bf57d51f1a	-
+compute_market_trend_aggregates(p_make text)	8e99b035b6b8	-
+compute_nuke_estimates_bulk(p_batch_size integer, p_offset integer)	6126311c5142	e635a730e9eb
+compute_observation_confidence(p_source_trust numeric, p_factors jsonb)	ad174ff18003	-
+compute_observer_trust(p_observer_type text, p_observer_ref text)	4f4b03fcc7a9	-
+compute_receipt_item_labor_value(p_receipt_item_id uuid)	385c93f064da	-
+compute_shadow_comp_base(p_vehicle_ids uuid[], p_as_of timestamp with time zone[], p_run_id uuid)	f1dbf5bb6ef2	365ea41238ab
+compute_taste_score(p_title text, p_parsed_year integer, p_parsed_make text, p_parsed_model text, p_location text)	65be8b6f9ed1	-
+compute_temporal_decay(claim_category text, anchor_date timestamp with time zone)	652f853ec937	-
+compute_vehicle_analysis_tier(p_vehicle_id uuid, p_confidence_threshold integer)	7b5c1a712310	-
+compute_vehicle_grade(p_vehicle_id uuid)	a6bdce243b93	-
+compute_vehicle_investment_proof(p_vehicle_id uuid)	f98b9a8723e4	8ce7c9b88ec0
+compute_vehicle_quality_score(v public.vehicles)	de530c1ebfe6	-
+concierge_product_bindable(p_product_id uuid, p_freshness interval)	9904613cd6a0	-
+concierge_quotes_bind_gate()	8dfeee25a19c	-
+concierge_read_partner_secret(p_connection_id uuid)	8842628afd52	-
+concierge_store_partner_secret(p_name text, p_secret text)	e63cd9b1a705	-
+connect_tags_to_receipts(p_vehicle_id uuid)	e08d384213ae	-
+contact_recipient_users(p_user uuid, p_actor uuid, p_org uuid)	8e3b4e11f7a1	2067473e439a
+contributor_canonical_id(p_id uuid)	89963e5236c3	-
+contributor_intake_after_input(p_invite public.vehicle_contributor_invites, p_action text, p_ref uuid, p_question_key text, p_label text)	b6fa3cba8b68	59f300bb305b
+contributor_intake_file(p_token text, p_file jsonb)	e6e92d865db8	03392606103b
+contributor_intake_progress_for(p_vehicle_id uuid)	6a970ecbc796	19a7f4afa582
+correct_fabricated_location_stamp(p_city text, p_state text, p_source text, p_reason text, p_limit integer)	065c18cd56fc	-
+correct_field_evidence(p_ids uuid[], p_status text, p_source jsonb, p_asserted_by text)	0db6f5ef3f82	-
+correct_vehicle_identity(p_vehicle_id uuid, p_expected jsonb, p_value jsonb, p_source jsonb, p_reason text)	2ae6f506393c	dea5342c31b9
+correct_vehicle_text_field(p_vehicle_id uuid, p_field text, p_expected text, p_value text, p_source jsonb, p_reason text)	e83f182131d5	9349dd09b238
+count_snapshots_remaining()	d0b8ed25b483	-
+count_vehicle_images_batch(vehicle_ids uuid[])	31f23f1870ff	b923854813d0
+count_vehicles_search(query_text text, p_auto_only boolean)	5a756f407731	-
+county_density_all()	3260e90d8569	-
+craigslist_post_duplicate_verdict(p_post text)	9f76de2d5c59	416c4606b2e3
+create_auction_timeline_event(p_vehicle_id uuid, p_event_type text, p_listing_id uuid, p_metadata jsonb)	cc8d1ea7528a	c502ff33044d
+create_journal_entry_from_invoice(p_invoice_id uuid)	2d0c5f10f48e	-
+create_merge_proposals_for_vehicle(p_vehicle_id uuid)	bbf5e151f02e	-
+create_notification(recipient_id_param uuid, sender_id_param uuid, type_param public.notification_type, title_param text, body_param text, action_url_param text, entity_type_param text, entity_id_param uuid, group_key_param text, priority_param public.notification_priority)	40f9e9e38e14	-
+create_org_timeline_from_vehicle_event()	8c27bdcc3fd9	-
+create_organization_batch(p_orgs jsonb, p_source_slug text, p_force_new boolean)	a6dbcc724809	d27a287398fd
+create_ownership_verification(p_user_id uuid, p_vehicle_id uuid, p_claim_type text, p_document_urls jsonb, p_additional_info text)	173510889237	-
+create_ownership_verification(p_user_id uuid, p_vehicle_id uuid, p_claim_type text, p_title_document_url text, p_drivers_license_url text, p_face_scan_url text, p_insurance_document_url text, p_supporting_documents jsonb)	bdb31b18d454	-
+create_ownership_verification(p_user_id uuid, p_vehicle_id uuid, p_title_document_url text, p_drivers_license_url text, p_face_scan_url text, p_insurance_document_url text)	874e49912bee	-
+create_photo_event_from_image()	42bb8dc8fc85	-
+create_purchase_agreement_from_vehicle(p_vehicle_id uuid, p_seller_user_id uuid, p_vehicle_sales_price numeric)	12fac0b531a1	-
+create_shop_atomic(p_name text, p_owner_user_id uuid, p_business_type text, p_website_url text, p_description text, p_phone text, p_email text, p_tax_id text, p_hq_name text, p_street text, p_city text, p_state text, p_postal text, p_hq_phone text, p_hq_email text)	7195b38d70ed	-
+create_timeline_event_from_document()	cba916cd62a6	843856ccf4eb
+create_timeline_event_from_work_session()	a36a827d7739	-
+create_user_notification(p_user_id uuid, p_notification_type text, p_title text, p_message text, p_vehicle_id uuid, p_image_id uuid, p_organization_id uuid, p_from_user_id uuid, p_action_url text, p_metadata jsonb)	a6b6b0af12d4	24a60f0e63f8
+create_user_rating_on_signup()	63fa68528202	-
+create_vehicle_agent()	35d5221ed07e	-
+create_vehicle_mailbox()	35d5221ed07e	7fb836147d76
+credit_cash(p_user_id uuid, p_amount_cents bigint)	c4cdca309014	-
+cron_repopulate_snapshot_queues()	8fa1dabab877	-
+current_caretaker(p_vehicle uuid, p_as_of timestamp with time zone)	e12e6b129e8b	-
+current_keeper(p_vehicle uuid, p_as_of timestamp with time zone, p_audience text)	13b4603a19b8	-
+current_title_holder(p_vehicle uuid, p_as_of timestamp with time zone, p_audience text)	669dbdc474d4	-
+current_trust(p_source_id uuid, p_attribute text, p_as_of timestamp with time zone, p_audience text)	4c6fb253ba19	-
+data_pulse()	66bbe3a8afeb	-
+data_set_candidates_v1(p_vehicles uuid[])	c0b4f6e7848c	74a2b350afb3
+data_set_code_candidates_v1(p_vehicles uuid[], p_kinds text[])	bdda041fb3fa	ce3f05754205
+data_set_membership_apply_v1(p_run uuid, p_batch integer, p_max_batches integer, p_dry boolean)	25af80c82f32	82e025f1b121
+data_set_membership_plan_v1(p_run uuid, p_scope text, p_vehicle uuid)	6b5a2fca1294	ab8cc6599462
+data_set_public_count_one(p_set_id uuid)	b423c91731a4	dd84bde7a59a
+data_set_public_counts_refresh_v2(p_budget_ms integer, p_rotate integer)	88e8ddc85aba	7d6456653690
+data_set_replica_presented_v1(p_quote text, OUT p_series text, OUT p_app text)	db526b641bc9	-
+db_introspect_columns()	cb8b5a40545a	-
+dealer_listing_quoted_ask(p_event_id uuid)	d41d8cd98f00	-
+deduct_reserved_cash(p_user_id uuid, p_amount_cents bigint)	edf36d869829	-
+dedupe_vehicles_batch(batch_size integer)	fae1028b4ca2	-
+delete_bonhams_junk_batch(batch_size integer, max_batches integer)	f4c259cda2b4	-
+derive_body_subtype_from_title(p_category text, p_make text, p_model text)	1194e57510ea	-
+derive_body_subtype_from_title(p_category text, p_make text, p_model text, p_year integer)	b15e500a3d42	-
+derive_coordinates_from_label(p_image_id uuid, p_vehicle_id uuid, p_angle_label text)	f32c275d463c	-
+derive_price_components_v3(p_tbl text, p_event_id uuid, p_platform text, p_price numeric, p_at timestamp with time zone, p_currency text, p_lot_category text, p_sale_type text, p_price_kind text, p_lot_class text)	320305e41274	0c6b40d60f66
+derive_vehicle_image_attribution(p_image_id uuid)	78f94f7428be	-
+derive_vehicle_taxonomy(p_vin text, p_body_style text)	f38dfa9c2306	3ab8f81f23e8
+derive_vehicle_taxonomy(p_vin text, p_body_style text, p_platform text, p_make text, p_model text)	9a1d5929ad23	-
+derive_work_sessions_due(p_max_vehicles integer)	166c8eee36a2	f44a7a428c2c
+detect_data_gaps(p_entity_type text, p_entity_id uuid)	adcf7e7340cc	3ee545afe8af
+detect_field_conflicts(p_vehicle_id uuid)	cfbf59816a52	d0f7732316e4
+detect_image_mismatches_from_validation()	108318038625	f375f2509767
+detect_modification(p_vehicle_id uuid, p_field text, p_new_value text, p_source text)	d54331097404	6431e9d0ddac
+detect_price_issues()	f446a4603d14	b23f89ea2d96
+detect_pushes(p_vehicle_id uuid)	92f14fb81f01	-
+detect_vehicle_duplicates(p_vehicle_id uuid)	678ed8bd9e97	5f62caf607a4
+detect_work_packages(p_vehicle_id uuid)	6d19711a722f	-
+device_file_images_as(p_caller uuid, p_items jsonb, p_server_checked boolean)	e9907589a30c	7e22a8f1f91b
+dhash_hamming_distance(hash1 text, hash2 text)	a614f7e6c02e	-
+diagnose_service_role_key()	03115393da02	-
+digital_twin_set_updated_at()	da5ac28a58c8	-
+discovered_persons_search_update()	e8b8d37ccc15	-
+document_pages_tsvector_update()	0a3a464abc7e	-
+drain_ars_recompute_queue(p_batch_size integer)	1f953a29392c	-
+drain_bat_queue_from_metadata(p_batch_size integer)	84b053d8ada6	-
+drain_bat_queue_from_snapshots(p_batch_size integer)	4528e227a068	-
+drain_broadcast_profile_queue(p_limit integer)	06e57be94dfd	b202fe5d5a78
+drain_gallery_link_backfill_v2(p_budget_s integer)	f3f2f62e9f1f	-
+drain_sale_residual_fold()	5992abd67843	ab44cdd706d3
+drain_vehicle_completion_queue(p_batch_size integer)	0aa982013ca3	667550068e95
+drain_vehicle_derived_queues(p_include_value boolean, p_budget_seconds integer)	6d0424a5f188	56ddaf2eced2
+drain_vehicle_metric_queue(p_batch_size integer)	a800e7174219	ce5ff62dc2ca
+drain_vehicle_metric_queue_ids(p_ids uuid[])	d5e150f96e58	1adebb499c21
+drain_vehicle_stats_queue(p_batch_size integer)	b8f535323b8f	-
+drain_vehicle_taxonomy_queue()	dde6bb23192e	607cb8321413
+drain_vehicle_value_queue(p_batch_size integer)	81b03f1cd700	-
+ebay_deletion_scan(p_place text, p_after text, p_limit integer)	0fb8c2a8f617	0b2f07e0c30f
+ebay_member_spellings(p_member_sha256 text, p_listing_keys text[])	43d78b857665	858a69689081
+ebay_relist_verdict(p_listed uuid, p_holder uuid)	74b92c189011	90dccb689fdf
+end_auction(listing_id_param uuid)	cbbf4b642235	-
+end_stream(stream_id_param uuid)	fc5da3c3fc32	-
+ended_bid_currency(p_vehicle_id uuid)	1d03b973de97	d6b800b077e3
+enforce_owner_requires_verification()	b1e715bf3061	-
+enforce_vision_gate_filing()	1382cfa37cbc	-
+enqueue_analysis_work(p_vehicle_id uuid, p_source text, p_reasons text[], p_widget_slugs text[], p_priority integer, p_defer_analysis boolean)	0fbca38cd271	73e2e7d12c63
+enqueue_retained_listing_properties(p_sources uuid[])	b19fafb875f6	026e20c11444
+enqueue_secure_document_derivation()	fb91187160d8	-
+enrich_bj_from_snapshots(batch_limit integer)	ca6b8c78bcdb	-
+enrich_body_from_model(p_limit integer)	68cce46478b0	-
+enrich_body_from_model(p_limit integer, p_source text)	2b4b8782be3a	-
+enrich_cab_from_snapshots(batch_limit integer)	1d2cdbba579a	-
+enrich_country_from_make(p_limit integer)	5b1d39f7665d	-
+enrich_country_from_make(p_limit integer, p_source text)	9920d333057a	-
+enrich_cross_ref_bat_price(p_limit integer)	b1b02daef337	-
+enrich_cross_ref_ext_price(p_limit integer)	929de7773af8	-
+enrich_image_tag()	8523355a81a5	-
+enrich_mine_mileage(p_limit integer)	b23dec09b5ca	-
+enrich_mine_mileage(p_limit integer, p_source text)	d102924b83e4	-
+enrich_mine_transmission(p_limit integer)	33bb99938663	-
+enrich_mine_transmission(p_limit integer, p_source text)	236a85a39acf	-
+enrich_mine_vins(p_limit integer)	5c3fe9a13cd3	-
+enrich_organization(p_id uuid, p_data jsonb)	d3c5de3cbd9f	-
+enrichment_quality_report()	9db6e6951997	-
+ensure_service_role_key_set()	0e25484835b6	-
+escalate_bot_finding_to_admin()	76b9535e2801	-
+evaluate_agent_tier(p_agent_id text)	f029a6b7b2ea	-
+exec_batch(sql_text text)	3c2bd5ed2dd0	-
+execute_readonly_query(p_sql text)	b8b02b0e412d	-
+execute_recovery_sql(p_sql text)	22a7d9555c5e	-
+execute_sql(query text)	15552c6b5978	492322e1eb2e
+execute_trade(p_user_id uuid, p_action text, p_index_id uuid, p_vehicle_id uuid, p_shares numeric, p_amount numeric)	d8f6ff6629bf	39942dd66db9
+expand_search_query(raw_query text)	2f9e1a09c431	-
+expire_vault_access_requests()	3674e2c41ce9	-
+expire_vault_sms_sessions()	11aec91cf74b	-
+explain_vehicle_grade(p_vehicle_id uuid)	31e7eb31072f	-
+export_invoice_to_quickbooks(p_invoice_id uuid)	1845d580cce0	-
+export_journal_entries_csv(p_start_date date, p_end_date date, p_business_id uuid)	d5154e08c7f0	-
+extract_ai_analysis_to_fields()	c611ed9e40d6	496de13f69df
+extract_bids_from_bat_comments()	5b0db74d9375	8135e0aca12e
+extract_cylinder_count(engine_type text)	c29a1ca7039f	-
+extract_engine_config(engine_type text)	4c465205e4e8	-
+extract_parts_from_ocr(receipt_id_param uuid, ocr_text_param text)	55ee72421f06	-
+extract_series_from_model(model_text text)	b0eb91337b0d	7462e1f180a8
+facility_read(p_organization_id uuid)	228185b578c7	221e2e07c54c
+family_price_index_pairs(p_brand text, p_family_key text, p_limit integer)	bf1e9c8b1c68	1084ebe61452
+family_share_movers_build(p_limit integer, p_min_sales integer, p_horizon text)	f25765abfc37	791bb7899afa
+fast_backfill_quality_scores(batch_limit integer)	e785c5300ad7	09063e991d8d
+fetch_pending_bat_rich_images(batch_limit integer)	91eef04527a6	-
+field_evidence_files_held_vin_pair_stmt()	27b0a2a2a7c3	-
+field_evidence_paper_arc_resolve(p_signals jsonb, p_raw jsonb, OUT document_id uuid, OUT qb_transaction_id uuid, OUT build_manifest_id uuid)	e7b961cdf193	-
+field_evidence_rank_settle_due_v1(p_limit integer)	e82432ba6c55	9b573d822f63
+fill_bat_end_dates_events_v1(p_run text, p_eids uuid[])	2a42b5783907	d0d9cc9e087f
+fill_bat_end_dates_events_v2(p_run text, p_eids uuid[])	ea145da6565d	-
+film_preproduction(p_statement_id uuid)	6ec0d8a0487f	105b83e98f5c
+finalize_work_session(session_id uuid)	5d7b684d70fd	-
+financial_counterpart_rows(p_owner_id uuid, p_from date, p_to date, p_sections text[], p_document_id uuid)	15bb7a62a8a8	d6261db96446
+financial_extractions_immutable()	b8ac2d3c4b41	-
+financial_touch_updated_at()	9d3dc74c7e11	-
+find_active_builds(model_filter text, min_health_score integer)	aa4c00cf9135	-
+find_cars_and_bids_missing_data(limit_count integer)	d1cf1c41bcd5	-
+find_duplicate_listings()	1270f4f73938	-
+find_gps_organization_matches(p_vehicle_id uuid, p_timeline_event_id uuid, p_max_distance_meters integer)	446e7e012949	02153537c062
+find_image_duplicate_candidates(p_max_distance integer, p_limit integer)	8e72bf0f0c5b	-
+find_imageless_with_snapshots(p_platform text, p_limit integer)	5b414a484da6	-
+find_images_by_tags(tag_names text[])	c4c0692451c8	-
+find_organizations_near_location_v2(p_latitude numeric, p_longitude numeric, p_ai_detected_context text[], p_max_distance_meters integer)	eca7ee22f3c4	4512cc5a47ae
+find_similar_camera_positions(p_azimuth_deg numeric, p_elevation_deg numeric, p_distance_mm numeric, p_subject_key text, p_azimuth_tolerance numeric, p_elevation_tolerance numeric, p_distance_tolerance_pct numeric, p_limit integer)	6899c56d0624	-
+find_similar_images(target_phash text, max_distance integer, limit_count integer)	cc24ab5532e7	-
+find_similar_subject_shots(p_subject_key text, p_target_x numeric, p_target_y numeric, p_target_z numeric, p_tolerance numeric, p_limit integer)	a699885a54e3	-
+find_similar_vehicles(p_vehicle_id uuid, p_max_distance integer, p_limit integer)	cc4a0caf2cc3	-
+find_stagnant_builds(model_filter text, days_inactive integer, min_events_required integer)	35e531ded389	-
+find_vehicle_by_vin(p_vin text, p_require_unique boolean)	2fc8b46b31ca	aca47da715a5
+find_vehicles_for_order(p_order_id uuid, p_limit integer)	29efcd561484	-
+find_vehicles_near(p_lat double precision, p_lng double precision, p_radius_miles integer, p_limit integer, p_year_min integer, p_year_max integer, p_make text, p_source text)	5dbfdaefa7a9	-
+finish_contributor_intake_reevaluation(p_id uuid, p_ok boolean, p_result jsonb)	5c317d843694	12356ac74a8d
+finish_retained_listing_property(p_source uuid, p_property uuid, p_worker text, p_status text, p_result uuid)	f38a10c67548	86f9e268bfb1
+finish_track_record()	85808a274d1e	84846c530e44
+finish_track_record_compute()	e41c6007a7ef	-
+fix_misparsed_bat_title(p_vehicle_id uuid)	fcb2c2f8898a	-
+fix_missing_sale_dates()	728829418ee7	929233b8802e
+fix_vehicles_without_images()	53a7b7ee5837	5b7a72159992
+flag_cross_sweep_moment_duplicates(p_vehicle_id uuid, p_day date, p_dry_run boolean, p_max_groups integer)	b7af48a171af	-
+fn_org_audit_record(p_shop_id uuid, p_action text, p_entity_table text, p_entity_id uuid, p_changes jsonb)	f30575e73588	-
+fn_schema_proposal_required_approvals(p_type text)	d4e97f14da2b	-
+fn_schema_proposal_review_handler()	c928b2f8e9f5	-
+fold_map_facts_listing(p_from date, p_to date, p_as_of timestamp with time zone, p_horizon interval)	1d859bbf7e9d	01d22e9c8598
+fold_map_facts_vehicle(p_from date, p_to date, p_as_of timestamp with time zone)	174b8642cdd0	79827e8d3e03
+fold_vehicle_location_from_observation_stmt()	01fca9232a78	-
+fold_vehicle_place_search_stmt()	814488fac307	-
+follow_retained_listing_source(p_vehicle_id uuid, p_limit integer, p_deadline timestamp with time zone)	b425e62330be	0c8f87fc01ef
+forensic_enrichment_pipeline(p_vehicle_id uuid, p_data_sources jsonb)	8edbfe658b06	-
+fx_fill_vehicle_events(p_limit integer)	9a57fd1cde0b	-
+fx_label_vehicle_sales(p_limit integer)	a9c992991da7	-
+fx_settle_house_sales(p_platforms text[], p_since interval, p_limit integer)	d373d4c7277d	-
+generate_customer_statement(p_query text)	691efaa45259	-
+generate_income_statement(p_start_date date, p_end_date date, p_business_id uuid)	e7c3dfddcd8a	-
+generate_invoice_from_event(p_event_id uuid, p_invoice_number text)	994f96a88e54	-
+generate_invoice_number(p_business_id uuid)	a21783072052	-
+generate_organization_keywords(org_id uuid)	6f8d8dfc9ac9	-
+generate_provenance_report(v_id uuid)	7739e57c72e8	-
+generate_pwa_session_token()	4bf41442a61d	-
+generate_receipt_html(p_invoice_id uuid)	72a88c0347cc	-
+generate_spending_analytics(target_user_id uuid, target_vehicle_id uuid, start_date timestamp with time zone, end_date timestamp with time zone)	5e4f3ad9f44f	541280c29424
+generate_vault_token()	ea637dd593e1	-
+generate_webhook_secret()	3283e496b24f	-
+geocode_bj_events_batch(batch_size integer)	50f85359987a	-
+geocode_bj_from_urls(batch_size integer)	86f5e02c0be1	-
+geocode_broad_arrow_from_urls(batch_size integer)	69a6227f216a	-
+geocode_from_cache_batch(batch_size integer)	beb92d823b86	-
+geocode_gooding_from_snapshots(batch_size integer)	88f613905ee1	-
+geocode_mecum_from_snapshots(batch_size integer)	f9f766a37ff6	-
+get_active_auctions(limit_count integer, offset_count integer, category_filter text, price_min numeric, price_max numeric, location_lat numeric, location_lng numeric, radius_miles integer)	264acb8480ce	-
+get_angle_zone(p_x numeric, p_y numeric, p_z numeric)	718b82de04b2	8a35249e0a4c
+get_applicable_labor_rate(p_event_id uuid, p_technician_id uuid, p_business_id uuid, p_client_id uuid)	409a727953bb	-
+get_auction_outcome_trends(days_back integer)	e21a9385aab4	-
+get_auction_price_display(p_auction_outcome text, p_sale_price numeric, p_high_bid integer, p_asking_price numeric)	a499a65c00e7	7980b7026a29
+get_auction_readiness_batch(vehicle_ids uuid[])	c003b2259f3b	-
+get_auction_source_from_url(url_to_check text)	129c9ed0e2fd	-
+get_auction_trends_v2(p_lookback_days integer)	3206c018748a	-
+get_auctions_due_for_poll()	8c77305d3273	-
+get_bid_filter_options()	9ea8d699784d	-
+get_bid_treemap_models(p_make text)	21a876df8352	-
+get_bid_trends_filtered(p_makes text[], p_decade_start integer, p_decade_end integer, p_body_styles text[])	f8274d4497aa	-
+get_bundle_context(p_vehicle_id uuid, p_bundle_date date, p_device_fingerprint text)	404204bbdaca	feb25fdc8589
+get_buyer_profile(p_username text)	02690ab55925	-
+get_cab_platform_stats()	c41834bf11b4	-
+get_cached_vehicle_valuation(p_vehicle_id uuid)	11e2cd41f664	-
+get_canonical_angle_match(p_subject_key text, p_subject_x numeric, p_subject_y numeric, p_subject_z numeric)	2bf0be3cfd19	-
+get_claim_verification_status(p_claim_id uuid)	e5363d177065	6cf4536f7544
+get_class_stratified_price(p_vehicle_id uuid)	98afdeb7da01	3564abb5035e
+get_contextual_training_data(p_limit integer, p_offset integer)	b99d913cb528	-
+get_contextual_training_data_stratified(p_total_limit integer, p_images_per_vehicle integer)	4271d39532b3	-
+get_daily_import_trends(days_back integer)	15b9de25283f	-
+get_daily_sales_trends(days_back integer)	274034be5d0d	c8734dd43feb
+get_daily_value_trends(days_back integer)	45855081676f	-
+get_data_quality_field_stats()	73a65a43255f	-
+get_day_analysis_coverage(p_vehicle_id uuid, p_date date)	f57c9f1a968b	a98268940ac3
+get_day_receipt_expanded(p_vehicle_id uuid, p_date date)	903fb721626d	-
+get_disambiguation_queue(p_user_id uuid)	ce6bcc7c0e12	-
+get_effective_observations(p_vehicle_id uuid, p_min_effective_confidence numeric, p_kinds text[])	c8e39d3ade57	b6c6b6668d4b
+get_enrichment_candidates(p_source text, p_limit integer, p_offset integer, p_min_missing integer)	226ed3e530e9	-
+get_extraction_health()	3025e8e54073	-
+get_field_provenance(p_vehicle_id uuid, p_field text)	106f4f01e084	5c77f889e2b2
+get_field_value_intelligence(p_field_name text, p_field_value text)	1b788b78df04	-
+get_forums_to_inspect(p_limit integer)	c7570d514377	-
+get_high_bid_signals(p_make text, p_model text, p_year integer, p_year_range integer, p_limit integer)	218adf9c40ad	2df6e8fd4a67
+get_image_ai_summary(p_image_id uuid)	cbc166881620	-
+get_image_bundles_for_vehicle(p_vehicle_id uuid, p_min_images integer)	4dc17983b59c	374b5310bbe6
+get_image_coordinates(p_image_id uuid)	bef58ec1d396	-
+get_image_organization_stats()	56944802e242	-
+get_image_scan_stats()	fe04ffe4d80d	8182ece0f723
+get_image_verdict(p_image_id uuid)	d3dc04620043	-
+get_inventory_angle_coverage_metrics(p_min_angle_confidence real, p_required_angles text[], p_statuses text[], p_profile_origins text[], p_inventory_only boolean)	19874e309794	-
+get_inventory_completeness_metrics(p_min_fill_pct integer, p_confidence_threshold integer, p_statuses text[], p_profile_origins text[], p_inventory_only boolean)	114d416701e5	-
+get_labor_bundle_images(p_vehicle_id uuid, p_timeline_event_id uuid)	324c8b71e63d	-
+get_live_auction_health(p_day date)	bbab03366b05	ebd7a5b0355c
+get_live_streams_feed(viewer_user_id uuid, limit_count integer, offset_count integer)	9ba8f6c73d81	-
+get_make_heatmap(p_make text)	8b2e585507e7	-
+get_make_market_stats(p_make text)	77c8576d5ce4	e966e3e930d9
+get_make_market_stats_compute(p_make text)	df63fb7613e8	c29526297c3c
+get_makes_with_counts()	ac31e911daac	-
+get_manual_pages_for_field(p_vehicle_id uuid, p_field_name text)	cac40319bb3c	-
+get_manual_pages_for_image(image_uuid uuid)	b73645e3052a	-
+get_market_pulse_stats()	86c8f222f7e5	9fccf900c4cf
+get_market_trends(p_request jsonb)	7d224a5649bb	20ddde5d2ab4
+get_merge_proposals_with_details()	db142653204a	-
+get_model_market_stats(p_make text, p_model text)	effa3effa251	fd270a657446
+get_model_price_history(p_make text, p_model text, p_limit integer, p_year_min integer, p_year_max integer)	103c7fd08b64	cb34f3fbef04
+get_models_for_make(p_make text)	4002e8ceedca	-
+get_my_owner_statements(p_organization_id uuid, p_said_from date, p_said_to date, p_include_superseded boolean, p_limit integer, p_offset integer, p_credential text)	a7c8464c7e28	1d20ced003ef
+get_my_research_activity()	d41d8cd98f00	-
+get_my_research_activity_detail(p_make text, p_model text)	d41d8cd98f00	-
+get_next_sweep_location(p_job_id uuid)	53b786808172	-
+get_non_auto_makes()	8c10bb6045f6	-
+get_notification_feed(user_id_param uuid, limit_count integer, offset_count integer, include_read boolean)	11c52a1f1147	-
+get_observations_by_subject(p_subject_key text, p_min_confidence numeric)	f35323809137	-
+get_or_create_bat_user(p_username text, p_profile_url text, p_display_name text)	1b2d85760547	b192b11d7735
+get_or_create_ghost_user(p_device_fingerprint text, p_camera_make text, p_camera_model text, p_lens_model text, p_software_version text)	58120e07c02c	821a7c039f10
+get_or_create_vault_sms_session(p_phone_number text)	d7ef453b6732	-
+get_organization_service_vehicles(p_organization_id uuid)	825c0036e0dd	-
+get_orgs_needing_enrichment(p_limit integer)	786a1324dd28	-
+get_orphan_sessions(p_user_id uuid)	352636fff8e0	e95b5c3b6d6d
+get_part_complete_history(p_vehicle_id uuid, p_part_name text)	b7284cf18665	-
+get_part_network(p_vehicle_id uuid, p_part_name text)	eb985bef68d0	-
+get_pending_ai_analysis_batch()	747fa0b1941a	-
+get_pending_auction_images(p_listing_url text, p_min_position_percentile numeric)	2a8c5687f911	-
+get_pending_org_mentions(p_limit integer, p_type text)	e36f7c02670d	-
+get_personalized_images_for_user(p_user_id uuid, p_limit integer)	b491d9292a98	-
+get_pipeline_cron_stats()	210fb3552eff	-
+get_pipeline_events(p_since timestamp with time zone, p_limit integer)	2c8de5ad1e31	3d859bafc2f5
+get_portfolio_stats_cached()	b0ad928759cb	-
+get_portfolio_stats_fast()	2a0c447a03a0	-
+get_portfolio_summary(p_user_id uuid)	5d05866d5894	50d2deee07b9
+get_queue_health()	cf73dc811838	-
+get_queue_stats_24h()	ea5eb681f0a7	-
+get_queue_status_counts()	08f57660e15f	-
+get_ranked_offers(p_limit integer, p_max_hours integer, p_min_price numeric, p_max_price numeric, p_max_priority integer, p_order text)	5a7c75bfa173	-
+get_receipt_processing_stats(p_user_id uuid)	db770fbd99b5	-
+get_seller_analytics(p_seller_username text)	42c31e46eff0	-
+get_service_role_key()	013586934245	eb611824452a
+get_service_url()	d92d4f7e6281	-
+get_signature_images(p_vehicle_id uuid, p_limit integer)	b23ff25879c4	-
+get_snapshots_to_migrate(batch_limit integer)	c8443c4d76c8	-
+get_source_favicon(p_url text)	904ece74dc5d	ed3ac12c5454
+get_squarebody_market_stats()	4eba654788db	46f2a520b976
+get_squarebody_price_trends()	a5d063b8af49	8e727bd46817
+get_squarebody_region_activity(limit_count integer)	45de08e47ddc	b0b649605247
+get_subject_position(p_subject_key text, p_vehicle_length_mm numeric, p_vehicle_width_mm numeric, p_vehicle_height_mm numeric, p_vehicle_type text)	f474224aabb8	-
+get_supabase_url()	d92d4f7e6281	-
+get_tag_evidence(p_tag_id uuid)	6ffc9755b854	-
+get_tag_suggestions(target_image_url text)	48d4f33fc248	-
+get_threads_to_extract(p_limit integer, p_forum_id uuid)	a143a59f0b44	-
+get_total_debt(p_business_id uuid)	450bc08669c6	-
+get_total_vehicle_count(make_prefix text, model_contains text)	6ae276141cbd	70511aad4067
+get_training_data(vehicle_id_param uuid, limit_count integer)	bb1c8e2caec0	-
+get_unextracted_comment_events(p_batch_size integer)	4c66f04a86cd	-
+get_unscored_vehicles(lim integer)	b49ede4c1fc4	-
+get_user_associations(p_user_id uuid, p_vehicle_id uuid)	479824d553a4	582299e6cfbe
+get_user_contribution_calendar(p_user_id uuid)	9d8376b1400e	2f79bbc9dff6
+get_user_contribution_days(p_user_id uuid)	28d1f626dad2	eb086ea4565f
+get_user_understanding(p_user_id uuid, p_limit integer)	52fa6ef60396	8693fd239ba5
+get_user_vehicle_relationship(p_vehicle_id uuid, p_user_id uuid)	faeb26f229ba	2b462d274fa8
+get_user_vehicle_role(p_vehicle_id uuid, p_user_id uuid)	2f97bec3b9b0	474a46aa9464
+get_user_vehicles_dashboard(p_user_id uuid)	7ad4e462a760	e38fb295181a
+get_vehicle_activity_summary(p_vehicle_id uuid)	ae1c6abb3bc3	-
+get_vehicle_ai_stats(p_vehicle_id uuid)	62490e8b0a48	-
+get_vehicle_analysis_coverage(p_vehicle_id uuid)	bc842f750113	ffdc75937482
+get_vehicle_analytics()	f9898136f381	-
+get_vehicle_build_ledger(p_vehicle_id uuid)	6988c1c91fd0	80e55e3ce50b
+get_vehicle_day_depth(p_vehicle_id uuid)	31c7cdd34280	dfc3f36840a2
+get_vehicle_documented_investment(p_vehicle_id uuid)	1b5fdef57c6c	e8631a6b110b
+get_vehicle_event_weeks_batch(vehicle_ids uuid[])	0848d8c3fc98	-
+get_vehicle_export_history(p_vehicle_id uuid)	4b194d36b84e	d7f5e32c39f3
+get_vehicle_feed_data()	7b1881a70b8e	-
+get_vehicle_feed_stats()	900019b07206	-
+get_vehicle_id_by_discovery_url(p_discovery_url text)	ecb2e640efa1	-
+get_vehicle_images_by_angle(p_vehicle_id uuid, p_angle_family text, p_view_axis text, p_elevation text, p_min_confidence numeric)	d3aaa3311b8f	-
+get_vehicle_investment_timeline(p_vehicle uuid)	812c4f79a1c8	e7d2f016355a
+get_vehicle_library_docs(p_vehicle_id uuid)	09efa2391329	c6967d94a63a
+get_vehicle_map_data(p_level text)	5ab98acb0202	-
+get_vehicle_observations(p_vehicle_id uuid, p_kinds public.observation_kind[], p_min_confidence numeric)	a4b4fc605d61	7c7d00a24ea1
+get_vehicle_profile_data(p_vehicle_id uuid)	c449c31e3129	8330c5226610
+get_vehicle_references(p_vehicle_id uuid)	95173581ac5a	6528df1220a8
+get_vehicle_roi_summary(p_vehicle_id uuid)	e06c96e6b41d	5d2ae0ac2df7
+get_vehicle_sessions(p_vehicle_id uuid, p_include_manual boolean)	4db7bf6381b4	-
+get_vehicle_summary(p_vehicle_id uuid)	3fe98fb52fa4	-
+get_vehicle_wiring_circuits(p_vehicle_id uuid)	4473b118022e	-
+get_vehicle_work_sessions(p_vehicle_id uuid)	7fa6c92cc6d0	-
+get_vehicles_missing_images_with_origin_urls(p_limit integer, p_profile_origins text[], p_force boolean)	1d6269a7da47	-
+get_vehicles_partial_images_with_origin_urls(p_limit integer, p_profile_origins text[], p_force boolean)	3b940c688089	-
+get_vehicles_with_personal_images()	19776d2ddf8b	-
+get_work_order_roi_summary(p_work_order_id uuid)	9b669af84ccb	ea315d486328
+get_year_market_stats(p_year integer)	ea53ec3bd395	6c045d18971c
+get_year_market_stats_compute(p_year integer)	45c695a7ad3a	e249142fb797
+gl_v3_dupcheck(p_budget_s integer)	cffc56e19f40	-
+gm_truck_cohort_refresh()	009ae995ab0b	d0ac8bcb9dbb
+gm_truck_collector_acceptance()	be12f2c34f86	36f452bc1860
+gm_truck_nomenclature_tick_v1(p_limit integer, p_walk integer)	d728e455dbc2	ec5bd2bf99b1
+grade_hammer_predictions_by_lot(p_batch integer, p_from_block bigint)	19c5808db82d	b78da9e921a9
+grant_vehicle_role(p_vehicle_id uuid, p_user_id uuid, p_role text, p_granted_by uuid, p_expires_at timestamp with time zone)	abb292e3c84a	-
+guard_end_date_fill_v2()	87e8cce76865	-
+guard_vehicle_event_clock_locks()	99aeddd2eb89	787ad4ddefe0
+guard_vin_supersession_revert()	b36454c9aa2c	-
+handle_image_activity()	f6bd3d7f2eb0	-
+handle_tag_validation(tag_id uuid, validation_action text, validator_user_id uuid, correction_data jsonb)	25a81dacfc49	-
+harness_manual_sheet(p_vehicle_id uuid, p_evaluation_id uuid, p_sheet_id uuid)	481f1b4158fb	0729ab2f0462
+harness_model_collection_page(p_vehicle_id uuid, p_evaluation_id uuid, p_collection text, p_after text, p_limit integer)	41532ad29e84	e74849bbf984
+harness_model_components(p_input jsonb, p_checks jsonb)	2589ed19a3f6	8bd4a21df716
+harness_model_compute(p_input jsonb)	60e2ce701a90	c15645c75e9b
+harness_model_enqueue_changed()	70a84d65d9ce	d3069a498110
+harness_model_fold(p_vehicle_id uuid)	e62aee7197cf	53df2e2dff87
+harness_model_inputs(p_vehicle_id uuid)	37a4c1315b1c	52734d7beb55
+harness_model_logic_snapshot()	559269fe6214	1e032d9ac491
+harness_model_receipt_for_hash(p_vehicle_id uuid, p_input_hash text)	a0cccbe3b85a	94e276d61679
+harness_model_segment_check(p_rule text, p_segment jsonb)	dec1732111b2	94c499ed2d02
+harness_model_source_changed()	a0ba2f4dca42	912952239c0b
+harness_operating_case_evaluate(p_case uuid, p_evaluation uuid)	a0c89a046497	73c1c0f83ca3
+harness_operating_case_result_guard()	3c7ece1a4c1f	6fcfa10009bd
+harness_operating_case_source_guard()	7c845943f651	b306f917dfdd
+harness_operating_case_worker_claim(p_tick uuid, p_case uuid, p_evaluation uuid)	f7e8e153682e	ecad3f44b06e
+harness_operating_case_worker_due(p_case uuid, p_evaluation uuid)	ec66edb39e3a	e908f8860a2e
+harness_operating_case_worker_enqueue_changed()	98b605ab4504	db7979ca4ab1
+harness_operating_case_worker_finish(p_tick uuid, p_case uuid, p_result jsonb)	6333a13ff4df	404095502258
+harness_operating_case_worker_key()	c437ed9d4b5b	911ab1e30bc3
+harness_operating_case_worker_prepare(p_tick uuid, p_case uuid)	352be31cb139	dab99997ee70
+harness_operating_case_worker_vehicle_due(p_vehicle uuid)	f1d15ab0c499	909bb7f8430f
+harness_schematic_model(p_vehicle_id uuid)	bc2d25f6be49	41fbcc5c2e20
+has_vehicle_role(p_vehicle_id uuid, p_user_id uuid, p_role text)	e66dd20c5f1e	-
+hero_make_heat_refresh()	2661f88c70c2	6d9fd8679b78
+identify_quality_issues(vehicle_row public.vehicles)	940e803a82f7	-
+ig_vault_delete(p_id uuid)	a79e606ec602	-
+ig_vault_read(p_id uuid)	aaf319963f27	-
+ig_vault_store(p_name text, p_secret text)	763500348216	-
+image_photo_end(p_angle text, p_vehicle_zone text)	e422b5bce856	8d64b72fe140
+image_photo_zones(p_angle text, p_vehicle_zone text, p_scene text, p_labels text[])	2e90582afdfc	686baa78666e
+image_scan_metadata_for_viewer_batch(p_meta jsonb, p_user_id uuid, p_vehicle_id uuid, p_rules public.image_scan_rule[], p_role text, p_uid uuid, p_viewer_tied boolean, p_plate_select_ok boolean, p_license_plate text)	e6c7b9455f43	-
+image_stage_gaps(p_image_ids uuid[])	8bad5229588c	5ee011592525
+image_stage_photo_levels(p_user_id uuid, p_vehicle_id uuid)	c4a5da9a133f	0cc83b377095
+image_stage_stage_room(p_stage text)	1288701ee4f9	f30e9a645ef8
+import_missing_bat_vehicles()	08134895c185	e00801f45d74
+increment_fill_count(p_order_id uuid)	3c4c8f035418	-
+increment_submission_count()	dbef2b980103	-
+ingest_bat_live_events(p_frames jsonb, p_heartbeats jsonb)	53c996994733	982ba9f16f95
+ingest_cached_image_property_batch(p_claims jsonb)	af849c0b1500	f06baff331c2
+ingest_image_identity_first(p_payload jsonb)	a05b224c5825	f14ad3e81018
+ingest_image_observation(p_image_id uuid, p_vehicle_id uuid, p_role text, p_confidence numeric, p_observed_by text, p_agent_version text, p_confidence_basis jsonb, p_is_high_confidence_subject boolean, p_layer_version jsonb)	fe0779c7bca1	42daf44a718d
+insert_vehicle_image_bulk(p_user_id uuid, p_image_url text, p_source text, p_file_hash text, p_filename text, p_taken_at timestamp with time zone, p_vehicle_id uuid, p_latitude double precision, p_longitude double precision, p_exif_data jsonb)	fc196245c325	-
+intake_live_state(p_feed_limit integer, p_sessions_limit integer)	70beab3b7017	cedb6956afc8
+invalidate_projection_dependents()	c706affbc080	a3b1ff865922
+invalidate_retained_analysis_sources_images_stmt()	a71c3fe0f936	-
+is_auto_vehicle(p_vehicle_type text, p_make text)	09460d8d073c	-
+is_global_admin()	46474d55c563	-
+is_offering_fully_subscribed(p_offering_id uuid)	261ff7e04ec7	-
+is_shop_owner(p_shop_id uuid)	d7919e82d864	-
+is_squarebody(p_year integer, p_make text, p_model text)	8b3d4ffc2a55	-
+is_toy_maker(p_make text)	a60365ff8cba	-
+is_toy_vehicle_title(p_model text)	ec20fa32b3d8	-
+is_validated_vehicle_actor(p_vehicle_id uuid, p_user_id uuid)	9b47656f7609	-
+issue_work_order_quote(p_work_order_id uuid, p_lines jsonb, p_deposit jsonb, p_valid_until timestamp with time zone, p_supersedes_quote_id uuid, p_release_conditions jsonb)	6f97dce2455d	-
+job_governor_tick()	3520e84af79e	da472c58350b
+job_health_flow_fold()	31ace1777a68	0e843751fc71
+job_market_health_compute()	66c061898306	cf00188a5550
+job_market_health_read()	ce5ae24e8413	cb4f140c2c63
+join_stream(stream_id_param uuid, viewer_id_param uuid, viewer_ip_param inet, user_agent_param text)	97f63e7463f7	-
+key_auction_event_identities_tick(p_batch integer)	7902234251e8	38b177b32c70
+ksl_ingestion_counts(hours_back integer)	5a445c5d1c67	-
+l4_get_review_needed(p_vid uuid, p_limit integer)	3c9d74db3d61	-
+l4_ping()	dd6d32bf8309	-
+land_child_vehicle_sync_trigger_stmt()	9b3fa0509b6e	-
+land_dealer_page_places(p_limit integer)	a19de955b5f3	89f99f7f53d5
+land_document_pages(p_owner uuid, p_vehicle uuid, p_run text, p_docs jsonb)	9154c4192cd7	077c9f53c2b6
+land_marketplace_listing_events_queue_run(IN p_run_id text, IN p_batch integer, IN p_max_batches integer)	4af07db28beb	10d965ab195f
+land_marketplace_listing_places(p_limit integer)	e5e192910643	caf8056b795d
+landing_page_v3()	187f3e6b2655	-
+landing_page_v3_cached()	9d5304cc521d	-
+learn_part_pattern(p_part_number text, p_description text, p_category text, p_brand text, p_price numeric, p_is_oem boolean)	8e6ded34e337	-
+learn_vendor_pattern(p_raw_name text, p_address text, p_vendor_type text, p_total_amount numeric)	93b0b2dec3ae	-
+link_document_to_specs()	b5b8a4831fdc	-
+link_images_from_listing_pages(p_vehicle_ids uuid[], p_run_id text)	60ce91dbaf76	2c29eda4eea7
+link_organization_to_vehicle_from_url(p_vehicle_id uuid, p_url text, p_user_id uuid, p_relationship_type text)	74099d8ef30e	-
+listing_kind_text(p_model text, p_discovery_url text)	020d0b2dda2d	-
+listing_work_plan_read(p_vehicle_id uuid)	aa9b1bfb26f0	944df52cd774
+live_bat_post_ids()	5e68392bfe5d	-
+live_bid_tape(p_minutes integer)	ad2d0027afdf	7154d7080fbd
+live_finish_episode_estimates(p_lots jsonb)	08c8c7053e69	f94873662af2
+live_finish_estimates(p_vehicle_ids uuid[])	f7c460ed99ef	1fa446ad00cf
+live_lot_temperature(p_vehicle_id uuid)	88f8309a3e87	4a86c56ef5c0
+live_lot_temperature_at(p_auction_event_id uuid, p_bid numeric, p_bidders integer, p_at timestamp with time zone, p_ends_at timestamp with time zone, p_extensions integer)	2844475728ae	15c932753a62
+load_harness_topology_points(p_vehicle_id uuid, p_rows jsonb, p_source text)	25542e3dca8c	b39cea88b87c
+log_deck_slide_change()	34c3ad69e6da	-
+log_extraction_health()	bcb6160d114c	-
+log_nuke_estimate_history()	1e21217693fa	-
+log_pii_access(p_user_id uuid, p_action text, p_resource_type text, p_resource_id text, p_access_reason text)	fcba62a6935d	0bfd0e26e390
+log_vehicle_card_claims_removal()	5f7432456a00	-
+log_vehicle_edit()	982b0e6d10b9	-
+log_vehicle_transaction(p_vehicle_id uuid, p_transaction_type text, p_amount_usd integer, p_transaction_date date, p_logged_by uuid, p_is_estimate boolean, p_is_approximate boolean, p_proof_type text, p_proof_url text, p_buyer_name text, p_seller_name text)	5eba2683fca4	ff39f87e2708
+log_work_order_status_change()	33030bb46075	-
+lookup_attribute_decay_months(p_attribute text)	ad9e0d15afb6	-
+lookup_audience_decay_multiplier(p_attribute text, p_audience text)	e4bd35634001	-
+lookup_source_from_url(url_to_check text)	f0539b9beb05	-
+lot_class_from_title(t text)	9c385d31c2fe	a5665849fe5b
+lot_class_phrase(t text)	db405dab0a5c	24523c14e831
+lot_order_book_read(p_auction_event_id uuid, p_request jsonb)	09bd5f4d8071	46be016b759b
+mag__flag_junk(arr jsonb)	c6857eb73d6a	-
+mag_audit_brand_evidence()	e04d996db669	-
+mag_audit_brand_unanchored()	170cbab8dbac	-
+mag_audit_invariants(p_apply boolean)	18df2763d053	-
+mag_brand_distribution(q text)	e0158e86b3f3	-
+mag_brand_editorial(q text)	e5a422169e77	-
+mag_brand_footprint(q text, p_territory text)	17f51112afe0	-
+mag_brand_missing_candidates()	3b5b93538864	-
+mag_brand_network(q text)	264f0e3ebb79	-
+mag_brand_placement(q text)	4a821aed8f1a	-
+mag_brand_quotes(q text, lim integer)	57e4c3952393	-
+mag_brand_rank(q text)	3fdf06adfa38	-
+mag_brand_rankings(q text)	a34f33a89b30	-
+mag_brand_stockists(q text)	3be6aea77310	-
+mag_brand_timeline(q text)	33b83fb359ca	-
+mag_canon_brand(raw text)	cd870643d765	-
+mag_canon_brand_base(raw text)	81c7172605ae	-
+mag_canon_issue(pub public.publications)	8eb203321f62	-
+mag_canon_person(raw text)	f136b126345e	-
+mag_demotion_arrays()	51fe28828b33	-
+mag_demotion_review(p_basis text, p_name text, p_action text)	b085ab435cf6	-
+mag_demotions(p_publishers text[])	af2335d9f779	-
+mag_depth_by_issue(p_publishers text[])	93a8e2a180a6	-
+mag_depth_norms()	123ac71fdae7	-
+mag_desk_state(p_publishers text[])	b106430421b8	-
+mag_find(q text, lim integer)	5c0dc1d5797d	-
+mag_flag_caption_echoes()	de4f143c025e	-
+mag_is_ad(canon text, vphash text, fallback_page_type text)	58c07b26e709	-
+mag_is_junk_person_name(p_name text)	22e68f10a34e	-
+mag_land_brand_evidence(p_apply boolean)	bc4b092f6d54	-
+mag_leaderboard(pub text, metric text, lim integer)	ef0f77029925	-
+mag_magazine_overview(pub text)	eafddbe53150	-
+mag_norm(s text)	d9ecc4c2ae5e	-
+mag_page_depth(p_slug text)	ac61b489fd6a	-
+mag_page_layers(p_publishers text[])	850294dfea43	-
+mag_people_index(pub text, klass text, lim integer)	3a09c8945f53	-
+mag_person_bio(q text)	eae9c92e3bc8	-
+mag_person_crops(q text)	7a960494cf6d	-
+mag_person_enrichment(q text)	746a04b27826	-
+mag_person_footprint(q text)	3c9419b0cb47	-
+mag_pf_state(p_txt text, p_tags jsonb, p_org text)	f1c82383c270	-
+mag_prospect_desk()	1d0b41c46865	-
+mag_rebuild_brand_canon()	878a9dfdf591	-
+mag_refresh_brand_facts()	f125825723d7	-
+mag_refresh_brand_landable()	a67e7799f65b	-
+mag_refresh_spine_kinds()	9ad93c2204f5	-
+mag_remediate_coverstar_span()	654bed231bcb	-
+mag_remediate_coverstar_text()	10206d5f835f	-
+mag_remediate_invariants()	382c50d6f8d3	-
+mag_remediate_publication_features(p_apply boolean)	c0c3de3896c4	-
+mag_run_brand_invariants()	4be17bbdf7aa	-
+mag_run_invariants()	7fa675b79659	-
+mag_run_publication_features_integrity()	64e468dc629d	-
+mag_share_of_voice(lim integer)	4f30cb7277bf	-
+mag_shop_directory()	8a55515d8e58	-
+mag_shop_products(p_org uuid, p_type text, p_brand text, p_with_media boolean, p_limit integer, p_offset integer, p_order text)	94f7d3957c8c	-
+mag_shop_types(p_org uuid)	025143a2bee3	-
+mag_text_names_brand(txt text, brand text)	f9e5d6a56e37	-
+mag_text_names_org(txt text, org text)	5f21c15dc3a5	-
+mag_top_people(lim integer)	ec1885701ed0	-
+mag_unland_brand_evidence()	964af6e49176	-
+mag_unremediate_publication_features()	8aa27cb99c7b	-
+mag_upsert_bio(p_name text, p_bio text, p_url text, p_lang text)	2409a16bf6aa	-
+make_match_key(p text)	fd949ead3bfe	-
+make_model_terminal_snapshot_refresh(p_max integer, p_budget_s integer)	05d82c281eea	463478e49d1e
+make_placeholder_class(p_make text)	b6c44adf5710	-
+map_facts_write_layer(p_layer text, p_from date, p_to date, p_levels text[], p_undated boolean, p_as_of timestamp with time zone)	7214cb28f677	8e7056acdcc2
+map_sale_timing(p_query jsonb, p_grain text, p_source text, p_metric text, p_bucket integer, p_offset integer, p_snapshot text, p_clock text)	434e5a2fd7a3	87ccbad9da7d
+map_weak_angle_to_taxonomy(weak_angle text)	d29d419b18c9	5810a38aa04a
+mark_active_auctions()	56a3a59675f9	-
+mark_duplicates_by_url_pattern(p_vehicle_id uuid)	9444756958a2	-
+mark_duplicates_by_url_pattern_batch(p_batch_size integer)	b18c7c48334c	-
+mark_invoice_paid(p_payment_token text, p_payment_method text, p_payment_method_details jsonb, p_confirmed_by text, p_notes text)	4ea415c68beb	8b566da0b889
+mark_map_listing_dirty()	c4fd40ce917f	e5c9a08b7824
+mark_notifications_read(user_id_param uuid, notification_ids_param uuid[])	c73a53b31e90	-
+mark_snapshot_migrated(snapshot_id uuid, p_html_path text, p_md_path text)	374f40c8d2fb	-
+mark_wiring_overlay_stale()	f9a79661f80e	-
+market_fund_buy(p_fund_id uuid, p_amount_cents bigint)	7aec20e7002a	0b57db67835e
+market_lot_activity(p_vehicle_ids uuid[], p_limit_per_lot integer)	4135c679f66b	491efa293523
+market_map_points(p_limit integer)	98f92853cb3e	-
+market_measured_houses()	9fb615f9aa31	548750ac5d66
+market_pace_series(p_brand text, p_family_key text)	58e64b547e34	3144ff701b5f
+market_pace_series_snapshot_refresh(p_min_sales integer, p_budget_s integer)	d2b358468d27	5bd612a14d45
+market_pulse(p_dimension text, p_limit integer)	beb099fa0e71	-
+market_pulse_filtered(p_group_by text, p_filters jsonb, p_limit integer)	657efc2ea29a	06b27bad866d
+market_pulse_live()	13021cd820f7	e265bd4c50a2
+market_pulse_live_build()	08e19437ef1d	71ac3437a8bc
+market_pulse_live_identity_candidates(p_payload jsonb)	c0ef8b14b7c5	-
+market_segment_stats(p_segment_id uuid)	350df068caf7	fcd2afd7d9fd
+market_source_landing_read(p_source text, p_hour timestamp with time zone)	34cdcb2130e8	0f433a190254
+market_source_pulse_read(p_source text)	ca7eae3b6bfa	c5c8783e614b
+market_sources_read_all()	1aa67c7e53a0	950331a7fde0
+match_bat_listings_for_propagation(batch_size integer, batch_offset integer)	2f24937fbe9d	-
+match_image_to_vehicle_by_clip(p_image_id uuid, p_min_similarity numeric, p_margin numeric, p_k integer, p_hint_make text, p_hint_model text, p_min_anchors integer, p_explain boolean)	581c4a32db3e	-
+match_investors_to_opportunity(p_narrative_id uuid)	736fe6a68aba	-
+match_order_book(p_order_id uuid)	2b71638a2312	1655449497b9
+match_org_mention(p_mention_id uuid, p_org_id uuid, p_confidence numeric, p_method text)	3c74efe11e36	-
+match_to_canonical_position(p_azimuth_deg numeric, p_elevation_deg numeric, p_distance_mm numeric, p_subject_key text)	d9e11f770c07	-
+mcp_create_api_key(p_user_id uuid, p_name text)	cb66e925f7e0	-
+merge_carry_children(p_primary uuid, p_dup uuid, p_fill_owner boolean)	39286379120b	c7931025933d
+merge_duplicate_listings(p_listing_url text, p_platform text)	c0e2bfb9e668	-
+merge_duplicate_vehicles_by_canonical_discovery_url(p_limit_groups integer)	a67660813896	-
+merge_into_primary(primary_id uuid, dup_id uuid)	f71b847062ff	31a6fb89a02c
+migrate_existing_ai_data()	d7ff60e966d8	-
+mine_bat_text_claims(p_vehicle_ids uuid[], p_run_id uuid)	506b02f98164	-
+model_fold_config()	d661053da652	ba265011a9e3
+model_fold_image_signal_stmt()	e96ee14b9f95	-
+model_fold_in_scope(p_make text, p_model text, p_vin text, p_year integer, p_id uuid)	88ee757f3d0c	520a33c72fd5
+model_fold_logic_key()	5783ac1de24d	eeb8e345042b
+model_fold_one(p_tick uuid, p_vehicle uuid, p_cfg jsonb, p_edited uuid[])	a8cc25280f58	350a3f64396a
+model_fold_queue_gauge()	1f4c1d33f408	9e86e15cfb9f
+model_fold_revert_since(p_since timestamp with time zone)	6488410d551f	4d8bc1ae987c
+model_fold_revert_v1(p_tick uuid)	946c83f9249e	599ce2f29b19
+model_fold_rows_signal()	a0a4663137a9	afb504389171
+model_fold_scope_make(p_scope text)	4a5b70dd15ef	9dad54c1f6e8
+model_fold_scope_of(p_make text, p_model text, p_vin text, p_year integer)	81cdf47431bd	aaf8b922ace3
+model_fold_signal_ids(p_ids uuid[], p_reason text)	861c9a8e352b	cd12f0e66d8d
+model_fold_signals_on()	0e720f619ac0	589cec1e33ee
+model_fold_slow_begin()	309f1bf4b0d0	84b889470a28
+model_fold_slow_run()	8ce151ded479	2506b6671445
+model_fold_stages_for(p_vehicle uuid)	5f86296104cc	508ab623d5fa
+model_fold_sweep(p_key text, p_cfg jsonb)	a8395ddfc660	96d77a311882
+model_fold_tick()	328c5e02877f	d164edcdfed9
+model_fold_vehicles_signal_ins_stmt()	15ece2c40c62	-
+model_group_resolve(p_batch integer, p_budget_ms integer, p_pass_hours integer)	bfb5969aee09	390f2db970a4
+model_name_decode_tick_v1(p_limit integer)	248b798ea391	d6f7f49aa489
+model_text_decode_v1(p_brand text[], p_family text[], p_model text[])	4b6649db3ba0	e85cf8a17da0
+model_text_source_bucket(p_platform text, p_make text, p_model text)	f9e57a12dbde	-
+my_agent_usage(p_days integer, p_tz text)	17cb1aa2aff6	a377ac309cb3
+my_ai_credit_balance()	9005c2c5e107	-
+my_signature_queue()	eac7a971eb1f	8af4c5ff01e5
+my_vehicles(p_user_id uuid)	ae3461e42a44	-
+norm_mm(t text)	cf51bf209f68	-
+normalize_all_makes_batch(batch_limit integer)	106f811e95b5	296e96e75d81
+normalize_org_vehicle_relationships(p_organization_id uuid)	76028573092d	-
+normalize_vehicle_model(p_make text, p_raw_model text, p_year integer)	ab9e3c2d0ed7	1cdbd24b4bdb
+normalize_vehicle_type(p_raw text)	36cb740704c5	06680271df37
+notify_admin_bat_scrape_complete(p_listings_found integer, p_listings_scraped integer, p_comments_extracted integer, p_vehicles_matched integer)	5ca9885c932b	09de9a94b1d3
+notify_admin_bat_scrape_error(p_error_message text, p_error_details jsonb)	cb9638d8d3f6	befd3b6b6e53
+notify_debug_agents()	2700644e7916	-
+notify_org_members_of_verification()	8b473ce58798	cb278cf5bd8f
+nuke_build_class(p_vehicle_id uuid)	328a280d4be0	5c5236981a5d
+nuke_estimate_history_append_only()	60d4d3cf5429	-
+numbers_matching(p_vehicle uuid)	4f92a266b643	-
+observation_affects_field_consensus(p_kind public.observation_kind, p_subject_type text, p_structured_data jsonb)	64e93399d043	-
+observation_effective_weight(p_base_trust numeric, p_confidence_score numeric, p_observed_at timestamp with time zone, p_kind text, p_category text, p_query_time timestamp with time zone)	bca28848badf	-
+observation_freshness(p_observed_at timestamp with time zone, p_kind text)	d9782023f0bf	-
+observation_half_life_days(p_kind text, p_category text)	6249bff295f0	-
+observation_relevance(p_observed_at timestamp with time zone, p_half_life_days numeric, p_query_time timestamp with time zone)	8ad410221698	-
+open_requirement_skill_input_evidence(p_user uuid, p_bridge jsonb, p_kind text, p_capability_keys jsonb, p_text text)	d43a788b7a6d	-
+open_requirements_read(p_after uuid, p_limit integer, p_kind text)	440a6c4fcba5	39c07670d4ad
+owned_lot_comment_capture_tick_v1(p_limit integer, p_dry_run boolean)	50b05d8df53b	74545decdb42
+owner_working_notes(p_owner_id uuid, p_vehicle_id uuid, p_organization_id uuid, p_from date, p_to date, p_rows integer, p_limit integer)	d2b4f331ae0f	79f45222fb16
+ownership_fold_plan(p_vehicle_ids uuid[])	51662418b901	c14bf662e311
+parse_bat_snapshots_bulk(batch_size integer)	60276dfa2476	39c3ddf287f5
+parse_truck_designation(designation text)	4e7628fcaa55	ccb78dda7016
+parse_vehicle_from_bat_title(title text)	c6152e4c54a2	0de9ec6e8d73
+pay_extracted(j jsonb)	be6eb06d6d04	-
+pay_filled(j jsonb)	ab97c5613787	-
+pcarmarket_bid_capture_backlog(p_limit integer)	258e749b9efa	542aff485692
+persist_auction_readiness(p_vehicle_id uuid)	1dcfa73d3613	-
+persist_realization_plan(p_vehicle_id uuid)	a7a791d33a22	-
+persist_vehicle_grade(p_vehicle_id uuid)	1f38b1f5b8dd	-
+phash_hamming_distance(hash1 text, hash2 text)	348623d8b1c9	-
+photo_analysis_yield(p_user_id uuid, p_since timestamp with time zone, p_until timestamp with time zone, p_legacy boolean)	edcf704e54d8	-
+photo_analysis_yield_by_day(p_user_id uuid, p_since timestamp with time zone, p_until timestamp with time zone, p_tz text)	badee16752de	-
+photo_analysis_yield_by_vehicle(p_user_id uuid, p_since timestamp with time zone, p_until timestamp with time zone)	de9c4871067a	-
+photo_analysis_yield_gaps(p_user_id uuid, p_since timestamp with time zone, p_until timestamp with time zone)	f9b905fe71a3	-
+photo_analysis_yield_snapshot_run(p_user_id uuid, p_since timestamp with time zone, p_until timestamp with time zone, p_legacy boolean)	a5076fb3c843	-
+photo_asset_fold(p_person uuid, p_kind text, p_limit integer)	8e007240ce45	ad1c17036ba0
+photo_evidence_norm(t text)	33eea30c61df	-
+photo_evidence_unwind(p_run text, p_unfile_runs text[], p_apply boolean)	d666fe625baa	-
+photo_evidence_unwind_revert(p_run text)	2977b6ccc617	-
+photo_gate_unfile_apply(p_ids uuid[], p_run text)	334d3e0b2910	-
+photo_gate_unfile_drain()	fee30eb003c3	-
+photo_gate_unfile_older_drain()	0e22d1c24f0a	-
+photo_gate_unfile_revert(p_run text, p_limit integer)	1022f238bb21	-
+photo_land_backfill_drain(p_seconds integer)	737fef88621d	-
+photo_requeue_apply(p_run text, p_limit integer)	06007d84fe61	-
+photo_requeue_drain()	44b1c409ea19	-
+photo_requeue_revert(p_run text, p_limit integer)	48f49895ae69	-
+photo_yield_resnap_drain(p_seconds integer)	41fdba4fd004	-
+place_bid(listing_id_param uuid, bidder_id_param uuid, bid_amount_param numeric, max_bid_amount_param numeric)	7a86fc9b24e5	-
+poll_approval_response(p_request_id text)	9cd28e112886	7a3ee4ff4ad1
+popup_make_intel(p_make text)	1d3b36b9e34c	7419d11f0fda
+popup_make_stats_refresh(p_limit integer, p_min_vehicles integer, p_budget_seconds integer)	f4121eafdd54	c5c7ac6c6f9a
+popup_model_intel(p_make text, p_model text)	9955761f5147	caa5aa83303e
+popup_source_intel_compute(p_source text)	a38bd942c48a	6a568a90162d
+popup_source_intel_refresh(p_min_vehicles integer, p_min_age interval)	6c9b94c43bac	4151c315b9a3
+popup_vehicle_intel(p_vehicle_id uuid)	839bec59956e	78695dd47f48
+post_qb_revenue()	a5be370367a0	-
+post_unposted_expenses()	741197de1609	-
+post_unposted_invoices()	932568ead4ed	-
+post_unposted_qb_transactions()	b571f213a630	-
+post_unposted_receipts()	7d35ef1b2686	-
+post_unposted_work_order_payments()	353060000d3e	-
+post_vehicle_sale_revenue(p_vehicle_id uuid, p_sale_price numeric, p_sale_date date, p_acquisition_cost numeric, p_buyer text, p_platform text)	2ac5c34645c5	-
+post_work_request(p_vehicle_id uuid, p_description text, p_image_ids uuid[], p_requested_operations jsonb, p_needed_by timestamp with time zone, p_visibility text)	9ad5d9c32c49	c7c0242db82f
+pre_trade_risk_check(p_user_id uuid, p_offering_id uuid, p_shares integer, p_price_cents bigint, p_side text)	c53ccffdbc42	9f0e51484d32
+preserve_bat_live_projection()	2cbf159dd64d	905bc64f9f76
+price_claim_bindable(p_observation_id uuid, p_start date, p_end date, p_entity_id uuid, p_unit_rate numeric, p_currency text)	4d891cd613bf	-
+pricing_v2_base_with_coefs(p_family uuid, p_year integer, p_body text, p_lmi double precision, p_as_of timestamp with time zone, p_exclude_vehicle uuid, p_b_mi double precision, p_b_time double precision, p_g_ns double precision, p_plat_map jsonb)	a15d64a93f3a	-
+pricing_v2_score_next(p_limit integer)	f257866b14a6	fb73ec0759da
+pricing_v2_score_vehicles(p_run text, p_condition_run text, p_vehicle_ids uuid[])	dc3ef951365b	1d19c61bb308
+pricing_v3_base(p_run text, p_family uuid, p_make_l text, p_model_l text, p_year integer, p_body text, p_lmi double precision, p_as_of timestamp with time zone, p_exclude_vehicle uuid)	e06d86d02085	7fe3f76bdf54
+pricing_v3_base_with_coefs(p_family uuid, p_model_l text, p_year integer, p_body text, p_lmi double precision, p_as_of timestamp with time zone, p_exclude_vehicle uuid, p_b_mi double precision, p_b_time double precision, p_g_ns double precision, p_plat_map jsonb)	7d8f73c8ed6e	-
+pricing_v3_promote_if_ready(p_run text)	a30fa98821fe	ad1872569462
+pricing_v3_score_next(p_limit integer)	fd8aa82a4926	b95dbdd549e8
+pricing_v3_score_vehicles(p_run text, p_vehicle_ids uuid[])	1cd47cd7d167	f5d918c030fc
+pricing_v3_text_features(p_title text, p_desc text)	84c6f4945ed8	7456515c9c24
+principal_driver(p_vehicle uuid, p_window_start timestamp with time zone, p_window_end timestamp with time zone)	2a0797b8e937	-
+process_auction_end(p_listing_id uuid)	4f68b3d7a94e	46ca84326dab
+process_duplicate_detection_job(job_id uuid)	59d7860dcc80	0f6f0cfe70ab
+process_kyc_webhook(p_provider text, p_inquiry_id text, p_event_type text, p_payload jsonb)	adb6bb19c40c	7a118c1a9755
+process_scraped_data_forensically(p_vehicle_id uuid, p_scraped_data jsonb, p_source_url text, p_scraper_name text, p_context jsonb)	f81949fcd5d4	0e0bab5987af
+process_spid_data_forensically(p_vehicle_id uuid, p_spid_data jsonb, p_image_id uuid, p_extraction_confidence integer)	538c5b7d125a	-
+process_tier1_batch()	afeeeb48cc0d	-
+profile_quality_snapshot_v1(p_owner uuid, p_vehicle uuid, p_label text, p_kind text, p_keep boolean)	6ec957a335be	d5f9ae35bbe4
+project_make_model_canonical(p_subject_id uuid)	70a0e22b8083	0cdd13fe3060
+project_map_listing_catalog_ids(p_ids uuid[])	6726b3ff2c9a	-
+project_photo_keys_signature_v1()	ed75bbd3c851	-
+project_photo_keys_v1(p_run uuid, p_user uuid, p_granted_by uuid, p_dry boolean, p_cap integer, p_vehicle_ids uuid[], p_image_ids uuid[])	017787b0f5b1	-
+project_work_order_quote_event(p_observation_id uuid)	fb421775d982	713580a25b46
+project_work_order_resource_observation(p_observation_id uuid)	24e35a758bd6	a57fa0f53119
+projection_event_no_delete_trigger()	8a5ccceb89b8	-
+promote_batch()	d74b07af67fe	-
+promote_businesses_to_service_from_portfolio_evidence(p_limit integer)	faa3aa3fa10d	-
+promote_pending_to_vehicles(batch_limit integer)	8807a6d63be1	-
+propagate_fb_descriptions(p_batch_size integer)	e9a15255e960	-
+provenance_quality(p_vehicle uuid)	b30f66d5c657	-
+provider_requirement_match(p_user uuid, p_bridge jsonb, p_requirement jsonb, p_job_org uuid, p_candidates jsonb, p_work_order_id uuid, p_area jsonb, p_window jsonb, p_tool_keys jsonb)	559f6d0abafa	e921bf93cdf7
+public_eligible_sales_by_model_year(p_make text, p_year integer, p_models text[], p_exclude_id uuid)	9c8b2cf8f53f	-
+purchase_auction_premium_timing(p_listing_id uuid, p_budget_cents bigint)	86754ceb1c76	4bda94a722ba
+purchase_stream_action_pack(p_pack_id uuid)	49c5079f452f	8d12f5f5113e
+quality_backfill_shard(shard_index integer, total_shards integer, batch_limit integer)	51568794e0be	-
+question_gap_analysis()	80f97a920fa7	-
+question_profile(p_make text, p_model text, p_price_min numeric, p_price_max numeric, p_year_min integer, p_year_max integer, p_limit integer)	8938e2076157	-
+question_profile_fast(p_make text, p_limit integer)	53735b62609b	-
+question_top_makes(p_limit integer)	570db72ea8f7	-
+queue_images_for_ai_analysis()	e484c73e458e	-
+queue_org_image_for_analysis()	ebf172aca726	-
+queue_sentiment_update_stmt()	2a25d01b2f43	-
+queue_user_profile_from_auction_comments_stmt()	b71c28ed3dd5	-
+queue_user_profile_from_identity()	f59b4c8064e1	a8e43cb2ef15
+quick_quality_backfill(batch_limit integer)	9eb2d1545a2e	-
+quick_quality_backfill_fast(batch_limit integer)	793c96ad44f1	-
+quick_quality_backfill_v3(batch_limit integer)	6435bb008e03	-
+read_work_order_job_path(p_work_order_id uuid)	3f0239949820	beb1a91ae938
+recalc_quality_batch(p_prefix text, p_limit integer)	ffa7e9f2b7a7	-
+recalc_quality_one_batch(start_id uuid, batch_size integer)	0d73c4a3668b	-
+recalc_quality_score_batch(p_batch_size integer)	41c3e3aa41d8	-
+recalculate_cohort_completion(p_make text, p_year_min integer, p_year_max integer)	115c1b6f331e	c18d35b1fd3c
+recalculate_vehicle_condition_profile(p_vehicle_id uuid)	971e78b2c904	-
+recalculate_vehicle_value_from_evidence()	d6b598b8a0f7	-
+receipt_line_kind(p_description text, p_part_number text, p_total numeric, p_hours numeric, p_line_date date, p_performer text)	ef1cc4559541	1a5e105db26c
+receipt_line_photo_end(p_description text)	3fa68a6c6fdc	523e6fc697ec
+receipt_line_photo_zone(p_description text)	eac1be3e0b42	4f6d61fba767
+receipt_line_rule_hit(p_classifier text, p_text text, p_part_number text, p_vendor text, p_make text, p_year integer)	625ac13c3115	02d3bab9ca9b
+receipt_line_rule_promote(p_rule_id text)	ed7d83834932	f3ea43ebbcdd
+receipt_line_rule_propose(p_rule_id text, p_classifier text, p_priority integer, p_pattern text, p_key text, p_source text, p_proposed_by_agent_key text, p_evidence_item_ids uuid[], p_field text, p_scope_vendor_pattern text, p_scope_make text, p_scope_year_min integer, p_scope_year_max integer, p_supersedes_rule_id text, p_note text)	9622cd467acb	1db859c13699
+receipt_page_date(r public.receipts, OUT d date, OUT src text)	ec3eec5ff28c	-
+receipt_part_visible_answer_problems(p_question_kind text, p_params jsonb, p_answer jsonb)	b3362ff69d7c	-
+receipt_part_visible_ineligibility(p_id uuid)	8956be264156	-
+receipt_vehicle_links_refresh(p_run text, p_receipt uuid)	b16e8ae25791	-
+receipt_work_current_judgments(p_vehicle_id uuid)	4af84ae39d7a	34a1b04a5d96
+receipts_set_document_kind()	fefeff8013e2	102dfde3944e
+receipts_stats_trigger_func()	2b6337f57907	-
+recompute_ars_dimension(p_vehicle_id uuid, p_dimension text)	288b3c37792a	-
+recompute_profile_stats(p_user_id uuid)	d63dd7610343	3b0a814bd4ab
+recompute_sender_contact_affinity(p_user_scope_id uuid)	ec768c738078	17e372cb7748
+recompute_user_primaries(p_user_id uuid)	fb620bc7709e	bc8841dede00
+recompute_value_from_images()	a3a9c4a5f33a	-
+recompute_value_from_receipts()	90830cc7687c	-
+recompute_value_from_tags()	dadd8705957b	-
+recompute_vehicle_primary_image(p_vehicle_id uuid)	c1a3bda3ed85	22ee550bb246
+recompute_vehicle_value_after_change(p_vehicle_id uuid)	ca5fb3840062	-
+recompute_worth_minutes(p_vehicle_id uuid)	e6f1005eec1c	afcb7e7b4892
+reconcile_expenses()	a1bd6fb58c6c	-
+reconcile_image_stages(p_limit integer)	792d2b9c7ef6	070d74c6fccb
+reconcile_listing_status()	fe88c7a4c477	2afda88d8f61
+reconcile_vehicle_attribution(p_vehicle_id uuid)	d9e8f8beeba7	-
+reconcile_villa_calendar(p_entity_id uuid, p_source text, p_method text, p_source_url text, p_observed_at timestamp with time zone, p_trust text, p_confidence numeric, p_blocks jsonb, p_ok boolean, p_error text, p_horizon_start date, p_dry_run boolean)	1cdb3fc99960	88172795e7df
+record_agent_submission(p_agent_id text, p_outcome text, p_kind text)	f076fae3f28e	-
+record_analysis_queue_signal(p_id uuid, p_worker_id text, p_revision bigint, p_lease_token uuid, p_signal jsonb)	6df663923dec	c78ee3da920e
+record_garage_owner_correction(p_user_id uuid, p_vehicle_id uuid, p_request_id uuid, p_correction jsonb, p_source_excerpt text, p_authorization_ref text, p_supersedes uuid)	b6bfae7abc17	ac650567069c
+record_interaction(p_kind text, p_target_type text, p_target_id uuid, p_payload jsonb)	e0a08cbdf9bf	af36f6984efd
+record_marketplace_price_change()	c09ef468eaa9	57e5115c6693
+record_my_research_signals(p_events jsonb, p_capture_user_id uuid, p_client text, p_surface text)	d41d8cd98f00	-
+record_observation_lineage(p_observation_id uuid, p_chain jsonb)	61846423705f	-
+record_project_photo_keys_v1(p_run uuid, p_user uuid, p_granted_by uuid, p_items jsonb, p_receipt jsonb)	38620c4b8012	-
+record_reader_heartbeat(p_jobname text, p_reading jsonb, p_elapsed_ms integer)	ab24353244ee	981c2f151d25
+record_vehicle_parse_defects(p_day date)	daceda4bef20	f79917c910be
+recorded_body_style_effective(p_make text, p_model text, p_body_style text)	fb4834d06401	9429ec8e4fc0
+refit_bat_end_dates_v1(p_run text, p_dry boolean)	f055d6f8d6f8	-
+refresh_bat_seller_org_metrics()	e9904e01dd81	-
+refresh_buyer_profiles()	67043182a734	-
+refresh_clean_vehicle_prices()	dec10d9e9a28	-
+refresh_finish_track_record_cache()	95b8ff12365b	-
+refresh_identity_claim_stats(p_min_vehicles integer)	c7659a3849d7	-
+refresh_investor_portal_stats()	70b024db91db	-
+refresh_map_facts(p_days integer)	a0cc20cbcb87	26520eeeb3d7
+refresh_portfolio_stats_cache()	07b7b43963be	-
+refresh_question_intelligence()	b7c2b838ce6e	-
+refresh_segment_stats_cache()	32e29da44fee	-
+refresh_spid_analysis_views()	9233fdaf14b0	-
+refresh_valuation_caches()	400da3da2944	-
+refresh_vehicle_analysis_tier(p_vehicle_id uuid, p_confidence_threshold integer)	b23853eb779c	-
+refresh_vehicle_class_price(p_vehicle_id uuid, p_budget_ms integer, p_chunk integer, p_max_age interval)	2f84d751c228	f0d70142168d
+refresh_vehicle_valuation_feed_safe()	70df8d75e31b	-
+relationship_with(p_person uuid, p_vehicle uuid, p_as_of timestamp with time zone, p_audience text)	0d8eafed215c	-
+release_reserved_cash(p_user_id uuid, p_amount_cents bigint)	b5c985d301f7	96a3e82387a3
+release_stale_locks(stale_threshold_minutes integer, dry_run boolean)	cbb9c5431eeb	40d43dce90c9
+relink_testimony(p_observation_type text, p_observation_id uuid, p_target_vehicle_id uuid, p_reason text, p_actor_user_id uuid, p_context jsonb)	786832d90c53	a2c019b23e54
+repair_junk_make_vehicles(p_batch_limit integer)	86ac30aab113	8b810373210d
+repopulate_snapshot_queue(p_platform text, p_limit integer)	85bb5a54573c	-
+request_contact(p_context_kind text, p_context_id uuid, p_message text, p_recipient_user_id uuid, p_recipient_actor_id uuid, p_recipient_organization_id uuid)	f6f02bff31b1	1d09d2ab6385
+request_shop_verification(p_shop_id uuid, p_reason text)	2d4643da28e8	-
+requirement_capability_keys(p_requirement jsonb, p_specifications jsonb)	eb0458aa6d79	95989ac25a35
+requirement_plan_b_suppliers(p_text text, p_limit integer)	af8a1c7dc0ca	14667cc6474d
+requirement_tool_keys(p_requirement jsonb, p_specifications jsonb)	c14da88d7c2c	22a143c842e6
+rescore_vehicles_batch(batch_limit integer)	e3b36ad2f0af	-
+reset_api_key_rate_limits()	deabeb600205	-
+resolve_auction_event_identities(p_lot_id uuid, p_source text, p_winning_bidder text, p_winning_bid numeric, p_seller_name text, OUT winning_bidder_identity_id uuid, OUT winning_bidder_verdict text, OUT seller_identity_id uuid, OUT seller_verdict text)	a550a7f24905	-
+resolve_contact_vehicle(p_query text)	78953f9c209c	-
+resolve_dangling_vehicle_events(p_batch integer, p_from_block bigint, p_actions text[])	aabad12a7879	-
+resolve_labor_rate(p_organization_id uuid, p_user_id uuid, p_vehicle_id uuid, p_client_id uuid)	63049098fd52	40e97b6c49ec
+resolve_marketplace_listing_vehicle(p_listing_id uuid, p_run_id text, p_raise boolean)	a532d207ff3c	f3df559369d1
+resolve_organization_from_url(p_url text, p_extracted_name text, p_org_type text)	ed028e96cc3c	-
+resolve_vehicle_from_input(search_input text, user_id_filter uuid)	3641c31fba8a	-
+resolve_work_order_status(p_query text)	a1a171fb4a05	dba93aa23921
+resolve_work_sessions_from_evidence(p_user_id uuid, p_limit integer)	1a65f3576246	-
+respond_to_approval(p_request_id text, p_status text, p_response_text text, p_response_data jsonb)	1f3bcd71235e	9ae4cf46ae01
+resync_vehicle_canonical_make(p_lo uuid, p_hi uuid, p_apply boolean)	cb8c8da0e344	24476ebb7963
+retained_description_property_value_matches(p public.vehicle_observations, o public.vehicle_observations)	ce59f2caa033	c7369702d4c5
+retained_listing_follow_tick(p_budget_ms integer)	8ffa180f5848	442910147ec9
+retained_listing_identity_value_matches(p public.vehicle_observations, o public.vehicle_observations)	1b56a8164c39	e09cdc1a1962
+retained_listing_profile_admits(p_source uuid)	144712df715a	1f017c8a63d3
+retained_listing_profile_enqueue_tick(p_batch integer)	7e90148a11c5	2564389e9fde
+retained_listing_profile_method(p_source uuid, p_method text)	56d62bef0a34	11339a83353d
+retained_listing_profile_source(p public.vehicle_observations)	e1f490d5b78a	738454ef0e2f
+retained_listing_property_result_matches(p_source uuid, p_property uuid, p_result uuid)	0b743b5942a3	33c44e859775
+retained_native_listing_source(p public.vehicle_observations)	37a3361bcbe4	364a8fe08979
+retained_projection_grade_ids(p_ids uuid[], p_key text)	5d1a958552e8	4909eff97dff
+retained_projection_input_fps(p_ids uuid[])	6361dcaee725	4a0349a20006
+retained_projection_record_assay(p_started timestamp with time zone)	20a75bc18b0a	c568051394ac
+retry_image_backfill_for_vehicles()	56eafb688a98	-
+revert_bat_end_dates_refit_v1(p_run text, p_revert_run text)	252f796b4a58	-
+revert_project_photo_keys_v1(p_run uuid, p_user uuid, p_granted_by uuid)	0b23bc8db552	-
+rls_auto_enable()	99be20677b45	-
+rollback_field_automation(p_run_id uuid)	f473e267fc75	-
+rollback_relationship_automation(p_run_id uuid)	bb14fa39978b	-
+run_exchange_pricing_cycle()	6d72152d23aa	-
+run_field_consensus_sweep(p_batch integer, p_dry_run boolean)	882d070ff2e8	-
+run_valuation_batch_by_quality(p_shard_id integer, p_total_shards integer, p_batch_size integer)	cd493f19faaa	d45ca524b2f9
+run_valuation_batch_by_quality_fast(p_shard_id integer, p_total_shards integer, p_batch_size integer)	42ba9c5c90e5	-
+run_vehicle_dedup_batch(max_ops integer)	ea3c2898f306	0fc105bfc95f
+safe_int(val text)	3e0b200d8a72	-
+safe_numeric(val text)	4a2190137804	-
+safe_to_timestamptz(val text)	061f05a27b9e	-
+sale_price_trust_dirty_events()	4f63b59d103a	cbe756b5f21d
+sale_price_trust_dirty_observations()	2d75853e4344	3e3dd023c2d1
+sample_auto_filings_for_audit(p_since timestamp with time zone, p_per_run integer)	2a3a9636e325	4c19517b8797
+schema_proposal_evidence_check()	fdceeeb800f7	-
+schema_stats()	28084551d148	-
+score_closed_predictions()	3c9782c3a103	c543651254f2
+search_document_chunks(p_query text, p_document_type text, p_document_id uuid, p_brand text, p_material_category text, p_limit integer)	2495d79cbc24	-
+search_images_by_component(p_vehicle_id uuid, p_component_name text, p_category character varying, p_min_confidence numeric, p_verified_only boolean, p_limit integer)	28a7c0269ae4	-
+search_images_by_embedding(p_query public.vector, p_limit integer, p_make text, p_model text)	80219e4f80c0	-
+search_service_manual_chunks(p_query text, p_document_id uuid, p_section_name text, p_content_type text, p_limit integer)	1c14662e71a6	6950d8922d37
+search_suggest_refresh()	02c622b0099d	0a6cf4a0aff7
+search_vehicles_fts(query_text text, limit_count integer, p_auto_only boolean, offset_count integer)	3eb9ea191eb2	f6ef3959c89b
+search_vehicles_in_band(p_price_min numeric, p_price_max numeric, p_sources text[], p_year_min integer, p_year_max integer, p_query text, p_require_running boolean, p_exclude_needs_work boolean, p_limit integer, p_offset integer)	c85d7743b8f6	-
+search_vehicles_in_band(p_price_min numeric, p_price_max numeric, p_sources text[], p_year_min integer, p_year_max integer, p_query text, p_require_running boolean, p_exclude_needs_work boolean, p_limit integer, p_offset integer, p_state text, p_sort text, p_photos_only boolean, p_posted_since timestamp with time zone, p_require_driving boolean)	68cc833a623a	-
+search_vehicles_smart(p_query text, p_limit integer, p_offset integer)	64126b5f7cc7	707a5eebcaec
+seed_retained_listing_properties()	23cbcfefd096	31bb74cf8f66
+send_content_action(p_target_key text, p_action_id uuid)	12c1b4237b24	1750aa707b62
+send_stream_action(p_stream_id uuid, p_action_id uuid)	b1219ee20fbe	e451bf05bdaa
+set_contribution_type_id()	a65e3725cbae	-
+set_service_role_key_from_secret()	5e85c2e82830	-
+set_vehicle_before_image(p_vehicle_id uuid, p_image_id uuid)	b6bc565729c1	90d36a14d8c2
+set_vehicle_build_image(p_vehicle_id uuid, p_image_id uuid, p_role text)	3b9a06a44956	2f7008d74cce
+set_vehicle_canonical_taxonomy()	17d9e755fd4a	a94b92075910
+set_vehicle_field_from_text(p_vehicle_id uuid, p_field_name text, p_value text)	0f8baae2425d	-
+set_vehicle_image_approval()	cf94747cb26c	-
+signature_queue_extend(p_uid uuid, p_base jsonb)	5a3fec0569fd	3aa975bf03e8
+simple_vehicle_update_trigger()	65fd3d7d6ae0	-
+snapshot_source_quality()	205f48b44a3c	-
+snapshot_stack_dominoes_read(p_raw_platform text, p_from timestamp with time zone, p_to timestamp with time zone)	524c4ab7b1e4	00dab8b676c2
+source_emblem_for(p_platform text)	420f2244b130	-
+source_holdings_refresh()	ee1132290388	d606a446637c
+source_target_key(url text)	f56f4ddc0667	93ec78e1f322
+source_vehicles(p_source text, p_limit integer, p_offset integer, p_make text, p_min_price numeric, p_max_price numeric)	e33e21a4c452	-
+spec_norm(p text)	517537bed9cc	-
+spec_project_drain_v1()	a2c119284169	8d239496909a
+spec_project_v1(p_dry_run boolean, p_limit integer, p_run_id text, p_vehicle_id uuid, p_slice integer)	d5f6b3759ae6	33171ef57169
+spherical_to_cartesian(p_azimuth_deg numeric, p_elevation_deg numeric, p_distance_mm numeric)	7680d3ff89c6	-
+start_fb_sweep(p_locations_filter text)	a8c5f134e5b3	-
+start_stream(stream_id_param uuid, rtmp_url_param text, hls_url_param text)	30778ccf1848	-
+subject_to_vehicle_coords(p_subject_key text, p_subject_x numeric, p_subject_y numeric, p_subject_z numeric, p_vehicle_length_mm numeric, p_vehicle_width_mm numeric, p_vehicle_height_mm numeric, p_vehicle_type text)	82eb9d18a1e3	-
+suggest_vehicle_organization_assignments(p_vehicle_id uuid, p_user_id uuid, p_auto_approve_threshold numeric)	e36777626d11	170bb7507d96
+supersede_observation(p_original_id uuid, p_successor_id uuid)	71d925dea0ce	319d1db03e3c
+supersede_vehicle_event_episode(p_event_id uuid, p_corrections jsonb, p_source jsonb, p_reason text)	cc312d8f55de	5b06f7bbaa7f
+sync_active_bat_external_listings(p_limit integer)	2b2b4d33d9cc	-
+sync_bat_listing_to_organization_vehicles()	5293d68728ed	-
+sync_bat_live_auction_status()	39aea09f7158	-
+sync_bid_count_to_external_listings()	87a1b935e2d9	-
+sync_business_type_from_entity_type()	e6a5296ea062	-
+sync_card_county_vehicle_home_attrs()	478c1e6ce70c	-
+sync_edge_secrets_to_db()	fd9ffa7b8dcd	-
+sync_external_listing_to_organization_vehicles()	2e8a13404c6f	-
+sync_work_order_to_timeline(p_work_order_id uuid)	f68dec579939	-
+synthesize_color_from_form_fill(p_vehicle_id uuid)	43fda99c0781	-
+synthesize_owner_profiles_from_vision(p_user_id uuid)	5ca9ac42bb4e	-
+tax_classification(p_person uuid, p_year integer)	46fc784a3d74	-
+test_market_fund_buy(p_user_id uuid, p_fund_id uuid, p_amount_cents bigint)	912c6ec2e183	-
+test_simple_completion(p_vehicle_id uuid)	cecba645dc65	-
+text_code_decode_v2(p_run uuid, p_scope text, p_vehicle uuid, p_batch integer, p_from integer, p_count integer)	b10d4547dcae	505ed2172e46
+text_spec_matches_v2(p_text text, p_src text, p_make text, p_model text)	1d71b426cd7d	9705e9d42a92
+tg_canonicalize_vehicle_discovery_url()	f9168d5fdd18	-
+thread_relay_vocab_v1(p_operator uuid)	26085ccb2a86	21a465bffc79
+timeline_events_search_vector_update()	4dbbb24b3745	6ec72bc6f9a4
+title_make_code_for(p_make text)	90442ba6addb	-
+track_component_lifecycle(p_vehicle_id uuid, p_component text)	41a8e7ffcea8	-
+transfer_staleness_sweep(stale_days integer)	233161e7838c	7c9f9eaec69d
+treemap_family_models(p_brand text, p_family_key text, p_members boolean, p_after uuid, p_partition integer)	5378ed24f1b6	-
+treemap_family_models(p_brand text, p_family_key text, p_purpose text)	979455c406e4	b883eec70497
+treemap_family_sales(p_brand text, p_family_key text, p_limit integer)	ffe1176f9968	d3bb6486683b
+trg_apply_listing_kind_rules()	82705f912f37	-
+trg_audit_shop_departments()	b5e87adca76e	-
+trg_audit_shop_documents()	daf60dca0761	-
+trg_audit_shop_invitations()	e1dcbdb1f3fe	-
+trg_audit_shop_licenses()	1af40b139f50	-
+trg_audit_shop_locations()	04fdd7b40289	-
+trg_audit_shop_members()	e03c733f94fd	-
+trg_enqueue_vehicle_taxonomy()	ca44481fe361	b07a4a58a6ac
+trg_make_token_split()	c6f5302da090	-
+trg_model_make_remnant()	510473131137	-
+trg_receipt_item_labor_recompute()	6e50c9d936df	-
+trg_update_vehicle_quality_score()	b4508dd231df	-
+trg_vehicle_activity_work_session()	51bb078782f0	-
+trg_vie_enqueue_taxonomy()	016f0ef1673d	-
+trigger_agent_execution(agent_name_param text)	42ab9e959a25	-
+trigger_ai_valuation_update()	74300d56be10	-
+trigger_ars_on_evidence()	b708a82b824b	-
+trigger_ars_on_evidence_stmt()	a86d6a644534	-
+trigger_ars_on_image()	446179f89bf3	-
+trigger_ars_on_vehicle_update()	01521cacf43d	-
+trigger_auto_link_vehicle_library()	35d5221ed07e	deba937d6510
+trigger_auto_populate_specs()	35d5221ed07e	693487c1d32e
+trigger_auto_services()	35d5221ed07e	731ee82cf684
+trigger_check_duplicates()	35d5221ed07e	c3d23fd269f1
+trigger_compute_taste_score()	e8b11f2cc0e5	-
+trigger_create_intent_from_save()	4597df76ad4b	-
+trigger_duplicate_detection()	35d5221ed07e	493d15266208
+trigger_live_auction_cron()	138750a43aa1	-
+trigger_mark_user_saved()	6abbeab47496	-
+trigger_mecum_extraction()	7ab3d3937904	-
+trigger_organization_image_analysis()	770ce2fde2d1	-
+trigger_recalculate_condition_profile()	ba697e33e2e0	-
+trigger_refresh_platform_tier()	723b8b8dd142	a71ec5d5a2c1
+trigger_regrade_vehicle()	d82d3edbde98	-
+trigger_suggest_vehicle_assignments()	35d5221ed07e	6d02363e73ae
+trigger_update_primary_focus()	222d4893bc12	644b56ebf104
+trigger_update_vehicle_stats()	eb4b6077037d	-
+trigger_update_vehicle_status()	d886310c85f5	0ebd880242c0
+trigger_update_vehicle_status_ins_stmt()	660f67d9ce01	-
+unverify_shop(p_shop_id uuid)	4cea8f2fea8a	-
+update_auction_image_classification(p_image_id uuid, p_classification_status text, p_is_document boolean, p_document_type text, p_confidence numeric, p_raw_classification jsonb, p_cost_usd numeric)	8a9360af3941	-
+update_auction_state(p_monitored_auction_id uuid, p_current_bid_cents bigint, p_bid_count integer, p_high_bidder text, p_auction_end_time timestamp with time zone, p_reserve_status text, p_sync_latency_ms integer)	800ca8d0a9e0	-
+update_bat_listing_comment_count()	1a5b013e2212	56aeb2b2c34b
+update_bat_user_stats()	bd50e6252291	816ff464acc9
+update_build_patterns_trigger()	00206ef99ca3	-
+update_business_stats()	658273c510af	85986bb1a90e
+update_days_on_lot()	41c008d3a02b	-
+update_documents_updated_at()	301a884953d3	-
+update_field_frequency(p_source text, p_extraction jsonb, p_path text)	f950ff11e12a	-
+update_forensic_analysis_updated_at()	da5ac28a58c8	-
+update_forum_health(p_forum_id uuid, p_success boolean, p_error_message text)	081f932f697b	-
+update_harness_updated_at()	301a884953d3	-
+update_identity_comment_stats(p_identity_id uuid)	5085dc17d308	-
+update_image_ai_metadata()	2b590fc11413	-
+update_live_auction_sources_timestamp()	06bcf30ac3d0	-
+update_market_nav()	0847f17d4291	-
+update_marketplace_days_listed()	db1372aac655	-
+update_org_enrichment_status(p_org_id uuid, p_enrichment_type text, p_status text, p_result jsonb)	b4527771df84	-
+update_org_inventory_timestamp()	06bcf30ac3d0	-
+update_org_vehicle_count_del_stmt()	18de607a1ab1	-
+update_org_vehicle_count_ins_stmt()	b21180fcf847	-
+update_organization_profile_stats(p_org_id uuid)	d54851a8f503	b15b9df3bf82
+update_organization_search()	8c7f74de24d7	-
+update_parts_pricing()	adbc889a9f65	-
+update_property_search_vector()	56b7ff823394	-
+update_session_stats()	f5cc8fea65cf	-
+update_supplier_rating(p_supplier_id uuid)	6141c14089a3	ba48e1b357b8
+update_tag_usage(tag_name text, tag_type character varying)	e91147099cd0	-
+update_tag_usage(tag_name_param text, tag_type_param public.tag_type)	b2826802e4fe	-
+update_tag_verification_timestamp()	aeca3c5fe3ec	-
+update_timeline_tags_trigger()	9e3ccffe5c64	-
+update_tool_receipt_documents_updated_at()	06bcf30ac3d0	-
+update_updated_at_column()	ef6b2d76360a	06bcf30ac3d0
+update_user_preferences_from_interactions()	99388dfa774b	-
+update_user_profile_from_auction_comments_stmt()	53f3b95ea394	-
+update_vault_preferences_updated_at()	06bcf30ac3d0	-
+update_vault_sms_session_state(p_session_id uuid, p_new_state public.vault_sms_state, p_context jsonb)	73da9e0e0d69	-
+update_vault_sms_session_updated_at()	715508f0a418	-
+update_vehicle_critiques_updated_at()	da5ac28a58c8	-
+update_vehicle_field_forensically(p_vehicle_id uuid, p_field_name text, p_new_value text, p_source text, p_context text, p_auto_assign boolean)	900b4f912cf8	e2ea7e2ea488
+update_vehicle_intelligence_updated_at()	da5ac28a58c8	-
+update_vehicle_live_metrics()	50eed0498c8d	9e3371b2c8fc
+update_vehicle_live_metrics_stmt()	8ae4bfde2ccd	-
+update_vehicle_observation_count()	3e7b60817e51	1a2940c1fc39
+update_vehicle_observation_count_stmt()	b0facd707a0b	-
+update_vehicle_relationship(p_vehicle_id uuid, p_user_id uuid, p_relationship_type text)	c4fee9fc2e77	35ba5c3fc8bd
+update_vehicle_search_vector()	e1fbb83d43d1	-
+update_vehicle_stats(p_vehicle_id uuid)	e9efd4396be6	-
+update_vehicle_status_by_images(p_vehicle_id uuid)	a086b559a9df	68eea649fd25
+update_vehicle_timeline_events_updated_at()	ef6b2d76360a	-
+update_vehicle_user_relationships_updated_at()	301a884953d3	-
+update_vehicle_value_from_ai(p_vehicle_id uuid)	4ef56b1e9428	-
+update_vehicle_vin(p_vehicle_id uuid, p_vin text)	1a7e883f33a2	-
+update_vehicle_vin_safe(p_vehicle_id uuid, p_vin text)	6bc5d7b3d58c	fb008f4c7177
+update_vocabulary_usage_trigger()	a59b93ac64c8	-
+update_webhook_endpoint_timestamp()	06bcf30ac3d0	-
+upgrade_transfers_on_identity_claim()	aa5d6ede6e85	301d1fbb5863
+upsert_ecr_models(batch jsonb)	70d7130207a3	-
+upsert_field_source(p_vehicle_id uuid, p_field_name text, p_field_value text, p_source_type text, p_confidence_score numeric, p_user_id uuid, p_source_metadata jsonb)	2244ca996bea	-
+upsert_live_auction_listings(p_rows jsonb)	49dc67d999c4	-
+upsert_live_auction_vehicles(p_rows jsonb)	51f5e160c3b2	28b566f261d6
+upsert_source_favicon(p_url text, p_favicon_url text, p_source_name text, p_source_type text)	1c0d5a5a87a3	-
+use_invite_code(p_code text, p_telegram_id bigint)	c028f2d7aab7	-
+user_associated_vehicle_ids(p_user uuid)	240467c4e701	233ea4834707
+user_profile_touch_updated_at()	301a884953d3	-
+user_tool_keys(p_user uuid)	3cd53fe6400e	c80edfaa9bb5
+user_trust_weight(p_vehicle_id uuid, p_user_id uuid)	b1dc114df2ef	-
+validate_comment_observation_source()	e67605dd4c43	e61233a46d54
+validate_retained_listing_property_source()	e0d8d0cc5350	5b0a6b801e33
+validate_vehicle_before_public(p_vehicle_id uuid)	56ceceb189e3	cd9115bc369e
+valuation_by_ymm(p_year integer, p_make text, p_model text, p_event_before timestamp with time zone, p_event_from timestamp with time zone, p_evidence_as_of timestamp with time zone, p_currency text, p_price numeric, p_subject_vehicle_id uuid, p_knowledge_mode text)	31c849a37086	06533c216153
+valuation_by_ymm_snapshot_refresh(p_max integer, p_budget_s integer)	1a4dd719437f	d5e8181a1716
+vehicle_activity_bump(p_vehicle uuid, p_kind text, p_ts timestamp with time zone)	1e8e92f04432	-
+vehicle_activity_user_ok(p_vehicle uuid, p_user uuid)	ba40c059076a	-
+vehicle_build_log_public(p_vehicle_id uuid)	9a66f900b92e	-
+vehicle_build_log_public(p_vehicle_id uuid, p_include_reported boolean, p_include_visual boolean)	aa7c2bb921c2	47773071fde5
+vehicle_build_reconstruction(p_vehicle_id uuid)	693975ecb609	b5cc5ed0d5cb
+vehicle_card_face(p_vehicle_ids uuid[])	e4f121d78660	a42c6ab2b94a
+vehicle_card_face_fold_compute(p_vehicle_ids uuid[])	f74a924916fb	-
+vehicle_card_foil(p_vehicle_ids uuid[])	51e92e75e9e2	e8b427c46e9d
+vehicle_card_images(p_vehicle_ids uuid[])	25776b67d93d	fc8d6c1c4e02
+vehicle_card_production_evidence(p_vehicle_ids uuid[])	d41d8cd98f00	-
+vehicle_card_scarcity(p_vehicle_ids uuid[])	d41d8cd98f00	83e2989ddf91
+vehicle_claim_evidence_v1(p_vehicle_id uuid, p_claim_key text)	82295359c5aa	72bf0bdef224
+vehicle_data_sets(p_vehicle_id uuid)	26280536797f	29a8aea3392b
+vehicle_events_bat_listing_currency_fill()	cac9486379ed	-
+vehicle_has_sale_proof(p_vehicle_id uuid, p_org_vehicle_id uuid)	037b7f66b4d0	-
+vehicle_hint_contradiction(h_make text, h_model text, v_make text, v_model text, conf numeric)	3e19756f836c	-
+vehicle_image_gallery_eligible(public.vehicle_images)	7f6659227765	2460acf4209d
+vehicle_image_gallery_eligible(public.vehicle_images_public)	14ee027f1109	2460acf4209d
+vehicle_image_privacy_withheld(p_image_id uuid)	8a9c933910c6	48c17b8f6d46
+vehicle_image_scan_metadata_batch(p_image_ids uuid[])	1304aba3a27a	-
+vehicle_image_scan_metadata_many(p_image_ids uuid[])	09ed7d2cb54c	5353613da0cd
+vehicle_labor_appraisal_compute(p_vehicle_id uuid)	754f723f36f3	-
+vehicle_labor_appraisal_enqueue(p_limit integer)	834c91c575c8	495604303c13
+vehicle_labor_appraisal_fold(p_vehicle uuid)	afad7bda5f82	071011796a3f
+vehicle_listing_viewer_tied(p_vehicle_id uuid)	f08571265e80	fefa5d762ce2
+vehicle_location_fold(p_vehicle_id uuid)	5d753284bb72	00fdbe591b8b
+vehicle_make_token_split(p_make text, p_model text)	0944d5b707c3	-
+vehicle_model_family(p_make text, p_model text)	052900f82474	65166266868e
+vehicle_model_strip_make_remnant(p_make text, p_model text)	17f2ccf7ceb2	-
+vehicle_model_text_decode_fleet_tick_v1(p_scan integer)	30822346d8ef	e8929b6af581
+vehicle_open_questions(p_vehicle_id uuid)	dd3da9eb55b3	0d24b8a68d23
+vehicle_parse_repair_candidates(p_ids uuid[])	070971cb8b64	b4449da91239
+vehicle_place_search_rows(p_ids uuid[])	7bf29fe9c78a	463c70f3fa8f
+vehicle_price_facts(p_vehicle_ids uuid[])	f6d764498225	878f4386bcda
+vehicle_price_signal(vehicle_ids uuid[])	e9f63eb6cd66	ffa64515e6c1
+vehicle_profile_read(p_vehicle_id uuid)	adb5e19148cb	b2c48d0cacf5
+vehicle_question_preview(p_vehicle_id uuid, p_limit integer)	729333e38e91	-
+vehicle_reviewed_phase_frames(p_vehicle_id uuid)	1107540d2e2b	ce9de761a5fb
+vehicle_richness_score(v public.vehicles)	eb1ee852b346	-
+vehicle_sale_basis(p_sale_status text, p_auction_outcome text, p_canonical_platform text, p_listing_url text, p_discovery_url text, p_sale_price numeric, p_notes text, p_import_metadata jsonb, p_created_at timestamp with time zone)	dcb126207da6	84430730346f
+vehicle_sale_price_untrusted(p_vehicle_id uuid, p_sale_price numeric)	d22b5adfbfe1	e9e6c8645100
+vehicle_sale_price_untrusted_read(p_vehicle_id uuid)	f19c18c835b3	dff8d015d0ab
+vehicle_stated_facts(p_vehicle uuid)	21da6b94d7a2	e45109825256
+vehicle_text_make_prefix(p_text text)	7d35df006c69	47c7366071f9
+vehicle_viewer_tied(p_vehicle_id uuid)	6639ad6b6cf4	fed553580665
+vehicles_by_pulse(p_dimension text, p_value text, p_limit integer)	27cf312f6e50	-
+vehicles_search_vector_update()	f8c0fb09baf8	18ce7c89a04b
+vehicles_stats_aiud()	855f6f7be11e	-
+verify_shop(p_shop_id uuid)	3ebd02676598	-
+vie_fill_make_rule_subtype()	fc3de7454232	-
+villa_occupancy(p_window daterange, p_include_pending boolean)	e5438d5d0cc4	-
+vin_era_format(p text)	1e31fbcc17c3	-
+vin_format_check(p_vin text, p_year integer, OUT vin_normalized text, OUT vin_format_class text, OUT check_digit_valid boolean)	2e6e03ee15fc	-
+vin_model_year_pos10(p_vin text)	6b90458fb4e0	-
+vin_vpic_enqueue_v1(p_limit integer, p_owner uuid)	2b94f70d2040	-
+visual_work_build_log_inputs_digest(p_vehicle_id uuid)	4f5e2d46b7ce	e2157e8cad1c
+visual_work_build_log_refresh(p_max_computes integer)	d1d19b5dc503	ab84065d09ed
+visual_work_master_cost_fold(p_vehicle_id uuid, p_cards jsonb, p_tied boolean, p_limited boolean)	14dc9577007f	bc32083de68b
+vm_family(p_make text, p_model text)	e4e3653853e3	-
+vm_grp(p_make text)	9c78154118e2	-
+walk_map_listing_catalog(p_limit integer, p_blocks integer)	c60baeb075e3	b1e778ee9413
+webhook_endpoint_before_insert()	3a5b3e9a9f70	-
+wiring_tech_bom_connectors(p_vehicle_id uuid)	59b32ae9ed25	-
+wiring_tech_bom_wire(p_vehicle_id uuid)	8193204ae54f	-
+wiring_tech_pdm_channel_map(p_vehicle_id uuid)	4cb65f794c2c	-
+wiring_tech_wire_list(p_vehicle_id uuid)	ba92d9382798	-
+work_order_accounting_overlay(p_work_order_id uuid, p_stage jsonb)	63c1252a56c6	db30b1a02ee5
+work_order_change_orders_live()	f7754db18b49	3ae94a39ba9f
+work_order_evidence_image_visible(p_image_id uuid, p_viewer uuid)	49b5e5dd381c	ec5151fe3edc
+work_order_evidence_read(p_work_order_id uuid)	92fcd0ae872f	5caadf29b84f
+work_order_inspection_read(p_work_order_id uuid)	c3887fa00fdc	6e2b74f36d39
+work_order_invoice_reconciliation(p_work_order_id uuid)	1871998e31ee	97f3c92fc292
+work_order_job_actions(p_user uuid, p_work_order_id uuid)	4102800226c9	a424b2e13cf0
+work_order_job_path_read(p_work_order_id uuid)	6e1abfda3b7f	5dc1dab28d28
+work_order_job_path_scoreboard()	19a388a1df42	83e68299cfd9
+work_order_offer_eligibility(p_user uuid, p_requirement_id uuid, p_organization_id uuid, p_performer_actor_id uuid)	420a2b16d605	21b311502375
+work_order_offers_read(p_work_order_id uuid)	84e90bf4d25a	06fa9fc52a97
+work_order_open_requirements_read(p_work_order_id uuid, p_after uuid, p_limit integer, p_kind text)	2d21c619a3ed	-
+work_order_operations_read(p_work_order_id uuid)	28d1fb8270ee	385a2d98e963
+work_order_part_read(p_part_id uuid)	284758d466f0	13fba073513e
+work_order_provider_matches_read(p_work_order_id uuid, p_limit integer)	7f2a92f7f28e	3e5887ae8520
+work_order_quote_is_change_order(p_quote_id uuid)	a42efa0a7fe0	3ae94a39ba9f
+work_order_quotes_read(p_work_order_id uuid)	890b845be12c	7cb4d38a289e
+work_order_release_evaluation(p_work_order_id uuid)	4a95dac1a0ff	db4883dc0d71
+work_order_resources_read(p_work_order_id uuid)	55ea6c367c5c	16ffd70a6bbe
+work_order_statement_read(p_work_order_id uuid, p_vehicle_id uuid, p_handle text)	e0f2fef34d62	d2432cd0425b

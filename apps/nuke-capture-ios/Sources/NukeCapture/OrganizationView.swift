@@ -57,6 +57,16 @@ struct OrgPage: Decodable {
     let vehicles: [Vehicle]
     let vehicles_considered: Int
     let vehicles_total: Int
+    /// True when the organization has more links than were read: the total is then "at least".
+    var vehicles_total_is_floor: Bool? = nil
+
+    var totalIsFloor: Bool { vehicles_total_is_floor ?? false }
+    var vehiclesHeader: String {
+        guard totalIsFloor || vehicles_total > vehicles.count else {
+            return "Vehicles · \(vehicles.count), most recent contact first"
+        }
+        return "Vehicles · \(vehicles.count) of \(vehicles_total.formatted())\(totalIsFloor ? "+" : ""), most recent contact first"
+    }
 }
 
 enum RelationWeight {
@@ -177,12 +187,11 @@ struct OrganizationView: View {
                         } label: { vehicleRow(v) }
                     }
                 } header: {
-                    Text(page.vehicles_total > page.vehicles.count
-                         ? "Vehicles · \(page.vehicles.count) of \(page.vehicles_total.formatted()), most recent contact first"
-                         : "Vehicles · \(page.vehicles.count), most recent contact first")
+                    Text(page.vehiclesHeader)
                 } footer: {
-                    if page.vehicles_considered < page.vehicles_total {
-                        Text("Contact is read for the \(page.vehicles_considered.formatted()) most recently linked.")
+                    // vehicles_considered also counts vehicles this viewer may not see, so it is not shown.
+                    if page.totalIsFloor {
+                        Text("Counted among the most recently linked vehicles. There may be more.")
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
