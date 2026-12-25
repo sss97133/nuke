@@ -7,8 +7,9 @@
 --
 -- 60 hours lets one missed day pass: before the landing of 22 December the oldest reading was 55 hours old.
 
-SET lock_timeout = '5s';
-SET statement_timeout = '60s';
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 
 CREATE OR REPLACE VIEW public.v_island_pin AS
 WITH t AS (
@@ -159,3 +160,5 @@ SELECT n.villa_key AS unit_id,
 COMMENT ON VIEW public.v_unit_nights IS
   'Per villa (unit_id = island.villa.villa_key), the next 60 island nights: taken | closed | free | unknown, '
   'from the newest spans/open calendar read of each current listing; unknown once the newest is 60 hours old.';
+
+COMMIT;
