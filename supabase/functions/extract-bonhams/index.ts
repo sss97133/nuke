@@ -1370,8 +1370,8 @@ export async function saveVehicle(
   // In both paths, a VIN only a deleted vehicle holds never moves the lot there: the lot lands without the vin column.
   let heldVin: { vin: string; heldBy: string } | null = null;
   // A short chassis number is looked up before the write: the index that refuses it names no vehicle (shortChassis.ts).
-  // An engine or a model sold under a car's number is not that car.
-  const shortVin: string | null = opts.fast && !fullVin && !extracted.non_vehicle_item && vehicleData.vin ? vehicleData.vin : null;
+  const shortNumber: string | null = opts.fast && !fullVin && vehicleData.vin ? vehicleData.vin : null;
+  const shortVin = extracted.non_vehicle_item ? null : shortNumber; // an engine or a model sold under a car's number is not that car
   let keptOff: string | null = null; // a short number another live car of the make holds, left off this lot's vehicle
   action = "updated";
   // Identity guard: a lot may only update the vehicle it is (same sale and lot), or one whose identity does not contradict
@@ -1400,9 +1400,9 @@ export async function saveVehicle(
     // A no-sale lot (upcoming, bought in, withdrawn) never writes the sale fields of an existing vehicle: its null price and
     // auction date would replace a sale another lot recorded. The vehicles_guard_sale_fields trigger enforces the same.
     if (extracted.auction_status !== "sold") { delete g0.update.sale_price; delete g0.update.sale_date; delete g0.update.sale_status; }
-    if (shortVin && g0.update.vin && String(g0.onFile?.vin ?? "").toUpperCase() !== shortVin) {
-      const holder = await shortChassisHolder(supabase, shortVin, g0.update.make ?? g0.onFile?.make);
-      if (holder && holder.id !== targetId) { delete g0.update.vin; keptOff = shortVin; }
+    if (shortNumber && g0.update.vin && String(g0.onFile?.vin ?? "").toUpperCase() !== shortNumber) {
+      const holder = await shortChassisHolder(supabase, shortNumber, g0.update.make ?? g0.onFile?.make);
+      if (holder && holder.id !== targetId) { delete g0.update.vin; keptOff = shortNumber; }
     }
     let { error } = await supabase.from("vehicles").update(g0.update).eq("id", targetId);
     const dead = error && g0.update.vin ? await deletedVinHolder(supabase, error, g0.update.vin) : null;
@@ -1439,8 +1439,11 @@ export async function saveVehicle(
     if (join?.why) return await refuse(join.id, join.why);
     let ins = join ? { data: { id: join.id }, error: null } as any : await supabase.from("vehicles").insert(row).select("id").maybeSingle();
     // The database can store another spelling of the make than the lot's, and another writer can land the car first.
-    const clash = shortVin ? shortChassisClash(ins.error) : null;
-    if (clash) {
+    const clash = shortNumber ? shortChassisClash(ins.error) : null;
+    if (clash && !shortVin && !(await deletedVinHolder(supabase, ins.error, shortNumber))) {
+      keptOff = shortNumber; // a part lands as its own row without the car's number
+      ins = await supabase.from("vehicles").insert({ ...row, vin: null }).select("id").maybeSingle();
+    } else if (clash) {
       join = await joinHolder(clash.make ?? vehicleData.make);
       if (join?.why) return await refuse(join.id, join.why);
       if (join) ins = { data: { id: join.id }, error: null } as any;

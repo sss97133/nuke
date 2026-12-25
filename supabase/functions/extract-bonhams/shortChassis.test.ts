@@ -64,10 +64,17 @@ test('another make with the same number is not a holder: the lot gets its own ve
   assertEquals(db.vehicles.find((v) => v.id === r.vehicleId)?.vin, 'V811254RCA');
 });
 
-test("a part sold under a car's number never joins the car", async () => {
-  const db = fakeVehicleDb([holder()]);
-  await assertRejects(() => save(db, lot({ non_vehicle_item: true } as Partial<ExtractionResult>)), Error, 'vehicles_vin_unique_short_v2');
-  assertEquals(db.writes, []);
+test("a part sold under a car's number lands as its own row without the number, once", async () => {
+  const events: any[] = [];
+  const db = fakeVehicleDb([holder()], { events });
+  const part = lot({ non_vehicle_item: true } as Partial<ExtractionResult>);
+  const r = await save(db, part);
+  assertEquals([r.action, posts(db), db.refused.length], ['created', 2, 1]);
+  const own = db.vehicles.find((v) => v.id === r.vehicleId)!;
+  assertEquals([own.vin, own.listing_kind], [null, 'non_vehicle_item']);
+  events.push({ id: 'episode', ...db.writes.find((w) => w.table === 'vehicle_events' && w.op === 'insert')!.values });
+  const again = await save(db, part);
+  assertEquals([again.vehicleId, again.action, posts(db)], [own.id, 'updated', 2]);
 });
 
 test('two makes hold the number: the lot joins its own make', async () => {
@@ -90,6 +97,8 @@ test('the index refuses what the lookup could not see (the database stored anoth
   assertEquals([r.vehicleId, r.action, posts(db)], [HOLDER, 'linked_by_vin', 1]);
   const other = withTrigger(fakeVehicleDb([holder({ make: 'Aston-Martin Lagonda', year: 1985 })]));
   assertEquals([(await save(other)).action, posts(other), other.revisions().length], ['refused', 1, 1]);
+  // Known cost: the lookup by the lot's own spelling misses again, so this rare lot is posted once per walk.
+  assertEquals([(await save(other)).action, posts(other)], ['refused', 2]);
 });
 
 test('an unrelated 23505 still fails', async () => {
