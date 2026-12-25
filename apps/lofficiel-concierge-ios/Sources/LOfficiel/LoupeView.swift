@@ -122,6 +122,7 @@ struct LoupeOverlay: View {
 // ─── The dossier: what the substrate holds on one entity ────────────────────
 
 struct DossierSheet: View {
+    @Environment(\.openURL) private var openURL
     let pin: ConciergeService.MapPin
 
     @State private var dossier: ConciergeService.Dossier?
@@ -384,7 +385,7 @@ struct DossierSheet: View {
                         RootedValueView(label: "site",
                                         value: site.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "/")),
                                         status: .attributed, onDrill: {
-                            if let url = URL(string: site) { UIApplication.shared.open(url) }
+                            if let url = URL(string: site) { openURL(url) }
                         })
                     }
                     // The field holds a full URL for every St-Barth org (404/404
@@ -400,7 +401,7 @@ struct DossierSheet: View {
                                         decay: "feed appears when the boutique connects",
                                         onDrill: {
                             if let url = URL(string: "https://instagram.com/\(handle)") {
-                                UIApplication.shared.open(url)
+                                openURL(url)
                             }
                         })
                     }
@@ -724,7 +725,7 @@ struct DossierSheet: View {
                             .compactMap { $0 }.joined(separator: " · ")
                     },
                     onDrill: villa.source_url.flatMap { s in
-                        { if let url = URL(string: s) { UIApplication.shared.open(url) } }
+                        { if let url = URL(string: s) { openURL(url) } }
                     }
                 )
             } else {
