@@ -2,7 +2,8 @@
 --
 -- Runs the statements the script prints against the real correct_image_provenance: only a Marketplace photo dated 0 to
 -- 3 days before its import, on a car with no listing date, is cleared; every other photo stays as it was; the batch
--- limit holds; rule B is left alone, by the correction and by the undo, unless asked for; a second run writes nothing; the undo restores the old values and the correction does not take them again.
+-- limit holds; a rule B photo needs a capture of its own car's listing on its day, before it was loaded, and is counted
+-- when it has none; rule B is left alone, by the correction and by the undo, unless asked for; a second run writes nothing; the undo restores the old values and the correction does not take them again.
 -- ALLOW_RAW_TESTIMONY_WRITE: made-up rows in a disposable database, refused anywhere else by the check below.
 \set ON_ERROR_STOP on
 SELECT current_database() LIKE 'dm_refinement_%' AS disposable \gset
@@ -28,9 +29,19 @@ CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(
   vehicle_id int REFERENCES public.vehicles (id), user_id uuid, source text, image_identity_id uuid, taken_at timestamptz,
   created_at timestamptz, exif_data jsonb, ai_scan_metadata jsonb, is_duplicate boolean, duplicate_of uuid,
   image_vehicle_match_status text);
+CREATE TABLE public.marketplace_listings (vehicle_id int, raw_scrape_data jsonb);
 \i supabase/migrations/20260928220000_image_provenance_duplicate_and_match_status.sql
 
-INSERT INTO public.vehicles VALUES (1, NULL), (2, '{"listed_date":"2026-12-02"}'), (3, '{"listed_date":""}');
+INSERT INTO public.vehicles VALUES (1, NULL), (2, '{"listed_date":"2026-12-02"}'), (3, '{"listed_date":""}'), (4, NULL), (5, NULL), (6, NULL), (7, NULL), (8, NULL);
+-- Car 1 was captured on 7 and 9 December. Car 4 has listings without captures, 5 has no listing, 6 has captures that
+-- cannot be read, 7 was captured only the day before and the day after, 8 only after the photo was loaded.
+INSERT INTO public.marketplace_listings VALUES
+  (1, '{"browser_captures":[{"observed_at":"2026-12-07T23:59:59Z"},{"observed_at":"2026-12-09T00:00:00Z"}]}'),
+  (4, NULL), (4, '{"browser_captures":[]}'), (6, '{"browser_captures":{"observed_at":"2026-12-09T01:00:00Z"}}'),
+  (6, '{"browser_captures":[{"observed_at":"2026-12-09 soon"},{"observed_at":null},{},"2026-12-09",null]}'),
+  (7, '{"browser_captures":[{"observed_at":"2026-12-08T23:59:59Z"},{"observed_at":"2026-12-10T00:00:00Z"}]}'),
+  (8, '{"browser_captures":[{"observed_at":"2026-12-10T09:00:01Z"}]}'),
+  (NULL, '{"browser_captures":[{"observed_at":"2026-12-09T01:00:00Z"}]}');
 -- A photo that matches rule A; each row below changes one thing.
 CREATE FUNCTION public.photo(p_label text, p_taken text DEFAULT '2026-12-10', p_vehicle int DEFAULT 1,
   p_exif jsonb DEFAULT '{}', p_source text DEFAULT 'external_import', p_meta jsonb DEFAULT NULL) RETURNS void LANGUAGE sql AS $$
@@ -40,6 +51,10 @@ CREATE FUNCTION public.photo(p_label text, p_taken text DEFAULT '2026-12-10', p_
     p_meta) $$;
 SELECT photo('clear A'), photo('clear A empty listed_date', p_vehicle => 3), photo('clear A keeps other metadata', p_meta => '{"x":1}'),
   photo('clear B 1 day', '2026-12-09'), photo('clear B 3 days', '2026-12-07'),
+  photo('keep B its day not captured', '2026-12-08'), photo('keep B no captures', '2026-12-09', 4),
+  photo('keep B no listing', '2026-12-09', 5), photo('keep B unreadable captures', '2026-12-09', 6),
+  photo('keep B captured another day', '2026-12-09', 7),
+  photo('keep B captured after the load', '2026-12-10', 8, '{"imported_at":"2026-12-11T09:00:00Z"}'),
   photo('keep 4 days', '2026-12-06'), photo('keep after import', '2026-12-11'), photo('keep a time of day', '2026-12-10 08:15+00'),
   photo('keep car has a listing date', p_vehicle => 2), photo('keep other importer', p_exif => '{"import_source":"ksl"}'),
   photo('keep camera key', p_exif => '{"camera_make":"Apple"}'), photo('keep capture time', p_exif => '{"DateTimeOriginal":"x"}'),
@@ -55,6 +70,8 @@ CREATE TABLE public.start AS SELECT * FROM public.vehicle_images;
 
 \set count `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql count`
 \set count_both `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql count --rule both`
+\set count_b `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql count --rule B`
+\set both `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql write --rule both`
 \set two `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql write --batch 2`
 \set all `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql write`
 \set b `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql write --rule B`
@@ -69,7 +86,13 @@ SELECT ok('the writer is the body the script expects', md5(prosrc) = '7e5996fceb
 :count \gset d_
 SELECT ok('dry run counts rule A by default', :d_a = 3) \g /dev/null
 :count_both \gset n_
-SELECT ok('dry run counts both', :n_a = 3 AND :n_b = 2) \g /dev/null
+SELECT ok('dry run counts both, and rule B without a capture apart', :n_a = 3 AND :n_b = 2 AND :n_b_no_capture = 6) \g /dev/null
+:count_b \gset nb_
+SELECT ok('dry run of rule B counts the same', :nb_b = 2 AND :nb_b_no_capture = 6) \g /dev/null
+BEGIN; :both \gset w_
+SELECT ok('--rule both writes A and captured B only', :w_corrected = 5 AND
+  (SELECT bool_and((taken_at IS NULL) = (label LIKE 'clear%')) FROM public.vehicle_images)) \g /dev/null
+ROLLBACK;
 SELECT ok('dry run writes nothing', NOT EXISTS (TABLE public.vehicle_images EXCEPT TABLE public.start)) \g /dev/null
 
 BEGIN; :two \gset w_

@@ -7,9 +7,9 @@
   clear_load_dates.py --from 2026-12-06 --write --max-batches 50
   clear_load_dates.py --day 2026-12-10 --undo [--write] put the old values back (a dry run without --write)
 
-Rule A, the default: the photo's date is the day it was imported. Rule B: 1 to 3 days before the import. On 2026-10-25
-the rule B dates sampled were the day Nuke captured the listing, but this script does not check the capture, so --rule B
-or --rule both is needed to touch one, in either direction.
+Rule A, the default: the photo's date is the day it was imported. Rule B (--rule B or --rule both): 1 to 3 days before
+the import, and Nuke captured that car's listing on that same UTC day, no later than the photo was loaded. A rule B photo
+without such a capture is left alone; the dry run counts it as b_no_capture.
 """
 import argparse
 import datetime as dt
@@ -26,6 +26,7 @@ RUNS = os.path.expanduser("~/nuke-logs/photo-date-corrections")
 FIRST_DAY = dt.date(2026, 10, 18)
 WRITER = "public.correct_image_provenance(uuid[],text,text,jsonb,text,text,text,text)"
 WRITER_MD5 = "7e5996fceb104fcd44950faf6f3d8476"
+LEFT = "b_no_capture"  # counted, never written
 BY = "photo-load-date-correction-v1"
 BY_UNDO = "photo-load-date-correction-v1-undo"
 SOURCE = {
@@ -50,6 +51,13 @@ RULE = f"""vi.user_id IS NULL AND vi.source = 'external_import'
      AND nullif(v.origin_metadata->>'listed_date', '') IS NULL
      AND NOT coalesce(vi.ai_scan_metadata->'provenance_corrections' @> '[{{"field":"taken_at"}}]', false)"""
 WHICH = f"CASE WHEN {IMPORT_DAY} = {TAKEN_DAY} THEN 'A' ELSE 'B' END"
+# Rule B's proof: a capture of the car's own listing on the photo's day, made before the photo was loaded.
+CAPTURED = f"""EXISTS (SELECT 1 FROM public.marketplace_listings ml
+       CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(ml.raw_scrape_data->'browser_captures') = 'array'
+                                               THEN ml.raw_scrape_data->'browser_captures' ELSE '[]' END) x(c)
+       CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid(x.c->>'observed_at', 'timestamptz')
+                                       THEN (x.c->>'observed_at')::timestamptz END) o(at)
+      WHERE ml.vehicle_id = vi.vehicle_id AND (o.at AT TIME ZONE 'UTC')::date = {TAKEN_DAY} AND o.at <= vi.created_at)"""
 
 # The undo: still empty, and the newest taken_at correction is ours.
 LAST = """(SELECT e.c FROM jsonb_array_elements(vi.ai_scan_metadata->'provenance_corrections') WITH ORDINALITY e(c, n)
@@ -58,6 +66,11 @@ UNDO_RULE = f"""vi.user_id IS NULL AND vi.source = 'external_import' AND vi.take
      AND vi.image_identity_id IS NULL
      AND vi.ai_scan_metadata->'provenance_corrections' @> '[{{"asserted_by":"{BY}"}}]'
      AND {LAST}->>'asserted_by' = '{BY}' AND {LAST}->>'original' IS NOT NULL"""
+
+
+def matching(counts):
+    """How many of the counted photos a write would take."""
+    return sum(n for k, n in counts.items() if k != LEFT)
 
 
 def lit(value):
@@ -69,21 +82,24 @@ def window(start, end):
 
 
 def only(rule, undo=False):
-    """The --rule filter. The undo reads the rule the correction recorded on the photo."""
-    if rule == "both":
-        return ""
-    which = f"{LAST}->'source'->>'rule'" if undo else WHICH
-    return f"\n     AND {which} = '{rule}'"
+    """The --rule filter; rule B also needs its capture. The undo reads the rule the correction recorded on the photo."""
+    if undo:
+        return "" if rule == "both" else f"\n     AND {LAST}->'source'->>'rule' = '{rule}'"
+    return {"A": f"\n     AND {WHICH} = 'A'", "B": f"\n     AND {WHICH} = 'B' AND {CAPTURED}",
+            "both": f"\n     AND ({WHICH} = 'A' OR {CAPTURED})"}[rule]
 
 
 def count_sql(start, end, undo=False, rule="A"):
     if undo:
         return (f"SELECT count(*) AS undo FROM public.vehicle_images vi\n   WHERE {window(start, end)}\n"
                 f"     AND {UNDO_RULE}{only(rule, undo)}")
-    shown = ", ".join(f"count(*) FILTER (WHERE q.rule = '{x}') AS {x.lower()}" for x in ("AB" if rule == "both" else rule))
+    kinds = {"A": ["a"], "B": ["b", LEFT], "both": ["a", "b", LEFT]}[rule]
+    shown = ", ".join(f"count(*) FILTER (WHERE q.kind = '{k}') AS {k}" for k in kinds)
+    kind = "'a'" if rule == "A" else f"CASE WHEN {WHICH} = 'A' THEN 'a' WHEN {CAPTURED} THEN 'b' ELSE '{LEFT}' END"
+    of_rule = "" if rule == "both" else f"\n     AND {WHICH} = '{rule}'"
     return (f"SELECT {shown} FROM (\n"
-            f"  SELECT {WHICH} AS rule FROM public.vehicle_images vi JOIN public.vehicles v ON v.id = vi.vehicle_id\n"
-            f"   WHERE {window(start, end)}\n     AND {RULE}{only(rule)}) q")
+            f"  SELECT {kind} AS kind FROM public.vehicle_images vi JOIN public.vehicles v ON v.id = vi.vehicle_id\n"
+            f"   WHERE {window(start, end)}\n     AND {RULE}{of_rule}) q")
 
 
 def write_sql(start, end, batch, undo=False, rule="A"):
@@ -209,7 +225,7 @@ def main():
             before = count(start, end)
             for k, n in before.items():
                 found[k] = found.get(k, 0) + n
-            left = sum(before.values())
+            left = matching(before)
             while a.write and left:
                 if batches >= a.max_batches:
                     stop(f"{batches} batch(es) done, {total} photos; resume with --from {day}", 0)
@@ -221,7 +237,7 @@ def main():
                 if not photos:
                     stop(f"{day}: {left} photos match but are locked by other work; run again later")
                 seen = query(check_sql(photos, a.undo), a.min_mb)[0]
-                after = sum(count(start, end).values())
+                after = matching(count(start, end))
                 print(f"{day} {start:%H}h batch {batches}: {n} written in {ms} ms, {seen['good']} of {len(photos)} "
                       f"check out, matching {left} -> {after}", flush=True)
                 if not (n == len(photos) == seen["good"] == seen["n"]):
