@@ -12,6 +12,7 @@ enum Edition {
 struct GuideRoot: View {
     @State private var store = GuideStore()
     @Environment(\.scenePhase) private var phase
+    @EnvironmentObject private var session: SessionStore
 
     var body: some View {
         @Bindable var guide = store
@@ -75,6 +76,11 @@ struct GuideRoot: View {
                 await store.refresh()
                 do { try await Task.sleep(for:.seconds(241)) } catch { break }
             }
+        }
+        .task(id:phase) {
+            // A deletion asked for earlier: say so once it is done.
+            guard phase == .active, await session.deletionIsDone(), store.sheet == nil else { return }
+            store.sheet = .account
         }
     }
 }

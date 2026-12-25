@@ -18,7 +18,6 @@ struct SignInView: View {
     @State private var appleNonce: String?
     @State private var usingEmail = false
     @State private var confirmingDelete = false
-    @State private var isClosing = false
 
     var body: some View {
         NavigationStack {
@@ -27,9 +26,8 @@ struct SignInView: View {
                     Text("Account").font(.didot(41)).tracking(-1.3)
                         .accessibilityAddTraits(.isHeader)
 
-                    if isClosing {
-                        Text("Your account is being closed. Your name and profile are already cleared, and sign-in stops within about 15 minutes.")
-                            .accessibilityIdentifier("account.closing")
+                    if session.deletion != nil {
+                        deletion
                     } else if session.isSignedIn {
                         signedIn
                     } else {
@@ -59,6 +57,8 @@ struct SignInView: View {
         .foregroundStyle(Color.roomInk)
         .tint(.roomInk)
         .onChange(of: session.isSignedIn) { usingEmail = false }
+        .task { await session.deletionIsDone() }
+        .onDisappear { if !session.isSignedIn { session.deletion = nil } }
         .alert("Delete your account?", isPresented: $confirmingDelete) {
             Button("Delete account", role: .destructive) { deleteAccount() }
             Button("Cancel", role: .cancel) {}
@@ -118,6 +118,19 @@ struct SignInView: View {
         .accessibilityIdentifier("account.delete")
     }
 
+    @ViewBuilder private var deletion: some View {
+        if session.isSignedIn {
+            Text("Your account is being deleted. This usually takes about 15 minutes, and at most 24 hours. Plans on this phone stay here.")
+                .accessibilityIdentifier("account.deleting")
+        } else {
+            Text("Your account has been deleted.").accessibilityIdentifier("account.deleted")
+            if session.deletion == "apple" {
+                Text("To remove the Apple link too, open Settings, tap your name, then Sign in with Apple.")
+                    .foregroundStyle(Color.roomInkSoft)
+            }
+        }
+    }
+
     @ViewBuilder private var pages: some View {
         PageLink("Privacy", MagazineService.webBase + "/privacy")
         PageLink("Terms", MagazineService.webBase + "/terms")
@@ -130,8 +143,7 @@ struct SignInView: View {
         Task {
             do {
                 try await ConciergeService.requestAccountDeletion()
-                isClosing = true
-                await ConciergeService.signOut(everywhere: true)
+                session.deletion = ConciergeService.usesApple ? "apple" : "email"
             } catch {
                 errorMessage = "Your account wasn’t deleted. Check your connection, then try again."
             }

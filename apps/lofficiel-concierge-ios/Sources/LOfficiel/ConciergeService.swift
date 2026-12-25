@@ -13,8 +13,9 @@ import Foundation
 import Supabase
 
 enum ConciergeService {
-    /// Anon-key client — auth only. RLS denies the concierge tables to anon
-    /// and authenticated roles by design; facts flow through the organ.
+    /// Anon-key client — auth, and a person's own deletion request. RLS denies the
+    /// concierge tables to anon and authenticated roles by design; facts flow
+    /// through the organ.
     static let client = SupabaseClient(
         supabaseURL: Config.supabaseURL,
         supabaseKey: Config.supabaseAnonKey,
@@ -33,6 +34,10 @@ enum ConciergeService {
         client.auth.currentUser?.email
     }
 
+    static var usesApple: Bool {
+        client.auth.currentUser?.identities?.contains { $0.provider == "apple" } ?? false
+    }
+
     static func signIn(email: String, password: String) async throws {
         try await client.auth.signIn(email: email, password: password)
     }
@@ -47,16 +52,34 @@ enum ConciergeService {
         )
     }
 
-    /// This phone only unless asked: the same account may be open in Nuke. The session
-    /// leaves the phone before the server hears, so a failed call still signs out.
-    static func signOut(everywhere: Bool = false) async {
-        try? await client.auth.signOut(scope: everywhere ? .global : .local)
+    /// This phone only: the same account may be open in Nuke. The session leaves the
+    /// phone before the server hears, so a failed call still signs out.
+    static func signOut() async {
+        try? await client.auth.signOut(scope: .local)
     }
 
     /// Clears the account's name and profile now and queues its sign-in for closing,
     /// the same call the Nuke app makes.
     static func requestAccountDeletion() async throws {
         try await client.rpc("request_account_deletion").execute()
+    }
+
+    private struct DeletionRequest: Decodable { let status: String }
+
+    /// Whether a deletion asked for has been carried out: the person's own row says so,
+    /// or the auth server no longer accepts the account. No connection, a busy server or
+    /// a page from something in between is no answer.
+    static func accountIsDeleted() async -> Bool {
+        do {
+            _ = try await client.auth.session
+            let asked: [DeletionRequest] = try await client.from("account_deletion_requests")
+                .select("status").execute().value
+            return asked.first?.status == "processed"
+        } catch AuthError.api(_, let code, _, let response) {
+            return code != .unexpectedFailure && response.statusCode < 500 && response.statusCode != 429
+        } catch {
+            return false
+        }
     }
 
     enum PasswordReset { case sent, tooMany, failed }

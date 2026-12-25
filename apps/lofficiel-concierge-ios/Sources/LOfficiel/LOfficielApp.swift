@@ -91,11 +91,17 @@ struct LOfficielApp: App {
     #endif
 }
 
-/// Watches supabase-swift's auth state stream — verbatim contract from the
-/// capture app; only the service enum name differs.
+/// Watches supabase-swift's auth state stream, and remembers an account
+/// deletion asked for on this phone.
 @MainActor
 final class SessionStore: ObservableObject {
     @Published var isSignedIn: Bool = ConciergeService.currentUserId != nil
+
+    /// "apple" or "email", from the moment deletion is asked for until the person has
+    /// seen that it is done. Signed in, it is under way; signed out, it is done.
+    @Published var deletion = UserDefaults.standard.string(forKey: "account.deletion") {
+        didSet { UserDefaults.standard.set(deletion, forKey: "account.deletion") }
+    }
 
     private var watcher: Task<Void, Never>?
 
@@ -111,5 +117,15 @@ final class SessionStore: ObservableObject {
 
     deinit {
         watcher?.cancel()
+    }
+
+    /// Asks how the deletion stands. True once the account is gone and this phone is
+    /// signed out, so there is something to tell the person.
+    @discardableResult
+    func deletionIsDone() async -> Bool {
+        guard deletion != nil else { return false }
+        if await ConciergeService.accountIsDeleted() { await ConciergeService.signOut() }
+        isSignedIn = ConciergeService.currentUserId != nil
+        return !isSignedIn
     }
 }

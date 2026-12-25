@@ -1827,6 +1827,24 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["plans.account"].firstMatch.waitForExistence(timeout:4))
     }
 
+    /// Opens as if this phone had asked for a deletion that is now done. Nothing is deleted.
+    func testADeletedAccountSaysSoOnce() {
+        app.terminate()
+        app.launchArguments += ["-account.deletion","apple"]
+        app.launch()
+        let deleted = app.staticTexts["account.deleted"].firstMatch
+        XCTAssertTrue(deleted.waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["To remove the Apple link too, open Settings, tap your name, then Sign in with Apple."].firstMatch.exists)
+        XCTAssertFalse(app.buttons["account.email"].firstMatch.exists)
+        capture("Account deleted")
+        tap("Close")
+        XCTAssertTrue(deleted.waitForNonExistence(timeout:4))
+        app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
+        tap("plans.account")
+        XCTAssertTrue(app.buttons["account.email"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertFalse(deleted.exists)
+    }
+
     func testAllIssuesStaysUpWithoutAConnection() {
         app.terminate()
         app.launchEnvironment["LOFFICIEL_DEBUG_OFFLINE"] = "1"
