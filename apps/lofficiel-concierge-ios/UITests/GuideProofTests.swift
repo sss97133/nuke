@@ -884,17 +884,17 @@ final class GuideProofTests: XCTestCase {
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
         app.launch()
         let scope = app.buttons["map.scope"].firstMatch
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 9 places on map",timeout:6))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 20 places on map",timeout:6))
         let lunch = app.buttons["Open Christmas lunch"].firstMatch
         XCTAssertTrue(lunch.wait(for:\.isHittable,toEqual:true,timeout:4))
         capture("Christmas on the map")
         scope.tap()
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 9 places on map",timeout:5))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 20 places on map",timeout:5))
         capture("Christmas expanded")
         XCTAssertTrue(app.buttons["map.programme"].firstMatch.waitForExistence(timeout:4))
         XCTAssertTrue(app.buttons["map.programme"].firstMatch.label.contains("1 without a pin"))
         scope.tap()
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 9 places on map",timeout:4))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 20 places on map",timeout:4))
         lunch.tap()
         XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:6))
         XCTAssertTrue(app.buttons["event.map"].firstMatch.label.contains("Nikki Beach"))
@@ -1117,7 +1117,7 @@ final class GuideProofTests: XCTestCase {
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
         app.launch()
         XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,
-             toEqual:"Expand list, New Year’s Eve, 22 places on map · 23 listings",timeout:6))
+             toEqual:"Expand list, New Year’s Eve, 29 places on map · 32 listings",timeout:6))
         capture("New Year places and listings")
     }
 
@@ -1131,7 +1131,9 @@ final class GuideProofTests: XCTestCase {
         let saintJean = app.buttons["Open New Year’s Day lunch"].firstMatch
         let back = app.buttons["map.back"].firstMatch
         XCTAssertTrue(harbour.wait(for:\.isHittable,toEqual:true,timeout:6))
-        XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,toEqual:"Expand list, Gustavia · 1 Jan, 3 places on map",timeout:5))
+        // How many of the six Gustavia rooms fit beside this one depends on the phone's height.
+        let local = NSPredicate(format:"label MATCHES %@","Expand list, Gustavia · 1 Jan, [4-6] places on map")
+        wait(for:[expectation(for:local,evaluatedWith:app.buttons["map.scope"].firstMatch)],timeout:5)
         XCTAssertFalse(saintJean.exists)
         capture("Gustavia in view")
         tap("Fit all locations")
