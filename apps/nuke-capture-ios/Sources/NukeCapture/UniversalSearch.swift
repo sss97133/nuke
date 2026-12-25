@@ -125,6 +125,15 @@ enum UniversalSearch {
     }
     /// Page one also asks for the actors the door matches by name (organizations and people, first page only).
     static let firstPageTypes = ["vehicle", "organization", "user", "external_identity"]
+
+    /// A link or a full VIN, by the door's own test (its detectInputType). Either opens a car Nuke has;
+    /// neither can add one, which takes a year, make and model.
+    static func isLinkOrVIN(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["^[A-HJ-NPR-Z0-9]{17}$", "https?://", "^www\\.",
+                "^[a-z0-9-]+\\.(com|org|net|io|co|edu|gov|uk|de|fr|ca|au|us|info|biz|me|tv)\\b"]
+            .contains { text.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+    }
 }
 
 /// The search bar's scopes. The door filters its ranked page by listing state; "All" asks for everything.

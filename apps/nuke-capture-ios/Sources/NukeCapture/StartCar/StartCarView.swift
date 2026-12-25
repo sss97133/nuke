@@ -39,7 +39,7 @@ struct StartCarView: View {
                 if let car { Button("Done") { onDone(car.id) }.disabled(working).accessibilityIdentifier("startCar.done") }
             }
         }
-        .onAppear { if text.isEmpty { text = pendingText } }
+        .onAppear { if text.isEmpty { text = StartCar.carried(pendingText) } }
         .onChange(of: picks) { _, chosen in
             guard !chosen.isEmpty else { return }
             picks = []
@@ -62,7 +62,7 @@ struct StartCarView: View {
             .disabled(typed.isEmpty || working)
             .accessibilityIdentifier("startCar.go")
         } header: {
-            Text("Year, make and model, or the VIN")
+            Text("Year, make and model")
         } footer: {
             Text("Its page is private.")
         }

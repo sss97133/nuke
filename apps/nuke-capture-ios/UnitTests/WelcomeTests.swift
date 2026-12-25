@@ -67,7 +67,7 @@ final class WelcomeCopyTests: XCTestCase {
         let vin = response(#"[{"id":"\#(car)","type":"vin_match","metadata":{"vin":"ZHWUP8ZD9NLA10835"}}]"#)
         XCTAssertEqual(WelcomeLookup.outcome(vin, query: "zhwup8zd9nla10835"), .vehicle(car.lowercased()))
         XCTAssertEqual(WelcomeLookup.outcome(vin, query: "10835"), .notFound, "a partial VIN never opens a car")
-        XCTAssertEqual(WelcomeLookup.outcome(response("[]"), query: "x").message, "That car isn't on Nuke yet. Sign in to add it.")
+        XCTAssertEqual(WelcomeLookup.outcome(response("[]"), query: "x").message, "Not on Nuke yet. Sign in and type its year, make and model.")
         XCTAssertEqual(WelcomeLookup.outcome(nil, query: "x"), .failed)
     }
 

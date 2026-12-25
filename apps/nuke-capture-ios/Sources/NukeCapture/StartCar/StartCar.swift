@@ -18,10 +18,10 @@ struct StartCarReply: Decodable, Equatable {
         case "on_record": return "That car is already on Nuke. You can open its page."
         case "vin_not_found": return "We don't have that VIN. Type the year, make and model instead."
         case "needs_year": return "Add the year, like 1995 Land Rover Defender 90."
-        case "needs_make": return "We don't know that make. Check the spelling, or use the VIN."
+        case "needs_make": return "We don't know that make. Check the spelling."
         case "needs_model": return "Add the model, like Defender 90."
         case "too_many": return "That's five cars this hour. Try again later."
-        default: return "We couldn't read that. Try the year, make and model, or the VIN."
+        default: return "We couldn't read that. Type the year, make and model."
         }
     }
 }
@@ -35,6 +35,8 @@ struct FiledPhotos: Decodable, Equatable {
 enum StartCar {
     /// What the person typed before signing in, kept for the page after it.
     static let pendingTextKey = "startCar.pendingText"
+    /// The part of it the start page can use: a link or a VIN can't add a car, so neither is carried over.
+    static func carried(_ text: String) -> String { UniversalSearch.isLinkOrVIN(text) ? "" : text }
     static func seenKey(_ userId: String) -> String { "startCar.seen.\(userId)" }
 
     static func start(_ text: String) async throws -> StartCarReply {

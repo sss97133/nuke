@@ -165,6 +165,19 @@ final class StartCarTests: XCTestCase {
         XCTAssertThrowsError(try PickedPhoto.ready(Data("not a photo".utf8)))
     }
 
+    /// The welcome box takes a link or a VIN, but only a year, make and model can add a car.
+    func testOnlyWhatCanAddACarIsCarriedToTheStartPage() {
+        for typed in ["https://bringatrailer.com/listing/1995-land-rover-defender-90/", "www.example.com/car", "carsandbids.com/auctions/x",
+                      " salls0a45sa123456 ", "Look at this https://example.com/car"] {
+            XCTAssertTrue(UniversalSearch.isLinkOrVIN(typed), typed)
+            XCTAssertEqual(StartCar.carried(typed), "", typed)
+        }
+        for typed in ["1995 Land Rover Defender 90", "1968 Mustang GT.390", "911", ""] {
+            XCTAssertFalse(UniversalSearch.isLinkOrVIN(typed), typed)
+            XCTAssertEqual(StartCar.carried(typed), typed)
+        }
+    }
+
     func testRepliesSayWhatIsMissing() {
         XCTAssertEqual(StartCarReply(status: "started", vehicle_id: "v").mine, "v")
         XCTAssertNil(StartCarReply(status: "started", vehicle_id: "v").message)
