@@ -186,7 +186,6 @@ struct BoutiqueSheet: View {
 
     private func opens<Face: View>(_ p: BoutiqueProduct, @ViewBuilder face: () -> Face) -> some View {
         Button { Haptics.select(); detail = p } label: { face() }.buttonStyle(.plain)
-            .onAppear { if p.id == products.last?.id { Task { await load(reset: false) } } }
     }
 
     private var grid: some View {
@@ -208,15 +207,21 @@ struct BoutiqueSheet: View {
                 }
                 .padding(.horizontal, 20).padding(.bottom, 20)
             }
+            // The end of the list is on screen: the next page.
+            LazyVStack {
+                if !products.isEmpty && !reachedEnd {
+                    Color.clear.frame(height: 1).id(products.count).onAppear { Task { await load(reset: false) } }
+                }
+            }
             if products.isEmpty && !loading && reachedEnd {
                 Text("Nothing on this page right now.").font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
                     .frame(maxWidth: .infinity, minHeight: 160)
             }
-            if loadFailed && products.isEmpty && !loading {
+            if loadFailed && !loading {
                 VStack(spacing: 10) {
-                    Text("\(fallbackName) didn’t load.")
+                    Text(products.isEmpty ? "\(fallbackName) didn’t load." : "The rest didn’t load.")
                         .font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
-                    Button { Haptics.touch(); Task { await load(reset: true) } } label: {
+                    Button { Haptics.touch(); Task { await load(reset: products.isEmpty) } } label: {
                         Text("Try again").font(.avenir(13, .semibold)).foregroundStyle(Color.roomRed)
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }
