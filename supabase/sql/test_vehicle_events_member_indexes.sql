@@ -11,7 +11,7 @@ DO $$ BEGIN
 END $$;
 
 CREATE TABLE public.vehicles (id int PRIMARY KEY, payload text);
-CREATE TABLE public.vehicle_events (id int PRIMARY KEY, vehicle_id int, seller_external_identity_id uuid,
+CREATE TABLE public.vehicle_events (id int PRIMARY KEY, vehicle_id int REFERENCES public.vehicles (id), seller_external_identity_id uuid,
   buyer_external_identity_id uuid, source_platform text, event_status text, ended_at timestamptz);
 CREATE INDEX idx_vehicle_events_platform_created ON public.vehicle_events (source_platform);
 CREATE INDEX idx_vehicle_events_status ON public.vehicle_events (event_status);
