@@ -80,7 +80,7 @@ final class QueueRowStoreTests: XCTestCase {
         var state = UploadQueueState()
         state.identityFollowups = [source(0), source(1)]
         try IdentityFollowupStore(rows: QueueRowStore { db }).save(&state)
-        state.holdIdentity([source(0).key], now: now)
+        state.holdIdentity([source(0).key: .aboutPhoto], now: now)
         try IdentityFollowupStore(rows: QueueRowStore { db }).save(&state)
         var restarted = state.checkpoint
         try IdentityFollowupStore(rows: QueueRowStore { db }).load(into: &restarted)

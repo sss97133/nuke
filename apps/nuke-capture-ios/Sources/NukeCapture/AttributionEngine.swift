@@ -41,7 +41,9 @@ final class AttributionEngine: ObservableObject {
     /// Uses the existing authenticated candidate writer and its private needs-identifier state.
     var candidateProfiles: CandidateProfileRequesting = DeviceCandidateProfileRequester()
     private var qualifiedFollowupKeys = Set<String>()
-    private var heldFollowupKeys = Set<String>()
+    private var heldFollowupKeys: [String: IdentityReadingPass.Hold] = [:]
+    /// Photos waiting out a hold when this pass began.
+    private var heldImageIDs = Set<String>()
     private var readingPassStopped = false
 
     // ─── DB shapes ───────────────────────────────────────────────────────────
@@ -167,18 +169,18 @@ final class AttributionEngine: ObservableObject {
     }
 
     /// The durable upload queue supplies exact sources. Old album reads never qualify as identity reads.
-    func runAcknowledged(sources: [IdentityFollowupSource], ocrBudget: Int) async -> (completed: Set<String>, held: Set<String>, stopped: Bool) {
-        guard let userID = SupabaseService.currentUserId else { return ([], [], true) }
+    func runAcknowledged(sources: [IdentityFollowupSource], ocrBudget: Int) async -> (completed: Set<String>, held: [String: IdentityReadingPass.Hold], stopped: Bool) {
+        guard let userID = SupabaseService.currentUserId else { return ([], [:], true) }
         let own = Array(sources.filter { $0.userID == userID && $0.methodVersion == LibraryIngest.identityMethodVersion }.prefix(200))
-        guard !own.isEmpty else { return ([], [], false) }
-        guard !isRunning else { return ([], [], true) }
+        guard !own.isEmpty else { return ([], [:], false) }
+        guard !isRunning else { return ([], [:], true) }
         qualifiedFollowupKeys = []
-        heldFollowupKeys = []
+        heldFollowupKeys = [:]
         readingPassStopped = false
         // The keys are published only by a pass that reached its end, one photo at a time: another
         // photo's refusal or profile retry does not hold back the ones whose reading is retained.
         await run(limit: 500, ocrBudget: ocrBudget, acknowledgedSources: own)
-        guard SupabaseService.currentUserId == userID else { return ([], [], true) }
+        guard SupabaseService.currentUserId == userID else { return ([], [:], true) }
         return (qualifiedFollowupKeys, heldFollowupKeys, readingPassStopped)
     }
 
@@ -258,6 +260,11 @@ final class AttributionEngine: ObservableObject {
         // Sync also runs on PhotoKit changes and refresh wakes. Do not depend on the delayed
         // screen task to populate the album catalog before trying to file its new photos.
         await LibraryStore.shared.ensureAlbumCatalog()
+        let heldSources = BackgroundUploader.shared.heldIdentitySources(userID: userId)
+        heldImageIDs = heldSources.isEmpty ? [] : Set(orphans.filter { row in
+            guard let asset = row.exif_data?.uuid, let hash = row.file_hash else { return false }
+            return heldSources.contains([asset, hash])
+        }.map(\.id))
         let knownVINs = knownVehicles.compactMap { $0.vin?.uppercased() }.filter { $0.count >= 8 }
         let vinToVehicle = Self.unambiguousSerialVehicles(knownVehicles.compactMap { v in
             v.vin.map { (serial: $0, vehicleId: v.id) }
@@ -392,9 +399,10 @@ final class AttributionEngine: ObservableObject {
         let receiptPass = await recordIdentitySourcePass(receiptGroups, signals: signals, runID: identityRunID,
             method: method, userId: userId, uploadReceipts: receipts, splitRefused: true)
         guard SupabaseService.currentUserId == userId, !Task.isCancelled else { return false }
-        for signal in remoteReads where receiptPass.held.contains(signal.row.id) {
-            heldFollowupKeys.formUnion(acknowledgedSources.filter { $0.matches(assetID: signal.row.exif_data?.uuid,
-                sha256: signal.row.file_hash, userID: userId, methodVersion: method) }.map(\.key))
+        for signal in remoteReads {
+            guard let hold = receiptPass.held[signal.row.id] else { continue }
+            for source in acknowledgedSources where source.matches(assetID: signal.row.exif_data?.uuid,
+                sha256: signal.row.file_hash, userID: userId, methodVersion: method) { heldFollowupKeys[source.key] = hold }
         }
         if receiptPass.stopped { return stopReading(receiptPass, sources: acknowledgedSources.count, userId: userId) }
         // A retained unresolved source/privacy read changes the inspection surface even
@@ -474,7 +482,7 @@ final class AttributionEngine: ObservableObject {
                   Self.qualifiedIdentityRead(s.vinRead, observations: s.onDevice, allowKnownClassicSerial: true), !s.isDocument,
                   s.row.is_document != true, s.row.doc_flag != true, s.row.is_sensitive != true else { continue }
             if !retainedIdentityIDs.contains(s.row.id) {
-                guard extraIdentityReceipts < 2 else { retryIDs.insert(s.row.id); continue }
+                guard extraIdentityReceipts < 2, !heldImageIDs.contains(s.row.id) else { retryIDs.insert(s.row.id); continue }
                 extraIdentityReceipts += 1
                 guard await recordIdentitySourcePass([(anchor: s.row.id, ids: [s.row.id])], signals: signals,
                     runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts).retained.contains(s.row.id) else {
@@ -883,7 +891,8 @@ final class AttributionEngine: ObservableObject {
                                          splitRefused: Bool = false) async -> IdentityReadingPass {
         let byID = Dictionary(uniqueKeysWithValues: signals.map { ($0.row.id, $0) })
         var pass = IdentityReadingPass()
-        for group in groups {
+        // Every reading in a group must be retained, so a group with a held photo is not sent.
+        for group in groups where heldImageIDs.isDisjoint(with: group.ids) {
             let remaining = group.ids.filter { byID[$0] != nil && $0 != group.anchor }
             let batches = remaining.isEmpty ? [[group.anchor]] : stride(from: 0, to: remaining.count, by: 2).map {
                 [group.anchor] + Array(remaining[$0..<min($0 + 2, remaining.count)])

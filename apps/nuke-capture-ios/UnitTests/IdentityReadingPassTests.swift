@@ -72,7 +72,7 @@ final class IdentityReadingPassTests: XCTestCase {
     }
 
     @MainActor
-    private func turn(photos: Int, limit: Int, read: @escaping (Int, [IdentityFollowupSource]) -> (completed: Set<String>, held: Set<String>, stopped: Bool),
+    private func turn(photos: Int, limit: Int, read: @escaping (Int, [IdentityFollowupSource]) -> (completed: Set<String>, held: [String: IdentityReadingPass.Hold], stopped: Bool),
                       mayContinue: @escaping (Int) -> Bool = { _ in true }) async -> (left: UploadQueueState, finished: Int, slices: [Int]) {
         var queue = UploadQueueState(), slices: [Int] = []
         for n in 0..<photos { queue.enqueueIdentity(.init(assetID: "a\(n)", sha256: "h\(n)", userID: "u", methodVersion: "m")) }
@@ -85,7 +85,7 @@ final class IdentityReadingPassTests: XCTestCase {
 
     @MainActor
     func testACutOffTurnKeepsTheSlicesThatFinished() async {
-        let result = await turn(photos: 200, limit: 200, read: { n, slice in n < 3 ? (Set(slice.map(\.key)), [], false) : ([], [], false) },
+        let result = await turn(photos: 200, limit: 200, read: { n, slice in n < 3 ? (Set(slice.map(\.key)), [:], false) : ([], [:], false) },
                                 mayContinue: { $0 < 3 })
         XCTAssertEqual(result.finished, 60)
         XCTAssertEqual(result.left.identityFollowups?.count, 140)
@@ -94,12 +94,12 @@ final class IdentityReadingPassTests: XCTestCase {
 
     @MainActor
     func testATurnStopsOnAnOutageAndNeverRepeatsAPhoto() async {
-        let outage = await turn(photos: 200, limit: 200, read: { _, _ in ([], [], true) })
+        let outage = await turn(photos: 200, limit: 200, read: { _, _ in ([], [:], true) })
         XCTAssertEqual(outage.slices, [30])
-        let held = await turn(photos: 40, limit: 200, read: { _, _ in ([], [], false) })
+        let held = await turn(photos: 40, limit: 200, read: { _, _ in ([], [:], false) })
         XCTAssertEqual(held.slices.reduce(0, +), 40, "each held photo is read once per turn")
         XCTAssertEqual(held.left.identityFollowups?.count, 40)
-        let foreground = await turn(photos: 40, limit: 2, read: { _, slice in (Set(slice.map(\.key)), [], false) })
+        let foreground = await turn(photos: 40, limit: 2, read: { _, slice in (Set(slice.map(\.key)), [:], false) })
         XCTAssertEqual(foreground.slices, [2])
     }
 
@@ -115,19 +115,23 @@ final class IdentityReadingPassTests: XCTestCase {
         XCTAssertEqual(try reply(#"{"status":"reading_retained","persisted_image_ids":["a"]}"#), .refused(reason: "response_invalid", held: []))
     }
 
-    func testOnlyAPhotoTheServerRefusedItselfIsHeld() async {
+    func testAnOutageOrAGroupRefusalIsOnlyAShortRetry() async {
         for names in [true, false] {
             let server = Server(held: ["b"], names: names)
             var pass = IdentityReadingPass()
             await pass.record(["a", "b", "c"], splitRefused: true) { server.send($0) }
-            XCTAssertEqual(pass.held, ["b"], "names: \(names)")
+            XCTAssertEqual(pass.held, ["b": .aboutPhoto], "names: \(names)")
         }
         var outage = IdentityReadingPass()
         await outage.record(["a", "b", "c"], splitRefused: true) { _ in .failed(code: 500) }
-        XCTAssertTrue(outage.held.isEmpty)
+        XCTAssertEqual(outage.held, ["a": .shortRetry, "b": .shortRetry, "c": .shortRetry])
+        var offline = IdentityReadingPass()
+        await offline.record(["a", "b"], splitRefused: true) { _ in .unreachable }
+        await offline.record(["c"], splitRefused: true) { _ in .retained }
+        XCTAssertEqual(offline.held, ["a": .shortRetry, "b": .shortRetry], "a photo never sent sets no hold")
         var fold = IdentityReadingPass()
         await fold.record(["a", "b"], splitRefused: false) { _ in .refused(reason: "source_not_ready", held: []) }
-        XCTAssertTrue(fold.held.isEmpty)
+        XCTAssertEqual(fold.held, ["a": .shortRetry, "b": .shortRetry])
     }
 
     /// The whole turn against a server that names held photos and one that does not.
@@ -147,8 +151,9 @@ final class IdentityReadingPassTests: XCTestCase {
                         for n in stride(from: 0, to: ids.count, by: 3) {
                             await pass.record(Array(ids[n..<min(n + 3, ids.count)]), splitRefused: true) { server.send($0) }
                         }
-                        func keys(_ ids: Set<String>) -> Set<String> { Set(slice.filter { ids.contains($0.assetID) }.map(\.key)) }
-                        return (keys(pass.retained), keys(pass.held), pass.stopped)
+                        let held = slice.compactMap { source in pass.held[source.assetID].map { (source.key, $0) } }
+                        return (Set(slice.filter { pass.retained.contains($0.assetID) }.map(\.key)),
+                                Dictionary(uniqueKeysWithValues: held), pass.stopped)
                     },
                     finish: { queue.finishIdentity($0); queue.holdIdentity($1, now: clock) })
             }
@@ -172,5 +177,49 @@ final class IdentityReadingPassTests: XCTestCase {
         XCTAssertTrue(source.isHeld(at: now))
         XCTAssertFalse(source.isHeld(at: now.addingTimeInterval(-60)))
         XCTAssertFalse(source.isHeld(at: now.addingTimeInterval(IdentityFollowupSource.holdInterval)))
+    }
+
+    func testOnlyAReasonAboutThePhotoWaitsADay() {
+        typealias Hold = IdentityReadingPass.Hold
+        for reason in ["source_changed_or_unqualified", "subject_privacy_source_held", "subject_privacy_bytes_invalid"] {
+            XCTAssertEqual(Hold.after(reason: reason, named: false), .aboutPhoto, reason)
+        }
+        XCTAssertEqual(Hold.after(reason: "source_not_ready", named: true), .aboutPhoto, "no receipt was sent")
+        XCTAssertEqual(Hold.after(reason: "source_not_ready", named: false), .shortRetry)
+        for reason in ["subject_privacy_storage_failed", "subject_privacy_read_failed", "subject_privacy_not_ready", "subject_privacy_failed",
+                       "subject_privacy_not_qualified", "response_invalid", "reading_missing", "a_reason_added_later"] {
+            for named in [true, false] { XCTAssertEqual(Hold.after(reason: reason, named: named), .shortRetry, reason) }
+        }
+    }
+
+    func testAShortRetryDoublesToFourHoursAndRestartsAfterARefusalAboutThePhoto() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var source = IdentityFollowupSource(assetID: "a", sha256: "h", userID: "u", methodVersion: "m")
+        var minutes: [Double] = []
+        for _ in 0..<7 { source.hold(.shortRetry, now: now); minutes.append(source.heldUntil!.timeIntervalSince(now) / 60) }
+        XCTAssertEqual(minutes, [15, 30, 60, 120, 240, 240, 240])
+        source.hold(.aboutPhoto, now: now)
+        XCTAssertEqual(source.heldUntil, now.addingTimeInterval(24 * 3600))
+        source.hold(.shortRetry, now: now)
+        XCTAssertEqual(source.heldUntil, now.addingTimeInterval(15 * 60))
+    }
+
+    @MainActor
+    func testATimedTurnTakesSmallSlicesAndStopsAtItsLimit() async {
+        var queue = UploadQueueState(), slices: [Int] = []
+        for n in 0..<50 { queue.enqueueIdentity(.init(assetID: "a\(n)", sha256: "h\(n)", userID: "u", methodVersion: "m")) }
+        func turn(allowedSlices: Int) async {
+            slices = []
+            _ = await IdentityFollowupTurn.run(limit: 20, sliceSize: IdentityFollowupTurn.timedSliceSize,
+                mayContinue: { slices.count < allowedSlices },
+                next: { queue.identityBatch(userID: "u", methodVersion: "m", limit: $0, now: Date()) },
+                read: { slices.append($0.count); return (Set($0.map(\.key)), [:], false) },
+                finish: { done, _ in queue.finishIdentity(done) })
+        }
+        await turn(allowedSlices: 1)
+        XCTAssertEqual(slices, [10])
+        await turn(allowedSlices: 99)
+        XCTAssertEqual(slices, [10, 10])
+        XCTAssertEqual(queue.identityFollowups?.count, 20)
     }
 }

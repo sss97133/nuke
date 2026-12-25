@@ -12,15 +12,30 @@ struct IdentityReadingPass {
         case unreachable
     }
 
+    /// When a photo whose reading was not retained is asked about again.
+    enum Hold: Equatable {
+        case aboutPhoto, shortRetry
+
+        /// `named` is true when the server named this photo. Its reasons about the photo wait a day;
+        /// storage errors, outages and reasons this build does not know are tried again soon.
+        static func after(reason: String, named: Bool) -> Hold {
+            switch reason {
+            case "source_changed_or_unqualified", "subject_privacy_source_held", "subject_privacy_bytes_invalid": .aboutPhoto
+            // Older servers also answer this, unnamed, for a storage error.
+            case "source_not_ready": named ? .aboutPhoto : .shortRetry
+            default: .shortRetry
+            }
+        }
+    }
+
     /// An outage must not cost one call per queued photo.
     static let maxConsecutiveFailures = 6
 
     private(set) var retained = Set<String>()
     /// Photos held, by the server's reason.
     private(set) var refusals: [String: Int] = [:]
-    /// Photos the server refused by name or when sent alone. A group refused whole and never split proves
-    /// nothing about each photo, and neither does an outage.
-    private(set) var held = Set<String>()
+    /// Every photo sent and not retained. One not reached is not here.
+    private(set) var held: [String: Hold] = [:]
     private(set) var stopped = false
     private var consecutiveFailures = 0
     /// Whole groups refused in a row with no photo named. Sending those singly learns nothing new.
@@ -35,11 +50,16 @@ struct IdentityReadingPass {
             consecutiveFailures = 0
             unnamedGroups = 0
             retained.formUnion(ids)
+            for id in ids { held[id] = nil }
             return
         case .refused(let why, let named):
             consecutiveFailures = 0
             reason = why
-            held.formUnion(ids.count == 1 ? Set(ids) : named.intersection(ids))
+            // A reason given to a whole group with no photo named says nothing about each photo.
+            for id in ids {
+                let own = named.contains(id) || ids.count == 1
+                held[id] = own ? .after(reason: why, named: named.contains(id)) : .shortRetry
+            }
             let others = ids.filter { !named.contains($0) }
             if named.isEmpty, splitRefused, ids.count > 1, unnamedGroups >= Self.maxUnnamedGroups {
                 refusals[reason, default: 0] += ids.count
@@ -48,11 +68,13 @@ struct IdentityReadingPass {
             rest = others.count == ids.count ? ids.map { [$0] } : others.isEmpty ? [] : [others]
         case .failed(let code):
             reason = "http_\(code)"
+            for id in ids { held[id] = .shortRetry }
             consecutiveFailures += 1
             stopped = consecutiveFailures >= Self.maxConsecutiveFailures || code == 401 || code == 403 || code == 429
             rest = ids.map { [$0] }
         case .unreachable:
             reason = "unreachable"
+            for id in ids { held[id] = .shortRetry }
             stopped = true
             rest = []
         }

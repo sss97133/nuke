@@ -4,12 +4,13 @@ import Foundation
 /// each slice is stamped when it starts and leaves the queue when it ends: a cut-off turn loses one slice.
 enum IdentityFollowupTurn {
     static let sliceSize = 30
+    static let timedSliceSize = 10
 
     /// Returns how many follow-ups finished. `read` says what completed, what the server refused and whether to stop the turn.
     @MainActor
-    static func run(limit: Int, mayContinue: () -> Bool, next: (Int) -> [IdentityFollowupSource],
-                    read: ([IdentityFollowupSource]) async -> (completed: Set<String>, held: Set<String>, stopped: Bool),
-                    finish: (_ completed: Set<String>, _ held: Set<String>) -> Void) async -> Int {
+    static func run(limit: Int, sliceSize: Int = sliceSize, mayContinue: () -> Bool, next: (Int) -> [IdentityFollowupSource],
+                    read: ([IdentityFollowupSource]) async -> (completed: Set<String>, held: [String: IdentityReadingPass.Hold], stopped: Bool),
+                    finish: (_ completed: Set<String>, _ held: [String: IdentityReadingPass.Hold]) -> Void) async -> Int {
         var seen = Set<String>(), finished = 0
         while seen.count < limit, mayContinue() {
             // A short queue hands back photos already tried this turn; they wait for the next one.

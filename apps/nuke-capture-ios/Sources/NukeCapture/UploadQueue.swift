@@ -65,10 +65,25 @@ struct IdentityFollowupSource: Codable, Equatable, Sendable {
     var methodVersion: String
     var privacyReceipt: DevicePrivacyReceipt? = nil
     var lastAttemptAt: Date? = nil
-    /// Set when the server refused this photo itself. It stays queued and is asked again after this time.
+    /// The photo stays queued and is asked about again after this time.
     var heldUntil: Date? = nil
+    /// Short retries in a row; a refusal about the photo starts the count again.
+    var shortRetries: Int? = nil
     var key: String { [userID, assetID, sha256, methodVersion].joined(separator: "|") }
+    /// The server gave a reason about the photo itself: its receipt, iOS version or privacy state.
     static let holdInterval: TimeInterval = 24 * 60 * 60
+    static let firstRetry: TimeInterval = 15 * 60, longestRetry: TimeInterval = 4 * 60 * 60
+    mutating func hold(_ hold: IdentityReadingPass.Hold, now: Date) {
+        switch hold {
+        case .aboutPhoto:
+            shortRetries = nil
+            heldUntil = now.addingTimeInterval(Self.holdInterval)
+        case .shortRetry:
+            let tries = shortRetries ?? 0
+            shortRetries = tries + 1
+            heldUntil = now.addingTimeInterval(min(Self.longestRetry, Self.firstRetry * pow(2, Double(min(tries, 10)))))
+        }
+    }
     /// A clock moved backwards never holds a photo longer than one interval.
     func isHeld(at now: Date) -> Bool {
         guard let heldUntil else { return false }
@@ -174,6 +189,7 @@ struct UploadQueueState: Codable, Equatable, Sendable {
             if pending[i].privacyReceipt == nil, source.privacyReceipt != nil {
                 pending[i].privacyReceipt = source.privacyReceipt
                 pending[i].heldUntil = nil
+                pending[i].shortRetries = nil
             }
         } else { pending.append(source) }
         identityFollowups = pending
@@ -200,12 +216,10 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         identityFollowups?.removeAll { completedKeys.contains($0.key) }
     }
 
-    /// Keeps the photos the server refused, and asks about each again a day later.
-    mutating func holdIdentity(_ keys: Set<String>, now: Date) {
-        guard !keys.isEmpty, var pending = identityFollowups else { return }
-        for i in pending.indices where keys.contains(pending[i].key) {
-            pending[i].heldUntil = now.addingTimeInterval(IdentityFollowupSource.holdInterval)
-        }
+    /// Keeps photos whose reading was not retained, and says when each is asked about again.
+    mutating func holdIdentity(_ holds: [String: IdentityReadingPass.Hold], now: Date) {
+        guard !holds.isEmpty, var pending = identityFollowups else { return }
+        for i in pending.indices { if let hold = holds[pending[i].key] { pending[i].hold(hold, now: now) } }
         identityFollowups = pending
     }
 
@@ -780,9 +794,15 @@ final class BackgroundUploader: NSObject, ObservableObject {
         }
     }
 
-    /// Returns true only when at least one follow-up left the queue.
+    /// Photos waiting out a hold, as asset and original hash. No other read asks about them meanwhile.
+    func heldIdentitySources(userID: String, now: Date = Date()) -> Set<[String]> {
+        Set((state.identityFollowups ?? []).filter { $0.userID == userID && $0.isHeld(at: now) }.map { [$0.assetID, $0.sha256] })
+    }
+
+    /// Returns true only when at least one follow-up left the queue. In the background `ocrBudget` is also
+    /// the most photos taken. With a `timeLimit` no new slice starts after it; slices are then smaller.
     @discardableResult
-    func drainIdentityFollowups(ocrBudget: Int, background: Bool = false) async -> Bool {
+    func drainIdentityFollowups(ocrBudget: Int, background: Bool = false, timeLimit: TimeInterval? = nil) async -> Bool {
         guard !identityRunning, !Task.isCancelled, !SyncEngine.shared.isPaused, let userID = SupabaseService.currentUserId,
               (background ? !SyncEngine.deviceTooHot : ProcessInfo.processInfo.thermalState == .nominal), !SyncEngine.lowPowerHolds,
               background || UIApplication.shared.applicationState == .active else { return false }
@@ -797,14 +817,16 @@ final class BackgroundUploader: NSObject, ObservableObject {
             !Task.isCancelled && !SyncEngine.lowPowerHolds &&
             (background ? !SyncEngine.deviceTooHot : ProcessInfo.processInfo.thermalState == .nominal && UIApplication.shared.applicationState == .active)
         }
-        let finished = await IdentityFollowupTurn.run(limit: background ? 200 : 2, mayContinue: mayContinue, next: { size in
+        let finished = await IdentityFollowupTurn.run(limit: background ? min(200, ocrBudget) : 2,
+            sliceSize: timeLimit == nil ? IdentityFollowupTurn.sliceSize : IdentityFollowupTurn.timedSliceSize,
+            mayContinue: { mayContinue() && Date().timeIntervalSince(now) < (timeLimit ?? .infinity) }, next: { size in
             let batch = self.state.identityBatch(userID: userID, methodVersion: LibraryIngest.identityMethodVersion, limit: size, now: Date())
             guard !batch.isEmpty, self.persist() else { return [] }
             self.lastIdentityAttempt = Date()
             return batch
         }, read: { sources in
             let qualified = await self.recoverPrivacy(sources, userID: userID, background: background, mayContinue: mayContinue)
-            guard mayContinue() else { return ([], [], true) }
+            guard mayContinue() else { return ([], [:], true) }
             return await AttributionEngine.shared.runAcknowledged(sources: qualified, ocrBudget: ocrBudget)
         }, finish: { completed, held in
             self.state.finishIdentity(completed)
