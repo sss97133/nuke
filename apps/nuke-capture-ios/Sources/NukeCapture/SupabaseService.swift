@@ -144,8 +144,8 @@ enum SupabaseService {
         try await client.auth.signUp(email: email, password: password)
     }
 
-    /// "Forgot password?": asks for an email with a link to choose a new password on nuke.ag. Not the SDK's
-    /// `resetPasswordForEmail`: that adds a code challenge only this phone could answer, and the link opens in a browser.
+    /// "Forgot password?": asks for an email with a link to choose a new password on nuke.ag. Sent without the SDK:
+    /// its own reset call adds a code challenge only this phone could answer, and the link opens in a browser.
     nonisolated static func passwordResetRequest(email: String) -> URLRequest {
         var url = URLComponents(url: Config.supabaseURL.appendingPathComponent("auth/v1/recover"), resolvingAgainstBaseURL: false)!
         // Already encoded: `queryItems` would leave the inner "?" as it is.
