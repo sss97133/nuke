@@ -36,7 +36,7 @@ enum AlbumCatalogParts {
         let runs: [Int64]
     }
 
-    /// The parts of one event, read inside a database access and decoded after it.
+    /// The parts of one event, as stored: decoded after the database accesses.
     struct Bodies {
         fileprivate let manifest: Manifest
         fileprivate let photoRuns: [String]?
@@ -54,33 +54,57 @@ enum AlbumCatalogParts {
 
     // MARK: Write
 
-    static func store(_ catalog: LocalAlbumCatalog, rowId: Int64, form: Form, in db: Database) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        func part<T: Encodable>(_ value: T) throws -> Int64 {
-            let body = try encoder.encode(value)
-            let digest = Data(SHA256.hash(data: body))
-            if let id = try Int64.fetchOne(db.cachedStatement(sql: "SELECT id FROM photo_album_catalog_part WHERE digest=?"),
-                                          arguments: [digest]) { return id }
-            try db.cachedStatement(sql: "INSERT INTO photo_album_catalog_part(digest,body) VALUES (?,?)")
-                .execute(arguments: [digest, String(decoding: body, as: UTF8.self)])
-            return db.lastInsertedRowID
-        }
-        func runs(_ photos: [LocalAlbumPhoto]) throws -> [Int64] {
-            var ids: [Int64] = [], start = 0
+    /// A state with its photo runs already encoded and hashed. Building it is the slow part and needs no
+    /// database, so nothing else waits for it.
+    struct Prepared {
+        fileprivate typealias Part = (digest: Data, body: String)
+        fileprivate let catalog: LocalAlbumCatalog
+        fileprivate let photos: [Part]?
+        fileprivate let albums: [[Part]]
+    }
+
+    static func prepare(_ catalog: LocalAlbumCatalog) throws -> Prepared {
+        let encoder = sortedEncoder()
+        func runs(_ photos: [LocalAlbumPhoto]) throws -> [Prepared.Part] {
+            var parts: [Prepared.Part] = [], start = 0
             for index in photos.indices where endsRun(photos[index]) || index - start == 511 || index == photos.count - 1 {
-                ids.append(try part(Array(photos[start...index])))
+                parts.append(try part(Array(photos[start...index]), encoder))
                 start = index + 1
             }
-            return ids
+            return parts
+        }
+        return Prepared(catalog: catalog, photos: try catalog.photos.map(runs), albums: try catalog.albums.map { try runs($0.photos) })
+    }
+
+    /// Adds the parts not stored yet, and the manifest, in the caller's transaction.
+    static func store(_ prepared: Prepared, rowId: Int64, form: Form, in db: Database) throws {
+        let encoder = sortedEncoder(), catalog = prepared.catalog
+        func add(_ part: Prepared.Part) throws -> Int64 {
+            if let id = try Int64.fetchOne(db.cachedStatement(sql: "SELECT id FROM photo_album_catalog_part WHERE digest=?"),
+                                          arguments: [part.digest]) { return id }
+            try db.cachedStatement(sql: "INSERT INTO photo_album_catalog_part(digest,body) VALUES (?,?)")
+                .execute(arguments: [part.digest, part.body])
+            return db.lastInsertedRowID
         }
         let manifest = Manifest(accessScope: catalog.accessScope, observedAt: catalog.observedAt,
-            photos: try catalog.photos.map { try part(runs($0)) },
-            albums: try catalog.albums.map {
-                try part(AlbumPart(id: $0.id, name: $0.name, folderPath: $0.folderPath, sourceKind: $0.sourceKind, runs: runs($0.photos)))
+            photos: try prepared.photos.map { try add(part($0.map(add), encoder)) },
+            albums: try zip(catalog.albums, prepared.albums).map { album, runs in
+                try add(part(AlbumPart(id: album.id, name: album.name, folderPath: album.folderPath, sourceKind: album.sourceKind,
+                                       runs: runs.map(add)), encoder))
             })
         try db.execute(sql: "INSERT OR REPLACE INTO photo_album_catalog_manifest(catalogRowId,body,form) VALUES (?,?,?)",
             arguments: [rowId, String(decoding: try encoder.encode(manifest), as: UTF8.self), form.rawValue])
+    }
+
+    private static func sortedEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+
+    private static func part<T: Encodable>(_ value: T, _ encoder: JSONEncoder) throws -> Prepared.Part {
+        let body = try encoder.encode(value)
+        return (Data(SHA256.hash(data: body)), String(decoding: body, as: UTF8.self))
     }
 
     /// About one photo in 64 ends a run. FNV-1a, because Swift's own hash changes at every launch.
@@ -96,23 +120,32 @@ enum AlbumCatalogParts {
         try Int.fetchOne(db, sql: "SELECT form FROM photo_album_catalog_manifest WHERE catalogRowId=?", arguments: [rowId]).flatMap(Form.init)
     }
 
-    static func manifest(_ rowId: Int64, in db: Database) throws -> Manifest {
+    private static func manifest(_ rowId: Int64, in db: Database) throws -> Manifest {
         guard let body = try String.fetchOne(db, sql: "SELECT body FROM photo_album_catalog_manifest WHERE catalogRowId=?", arguments: [rowId])
         else { throw CocoaError(.coderValueNotFound) }
         return try JSONDecoder().decode(Manifest.self, from: Data(body.utf8))
     }
 
-    static func album(_ id: Int64, in db: Database) throws -> LocalPhotoAlbum {
-        try decode(albumBodies(id, in: db))
-    }
-
-    static func bodies(_ rowId: Int64, in db: Database) throws -> Bodies {
-        let manifest = try manifest(rowId, in: db)
-        return Bodies(manifest: manifest,
-            photoRuns: try manifest.photos.map { id in
-                try JSONDecoder().decode([Int64].self, from: Data(body(id, in: db).utf8)).map { try body($0, in: db) }
-            },
-            albums: try manifest.albums.map { try albumBodies($0, in: db) })
+    /// Read a few parts at a time, so nothing else waits for a whole library. Safe between accesses because an
+    /// event's manifest does not change and parts are only ever added.
+    /// `library: false` leaves out the list of every photo, which the album sync does not need.
+    static func bodies(_ rowId: Int64, library: Bool = true, from queue: DatabaseQueue) throws -> Bodies {
+        func bodies(_ ids: [Int64]) throws -> [String] {
+            try stride(from: 0, to: ids.count, by: 128).flatMap { start in
+                try queue.read { db in try ids[start..<min(start + 128, ids.count)].map { try body($0, in: db) } }
+            }
+        }
+        func decoded<T: Decodable>(_ type: T.Type, _ body: String) throws -> T { try JSONDecoder().decode(type, from: Data(body.utf8)) }
+        let manifest = try queue.read { try manifest(rowId, in: $0) }
+        let photoRuns = try (library ? manifest.photos : nil).map { id in
+            try bodies(bodies([id]).flatMap { try decoded([Int64].self, $0) })
+        }
+        let albums = try bodies(manifest.albums).map { try decoded(AlbumPart.self, $0) }
+        var runs = try bodies(albums.flatMap(\.runs))[...]
+        return Bodies(manifest: manifest, photoRuns: photoRuns, albums: albums.map { album in
+            defer { runs = runs.dropFirst(album.runs.count) }
+            return (album, Array(runs.prefix(album.runs.count)))
+        })
     }
 
     static func decode(_ bodies: Bodies) throws -> LocalAlbumCatalog {
@@ -124,11 +157,6 @@ enum AlbumCatalogParts {
         guard let body = try String.fetchOne(db.cachedStatement(sql: "SELECT body FROM photo_album_catalog_part WHERE id=?"), arguments: [id])
         else { throw CocoaError(.coderValueNotFound) }
         return body
-    }
-
-    private static func albumBodies(_ id: Int64, in db: Database) throws -> (part: AlbumPart, runs: [String]) {
-        let part = try JSONDecoder().decode(AlbumPart.self, from: Data(body(id, in: db).utf8))
-        return (part, try part.runs.map { try body($0, in: db) })
     }
 
     private static func decode(_ album: (part: AlbumPart, runs: [String])) throws -> LocalPhotoAlbum {

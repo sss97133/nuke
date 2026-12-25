@@ -330,7 +330,6 @@ struct NukeCaptureApp: App {
                         await AttributionEngine.shared.run(limit: 500, ocrBudget: 0)
                     }
                     await LibraryIngest.shared.runHeadPass(limit: 300)
-                    await LibraryIngest.shared.compactAlbumHistory(limit: 3)
                 }
                 if !LibraryIngest.shared.backlogComplete {
                     Self.scheduleBackgroundBackfill()

@@ -839,12 +839,16 @@ final class LocalStore {
         struct State: Encodable { let accessScope: String; let albums: [LocalPhotoAlbum]; let photos: [LocalAlbumPhoto]? }
         let state = try encoder.encode(State(accessScope: catalog.accessScope, albums: catalog.albums, photos: catalog.photos))
         let digest = Self.albumDigest(state)
+        func changed(_ db: Database) throws -> Bool {
+            try String.fetchOne(db, sql: "SELECT digest FROM photo_album_catalog ORDER BY rowid DESC LIMIT 1") != digest
+        }
+        guard try dbQueue.read(changed) else { return }
+        let prepared = try AlbumCatalogParts.prepare(catalog)
         try dbQueue.write { db in
-            let last = try String.fetchOne(db, sql: "SELECT digest FROM photo_album_catalog ORDER BY rowid DESC LIMIT 1")
-            guard last != digest else { return }
+            guard try changed(db) else { return }
             try db.execute(sql: "INSERT INTO photo_album_catalog (id, digest, payload, observedAt) VALUES (?, ?, '', ?)",
                            arguments: [UUID().uuidString, digest, catalog.observedAt])
-            try AlbumCatalogParts.store(catalog, rowId: db.lastInsertedRowID, form: .parts, in: db)
+            try AlbumCatalogParts.store(prepared, rowId: db.lastInsertedRowID, form: .parts, in: db)
         }
     }
 
@@ -856,15 +860,16 @@ final class LocalStore {
     }
 
     /// Any past library state, whichever form it is stored in. Decoded outside the database access.
-    func albumCatalog(rowId: Int64) throws -> LocalAlbumCatalog? {
-        enum Stored { case payload(String), parts(AlbumCatalogParts.Bodies) }
+    /// `library: false` may leave out the list of every photo; albums are always complete.
+    func albumCatalog(rowId: Int64, library: Bool = true) throws -> LocalAlbumCatalog? {
+        enum Stored { case payload(String), parts }
         let stored: Stored? = try dbQueue.read { db in
-            if try AlbumCatalogParts.form(rowId, in: db) == .parts { return .parts(try AlbumCatalogParts.bodies(rowId, in: db)) }
+            if try AlbumCatalogParts.form(rowId, in: db) == .parts { return .parts }
             return try String.fetchOne(db, sql: "SELECT payload FROM photo_album_catalog WHERE rowid=?", arguments: [rowId]).map(Stored.payload)
         }
         switch stored {
         case .payload(let json): return try JSONDecoder().decode(LocalAlbumCatalog.self, from: Data(json.utf8))
-        case .parts(let bodies): return try AlbumCatalogParts.decode(bodies)
+        case .parts: return try AlbumCatalogParts.decode(AlbumCatalogParts.bodies(rowId, library: library, from: dbQueue))
         case nil: return nil
         }
     }
@@ -903,9 +908,10 @@ final class LocalStore {
             }
             return false
         }
+        let prepared = try AlbumCatalogParts.prepare(catalog)
         return try dbQueue.write { db in
             guard try AlbumCatalogParts.form(rowId, in: db) != .parts else { return false }
-            try AlbumCatalogParts.store(catalog, rowId: rowId, form: .payloadUntilVerified, in: db)
+            try AlbumCatalogParts.store(prepared, rowId: rowId, form: .payloadUntilVerified, in: db)
             return true
         }
     }
@@ -917,7 +923,7 @@ final class LocalStore {
         encoder.outputFormatting = [.sortedKeys]
         // A part that cannot be read is a failed comparison; a database that cannot be read is an error.
         let rebuilt: Data?
-        do { rebuilt = try encoder.encode(AlbumCatalogParts.decode(dbQueue.read { try AlbumCatalogParts.bodies(rowId, in: $0) })) }
+        do { rebuilt = try encoder.encode(AlbumCatalogParts.decode(AlbumCatalogParts.bodies(rowId, from: dbQueue))) }
         catch let error as DatabaseError { throw error }
         catch { rebuilt = nil }
         let same = rebuilt == Data(payload.utf8)
@@ -957,6 +963,9 @@ final class LocalStore {
             // Marked only once it has the database, so a stop never interrupts another writer.
             guard reclaiming.withLock({ $0.running = $0.stops == stops; return $0.running }) else { return }
             defer { reclaiming.withLock { $0.running = false } }
+            // Cursors, receipts and manifests refer to catalog rows by rowid. SQLite may renumber rowids in a VACUUM
+            // unless the table is indexed; photo_album_catalog keeps its numbers only because of the index on its
+            // `id` TEXT PRIMARY KEY. Do not remove that key, or make the table WITHOUT ROWID.
             try db.execute(sql: "VACUUM")
         }
         let after = try dbQueue.read { try Int64.fetchOne($0, sql: "PRAGMA page_count") ?? 0 }
@@ -980,80 +989,112 @@ final class LocalStore {
     /// album. That event is remembered until every album has reached it: a lost reply is then retried with
     /// the same request id, even when the library changes meanwhile. The events between stay on this phone.
     func nextNativeAlbumCapture(userId: String, collapseAfter: Int = 32) throws -> NativeAlbumCaptureRequest? {
-        // One event per transaction, so nothing else waits for more than one.
         for _ in 0..<32 {
-            let step = try dbQueue.write { db in try Self.nativeAlbumStep(db, userId: userId, collapseAfter: collapseAfter) }
-            switch step {
-            case .send(let request): return request
-            case .settled: continue
-            case .upToDate: return nil
-            }
+            guard let draft = try prepareNativeAlbumCapture(userId: userId, collapseAfter: collapseAfter) else { return nil }
+            if try commitNativeAlbumCapture(draft), let request = draft.request { return request }
         }
         return nil
     }
 
-    private enum NativeAlbumStep { case send(NativeAlbumCaptureRequest), settled, upToDate }
-
-    private static func nativeAlbumStep(_ db: Database, userId: String, collapseAfter: Int) throws -> NativeAlbumStep {
-        guard let latest = try Int64.fetchOne(db, sql: "SELECT rowid FROM photo_album_catalog ORDER BY rowid DESC LIMIT 1") else { return .upToDate }
-        try db.execute(sql: "INSERT OR IGNORE INTO native_album_account_cursor(userId,catalogRowId) VALUES (?,?)",
-                       arguments: [userId, latest - 1])
-        guard let cursor = try Row.fetchOne(db, sql: "SELECT catalogRowId,targetRowId FROM native_album_account_cursor WHERE userId=?", arguments: [userId]),
-              let next = try Int64.fetchOne(db, sql: "SELECT rowid FROM photo_album_catalog WHERE rowid>? ORDER BY rowid LIMIT 1",
-                                            arguments: [cursor["catalogRowId"] as Int64]) else { return .upToDate }
-        var rowId = next
-        let after: Int64 = cursor["catalogRowId"]
-        if let target = cursor["targetRowId"] as Int64?, target > after {
-            rowId = target
-        } else if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM photo_album_catalog WHERE rowid>?", arguments: [after]) ?? 0 > collapseAfter {
-            for candidate in try Int64.fetchAll(db, sql: "SELECT rowid FROM photo_album_catalog WHERE rowid>? ORDER BY rowid DESC", arguments: [after])
-            where try nativeAlbumEvent(candidate, in: db).accessScope == "full" {
-                rowId = candidate
-                try db.execute(sql: "UPDATE native_album_account_cursor SET targetRowId=? WHERE userId=?", arguments: [candidate, userId])
-                break
-            }
-        }
-        let event = try nativeAlbumEvent(rowId, in: db)
-        if event.accessScope == "full" {
-            let albums = try event.albums()
-            let known = try Row.fetchAll(db, sql: "SELECT * FROM native_album_sync_receipt WHERE userId=?", arguments: [userId])
-            let byId = Dictionary(known.map { ($0["albumId"] as String, $0) }, uniquingKeysWith: { first, _ in first })
-            let visible = Set(albums.map(\.id))
-            var states: [(LocalPhotoAlbum, Bool)] = albums.map { ($0, true) }
-            for old in known where !visible.contains(old["albumId"]) {
-                states.append((try nativeRemovedAlbum(old, userId: userId), false))
-            }
-            for (album, present) in states.sorted(by: { $0.0.id < $1.0.id }) {
-                let source = nativeSource(album, present: present)
-                let prior = byId[album.id]
-                if let prior {
-                    // The server already holds a later state of this album (adopted below): never send an older one over it.
-                    if prior["catalogRowId"] as Int64 > rowId { continue }
-                    let oldJSON: String = prior["payloadJSON"]
-                    if try nativeJSON(nativeSourceJSON(oldJSON)) == nativeJSON(source) { continue }
-                }
-                return .send(try nativeRequest(db, userId: userId, event: event, album: album, source: source, previous: prior?["captureId"]))
-            }
-        }
-        try db.execute(sql: "UPDATE native_album_account_cursor SET catalogRowId=? WHERE userId=?", arguments: [rowId, userId])
-        return .settled
+    /// What the next capture is decided from: the account's cursor, and which capture each album last had.
+    struct NativeAlbumPlace: Equatable {
+        struct Receipt: Equatable { let albumId: String, captureId: String, catalogRowId: Int64 }
+        let after: Int64, target: Int64?, receipts: [Receipt]
     }
 
-    /// One event as the album sync needs it. In the parts form only albums are read, never the whole library.
-    private struct NativeAlbumEvent {
-        let rowId: Int64, accessScope: String, observedAt: Date
-        let albums: () throws -> [LocalPhotoAlbum]
+    /// One decided step. `request` nil means every album already has this event's state.
+    struct NativeAlbumDraft {
+        let userId: String, place: NativeAlbumPlace, rowId: Int64, pinsTarget: Bool
+        let request: NativeAlbumCaptureRequest?
     }
 
-    private static func nativeAlbumEvent(_ rowId: Int64, in db: Database) throws -> NativeAlbumEvent {
-        if try AlbumCatalogParts.form(rowId, in: db) == .parts {
-            let manifest = try AlbumCatalogParts.manifest(rowId, in: db)
-            return NativeAlbumEvent(rowId: rowId, accessScope: manifest.accessScope, observedAt: manifest.observedAt,
-                                    albums: { try manifest.albums.map { try AlbumCatalogParts.album($0, in: db) } })
+    private static func nativeAlbumPlace(_ db: Database, userId: String) throws -> NativeAlbumPlace? {
+        guard let cursor = try Row.fetchOne(db, sql: "SELECT catalogRowId,targetRowId FROM native_album_account_cursor WHERE userId=?",
+                                            arguments: [userId]) else { return nil }
+        let receipts = try Row.fetchAll(db, sql: "SELECT albumId,captureId,catalogRowId FROM native_album_sync_receipt WHERE userId=? ORDER BY albumId",
+                                        arguments: [userId])
+        return NativeAlbumPlace(after: cursor["catalogRowId"], target: cursor["targetRowId"], receipts: receipts.map {
+            .init(albumId: $0["albumId"], captureId: $0["captureId"], catalogRowId: $0["catalogRowId"])
+        })
+    }
+
+    /// Reads and decides the next step. A library state takes long to decode and compare, so that happens
+    /// between the database accesses and the first screens never wait for it. Nil when nothing is left.
+    func prepareNativeAlbumCapture(userId: String, collapseAfter: Int = 32) throws -> NativeAlbumDraft? {
+        struct Start { let place: NativeAlbumPlace, waiting: [Int64], known: [Row], installation: String? }
+        let start: Start? = try dbQueue.write { db in
+            guard let latest = try Int64.fetchOne(db, sql: "SELECT rowid FROM photo_album_catalog ORDER BY rowid DESC LIMIT 1") else { return nil }
+            try db.execute(sql: "INSERT OR IGNORE INTO native_album_account_cursor(userId,catalogRowId) VALUES (?,?)",
+                           arguments: [userId, latest - 1])
+            guard let place = try Self.nativeAlbumPlace(db, userId: userId) else { return nil }
+            let waiting = try Int64.fetchAll(db, sql: "SELECT rowid FROM photo_album_catalog WHERE rowid>? ORDER BY rowid", arguments: [place.after])
+            guard !waiting.isEmpty else { return nil }
+            return Start(place: place, waiting: waiting,
+                         known: try Row.fetchAll(db, sql: "SELECT * FROM native_album_sync_receipt WHERE userId=?", arguments: [userId]),
+                         installation: try String.fetchOne(db, sql: "SELECT id FROM native_album_installation LIMIT 1"))
         }
-        let payload = try String.fetchOne(db, sql: "SELECT payload FROM photo_album_catalog WHERE rowid=?", arguments: [rowId]) ?? ""
-        let catalog = try JSONDecoder().decode(LocalAlbumCatalog.self, from: Data(payload.utf8))
-        return NativeAlbumEvent(rowId: rowId, accessScope: catalog.accessScope, observedAt: catalog.observedAt, albums: { catalog.albums })
+        guard let start, let next = start.waiting.first else { return nil }
+        var event: NativeAlbumEvent?, pinsTarget = false
+        if let target = start.place.target, target > start.place.after {
+            event = try nativeAlbumEvent(target)
+        } else if start.waiting.count > collapseAfter {
+            for candidate in start.waiting.reversed() where event == nil {
+                let found = try nativeAlbumEvent(candidate)
+                if found.catalog.accessScope == "full" { event = found; pinsTarget = true }
+            }
+        }
+        let chosen = try event ?? nativeAlbumEvent(next)
+        return NativeAlbumDraft(userId: userId, place: start.place, rowId: chosen.rowId, pinsTarget: pinsTarget,
+            request: try Self.nativeChange(in: chosen, known: start.known, userId: userId, installation: start.installation))
+    }
+
+    /// Records a decided step, but only if the account still stands where it was read. False when another
+    /// run moved it meanwhile: nothing is written, and the step has to be decided again.
+    func commitNativeAlbumCapture(_ draft: NativeAlbumDraft) throws -> Bool {
+        try dbQueue.write { db in
+            guard try Self.nativeAlbumPlace(db, userId: draft.userId) == draft.place else { return false }
+            if draft.pinsTarget {
+                try db.execute(sql: "UPDATE native_album_account_cursor SET targetRowId=? WHERE userId=?", arguments: [draft.rowId, draft.userId])
+            }
+            if draft.request == nil {
+                try db.execute(sql: "UPDATE native_album_account_cursor SET catalogRowId=? WHERE userId=?", arguments: [draft.rowId, draft.userId])
+            }
+            return true
+        }
+    }
+
+    /// The first album, by id, whose state in this event differs from the last one sent.
+    private static func nativeChange(in event: NativeAlbumEvent, known: [Row], userId: String,
+                                     installation: String?) throws -> NativeAlbumCaptureRequest? {
+        guard event.catalog.accessScope == "full" else { return nil }
+        let albums = event.catalog.albums
+        let byId = Dictionary(known.map { ($0["albumId"] as String, $0) }, uniquingKeysWith: { first, _ in first })
+        let visible = Set(albums.map(\.id))
+        var states: [(LocalPhotoAlbum, Bool)] = albums.map { ($0, true) }
+        for old in known where !visible.contains(old["albumId"]) {
+            states.append((try nativeRemovedAlbum(old, userId: userId), false))
+        }
+        for (album, present) in states.sorted(by: { $0.0.id < $1.0.id }) {
+            let source = nativeSource(album, present: present)
+            let prior = byId[album.id]
+            if let prior {
+                // The server already holds a later state of this album (adopted below): never send an older one over it.
+                if prior["catalogRowId"] as Int64 > event.rowId { continue }
+                let oldJSON: String = prior["payloadJSON"]
+                if try nativeJSON(nativeSourceJSON(oldJSON)) == nativeJSON(source) { continue }
+            }
+            return try nativeRequest(userId: userId, installation: installation, event: event, album: album, source: source,
+                                     previous: prior?["captureId"])
+        }
+        return nil
+    }
+
+    private struct NativeAlbumEvent { let rowId: Int64, id: String, catalog: LocalAlbumCatalog }
+
+    private func nativeAlbumEvent(_ rowId: Int64) throws -> NativeAlbumEvent {
+        guard let id = try dbQueue.read({ try String.fetchOne($0, sql: "SELECT id FROM photo_album_catalog WHERE rowid=?", arguments: [rowId]) }),
+              let catalog = try albumCatalog(rowId: rowId, library: false) else { throw CocoaError(.coderValueNotFound) }
+        return NativeAlbumEvent(rowId: rowId, id: id, catalog: catalog)
     }
 
     /// A known album that an event no longer contains, as its last capture described it.
@@ -1070,16 +1111,14 @@ final class LocalStore {
          "photos": album.photos.map { ["local_id": $0.localIdentifier, "source_version": $0.sourceVersion as Any? ?? NSNull()] }]
     }
 
-    private static func nativeRequest(_ db: Database, userId: String, event: NativeAlbumEvent, album: LocalPhotoAlbum,
+    private static func nativeRequest(userId: String, installation: String?, event: NativeAlbumEvent, album: LocalPhotoAlbum,
                                       source: [String: Any], previous: String?) throws -> NativeAlbumCaptureRequest {
-        guard let installation = try String.fetchOne(db, sql: "SELECT id FROM native_album_installation LIMIT 1"),
-              let catalogId = try String.fetchOne(db, sql: "SELECT id FROM photo_album_catalog WHERE rowid=?", arguments: [event.rowId])
-        else { throw CocoaError(.coderValueNotFound) }
-        let requestId = nativeRequestId(userId + ":" + catalogId + ":" + album.id)
+        guard let installation else { throw CocoaError(.coderValueNotFound) }
+        let requestId = nativeRequestId(userId + ":" + event.id + ":" + album.id)
         let date = ISO8601DateFormatter(); date.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let json: [String: Any] = ["contract": "photokit_album_v1", "request_id": requestId,
             "previous_capture_id": previous as Any? ?? NSNull(), "installation_id": installation,
-            "observed_at": date.string(from: event.observedAt), "access_scope": "full", "album": source]
+            "observed_at": date.string(from: event.catalog.observedAt), "access_scope": "full", "album": source]
         return NativeAlbumCaptureRequest(userId: userId, catalogRowId: event.rowId, albumId: album.id,
             requestId: requestId, payloadJSON: try nativeJSON(json), photos: album.photos)
     }
@@ -1088,21 +1127,21 @@ final class LocalStore {
     /// lost before the target moved. If that capture is one of this phone's own events, record it and go on
     /// from there. False means it came from somewhere else and needs review.
     func adoptNativeAlbumCapture(after request: NativeAlbumCaptureRequest, currentCaptureId: String, setId: String) throws -> Bool {
-        let found: NativeAlbumCaptureRequest? = try dbQueue.read { db in
+        let (receipt, events, installation) = try dbQueue.read { db in
             let receipt = try Row.fetchOne(db, sql: "SELECT * FROM native_album_sync_receipt WHERE userId=? AND albumId=?",
                                            arguments: [request.userId, request.albumId])
-            let events = try Row.fetchAll(db, sql: "SELECT rowid,id FROM photo_album_catalog WHERE rowid>? ORDER BY rowid",
-                                          arguments: [receipt?["catalogRowId"] as Int64? ?? 0])
-            guard let match = events.first(where: {
-                Self.nativeRequestId(request.userId + ":" + ($0["id"] as String) + ":" + request.albumId).lowercased() == currentCaptureId.lowercased()
-            }) else { return nil }
-            let event = try Self.nativeAlbumEvent(match["rowid"], in: db)
-            let present = try event.albums().first(where: { $0.id == request.albumId })
-            guard let album = try present ?? receipt.map({ try Self.nativeRemovedAlbum($0, userId: request.userId) }) else { return nil }
-            return try Self.nativeRequest(db, userId: request.userId, event: event, album: album,
-                                          source: Self.nativeSource(album, present: present != nil), previous: receipt?["captureId"])
+            return (receipt, try Row.fetchAll(db, sql: "SELECT rowid,id FROM photo_album_catalog WHERE rowid>? ORDER BY rowid",
+                                              arguments: [receipt?["catalogRowId"] as Int64? ?? 0]),
+                    try String.fetchOne(db, sql: "SELECT id FROM native_album_installation LIMIT 1"))
         }
-        guard let found else { return false }
+        guard let match = events.first(where: {
+            Self.nativeRequestId(request.userId + ":" + ($0["id"] as String) + ":" + request.albumId).lowercased() == currentCaptureId.lowercased()
+        }) else { return false }
+        let event = try nativeAlbumEvent(match["rowid"])
+        let present = event.catalog.albums.first(where: { $0.id == request.albumId })
+        guard let album = try present ?? receipt.map({ try Self.nativeRemovedAlbum($0, userId: request.userId) }) else { return false }
+        let found = try Self.nativeRequest(userId: request.userId, installation: installation, event: event, album: album,
+                                           source: Self.nativeSource(album, present: present != nil), previous: receipt?["captureId"])
         try acknowledgeNativeAlbumCapture(found, setId: setId, captureId: currentCaptureId)
         return true
     }
@@ -1121,34 +1160,70 @@ final class LocalStore {
 
     /// Rotate source groups and current original reads in bounded batches. Pending
     /// uploads are retried after the tail wraps; failed network calls never advance.
+    /// Each album is read on its own and decoded outside the database; what was found empty is noted in one write.
     func nextNativeAlbumLinks(userId: String, methodVersion: String, limit: Int = 200) throws -> NativeAlbumLinkBatch? {
-        try dbQueue.write { db in
-            let receipts = try Row.fetchAll(db, sql: "SELECT * FROM native_album_sync_receipt WHERE userId=? ORDER BY linkAttemptAt,albumId", arguments: [userId])
-            for receipt in receipts {
-                let capture = try Self.nativeCapture(from: receipt, userId: userId)
-                let photos = Dictionary(capture.photos.map { ($0.localIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
-                var after: Int64 = receipt["readAfterRowId"]
-                var witnesses: [NativeAlbumByteWitness] = []
-                var last = after
-                let rows = try Row.fetchAll(db, sql: "SELECT rowid,* FROM photo_album_image_review WHERE rowid>? AND methodVersion=? ORDER BY rowid LIMIT 1000", arguments: [after, methodVersion])
-                for row in rows {
-                    last = row["rowid"]
-                    let review = try LocalAlbumImageReview(row: row)
-                    guard review.isVehicle, !review.hasPerson, let version = review.sourceVersion,
-                          photos[review.localIdentifier]?.sourceVersion == version else { continue }
-                    let verdict = try String.fetchOne(db, sql: "SELECT ownerVerdict FROM appearance WHERE localIdentifier=?", arguments: [review.localIdentifier])
-                    guard verdict != "rejected", verdict != "personal" else { continue }
-                    witnesses.append(NativeAlbumByteWitness(local_id: review.localIdentifier, source_version: version,
-                        input_sha256: review.inputSHA256, method_version: review.methodVersion, read_id: review.id))
-                    if witnesses.count >= min(200, max(1, limit)) { break }
-                }
-                if !witnesses.isEmpty { return NativeAlbumLinkBatch(capture: capture, witnesses: witnesses, lastReadRowId: last) }
-                if rows.isEmpty { after = 0 } else { after = last }
-                try db.execute(sql: "UPDATE native_album_sync_receipt SET readAfterRowId=?,linkAttemptAt=? WHERE userId=? AND albumId=?",
-                               arguments: [after, Date(), userId, capture.albumId])
-            }
-            return nil
+        let (albumIds, lastReview) = try dbQueue.read { db in
+            (try String.fetchAll(db, sql: "SELECT albumId FROM native_album_sync_receipt WHERE userId=? ORDER BY linkAttemptAt,albumId", arguments: [userId]),
+             try Int64.fetchOne(db, sql: "SELECT MAX(rowid) FROM photo_album_image_review") ?? 0)
         }
+        // Reviews by older methods come first and can be most of the table: they are passed 500 rows at a time,
+        // and the longest stretch without a review by this method is passed once per call, not once per album.
+        var empty: Range<Int64> = 0..<0
+        var passed: [(albumId: String, captureId: String, from: Int64, to: Int64, at: Date)] = []
+        func notePassed() throws {
+            guard !passed.isEmpty else { return }
+            try dbQueue.write { db in
+                for album in passed {   // unless a newer capture or another run moved it meanwhile
+                    try db.execute(sql: "UPDATE native_album_sync_receipt SET readAfterRowId=?,linkAttemptAt=? WHERE userId=? AND albumId=? AND captureId=? AND readAfterRowId=?",
+                                   arguments: [album.to, album.at, userId, album.albumId, album.captureId, album.from])
+                }
+            }
+        }
+        for albumId in albumIds {
+            guard let receipt = try dbQueue.read({ db in
+                try Row.fetchOne(db, sql: "SELECT * FROM native_album_sync_receipt WHERE userId=? AND albumId=?", arguments: [userId, albumId])
+            }) else { continue }
+            let after: Int64 = receipt["readAfterRowId"]
+            var rows: [Row] = [], at = empty.contains(after) ? empty.upperBound : after
+            while rows.count < 1000, at < lastReview {
+                rows += try dbQueue.read { db in
+                    try Row.fetchAll(db, sql: "SELECT rowid,* FROM photo_album_image_review WHERE rowid>? AND rowid<=? AND methodVersion=? ORDER BY rowid LIMIT ?",
+                                     arguments: [at, at + 500, methodVersion, 1000 - rows.count])
+                }
+                at = min(at + 500, lastReview)
+            }
+            let readTo = rows.last.map { $0["rowid"] as Int64 }
+            let firstFound = rows.first.map { $0["rowid"] as Int64 - 1 } ?? max(at, after)
+            if firstFound - after > Int64(empty.count) { empty = after..<firstFound }
+            let capture = try Self.nativeCapture(from: receipt, userId: userId)
+            let photos = Dictionary(capture.photos.map { ($0.localIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+            let candidates = try rows.compactMap { row -> (rowId: Int64, review: LocalAlbumImageReview, version: String)? in
+                let review = try LocalAlbumImageReview(row: row)
+                guard review.isVehicle, !review.hasPerson, let version = review.sourceVersion,
+                      photos[review.localIdentifier]?.sourceVersion == version else { return nil }
+                return (row["rowid"], review, version)
+            }
+            let withheld = candidates.isEmpty ? [] : try dbQueue.read { db in
+                try Set(candidates.map(\.review.localIdentifier).filter {
+                    let verdict = try String.fetchOne(db.cachedStatement(sql: "SELECT ownerVerdict FROM appearance WHERE localIdentifier=?"), arguments: [$0])
+                    return verdict == "rejected" || verdict == "personal"
+                })
+            }
+            let allowed = candidates.filter { !withheld.contains($0.review.localIdentifier) }
+            let sending = allowed.prefix(min(200, max(1, limit)))
+            if let lastSent = sending.last {
+                try notePassed()
+                // A full batch ends at its last photo; otherwise everything read is covered.
+                let last = sending.count == min(200, max(1, limit)) ? lastSent.rowId : readTo ?? after
+                return NativeAlbumLinkBatch(capture: capture, witnesses: sending.map {
+                    NativeAlbumByteWitness(local_id: $0.review.localIdentifier, source_version: $0.version,
+                        input_sha256: $0.review.inputSHA256, method_version: $0.review.methodVersion, read_id: $0.review.id)
+                }, lastReadRowId: last)
+            }
+            passed.append((albumId, capture.requestId, after, readTo ?? 0, Date()))
+        }
+        try notePassed()
+        return nil
     }
 
     func acknowledgeNativeAlbumLinks(_ batch: NativeAlbumLinkBatch) throws {

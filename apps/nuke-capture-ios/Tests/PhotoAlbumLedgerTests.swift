@@ -132,6 +132,31 @@ final class PhotoAlbumLedgerTests: XCTestCase {
         XCTAssertFalse(encoded.contains("vinCandidates"))
     }
 
+    /// Older methods' reviews fill the front of the table: every album must still reach its own read past them.
+    func testLinksReachReadsBehindALongStretchOfOlderMethods() throws {
+        let store = try LocalStore(databaseQueue: DatabaseQueue())
+        let others = (0..<3).map { LocalAlbumPhoto(localIdentifier: "synthetic-\($0)", sourceVersion: "1") }
+        try store.recordAlbumCatalog(LocalAlbumCatalog(accessScope: "full", observedAt: Date(),
+            albums: others.enumerated().map { album("album-\($0.offset)", photos: [$0.element]) }))
+        while let request = try store.nextNativeAlbumCapture(userId: "account") {
+            try store.acknowledgeNativeAlbumCapture(request, setId: "set", captureId: request.requestId)
+        }
+        for (index, other) in others.enumerated() {
+            for old in 0..<600 { try store.recordAlbumImageReview(review(photo, method: "older", id: "old-\(index)-\(old)")) }
+            try store.recordAlbumImageReview(review(other, id: "read-\(index)"))
+        }
+        func sent() throws -> [String: [String]] {
+            var sent: [String: [String]] = [:]
+            while let batch = try store.nextNativeAlbumLinks(userId: "account", methodVersion: method) {
+                sent[batch.capture.albumId, default: []] += batch.witnesses.map(\.read_id)
+                try store.acknowledgeNativeAlbumLinks(batch)
+                if sent.values.joined().count > 3 { break }
+            }
+            return sent
+        }
+        XCTAssertEqual(try sent(), ["album-0": ["read-0"], "album-1": ["read-1"], "album-2": ["read-2"]])
+    }
+
     func testOverlappingAlbumsKeepSeparateHumanMembershipsAndShareOneRead() throws {
         let store = try LocalStore(databaseQueue: DatabaseQueue())
         let first = album("one", name: "Owned")

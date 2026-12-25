@@ -187,6 +187,39 @@ final class AlbumCatalogPartsTests: XCTestCase {
         XCTAssertNil(try store.nextNativeAlbumCapture(userId: "u"))
     }
 
+    /// A step is decided outside the database, so the account can move before it is recorded.
+    func testAStepDecidedBeforeTheAccountMovedIsNotRecorded() throws {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
+        func cursor() throws -> [Int64?] {
+            try queue.read { let row = try Row.fetchOne($0, sql: "SELECT catalogRowId,targetRowId FROM native_album_account_cursor")!
+                return [row["catalogRowId"], row["targetRowId"]] }
+        }
+        for name in ["A", "B"] { try store.recordAlbumCatalog(catalog([album("a", name, []), album("b", "Still", [])])) }
+        try queue.write { try $0.execute(sql: "INSERT INTO native_album_account_cursor(userId,catalogRowId) VALUES ('u',0)") }
+
+        let stale = try XCTUnwrap(store.prepareNativeAlbumCapture(userId: "u"))
+        let request = try XCTUnwrap(stale.request)
+        try store.acknowledgeNativeAlbumCapture(request, setId: "s", captureId: request.requestId)   // another run delivered it
+        XCTAssertFalse(try store.commitNativeAlbumCapture(stale))
+        XCTAssertEqual(try store.nextNativeAlbumCapture(userId: "u")?.albumId, "b")
+
+        let both = try XCTUnwrap(store.nextNativeAlbumCapture(userId: "u"))
+        try store.acknowledgeNativeAlbumCapture(both, setId: "s", captureId: both.requestId)
+        let settled = try XCTUnwrap(store.prepareNativeAlbumCapture(userId: "u"))
+        XCTAssertNil(settled.request)
+        try store.recordAlbumCatalog(catalog([album("a", "C", []), album("b", "Still", [])]))   // a new event moves nothing
+        XCTAssertTrue(try store.commitNativeAlbumCapture(settled))
+        XCTAssertEqual(try cursor(), [1, nil])
+        XCTAssertFalse(try store.commitNativeAlbumCapture(settled))                              // the cursor is past it now
+
+        let pinning = try XCTUnwrap(store.prepareNativeAlbumCapture(userId: "u", collapseAfter: 1))
+        XCTAssertTrue(pinning.pinsTarget)
+        try queue.write { try $0.execute(sql: "UPDATE native_album_account_cursor SET targetRowId=2") }   // another run chose first
+        XCTAssertFalse(try store.commitNativeAlbumCapture(pinning))
+        XCTAssertEqual(try cursor(), [1, 2])
+        XCTAssertEqual(try names(send(store, "u")), ["B", "C"])
+    }
+
     func testLostReplyFromAnEarlierEventIsAdoptedOnlyWhenItIsOurs() throws {
         let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
         for name in ["A", "B", "C"] { try store.recordAlbumCatalog(catalog([album("a", name, [])])) }

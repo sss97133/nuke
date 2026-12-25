@@ -283,8 +283,9 @@ final class LibraryIngest: ObservableObject {
         openSyncGrant = .invalid
     }
 
-    /// Convert stored library history to its compact form, a few events at a time on a cool phone, and in the
-    /// background job give the space back. Every step can be the last; the next run carries on from it.
+    /// Convert stored library history to its compact form, a few events at a time on a cool phone, and then give
+    /// the space back. Only the charging job calls this: adding a whole library's parts holds the store for
+    /// about 0.1 s, too long beside an open app. Every step can be the last; the next run carries on from it.
     func compactAlbumHistory(limit: Int, reclaim: Bool = false) async {
         var converted = 0
         do {
