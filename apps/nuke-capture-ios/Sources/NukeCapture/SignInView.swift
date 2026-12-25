@@ -452,7 +452,7 @@ struct AccountView: View {
                         run { try await SupabaseService.signOut() }
                     }
                 } footer: {
-                    Text("Stops uploads from this device. Your photos and account are unaffected.")
+                    Text("Signs you out on this phone only. Your account and photos stay.")
                 }
 
                 // ── Delete Account — last, de-emphasized, behind a confirm ────

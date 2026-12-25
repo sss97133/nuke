@@ -222,8 +222,9 @@ enum SupabaseService {
         )
     }
 
+    /// Signs out this phone only; the SDK's default would also end the person's sessions on nuke.ag and other phones.
     static func signOut() async throws {
-        try await client.auth.signOut()
+        try await client.auth.signOut(scope: .local)
     }
 
     // ─── Account deletion (App Store rule 5.1.1(v)) ──────────────────────────
