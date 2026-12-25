@@ -223,8 +223,9 @@ enum SupabaseService {
     }
 
     /// Signs out this phone only; the SDK's default would also end the person's sessions on nuke.ag and other phones.
-    static func signOut() async throws {
-        try await client.auth.signOut(scope: .local)
+    /// The SDK drops the phone's session before it tells the server, so a failed call is not a failed sign-out.
+    static func signOut() async {
+        try? await client.auth.signOut(scope: .local)
     }
 
     // ─── Account deletion (App Store rule 5.1.1(v)) ──────────────────────────
@@ -239,8 +240,8 @@ enum SupabaseService {
     // AccountView's alert says so, and changes with them.
     static func requestAccountDeletion() async throws {
         try await client.rpc("request_account_deletion").execute()
-        // Server accepted the deletion request — drop the local session too.
-        try await client.auth.signOut()
+        // The server accepted the request, so what follows can't turn it into a failure. Ends every session.
+        try? await client.auth.signOut()
     }
 
     // ─── Confirmed sites → prod user_sites (owner-ALL RLS) ───────────────────

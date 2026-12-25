@@ -299,6 +299,7 @@ final class AccountFailureTests: XCTestCase {
                        "That email already has an account. Choose Sign In above.")
         XCTAssertEqual(AccountFailure.text(try refusal(.userBanned)),
                        "This account is closed. If that's a mistake, write to support@nuke.ag.")
+        XCTAssertEqual(AppleSignIn.friendlyMessage(for: try refusal(.userBanned)), AccountFailure.text(try refusal(.userBanned)))
         XCTAssertEqual(AccountFailure.text(AuthError.weakPassword(message: "raw server text", reasons: ["length"])),
                        "Choose a stronger password, at least 6 characters.")
     }
