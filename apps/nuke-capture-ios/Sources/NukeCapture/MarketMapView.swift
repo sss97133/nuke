@@ -1566,7 +1566,8 @@ struct MapDateWindowPicker: View {
                 }
                 Section {
                     Text(clock == .sellerPosted ? "These are the days sellers posted their listings (UTC). All time includes listings with no date."
-                         : undatedRecords.map { "\($0.formatted()) records here have no auction date. All time includes them." }
+                         : undatedRecords.map { NukeDisplay.count($0, "record here has no auction date. All time includes it.",
+                                                                    "records here have no auction date. All time includes them.") }
                            ?? "All time includes vehicles with no auction date.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -2632,9 +2633,10 @@ struct CountyChoropleth: UIViewRepresentable {
             view.displayPriority = .defaultLow
             view.collisionMode = .rectangle
             view.layer.cornerRadius = 5; view.clipsToBounds = true
+            let count = parent.counts[area.zip, default: 0]
             view.accessibilityLabel = parent.listingGeography
-                ? "\(area.zip), \(parent.counts[area.zip, default: 0]) listed vehicles"
-                : "ZIP \(area.zip), \(parent.counts[area.zip, default: 0]) vehicles"
+                ? "\(area.zip), " + NukeDisplay.count(count, "listed vehicle", "listed vehicles")
+                : "ZIP \(area.zip), " + NukeDisplay.count(count, "vehicle", "vehicles")
             return view
         }
 
