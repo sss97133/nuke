@@ -103,7 +103,7 @@ final class GuideActivity {
             guard !Task.isCancelled, self?.sharing == true else { return }
             let response = try? await Self.transport.data(for:request).1 as? HTTPURLResponse
             guard let self, !Task.isCancelled, sharing, sequence == order else { return }
-            delivery = response?.statusCode == 204 ? "Last count received." : "Last count unavailable. Nothing queued."
+            delivery = response?.statusCode == 204 ? "Last count received." : "Last count unavailable."
         }
     }
 
@@ -203,9 +203,7 @@ struct GuideChoices: View {
                 if activity.sharing, let status = activity.delivery {
                     Text(status).font(.footnote).foregroundStyle(Color.roomInkSoft).accessibilityIdentifier("choices.delivery")
                 }
-                if let url = URL(string:MagazineService.webBase+"/privacy") {
-                    Link("Privacy policy ↗",destination:url).font(.subheadline.weight(.medium)).frame(minHeight:44)
-                }
+                PageLink("Privacy policy",MagazineService.webBase+"/privacy").foregroundStyle(Color.roomRed)
             }.frame(maxWidth:510,alignment:.leading).padding(.horizontal,22).padding(.vertical,14)
         }.background(Color.roomBackground).tint(.roomRed)
             .navigationTitle("Guide preferences").navigationBarTitleDisplayMode(.inline)
