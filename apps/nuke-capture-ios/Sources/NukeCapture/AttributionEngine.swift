@@ -45,6 +45,8 @@ final class AttributionEngine: ObservableObject {
     /// Photos waiting out a hold when this pass began.
     private var heldImageIDs = Set<String>()
     private var readingPassStopped = false
+    /// Follow-ups the last acknowledged pass had no time to read or send.
+    private(set) var unreachedFollowupKeys = Set<String>()
 
     // ─── DB shapes ───────────────────────────────────────────────────────────
     private struct VehicleRow: Decodable {
@@ -169,7 +171,8 @@ final class AttributionEngine: ObservableObject {
     }
 
     /// The durable upload queue supplies exact sources. Old album reads never qualify as identity reads.
-    func runAcknowledged(sources: [IdentityFollowupSource], ocrBudget: Int) async -> (completed: Set<String>, held: [String: IdentityReadingPass.Hold], stopped: Bool) {
+    func runAcknowledged(sources: [IdentityFollowupSource], ocrBudget: Int, mayStart: @escaping () -> Bool = { true }) async -> (completed: Set<String>, held: [String: IdentityReadingPass.Hold], stopped: Bool) {
+        unreachedFollowupKeys = []
         guard let userID = SupabaseService.currentUserId else { return ([], [:], true) }
         let own = Array(sources.filter { $0.userID == userID && $0.methodVersion == LibraryIngest.identityMethodVersion }.prefix(200))
         guard !own.isEmpty else { return ([], [:], false) }
@@ -179,7 +182,7 @@ final class AttributionEngine: ObservableObject {
         readingPassStopped = false
         // The keys are published only by a pass that reached its end, one photo at a time: another
         // photo's refusal or profile retry does not hold back the ones whose reading is retained.
-        await run(limit: 500, ocrBudget: ocrBudget, acknowledgedSources: own)
+        await run(limit: 500, ocrBudget: ocrBudget, acknowledgedSources: own, mayStart: mayStart)
         guard SupabaseService.currentUserId == userID else { return ([], [:], true) }
         return (qualifiedFollowupKeys, heldFollowupKeys, readingPassStopped)
     }
@@ -230,7 +233,8 @@ final class AttributionEngine: ObservableObject {
     /// vehicle, thresholds, audit through attribute_testimony). If it refuses or is not deployed,
     /// an inexact identifier read falls back to a suggestion.
     @discardableResult
-    func run(limit: Int = 2000, ocrBudget: Int = 200, acknowledgedSources: [IdentityFollowupSource] = []) async -> Bool {
+    func run(limit: Int = 2000, ocrBudget: Int = 200, acknowledgedSources: [IdentityFollowupSource] = [],
+             mayStart: () -> Bool = { true }) async -> Bool {
         guard await PhotoSharing.shared.allowsLibrary() else { return false }
         guard !isRunning else { return false }
         guard let userId = SupabaseService.currentUserId else { lastSummary = "Not signed in"; return false }
@@ -296,6 +300,7 @@ final class AttributionEngine: ObservableObject {
 
         // PASS A — per-orphan on-device reading, within the OCR budget.
         var signals: [Signal] = []
+        var unreachedRows: [OrphanRow] = []
         var vinHits = 0, skippedNonLocal = 0, changedSources = 0, read = 0
         suggestionByImage = [:]
         suggestionAccount = runAccount?.userId == userId ? runAccount : nil
@@ -330,6 +335,7 @@ final class AttributionEngine: ObservableObject {
                 sourceVINCandidates = isDocument ? [] : cached.vinCandidates.filter { VisionEngine.isValidVIN($0) || classic.contains($0) }
                 onDevice = OnDeviceAnalysis.uploadable(cached.onDeviceObservations, isDocument: isDocument)
             } else {
+                guard mayStart() else { unreachedRows.append(row); continue }
                 guard read < ocrBudget else { continue }
                 guard !SyncEngine.deviceTooHotOrLow else { continue }
                 guard let photo = localPhotos[assetID] else { skippedNonLocal += 1; continue }
@@ -397,7 +403,12 @@ final class AttributionEngine: ObservableObject {
         // These groups are only transport: each photo stands alone, so a held one is left behind and
         // stays queued while the others are retained.
         let receiptPass = await recordIdentitySourcePass(receiptGroups, signals: signals, runID: identityRunID,
-            method: method, userId: userId, uploadReceipts: receipts, splitRefused: true)
+            method: method, userId: userId, uploadReceipts: receipts, splitRefused: true, mayStart: mayStart)
+        unreachedRows += remoteReads.filter { receiptPass.unreached.contains($0.row.id) }.map(\.row)
+        for row in unreachedRows {
+            unreachedFollowupKeys.formUnion(acknowledgedSources.filter { $0.matches(assetID: row.exif_data?.uuid,
+                sha256: row.file_hash, userID: userId, methodVersion: method) }.map(\.key))
+        }
         guard SupabaseService.currentUserId == userId, !Task.isCancelled else { return false }
         for signal in remoteReads {
             guard let hold = receiptPass.held[signal.row.id] else { continue }
@@ -878,6 +889,13 @@ final class AttributionEngine: ObservableObject {
         return false
     }
 
+    /// One line per timed follow-up turn, counts only. `taken` leaves out photos time ran out on.
+    static func reportTurn(_ turn: IdentityFollowupTurn.Outcome, unreached: Int, userId: String) {
+        reportPass(["followup_turn": .bool(true), "taken": .integer(turn.taken - unreached), "unreached": .integer(unreached),
+            "finished": .integer(turn.finished), "held_day": .integer(turn.heldDay), "held_soon": .integer(turn.heldSoon),
+            "seconds": .integer(Int(turn.seconds.rounded())), "ended": .string(turn.end.rawValue)], userId: userId)
+    }
+
     private static func reportPass(_ props: [String: AnyJSON], userId: String) {
         struct Row: Encodable { let event: String; let props: [String: AnyJSON]; let user_id: String?; let path: String }
         let row = Row(event: "ios_attribution_pass", props: props, user_id: userId, path: "ios/attribution")
@@ -888,22 +906,13 @@ final class AttributionEngine: ObservableObject {
     /// the server named, or one at a time when it named none.
     private func recordIdentitySourcePass(_ groups: [(anchor: String, ids: [String])], signals: [Signal], runID: String,
                                          method: String, userId: String, uploadReceipts: [String: DevicePrivacyReceipt] = [:],
-                                         splitRefused: Bool = false) async -> IdentityReadingPass {
+                                         splitRefused: Bool = false, mayStart: () -> Bool = { true }) async -> IdentityReadingPass {
         let byID = Dictionary(uniqueKeysWithValues: signals.map { ($0.row.id, $0) })
         var pass = IdentityReadingPass()
-        for group in groups where IdentityReadingPass.shouldSend(group.ids, waiting: heldImageIDs, splitRefused: splitRefused) {
-            let remaining = group.ids.filter { byID[$0] != nil && $0 != group.anchor }
-            let batches = remaining.isEmpty ? [[group.anchor]] : stride(from: 0, to: remaining.count, by: 2).map {
-                [group.anchor] + Array(remaining[$0..<min($0 + 2, remaining.count)])
-            }
-            for ids in batches where ids.count <= 3 {
-                guard !Task.isCancelled, SupabaseService.currentUserId == userId else { return pass }
-                await pass.record(ids, splitRefused: splitRefused) { ids in
-                    await self.sendIdentityReading(ids.compactMap { byID[$0] }, imageIDs: ids, runID: runID, method: method,
-                                                   userId: userId, uploadReceipts: uploadReceipts)
-                }
-                if pass.stopped { return pass }
-            }
+        await pass.send(groups, present: Set(byID.keys), waiting: heldImageIDs, splitRefused: splitRefused, mayStart: mayStart,
+                        mayContinue: { !Task.isCancelled && SupabaseService.currentUserId == userId }) { ids in
+            await self.sendIdentityReading(ids.compactMap { byID[$0] }, imageIDs: ids, runID: runID, method: method,
+                                           userId: userId, uploadReceipts: uploadReceipts)
         }
         return pass
     }

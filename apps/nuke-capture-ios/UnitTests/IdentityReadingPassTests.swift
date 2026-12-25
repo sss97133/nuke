@@ -78,9 +78,9 @@ final class IdentityReadingPassTests: XCTestCase {
         for n in 0..<photos { queue.enqueueIdentity(.init(assetID: "a\(n)", sha256: "h\(n)", userID: "u", methodVersion: "m")) }
         let finished = await IdentityFollowupTurn.run(limit: limit, mayContinue: { mayContinue(slices.count) },
             next: { queue.identityBatch(userID: "u", methodVersion: "m", limit: $0, now: Date()) },
-            read: { slices.append($0.count); return read(slices.count, $0) },
+            read: { slice, _ in slices.append(slice.count); return read(slices.count, slice) },
             finish: { queue.finishIdentity($0); queue.holdIdentity($1, now: Date()) })
-        return (queue, finished, slices)
+        return (queue, finished.finished, slices)
     }
 
     @MainActor
@@ -142,10 +142,10 @@ final class IdentityReadingPassTests: XCTestCase {
             var queue = UploadQueueState(), clock = start
             for n in 0..<9 { queue.enqueueIdentity(.init(assetID: "a\(n)", sha256: "h\(n)", userID: "u", methodVersion: "m")) }
             let server = Server(held: ["a1", "a5"], names: names)
-            func turn() async -> Int {
+            func turn() async -> IdentityFollowupTurn.Outcome {
                 await IdentityFollowupTurn.run(limit: 200, mayContinue: { true },
                     next: { queue.identityBatch(userID: "u", methodVersion: "m", limit: $0, now: clock) },
-                    read: { slice in
+                    read: { slice, _ in
                         var pass = IdentityReadingPass()
                         let ids = slice.map(\.assetID)
                         for n in stride(from: 0, to: ids.count, by: 3) {
@@ -158,7 +158,9 @@ final class IdentityReadingPassTests: XCTestCase {
                     finish: { queue.finishIdentity($0); queue.holdIdentity($1, now: clock) })
             }
             let first = await turn()
-            XCTAssertEqual(first, 7)
+            XCTAssertEqual(first.finished, 7)
+            XCTAssertEqual(first.heldDay + first.heldSoon, 2)
+            XCTAssertEqual(first.end, .queueEmpty)
             XCTAssertEqual(Set((queue.identityFollowups ?? []).map(\.assetID)), ["a1", "a5"])
             server.calls = []
             for hour in 1..<24 { clock = start.addingTimeInterval(Double(hour) * 3600); _ = await turn() }
@@ -236,7 +238,7 @@ final class IdentityReadingPassTests: XCTestCase {
             slices = []
             _ = await IdentityFollowupTurn.run(limit: 20, timeLimit: 60, clock: { clock }, mayContinue: { true },
                 next: { queue.identityBatch(userID: "u", methodVersion: "m", limit: $0, now: Date()) },
-                read: { slices.append($0.count); clock += secondsPerSlice; return (Set($0.map(\.key)), [:], false) },
+                read: { slice, _ in slices.append(slice.count); clock += secondsPerSlice; return (Set(slice.map(\.key)), [:], false) },
                 finish: { done, _ in queue.finishIdentity(done) })
         }
         await turn(secondsPerSlice: 60)
@@ -244,5 +246,41 @@ final class IdentityReadingPassTests: XCTestCase {
         await turn(secondsPerSlice: 59)
         XCTAssertEqual(slices, [10, 10])
         XCTAssertEqual(queue.identityFollowups?.count, 20)
+    }
+
+    @MainActor
+    func testTheTimeLimitStopsBetweenGroupsAndTheNextTurnStartsThere() async {
+        var queue = UploadQueueState(), clock = Date(timeIntervalSince1970: 1_800_000_000), sent: [[String]] = []
+        let tried = clock.addingTimeInterval(-3600)
+        for n in 0..<12 { queue.enqueueIdentity(.init(assetID: "a\(n)", sha256: "h\(n)", userID: "u", methodVersion: "m",
+                                                      lastAttemptAt: n < 6 ? tried : nil)) }
+        func turn() async -> IdentityFollowupTurn.Outcome {
+            sent = []
+            return await IdentityFollowupTurn.run(limit: 200, timeLimit: 90, clock: { clock }, mayContinue: { true },
+                next: { queue.identityBatch(userID: "u", methodVersion: "m", limit: $0, now: clock) },
+                read: { slice, mayStart in
+                    var pass = IdentityReadingPass()
+                    let ids = slice.map(\.assetID)
+                    let groups = stride(from: 0, to: ids.count, by: 3).map { n in
+                        (anchor: ids[n], ids: Array(ids[n..<min(n + 3, ids.count)]))
+                    }
+                    await pass.send(groups, present: Set(ids), waiting: [], splitRefused: true, mayStart: mayStart, mayContinue: { true }) {
+                        sent.append($0); clock += 50; return .retained
+                    }
+                    queue.putBackIdentity(slice.filter { pass.unreached.contains($0.assetID) })
+                    return (Set(slice.filter { pass.retained.contains($0.assetID) }.map(\.key)), [:], pass.stopped)
+                },
+                finish: { done, _ in queue.finishIdentity(done) })
+        }
+        // The second group starts at 50 s and finishes at 100 s. The third never starts.
+        let first = await turn()
+        XCTAssertEqual(first, .init(taken: 10, finished: 6, seconds: 100, end: .time))
+        XCTAssertEqual(sent.map(\.count), [3, 3])
+        let left = queue.identityFollowups ?? []
+        XCTAssertEqual(left.count, 6)
+        XCTAssertTrue(left.allSatisfy { $0.lastAttemptAt == nil || $0.lastAttemptAt == tried }, "unreached photos keep their place")
+        let second = await turn()
+        XCTAssertEqual(second, .init(taken: 6, finished: 6, seconds: 100, end: .time))
+        XCTAssertEqual(queue.identityFollowups?.count, 0)
     }
 }

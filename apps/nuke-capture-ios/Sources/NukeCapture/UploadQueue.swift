@@ -216,6 +216,14 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         identityFollowups?.removeAll { completedKeys.contains($0.key) }
     }
 
+    /// Photos the turn had no time for get back the place they had before it, so the next turn starts with them.
+    mutating func putBackIdentity(_ sources: [IdentityFollowupSource]) {
+        let stamps = Dictionary(sources.map { ($0.key, $0.lastAttemptAt) }, uniquingKeysWith: { first, _ in first })
+        guard !stamps.isEmpty, var pending = identityFollowups else { return }
+        for i in pending.indices { if let stamp = stamps[pending[i].key] { pending[i].lastAttemptAt = stamp } }
+        identityFollowups = pending
+    }
+
     /// Keeps photos whose reading was not retained, and says when each is asked about again.
     mutating func holdIdentity(_ holds: [String: IdentityReadingPass.Hold], now: Date) {
         guard !holds.isEmpty, var pending = identityFollowups else { return }
@@ -800,7 +808,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
     }
 
     /// Returns true only when at least one follow-up left the queue. In the background `ocrBudget` is also
-    /// the most photos taken. With a `timeLimit` no new slice starts after it; slices are then smaller.
+    /// the most photos taken. With a `timeLimit` no new photo or group starts after it.
     @discardableResult
     func drainIdentityFollowups(ocrBudget: Int, background: Bool = false, timeLimit: TimeInterval? = nil) async -> Bool {
         guard !identityRunning, !Task.isCancelled, !SyncEngine.shared.isPaused, let userID = SupabaseService.currentUserId,
@@ -817,23 +825,29 @@ final class BackgroundUploader: NSObject, ObservableObject {
             !Task.isCancelled && !SyncEngine.lowPowerHolds &&
             (background ? !SyncEngine.deviceTooHot : ProcessInfo.processInfo.thermalState == .nominal && UIApplication.shared.applicationState == .active)
         }
-        let finished = await IdentityFollowupTurn.run(limit: background ? min(200, ocrBudget) : 2, timeLimit: timeLimit,
-                                                      mayContinue: mayContinue, next: { size in
+        var unreachedCount = 0
+        let outcome = await IdentityFollowupTurn.run(limit: background ? min(200, ocrBudget) : 2, timeLimit: timeLimit,
+                                                     mayContinue: mayContinue, next: { size in
             let batch = self.state.identityBatch(userID: userID, methodVersion: LibraryIngest.identityMethodVersion, limit: size, now: Date())
             guard !batch.isEmpty, self.persist() else { return [] }
             self.lastIdentityAttempt = Date()
             return batch
-        }, read: { sources in
+        }, read: { sources, mayStart in
             let qualified = await self.recoverPrivacy(sources, userID: userID, background: background, mayContinue: mayContinue)
             guard mayContinue() else { return ([], [:], true) }
-            return await AttributionEngine.shared.runAcknowledged(sources: qualified, ocrBudget: ocrBudget)
+            let result = await AttributionEngine.shared.runAcknowledged(sources: qualified, ocrBudget: ocrBudget, mayStart: mayStart)
+            let unreached = AttributionEngine.shared.unreachedFollowupKeys
+            unreachedCount += unreached.count
+            self.state.putBackIdentity(sources.filter { unreached.contains($0.key) })
+            return result
         }, finish: { completed, held in
             self.state.finishIdentity(completed)
             self.state.holdIdentity(held, now: Date())
             self.persist()
         })
+        if timeLimit != nil { AttributionEngine.reportTurn(outcome, unreached: unreachedCount, userId: userID) }
         // A turn that finished nothing leaves the charging job free to run the general read.
-        return finished > 0
+        return outcome.finished > 0
     }
 
     private func recoverPrivacy(_ sources: [IdentityFollowupSource], userID: String, background: Bool,

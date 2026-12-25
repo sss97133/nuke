@@ -36,6 +36,8 @@ struct IdentityReadingPass {
     private(set) var refusals: [String: Int] = [:]
     /// Every photo sent and not retained. One not reached is not here.
     private(set) var held: [String: Hold] = [:]
+    /// Photos whose group had not started when time ran out. They were not asked about.
+    private(set) var unreached = Set<String>()
     private(set) var stopped = false
     private var consecutiveFailures = 0
     /// Whole groups refused in a row with no photo named. Sending those singly learns nothing new.
@@ -46,6 +48,23 @@ struct IdentityReadingPass {
     /// groups are only transport and are always sent.
     static func shouldSend(_ ids: [String], waiting: Set<String>, splitRefused: Bool) -> Bool {
         splitRefused || waiting.isDisjoint(with: ids)
+    }
+
+    /// Sends each group in requests of at most three photos. Time is checked only between groups.
+    mutating func send(_ groups: [(anchor: String, ids: [String])], present: Set<String>, waiting: Set<String>, splitRefused: Bool,
+                       mayStart: () -> Bool, mayContinue: () -> Bool, send: ([String]) async -> Reply) async {
+        for group in groups where Self.shouldSend(group.ids, waiting: waiting, splitRefused: splitRefused) {
+            guard mayStart() else { unreached.formUnion(group.ids); continue }
+            let remaining = group.ids.filter { present.contains($0) && $0 != group.anchor }
+            let batches = remaining.isEmpty ? [[group.anchor]] : stride(from: 0, to: remaining.count, by: 2).map {
+                [group.anchor] + Array(remaining[$0..<min($0 + 2, remaining.count)])
+            }
+            for ids in batches where ids.count <= 3 {
+                guard mayContinue() else { return }
+                await record(ids, splitRefused: splitRefused, send: send)
+                if stopped { return }
+            }
+        }
     }
 
     mutating func record(_ ids: [String], splitRefused: Bool, send: ([String]) async -> Reply) async {
