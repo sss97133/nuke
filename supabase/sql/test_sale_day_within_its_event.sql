@@ -45,7 +45,7 @@ LANGUAGE sql AS $$
     ends_on = EXCLUDED.ends_on, read_at = EXCLUDED.read_at WHERE EXCLUDED.read_at > s.read_at;
   SELECT '{}'::jsonb $$;
 INSERT INTO public.bj_docket_sync_state VALUES
-  ('2027-scottsdale', 'docket', '2027 Scottsdale', '2027-01-23', '2027-01-31'), ('2027-scottsdale', 'results', 'Scottsdale 2027', '2027-01-23', '2027-01-31');
+  ('2027-scottsdale', 'docket', '2027 Scottsdale', '2027-01-23', '2027-01-31'), ('2027-scottsdale', 'results', '2027 Scottsdale', '2027-01-23', '2027-01-31');
 CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
  IF condition IS NOT TRUE THEN RAISE EXCEPTION 'Contract failed: %', label; END IF; RAISE NOTICE 'PASS %', label;
 END $$;
@@ -141,13 +141,18 @@ DO $$ DECLARE r jsonb; b text := '2026-02-10T00:00:00+00:00'; BEGIN
 END $$;
 
 -- The docket feed
-INSERT INTO public.bj_docket_sync_state VALUES ('2027-las-vegas', 'docket', 'Las Vegas 2027', '2027-09-09', '2027-09-11'),
+INSERT INTO public.bj_docket_sync_state VALUES ('2027-las-vegas', 'docket', '2027 Las Vegas', '2027-09-09', '2027-09-11'),
   ('2027-broken', 'docket', 'Broken', '2027-09-11', '2027-09-09'), ('2027-undated', 'docket', 'Undated', NULL, NULL);
 UPDATE public.bj_docket_sync_state SET event_end = '2027-09-12' WHERE slug = '2027-las-vegas';
 DO $$ BEGIN
   PERFORM pg_temp.ok('a new docket event and its change reach sale_events', (SELECT ends_on = '2027-09-12' FROM sale_events WHERE sale_event_key = '2027-las-vegas'));
+  PERFORM pg_temp.ok('a docket name keeps its place first, so its yearly series joins the past sales', (SELECT array_agg(name ORDER BY name) = ARRAY['Las Vegas 2027', 'Scottsdale 2027'] FROM sale_events WHERE sale_event_key IN ('2027-las-vegas', '2027-scottsdale')));
   PERFORM pg_temp.ok('a backwards or undated event does not stop the docket job', (SELECT count(*) = 2 FROM bj_docket_sync_state WHERE slug IN ('2027-broken', '2027-undated'))
     AND NOT EXISTS (SELECT 1 FROM sale_events WHERE sale_event_key IN ('2027-broken', '2027-undated')));
+  ALTER FUNCTION public.record_sale_event_roster(text, text, jsonb, jsonb) RENAME TO roster_away;
+  INSERT INTO bj_docket_sync_state VALUES ('2028-scottsdale', 'docket', 'Scottsdale 2028', '2028-01-22', '2028-01-30');
+  ALTER FUNCTION public.roster_away(text, text, jsonb, jsonb) RENAME TO record_sale_event_roster;
+  PERFORM pg_temp.ok('a failing roster writer does not stop the docket job', EXISTS (SELECT 1 FROM bj_docket_sync_state WHERE slug = '2028-scottsdale'));
   PERFORM pg_temp.ok('only the service role runs the writer and the check', has_function_privilege('service_role', 'public.correct_auction_event_dates(jsonb,text)', 'EXECUTE')
     AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated']) x, unnest(ARRAY['public.correct_auction_event_dates(jsonb,text)', 'public.sale_event_day_problem(text,text,date,date)',
       'public.guard_auction_event_day()', 'public.docket_event_to_sale_events()']) f WHERE has_function_privilege(x, f, 'EXECUTE')));

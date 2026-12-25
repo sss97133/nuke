@@ -323,7 +323,10 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path TO 'public', 'pg_temp'
 AS $$ BEGIN
   PERFORM public.record_sale_event_roster('barrett-jackson', 'docket_event_dates', jsonb_build_array(jsonb_build_object(
-    'sale_event_key', NEW.slug, 'name', coalesce(NEW.event_name, NEW.slug), 'starts_on', NEW.event_start, 'ends_on', NEW.event_end)), '[]'::jsonb);
+    'sale_event_key', NEW.slug, 'name', regexp_replace(coalesce(NEW.event_name, NEW.slug), '^([0-9]{4})[ -]+(.+)$', '\2 \1'), 'starts_on', NEW.event_start, 'ends_on', NEW.event_end)), '[]'::jsonb);
+  RETURN NULL;
+EXCEPTION WHEN OTHERS THEN -- the calendar copy never stops the docket job; without the row the guard checks the year
+  RAISE WARNING 'docket_event_to_sale_events %: %', NEW.slug, SQLERRM;
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION public.docket_event_to_sale_events() FROM PUBLIC, anon, authenticated;
@@ -333,7 +336,7 @@ CREATE OR REPLACE TRIGGER trg_docket_event_to_sale_events_upd AFTER UPDATE OF ev
   FOR EACH ROW WHEN (NEW.event_end IS NOT NULL AND NEW.event_start <= NEW.event_end AND (OLD.event_start, OLD.event_end, OLD.event_name) IS DISTINCT FROM (NEW.event_start, NEW.event_end, NEW.event_name))
   EXECUTE FUNCTION public.docket_event_to_sale_events();
 SELECT public.record_sale_event_roster('barrett-jackson', 'docket_event_dates', (
-  SELECT jsonb_agg(jsonb_build_object('sale_event_key', d.slug, 'name', coalesce(d.event_name, d.slug), 'starts_on', d.event_start, 'ends_on', d.event_end))
+  SELECT jsonb_agg(jsonb_build_object('sale_event_key', d.slug, 'name', regexp_replace(coalesce(d.event_name, d.slug), '^([0-9]{4})[ -]+(.+)$', '\2 \1'), 'starts_on', d.event_start, 'ends_on', d.event_end))
   FROM (SELECT DISTINCT ON (slug) * FROM public.bj_docket_sync_state
         WHERE event_end IS NOT NULL AND event_start <= event_end ORDER BY slug, mode) d), '[]'::jsonb);
 
