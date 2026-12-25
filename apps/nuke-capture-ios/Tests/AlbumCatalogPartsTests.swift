@@ -201,6 +201,31 @@ final class AlbumCatalogPartsTests: XCTestCase {
         XCTAssertTrue(next.payloadJSON.lowercased().contains(first.requestId.lowercased()))
     }
 
+    /// A refusal (400) writes nothing; a conflict naming a capture that is not ours writes nothing either.
+    func testRefusedOrConflictingRequestKeepsTheCaptureAndIsRetriedWithTheSameId() throws {
+        let (queue, path) = try fileQueue()
+        var store = try LocalStore(databaseQueue: queue)
+        try store.recordAlbumCatalog(catalog([album("a", "One", photos(0..<5))]))
+        _ = try send(store, "u")
+        let changed = catalog([album("a", "Two", photos(0..<9))])
+        try store.recordAlbumCatalog(changed)
+        func ledger() throws -> [String] {
+            try queue.read { db in
+                try ["native_album_sync_receipt", "native_album_account_cursor"].flatMap {
+                    try Row.fetchAll(db, sql: "SELECT * FROM \($0) ORDER BY 1,2").map(\.description) }
+            }
+        }
+        let refused = try XCTUnwrap(store.nextNativeAlbumCapture(userId: "u")), before = try ledger()
+        XCTAssertFalse(try store.adoptNativeAlbumCapture(after: refused, currentCaptureId: UUID().uuidString, setId: "s"))
+        store = try LocalStore(databaseQueue: DatabaseQueue(path: path))             // the app was closed in between
+        let retry = try XCTUnwrap(store.nextNativeAlbumCapture(userId: "u"))
+        XCTAssertEqual(retry.requestId, refused.requestId)
+        XCTAssertEqual(retry.payloadJSON, refused.payloadJSON)
+        XCTAssertEqual(try ledger(), before)
+        XCTAssertEqual(try json(store.latestAlbumCatalog()), try json(changed))
+        XCTAssertEqual(try send(store, "u").map(\.requestId), [refused.requestId])   // accepted later
+    }
+
     func testTwoAccountsKeepTheirOwnCursorTargetAndReceipts() throws {
         let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
         try store.recordAlbumCatalog(catalog([album("a", "Start", [])]))

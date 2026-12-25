@@ -49,6 +49,8 @@ final class LibraryIngest: ObservableObject {
     @Published private(set) var cloudCached = 0          // photos with a cached "Read by Nuke" verdict
     @Published private(set) var albumReviewSummary: String?
     @Published private(set) var albumSyncSummary: String?
+    private var openSync: Task<Void, Never>?
+    private var openSyncGrant = UIBackgroundTaskIdentifier.invalid
     @Published private(set) var albumReviewDone = 0
     @Published private(set) var albumReviewTarget = 0
     private var cloudRunning = false
@@ -228,6 +230,29 @@ final class LibraryIngest: ObservableObject {
     func syncNativeAlbums(budget: Int = 8) async {
         guard await PhotoSharing.shared.allowsLibrary() else { return }
         if let summary = await NativeAlbumPush.run(budget: budget) { albumSyncSummary = summary }
+    }
+
+    /// The album sync's own turn at every open. It sends what is already recorded, so it waits for no library
+    /// read and no other step, and a merely warm phone does not stop it: at most `budget` small requests.
+    /// iOS grants about 30 s after the app is left, so a visit of a few seconds is enough.
+    func syncAlbumsOnOpen(budget: Int = 8) {
+        guard openSync == nil, !SyncEngine.deviceTooHotOrLow else { return }
+        openSync = Task(priority: .utility) {
+            try? await Task.sleep(for: .seconds(1))      // the first screen reads the same store
+            if !Task.isCancelled { await syncNativeAlbums(budget: budget) }
+            openSync = nil
+            endOpenSyncGrant()
+        }
+        openSyncGrant = UIApplication.shared.beginBackgroundTask(withName: "album-sync") { [weak self] in
+            self?.openSync?.cancel()
+            self?.endOpenSyncGrant()                     // at once: iOS ends an app that holds on to it
+        }
+    }
+
+    private func endOpenSyncGrant() {
+        guard openSyncGrant != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(openSyncGrant)
+        openSyncGrant = .invalid
     }
 
     /// Convert stored library history to its compact form, a few events at a time on a cool phone, and in the

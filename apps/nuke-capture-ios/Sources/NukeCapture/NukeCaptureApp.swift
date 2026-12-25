@@ -294,6 +294,7 @@ struct NukeCaptureApp: App {
                         ignitionComplete = false
                     }
                 }
+                LibraryIngest.shared.syncAlbumsOnOpen()
                 // BUG #1 defect (c): book the processing-task drain the moment
                 // we learn work exists — not only on .background. If on-site
                 // photos are owed (backfill queue or fresh captures), the drain
@@ -319,7 +320,7 @@ struct NukeCaptureApp: App {
                     // A warm phone does none of it: the charging job carries the library.
                     guard !SyncEngine.deviceWarm else { return }
                     await LibraryStore.shared.refreshAlbums()
-                    // Before the long steps: behind them it was not reached in a short visit.
+                    // What that read just recorded; the backlog has its own turn above.
                     await LibraryIngest.shared.syncNativeAlbums()
                     // The album review reads originals with OCR (seconds per photo): only while
                     // charging at a nominal temperature, never as a cost of opening the app.
