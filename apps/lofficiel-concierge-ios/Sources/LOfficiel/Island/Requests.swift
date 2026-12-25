@@ -520,7 +520,7 @@ struct RequestsTray: View {
         List {
             if store.requests.isEmpty {
                 ContentUnavailableView("Nothing requested yet", systemImage: "hand.tap",
-                                       description: Text("Tap Request on a villa, restaurant, shop or yacht. It lands here with its status."))
+                                       description: Text("Tap Request on a villa, restaurant, hotel or shop. Your request and its answer appear here."))
             }
             ForEach(store.requests) { r in
                 Section {
