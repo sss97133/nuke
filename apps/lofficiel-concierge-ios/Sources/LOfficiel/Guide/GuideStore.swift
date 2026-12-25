@@ -81,6 +81,8 @@ final class GuideStore {
     /// The map shows this kind of place in place of the day's events.
     var mapKind: IslandKind?
     var mapFocus: String?
+    /// A yacht chosen in the list, brought close when the map next shows.
+    var mapVessel: IslandVessel.ID?
     var now = Date()
     private(set) var edition: IslandEdition?
     private(set) var events: [GuideEvent] = []
@@ -248,6 +250,7 @@ final class GuideStore {
         day = date
         followsToday = date == IslandDay.key(now)
         mapFocus = nil
+        mapVessel = nil
         if view == .planning { rememberView() }
         if !areas.contains(area) { area = "" }
     }
