@@ -745,12 +745,14 @@ struct VehicleMarketRows: View {
 }
 
 /// The seller: a glass bubble, the handle, their recorded sales. A row on the page at the head of the strip, not
-/// inside a card's glass (glass laid on glass draws as a flat disc). The row opens the actor's page.
+/// inside a card's glass (glass laid on glass draws as a flat disc). Behind Config.enableAuctionPeople the row opens
+/// the actor's page.
 struct VehicleSellerRow: View {
     let seller: VehicleMarketBlock.Seller
 
     var body: some View {
         let s = seller
+        let route = Config.enableAuctionPeople ? s.route : nil
         let row = HStack(spacing: 12) {
             VehicleSellerBubble(handle: s.handle, avatar: s.avatar)
             VStack(alignment: .leading, spacing: 2) {
@@ -766,10 +768,10 @@ struct VehicleSellerRow: View {
                 }
             }
             Spacer(minLength: 4)
-            if s.route != nil { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
+            if route != nil { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
         }
         .contentShape(Rectangle())
-        if let route = s.route {
+        if let route {
             NavigationLink { ActorProfileView(route: route) } label: { row }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("vehicle.market.seller")

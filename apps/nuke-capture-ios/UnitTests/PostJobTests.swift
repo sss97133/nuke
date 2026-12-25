@@ -83,7 +83,7 @@ final class PostJobTests: XCTestCase {
         func words(_ m: String) -> String { PostJobCopy.failure(PostgrestError(code: "23514", message: m)) }
         XCTAssertEqual(words("Vehicle unavailable: post a job for your own vehicle; for a vehicle you do not own, order an inspection (request_inspection)"),
                        PostJobCopy.vehicleRefusal)
-        XCTAssertTrue(PostJobCopy.vehicleRefusal.contains("order an inspection instead"))
+        XCTAssertFalse(PostJobCopy.vehicleRefusal.contains("inspection"), "no inspector takes orders yet")
         XCTAssertEqual(words("Remove contact details from the description; contact goes through Nuke"),
                        "Take out phone numbers and emails — people reach you through Nuke.")
         XCTAssertEqual(words("Remove names and contact details from the description; contact goes through Nuke"),

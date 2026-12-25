@@ -165,6 +165,13 @@ final class CloseoutTests: XCTestCase {
         XCTAssertEqual(JobCopy.state(.unknown("teleport_request")), "Needs a newer app version")
     }
 
+    /// Contact requests wait in Messages; while that is off they leave the queue and its count together.
+    func testAQueueWithoutContactRequestsCountsWhatIsLeft() throws {
+        let q = try decode(SignatureQueue.self, CloseoutFixtures.queue).without(kind: "contact_request")
+        XCTAssertEqual(q.items.map(\.kind), ["completion_to_accept", "invoice_payment_to_confirm", "work_session", "teleport_request"])
+        XCTAssertEqual(InboxBadgeStore.toSign(.loaded(q)), 4)
+    }
+
     func testCloseoutFailureWords() {
         func text(_ m: String) -> String { CloseoutCopy.failure(PostgrestError(code: "23514", message: m)) }
         XCTAssertEqual(text("Scope hash does not match the current accepted quote or scope"), "The job changed since you opened it. Refresh and try again.")

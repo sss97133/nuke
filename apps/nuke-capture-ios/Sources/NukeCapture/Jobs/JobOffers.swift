@@ -612,7 +612,7 @@ enum OfferCopy {
     static func offerFailure(_ error: Error) -> String {
         guard let pg = error as? PostgrestError else { return ReadFailure.text(error) }
         let m = pg.message
-        if m.contains("no_actor_link") { return "Link your technician profile first (Account → Technician profile)." }
+        if m.contains("no_actor_link") { return "Link your technician profile first: open your profile and tap Technician profile." }
         if m.contains("customer_cannot_offer") { return "You're the customer on this job." }
         if m.contains("individual_offers_cover_skill_and_inspection") {
             return "You can offer on skill and inspection needs. Tools and shop space are offered by a shop."

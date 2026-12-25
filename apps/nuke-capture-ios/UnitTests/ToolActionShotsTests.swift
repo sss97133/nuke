@@ -129,7 +129,7 @@ final class ToolActionShotsTests: XCTestCase {
         XCTAssertEqual(pending.reader, "user_tool_action_shots_read")
         let timeout = ToolActionShotsReaders.refusal(PostgrestError(code: "57014", message: "canceling statement due to statement timeout"), signedIn: true)
         XCTAssertEqual(timeout.kind, .failed)
-        XCTAssertEqual(timeout.detail, "The database ran out of time on this read.")
+        XCTAssertEqual(timeout.detail, "Nuke took too long to answer. Try again.")
         XCTAssertEqual(ToolActionShotsReaders.refusal(PostgrestError(code: "42501", message: "permission denied"), signedIn: true).kind,
                        .notPermitted)
     }

@@ -7,8 +7,8 @@
 // the masthead's Claim and opens its source, as on the profile; a card never shows current_value.
 //
 // The card's menu (long press) carries Garage details, the log book (vehicle_statements read,
-// record_vehicle_statement write on Save) and the car's agent (vehicle-agent). Both writes happen only on an
-// explicit press. Merge, adding photos and pinch resize stay on the web.
+// record_vehicle_statement write on Save) and, behind Config.enableAgentChat, the car's agent (vehicle-agent).
+// Both writes happen only on an explicit press. Merge, adding photos and pinch resize stay on the web.
 
 import Supabase
 import SwiftUI

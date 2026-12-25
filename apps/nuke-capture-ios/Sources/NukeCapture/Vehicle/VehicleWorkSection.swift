@@ -68,7 +68,7 @@ struct VehicleWorkCard: View {
     /// Opened from a listing: offer "Plan the work" (listing_work_plan_read) whatever the job list holds.
     var planEntry = false
     enum PostEntry { case none, post, inspect }
-    /// Signed in: "Post a job" for your own vehicle, else "Order an inspection instead".
+    /// Signed in: "Post a job" for your own vehicle, else "Order an inspection instead" once an inspector takes orders.
     var postEntry: PostEntry = .none
     var vehicleTitle: String? = nil
     /// The car's work now (vehicle_work_now_read). Fixtures pass it; on a live screen the card reads it itself so
@@ -77,6 +77,7 @@ struct VehicleWorkCard: View {
     @State private var loadedNow: VehicleWorkNow?
 
     private var shownNow: VehicleWorkNow? { now ?? loadedNow }
+    private var entry: PostEntry { postEntry == .inspect && !VehicleScreenRules.inspectorsTakeOrders ? .none : postEntry }
 
     var body: some View {
         content.task(id: vehicleId) {
@@ -99,15 +100,15 @@ struct VehicleWorkCard: View {
     @ViewBuilder private var content: some View {
         switch jobs {
         case .loading:
-            if planEntry || postEntry != .none || shownNow != nil { card { nowBlock; entries } } else { EmptyView() }
+            if planEntry || entry != .none || shownNow != nil { card { nowBlock; entries } } else { EmptyView() }
         case .refused(let refusal) where refusal.kind == .unavailable:
-            if planEntry || postEntry != .none || shownNow != nil { card { nowBlock; entries } } else { EmptyView() }
+            if planEntry || entry != .none || shownNow != nil { card { nowBlock; entries } } else { EmptyView() }
         case .refused(let refusal):
             card { nowBlock; JobRefusalRow(refusal: refusal) }
         case .loaded(let page):
             card {
                 nowBlock
-                if planEntry || postEntry != .none { entries.padding(.bottom, 6) }
+                if planEntry || entry != .none { entries.padding(.bottom, 6) }
                 if page.rows.isEmpty {
                     Text("No work orders shown for this vehicle.").font(.footnote).foregroundStyle(.secondary)
                         .padding(.vertical, 5)
@@ -148,7 +149,7 @@ struct VehicleWorkCard: View {
     }
 
     @ViewBuilder private var entries: some View {
-        if postEntry == .post {
+        if entry == .post {
             NavigationLink { PostJobView(vehicleId: vehicleId, vehicleTitle: vehicleTitle) } label: {
                 Label("Post a job", systemImage: "square.and.pencil")
                     .font(.footnote.weight(.medium))
@@ -156,8 +157,8 @@ struct VehicleWorkCard: View {
             }
             .padding(.bottom, 6)
         }
-        if planEntry || postEntry == .inspect {
-            if postEntry == .inspect && !planEntry {
+        if planEntry || entry == .inspect {
+            if entry == .inspect && !planEntry {
                 NavigationLink { WorkPlanEstimateView(vehicleId: vehicleId) } label: {
                     Label("Not yours? Order an inspection instead", systemImage: "magnifyingglass")
                         .font(.footnote.weight(.medium))

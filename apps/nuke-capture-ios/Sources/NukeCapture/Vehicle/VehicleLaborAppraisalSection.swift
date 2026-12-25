@@ -466,7 +466,7 @@ struct LaborAppraisalContent: View {
         } else if appraisal.applicable == true, appraisal.totals?.priced_segments == 0, !appraisal.segments.isEmpty {
             section {
                 if let status = LaborWords.foldStatus(appraisal) { caption(status) }
-                caption("Not appraised: the reader has no segment with hours for this car yet.")
+                caption("No estimate yet: none of the work on this car has hours.")
             }
         } else if appraisal.applicable == true, !priced.isEmpty {
             section {

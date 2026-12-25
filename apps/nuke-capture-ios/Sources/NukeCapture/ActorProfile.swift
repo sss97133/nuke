@@ -174,7 +174,7 @@ struct ActorProfileView: View {
                         default: EmptyView()
                         }
                     }
-                    Text("One public projection for every viewer · read \(ProfileClock.day(read.read_at) ?? "now") · counts and ranks only, never an amount")
+                    Text("Counts and ranks only, never an amount · read \(ProfileClock.day(read.read_at) ?? "now")")
                         .font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
                 } else if failed {
                     ContentUnavailableView {

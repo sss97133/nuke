@@ -165,7 +165,9 @@ struct GarageView: View {
             .accessibilityIdentifier("garage.vehicle.\(v.vehicle_id)")
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: NukeRadius.card))
             .contextMenu {
-                Button { agentVehicle = v } label: { Label("Ask this car's agent", systemImage: "bubble.left.and.text.bubble.right") }
+                if Config.enableAgentChat {
+                    Button { agentVehicle = v } label: { Label("Ask this car's agent", systemImage: "bubble.left.and.text.bubble.right") }
+                }
                 Button { logBookVehicle = v } label: { Label("Log book", systemImage: "book.closed") }
                 Button { manageVehicle = v } label: { Label("Garage details", systemImage: "slider.horizontal.3") }
                 if let vin = v.vin, !vin.isEmpty {

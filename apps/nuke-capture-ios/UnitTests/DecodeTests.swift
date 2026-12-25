@@ -194,7 +194,7 @@ final class DecodeTests: XCTestCase {
 
         let testimony = try decode(VehicleTestimonySummary.self, #"{"total":42,"events":3,"images":28,"observations":8,"documents":2,"service":1}"#)
         XCTAssertEqual(testimony.total, 42)
-        XCTAssertTrue(testimony.sentence.contains("42 testimony items"))
+        XCTAssertTrue(testimony.sentence.hasPrefix("42 records ("))
         XCTAssertTrue(testimony.sentence.contains("28 photos"))
     }
 

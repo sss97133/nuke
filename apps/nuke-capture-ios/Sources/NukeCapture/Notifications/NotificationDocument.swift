@@ -101,8 +101,8 @@ enum NotificationRoute: Equatable {
 
     static let webHosts: Set<String> = ["nuke.ag", "www.nuke.ag"]
 
-    static func of(_ n: UserNotification) -> NotificationRoute {
-        if let id = n.metadata["contact_request_id"]?.stringValue, JobCopy.isIdentifier(id) { return .contactThread(requestId: id) }
+    static func of(_ n: UserNotification, messages: Bool = Config.enableMemberMessages) -> NotificationRoute {
+        if messages, let id = n.metadata["contact_request_id"]?.stringValue, JobCopy.isIdentifier(id) { return .contactThread(requestId: id) }
         if let id = n.metadata["work_order_id"]?.stringValue, JobCopy.isIdentifier(id) { return .job(workOrderId: id) }
         if let url = n.actionUrl {
             let r = path(url)
@@ -137,7 +137,7 @@ enum NotificationRoute: Equatable {
 }
 
 enum NotificationCopy {
-    static let emptyBody = "Nothing new. Offers, quotes and requests that need your answer are under Awaiting your signature and Messages."
+    static let emptyBody = "Nothing new. Offers and quotes that need your answer are under Needs your OK."
 
     static func header(_ unread: Int?) -> String {
         guard let unread, unread > 0 else { return "Notifications" }

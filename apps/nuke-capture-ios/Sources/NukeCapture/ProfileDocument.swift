@@ -692,7 +692,7 @@ struct VehicleTestimonySummary: Decodable, Equatable {
         if documents > 0 { parts.append("\(documents.formatted()) \(documents == 1 ? "document" : "documents")") }
         if service > 0 { parts.append("\(service.formatted()) service") }
         let breakdown = parts.isEmpty ? "" : " (\(parts.joined(separator: " · ")))"
-        return "\(total.formatted()) testimony items\(breakdown)"
+        return "\(total.formatted()) \(total == 1 ? "record" : "records")\(breakdown)"
     }
 }
 

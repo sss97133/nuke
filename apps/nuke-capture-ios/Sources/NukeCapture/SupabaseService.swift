@@ -223,8 +223,9 @@ enum SupabaseService {
     }
 
     /// Signs out this phone only; the SDK's default would also end the person's sessions on nuke.ag and other phones.
-    static func signOut() async throws {
-        try await client.auth.signOut(scope: .local)
+    /// The SDK drops the phone's session before it tells the server, so a failed call is not a failed sign-out.
+    static func signOut() async {
+        try? await client.auth.signOut(scope: .local)
     }
 
     // ─── Account deletion (App Store rule 5.1.1(v)) ──────────────────────────
@@ -239,8 +240,8 @@ enum SupabaseService {
     // AccountView's alert says so, and changes with them.
     static func requestAccountDeletion() async throws {
         try await client.rpc("request_account_deletion").execute()
-        // Server accepted the deletion request — drop the local session too.
-        try await client.auth.signOut()
+        // The server accepted the request, so what follows can't turn it into a failure. Ends every session.
+        try? await client.auth.signOut()
     }
 
     // ─── Confirmed sites → prod user_sites (owner-ALL RLS) ───────────────────
@@ -858,27 +859,10 @@ enum AccountFailure {
 /// working network), which sent the reader to the wrong cause.
 enum ReadFailure {
     nonisolated static func text(_ error: Error, fallback: String? = nil) -> String {
-        if let u = error as? URLError {
-            switch u.code {
-            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
-                return "No network connection."
-            case .timedOut:
-                return "The server did not answer in time."
-            default:
-                return fallback ?? "The request failed (\(u.code.rawValue))."
-            }
-        }
-        if SupabaseService.isAuthFailure(error) { return "The server refused this sign-in. Sign in again." }
-        if let e = error as? HTTPError {
-            return e.response.statusCode >= 500
-                ? "The server failed to answer (HTTP \(e.response.statusCode)). Retry usually works."
-                : "The server refused the read (HTTP \(e.response.statusCode))."
-        }
-        if let e = error as? PostgrestError, e.code == "57014" {
-            return "The database ran out of time on this read."
-        }
-        if error is DecodingError { return "This needs a newer version of the app." }
-        return fallback ?? "The read failed: \(error.localizedDescription)"
+        if isOffline(error) { return "No network connection." }
+        let named = (error as? URLError)?.code == .timedOut || (error as? PostgrestError)?.code == "57014"
+            || error is HTTPError || error is DecodingError || SupabaseService.isAuthFailure(error)
+        return named ? plain(error) : fallback ?? plain(error)
     }
 }
 

@@ -99,7 +99,7 @@ struct SignInView: View {
                         .multilineTextAlignment(.center)
                 }
 
-                Button(onBrowse == nil ? "Look around first" : "Back to vehicle") {
+                Button(onBrowse == nil ? "Look around first" : "Not now") {
                     if let onBrowse { onBrowse() } else { exploreMode = true }
                 }
                 .font(.body)
@@ -464,7 +464,7 @@ struct AccountView: View {
                 // ── Sign Out — separated from Delete Account ──────────────────
                 Section {
                     Button("Sign Out") {
-                        run { try await SupabaseService.signOut() }
+                        run { await SupabaseService.signOut() }
                     }
                 } footer: {
                     Text("Signs you out on this phone only. Your account and photos stay.")

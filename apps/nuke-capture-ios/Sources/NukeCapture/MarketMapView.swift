@@ -125,7 +125,7 @@ struct AuctionLocationClock {
     let date: Date? // Calendar day, UTC. Midnight legacy dates stay on that day.
     let evidenceIDs: [UUID]
     let note: String
-    static let pending = Self(date: nil, evidenceIDs: [], note: "Auction dates not read")
+    static let pending = Self(date: nil, evidenceIDs: [], note: "Auction date not loaded yet")
     static var calendar: Calendar {
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(secondsFromGMT: 0)!; return c
     }
@@ -165,27 +165,27 @@ struct AuctionLocationClock {
     }
     static func resolve(_ row: CountyLocationRow, parent: AuctionClockParent?) -> Self {
         func unknown(_ note: String, _ ids: [UUID] = []) -> Self { Self(date: nil, evidenceIDs: ids, note: note) }
-        guard row.source_type == "listing", let key = sourceKey(row.source_url) else { return unknown("No auction source link") }
+        guard row.source_type == "listing", let key = sourceKey(row.source_url) else { return unknown("No auction linked to this") }
         guard let parent, parent.id == row.vehicles.id, parent.deleted_at == nil,
-              !["deleted", "merged", "rejected", "duplicate"].contains(parent.status ?? "") else { return unknown("Auction records unavailable") }
+              !["deleted", "merged", "rejected", "duplicate"].contains(parent.status ?? "") else { return unknown("We couldn't load its auctions") }
         // Refuse a possible embedded transport cap instead of choosing from a
         // partial episode history. Parent IDs themselves are read in full.
         guard [parent.auction_events.count, parent.vehicle_events.count, parent.bat_listings.count].allSatisfy({ $0 < 1_000 }) else {
-            return unknown("Auction history exceeds embedded reader coverage")
+            return unknown("Too many auctions to match here")
         }
         let matches = (parent.auction_events + parent.bat_listings
             + parent.vehicle_events.filter { $0.event_type == "auction" }).filter {
             $0.vehicle_id == row.vehicles.id && sourceKey($0.source_url) == key
         }
         let ids = matches.map(\.id).sorted { $0.uuidString < $1.uuidString }
-        guard !matches.isEmpty else { return unknown("No matching auction episode") }
+        guard !matches.isEmpty else { return unknown("No auction found for this listing") }
         let rawDates = matches.compactMap(\.ended_at).filter { !$0.isEmpty }
         let dates = rawDates.compactMap(day)
-        guard dates.count == rawDates.count else { return unknown("Invalid auction date", ids) }
+        guard dates.count == rawDates.count else { return unknown("We couldn't read the auction date", ids) }
         let days = Set(dates)
-        guard days.count <= 1 else { return unknown("Conflicting auction dates", ids) }
-        guard let date = days.first else { return unknown("Auction close date unrecorded", ids) }
-        return Self(date: date, evidenceIDs: ids, note: "Source-linked auction close · UTC day")
+        guard days.count <= 1 else { return unknown("Our records give different auction dates", ids) }
+        guard let date = days.first else { return unknown("We don't have the auction date", ids) }
+        return Self(date: date, evidenceIDs: ids, note: "Auction close day (UTC)")
     }
 }
 
@@ -293,9 +293,9 @@ struct CountyEvidenceSummary {
                 let b = $1.observations[0].auctionClock.date ?? .distantPast
                 return a == b ? $0.id.uuidString < $1.id.uuidString : a > b
             }
-            let label = key == "conflict" ? "ZIP / county conflict"
-                : key == "missing" ? "No source ZIP"
-                : key == "unresolved" ? "ZIP county unresolved" : "ZIP \(key)"
+            let label = key == "conflict" ? "ZIP and county don't match"
+                : key == "missing" ? "No ZIP given"
+                : key == "unresolved" ? "ZIP we don't know" : "ZIP \(key)"
             return CountyZIPGroup(id: key, label: label, isZIP: key.count == 5, vehicles: vehicles)
         }.sorted {
             if $0.isZIP != $1.isZIP { return $0.isZIP }
@@ -1111,7 +1111,7 @@ struct CountyZIPDrill: View {
                 showSearchIssue = searchIssue != nil
             }
         }
-        .alert("ZIP unavailable", isPresented: $showSearchIssue) {
+        .alert("ZIP not found", isPresented: $showSearchIssue) {
             Button("OK") {}
         } message: {
             Text(searchIssue ?? "")
@@ -1135,46 +1135,47 @@ struct CountyZIPDrill: View {
             NavigationStack {
                 List {
                     if hasAreaTotal {
-                        Text("\(NukeDisplay.count(visibleVehicles, "ZIP match", "ZIP matches")) across the visible ZIP areas for these filters. A vehicle can contribute to more than one area or reporting county.")
+                        Text("\(NukeDisplay.count(visibleVehicles, "vehicle", "vehicles")) in view with these filters. One seen in two ZIPs counts in both.")
                     }
-                    if allRowsProjected, let latest { Text("Latest matched auction close: \(AuctionLocationClock.label(latest)) · UTC.") }
-                    Text("Records without a matched auction date appear under All time.")
+                    if allRowsProjected, let latest { Text("Latest auction close: \(AuctionLocationClock.label(latest)) (UTC).") }
+                    Text("Vehicles with no auction date show under All time.")
                     if hasAreaTotal, let live, live.fresh > 0 {
                         Text("\(live.sold) sold · \(live.listed) newly listed in 24h")
                     }
                     mapLegend
-                    Text("Color shows distinct vehicles with source ZIP evidence in fixed bands: 1–4, 5–19, 20–99 and 100 or more. Unshaded areas have no matching mapped evidence in this loaded region; that does not establish an inactive market. These are not completed sales, current availability or bid counts. The date window uses the matching source auction's close date, as a UTC calendar day. End dates do not establish a completed sale. Conflicting or absent dates remain undated; intake dates never substitute for auction dates.")
-                Text("\(viewport?.counties.count ?? 0) counties intersect this screen. Captured ZIP history is read across their borders. This is not a census of every vehicle or every auction.")
-                Text("Completed region reads are reused for up to 10 minutes during this map session. Auction event dates and location intake dates are separate. This is a current read of recorded evidence, not an immutable historical snapshot.")
-                    Text("ZIP areas are Census 2020 ZIP Code Tabulation Areas. Some postal ZIPs have no area, and ZIPs can cross county boundaries. County conflicts and missing source ZIPs remain available under Coverage.")
-                    Text("Pulsing dots mark ZIPs with an auction that closed as sold in the last 24 hours, or a live auction Nuke first captured in the last 24 hours (that is when we saw it, not necessarily when the seller posted it). The dot sits at the ZIP's center, not at a car.")
-                    Text("A location record can place a vehicle in an area at the time of a listing or photo. It does not establish its exact or current location.")
-                    Link("Census ZIP area definitions", destination: URL(string: "https://www.census.gov/programs-surveys/geography/guidance/geo-areas/zctas.html")!)
+                    Text("Color shows how many vehicles we can place in each ZIP: 1–4, 5–19, 20–99, or 100 and more. No color means we have none there, not that there are none.")
+                    Text("Dates are the day an auction closed (UTC). A closed auction isn't always a sale.")
+                    Text("This isn't every vehicle or every auction.")
+                    Text("Numbers can be up to 10 minutes old.")
+                    Text("ZIP areas come from the 2020 Census. Some ZIPs have no area, and some cross county lines.")
+                    Text("A pulsing dot marks a ZIP where an auction ended in a sale in the last 24 hours, or where we first saw a live auction in the last 24 hours. The dot is at the middle of the ZIP, not at the vehicle.")
+                    Text("A listing or photo shows where a vehicle was then, not where it is now.")
+                    Link("How the Census draws ZIP areas", destination: URL(string: "https://www.census.gov/programs-surveys/geography/guidance/geo-areas/zctas.html")!)
                 }
-                .navigationTitle("Sources and coverage").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle("About this map").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showInfo = false } } }
             }
         }
         .sheet(isPresented: $showGaps) {
             NavigationStack {
                 List {
-                    Text("These vehicles have missing, conflicting or unmapped source ZIP evidence. Groups may overlap.")
+                    Text("The ZIP is missing, unclear or has no area on the map. A vehicle can be in more than one group.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if failed || geometryFailed {
-                        Text("Some location evidence couldn’t load.")
-                        Button("Retry") { retryRevision += 1 }
+                        Text("We couldn't load all of these.")
+                        Button("Try again") { retryRevision += 1 }
                     } else if !allRowsProjected || geometryLoading {
-                        ProgressView("Reading location evidence…")
+                        ProgressView("Loading…")
                     } else if coverageGaps.isEmpty {
-                        Text("No gaps found in this map area for these filters.")
+                        Text("None here with these filters.")
                     }
                     ForEach(coverageGaps) { group in
                         NavigationLink { CountyZIPVehicles(group: group) } label: {
-                            LabeledContent(group.label, value: "\(group.vehicles.count.formatted()) vehicles")
+                            LabeledContent(group.label, value: NukeDisplay.count(group.vehicles.count, "vehicle", "vehicles"))
                         }
                     }
                 }
-                .navigationTitle("Location coverage").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle("Vehicles not on the map").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showGaps = false } } }
             }
         }
@@ -1272,12 +1273,12 @@ struct CountyZIPDrill: View {
         } else {
             List {
                 if failed || geometryFailed {
-                    Text("Couldn’t finish reading area activity.")
+                    Text("We couldn't load this area.")
                     Button("Try again") { retryRevision += 1 }
                 } else if selectedZIPComplete(zip) && displayedProjection == projectionKey {
-                    Text("No matching location evidence for these filters.")
+                    Text("No vehicles here with these filters.")
                 } else {
-                    ProgressView("Reading area activity…")
+                    ProgressView("Loading this area…")
                 }
             }
             .navigationTitle("Area activity").navigationBarTitleDisplayMode(.inline)
@@ -1310,8 +1311,8 @@ struct CountyZIPDrill: View {
                 Button { showDates = true } label: { Label(period == .all ? "All time" : period.displayLabel, systemImage: "calendar") }
             }
             Section {
-                Button { showInfo = true } label: { Label("Legend and sources", systemImage: "map") }
-                Button { showGaps = true } label: { Label("Location coverage", systemImage: "info.circle") }
+                Button { showInfo = true } label: { Label("About this map", systemImage: "map") }
+                Button { showGaps = true } label: { Label("Vehicles not on the map", systemImage: "info.circle") }
             }
             if let zip = selectedZIP {
                 Button("Seller listings in ZIP \(zip)", systemImage: "car.2") { showListings(zip) }
@@ -1341,10 +1342,10 @@ struct CountyZIPDrill: View {
 
     private var scopeTitle: String {
         if let zip = selectedZIP { return "ZIP \(zip) · \(zipCount)" }
-        if scale.needsPreciseEvidence { return "\(scale.rawValue) · current presence unknown" }
+        if scale.needsPreciseEvidence { return "Zoom out to see vehicles by ZIP" }
         if readCounties.isEmpty { return "Select a ZIP on the map" }
-        if hasAreaTotal { return "\(NukeDisplay.count(visibleVehicles, "ZIP match", "ZIP matches")) in view" }
-        return failed || geometryFailed ? "Area total unavailable" : "Reading map evidence…"
+        if hasAreaTotal { return "\(NukeDisplay.count(visibleVehicles, "vehicle", "vehicles")) in view" }
+        return failed || geometryFailed ? "We couldn't count this area" : "Loading…"
     }
 
     private var scopeSubtitle: String {
@@ -1355,7 +1356,7 @@ struct CountyZIPDrill: View {
 
     private var mapLegend: some View {
         VStack(alignment: .leading) {
-            Text("Vehicles by reported ZIP").font(.subheadline.weight(.semibold))
+            Text("Vehicles per ZIP").font(.subheadline.weight(.semibold))
             HStack(spacing: 10) {
                 ForEach(Array(ZIPMapPalette.labels.enumerated()), id: \.offset) { bin, title in
                     Label {
@@ -1401,7 +1402,7 @@ struct CountyZIPDrill: View {
     private func searchZIP() {
         guard let zip = CountyLocationRow.zip(query) else { searchIssue = nil; return }
         guard let fips = CountyEvidenceSummary.zipCounties[zip] else {
-            searchIssue = "No geographic crosswalk recorded for ZIP \(zip)"; return
+            searchIssue = "We can't place ZIP \(zip) on the map."; return
         }
         searchIssue = nil
         selectedZIP = zip
@@ -1555,18 +1556,19 @@ struct MapDateWindowPicker: View {
                                                       end: calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: max(start, end))))
                         dismiss()
                     }.disabled(end < start)
-                } header: { Text("Any time interval") }
+                } header: { Text("Dates") }
                 if clock == .auctionClose, let earliest, let latest {
-                    Section("Matched auction close dates · UTC") {
+                    Section("Auction closes here (UTC)") {
                         Text("\(AuctionLocationClock.label(earliest)) – \(AuctionLocationClock.label(latest))")
-                        Text("Filters the close date of the auction matched to each location source. A close does not establish a sale.")
+                        Text("This filters by the day an auction closed. A closed auction isn't always a sale.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 Section {
-                    Text(clock == .sellerPosted ? "Dates follow the seller’s posting date in UTC. All time includes listings without a recorded posting date."
-                         : undatedRecords.map { "\($0.formatted()) location records have no matched auction close date. All time includes them." }
-                           ?? "All time includes vehicles without a matched auction close date.")
+                    Text(clock == .sellerPosted ? "These are the days sellers posted their listings (UTC). All time includes listings with no date."
+                         : undatedRecords.map { NukeDisplay.count($0, "record here has no auction date. All time includes it.",
+                                                                    "records here have no auction date. All time includes them.") }
+                           ?? "All time includes vehicles with no auction date.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -1767,69 +1769,71 @@ struct ZIPActivityView: View {
                             Text("ZIP area").font(.caption2).foregroundStyle(.secondary)
                         }
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Census 2020 ZIP area outline for \(group.id)")
+                        .accessibilityLabel("Outline of ZIP \(group.id)")
                     }
                 }
-                Text("\(selectedMake ?? "All makes") · historical location cohort").font(.subheadline).foregroundStyle(.secondary)
-                Text(window == .all ? "Time filter: All time" : "\(window.label) · auction closes, UTC").font(.subheadline.weight(.medium))
-                Text("Captured records · historical coverage incomplete").font(.caption).foregroundStyle(.secondary)
+                Text(selectedMake ?? "All makes").font(.subheadline).foregroundStyle(.secondary)
+                Text(window == .all ? "All time" : "Auctions closed \(window.label) (UTC)").font(.subheadline.weight(.medium))
+                Text("Not every vehicle or sale is here.").font(.caption).foregroundStyle(.secondary)
                 Text(auctionSpan).font(.caption).foregroundStyle(.secondary)
-                if !complete { Text("Area loading · counts are provisional").font(.caption).foregroundStyle(.secondary) }
+                if !complete { Text("Still loading. These numbers can change.").font(.caption).foregroundStyle(.secondary) }
                 HStack(spacing: 0) {
                     metric(group.vehicles.count.formatted(), "Vehicles")
                     metric(loading || failed ? "—" : (fold?.sellers.count ?? 0).formatted(), "BaT sellers")
-                    metric(loading || failed ? "—" : (fold?.listingCount ?? 0).formatted(), "Matched listings")
+                    metric(loading || failed ? "—" : (fold?.listingCount ?? 0).formatted(), "Listings")
                 }.padding(.top, 8)
             }
             if let fold {
-                activityCard("Platforms represented") {
+                activityCard("Where they were listed") {
                     ForEach(fold.sources) { source in
                         HStack {
                             Text(platformName(source.label)).font(.subheadline.weight(.medium))
                             Spacer()
-                            Text("\(source.count.formatted()) vehicles").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(NukeDisplay.count(source.count, "vehicle", "vehicles")).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
-                    Text("Captured coverage for this cohort. Dates refer to the matching source auction close, not intake or sale confirmation. A vehicle may appear on several platforms.")
+                    Text("A vehicle can be on more than one site. Dates are when an auction closed, not proof of a sale.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                activityCard("Leading Bring a Trailer sellers") {
-                    if fold.sellers.isEmpty {
-                        Text(loading ? "Reading seller relationships…" : failed ? "Seller records unavailable." : "No sellers linked to these location records.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Chart(Array(fold.sellers.prefix(5))) { seller in
-                            BarMark(x: .value("Represented listings", seller.listings.count), y: .value("Seller", seller.name))
-                                .foregroundStyle(.blue.opacity(0.65))
-                                .annotation(position: .trailing) { Text(seller.listings.count.formatted()).font(.caption.monospacedDigit()) }
+                if Config.enableAuctionPeople {
+                    activityCard("Top Bring a Trailer sellers") {
+                        if fold.sellers.isEmpty {
+                            Text(loading ? "Loading sellers…" : failed ? "We couldn't load the sellers." : "No sellers we can match here.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Chart(Array(fold.sellers.prefix(5))) { seller in
+                                BarMark(x: .value("Listings", seller.listings.count), y: .value("Seller", seller.name))
+                                    .foregroundStyle(.blue.opacity(0.65))
+                                    .annotation(position: .trailing) { Text(seller.listings.count.formatted()).font(.caption.monospacedDigit()) }
+                            }
+                            .chartXAxis(.hidden)
+                            .frame(height: CGFloat(min(fold.sellers.count, 5)) * 32 + 8)
                         }
-                        .chartXAxis(.hidden)
-                        .frame(height: CGFloat(min(fold.sellers.count, 5)) * 32 + 8)
-                    }
-                    if !fold.sellers.isEmpty {
-                      NavigationLink("Seller activity and profiles") {
-                        List {
-                            ForEach(fold.sellers) { seller in
-                                NavigationLink {
-                                    MarketSellerView(handle: seller.name, area: group.id, areaListings: seller.listings.count)
-                                } label: {
-                                    LabeledContent(seller.name, value: "\(seller.listings.count.formatted()) in ZIP")
+                        if !fold.sellers.isEmpty {
+                          NavigationLink("All sellers") {
+                            List {
+                                ForEach(fold.sellers) { seller in
+                                    NavigationLink {
+                                        MarketSellerView(handle: seller.name, area: group.id, areaListings: seller.listings.count)
+                                    } label: {
+                                        LabeledContent(seller.name, value: "\(seller.listings.count.formatted()) in ZIP")
+                                    }
                                 }
                             }
+                            .navigationTitle("ZIP \(group.id) sellers")
+                          }
                         }
-                        .navigationTitle("ZIP \(group.id) sellers")
-                      }
-                    }
-                    if !loading && !failed {
-                      Text("\(fold.listingCount) source-matched listings across \(fold.linkedVehicleCount) of \(group.vehicles.count) vehicles. Counts measure represented listings, not completed sales or revenue.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if !loading && !failed && fold.ambiguousSellerCount > 0 {
-                        Text("\(fold.ambiguousSellerCount) source episodes have missing or conflicting seller identity.")
+                        if !loading && !failed {
+                          Text("\(NukeDisplay.count(fold.listingCount, "listing", "listings")) for \(fold.linkedVehicleCount) of \(NukeDisplay.count(group.vehicles.count, "vehicle", "vehicles")). A listing isn't always a sale.")
                             .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if !loading && !failed && fold.ambiguousSellerCount > 0 {
+                            Text("\(NukeDisplay.count(fold.ambiguousSellerCount, "listing", "listings")) left out: no clear seller.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
-                activityCard("Vehicle mix") {
+                activityCard("Makes") {
                     Chart(Array(fold.makes.prefix(6))) { item in
                         BarMark(x: .value("Vehicles", item.count), y: .value("Make", item.label))
                             .foregroundStyle(.teal.opacity(0.65))
@@ -1849,30 +1853,30 @@ struct ZIPActivityView: View {
             activityCard("Linked businesses") {
                 let visible = publicBusinessLinks
                 if visible.isEmpty {
-                    Text(loading ? "Reading business relationships…" : failed ? "Business records unavailable." : "No public businesses are linked to these vehicles.")
+                    Text(loading ? "Loading businesses…" : failed ? "We couldn't load the businesses." : "No businesses linked to these vehicles.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(visible) { business in
                     VStack(alignment: .leading, spacing: 5) {
                         Text(business.business_name ?? "Public business").font(.subheadline.weight(.semibold))
                         if let type = business.business_type { Text(type.replacingOccurrences(of: "_", with: " ")).font(.caption) }
-                        Text(CountyLocationRow.zip(business.zip_code) == group.id ? "Recorded address in this ZIP"
-                             : business.zip_code == nil ? "Business ZIP unrecorded" : "Business address is in another ZIP")
+                        Text(CountyLocationRow.zip(business.zip_code) == group.id ? "In this ZIP"
+                             : business.zip_code == nil ? "ZIP unrecorded" : "In another ZIP")
                             .font(.caption).foregroundStyle(.secondary)
-                        Text("\(Set(businesses.filter { $0.organizations?.id == business.id }.map(\.vehicle_id)).count) linked vehicles in this cohort")
+                        Text("Linked to \(NukeDisplay.count(Set(businesses.filter { $0.organizations?.id == business.id }.map(\.vehicle_id)).count, "vehicle", "vehicles")) here")
                             .font(.caption).foregroundStyle(.secondary)
                         if let raw = business.source_url, let url = URL(string: raw),
                            ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
-                            Link("Business source", destination: url)
+                            Link("Open the source", destination: url)
                         }
                     }
                 }
-                Text("Business addresses are recorded separately from vehicle locations. These links may describe historical work.")
+                Text("They may have worked on a vehicle years ago. The address is the business's, not the vehicle's.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if loading { HStack { ProgressView(); Text("Reading seller and business evidence").font(.caption) } }
-            if failed { Button("Seller / business records couldn't load · Retry") { Task { await load() } } }
-            NavigationLink { CountyZIPVehicles(group: group) } label: { Label("Inspect all \(group.vehicles.count) vehicles", systemImage: "doc.text.magnifyingglass") }
+            if loading { HStack { ProgressView(); Text("Loading sellers and businesses…").font(.caption) } }
+            if failed { Button("We couldn't load sellers and businesses. Try again") { Task { await load() } } }
+            NavigationLink { CountyZIPVehicles(group: group) } label: { Label("See \(NukeDisplay.count(group.vehicles.count, "vehicle", "vehicles"))", systemImage: "doc.text.magnifyingglass") }
           }.padding(16)
         }
         .background(Color(.systemGroupedBackground))
@@ -1901,9 +1905,8 @@ struct ZIPActivityView: View {
         let span: String
         if let first = coverage.first, let last = coverage.last {
             span = "Auction closes: \(AuctionLocationClock.label(first)) – \(AuctionLocationClock.label(last)) · UTC"
-        } else { span = "Auction close dates unknown" }
-        return span + "\n\(coverage.datedVehicles) of \(group.vehicles.count) vehicles have matched auction dates"
-            + (coverage.undatedVehicles > 0 ? " · \(coverage.undatedVehicles) undated" : "")
+        } else { span = "No auction dates yet" }
+        return span + "\nAuction dates for \(coverage.datedVehicles) of \(NukeDisplay.count(group.vehicles.count, "vehicle", "vehicles"))"
     }
 
     private var observationIDs: [UUID] { group.vehicles.flatMap { $0.observations.map(\.id) }.sorted { $0.uuidString < $1.uuidString } }
@@ -2124,7 +2127,7 @@ struct MarketSellerView: View {
     private var live: [MarketSellerAuction] { auctions.filter(\.isCapturedLive) }
     private var makes: [(name: String, count: Int)] {
         let vehicles = Dictionary(grouping: auctions, by: \.vehicle_id).values.compactMap(\.first)
-        return Dictionary(grouping: vehicles, by: { $0.vehicles.make ?? "Unclassified" })
+        return Dictionary(grouping: vehicles, by: { $0.vehicles.make ?? "Make unrecorded" })
             .map { (name: $0.key, count: $0.value.count) }
             .sorted { $0.count == $1.count ? $0.name < $1.name : $0.count > $1.count }
     }
@@ -2135,36 +2138,36 @@ struct MarketSellerView: View {
                 Text(handle).font(.title.bold())
                 Text("Bring a Trailer account").foregroundStyle(.secondary)
                 if let area, let areaListings {
-                    Text("\(areaListings) captured listings connect this account to ZIP \(area). Its full captured history is shown below, not just this ZIP.")
+                    Text("\(NukeDisplay.count(areaListings, "listing ties", "listings tie")) this seller to ZIP \(area). Below is everything we have for them, not just this ZIP.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             SellerMarketProfileSections(handle: handle, areaListings: areaListings, area: area)
-            if loading { ProgressView("Reading captured seller history") }
-            if failed { Button("Seller history couldn't load · Retry") { Task { await load() } } }
+            if loading { ProgressView("Loading this seller's auctions…") }
+            if failed { Button("We couldn't load this seller's auctions. Try again") { Task { await load() } } }
             if !loading && !failed {
-                Section("Participation") {
+                Section("On Bring a Trailer") {
                     Text(((auctions.isEmpty ? [] : ["Seller"]) + roles).joined(separator: " · ")).font(.headline)
                     if participationFailed {
-                        Button("Participation evidence couldn't load · Retry") { Task { await load() } }
+                        Button("We couldn't load this part. Try again") { Task { await load() } }
                     }
-                    Text("Roles observed in captured public source records. An unobserved role is unknown, not absent.")
+                    Text("From public auction pages. We may not have seen everything they do.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Selling activity") {
-                    LabeledContent("Captured auctions", value: auctions.count.formatted())
-                    LabeledContent("Reported sold results", value: sold.formatted())
-                    LabeledContent("Reported no-sale results", value: noSale.formatted())
-                    LabeledContent("Closed results unresolved", value: (closed.count - sold - noSale).formatted())
-                    LabeledContent("Auction dates unknown", value: auctions.filter { $0.ends == nil }.count.formatted())
+                    LabeledContent("Auctions", value: auctions.count.formatted())
+                    LabeledContent("Sold", value: sold.formatted())
+                    LabeledContent("Not sold", value: noSale.formatted())
+                    LabeledContent("Result not known", value: (closed.count - sold - noSale).formatted())
+                    LabeledContent("No date", value: auctions.filter { $0.ends == nil }.count.formatted())
                     if let first = closed.compactMap(\.ends).min(), let last = closed.compactMap(\.ends).max() {
                         Text("\(AuctionLocationClock.label(first)) – \(AuctionLocationClock.label(last)) · UTC")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Section("Captured live auctions") {
+                Section("Live auctions") {
                     if live.isEmpty {
-                        Text("No currently live auction is confirmed by these captures. This does not establish that the seller has none on the source.")
+                        Text("We don't know of a live auction from this seller right now. They may have one we haven't seen.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     ForEach(live) { auction in
@@ -2177,18 +2180,18 @@ struct MarketSellerView: View {
                                     Text("Ends \(ends.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
                                 }
                                 if let raw = auction.scraped_at, let day = AuctionLocationClock.day(raw) {
-                                    Text("Source checked \(AuctionLocationClock.label(day))").font(.caption).foregroundStyle(.secondary)
+                                    Text("Last checked \(AuctionLocationClock.label(day))").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }
                     }
                 }
-                Section("Recorded vehicle mix") {
+                Section("Makes they sell") {
                     Chart(makes, id: \.name) { item in
                         BarMark(x: .value("Vehicles", item.count), y: .value("Make", item.name))
                             .annotation(position: .trailing) { Text(item.count.formatted()).font(.caption) }
                     }.frame(height: CGFloat(makes.count) * 28 + 16)
-                    Text("Distinct captured vehicles, using their current recorded make. This is specialization evidence, not a price or performance benchmark.")
+                    Text("Each vehicle counts once.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -2200,13 +2203,14 @@ struct MarketSellerView: View {
                         }
                     }
                 }
-                DisclosureGroup("Source evidence") {
+                DisclosureGroup("Bring a Trailer page") {
                     if let escaped = handle.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
                        let url = URL(string: "https://bringatrailer.com/member/\(escaped)/") {
-                        Link("Open publisher profile", destination: url)
+                        Link("Open their Bring a Trailer page", destination: url)
                     }
                 }
-                Text("Captured public history · All time. Source coverage is incomplete. \(conflicts) conflicting episodes and \(unkeyed) unkeyed rows are withheld. Relative ZIP, county and national performance has not been established.")
+                Text("This isn't everything they've sold."
+                     + (conflicts + unkeyed > 0 ? " We left out \(NukeDisplay.count(conflicts + unkeyed, "auction", "auctions")) because our records of them aren't clear." : ""))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -2263,7 +2267,7 @@ struct MarketSellerView: View {
             async let buying = hasPublicActivity(table: "bat_listings", actor: "buyer_username", kind: "sold")
             let activity = try await (bidding, discussion, buying)
             try Task.checkCancellation()
-            roles = [(activity.0, "Bidder"), (activity.1, "Commentator"), (activity.2, "Published winning buyer")]
+            roles = [(activity.0, "Bidder"), (activity.1, "Commenter"), (activity.2, "Buyer")]
                 .filter(\.0).map(\.1)
         } catch {
             guard !Task.isCancelled else { return }
@@ -2295,7 +2299,7 @@ struct MapVehicleContext {
     let cohortVehicleCount: Int
     let make: String?
     let makeVehicleCount: Int
-    let zip: String
+    let zip: String?
     let observationCount: Int
     let sources: [String]
     let firstDate: Date?
@@ -2311,7 +2315,7 @@ struct MapVehicleContext {
             guard let name = evidence.vehicle.make?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return false }
             return $0.vehicle.make?.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(name) == .orderedSame
         }.count
-        zip = group.label
+        zip = group.isZIP ? group.label : nil
         observationCount = evidence.observations.count
         sources = Set(evidence.observations.compactMap(\.source_platform)).sorted()
         firstDate = evidence.observations.compactMap(\.observedDate).min()
@@ -2328,7 +2332,7 @@ struct CountyZIPVehicles: View {
     var body: some View {
         List {
             Section {
-                Text("\(group.vehicles.count.formatted()) vehicles seen here in the past")
+                Text("\(NukeDisplay.count(group.vehicles.count, "vehicle", "vehicles")) seen here in the past")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if !group.isZIP {
                     Text("We know the county for these, but not the exact ZIP code.")
@@ -2347,31 +2351,23 @@ struct CountyZIPVehicles: View {
                                         year: evidence.vehicle.year, make: evidence.vehicle.make, model: evidence.vehicle.model,
                                         detail: evidence.observations.first?.auctionClock.date
                                             .map { "Auction close: \(AuctionLocationClock.label($0)) · UTC" }
-                                            ?? "Auction close date unknown",
+                                            ?? "No auction date",
                                         vehicleId: evidence.id.uuidString)
                     }
-                    DisclosureGroup("Location evidence · \(evidence.observations.count)") {
+                    DisclosureGroup("Where it was seen · \(evidence.observations.count)") {
                         ForEach(evidence.observations) { row in
                             VStack(alignment: .leading, spacing: 5) {
                                 Text([row.source_platform, row.city, row.postal_code].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.subheadline)
-                                if let date = row.auctionClock.date {
-                                    Text("Auction close: \(AuctionLocationClock.label(date)) · UTC")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Text(row.auctionClock.note).font(.caption).foregroundStyle(.secondary)
-                                Text("\(row.auctionClock.evidenceIDs.count) matching auction records")
+                                Text(row.auctionClock.date.map { "Auction close: \(AuctionLocationClock.label($0)) · UTC" } ?? row.auctionClock.note)
                                     .font(.caption).foregroundStyle(.secondary)
                                 if let date = row.observedDate {
-                                    Text("Location recorded: \(date.formatted(date: .abbreviated, time: .shortened))")
+                                    Text("We recorded this \(date.formatted(date: .abbreviated, time: .shortened))")
                                         .font(.caption).foregroundStyle(.secondary)
-                                }
-                                if let precision = row.precision {
-                                    Text("Location precision: \(precision)").font(.caption).foregroundStyle(.secondary)
                                 }
                                 if let raw = row.source_url, let url = URL(string: raw),
                                    ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
-                                    Link("Open location source", destination: url).font(.subheadline)
+                                    Link("Open the source", destination: url).font(.subheadline)
                                 }
                             }.padding(.vertical, 4)
                         }
@@ -2639,9 +2635,10 @@ struct CountyChoropleth: UIViewRepresentable {
             view.displayPriority = .defaultLow
             view.collisionMode = .rectangle
             view.layer.cornerRadius = 5; view.clipsToBounds = true
+            let count = parent.counts[area.zip, default: 0]
             view.accessibilityLabel = parent.listingGeography
-                ? "\(area.zip), \(parent.counts[area.zip, default: 0]) listed vehicles"
-                : "ZIP \(area.zip), \(parent.counts[area.zip, default: 0]) vehicles with location evidence"
+                ? "\(area.zip), " + NukeDisplay.count(count, "listed vehicle", "listed vehicles")
+                : "ZIP \(area.zip), " + NukeDisplay.count(count, "vehicle", "vehicles")
             return view
         }
 

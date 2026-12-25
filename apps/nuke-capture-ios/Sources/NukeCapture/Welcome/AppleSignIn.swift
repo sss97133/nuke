@@ -6,6 +6,7 @@
 
 import AuthenticationServices
 import Foundation
+import Supabase
 
 enum AppleSignIn {
     /// Configure the button's request; returns the raw nonce to hand back to `complete`.
@@ -23,6 +24,7 @@ enum AppleSignIn {
     /// nil when they simply dismissed Apple's sheet (not a failure worth a message).
     static func friendlyMessage(for error: Error) -> String? {
         if let authError = error as? ASAuthorizationError, authError.code == .canceled { return nil }
+        if (error as? AuthError)?.errorCode == .userBanned { return AccountFailure.text(error) }
         if let urlError = error as? URLError {
             switch urlError.code {
             case .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost, .dataNotAllowed:

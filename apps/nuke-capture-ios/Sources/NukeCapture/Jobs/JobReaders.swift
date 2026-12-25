@@ -94,8 +94,13 @@ enum JobReaders {
         }
     }
 
+    /// A contact request is answered in Messages, so it waits here only while Messages is shown.
     static func signatures() async -> JobLoad<SignatureQueue> {
-        await call(signatureQueueName) { try await SupabaseService.client.rpc(signatureQueueName).execute().data }
+        let queue: JobLoad<SignatureQueue> = await call(signatureQueueName) {
+            try await SupabaseService.client.rpc(signatureQueueName).execute().data
+        }
+        guard !Config.enableMemberMessages, case .loaded(let all) = queue else { return queue }
+        return .loaded(all.without(kind: "contact_request"))
     }
 
     // MARK: Sign steps (explicit; called only from a confirm button)

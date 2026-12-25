@@ -138,11 +138,13 @@ struct VehicleStatementContent: View {
     }
 
     @ViewBuilder private func contact(_ s: JobStatement) -> some View {
-        Section {
-            ContactViaNukeRow(block: s.contact, recipientName: s.shop?.name ?? "The people on this job",
-                              contextLabel: s.workOrders.first?.displayTitle)
-        } footer: {
-            Text(ContactViaNukeRow.footer(s.contact))
+        if Config.enableMemberMessages {
+            Section {
+                ContactViaNukeRow(block: s.contact, recipientName: s.shop?.name ?? "The people on this job",
+                                  contextLabel: s.workOrders.first?.displayTitle)
+            } footer: {
+                Text(ContactViaNukeRow.footer(s.contact))
+            }
         }
     }
 }

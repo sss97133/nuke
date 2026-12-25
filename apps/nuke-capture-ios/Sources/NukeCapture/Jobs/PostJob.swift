@@ -343,5 +343,5 @@ enum PostJobCopy {
         return ReadFailure.text(error)
     }
 
-    static let vehicleRefusal = "You can post a job only for a vehicle you own, added, or have access to. For someone else's vehicle, order an inspection instead."
+    static let vehicleRefusal = "You can post a job only for a vehicle you own, added, or have access to."
 }

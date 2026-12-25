@@ -669,7 +669,7 @@ struct SignatureItem: Decodable, Equatable, Identifiable {
 struct SignatureQueue: Decodable, Equatable {
     struct Coverage: Decodable, Equatable {
         let returned: Int?
-        let total: Int?
+        var total: Int?
         let limit: Int?
         let kinds: [String]
         let kindsNotYetAvailable: [String]
@@ -692,8 +692,17 @@ struct SignatureQueue: Decodable, Equatable {
     var items: [SignatureItem]
     let viewer: JobViewer?
     let asOf: String?
-    let coverage: Coverage?
+    var coverage: Coverage?
     let unreadableItems: Int
+
+    /// The queue with one kind of item left out, of the rows and of the stated total.
+    func without(kind: String) -> SignatureQueue {
+        var rest = self
+        rest.items.removeAll { $0.kind == kind }
+        let left = items.count - rest.items.count
+        if let total = coverage?.total { rest.coverage?.total = total - left }
+        return rest
+    }
 
     enum CodingKeys: String, CodingKey {
         case items, viewer, coverage

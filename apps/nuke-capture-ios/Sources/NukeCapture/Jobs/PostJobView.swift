@@ -109,7 +109,7 @@ struct PostJobView: View {
                 Text(visibility == .open ? "Technicians near you will be able to see it." : "It won't be listed.")
             }
             if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
-            if notYours {
+            if notYours, VehicleScreenRules.inspectorsTakeOrders {
                 NavigationLink { WorkPlanEstimateView(vehicleId: vehicleId) } label: {
                     Label("Order an inspection instead", systemImage: "magnifyingglass")
                 }

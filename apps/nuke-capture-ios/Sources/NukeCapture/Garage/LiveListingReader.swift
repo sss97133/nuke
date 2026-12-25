@@ -284,6 +284,7 @@ enum LiveListingReader {
 
     /// Owner-only similar-lot matcher. A failure leaves the list empty so the live card still loads.
     private static func loadInMarket(vehicleIds: [String]) async -> [String: [InMarketBuyers.Row]] {
+        guard Config.enableAuctionPeople else { return [:] }
         struct Params: Encodable {
             let p_vehicle_id: String
             let p_limit: Int
@@ -302,7 +303,9 @@ enum LiveListingReader {
         return out
     }
 
+    /// Read for the possible buyers only.
     private static func loadComments(eventIds: [String], urls: [String]) async throws -> [PossibleBuyers.Comment] {
+        guard Config.enableAuctionPeople else { return [] }
         var byId: [String: PossibleBuyers.Comment] = [:]
         func absorb(_ rows: [CommentRow]) {
             for row in rows {
