@@ -19,7 +19,7 @@ const Support: React.FC = () => {
         <Text role="entity" as="h2" dense>Get back into your account</Text>
         <Text role="body" as="p">The same account opens both apps.</Text>
         <ul>
-          <li><Text role="body">If you signed in with Apple, Google or GitHub, use the same button again. There is no password to reset.</Text></li>
+          <li><Text role="body">If you signed in with Apple, use the Apple button again. Google and GitHub sign-in is on nuke.ag only. None of these has a password to reset.</Text></li>
           <li><Text role="body">If you signed in with an email and a password, choose “Forgot password?” on the <Link to="/login">sign-in page</Link>. Open the link in the email within 24 hours and choose a new password. Then sign in with it in the app.</Text></li>
           <li><Text role="body">If no email comes, write to <SupportMail />.</Text></li>
         </ul>
@@ -30,7 +30,7 @@ const Support: React.FC = () => {
           <li><Text role="body">In L'Officiel St Barth: open Plans, tap Account at the bottom, then Delete account.</Text></li>
           <li><Text role="body">If you can't get into the app, write to <SupportMail /> from the email address on the account and ask us to delete it.</Text></li>
         </ul>
-        <Text role="body" as="p">Deleting your account in one app closes it in both, and it can't be undone. Your public profile is cleared at once and your sign-in is closed within about 15 minutes.</Text>
+        <Text role="body" as="p">Deleting your account in one app closes it in both, and it can't be undone. Your name, picture, city and bio are cleared at once and your sign-in is closed within about 15 minutes.</Text>
         <Text role="body" as="p">What you already sent stays: photos, car records and requests. To ask for something to be removed, write to <SupportMail />.</Text>
         <Text role="body" as="p">If you never signed in, there is no account to delete.</Text>
       </section>
