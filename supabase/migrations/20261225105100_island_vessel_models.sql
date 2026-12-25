@@ -58,7 +58,7 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
 AS $$
-DECLARE n int; v_bad int;
+DECLARE n int; n_heading int; v_bad int;
 BEGIN
   IF p IS NULL OR jsonb_typeof(p) <> 'array' THEN
     RAISE EXCEPTION 'island_land_vessel_positions: expects an array' USING ERRCODE = '22023';
@@ -84,10 +84,15 @@ BEGIN
                       ORDER BY e.last_heard DESC LIMIT 1) m
   ON CONFLICT (vessel_id, seen) DO NOTHING;
   GET DIAGNOSTICS n = ROW_COUNT;
-  RETURN jsonb_build_object('positions_inserted', n, 'positions_seen', jsonb_array_length(p));
+  -- fixes landed before the heading was kept: a repeat read of the same fix fills it, and never changes one that is there
+  UPDATE island.vessel_position c SET heading = x.heading
+  FROM jsonb_to_recordset(p) AS x(mmsi int, seen timestamptz, heading numeric), island.vessel_mmsi m
+  WHERE x.heading IS NOT NULL AND m.mmsi = x.mmsi AND c.vessel_id = m.vessel_id AND c.mmsi = x.mmsi AND c.seen = x.seen AND c.heading IS NULL;
+  GET DIAGNOSTICS n_heading = ROW_COUNT;
+  RETURN jsonb_build_object('positions_inserted', n, 'headings_filled', n_heading, 'positions_seen', jsonb_array_length(p));
 END
 $$;
-COMMENT ON FUNCTION public.island_land_vessel_positions(jsonb) IS 'Sanctioned writer for island.vessel_position (and island.vessel_source credits). p = [{mmsi, seen, lat, lon, speed_kn, nav_status, destination, source, credit, method, document_id, heading}]. Insert only on (vessel, seen). service_role only.';
+COMMENT ON FUNCTION public.island_land_vessel_positions(jsonb) IS 'Sanctioned writer for island.vessel_position (and island.vessel_source credits). p = [{mmsi, seen, lat, lon, speed_kn, nav_status, destination, source, credit, method, document_id, heading}]. Insert only on (vessel, seen), except that a fix without a heading takes it from a repeat read. service_role only.';
 
 CREATE FUNCTION public.island_land_vessel_models(p jsonb)
 RETURNS jsonb

@@ -49,6 +49,12 @@ BEGIN
   ASSERT r.heading = 94.5 AND r.model_plan_length_m = 52.3 AND r.model_pin_url = 'https://x.test/p.png', 'columns';
   ASSERT (SELECT heading IS NULL FROM public.v_island_vessel WHERE name = 'NONE'), 'silence is null';
 
+  -- a repeat read fills a missing heading and never changes one that is there
+  j := public.island_land_vessel_positions((SELECT jsonb_agg(jsonb_build_object('mmsi', m, 'seen', now() - interval '1 hour', 'lat', 17.9,
+    'lon', -62.86, 'method', 'poll', 'document_id', d, 'heading', 10)) FROM generate_series(1, 2) m));
+  ASSERT j = '{"positions_inserted": 0, "headings_filled": 1, "positions_seen": 2}', 'fill: ' || j;
+  ASSERT (SELECT array_agg(heading ORDER BY name) FROM public.v_island_vessel WHERE name IN ('FITS', 'TOO LONG')) = '{94.5,10}', 'filled once';
+
   -- a better model replaces it, and the same one again writes nothing
   FOR i IN 1..2 LOOP
     j := public.island_land_vessel_models(jsonb_build_array(jsonb_build_object('vessel_key', 'imo:9074729', 'model_url', 'https://x.test/b.usdz',
