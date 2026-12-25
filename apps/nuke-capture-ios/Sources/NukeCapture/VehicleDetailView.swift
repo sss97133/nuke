@@ -2229,7 +2229,7 @@ struct VehicleDetailView: View {
     private var pulseSignals: [PulseSignal] {
         var out: [PulseSignal] = []
         if let e = engagement {
-            if e.comment_count > 0 {
+            if Config.enableMemberMessages, e.comment_count > 0 {
                 out.append(.init(kind: .weighedIn, text: "\(e.comment_count)"))
             }
             if e.following_count > 0 {
@@ -2410,7 +2410,7 @@ struct VehicleDetailView: View {
     private var recordActionsMenu: some View {
         Menu {
             followButton
-            discussionButton
+            if Config.enableMemberMessages { discussionButton }
             workAndLaborShortcut
             Divider()
             saveButton
@@ -2426,7 +2426,7 @@ struct VehicleDetailView: View {
             GlassEffectContainer {
                 HStack(spacing: 0) {
                     followButton.frame(maxWidth: .infinity, minHeight: 44)
-                    discussionButton.frame(maxWidth: .infinity, minHeight: 44)
+                    if Config.enableMemberMessages { discussionButton.frame(maxWidth: .infinity, minHeight: 44) }
                     workAndLaborShortcut.frame(maxWidth: .infinity, minHeight: 44)
                     saveButton.frame(maxWidth: .infinity, minHeight: 44)
                     shareButton.frame(maxWidth: .infinity, minHeight: 44)
