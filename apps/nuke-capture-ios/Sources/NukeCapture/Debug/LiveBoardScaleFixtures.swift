@@ -13,7 +13,7 @@ enum LiveBoardScaleFixtures {
     static let scenario = "live-scale"
     /// Three Bring a Trailer lots beside five from two other houses (one of them also on Bring a Trailer's board).
     /// NUKE_FIXTURE_HOUSES=fail refuses the second read; =slow answers it after four seconds;
-    /// NUKE_FIXTURE_BAT=fail refuses the first.
+    /// =bad-id gives the £41,500 lot an id that is no vehicle's. NUKE_FIXTURE_BAT=fail refuses the first.
     static let twoHouses = "live-two-houses"
     private static let makes = ["PORSCHE", "FORD", "CHEVROLET", "BMW", "MERCEDES-BENZ", "TOYOTA", "FERRARI", "JAGUAR",
                                 "LAND ROVER", "DODGE", "ALFA ROMEO", "VOLKSWAGEN", "HONDA", "NISSAN", "CADILLAC"]
@@ -61,8 +61,9 @@ enum LiveBoardScaleFixtures {
              noReserve, url, "\(year) \(make) \(model)", house, currency]
         }
         let cc = "https://collectingcars.com/for-sale/fixture-", pc = "https://www.pcarmarket.com/auction/fixture-"
+        let first = ProcessInfo.processInfo.environment["NUKE_FIXTURE_HOUSES"] == "bad-id" ? "lot-1" : "00000000-0000-4000-9000-000000000001"
         let rows: [[Any]] = [
-            row("00000000-0000-4000-9000-000000000001", 1973, "Jaguar", "E-Type", 41_500, 0.05, false, cc + "1", "collecting-cars", "GBP"),
+            row(first, 1973, "Jaguar", "E-Type", 41_500, 0.05, false, cc + "1", "collecting-cars", "GBP"),
             row("00000000-0000-4000-9000-000000000002", 1989, "Porsche", "911", 62_000, 0.1, true, pc + "2", "pcarmarket", "USD"),
             row("00000000-0000-4000-9000-000000000003", 1991, "Lancia", "Delta", 38_250, 5, false, cc + "3", "collecting-cars", "eur"),
             row("00000000-0000-4000-9000-000000000004", 2004, "Porsche", "Boxster", NSNull(), 30, false, pc + "4", "pcarmarket", NSNull()),
