@@ -45,6 +45,8 @@ enum BoutiqueService {
         let boutique: String
         let total: Int
         let types: [(type: String, label: String, n: Int)]
+        /// False when the shelf leaves out pieces without a photo: the counts in `types` include those.
+        let counted: Bool
         let products: [BoutiqueProduct]
         let page: Int
         let instagram: BoutiqueInstagram?
@@ -86,7 +88,8 @@ enum BoutiqueService {
             if !posts.isEmpty { instagram = BoutiqueInstagram(handle: handle, posts: posts) }
         }
         return Page(boutique: (j["boutique"] as? String) ?? "Boutique",
-                    total: (j["total"] as? Int) ?? products.count, types: types, products: products,
+                    total: (j["total"] as? Int) ?? products.count, types: types,
+                    counted: j["total"] as? Int == j["countAll"] as? Int, products: products,
                     page: (j["page"] as? Int) ?? page, instagram: instagram)
     }
 }
@@ -102,6 +105,7 @@ struct BoutiqueSheet: View {
     @State private var total = 0
     @State private var everything = 0
     @State private var types: [(type: String, label: String, n: Int)] = []
+    @State private var counted = true
     @State private var products: [BoutiqueProduct] = []
     @State private var selectedType: String?
     @State private var page = 1
@@ -159,17 +163,17 @@ struct BoutiqueSheet: View {
             HStack(spacing: 8) {
                 chip("All", n: everything, active: selectedType == nil) { pick(nil) }
                 ForEach(chips, id: \.type) { t in
-                    chip(t.label, n: t.n, active: selectedType == t.type) { pick(t.type) }
+                    chip(t.label, n: counted ? t.n : nil, active: selectedType == t.type) { pick(t.type) }
                 }
             }
             .padding(.horizontal, 20).padding(.top, 10)
         }
     }
-    private func chip(_ label: String, n: Int, active: Bool, _ tap: @escaping () -> Void) -> some View {
+    private func chip(_ label: String, n: Int?, active: Bool, _ tap: @escaping () -> Void) -> some View {
         Button { Haptics.select(); tap() } label: {
             HStack(spacing: 5) {
                 Text(label).font(.avenir(12, .medium))
-                Text("\(n)").font(.avenir(9, .semibold)).foregroundStyle(active ? Color.roomBackground.opacity(0.7) : Color.roomInkFaint)
+                if let n { Text("\(n)").font(.avenir(9, .semibold)).foregroundStyle(active ? Color.roomBackground.opacity(0.7) : Color.roomInkFaint) }
             }
             .foregroundStyle(active ? Color.roomBackground : Color.roomInk)
             .padding(.horizontal, 12).padding(.vertical, 7)
@@ -323,7 +327,7 @@ struct BoutiqueSheet: View {
             }
             loadFailed = false
             boutique = result.boutique; total = result.total
-            if type == nil { everything = result.total }
+            if type == nil { everything = result.total; counted = result.counted }
             if types.isEmpty { types = result.types }
             if next == 1 { products = result.products; if let feed = result.instagram { ig = feed } } else { products += result.products }
             page = next; next += 1

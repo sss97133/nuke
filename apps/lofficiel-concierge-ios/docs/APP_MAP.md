@@ -163,7 +163,8 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid|boutique` opens a nav surf
 ### R3 — Boutique (`Boutique.swift` · `BoutiqueSheet`) — NATIVE storefront (L1)
 - **Trigger**: stockist "Browse the boutique" (bubbled to ReaderView, presented full-screen
   ZStack overlay). **Shows**: `THE BOUTIQUE · ST BARTH` + boutique name (Didot) + `N pieces`;
-  category chips w/ counts (selectable, the site's label, only for more than one item); paginated product grid (packshot on paper-white,
+  category chips (selectable, the site's label, only for more than one item; the count only where
+  the shelf shows every piece it counts); paginated product grid (packshot on paper-white,
   name, price). **Data**: `GET /api/mag/shop/<orgId>?page=N&type=<optional>`.
   A shelf without photos (a menu, a list of treatments) is a list instead: name, price, description, under the
   shelf's own sections, then "More" for rows without one; `N items`, not pieces; read to its end at once, so
