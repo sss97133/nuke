@@ -1035,3 +1035,31 @@ it('shows the current RX7 episode over its historical sold scalar and reads both
   expect(telemetry.every(request => request.url.searchParams.getAll('or').includes('(auction_event_id.is.null,canonical.not.is.null)'))).toBe(true);
   expect(functions).not.toHaveBeenCalled();
 });
+
+it('stops the minute reread once the lot is settled, and only then', async () => {
+  const url = 'https://bringatrailer.com/listing/settling-lot/';
+  let row: Record<string, unknown> = {}, commentStatus = 200;
+  const live = { source_platform: 'bat', source_url: url, event_type: 'auction', event_status: 'active', current_price: 15000,
+    ended_at: new Date(Date.now() + 90_000).toISOString(), updated_at: '2026-10-01T00:00:00Z', metadata: { comment_count: 3 } };
+  row = live;
+  reply = request => endpoint(request, 'vehicle_events', a) ? json([row])
+    : endpoint(request, 'auction_comments', a) ? json(commentStatus === 200 ? [] : { message: 'down' }, commentStatus) : undefined;
+  const minuteReads = () => requests.filter(r => endpoint(r, 'vehicle_events', a) && r.url.searchParams.get('source_url') === `eq.${url}`).length;
+  const minute = async () => { const before = minuteReads(); await act(async () => { await vi.advanceTimersByTimeAsync(60_000); }); return minuteReads() - before; };
+  await render();
+  expect(minuteReads()).toBeGreaterThan(0);
+  expect(await minute()).toBe(1);
+  expect(await minute()).toBe(1); // the deadline has passed, the result has not arrived
+  row = { ...live, event_status: 'ended' };
+  expect(await minute()).toBe(1);
+  expect(await minute()).toBe(1); // 'ended' is not a result
+  row = { ...live, event_status: 'sold', final_price: 16000, sold_at: new Date().toISOString() };
+  commentStatus = 400;
+  expect(await minute()).toBe(1);
+  commentStatus = 200;
+  expect(await minute()).toBe(1); // a failed comment read is retried
+  expect(current.auctionPulse).toMatchObject({ listing_status: 'sold', final_price: 16000 });
+  requests.length = 0;
+  for (let i = 0; i < 10; i++) await minute();
+  expect(requests).toEqual([]);
+});

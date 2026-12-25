@@ -92,19 +92,21 @@ export default function ProfileIdentity({ vehicleId, ...identity }: {
     if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(vehicleId)) return;
     let cancelled = false;
     let sequence = 0;
+    let failed = false;
     setAnswer(null);
     const refresh = async () => {
       const request = ++sequence;
       try {
         const { data, error } = await supabase.rpc('vehicle_identity_artwork', { p_vehicle_id: vehicleId });
-        if (!cancelled && request === sequence) setAnswer({ subject, data: error ? null : data });
-      } catch { if (!cancelled && request === sequence) setAnswer({ subject, data: null }); }
+        if (!cancelled && request === sequence) { failed = !!error; setAnswer({ subject, data: error ? null : data }); }
+      } catch { if (!cancelled && request === sequence) { failed = true; setAnswer({ subject, data: null }); } }
     };
     const foreground = () => { if (document.visibilityState !== 'hidden') void refresh(); };
     void refresh();
     window.addEventListener('focus', foreground);
     document.addEventListener('visibilitychange', foreground);
-    const timer = window.setInterval(foreground, 60_000);
+    // Artwork barely changes: returning to the tab rereads it, the clock only retries a failed read.
+    const timer = window.setInterval(() => { if (failed) foreground(); }, 60_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { auctionSourceUrlVariants, buildAuctionPulseForVehicle, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult, isAuctionPresentation } from './buildAuctionPulse';
+import { auctionSourceUrlVariants, buildAuctionPulseForVehicle, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult, isAuctionPresentation, isAuctionSettled } from './buildAuctionPulse';
 
 const listing = {
   id: 'event-1', source_platform: 'bat', source_url: 'https://bringatrailer.com/listing/synthetic-soft-close',
@@ -147,4 +147,20 @@ describe('exact source URL slash variants', () => {
   });
   it.each(['https://bringatrailer.com/listing/current?episode=other', 'https://bringatrailer.com/listing/current#other', 'https://bringatrailer.com/listing/current//'])('does not strip source-significant URL text: %s', value => expect(auctionSourceUrlVariants(value)).toEqual([value]));
   it.each(['invalid', '', 'javascript:alert(1)', 'https://user:pass@bringatrailer.com/listing/current'])('refuses invalid credentials/protocol: %s', value => expect(auctionSourceUrlVariants(value)).toEqual([]));
+});
+
+describe('isAuctionSettled', () => {
+  const now = Date.parse('2026-12-24T12:00:00Z');
+  it.each([
+    [{ listing_status: 'sold', end_date: '2017-09-22T00:00:00Z', sold_at: '2017-09-22T00:00:00Z' }, true],
+    [{ listing_status: 'sold', end_date: null }, true],
+    [{ listing_status: 'reserve_not_met', end_date: '2026-12-24T11:59:00Z' }, true],
+    [{ listing_status: 'active', end_date: '2026-12-22T00:00:00Z' }, true],
+    [{ listing_status: 'active', end_date: '2026-12-24T11:59:00Z' }, false],
+    [{ listing_status: 'ended', end_date: '2026-12-24T11:59:00Z' }, false],
+    [{ listing_status: 'sold', end_date: '2026-12-25T00:00:00Z' }, false],
+    [{ listing_status: 'active', end_date: null }, false],
+    [{ listing_status: 'bid-goes-on', end_date: null }, false],
+    [null, false],
+  ])('%o is %s', (pulse, settled) => { expect(isAuctionSettled(pulse, now)).toBe(settled); });
 });
