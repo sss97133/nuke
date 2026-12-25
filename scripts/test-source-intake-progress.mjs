@@ -13,6 +13,7 @@ import { captureLedgerFields } from '../supabase/functions/poll-listing-feeds/ca
 import * as collectingCars from '../supabase/functions/poll-listing-feeds/collectingCars.ts';
 import { selectCollectingCarsReplay } from '../supabase/functions/poll-listing-feeds/collectingCarsReplay.ts';
 import { splitByYear } from '../supabase/functions/poll-listing-feeds/yearFilter.ts';
+import * as failureMessage from '../supabase/functions/poll-listing-feeds/failureMessage.ts';
 import { fetchCraigslistFeed } from '../supabase/functions/poll-listing-feeds/feedFetch.ts';
 import { emptySearchHtml } from '../supabase/functions/poll-listing-feeds/fixtures/empty-search.ts';
 import { vehicleEventWriterFor } from '../supabase/functions/_shared/vehicleEventWrite.ts';
@@ -282,6 +283,7 @@ export function fixture(options = {}) {
       if (name === './collectingCarsHistory.ts') return ccHistory.exports;
       if (name === './collectingCarsReplay.ts') return { selectCollectingCarsReplay };
       if (name.endsWith('/yearFilter.ts')) return { splitByYear };
+      if (name.endsWith('/failureMessage.ts')) return failureMessage;
       if (name.endsWith('/firecrawlGate.ts')) return { firecrawlGate: () => ({ allow: async () => true, record: async () => {} }), ALLOWANCE_EXHAUSTED: 'allowance_deferred: test' };
       if (name.endsWith('/extractionMetrics.ts')) return metrics.exports;
       if (name.endsWith('/writeGuard.ts')) return { requireWriteAuth: async () => null, requireAdminOrService: async () => null };

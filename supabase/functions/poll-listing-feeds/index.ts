@@ -67,6 +67,7 @@ import { selectCollectingCarsReplay } from "./collectingCarsReplay.ts";
 import { prepareCollectingCarsHistory } from "./collectingCarsHistory.ts";
 // Native history preparation also admits bounded, explicitly configured retained discovery manifests.
 import { nextYield } from "./schedule.ts";
+import { ingestFailedMessage, parsedZeroMessage } from "./failureMessage.ts";
 import { pollPurplewave } from "./purplewave.ts";
 import { withScheduledLots } from "./scheduledLots.ts";
 import { pollMcCormick } from "./mccormick.ts";
@@ -628,6 +629,7 @@ export async function pollFirecrawlHtmlFeed(
   let urls: string[] = [];
   let htmlForCards: string | null = null;
   let blockNote = "";
+  let refusedRead: string | null = null;
   let confirmedEmptySearch = false;
   const dealer: DealerPlatform | null = isDealerPlatform(feed.source_slug) ? feed.source_slug : null;
   const nativeDealer = dealer !== null, dealerVersion = dealer && dealerParserVersion(dealer);
@@ -796,12 +798,12 @@ export async function pollFirecrawlHtmlFeed(
             blockNote = ` (blocked: ${scrape.blockedSignals.join(", ")})`;
           }
           if (!html && !markdown) {
-            fetchErrors.push(
-              `firecrawl: ${scrape.error || `HTTP ${scrape.httpStatus}, empty payload`}`
-            );
+            refusedRead = `firecrawl: ${scrape.error || `HTTP ${scrape.httpStatus}, empty payload`}`;
+            fetchErrors.push(refusedRead);
           }
         } catch (err: any) {
-          fetchErrors.push(`firecrawl: ${err?.message || String(err)}`);
+          refusedRead = `firecrawl: ${err?.message || String(err)}`;
+          fetchErrors.push(refusedRead);
         }
       } else {
         fetchErrors.push("firecrawl: FIRECRAWL_API_KEY missing");
@@ -901,7 +903,7 @@ export async function pollFirecrawlHtmlFeed(
   }
 
   if (urls.length === 0 && (!confirmedEmptySearch || blockNote)) {
-    return await failFeed(`parsed_zero${blockNote}`);
+    return await failFeed(parsedZeroMessage(blockNote, refusedRead));
   }
 
   console.log(
@@ -1253,7 +1255,7 @@ export async function pollFirecrawlHtmlFeed(
   if (["billing", "rate_limited", "blocked", "timeout"].includes(hold || "")) return await failFeed(`intake_backoff: ${hold}`);
   if (attempted > 0 && ingestErrors === attempted) {
     return await failFeed(
-      `ingest_failed: ${ingestErrors}/${attempted} ingest calls errored`
+      ingestFailedMessage(ingestErrors, attempted, actualAttempts.find(o => o.status === "error")?.error)
     );
   }
 

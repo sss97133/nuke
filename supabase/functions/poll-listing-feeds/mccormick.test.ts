@@ -11,7 +11,7 @@ const pages: Record<string,string>={
   '/auction-cars':'Auction 91 Auction Cars Lots 1-180 Friday <TR><TD><a href="auction-cars?auctionid=1">1</a></TD><TD>photo</TD><TD>1970</TD><TD>FORD</TD><TD>MUSTANG</TD><TD>COUPE</TD></TR>',
   '/Showroom-Inventory':'Showroom Inventory <TR><TD><a href="Showroom-Inventory?sp=1&id=1">41</a></TD><TD>2007</TD><TD>AUDI</TD><TD>A4</TD><TD>$8,500</TD><TD>Available</TD></TR>',
 };
-async function harness(options:{badCatalog?:boolean;cached?:boolean;nativeFailure?:boolean;staleReadback?:boolean;publicBinding?:boolean;movedDay?:boolean;removed?:boolean}={}) {
+async function harness(options:{badCatalog?:boolean;cached?:boolean;nativeFailure?:boolean;staleReadback?:boolean;publicBinding?:boolean;movedDay?:boolean;removed?:boolean;futureDays?:string}={}) {
   const snapshots=new Map<string,any>(), writes:any[]=[], calls:any[]=[];
   let census:any;
   let episodes:any[]=options.movedDay?[{id:'old-event',vehicle_id:'public-parent',source_platform:'mccormicks',
@@ -21,7 +21,10 @@ async function harness(options:{badCatalog?:boolean;cached?:boolean;nativeFailur
     source_listing_id:'mccormicks-91:999',ended_at:'2026-11-20T12:00:00Z',event_status:'upcoming',
     metadata:{native_id:'999',sale_key:'mccormicks-91',projection_method:'mccormick_live_v1'}}];
   const capture=async(url:string,_options:any)=>{
-    const html=options.badCatalog&&url.endsWith('/auction-cars')?'Auction 91 Auction Cars':pages[new URL(url).pathname];
+    const path=new URL(url).pathname;
+    const html=options.badCatalog&&path==='/auction-cars'?'Auction 91 Auction Cars'
+      :path==='/news_stories.cfm'?`All events taking place at our usual location, Synthetic Outdoor area. Our 91st auction will take place ${options.futureDays} Our 92nd auction will take place February 19, 20 & 21 2027`
+      :options.futureDays&&path==='/Home'?pages[path]+' Future Auction Dates <a href="/news_stories.cfm?newsid=1">Dates</a>':pages[path];
     const id=crypto.randomUUID();
     const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(html)))].map(b=>b.toString(16).padStart(2,'0')).join('');
     snapshots.set(id,{id,platform:'mccormicks',listing_url:url,fetched_at:'2026-11-01T00:00:00Z',html_sha256:hash,success:true});
@@ -128,4 +131,13 @@ Deno.test('complete catalog removal retracts before an unrelated detail fails an
   const retract=writes.findIndex(w=>w.table==='vehicle_events');
   const failed=writes.findIndex(w=>w.table==='import_queue'&&w.value.status==='failed');
   if(retract<0||failed<=retract)throw Error('Retraction must precede the failing detail pass');
+});
+
+Deno.test('a sale open for registration and still on the future-dates page is read once, not refused',async()=>{
+  const {result,writes,calls}=await harness({futureDays:'November 20, 21 & 22 2026'});eq(result.error,null);eq(calls.length,2);
+  const census=writes.find(w=>w.table==='source_census').value;
+  eq(Object.keys(census.raw_response.sales),['mccormicks-91','mccormicks-92']);
+  eq(census.raw_response.sales['mccormicks-91'].lots_listed,1);
+  const moved=await harness({futureDays:'November 13, 14 & 15 2026'});
+  eq(moved.result.error,'mccormick_sale_days_conflict');eq(moved.calls.length,0);
 });

@@ -63,6 +63,17 @@ export function parseMcCormickFutureSales(html: string, sourceUrl: string): McCo
   return sales;
 }
 
+/** The open sale plus the later ones. Once a sale opens for registration the publisher lists it twice: on its own event
+ * page and, until someone edits it, on the future-dates page (Auction 82 since 2026-11-16, which refused every reading
+ * as a duplicate). The event page owns the open sale; the future page may only repeat the same days. */
+export function mergeMcCormickSales(current: McCormickSale, future: McCormickSale[]): McCormickSale[] {
+  const repeated = future.filter(s => s.sale_key === current.sale_key);
+  if (repeated.some(s => s.starts_on !== current.starts_on || s.ends_on !== current.ends_on)) throw Error("mccormick_sale_days_conflict");
+  const sales = [current, ...future.filter(s => s.sale_key !== current.sale_key)];
+  if (new Set(sales.map(s => s.sale_key)).size !== sales.length) throw Error("mccormick_duplicate_sale_identity");
+  return sales;
+}
+
 /** Parse each complete source document once, then resolve every lot against
  * the same agreed ranges. Re-tokenizing the full catalog per lot exceeds the
  * Edge CPU allowance on a real sale roster. */

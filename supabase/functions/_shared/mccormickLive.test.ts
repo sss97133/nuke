@@ -1,4 +1,4 @@
-import { mccormickLiveLinks, parseMcCormickSale, parseMcCormickFutureSales, parseMcCormickInventory, mccormickRunDay, mccormickRunDayReader, MCCORMICK_ORIGIN as origin } from './mccormickLive.ts';
+import { mccormickLiveLinks, mergeMcCormickSales, parseMcCormickSale, parseMcCormickFutureSales, parseMcCormickInventory, mccormickRunDay, mccormickRunDayReader, MCCORMICK_ORIGIN as origin } from './mccormickLive.ts';
 import { mccormickTarget, parseMcCormickLot } from './mccormickParser.ts';
 import { normalizeListingUrl } from './urlNormalization.ts';
 const eq = (a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(`${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
@@ -56,4 +56,13 @@ Deno.test('one sale reader resolves boundary lots consistently and refuses overl
     ['2026-11-20','2026-11-20',null,null,'2026-11-21','2026-11-21',null,null,'2026-11-22','2026-11-22',null,null,null]);
   eq(mccormickRunDayReader(sale,catalog+' Lots 100-200 Friday',schedule)('140'),null);
   eq(mccormickRunDayReader(sale,catalog,schedule.replace('November 20th','November 21st'))('1'),null);
+});
+
+Deno.test('the open sale repeated on the future page is one sale; different days or two future copies are refused', () => {
+  const copy = { ...sale, location: 'Synthetic area as the news page words it', source_url: origin + '/news_stories.cfm?newsid=1' };
+  const next = { ...copy, auction_number: '92', sale_key: 'mccormicks-92', starts_on: '2027-02-19', ends_on: '2027-02-21' };
+  eq(mergeMcCormickSales(sale, [copy, next]).map(s => [s.sale_key, s.source_url]), [['mccormicks-91', sale.source_url], ['mccormicks-92', next.source_url]]);
+  eq(mergeMcCormickSales(sale, []), [sale]);
+  fails(() => mergeMcCormickSales(sale, [{ ...copy, ends_on: '2026-11-23' }]));
+  fails(() => mergeMcCormickSales(sale, [next, next]));
 });
