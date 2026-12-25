@@ -20,9 +20,9 @@ $now$,
 $was$      IF NOT inserted_asset THEN UPDATE public.assets SET updated_at = now() WHERE id = aid; END IF;
 $was$),
     -- The loop first, then the variables it used: each step must compile.
-    ('public.fold_asset_creation_claims(text,integer)', '037423ce7372daae6305dddec5e7342e',
+    ('public.fold_asset_creation_claims(text,integer)', '2d26f67be7d6b735076430f5758cf318',
 $now$  -- Older lots enter the list one bounded step per call; a finished sweep costs one row read.
-  PERFORM public.queue_unclaimed_asset_lots(5000);
+  PERFORM public.queue_unclaimed_asset_lots(2000);
   -- Off the list and claimed in one transaction. A lot that got its claim elsewhere, or is no artwork, just leaves the list.
   WITH picked AS MATERIALIZED (
     SELECT p.asset_id, p.source_identifier FROM public.asset_creation_claim_pending p

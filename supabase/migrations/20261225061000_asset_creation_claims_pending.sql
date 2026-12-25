@@ -12,6 +12,8 @@
 --   asset_creation_claim_sweep     how far the lots landed before this file have been looked through, by asset id.
 --   queue_unclaimed_asset_lots(n)  the next n lots of that sweep: one index probe per lot, only a lot without a claim is
 --                                  read from the table. Each fold call takes one step until done_at is set.
+-- Step size: 1,000 lots took 1.9 s on production with a cold cache (512 blocks read, 2026-12-25 00:38Z) and 5,000 passed
+-- 10 s, so a call takes 2,000. The sweep is a small part of the 60 s a caller has.
 -- Newest lot first: a run claims what it just landed, and what is left of its limit works off the backlog.
 -- A failed call rolls back both, so its lots wait for the next one.
 --
@@ -55,7 +57,7 @@ REVOKE ALL ON public.asset_creation_claim_pending, public.asset_creation_claim_s
 GRANT SELECT ON public.asset_creation_claim_pending, public.asset_creation_claim_sweep TO service_role;
 
 -- Custom plans: the range is a few thousand index entries, which a generic plan cannot know.
-CREATE OR REPLACE FUNCTION public.queue_unclaimed_asset_lots(p_lots integer DEFAULT 5000)
+CREATE OR REPLACE FUNCTION public.queue_unclaimed_asset_lots(p_lots integer DEFAULT 2000)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public SET plan_cache_mode = force_custom_plan AS $$
 DECLARE
   claim_method constant text := 'house_catalogue_lines_v1';
@@ -68,13 +70,13 @@ BEGIN
   -- Whole assets only: the step ends on an asset id, so no lot of an asset is left behind the mark.
   SELECT o.asset_id INTO to_id FROM public.asset_observations o
   WHERE o.kind = 'auction_lot' AND o.asset_id > from_id
-  ORDER BY o.asset_id OFFSET greatest(1, least(coalesce(p_lots, 5000), 20000)) - 1 LIMIT 1;
+  ORDER BY o.asset_id OFFSET greatest(1, least(coalesce(p_lots, 2000), 20000)) - 1 LIMIT 1;
   IF to_id IS NULL THEN to_id := 'ffffffff-ffff-ffff-ffff-ffffffffffff'; last_step := true; END IF;
 
   -- Any claim row counts, superseded or not: a superseded claim always has a successor for the same lot, and without that
   -- test both sides are answered from the unique indexes alone.
   -- OFFSET 0 keeps it one probe per lot: the planner guesses 1 row for an id range and would otherwise join the two ranges
-  -- as a nested loop, 5,000 x 5,000 (production EXPLAIN, 2026-12-25).
+  -- as a nested loop, every lot against every claim (production EXPLAIN, 2026-12-25).
   WITH unclaimed AS MATERIALIZED (
     SELECT o.asset_id, o.source_identifier, o.extraction_method, o.content_hash
     FROM public.asset_observations o
@@ -122,13 +124,13 @@ $now$      IF NOT inserted_asset THEN UPDATE public.assets SET updated_at = now(
       ON CONFLICT (asset_id, source_identifier) DO NOTHING;
 $now$),
     -- fold_asset_creation_claims: take from the list; the claim rules below the loop head stay as they are.
-    (2, 'public.fold_asset_creation_claims(text,integer)', '9352119b5be1abb6a372c2e1a3f4b8e9', '037423ce7372daae6305dddec5e7342e',
+    (2, 'public.fold_asset_creation_claims(text,integer)', '9352119b5be1abb6a372c2e1a3f4b8e9', '2d26f67be7d6b735076430f5758cf318',
 $was$n_skipped integer := 0; new_id uuid;
 $was$,
 $now$n_skipped integer := 0; new_id uuid;
   asset_ids uuid[]; lot_ids text[];
 $now$),
-    (3, 'public.fold_asset_creation_claims(text,integer)', NULL, '037423ce7372daae6305dddec5e7342e',
+    (3, 'public.fold_asset_creation_claims(text,integer)', NULL, '2d26f67be7d6b735076430f5758cf318',
 $was$  FOR r IN
     SELECT o.id AS lot_obs_id, o.asset_id, o.source_identifier, o.source_url, o.observed_at,
            o.structured_data->'lines'->>0 AS line1, o.structured_data->'lines'->>1 AS line2, o.structured_data->>'department_code' AS dept
@@ -142,7 +144,7 @@ $was$  FOR r IN
   LOOP
 $was$,
 $now$  -- Older lots enter the list one bounded step per call; a finished sweep costs one row read.
-  PERFORM public.queue_unclaimed_asset_lots(5000);
+  PERFORM public.queue_unclaimed_asset_lots(2000);
   -- Off the list and claimed in one transaction. A lot that got its claim elsewhere, or is no artwork, just leaves the list.
   WITH picked AS MATERIALIZED (
     SELECT p.asset_id, p.source_identifier FROM public.asset_creation_claim_pending p
@@ -188,7 +190,7 @@ $now$)
   END LOOP;
   FOR r IN SELECT * FROM (VALUES
     ('public.record_asset_lots(text,jsonb)', 'c490e8e905ce29048ac9577f6fb2462d'),
-    ('public.fold_asset_creation_claims(text,integer)', '037423ce7372daae6305dddec5e7342e')) AS t(fn, after_md5) LOOP
+    ('public.fold_asset_creation_claims(text,integer)', '2d26f67be7d6b735076430f5758cf318')) AS t(fn, after_md5) LOOP
     SELECT md5(p.prosrc) INTO v_md5 FROM pg_proc p WHERE p.oid = r.fn::regprocedure;
     IF v_md5 <> r.after_md5 THEN RAISE EXCEPTION '%: unexpected result (md5 %)', r.fn, v_md5; END IF;
   END LOOP;

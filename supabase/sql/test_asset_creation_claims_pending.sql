@@ -191,8 +191,8 @@ SELECT entries AS e0, scans AS s0 FROM pg_temp.reads() \gset
 SELECT public.fold_asset_creation_claims('bonhams', 500) AS receipt \gset step_
 SELECT entries - :e0 AS step_entries, scans - :s0 AS step_scans FROM pg_temp.reads() \gset
 ROLLBACK;
-\echo asset_observations entries read: old fold :old_entries (110 lots), new fold :new_entries (50 lots), new fold with a 5,000-lot sweep step :step_entries
-SELECT :made = 50 AND :new_scans = 0 AND :new_entries < 50 * 10 AND :step_scans = 0 AND :step_entries < 5000 * 5 AND :old_entries > 40000 AS bounded \gset
+\echo asset_observations entries read: old fold :old_entries (110 lots), new fold :new_entries (50 lots), new fold with a 2,000-lot sweep step :step_entries
+SELECT :made = 50 AND :new_scans = 0 AND :new_entries < 50 * 10 AND :step_scans = 0 AND :step_entries < 2000 * 5 AND :old_entries > 40000 AS bounded \gset
 \if :bounded
 \else
   DO $$ BEGIN RAISE EXCEPTION 'the fold reads more than its waiting lots'; END $$;
