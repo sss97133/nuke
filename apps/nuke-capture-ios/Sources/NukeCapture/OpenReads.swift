@@ -1,29 +1,55 @@
 // OpenReads.swift: tells the app opening apart from the app coming back.
 //
-// On a cold open iOS reports the scene active a moment after the first screen has started its reads. Re-reading then
-// sends every one of them twice. A return from the background always reads again.
+// On a cold open iOS reports the scene active after the first screen has started its reads. Re-reading then sends
+// every one of them twice. A return from the background always reads again.
 
-import Foundation
 import SwiftUI
+import UIKit
 
 struct OpenReads {
-    /// Longest gap between a screen starting its reads and the activation that belongs to the same open. A background
-    /// launch starts its reads long before the person arrives, so that activation reads again.
+    /// Only for a screen that started while the app was already active, where the activation may have been delivered
+    /// before the screen could see it.
     static let window: TimeInterval = 5
-    private var startedAt: Date?
 
-    /// The screen has just started its own reads.
-    mutating func started(now: Date = Date()) { startedAt = now }
+    private enum Owed {
+        /// The screen has not started its reads yet. They are still to come, so an activation now adds nothing.
+        case start
+        case nothing
+        /// The app was opening: its activation is still to come, however late. The app's own activation starts the
+        /// sync first, and that can hold the main thread for seconds before the screen hears of it.
+        case activation
+        case activationSoon(Date)
+    }
+    private var owed = Owed.start
 
-    /// Whether this scene change should read again. Only the first activation inside the window is skipped.
+    /// The screen has just started its own reads. A launch in the background owes nothing: the person arrives later,
+    /// and that activation reads again.
+    @MainActor
+    mutating func started(now: Date = Date(), app: UIApplication.State = UIApplication.shared.applicationState) {
+        switch app {
+        case .background: owed = .nothing
+        case .active: owed = .activationSoon(now)
+        default: owed = .activation
+        }
+    }
+
+    /// Whether this scene change should read again. Only the activation that belongs to the open is skipped.
     mutating func shouldRead(on phase: ScenePhase, now: Date = Date()) -> Bool {
         switch phase {
         case .active:
-            defer { startedAt = nil }
-            guard let startedAt else { return true }
-            return now.timeIntervalSince(startedAt) >= Self.window
+            switch owed {
+            case .start: return false
+            case .nothing: return true
+            case .activation:
+                owed = .nothing
+                return false
+            case .activationSoon(let start):
+                owed = .nothing
+                return now.timeIntervalSince(start) >= Self.window
+            }
         case .background:
-            startedAt = nil
+            if case .start = owed { return false }
+            owed = .nothing
             return false
         default:
             return false

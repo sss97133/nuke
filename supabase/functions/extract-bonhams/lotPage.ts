@@ -4,6 +4,7 @@ import { toMiles } from "../_shared/odometer.ts";
 // name, venue and dates, the saleroom notices, the footnotes, the 100-point Seller's Assessment (Bonhams MPH) and the
 // condition-report / catalogue links. The page is a Next.js shell whose __NEXT_DATA__ holds the lot and its auction;
 // nothing is rendered. Pure functions, tested in lotPage.test.ts and vehicleFacets.test.ts.
+import { chassisInTitle } from '../_shared/bonhamsChassis.ts';
 import { htmlToText } from '../_shared/htmlToText.ts';
 import { extractGeneralBodyStyle, extractVehicleFacets } from '../_shared/vehicleFacets.ts';
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
@@ -43,7 +44,6 @@ export interface ParsedTitle {
 export function parseBonhamsName(name: string): ParsedTitle {
   let cleanTitle = name.trim();
   let vin: string | null = null;
-  let chassis: string | null = null;
 
   // Extract VIN from "VIN. XXXXX" or "VIN: XXXXX" in name
   const vinInName = cleanTitle.match(/VIN[.:]\s*([A-HJ-NPR-Z0-9]{17})/i);
@@ -52,12 +52,10 @@ export function parseBonhamsName(name: string): ParsedTitle {
     cleanTitle = cleanTitle.replace(vinInName[0], '').trim();
   }
 
-  // Extract chassis from "Chassis no. XXXXX" or "Chassis no XXXXX"
-  const chassisInName = cleanTitle.match(/(?:chassis|frame)\s*no\.?\s*([A-Z0-9\-\/]{3,25})/i);
-  if (chassisInName) {
-    chassis = chassisInName[1].toUpperCase();
-    cleanTitle = cleanTitle.slice(0, cleanTitle.indexOf(chassisInName[0])).trim();
-  }
+  // The title ends where the chassis line starts, whether or not that line states a number
+  const chassis = chassisInTitle(cleanTitle);
+  const chassisLabel = cleanTitle.match(/(?:chassis|frame)\s*no\.?\s*[A-Z0-9*\-\/]/i);
+  if (chassisLabel) cleanTitle = cleanTitle.slice(0, chassisLabel.index).trim();
 
   // Extract engine no. to clean title further
   const engineInName = cleanTitle.match(/engine\s*no\.?\s*[A-Z0-9\-\/]+/i);
@@ -683,7 +681,7 @@ export function parseLotPage(html: string): LotPage | null {
     saleroom_notices: saleroomNotices,
     seller_assessment: sellerAssessment,
     highlights,
-    chassis: ids.chassis,
+    chassis: (lotTitle && chassisInTitle(lotTitle)) || ids.chassis,
     engine_number: ids.engine_number,
     registration: ids.registration,
     sale_name: htmlToText(String(auction?.sSaleName ?? '')) || null,
@@ -784,7 +782,9 @@ const alnum = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 /** Prefer the URL-slug chassis when the parsed one is missing, looks like a slug fragment, or is a cut-short prefix of it. */
 export function pickChassis(parsed: string | null, fromUrl: string | null): string | null {
-  if (!fromUrl) return parsed;
+  // No digit is no number: "Chassis no. not UK registered", "...-chassis-no-not-uk-registered"
+  if (parsed && !/\d/.test(parsed)) parsed = null;
+  if (!fromUrl || !/\d/.test(fromUrl)) return parsed;
   if (!parsed) return fromUrl;
   const p = alnum(parsed.replace(/^-?NO-/i, "")), u = alnum(fromUrl);
   if (/^-/.test(parsed) || /CHASSIS|ENGINE/i.test(parsed)) return fromUrl;
