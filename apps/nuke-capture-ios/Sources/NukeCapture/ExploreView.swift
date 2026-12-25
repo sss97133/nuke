@@ -63,6 +63,8 @@ struct MarketMake: Decodable, Identifiable {
 }
 
 struct ExploreView: View {
+    /// Off sends someone who is only looking around to the sign-in page, as the Profile tab does.
+    @AppStorage("exploreMode") private var exploreMode = false
     @State private var query: String = {
         #if DEBUG
         // Screenshot loop: NUKE_DEBUG_EXPLORE_QUERY="k5 blazer" lands on the search
@@ -571,7 +573,7 @@ struct ExploreView: View {
             NukeFeedSkeleton(message: "Checking what's for sale near you…", cards: 2)
         } else if feedError && metros.isEmpty {
             NukeEmptyState(icon: "wifi.exclamationmark", title: "We couldn't load the market",
-                           message: "Check your connection, then try again.",
+                           message: feedFailureText,
                            actionTitle: "Try again") { Task { await loadMetros(force: true) } }
         } else if metros.isEmpty {
             NukeEmptyState(icon: "binoculars", title: "No market data yet",
@@ -596,13 +598,21 @@ struct ExploreView: View {
     @ViewBuilder private var searchResults: some View {
         if searched && searchError && results.isEmpty {
             NukeEmptyState(icon: "wifi.exclamationmark", title: "We couldn't search",
-                           message: "Check your connection, then try again.",
+                           message: searchFailureText,
                            actionTitle: "Try again") {
                 Task { await search(effectiveQuery) }
             }
         } else if !searched && results.isEmpty && cohort == nil {
             // Debounce in flight — a labeled stage, never a premature "No matches".
             NukeTileGridSkeleton(message: "Looking for cars…")
+        } else if results.isEmpty && actorHits.isEmpty && cohort == nil && searchScope == .all
+                    && UniversalSearch.isLinkOrVIN(effectiveQuery) {
+            // A link or a VIN names one car, so the way on is to add that car (the welcome page's words).
+            let signedIn = SupabaseService.currentUserId != nil
+            NukeEmptyState(icon: "magnifyingglass", title: "Not on Nuke yet",
+                           message: signedIn ? "Add it in Garage with its year, make and model."
+                                             : "Sign in and type its year, make and model.",
+                           actionTitle: signedIn ? nil : "Sign in") { exploreMode = false }
         } else if results.isEmpty && actorHits.isEmpty && cohort == nil {
             NukeEmptyState(icon: "magnifyingglass", title: "No matches",
                            message: searchScope == .all
@@ -770,7 +780,7 @@ struct ExploreView: View {
                 return
             }
             feedError = true
-            feedFailureText = ReadFailure.text(error)
+            feedFailureText = ReadFailure.plain(error)
             NSLog("NukeCapture explore market pulse failed: %@", String(describing: error))
         }
     }
@@ -824,7 +834,7 @@ struct ExploreView: View {
         } catch {
             guard !Task.isCancelled, searchRequests.isCurrent(request), effectiveQuery == term else { return }
             searchError = true
-            searchFailureText = ReadFailure.text(error)
+            searchFailureText = ReadFailure.plain(error)
             searched = true
             NSLog("NukeCapture explore search failed: %@", String(describing: error))
         }

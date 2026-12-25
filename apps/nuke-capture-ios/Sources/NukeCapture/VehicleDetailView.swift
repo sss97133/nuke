@@ -495,6 +495,7 @@ struct VehicleDetailView: View {
     @State private var bookendAfter: VehicleGalleryImage?    // latest dated frame
     @State private var relationship: VehicleRelationship?   // ASSET window (owner-scoped)
     @State private var loadError: String?
+    @State private var missing = false             // the read worked, and this viewer has no such car to open
     @State private var loadedCar: String?
     private var loaded: Bool { loadedCar == vehicleId }
     /// Opens the sections below the first screen once the header's document has returned, failed or run out of time.
@@ -979,6 +980,8 @@ struct VehicleDetailView: View {
                         }.nukeCard()
                         DisclosureGroup("Specifications") { specTable.id("specs") }
                             .padding(.horizontal, 16)
+                    } else if missing {
+                        loadState
                     } else {
                         heroLayer
                         loadState
@@ -1266,20 +1269,12 @@ struct VehicleDetailView: View {
     @ViewBuilder private var loadState: some View {
         if vehicle == nil {
             Group {
-                if let loadError {
+                if missing {
+                    NukeEmptyState(icon: "car.side", title: "This car isn't on Nuke any more",
+                                   message: "It was removed or made private.")
+                } else if let loadError {
                     // The page spine failed — one Try again recovers header+gallery+ASSET.
-                    VStack(spacing: NukeSpace.md) {
-                        Image(systemName: "wifi.exclamationmark")
-                            .font(.largeTitle).foregroundStyle(.secondary)
-                        Text(loadError == "Vehicle not found" ? "We couldn't find this car" : "We couldn't load this car")
-                            .font(.nukeHeadline)
-                        Text("Check your connection, then try again.")
-                            .font(.nukeDetail).foregroundStyle(.secondary)
-                        Button("Try again") { Task { await load() } }
-                            .buttonStyle(NukePrimaryButtonStyle())
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(NukeSpace.xl)
+                    NukeLoadFailed(title: "We couldn't load this car", message: loadError) { Task { await load() } }
                 } else {
                     // The photo area above already shimmers; these bars stand in for the title and facts.
                     VStack(alignment: .leading, spacing: NukeSpace.md) {
@@ -2554,9 +2549,12 @@ struct VehicleDetailView: View {
                 .execute()
                 .value
             vehicle = rows.first
-            loadError = rows.first == nil ? "Vehicle not found" : nil
+            missing = rows.isEmpty
+            loadError = nil
         } catch {
-            loadError = "Load failed"
+            guard !Task.isCancelled else { return }
+            missing = false
+            loadError = ReadFailure.plain(error)
             NSLog("NukeCapture vehicle detail load failed: %@", String(describing: error))
         }
         // Gallery (first page) and the ASSET relationship (owner-scoped via RLS;

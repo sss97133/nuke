@@ -62,7 +62,7 @@ struct FilteredVehicleGrid: View {
     let filters: [String: String]
     @State private var rows: [VehicleHeaderRow] = []
     @State private var loading = true
-    @State private var failed = false
+    @State private var failure: String?
     private let columns = [GridItem(.flexible(), spacing: NukeSpace.md), GridItem(.flexible(), spacing: NukeSpace.md)]
 
     private var title: String {
@@ -73,9 +73,9 @@ struct FilteredVehicleGrid: View {
         Group {
             if loading && rows.isEmpty {
                 NukeTileGridSkeleton(message: "Finding cars…")
-            } else if failed && rows.isEmpty {
+            } else if let failure, rows.isEmpty {
                 NukeEmptyState(icon: "wifi.exclamationmark", title: "We couldn't load these cars",
-                               message: "Check your connection, then try again.",
+                               message: failure,
                                actionTitle: "Try again") { Task { await load() } }
             } else if rows.isEmpty {
                 NukeEmptyState(icon: "car.side", title: "No cars with photos here yet",
@@ -111,14 +111,14 @@ struct FilteredVehicleGrid: View {
     }
 
     private func load() async {
-        loading = true; failed = false
+        loading = true; failure = nil
         do {
             rows = try await SupabaseService.client
                 .rpc("vehicles_by_filters", params: VehiclesByFiltersParams(p_filters: filters))
                 .execute().value
             loading = false
         } catch {
-            failed = true; loading = false
+            failure = ReadFailure.plain(error); loading = false
         }
     }
 }
