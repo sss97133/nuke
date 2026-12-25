@@ -67,10 +67,9 @@ struct GuideDetail: View {
         }
     }
 
-    /// Share a dated house link only after this edition was read from the web.
-    /// While travelling offline, the original announcement remains shareable.
+    /// Always our own page for the date, also before this phone has reached the site.
     private func shareURL(_ event: GuideEvent) -> URL {
-        guard store.checkedOnline, var link = URLComponents(string:MagazineService.webBase + "/island/guide") else {
+        guard var link = URLComponents(string:MagazineService.webBase + "/island/guide") else {
             return event.programme.source
         }
         link.queryItems = [URLQueryItem(name:"event",value:event.id)]
