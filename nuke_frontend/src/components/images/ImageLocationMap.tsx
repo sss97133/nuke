@@ -5,6 +5,7 @@ import MarkerClusterGroup from 'react-leaflet-cluster';
 import 'leaflet/dist/leaflet.css';
 
 // Fix Leaflet default marker icons (same pattern as UnifiedMap)
+import { supabaseRenderUrl } from '../../lib/imageOptimizer';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
@@ -75,13 +76,7 @@ function createClusterIcon(cluster: any): L.DivIcon {
 /** Supabase storage render URL for small thumbnails */
 function thumbUrl(url: string | null | undefined): string | null {
   if (!url) return null;
-  if (url.includes('/storage/v1/object/public/')) {
-    return url.replace(
-      '/storage/v1/object/public/',
-      '/storage/v1/render/image/public/'
-    ) + '?width=120&height=80&quality=70&resize=contain';
-  }
-  return url;
+  return supabaseRenderUrl(url, { width: 120, height: 80, quality: 70 });
 }
 
 /** Auto-fit map bounds to contain all markers */

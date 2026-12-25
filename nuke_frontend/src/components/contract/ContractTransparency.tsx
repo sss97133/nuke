@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase';
 import { useNavigate } from 'react-router-dom';
 import { formatCurrencyFromCents } from '../../utils/currency';
 import { ChevronDown, ChevronRight, ExternalLink, Shield, AlertTriangle, User, Bot, Code, Briefcase } from 'lucide-react';
+import { supabaseRenderUrl } from '../../lib/imageOptimizer';
 import DrillDown from './DrillDown';
 import HoverCard, { HoverStat } from './HoverCard';
 import {
@@ -687,9 +688,7 @@ export default function ContractTransparency({ contractId, onBack }: ContractTra
                               flexShrink: 0, background: 'var(--surface)', border: '1px solid var(--border)',
                             }}>
                               <img
-                                src={asset.details.primary_image_url.includes('/storage/v1/object/public/')
-                                  ? asset.details.primary_image_url.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/') + '?width=100&quality=60'
-                                  : asset.details.primary_image_url}
+                                src={supabaseRenderUrl(asset.details.primary_image_url, { width: 100, quality: 60 })}
                                 alt=""
                                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                                 onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
@@ -1603,9 +1602,7 @@ function AssetHoverPreview({ asset, children }: { asset: any; children: React.Re
               {d.primary_image_url && (
                 <div style={{ width: '100%', height: '140px', overflow: 'hidden', background: 'var(--surface)' }}>
                   <img
-                    src={d.primary_image_url.includes('/storage/v1/object/public/')
-                      ? d.primary_image_url.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/') + '?width=400&quality=75'
-                      : d.primary_image_url}
+                    src={supabaseRenderUrl(d.primary_image_url, { width: 400, quality: 75 })}
                     alt={`${d.year} ${d.make} ${d.model}`}
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}

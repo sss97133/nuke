@@ -7,7 +7,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
-import { optimizeImageUrl } from '../lib/imageOptimizer';
+import { optimizeImageUrl, supabaseRenderUrl } from '../lib/imageOptimizer';
 
 interface VehicleThumbnailProps {
   vehicleId: string;
@@ -94,19 +94,7 @@ const VehicleThumbnail: React.FC<VehicleThumbnailProps> = ({
           const width = size === 'small' ? 220 : size === 'medium' ? 420 : 640;
           const quality = size === 'small' ? 80 : 85; // Consistent quality settings
 
-          // Check if it's a Supabase storage URL that needs transformation
-          if (selectedImageUrl.includes('/storage/v1/object/public/')) {
-            // resize=contain required — defaults to cover which crops portrait iPhone photos.
-            const transformUrl = selectedImageUrl
-              .replace('/storage/v1/object/public/', '/storage/v1/render/image/public/')
-              + `?width=${width}&quality=${quality}&resize=contain`;
-
-            console.log('🔄 Transform URL:', transformUrl);
-            setImageUrl(transformUrl);
-          } else {
-            console.log('📎 Direct URL:', selectedImageUrl);
-            setImageUrl(selectedImageUrl);
-          }
+          setImageUrl(supabaseRenderUrl(selectedImageUrl, { width, quality }));
         } else {
           console.log('❌ No image found');
           setImageUrl(null);

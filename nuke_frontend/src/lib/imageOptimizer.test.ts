@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getBatPhotoPreviewUrl, getLightboxImageUrl, optimizeImageUrl } from './imageOptimizer';
+import { getBatPhotoPreviewUrl, getLightboxImageUrl, optimizeImageUrl, supabaseRenderUrl } from './imageOptimizer';
 
 describe('gallery previews', () => {
   const original = 'https://bringatrailer.com/wp-content/uploads/2025/10/car%20one.JPEG';
@@ -46,5 +46,27 @@ describe('card-size resize by host', () => {
     ['https://assets.basta.app.untrusted.test/images/a', 'https://assets.basta.app.untrusted.test/images/a'],
   ])('%s', (source, expected) => {
     expect(optimizeImageUrl(source, 'medium')).toBe(expected);
+  });
+});
+
+describe('one size per storage address', () => {
+  const host = 'https://synthetic.supabase.co/storage/v1';
+  const sized = `${host}/render/image/public/photos/a%20b.jpg?width=300&quality=80&resize=contain`;
+  it.each([
+    `${host}/object/public/photos/a%20b.jpg`,
+    `${host}/object/public/photos/a%20b.jpg?width=800&quality=80`,
+    `${host}/render/image/public/photos/a%20b.jpg?width=800&quality=80`,
+    `${host}/render/image/public/photos/a%20b.jpg?width=800&quality=80?width=300&quality=80&resize=contain`,
+  ])('replaces whatever size %s carries', source => {
+    expect(optimizeImageUrl(source, 'small')).toBe(sized);
+    expect(supabaseRenderUrl(source, { width: 300, quality: 80 })).toBe(sized);
+  });
+  it('takes a height, and leaves signed and foreign addresses alone', () => {
+    expect(supabaseRenderUrl(`${host}/object/public/photos/a.jpg?width=9`, { width: 120, height: 80, quality: 70 }))
+      .toBe(`${host}/render/image/public/photos/a.jpg?width=120&height=80&quality=70&resize=contain`);
+    for (const url of [`${host}/object/sign/photos/a.jpg?token=synthetic`, `${host}/render/image/sign/photos/a.jpg?token=synthetic`, 'https://images.test/a.jpg?x=1']) {
+      expect(supabaseRenderUrl(url, { width: 300, quality: 80 })).toBe(url);
+      expect(optimizeImageUrl(url, 'small')).toBe(url);
+    }
   });
 });

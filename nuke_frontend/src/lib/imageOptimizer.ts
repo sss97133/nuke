@@ -30,6 +30,17 @@ function urlHasHost(url: string, domain: string): boolean {
 }
 
 /**
+ * Size a public Supabase storage photo; any other address comes back unchanged.
+ * Stored addresses can already carry a size (vehicle_images.medium_url), so the old query is dropped, never appended to.
+ * resize=contain is required: /render/image defaults to cover, which crops portrait photos.
+ */
+export function supabaseRenderUrl(url: string, size: { width: number; height?: number; quality: number }): string {
+  if (!/\/storage\/v1\/(object|render\/image)\/public\//.test(url)) return url;
+  const base = url.split(/[?#]/)[0].replace('/storage/v1/object/public/', '/storage/v1/render/image/public/');
+  return `${base}?width=${size.width}${size.height ? `&height=${size.height}` : ''}&quality=${size.quality}&resize=contain`;
+}
+
+/**
  * Optimize an image URL for the given display size
  *
  * @param url - Original image URL
@@ -58,19 +69,9 @@ export function optimizeImageUrl(url: string | null | undefined, size: ImageSize
       return `${baseUrl}?w=${width}`;
     }
 
-    // Supabase Storage - use render API
-    // resize=contain required — /render/image defaults to resize=cover, which
-    // crops portrait iPhone photos (standing rule: feedback_supabase_render_default_crops).
-    if (normalizedUrl.includes('/storage/v1/object/public/')) {
-      return normalizedUrl
-        .replace('/storage/v1/object/public/', '/storage/v1/render/image/public/')
-        + `?width=${width}&quality=${quality}&resize=contain`;
-    }
-
-    // Already using Supabase render API - update params
-    if (normalizedUrl.includes('/storage/v1/render/image/')) {
-      const baseUrl = normalizedUrl.split('?')[0];
-      return `${baseUrl}?width=${width}&quality=${quality}&resize=contain`;
+    // Supabase Storage, original or already sized - use render API
+    if (/\/storage\/v1\/(object|render\/image)\/public\//.test(normalizedUrl)) {
+      return supabaseRenderUrl(normalizedUrl, { width, quality });
     }
 
     // Cars & Bids - also WordPress, same pattern
