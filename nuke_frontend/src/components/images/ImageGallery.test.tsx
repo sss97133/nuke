@@ -526,4 +526,21 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
     expect(rendered).toHaveLength(3);
     expect(rendered.every(img => img.getAttribute('src')?.includes('2006_pontiac_solstice'))).toBe(true);
   });
+
+  it('joins the reads already out when the fallback arrives mid-load, and asks again after the load', async () => {
+    const sent = (table: string, column: string) => fixture.requests.filter(r => r.table === table && r.key === 'eq' && r.args[0] === column).length;
+    const counts = () => [sent('vehicles', 'id'), sent('vehicle_images', 'is_duplicate')];
+    const gallery = (url: string) => root.render(<ImageGallery vehicleId="vehicle-fixture" showUpload={false} galleryView="FULL" fallbackImageUrls={[url]} />);
+    const finish: Array<(rows: any[]) => void> = [];
+    fixture.fetch.mockImplementation(() => new Promise(resolve => { finish.push(resolve); }));
+    act(() => gallery('https://example.test/1.jpg'));
+    act(() => gallery('https://example.test/2.jpg')); // the car read is still out
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => gallery('https://example.test/3.jpg')); // the photo and duplicate reads are still out
+    expect(counts()).toEqual([1, 1]);
+    await act(async () => { finish.forEach(resolve => resolve(photos(3))); await vi.advanceTimersByTimeAsync(500); });
+    expect(galleryPhotos()).toHaveLength(3);
+    await act(async () => gallery('https://example.test/4.jpg'));
+    expect(counts()).toEqual([1, 2]);
+  });
 });
