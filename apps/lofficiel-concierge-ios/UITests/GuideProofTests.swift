@@ -474,6 +474,10 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(citation.waitForExistence(timeout:4))
         XCTAssertTrue(citation.label.contains("No Distance") && citation.label.contains("Dixon"))
         capture("Barry artist and venue sources")
+        if !citation.isHittable { app.swipeUp() }
+        citation.tap()
+        XCTAssertFalse(app.wait(for:.runningBackground,timeout:3),"A source opened outside the app")
+        capture("A source over the app")
     }
 
     func testMusicAndDatedTableLinks() {
