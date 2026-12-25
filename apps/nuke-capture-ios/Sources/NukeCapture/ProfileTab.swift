@@ -324,6 +324,8 @@ struct ProfileView: View {
     @State private var photoEvidenceError: String?
     @State private var showPhotoRecord = false
     @State private var showGarage = false
+    @State private var addingCar = false
+    @State private var addedCar: WelcomeVehicle?
     @Environment(\.openGarageTab) private var openGarageTab
     @ObservedObject private var libraryIngest = LibraryIngest.shared
 
@@ -472,7 +474,6 @@ struct ProfileView: View {
             if !isOwn {
                 if !garage.isEmpty { garageSection } else if garageError { garageErrorSection }
             } else if garageLoaded && garage.isEmpty && unresolvedGarageSources.isEmpty && !garageError {
-                // Cold start: say how cars arrive, never a dead profile.
                 emptyGarageSection
             }
 
@@ -536,6 +537,19 @@ struct ProfileView: View {
             }
         }
         .navigationDestination(isPresented: $showGarage) { GarageView(userId: userId) }
+        .navigationDestination(item: $addedCar) { car in
+            VehicleDetailView(vehicleId: car.id, embedInNavigationStack: false)
+        }
+        // On the list, not on the empty section: that section goes as soon as the garage holds the new car.
+        .sheet(isPresented: $addingCar) {
+            NavigationStack {
+                StartCarView(userId: userId) { id in
+                    addingCar = false
+                    addedCar = id.map { WelcomeVehicle(id: $0) }
+                    Task { await loadGarage() }
+                }
+            }
+        }
         // (openVehicle sheet moved onto garageSection — avoids two .sheet on one view)
         .onReceive(NotificationCenter.default.publisher(for: SubjectResolutionEngine.didChange)) { _ in
             Task { await loadGarage() }
@@ -986,23 +1000,10 @@ struct ProfileView: View {
         }
     }
 
-    // ─── Empty garage — the living "what's coming" state (cold-start) ─────────
-    // A new user has no vehicles yet. Don't hide the section (dead profile) — say
-    // plainly how cars arrive: photos at a confirmed site develop into them.
+    // ─── Empty garage (cold-start): the same line and the same start page as the Garage tab. ─────────
     private var emptyGarageSection: some View {
         Section {
-            VStack(spacing: NukeSpace.sm) {
-                Image(systemName: "car.side").font(.system(size: 36)).foregroundStyle(.tertiary)
-                Text("Your garage is empty")
-                    .font(.nukeCardTitle)
-                    .foregroundStyle(Color.primary)
-                Text("Take photos of a car at a work site and it shows up here.")
-                    .font(.nukeDetail)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, NukeSpace.lg)
+            NukeEmptyState(icon: "car.side", title: "No cars yet", actionTitle: "Add a car") { addingCar = true }
         } header: {
             Text("Garage")
         }

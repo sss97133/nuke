@@ -71,9 +71,9 @@ final class GarageTests: XCTestCase {
         XCTAssertTrue(s.other.isEmpty)
         XCTAssertEqual(s.total, 3)
         XCTAssertEqual(s.parts, "1 owned · 1 previously owned · 1 contributed")
-        XCTAssertTrue(s.coverage(readAt: clock).hasPrefix("3 vehicles the record relates to your account: 1 owned · 1 previously owned · 1 contributed · as of "))
+        XCTAssertTrue(s.coverage(readAt: clock).hasPrefix("3 vehicles in your garage: 1 owned · 1 previously owned · 1 contributed · as of "))
         XCTAssertTrue(s.coverage(readAt: clock, cachedAt: clock).hasSuffix(", may be out of date"))
-        XCTAssertTrue(GarageSections([]).coverage(readAt: nil).hasPrefix("0 vehicles the record relates to your account: 0 owned"))
+        XCTAssertEqual(GarageSections([]).parts, "", "an empty garage counts nothing")
     }
 
     func testOwnerPostsAJobContributorOrdersAnInspection() throws {
@@ -86,7 +86,7 @@ final class GarageTests: XCTestCase {
         XCTAssertEqual(GarageRelation.postEntry(contributed, signedIn: true), .inspect)
         XCTAssertEqual(GarageRelation.postEntry(owned, signedIn: false), .none)
         XCTAssertEqual(GarageRelation.line(owned), "Owned")
-        XCTAssertEqual(GarageRelation.line(contributed), "Your photos or records — not recorded as yours")
+        XCTAssertEqual(GarageRelation.line(contributed), "Your photos or records")
         XCTAssertEqual(GarageRelation.line(past), "Previously owned")
     }
 
@@ -97,7 +97,7 @@ final class GarageTests: XCTestCase {
         XCTAssertTrue(s.owned.isEmpty)
         XCTAssertEqual(s.other.map(\.relationship), ["claimed_interest"])
         XCTAssertEqual(s.other.first?.label, "Claimed interest")
-        XCTAssertEqual(s.parts, "0 owned · 1 other interest · 1 previously owned · 1 contributed")
+        XCTAssertEqual(s.parts, "1 other interest · 1 previously owned · 1 contributed")
         let claimed = try XCTUnwrap(s.other.first?.vehicles.first)
         XCTAssertEqual(GarageRelation.postEntry(claimed, signedIn: true), .inspect)
     }
@@ -153,7 +153,41 @@ final class GarageTests: XCTestCase {
         XCTAssertEqual(s.parts, "1 owned · 1 contributed · 1 documenting")
         let car = try XCTUnwrap(s.documenting.first)
         XCTAssertEqual(car.relationshipLabel, "Documenting")
-        XCTAssertEqual(GarageRelation.line(car), "You're documenting it — not recorded as yours")
+        XCTAssertEqual(GarageRelation.line(car), "You're documenting it")
         XCTAssertEqual(GarageRelation.postEntry(car, signedIn: true), .inspect)
+    }
+
+    func testANewAccountsGarageShowsNoPhotoRowsUntilThereIsSomethingToSort() throws {
+        let empty = OwnGarage(vehicles: [], unresolved: [])
+        func shows(_ garage: OwnGarage?, failed: Bool = false, _ photos: JobLoad<UnorganizedPhotos>) -> Bool {
+            GarageView.showsUtilities(garage: garage, failed: failed, photos: photos)
+        }
+        XCTAssertFalse(shows(nil, .loading), "nothing is said before the garage is read")
+        XCTAssertTrue(shows(nil, failed: true, .loading), "a failed read keeps the way to the photos")
+        XCTAssertFalse(shows(empty, .loading))
+        XCTAssertFalse(shows(empty, .loaded(UnorganizedPhotos(count: 0, readAt: clock))))
+        XCTAssertTrue(shows(empty, .loaded(UnorganizedPhotos(count: 3, readAt: clock))))
+        XCTAssertTrue(shows(OwnGarage(vehicles: try garage(), unresolved: []), .loading))
+    }
+
+    /// A car the account typed in: the server says "profile_record" today and "owner_reported" once it reads the report.
+    func testACarYouAddedIsSaidAsYoursToReportAndNeverOwned() throws {
+        func added(_ relationship: String) -> GarageVehicle {
+            GarageVehicle(vehicle_id: "added-\(relationship)", year: 1973, make: "Fixture", model: "Coupe", trim_name: nil,
+                          image_url: nil, current_value: nil, image_count: 0, relationship: relationship)
+        }
+        let reported = added("owner_reported"), record = added("profile_record")
+        XCTAssertEqual(GarageRelation.line(reported), "Reported owner")
+        XCTAssertEqual(GarageRelation.line(record), "Added by you")
+        XCTAssertEqual(GarageCardText.relationship(reported), "Reported owner")
+        XCTAssertEqual(GarageCardText.relationship(record), "Added by you")
+        for car in [reported, record] {
+            XCTAssertFalse(GarageRelation.isOwned(car))
+            XCTAssertEqual(GarageRelation.postEntry(car, signedIn: true), .inspect)
+        }
+        XCTAssertEqual(GarageSections([reported]).parts, "1 reported as yours")
+        XCTAssertEqual(GarageSections([record]).parts, "1 added by you")
+        XCTAssertEqual(GarageSections(try garage() + [reported]).parts,
+                       "1 owned · 1 reported as yours · 1 previously owned · 1 contributed")
     }
 }

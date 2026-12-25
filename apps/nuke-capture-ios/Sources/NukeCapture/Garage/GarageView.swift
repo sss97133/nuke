@@ -48,6 +48,14 @@ struct GarageView: View {
         return s
     }
 
+    /// The rows above the cards wait for something to sort: a new account has no car, photo or statement yet.
+    nonisolated static func showsUtilities(garage: OwnGarage?, failed: Bool, photos: JobLoad<UnorganizedPhotos>) -> Bool {
+        guard let garage else { return failed }
+        guard garage.vehicles.isEmpty, garage.unresolved.isEmpty else { return true }
+        if case .loaded(let waiting) = photos { return waiting.count > 0 }
+        return false
+    }
+
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var timelineMap: [String: GarageTimeline] {
@@ -63,16 +71,21 @@ struct GarageView: View {
     var body: some View {
         List {
             if !isSearching {
-                GarageActivitySections(store: activity, retry: { refreshActivity() },
-                                       open: { openRoute = GarageRoute(id: $0, fromCard: false) })
-                utilitySection
+                if garage?.vehicles.isEmpty == false {
+                    GarageActivitySections(store: activity, retry: { refreshActivity() },
+                                           open: { openRoute = GarageRoute(id: $0, fromCard: false) })
+                }
+                if Self.showsUtilities(garage: garage, failed: failure != nil, photos: photos) { utilitySection }
             }
             if let garage {
                 let matches = GarageSections.matching(garage.vehicles, query: query)
                 if isSearching && matches.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else if garage.vehicles.isEmpty {
-                    Section { Text(GarageCopy.noneOwned).font(.footnote).foregroundStyle(.secondary) }
+                    Section {
+                        NukeEmptyState(icon: "car.side", title: "No cars yet", actionTitle: "Add a car") { addingCar = true }
+                            .listRowBackground(Color.clear)
+                    }
                 } else {
                     let map = timelineMap
                     ForEach(GarageOrder.grouped(matches, timelines: map)) { group in
@@ -83,9 +96,11 @@ struct GarageView: View {
                         }
                     }
                 }
-                Section {} footer: {
-                    if isSearching { Text("\(matches.count) matches in the \(garage.vehicles.count) vehicle records loaded for your account.") }
-                    Text(garageSections(garage.vehicles).coverage(readAt: readAt, cachedAt: cachedAt))
+                if !garage.vehicles.isEmpty {
+                    Section {} footer: {
+                        if isSearching { Text("\(matches.count) matches in the \(garage.vehicles.count) vehicle records loaded for your account.") }
+                        Text(garageSections(garage.vehicles).coverage(readAt: readAt, cachedAt: cachedAt))
+                    }
                 }
             } else if let failure {
                 Section {

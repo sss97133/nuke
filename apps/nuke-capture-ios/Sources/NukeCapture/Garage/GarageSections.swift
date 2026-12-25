@@ -14,9 +14,9 @@ enum GarageRelation {
         switch v.relationship {
         case "owner": return "Owned"
         case "previously_owned": return "Previously owned"
-        case "contributor": return "Your photos or records — not recorded as yours"
-        case "documenting": return "You're documenting it — not recorded as yours"
-        case "profile_record": return "Profile you added"
+        case "contributor": return "Your photos or records"
+        case "documenting": return "You're documenting it"
+        case "profile_record": return "Added by you"
         default: return v.relationshipLabel
         }
     }
@@ -83,21 +83,27 @@ struct GarageSections {
     /// Garage vehicles the server calls owner but no title backs: said apart, never as owned.
     var ownedWithoutTitle: Int { max(owned.count - owned.filter { titleIds?.contains($0.vehicle_id.lowercased()) ?? true }.count, 0) }
 
-    /// "6 owned · 7 previously owned · 117 contributed"; zero parts are left out.
+    /// "6 owned · 7 previously owned · 117 contributed"; zero parts are left out. A car the account typed in is said
+    /// as that, never counted as owned.
     var parts: String {
-        let otherCount = other.reduce(0) { $0 + $1.vehicles.count } + ownedWithoutTitle
-        return [
-            "\(ownedCount.formatted()) owned",
+        func count(_ relationship: String) -> Int { other.first { $0.relationship == relationship }?.vehicles.count ?? 0 }
+        let reported = count("owner_reported"), added = count("profile_record")
+        let otherCount = other.reduce(0) { $0 + $1.vehicles.count } - reported - added + ownedWithoutTitle
+        let said: [String?] = [
+            ownedCount > 0 ? "\(ownedCount.formatted()) owned" : nil,
+            reported > 0 ? "\(reported.formatted()) reported as yours" : nil,
+            added > 0 ? "\(added.formatted()) added by you" : nil,
             otherCount > 0 ? "\(otherCount.formatted()) other interest\(otherCount == 1 ? "" : "s")" : nil,
             previouslyOwned.isEmpty ? nil : "\(previouslyOwned.count.formatted()) previously owned",
             contributed.isEmpty ? nil : "\(contributed.count.formatted()) contributed",
             documenting.isEmpty ? nil : "\(documenting.count.formatted()) documenting",
-        ].compactMap { $0 }.joined(separator: " · ")
+        ]
+        return said.compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The list's denominator: every vehicle the record relates to the account, and when it was read.
+    /// The list's denominator: every vehicle related to the account, and when it was read.
     func coverage(readAt: Date?, cachedAt: Date? = nil) -> String {
-        let head = "\(total.formatted()) vehicle\(total == 1 ? "" : "s") the record relates to your account: \(parts)"
+        let head = "\(total.formatted()) vehicle\(total == 1 ? "" : "s") in your garage: \(parts)"
         if let cachedAt {
             return head + " · saved \(cachedAt.formatted(date: .abbreviated, time: .shortened)), may be out of date"
         }
@@ -107,7 +113,6 @@ struct GarageSections {
 
 enum GarageCopy {
     static let organizeScope = "Review groups photos this app uploaded, with a capture date, by day and place. Photos from other sources or without a date still count here."
-    static let noneOwned = "The record states no vehicle as yours. Photographing or contributing to a vehicle doesn't make it yours; a title or ownership record does."
     static let documentingFooter = "Vehicles you're documenting, such as inventory you photograph for a business. Documenting a vehicle doesn't make it yours."
     static let contributedFooter = "Vehicles you photographed or added records to. The record doesn't state you own them, so their Work card offers an inspection, not a job post."
 

@@ -242,7 +242,7 @@ enum GarageCardText {
     static func relationship(_ v: GarageVehicle) -> String {
         let head: String
         switch v.relationship {
-        case "profile_record": head = "Profile you added"
+        case "profile_record": head = "Added by you"
         default: head = v.relationshipLabel
         }
         return [head, v.relationshipDetail].compactMap { $0 }.joined(separator: " · ")
