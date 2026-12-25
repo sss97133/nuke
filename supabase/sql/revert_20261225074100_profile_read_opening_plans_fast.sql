@@ -12,7 +12,7 @@ DECLARE
   v_edit record;
 BEGIN
   IF v_md5 = '79805aee7d6266ddd0d691e68ab92873' THEN RETURN; END IF;
-  IF v_md5 <> 'dca1e0bdd180b2785c42de2680913d4a' THEN
+  IF v_md5 <> '80354a11a669cc884282d948d9b0d830' THEN
     RAISE EXCEPTION 'vehicle_profile_read is not the body this file edits (md5 %)', v_md5;
   END IF;
   FOR v_edit IN SELECT * FROM (VALUES
@@ -47,6 +47,8 @@ $t$),
     AND coalesce(old.currency_code,'USD')='USD' AND coalesce(sale.currency_code,'USD')='USD'
     AND ((old.event_status='sold'$t$),
     ($t$    -- cab_sale_or_opaque_v1. Two ORs over old's many partial indexes took half of this statement's planning; CASE keeps the rows.
+    -- Both arms need a listing id; saying so keeps old on the vehicle's own index (partial on that id), not on the URL index.
+    AND old.source_listing_id IS NOT NULL
     AND CASE WHEN ((old.source_platform='cars_and_bids' AND old.source_listing_id=sale.source_listing_id
 $t$,
      $t$    AND ((old.source_platform='cars_and_bids' AND old.source_listing_id=sale.source_listing_id

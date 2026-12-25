@@ -151,7 +151,7 @@ INSERT INTO kept SELECT 'direct close', pg_temp.state();
 SELECT pg_temp.ok('a second run of it writes nothing', state = pg_temp.state()) FROM kept WHERE label = 'direct close';
 -- 20261225074100 is written against that body: the edit, a second run, the undo.
 \ir ../migrations/20261225074100_profile_read_opening_plans_fast.sql
-SELECT pg_temp.ok('the opening edit gives the expected body', pg_temp.at('vehicle_profile_read', 'dca1e0bd'));
+SELECT pg_temp.ok('the opening edit gives the expected body', pg_temp.at('vehicle_profile_read', '80354a11'));
 SELECT pg_temp.ok('with the same settings, volatility, owner and grants', state = pg_temp.profile_meta()) FROM kept WHERE label = 'profile meta';
 INSERT INTO kept SELECT 'opening', pg_temp.state();
 \ir ../migrations/20261225074100_profile_read_opening_plans_fast.sql
