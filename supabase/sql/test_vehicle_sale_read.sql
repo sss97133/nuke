@@ -59,6 +59,11 @@ CREATE FUNCTION public.family_price_index_read(p_brand text, p_family_key text) 
 \i supabase/migrations/20261204233300_vehicle_sale_read_one_row_a_sale.sql
 \i supabase/migrations/20261223120000_sale_read_members_hash_join.sql
 \i supabase/migrations/20261223120000_sale_read_members_hash_join.sql
+-- the definition 20261225021500 replaces, kept under another name so the last block can compare the two
+SELECT replace(pg_get_functiondef('public.sale_read_fold_members(uuid,text,text,date,date,integer,integer,boolean)'::regprocedure),
+               'public.sale_read_fold_members', 'public.prior_fold_members') \gexec
+\i supabase/migrations/20261225021500_sale_read_members_one_fetch.sql
+\i supabase/migrations/20261225021500_sale_read_members_one_fetch.sql
 
 -- ---------------------------------------------------------------------------------------------- fixture
 -- Family "Rondo" of brand Testa. Subject: a 1965 "Rondo 327 4-Speed", manual. The sale fact says 47,000 on
@@ -638,4 +643,45 @@ BEGIN
 END
 $t$;
 RESET statement_timeout;
+-- 20261225021500 returns the rows the definition before it returned, for every family, subject year and window, with the
+-- span on and off, by id and through the make and year index. The gearbox may be NULL only where neither caller reads it.
+-- Members hidden since the fold refreshed sit both inside the trait span (one page read each) and outside it (index only).
+INSERT INTO public.vehicles (id, make, model, year, transmission, is_public, deleted_at) VALUES
+  ('cccccccc-0000-4000-8000-000000000001', 'Testa', 'Rondo', 1990, 'Automatic', false, NULL),
+  ('cccccccc-0000-4000-8000-000000000002', 'Testa', 'Rondo', 1990, 'Automatic', true, now()),
+  ('cccccccc-0000-4000-8000-000000000003', 'Testa', 'Rondo', 1990, 'Automatic', true, NULL);
+INSERT INTO public.mv_family_sales
+SELECT v.id, 'Testa', '11111111-1111-4111-8111-111111111111', v.model, v.year, 'Test House', 50000 + v.n, date '2014-02-02'
+  FROM (SELECT id, model, year, row_number() OVER (ORDER BY id) AS n FROM public.vehicles WHERE id::text LIKE 'cccccccc-%') v;
+DO $t$
+DECLARE a record; ix numeric; compared bigint := 0; hidden bigint; n bigint; d bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.sale_read_fold_members('aaaaaaaa-0000-4000-8000-000000000001', 'Testa',
+    '11111111-1111-4111-8111-111111111111', date '2014-02-02', date '2014-02-02', 1965, 2, false) m
+   WHERE m.vehicle_id::text LIKE 'cccccccc-%';
+  IF n <> 1 THEN RAISE EXCEPTION 'outside the trait span % of 3 members came back, only 1 is public and present', n; END IF;
+  FOREACH ix IN ARRAY ARRAY[0, 1000000]::numeric[] LOOP
+    INSERT INTO public.sale_read_params (param_key, value_num, note) VALUES ('member_gate_index_min_n', ix, 'contract')
+      ON CONFLICT (param_key) DO UPDATE SET value_num = EXCLUDED.value_num;
+    FOR a IN SELECT s.*, w.f, w.t, o.span_only
+               FROM (SELECT DISTINCT ON (brand, family_key, year) vehicle_id, brand, family_key, year
+                       FROM public.mv_family_sales WHERE brand = 'Testa' ORDER BY brand, family_key, year, vehicle_id) s
+               CROSS JOIN (VALUES (date '-infinity', current_date), (date '2012-06-15', date '2015-06-14')) w(f, t)
+               CROSS JOIN (VALUES (true), (false)) o(span_only) LOOP
+      WITH o AS (SELECT p.vehicle_id, p.model_year, p.model, p.sold_on, p.price, p.venue, p.in_span,
+                        CASE WHEN p.in_span AND NOT a.span_only THEN p.transmission END AS gearbox
+                   FROM public.prior_fold_members(a.vehicle_id, a.brand, a.family_key, a.f, a.t, a.year, 2, a.span_only) p),
+           w AS (SELECT p.vehicle_id, p.model_year, p.model, p.sold_on, p.price, p.venue, p.in_span,
+                        CASE WHEN p.in_span AND NOT a.span_only THEN p.transmission END AS gearbox
+                   FROM public.sale_read_fold_members(a.vehicle_id, a.brand, a.family_key, a.f, a.t, a.year, 2, a.span_only) p)
+      SELECT (SELECT count(*) FROM o), (SELECT count(*) FROM ((TABLE o EXCEPT ALL TABLE w) UNION ALL (TABLE w EXCEPT ALL TABLE o)) x)
+        INTO n, d;
+      IF d <> 0 THEN RAISE EXCEPTION 'index minimum %, %: % rows differ from the definition before', ix, a, d; END IF;
+      compared := compared + n;
+    END LOOP;
+  END LOOP;
+  IF compared < 1000 THEN RAISE EXCEPTION 'only % rows compared', compared; END IF;
+  RAISE NOTICE 'compared % rows with the definition before', compared;
+END
+$t$;
 SELECT 'ok' AS vehicle_sale_read;
