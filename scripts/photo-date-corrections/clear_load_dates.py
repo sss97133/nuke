@@ -7,18 +7,9 @@
   clear_load_dates.py --from 2026-12-06 --write --max-batches 50
   clear_load_dates.py --day 2026-12-10 --undo [--write] put the old values back (a dry run without --write)
 
-Rule A, the default: the photo's date is the day it was imported. Rule B: 1 to 3 days before the import. Nothing on a
-rule B row shows that its date is a load date, so --rule B or --rule both is needed to touch one, in either direction.
-
-Why: from 2026-10-18 (#2124) extract-facebook-marketplace sent the day it saw a listing as the listing's date, and
-backfill-images stored that as the photo's date.
-
-The only writer is public.correct_image_provenance. Per photo it appends the old value, the source and the reason to
-ai_scan_metadata.provenance_corrections. The undo calls the same writer, so the history keeps both entries. The rule is
-judged in the statement that calls the writer, on rows it has locked. A corrected photo no longer matches the rule, so
-a stopped run resumes by running again.
-
-It stops on: low or unknown host memory, any error, a slow batch, a batch that does not check out, a changed writer.
+Rule A, the default: the photo's date is the day it was imported. Rule B: 1 to 3 days before the import. On 2026-10-25
+the rule B dates sampled were the day Nuke captured the listing, but this script does not check the capture, so --rule B
+or --rule both is needed to touch one, in either direction.
 """
 import argparse
 import datetime as dt
