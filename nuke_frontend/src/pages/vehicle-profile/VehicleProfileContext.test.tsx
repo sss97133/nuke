@@ -16,6 +16,7 @@ vi.mock('../../hooks/useViewHistory', () => ({ useViewHistory: () => ({ recordVi
 vi.mock('./hooks/useVehicleIntel', () => ({ useVehicleIntel: () => ({ vehicleIntel: null, vehicleIntelLoading: false }) }));
 import { VehicleProfileProvider, useVehicleProfile } from './VehicleProfileContext';
 import QuickStatsBar from './QuickStatsBar';
+import { useAuctionCommentStats } from '../../hooks/useAuctionComments';
 import { currentBidEvidenceAmount } from './auctionEvidenceDisplay';
 import { PopupStackContext } from '../../components/popups/PopupStack';
 import { CommentsPopup } from '../../components/popups/CommentsPopup';
@@ -36,6 +37,13 @@ let frames: any[], requests: RequestRecord[], functions: Mock<(name: string, pay
 let popupCalls: { content: React.ReactElement<any>; title: string }[];
 let reply: (request: RequestRecord) => Response | Promise<Response> | undefined;
 
+/** The live header's comment count: mounted once the pulse names a listing, as ProfileHeader does. */
+let headerCounts: (number | undefined)[] | null = null;
+function HeaderCount({ listingUrl }: { listingUrl: string }) {
+  headerCounts!.push(useAuctionCommentStats(a, listingUrl).data?.commentCount);
+  return null;
+}
+
 function Probe() {
   current = useVehicleProfile();
   const location = useLocation();
@@ -49,7 +57,8 @@ function Probe() {
     pulseCurrency: current.auctionPulse?.currency_code, pulseSourceAt: current.auctionPulse?.source_observed_at,
   };
   useLayoutEffect(() => { frames.push(frame); });
-  return <output>{JSON.stringify(frame)}</output>;
+  return <><output>{JSON.stringify(frame)}</output>
+    {headerCounts && current.auctionPulse?.listing_url && <HeaderCount listingUrl={current.auctionPulse.listing_url} />}</>;
 }
 
 function CountConsumer() {
@@ -126,6 +135,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  headerCounts = null;
   expect(functions).not.toHaveBeenCalled();
   expect(globalThis.fetch).not.toHaveBeenCalled();
   container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
@@ -1057,10 +1067,26 @@ describe('the reread after a load', () => {
     expect(requests.filter(r => endpoint(r, 'auction_comments', a) && r.method === 'HEAD')).toHaveLength(1);
   });
 
-  it('hands the header the comment count it has just read', async () => {
-    serve(() => [live]);
+  // A car with no event rows falls back to its own listing address; its count is read the same way.
+  it.each([['event rows', true], ['no event rows', false]])('counts the comments once for the load and the header: %s', async (_, hasEvents) => {
+    headerCounts = [];
+    serve(() => hasEvents ? [live] : []);
+    const base = reply;
+    reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', a) ? json(profile(a, { bat_auction_url: url })) : base(request);
     await render();
-    expect(client.getQueryData(['auction-comment-stats', a, url])).toEqual({ commentCount: 48 });
+    const counts = requests.filter(r => endpoint(r, 'auction_comments', a) && r.method === 'HEAD'
+      && r.url.searchParams.getAll('or').includes('(bid_amount.is.null,comment_type.neq.bid)'));
+    expect(headerCounts.length).toBeGreaterThan(0);
+    expect(new Set(headerCounts)).toEqual(new Set([48]));
+    expect(counts).toHaveLength(1);
+  });
+
+  it('lets the header count for itself when the load could not', async () => {
+    headerCounts = [];
+    let heads = 0;
+    serve(() => [live], () => heads++ === 0 ? json({ message: 'down' }, 400) : undefined);
+    await render();
+    expect(headerCounts.at(-1)).toBe(48);
   });
 
   it('still rereads a running lot every minute', async () => {

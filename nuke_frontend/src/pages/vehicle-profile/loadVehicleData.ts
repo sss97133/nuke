@@ -375,7 +375,7 @@ export interface LoadVehicleParams {
   setTimelineEvents: React.Dispatch<React.SetStateAction<any[]>>;
   onTimelineRead?: (state: TimelineReadState) => void;
   /** `reads` is given only when every read behind this pulse succeeded and covers the whole listing. */
-  setAuctionPulse: (pulse: any, reads?: AuctionPulseReads) => void;
+  setAuctionPulse: (pulse: any, reads?: AuctionPulseReads, countedComments?: number) => void;
 }
 
 /**
@@ -780,6 +780,7 @@ export async function loadVehicleImpl({
         let lastBidAt: string | null = null;
         let lastCommentAt: string | null = null;
         let reads: AuctionPulseReads | undefined;
+        let countedComments: number | undefined; // the count as read, for the header's own count
 
         try {
           // Only query comments if vehicle actually came from BAT
@@ -845,6 +846,7 @@ export async function loadVehicleImpl({
 
           if (bidCount === null) bidCount = typeof (bidCountResult as any)?.count === 'number' ? (bidCountResult as any).count : null;
           commentCount = typeof (commentCountResult as any)?.count === 'number' ? (commentCountResult as any).count : null;
+          if (shouldLoadComments && commentCount !== null && !(commentCountResult as any)?.error) countedComments = commentCount;
           // A live-sync listing whose comments have not been extracted has no rows here: that is
           // "not read yet", not zero bids, so show unknown rather than 0.
           if (vehicleAuctionLive && !best) {
@@ -889,7 +891,7 @@ export async function loadVehicleImpl({
           metadata: (effective as any).metadata ?? null,
           winner_name: (effective as any).winner_name ?? null,
           seller_username: (effective as any).seller_username ?? null,
-        }, reads);
+        }, reads, countedComments);
 
         // Best-effort: if this is a BaT listing and we don't yet have end_date/final_price,
         // trigger a server-side sync once per page load so the header can show a real countdown / sold price.

@@ -282,12 +282,11 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
         timelineRequest = ++timelineLoadRequestRef.current;
         setTimelineRead(prev => isCurrentTimeline() ? { vehicleId, primaryRequest: request, state } : prev);
       },
-      setAuctionPulse: (next, reads) => {
-        if (isCurrent() && reads) {
-          loadedPulseRef.current = { pulse: next, reads };
-          // The load has just counted this listing's comments; the header's count starts from that answer.
-          const commentCount = reads.comments[0]?.count;
-          if (typeof commentCount === 'number') queryClient.setQueryData(auctionCommentStatsKey(vehicleId, next.listing_url), { commentCount });
+      setAuctionPulse: (next, reads, countedComments) => {
+        if (isCurrent() && reads) loadedPulseRef.current = { pulse: next, reads };
+        // The load has just counted this listing's comments; the header's count starts from that answer.
+        if (isCurrent() && countedComments !== undefined) {
+          queryClient.setQueryData(auctionCommentStatsKey(vehicleId, next.listing_url), { commentCount: countedComments });
         }
         if (isCurrent()) setAuctionPulse(prev => !isCurrent() ? prev : typeof next === 'function' ? next(prev) : next);
       },
