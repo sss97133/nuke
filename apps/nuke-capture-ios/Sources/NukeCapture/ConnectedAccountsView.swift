@@ -6,6 +6,7 @@
 // Mirrors the web `user_ai_providers` model (AIProviderSettings.tsx): a row per
 // provider, the key stored base64 in api_key_encrypted, RLS-scoped to the user.
 // Accounting (QuickBooks) links via the web OAuth hub. Instagram connects in place (InstagramConnect.swift).
+// While Config.enableWalletAndKeys is off, only keys saved earlier show, so they can still be removed.
 
 import SwiftUI
 import Supabase
@@ -37,6 +38,7 @@ struct ConnectedAccountsView: View {
     @State private var providers: [LinkedProvider] = []
     @State private var loaded = false
     @State private var loadError = false
+    @State private var removeFailed = false
     @State private var showAdd = false
     @State private var balanceCents: Int? = nil
     /// The server answered /instagram-connect/start for this account (InstagramConnect.swift).
@@ -63,23 +65,25 @@ struct ConnectedAccountsView: View {
     var body: some View {
         List {
             // ── Compute status (read-only) ─────────────────────────────────────
-            Section {
-                HStack {
-                    Text("Running on").foregroundStyle(.secondary)
-                    Spacer()
-                    Text(computeSource).font(.callout.monospacedDigit())
-                }
-                if let c = balanceCents, c > 0 {
+            if Config.enableWalletAndKeys {
+                Section {
                     HStack {
-                        Text("Nuke wallet").foregroundStyle(.secondary)
+                        Text("Running on").foregroundStyle(.secondary)
                         Spacer()
-                        Text(String(format: "$%.2f", Double(c) / 100)).font(.callout.monospacedDigit())
+                        Text(computeSource).font(.callout.monospacedDigit())
                     }
+                    if let c = balanceCents, c > 0 {
+                        HStack {
+                            Text("Nuke wallet").foregroundStyle(.secondary)
+                            Spacer()
+                            Text(String(format: "$%.2f", Double(c) / 100)).font(.callout.monospacedDigit())
+                        }
+                    }
+                } header: {
+                    Text("Compute")
+                } footer: {
+                    Text("Cloud photo analysis is paid from your Nuke balance (add funds on the web). You don't need your own key.")
                 }
-            } header: {
-                Text("Compute")
-            } footer: {
-                Text("Cloud photo analysis is paid from your Nuke balance (add funds on the web). You don't need your own key.")
             }
 
             // ── Your own provider keys (optional) ─────────────────────────────
@@ -111,7 +115,12 @@ struct ConnectedAccountsView: View {
                     }
                     .onDelete { idx in Task { await remove(idx) } }
                 }
-                Button { showAdd = true } label: { Label("Link a provider", systemImage: "plus") }
+                if removeFailed {
+                    Text("The key wasn't removed. Try again in a moment.").font(.footnote).foregroundStyle(.red)
+                }
+                if Config.enableWalletAndKeys {
+                    Button { showAdd = true } label: { Label("Link a provider", systemImage: "plus") }
+                }
             } header: {
                 Text("AI · your own keys (optional)")
             } footer: {
@@ -119,19 +128,21 @@ struct ConnectedAccountsView: View {
             }
 
             // ── Accounting ─────────────────────────────────────────────────────
-            Section {
-                Link(destination: URL(string: "https://nuke.ag/settings")!) {
-                    HStack {
-                        Label("QuickBooks", systemImage: "building.columns")
-                        Spacer()
-                        Text("Connect").foregroundStyle(.blue)
-                        Image(systemName: "arrow.up.right.square").font(.caption).foregroundStyle(.secondary)
+            if Config.enableWalletAndKeys {
+                Section {
+                    Link(destination: URL(string: "https://nuke.ag/settings")!) {
+                        HStack {
+                            Label("QuickBooks", systemImage: "building.columns")
+                            Spacer()
+                            Text("Connect").foregroundStyle(.blue)
+                            Image(systemName: "arrow.up.right.square").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
+                } header: {
+                    Text("Accounting")
+                } footer: {
+                    Text("QuickBooks links through the web (OAuth) — opens nuke.ag/settings.")
                 }
-            } header: {
-                Text("Accounting")
-            } footer: {
-                Text("QuickBooks links through the web (OAuth) — opens nuke.ag/settings.")
             }
 
             // ── Social ─────────────────────────────────────────────────────────
@@ -142,7 +153,7 @@ struct ConnectedAccountsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .task {
-            if case .ready = await InstagramConnect.start() { instagramAvailable = true }
+            if Config.enableWalletAndKeys, case .ready = await InstagramConnect.start() { instagramAvailable = true }
         }
         .sheet(isPresented: $showAdd) {
             AddProviderSheet { await load() }
@@ -162,13 +173,15 @@ struct ConnectedAccountsView: View {
             NSLog("NukeCapture providers load failed: %@", String(describing: error))
         }
         // Read-only prepaid wallet balance (RLS-scoped to the caller via auth.uid()).
-        if let c: Int = try? await SupabaseService.client.rpc("my_ai_credit_balance").execute().value {
+        if Config.enableWalletAndKeys,
+           let c: Int = try? await SupabaseService.client.rpc("my_ai_credit_balance").execute().value {
             balanceCents = c
         }
         loaded = true
     }
 
     private func remove(_ offsets: IndexSet) async {
+        removeFailed = false
         let ids = offsets.map { providers[$0].id }
         do {
             for id in ids {
@@ -177,6 +190,7 @@ struct ConnectedAccountsView: View {
             }
             await load()
         } catch {
+            removeFailed = true
             NSLog("NukeCapture provider remove failed: %@", String(describing: error))
         }
     }
