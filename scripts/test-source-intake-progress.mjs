@@ -28,6 +28,17 @@ const metrics = { exports: {} };
 vm.runInNewContext(compile(readFileSync(new URL('../supabase/functions/_shared/extractionMetrics.ts', import.meta.url), 'utf8')),
   { exports: metrics.exports, module: metrics, crypto: webcrypto, Date, console });
 
+// The real dealer registry and sitemap reader: which sources are native dealers is theirs to say, not this harness's.
+const loadShared = (path, imports = {}) => {
+  const loaded = { exports: {} };
+  vm.runInNewContext(compile(readFileSync(new URL(`../supabase/functions/${path}`, import.meta.url), 'utf8')), { exports: loaded.exports, module: loaded, URL, TextEncoder,
+    require(name) { if (name === 'https://esm.sh/parse5@7.3.0') return { parse }; if (imports[name]) return imports[name]; throw new Error(`Unexpected ${path} import ${name}`); } });
+  return loaded.exports;
+};
+const motorsParser = loadShared('_shared/motorsParser.ts');
+const dealerParser = loadShared('_shared/dealerParser.ts', { './motorsParser.ts': motorsParser });
+const dealerSitemap = loadShared('poll-listing-feeds/dealerSitemap.ts');
+
 export function fixture(options = {}) {
   const feed = { id: '00000000-0000-4000-8000-000000000001', source_slug: 'bat', display_name: 'Synthetic feed',
     feed_url: 'https://source.invalid/feed', enabled: true, poll_interval_minutes: 60,
@@ -93,7 +104,7 @@ export function fixture(options = {}) {
         `<item><title>1980 Ford fixture</title><link>https://bringatrailer.com/listing/${url.pathname.slice(1)}-${i}/</link></item>`).join('') + '</channel></rss>');
     }
     if (url.pathname === '/functions/v1/ingest') {
-      if (method === "GET") return Response.json({ capabilities: { dealer_microdata_native: options.nativeNotDeployed !== true, collecting_cars_native_listing: options.nativeNotDeployed !== true, collecting_cars_pinned_closed_replay: options.pinnedCapability !== false } });
+      if (method === "GET") return Response.json({ capabilities: { dealer_microdata_native: options.nativeNotDeployed !== true, dealer_motors_native: options.nativeNotDeployed !== true && options.motorsNotDeployed !== true, collecting_cars_native_listing: options.nativeNotDeployed !== true, collecting_cars_pinned_closed_replay: options.pinnedCapability !== false } });
       advance(options.timing?.ingestMs ?? 0);
       const outcome = options.ingestResult?.(body.url,body) ?? { status: 'created', vehicle_id: vehicleId };
       return outcome instanceof Response ? outcome : Response.json(outcome);
@@ -254,6 +265,8 @@ export function fixture(options = {}) {
       if (name.endsWith('/captureLedger.ts')) return { captureLedgerFields };
       if (name.endsWith('/purplewave.ts')) return purplewave.exports;
       if (name.endsWith('/feedFetch.ts')) return { fetchCraigslistFeed };
+      if (name.endsWith('/dealerParser.ts')) return dealerParser;
+      if (name === './dealerSitemap.ts') return dealerSitemap;
       if (name.endsWith('/gatewayParser.ts')) return { gatewayInventoryUrls: options.browserUrls ?? (() => { throw new Error('unexpected browser inventory'); }) };
       if (name.endsWith('/gatewayCapture.ts')) return { readGatewayBrowserCapture: options.browserCapture ?? (() => { throw new Error('unexpected browser capture'); }) };
       if (name.endsWith('/mecumSearch.ts')) return { fetchMecumFeedUrls: options.nativeDiscovery ?? (() => { throw new Error('unexpected native search'); }) };
@@ -755,6 +768,36 @@ test('native canonical progress skips fresh admitted evidence, revisits stale ev
   const stale = nativeProgressFixture({ nativeObservations: [{ id: 'observation', vehicle_id: 'vehicle', is_superseded: false, source_id: 'dealer-source', source_url: f.first, raw_source_ref: 'listing_page_snapshots:snapshot', extraction_method: 'dealer_microdata_v2', observed_at: new Date(Date.now()-86400_000).toISOString() }] });
   stale.queued.set(stale.first, { listing_url: stale.first, status: 'complete', vehicle_id: 'vehicle', raw_data: { dealer_native_version: 'dealer_microdata_v2', dealer_receipt: stale.receipt } });
   const rr = await stale.request(); assert.deepEqual(rr.body.results[0].ingest_outcomes.map(o => o.url), [stale.second, stale.first]);
+});
+
+test('a dealer sitemap reads cars never landed, cars still for sale and changed sold pages, and leaves other sold pages alone', async () => {
+  const day = 86400_000, at = age => new Date(Date.now() - age).toISOString(), page = slug => `https://www.gmtvgarage.com/listings/${slug}`;
+  // slug: [days since we read it (null: never), what it said then, days since the site changed the page]
+  const cars = { 'sold-unchanged': [2, 'sold', 90], 'sold-changed': [2, 'sold', 1], 'for-sale': [2, 'for_sale', 90], 'new-car': [null, null, 0] };
+  const landed = Object.entries(cars).filter(([, [read]]) => read !== null);
+  const options = {
+    feed: { source_slug: 'gmtv_garage', poll_interval_minutes: 360, search_criteria: { fetch_strategy: 'dealer_sitemap',
+      listing_url_regex: 'https://www\\.gmtvgarage\\.com/listings/[a-z0-9][a-z0-9-]*' } },
+    archive: async (_url, opts) => { assert.equal(opts.useFirecrawl, false); return { statusCode: 200, snapshotId: 'sitemap', error: null,
+      html: `<?xml version="1.0"?><urlset>${Object.entries(cars).map(([slug, [, , changed]]) => `<url><loc>${page(slug)}/</loc><lastmod>${at(changed * day)}</lastmod></url>`).join('')}</urlset>` }; },
+    nativeObservations: landed.map(([slug, [read]]) => ({ id: slug, vehicle_id: slug, is_superseded: false, source_id: 'dealer-source', source_url: page(slug),
+      raw_source_ref: 'listing_page_snapshots:snapshot', extraction_method: 'dealer_motors_v1', observed_at: at(read * day) })),
+    ingestResult: () => ({ status: 'matched', vehicle_id: 'vehicle', dealer_receipt: { observation_id: 'observation', snapshot_id: 'snapshot', listing_event_id: 'event', observed_at: at(0), availability: 'sold' } }),
+    retainLedger: true,
+  };
+  const f = fixture(options);
+  for (const [slug, [, availability]] of landed) f.queued.set(page(slug), { listing_url: page(slug), status: 'complete', vehicle_id: slug,
+    raw_data: { dealer_native_version: 'dealer_motors_v1', dealer_receipt: { observation_id: slug, snapshot_id: 'snapshot', listing_event_id: 'event', availability } } });
+  const { items_found, ingest_outcomes } = (await f.request()).body.results[0];
+  assert.equal(items_found, 4);
+  assert.deepEqual(ingest_outcomes.map(o => o.url).sort(), ['for-sale', 'new-car', 'sold-changed'].map(page));
+  assert.equal(ingest_outcomes[0].url, page('new-car'));
+  assert.equal(f.queued.get(page('new-car')).raw_data.dealer_native_version, 'dealer_motors_v1');
+  assert.equal(f.queued.get(page('new-car')).raw_data.dealer_receipt.availability, 'sold');
+  // The poller deployed ahead of ingest says so and asks ingest for nothing.
+  const early = fixture({ ...options, motorsNotDeployed: true });
+  assert.match((await early.request()).body.results[0].error, /native dealer intake not deployed/);
+  assert(!early.calls.some(c => c.path === '/functions/v1/ingest' && c.method === 'POST'));
 });
 
 test('native intake without a canonical acknowledgement is failed, never complete', async () => {

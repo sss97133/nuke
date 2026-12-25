@@ -52,7 +52,8 @@ Deno.test("a sold car lands as sold, with no date or price made up, and only its
   assertEquals([event.metadata.sale_date_status, event.metadata.sale_price_status], ["not_stated", "not_stated"]);
   const vehicle = w.of("vehicles")[0];
   assertEquals(vehicle.body, { is_for_sale: false });
-  assertEquals(vehicle.query.includes("listing_url=in.") && vehicle.query.includes("https://gmtvgarage.com/listings/"), true);
+  // The vehicle row holds the address without www; only a row this listing put up is touched.
+  assertEquals(new URLSearchParams(vehicle.query).get("listing_url"), `in.(${url},${url.replace("//www.", "//")})`);
 });
 
 Deno.test("a car on the dealer's current inventory lands as an active listing, and one that sells later turns sold", async () => {

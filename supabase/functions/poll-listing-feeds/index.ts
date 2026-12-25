@@ -1523,7 +1523,7 @@ Deno.serve(async (req) => {
       }
 
       if (
-        ["firecrawl_html", "rss_direct_ingest", "mecum_public_index"].includes(
+        ["firecrawl_html", "rss_direct_ingest", "mecum_public_index", "dealer_sitemap"].includes(
           feed.search_criteria?.fetch_strategy
         ) || (feed.source_slug === "collecting-cars" && feed.search_criteria?.fetch_strategy === "collecting_cars_history")
       ) {
