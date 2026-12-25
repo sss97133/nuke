@@ -202,7 +202,7 @@ struct UnitDossier: View {
                 VStack(alignment: .leading, spacing: 8) {
                     EventRow(event: e)
                     if let n = e.note { Text(n).font(.callout).foregroundStyle(.secondary) }
-                    if let s = e.source { PageLink("Where it was announced", s) }
+                    if let s = e.source { PageLink("Where it was announced", s).foregroundStyle(Color.roomRed) }
                 }
             }
         }
