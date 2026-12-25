@@ -844,7 +844,7 @@ jobs:
           deno test --no-check --node-modules-dir=none supabase/functions/extract-broad-arrow/
       - name: Verify Gooding and Mecum lots extract the shared collector series, trim, and body_style facets
         run: |
-          deno test supabase/functions/extract-mecum/
+          deno test --allow-env --allow-read supabase/functions/extract-mecum/
           deno test --node-modules-dir=none supabase/functions/extract-gooding/
       - name: Verify Cars and Bids retained result protection, sections, facets and cache targets
         run: |

@@ -279,6 +279,7 @@ function previewFixture(options = {}) {
         if (specifier === './markdownMileage.ts') return { mileageFromMecumMarkdown: () => null };
         if (specifier === '../_shared/writeResult.ts') return { mustWrite: () => assert.fail('No write in the preview'), softWrite: () => assert.fail('No write in the preview') };
         if (specifier === './identityFill.ts') return { fillOnlyIdentity: () => assert.fail('No identity write in the preview') };
+        if (specifier === './targetWalk.ts') return { placesAfter: () => assert.fail('No target walk in the preview'), reverifyRequeue: () => assert.fail('No requeue in the preview'), scanTargets: () => assert.fail('No target walk in the preview'), PAGE_SIZE: 200 };
         if (specifier === './highlights.ts') return { lotSpecs: () => assert.fail('No spec extraction in the preview') };
         if (specifier === './rscPost.ts') return { postFromFlight: () => assert.fail('No app-router lot read in the preview') };
         if (specifier === '../_shared/vinHolder.ts') return { lotTarget: () => assert.fail('No vehicle lookup in the preview') };

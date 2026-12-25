@@ -39,7 +39,8 @@ import { postFromFlight } from "./rscPost.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import { extractStructuredLotFacets, indexLot, parseSaleFacet, priorSaleFacet, saleDay, summarizePriorSale, termName, type IndexLot } from "./indexLot.ts";
 import { lotSpecs } from "./highlights.ts";
-import { fillOnlyIdentity, landedStatus, vinConflictHolder } from "./identityFill.ts";
+import { fillOnlyIdentity, LISTING_URL_HELD, landedStatus, listingUrlConflict, vinConflictHolder } from "./identityFill.ts";
+import { placesAfter, reverifyRequeue, scanTargets, PAGE_SIZE, type Place, type Scan } from "./targetWalk.ts";
 import { readSale, salesInWindow } from "./saleRoster.ts";
 import { mecumLotKey, mecumUrlSpellings } from "./lotUrl.ts";
 import { realVin } from "./statedVin.ts";
@@ -50,6 +51,9 @@ import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 const EXTRACTOR_VERSION = "2.0.0";
+/** The target walk's rows in source_walk_cursors (source_slug mecum); last_page holds a source_targets id. */
+const NEW_WALK = "targets_new";
+const LAP_WALK = "targets_lap";
 const TARGETS_TAG = "mecum-targets:1";
 const UPCOMING_TAG = "mecum-upcoming:1";
 const REVERIFY_TAG = "mecum-reverify:1";
@@ -228,6 +232,17 @@ async function raiseRevision(
     p_snapshot_id: snapshotId ?? null, p_detail: detail, p_vehicle_id: null,
   });
   if (error) softWrite("record_revision_item", { error }, writeErrors);
+}
+
+/** Stores a walk place only if it is still the one this run read, so of two overlapping runs the slower never moves it back. */
+async function savePlace(supabase: any, walk: string, from: Place | null, to: Place): Promise<"saved" | "moved_by_another_run" | "failed"> {
+  const row = { pass: to.pass, last_page: to.last, updated_at: new Date().toISOString() };
+  const res = from
+    ? await supabase.from("source_walk_cursors").update(row).eq("source_slug", "mecum").eq("walk", walk).eq("pass", from.pass).eq("last_page", from.last).select("walk")
+    : await supabase.from("source_walk_cursors").insert({ source_slug: "mecum", walk, ...row }).select("walk");
+  if (res.error?.code === "23505") return "moved_by_another_run";
+  if (softWrite(`source_walk_cursors ${walk}`, res, writeErrors)) return "failed";
+  return res.data?.length ? "saved" : "moved_by_another_run";
 }
 
 /** Bookkeeping and optional-enrichment writes that failed during this request (softWrite); reported in the response. */
@@ -1129,6 +1144,21 @@ export async function saveVehicle(
       throw new Error(`IDENTITY_MISMATCH: lot states a different ${disagree.join(", ")} than vehicle ${existingId}`);
     }
 
+    // Another live vehicle holds this lot's page address, so which of the two the lot belongs to is not known here. Nothing is
+    // written to either and nothing is merged: the pair goes to the revision queue, and the queue row stops being re-read.
+    const refuseHeldListingUrl = async () => {
+      const { data: holder } = await supabase.from("vehicles").select("id").eq("listing_url", (updateData as any).listing_url)
+        .is("deleted_at", null).neq("id", existingId).limit(1).maybeSingle();
+      const holderId = (holder as { id?: string } | null)?.id;
+      await raiseRevision(supabase, vehicle.url, ["listing_url"], "duplicate_key", "relink", {
+        vehicle_id: existingId,
+        lot_states: { listing_url: (updateData as any).listing_url },
+        ...(holderId ? { listing_url_held_by_vehicle_id: holderId } : {}),
+        raised_in: "extract-mecum saveVehicle",
+      });
+      throw new Error(`${LISTING_URL_HELD}: vehicle ${holderId ?? "unnamed"} has this lot's address, the lot is linked to ${existingId}`);
+    };
+
     const updateRes = await supabase.from("vehicles").update(updateData).eq("id", existingId);
     const updateErr = updateRes.error;
     if (updateErr) {
@@ -1155,10 +1185,13 @@ export async function saveVehicle(
         });
         const { vin: _skipVin, ...dataWithoutVin } = updateData;
         const { error: retryErr } = await supabase.from("vehicles").update(dataWithoutVin).eq("id", existingId);
+        if (listingUrlConflict(retryErr)) await refuseHeldListingUrl();
         if (retryErr) {
           console.error(`[MECUM] Retry update failed for ${existingId}: ${retryErr.message}`);
           throw new Error(`Vehicle update failed: ${retryErr.message}`);
         }
+      } else if (listingUrlConflict(updateErr)) {
+        await refuseHeldListingUrl();
       } else {
         console.error(`[MECUM] Vehicle update failed for ${existingId}: ${updateErr.message} (${updateErr.code})`);
         throw new Error(`Vehicle update failed: ${updateErr.message}`);
@@ -1372,22 +1405,24 @@ Deno.serve(async (req) => {
         .order("id", { ascending: true })
         .limit(n);
       if (evErr) throw evErr;
-      let queued = 0, requeued = 0, lastId = after;
+      let queued = 0, requeued = 0, settled = 0, lastId = after;
       for (const ev of evs ?? []) {
         lastId = ev.id;
         const url = `https://www.${mecumLotKey(ev.source_url)}/`;
         const raw = { event_id: ev.id, claim: { final_price: ev.final_price, sold_at: ev.sold_at } };
-        const { data: row } = await supabase.from("import_queue").select("id, status").eq("listing_url", url).maybeSingle();
+        const { data: row, error: rowErr } = await supabase.from("import_queue").select("id, status, next_action, extractor_version, raw_data").eq("listing_url", url).maybeSingle();
+        if (rowErr) throw rowErr;
         if (row) {
-          if (row.status === "processing") continue;
-          softWrite("import_queue requeue", await supabase.from("import_queue").update({ status: "pending", priority: 50, extractor_version: REVERIFY_TAG, locked_by: "extract-mecum:reverify", raw_data: raw, error_message: null }).eq("id", row.id), writeErrors);
+          const again = reverifyRequeue(row, ev.id, REVERIFY_TAG);
+          if (!again.requeue) { settled++; continue; }
+          softWrite("import_queue requeue", await supabase.from("import_queue").update({ status: "pending", priority: 50, extractor_version: REVERIFY_TAG, locked_by: "extract-mecum:reverify", raw_data: { ...raw, tries: again.tries }, error_message: null }).eq("id", row.id), writeErrors);
           requeued++;
         } else {
-          const { error } = await supabase.from("import_queue").insert({ listing_url: url, status: "pending", priority: 50, extractor_version: REVERIFY_TAG, locked_by: "extract-mecum:reverify", raw_data: raw });
+          const { error } = await supabase.from("import_queue").insert({ listing_url: url, status: "pending", priority: 50, extractor_version: REVERIFY_TAG, locked_by: "extract-mecum:reverify", raw_data: { ...raw, tries: 1 } });
           if (!error) queued++;
         }
       }
-      return okJson({ success: true, examined: evs?.length ?? 0, queued, requeued, last_event_id: lastId });
+      return okJson({ success: true, examined: evs?.length ?? 0, queued, requeued, settled, last_event_id: lastId });
     }
 
     // ── Land lots straight from Mecum's public lot index (sale facts only, no page fetch) ───────
@@ -1972,9 +2007,10 @@ Deno.serve(async (req) => {
     // ── Land lots: upcoming roster first, then the sitemap targets (free path: direct fetch only, throttled) ──
     // Pool 1 is the import_queue rows tagged UPCOMING_TAG and pending (priority 100). Pool 2 walks source_targets for
     // mecum in id order; a target is skipped if it already has a vehicle_event (under any URL spelling) or an
-    // import_queue row. Each target tried gets an import_queue row (TARGETS_TAG, raw_data.target_id), which is also the
-    // cursor. Never calls Firecrawl. Stops at `limit` lots, at the time budget, after 3 failures in a row, and at once on a
-    // 403/429. delay_ms floors at 2000 (one request per 2 s at most; robots.txt asks for 1).
+    // import_queue row. Each target tried gets an import_queue row (TARGETS_TAG, raw_data.target_id). The walk's two places
+    // (end of the list, and the lap over the older targets) are source_walk_cursors rows: see targetWalk.ts. A run looks up at
+    // most 2 pages of 200 targets (80 lookups). after_id reads from that id instead and moves no place. Never calls Firecrawl.
+    // Stops at `limit` lots, at the time budget, after 3 failures in a row, and at once on a 403/429. delay_ms floors at 2000 (one request per 2 s at most; robots.txt asks for 1).
     if (action === "batch_from_targets") {
       const limit = Math.min(Math.max(Math.floor(Number(body.limit)) || 20, 1), 40);
       const delayMs = Math.max(Math.floor(Number(body.delay_ms)) || 2000, 2000);
@@ -1994,57 +2030,60 @@ Deno.serve(async (req) => {
         .limit(limit);
       for (const r of up ?? []) work.push({ url: r.listing_url, rowId: r.id, sale: r.raw_data?.sale, reverify: r.extractor_version === REVERIFY_TAG ? r.raw_data : undefined });
 
-      let cursor = 0;
+      const afterId = Math.max(Math.floor(Number(body.after_id)) || 0, 0);
+      const stored: { fresh: Place | null; lap: Place | null } = { fresh: null, lap: null };
+      let scan: Scan | null = null;
       if (work.length < limit && body.upcoming_only !== true) {
-        // Only walk rows carry target_id; rows queued by vehicle id (mecum-algolia-save-all --enqueue) must not reset the cursor.
-        const { data: last } = await supabase
-          .from("import_queue")
-          .select("raw_data")
-          .eq("extractor_version", TARGETS_TAG)
-          .not("raw_data->target_id", "is", null)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        cursor = Number(body.after_id) || Number(last?.raw_data?.target_id) || 0;
-        const want = limit - work.length;
-        const picked: { id: number; listing_url: string }[] = [];
-        for (let page = 0; page < 20 && picked.length < want; page++) {
-          const { data: targets, error: tErr } = await supabase
-            .from("source_targets")
-            .select("id, listing_url")
-            .eq("source_slug", "mecum")
-            .gt("id", cursor)
-            .order("id", { ascending: true })
-            .limit(200);
-          if (tErr) throw tErr;
-          if (!targets?.length) break;
-          cursor = targets[targets.length - 1].id;
-          const urls = targets.map((t: { listing_url: string }) => t.listing_url);
-          // 10 targets x up to 8 spellings keeps each request line under 8 KB; a longer line is refused, and an unread answer must
-          // never count as "nothing landed" (the first scheduled runs added second events that way).
-          const queuedUrls = new Set<string>();
-          const landedKeys = new Set<string>();
-          for (let i = 0; i < urls.length; i += 10) {
-            const chunk = urls.slice(i, i + 10);
-            const [q, e] = await Promise.all([
-              supabase.from("import_queue").select("listing_url").in("listing_url", chunk),
-              supabase.from("vehicle_events").select("source_url").eq("source_platform", "mecum").in("source_url", chunk.flatMap(mecumUrlSpellings)),
-            ]);
-            if (q.error || e.error) throw new Error(`landed lookup failed: ${(q.error || e.error)?.message}`);
-            for (const r of q.data ?? []) queuedUrls.add(r.listing_url);
-            for (const r of e.data ?? []) landedKeys.add(mecumLotKey(r.source_url));
-          }
-          for (const t of targets) {
-            if (!queuedUrls.has(t.listing_url) && !landedKeys.has(mecumLotKey(t.listing_url)) && picked.length < want) picked.push(t);
-          }
+        const { data: rows, error: placeErr } = await supabase.from("source_walk_cursors").select("walk, pass, last_page")
+          .eq("source_slug", "mecum").in("walk", [NEW_WALK, LAP_WALK]);
+        if (placeErr) throw new Error(`walk place not read: ${placeErr.message}`);
+        for (const r of rows ?? []) stored[r.walk === NEW_WALK ? "fresh" : "lap"] = { pass: r.pass, last: r.last_page };
+        let newFrom = afterId || stored.fresh?.last || 0;
+        if (!newFrom) {
+          // First run: start where the walk stood before it had a place of its own, the last target it queued. Only walk rows
+          // carry target_id; rows queued by vehicle id (mecum-algolia-save-all --enqueue) do not count.
+          const { data: last, error: lastErr } = await supabase.from("import_queue").select("raw_data")
+            .eq("extractor_version", TARGETS_TAG).not("raw_data->target_id", "is", null)
+            .order("created_at", { ascending: false }).limit(1).maybeSingle();
+          if (lastErr) throw new Error(`walk place not derived: ${lastErr.message}`);
+          newFrom = Number(last?.raw_data?.target_id) || 0;
         }
-        for (const t of picked) work.push({ url: t.listing_url, targetId: t.id });
+        scan = await scanTargets(
+          { fresh: { pass: stored.fresh?.pass ?? 0, last: newFrom }, lap: stored.lap ?? { pass: 0, last: 1 } },
+          limit - work.length,
+          {
+            page: async (after, upTo) => {
+              let q = supabase.from("source_targets").select("id, listing_url").eq("source_slug", "mecum").gt("id", after);
+              if (upTo !== null) q = q.lte("id", upTo);
+              const { data, error } = await q.order("id", { ascending: true }).limit(PAGE_SIZE);
+              if (error) throw error;
+              return data ?? [];
+            },
+            // 10 targets x up to 8 spellings keeps each request line under 8 KB; a longer line is refused, and an unread answer
+            // must never count as "nothing landed" (the first scheduled runs added second events that way).
+            unsettled: async (chunk) => {
+              const urls = chunk.map((t) => t.listing_url);
+              const [q, e] = await Promise.all([
+                supabase.from("import_queue").select("listing_url").in("listing_url", urls),
+                supabase.from("vehicle_events").select("source_url").eq("source_platform", "mecum").in("source_url", urls.flatMap(mecumUrlSpellings)),
+              ]);
+              if (q.error || e.error) throw new Error(`landed lookup failed: ${(q.error || e.error)?.message}`);
+              const queuedUrls = new Set((q.data ?? []).map((r: { listing_url: string }) => r.listing_url));
+              const landedKeys = new Set((e.data ?? []).map((r: { source_url: string }) => mecumLotKey(r.source_url)));
+              return chunk.filter((t) => !queuedUrls.has(t.listing_url) && !landedKeys.has(mecumLotKey(t.listing_url)));
+            },
+          },
+        );
+        for (const t of scan.picked) work.push({ url: t.listing_url, targetId: t.id });
       }
+      const tried = new Set<number>();
 
-      const results = { picked: work.length, upcoming: 0, reverified: 0, confirmed: 0, landed: 0, created: 0, updated: 0, gone: 0, failed: 0, stopped: null as string | null, errors: [] as string[] };
+      const results = { picked: work.length, upcoming: 0, reverified: 0, confirmed: 0, landed: 0, created: 0, updated: 0, gone: 0, held: 0, failed: 0, stopped: null as string | null, errors: [] as string[] };
       let consecutiveFailures = 0;
       for (const w of work) {
         if (Date.now() - started > budgetMs) { results.stopped = "time_budget"; break; }
+        // Tried from here on, whatever the outcome: a target that cannot be claimed must not hold the walk's place.
+        if (w.targetId) tried.add(w.targetId);
         let rowId = w.rowId;
         if (rowId) {
           const claim = await supabase.from("import_queue").update({ status: "processing", locked_at: new Date().toISOString() }).eq("id", rowId).eq("status", "pending").select("id");
@@ -2056,7 +2095,8 @@ Deno.serve(async (req) => {
             .insert({ listing_url: w.url, status: "processing", extractor_version: TARGETS_TAG, raw_data: { target_id: w.targetId }, locked_at: new Date().toISOString() })
             .select("id")
             .single();
-          if (claimErr || !row) continue; // another run holds this target
+          if (claimErr && claimErr.code !== "23505") softWrite("import_queue claim", { error: claimErr }, writeErrors);
+          if (claimErr || !row) continue; // 23505: another run holds this target
           rowId = row.id;
         }
         try {
@@ -2101,10 +2141,12 @@ Deno.serve(async (req) => {
         } catch (err: any) {
           const msg = String(err?.message || err);
           const gone = msg === "PAGE_NOT_FOUND" || msg === "NOT_A_VEHICLE";
+          const held = msg.startsWith(LISTING_URL_HELD); // its relink revision is already on the queue row; 'failed' would hide it
           if (msg === "NOT_A_VEHICLE") await raiseRevision(supabase, w.url, ["year", "make"], "quality_gate", "classify_non_vehicle");
           else if (msg === "SKIP_NO_NEXT_DATA") await raiseRevision(supabase, w.url, ["lot_object"], "parser_gap", "refetch");
-          softWrite("import_queue outcome", await supabase.from("import_queue").update({ status: gone ? "skipped" : "failed", error_message: msg.slice(0, 500), processed_at: new Date().toISOString() }).eq("id", rowId), writeErrors);
+          softWrite("import_queue outcome", await supabase.from("import_queue").update({ status: gone ? "skipped" : held ? "revision" : "failed", error_message: msg.slice(0, 500), processed_at: new Date().toISOString() }).eq("id", rowId), writeErrors);
           if (gone) { results.gone++; consecutiveFailures = 0; }
+          else if (held) { results.held++; consecutiveFailures = 0; }
           else {
             results.failed++;
             consecutiveFailures++;
@@ -2115,7 +2157,20 @@ Deno.serve(async (req) => {
         }
         await new Promise((r) => setTimeout(r, delayMs));
       }
-      return okJson({ ...results, success: true, cursor });
+
+      // The places move last: a run that dies before this reads the same pages again, and what it queued is settled by then.
+      const walk: Record<string, unknown> = {};
+      if (scan) {
+        const next = placesAfter(scan, tried);
+        Object.assign(walk, { pages: scan.pages, looked_up: scan.lookedUp, found: scan.picked.length });
+        for (const [key, name] of [["fresh", NEW_WALK], ["lap", LAP_WALK]] as const) {
+          const to = next[key] ?? (stored[key] ? null : scan[key].from.last >= 1 ? scan[key].from : null);
+          walk[name] = to ?? stored[key];
+          if (afterId || !to) continue;
+          walk[`${name}_write`] = await savePlace(supabase, name, stored[key], to);
+        }
+      }
+      return okJson({ ...results, success: true, walk });
     }
 
     // ── Batch from queue ──────────────────────────────────────────────
