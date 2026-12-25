@@ -147,6 +147,16 @@ final class StartCarTests: XCTestCase {
         XCTAssertTrue(offline)
     }
 
+    func testAStalledNetworkHoldsTheFirstScreenNoLongerThanTheLimit() async {
+        let start = Date()
+        let stalled = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
+        await GuestRoot.wait(atMost: .milliseconds(50), for: stalled)
+        XCTAssertFalse(stalled.isCancelled, "a late answer is still kept")
+        stalled.cancel()
+        await GuestRoot.wait(atMost: .seconds(60), for: Task {})
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20, "an answer ends the wait at once")
+    }
+
     func testAPickedPhotoLosesItsPlaceAndKeepsItsTime() throws {
         for type in [UTType.jpeg, .heic] {
             let original = try photo(type)
