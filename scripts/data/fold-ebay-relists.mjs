@@ -33,7 +33,7 @@ async function rpc(name, args) {
     headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } });
   const text = await res.text();
   if (!res.ok) throw Error(`${name} ${res.status}: ${text.slice(0, 300)}`);
-  return JSON.parse(text);
+  return text ? JSON.parse(text) : null;
 }
 
 const RELIST = `Each pair holds two vehicle records, a and b, made from eBay Motors listings. The seller of b stated the same 17-character VIN that a holds, and the listings share photos (photos_shared, of photos_a and photos_b). Decide for each pair whether a and b are one physical car.
@@ -76,6 +76,8 @@ let after = afterFile && existsSync(afterFile) ? readFileSync(afterFile, 'utf8')
 if (after === 'done') { console.log('walk already finished'); process.exit(0); }
 /** Written only once a batch is answered and filed, so a stop repeats that batch and never passes over it. */
 const keepPlace = (at) => { if (afterFile && apply && at) writeFileSync(afterFile, `${at}\n`); };
+/** The held-VIN walk is scheduled, so its end is reported to the database, where held-vin-walk-watch looks for it. */
+const lapDone = async () => { if (afterFile && apply && SET.read === 'held_vin_read_batch') await rpc('held_vin_read_lap_done', { p_tally: tally }); };
 const cursor = () => (walked ? { p_after: after } : {});
 let turn = Promise.resolve();
 /** One batch at a time, so parallel readers never take the same pairs. */
@@ -120,7 +122,7 @@ async function reader() {
     const { pairs, undecided, already_merged: merged } = await nextBatch();
     for (const [why, n] of Object.entries(undecided)) count(`left apart: ${why}`, n);
     if (merged) count('already merged', merged);
-    if (!pairs.length) { if (!merged && !Object.keys(undecided).length) { left = 0; keepPlace('done'); return; } keepPlace(after); continue; }
+    if (!pairs.length) { if (!merged && !Object.keys(undecided).length) { left = 0; await lapDone(); keepPlace('done'); return; } keepPlace(after); continue; }
     const { model, answers } = await judgeReadable(pairs);
     count('unanswered', pairs.length - answers.length);
     for (const a of answers) {
