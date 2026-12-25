@@ -30,6 +30,8 @@ export interface UserProfileData {
   auction_wins: any[];
   success_stories: any[];
   comments_of_note: any[];
+  /** Lists that are empty because their read failed. The page says so instead of showing none. */
+  reads_failed: Array<'listings' | 'auction_wins'>;
 }
 
 export interface SellerVehicleRecord {
@@ -202,6 +204,7 @@ export async function getUserProfileData(userId: string): Promise<UserProfileDat
     bids: batBids || [],
     comments: platformComments,
     auction_wins: auctionWins || [],
+    reads_failed: 'error' in auctionWinsRes && auctionWinsRes.error ? ['auction_wins'] : [],
     success_stories: [],
     comments_of_note: [],
   };
@@ -239,7 +242,7 @@ export async function getPublicProfileByExternalIdentity(externalIdentityId: str
   };
 
   // Get listings where this identity is seller
-  const { data: listings } = await supabase
+  const { data: listings, error: listingsError } = await supabase
     .from('vehicle_events')
     .select(`
       *,
@@ -281,7 +284,7 @@ export async function getPublicProfileByExternalIdentity(externalIdentityId: str
     : comment);
 
   // Get auction wins
-  const { data: auctionWins } = await supabase
+  const { data: auctionWins, error: winsError } = await supabase
     .from('vehicle_events')
     .select(`
       *,
@@ -310,6 +313,7 @@ export async function getPublicProfileByExternalIdentity(externalIdentityId: str
     bids: bidRead.data || [],
     comments,
     auction_wins: auctionWins || [],
+    reads_failed: [...(listingsError ? ['listings' as const] : []), ...(winsError ? ['auction_wins' as const] : [])],
     success_stories: [],
     comments_of_note: [],
   };
