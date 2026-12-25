@@ -798,11 +798,11 @@ struct VehicleDetailView: View {
     }
 
     @ViewBuilder private var mapContextSection: some View {
-        if let context = mapContext {
+        if let context = mapContext, let zip = context.zip {
             VStack(alignment: .leading, spacing: 6) {
-                Label("Listed in \(context.zip)", systemImage: "map").font(.subheadline.weight(.semibold))
-                if let make = context.make {
-                    Text("\(context.makeVehicleCount) of \(context.cohortVehicleCount) captured vehicles here are \(make).")
+                Label("Seen in \(zip)", systemImage: "map").font(.subheadline.weight(.semibold))
+                if let make = context.make, !make.isEmpty, context.cohortVehicleCount > 1 {
+                    Text("\(make): \(context.makeVehicleCount) of the \(context.cohortVehicleCount) vehicles we've seen here")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.nukeCard()
@@ -812,12 +812,12 @@ struct VehicleDetailView: View {
     @ViewBuilder private var mapSourceSection: some View {
         if let context = mapContext {
             VStack(alignment: .leading, spacing: 12) {
-                Text("The auction behind this map point").font(.headline)
-                if mapEvidenceLoading { ProgressView("Reading auction and discussion") }
+                Text("The auction").font(.headline)
+                if mapEvidenceLoading { ProgressView("Loading the auction…") }
                 if mapEvidenceError {
-                    sectionError("source auction") { Task { await loadMapEvidence() } }
+                    sectionError("the auction") { Task { await loadMapEvidence() } }
                 } else if !mapEvidenceLoading && mapAuctions.isEmpty {
-                    Text("Auction details haven't been connected to this listing yet.")
+                    Text("We don't have the auction's details yet.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(mapAuctions) { auction in
@@ -849,19 +849,21 @@ struct VehicleDetailView: View {
                             .font(.subheadline)
                     }
                 }
-                Text("The listing places the vehicle here at that time. Current location and the participants' locations are unknown.")
-                    .font(.caption).foregroundStyle(.secondary)
+                if context.zip != nil {
+                    Text("That's where it was at the time. We don't know where it is now.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }.nukeCard()
             if !mapComments.isEmpty || mapDiscussionError {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Around this auction").font(.headline)
                     if mapDiscussionError {
-                        sectionError("auction discussion") { Task { await loadMapEvidence() } }
+                        sectionError("the comments") { Task { await loadMapEvidence() } }
                     } else {
                         let discussion = mapComments.filter { $0.comment_type != "bid" }
-                        Text("\(discussion.count) comment records · \(sourceHandleCount) source handles in this sample")
+                        Text("\(NukeDisplay.count(discussion.count, "comment", "comments")) · \(NukeDisplay.count(sourceHandleCount, "account", "accounts"))")
                             .font(.caption).foregroundStyle(.secondary)
-                        Text("Latest \(mapComments.count) captured interactions for these listings, including bids. Read the source for the full discussion.")
+                        Text("The latest \(NukeDisplay.count(mapComments.count, "comment or bid", "comments and bids")) we have. The listing has all of them.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }.nukeCard()

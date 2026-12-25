@@ -583,7 +583,7 @@ struct ListingMapView: View {
                 .accessibilityIdentifier("listing.bookmark.\(vehicle.id.uuidString.lowercased())")
             } else if bookmarkReadFailed {
                 Button("Try again") { bookmarkRevision += 1 }
-            } else { ProgressView().accessibilityLabel("Reading bookmark") }
+            } else { ProgressView().accessibilityLabel("Loading") }
         } else {
             Button("Save", systemImage: "bookmark") {
                 saveSelection.select(vehicle.id, title: vehicle.title, viewer: nil, host: saveHost)
