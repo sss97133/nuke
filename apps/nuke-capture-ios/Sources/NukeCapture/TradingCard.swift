@@ -2569,7 +2569,7 @@ private struct GradedFrame: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: k.mm(1.1)) {
                     Text(verbatim: "NUKE").font(k.font(3.3, .black, width: .expanded))
-                    Text(verbatim: k.print.showcase?.cabinet.uppercased() ?? "FRAME PREVIEW")
+                    Text(verbatim: k.print.showcase?.cabinet.uppercased() ?? k.print.item.title.uppercased())
                         .font(k.font(1.4, .heavy, width: .condensed)).tracking(k.mm(0.12))
                         .foregroundStyle(GradedSlab.labelMuted).lineLimit(1).minimumScaleFactor(0.65)
                     Spacer(minLength: 0)
@@ -3329,8 +3329,10 @@ struct CardZonePanel: View {
                         Text("Recorded auction activity for this vehicle").font(.footnote.weight(.semibold))
                     }
                     if frame == .graded, tap.zone == "set" {
-                        Text("Why this frame").font(.headline)
-                        Text(showcase?.explanation ?? "This is a frame preview.")
+                        if let showcase {
+                            Text("Why this frame").font(.headline)
+                            Text(showcase.explanation)
+                        }
                         Text("Ungraded. The holder does not certify identity, originality or condition.")
                             .foregroundStyle(.secondary)
                     }

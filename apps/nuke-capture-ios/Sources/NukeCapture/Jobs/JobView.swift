@@ -428,8 +428,6 @@ struct JobPathContent: View {
         } footer: {
             if !payActions.isEmpty {
                 Text("Pay invoice opens Stripe's secure checkout. Nothing is charged until you finish there.")
-            } else if !pathActions.isEmpty {
-                Text("Signing these from the app is coming soon.")
             }
         }
     }
