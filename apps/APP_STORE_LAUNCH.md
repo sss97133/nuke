@@ -21,14 +21,13 @@ week is *possible* but not guaranteed — plan for one rejection cycle.
 
 ## §0 What this app is (context for whoever executes this)
 
-A small native SwiftUI app, iPhone-only, iOS 17+. It watches the user's photo
-library and uploads photos taken **at registered work locations (GPS-gated
-on-device)** to the user's own account on the Nuke vehicle platform
-(nuke.ag). Off-shop photos never leave the phone. There is no web view — the
-only web touchpoint is a "View on Nuke" link that opens Safari. This matters
-for review: it is genuinely native (PhotoKit, BGTaskScheduler, local
-thumbnails), not a wrapper, so guideline 4.2 (minimum functionality) should
-not bite.
+A native SwiftUI app, iPhone-only, iOS 26+. Without signing in, people look
+at cars for sale in a feed and on a map. Signed in, they add their car and
+send the photos they choose to their own account on Nuke (nuke.ag); the place
+each photo was taken is removed first. A few early accounts also share
+vehicle photos from their library. There is no web view. This matters for
+review: it is genuinely native (PhotoKit, MapKit, BGTaskScheduler), not a
+wrapper, so guideline 4.2 (minimum functionality) should not bite.
 
 Key identifiers:
 
@@ -36,7 +35,7 @@ Key identifiers:
 |---|---|
 | Bundle ID | `ag.nuke.capture` |
 | App name (App Store Connect) | `Nuke` — **see name fallback note in §3** |
-| BGTask identifier | `ag.nuke.capture.refresh` |
+| BGTask identifiers | `ag.nuke.capture.refresh`, `.backfill`, `.recent` |
 | Backend | Supabase project `qkgaybvrernstplzjaam` (public anon key; user JWT + RLS) |
 | Upload destination | bucket `vehicle-photos`, path `users/<uid>/capture-relay/`, table `vehicle_images`, `source='capture_relay_ios'` |
 
@@ -52,19 +51,22 @@ Key identifiers:
       from the App Store first if that's still true.
 - [ ] **Xcode signed in**: Xcode → Settings → Accounts → "+" → the Apple ID
       holding the membership.
-- [ ] **Privacy policy URL is LIVE**: `curl -sS -o /dev/null -w "%{http_code}\n"
-      https://nuke.ag/privacy` must return 200 with a real policy that
-      mentions: photos collected, GPS location collected, account data
-      (email), how to request deletion. **App Review checks this URL.**
-      If it 404s, that is a launch blocker — fix the site first.
-- [ ] **Support URL live** (any contact page works, e.g. `https://nuke.ag`
-      with a visible contact route). Required field in App Store Connect.
+- [ ] **Privacy policy URL is LIVE**: open `https://nuke.ag/privacy` signed
+      out on a phone and read it (the site answers 200 for any address, so a
+      status code proves nothing). It must be a real policy that mentions:
+      photos collected, GPS location collected, account data (email), how to
+      request deletion. **App Review checks this URL.**
+- [ ] **Support URL live**: open `https://nuke.ag/support` the same way. It
+      says how to reach a person, how to get back in and how to delete an
+      account. Required field in App Store Connect.
 - [ ] **Agreements signed**: App Store Connect → Business → the Free Apps
       agreement must be Active (Paid Apps agreement not needed — app is free).
 - [x] **Server TODO from §2 done** (account deletion RPC) — submission
       without it risks a 5.1.1(v) rejection the moment the reviewer taps
       Delete Account and sees an error.
-- [ ] **Demo account exists** for the reviewer (see §7) with seeded data.
+- [ ] **Reviewer sign-in ready** (see §8): an account with a car in its
+      garage. The owner types its email and password into App Store Connect's
+      sign-in fields and nowhere else: this repo is public.
 
 ---
 
@@ -122,9 +124,11 @@ afterward.
    - Primary language: English (U.S.)
    - Bundle ID: select `ag.nuke.capture`
    - SKU: `ag.nuke.capture` (any unique string)
-3. App Information page: Category **Productivity** (or Utilities), content
-   rights "does not contain third-party content", Age Rating questionnaire →
-   all "No" → 4+.
+3. App Information page: Category **Productivity** (or Utilities). Content
+   rights and the Age Rating are the owner's answers. Don't answer "does not
+   contain third-party content" or all "No": Explore shows listings and
+   photos from other sites, and a car's page shows comments people wrote on
+   its auction.
 
 ---
 
@@ -145,7 +149,9 @@ In Xcode:
 2. Plug in the iPhone, select it as run destination, **⌘R**.
    First run on a new device: trust the developer profile on the phone
    (Settings → General → VPN & Device Management).
-3. On-device smoke test (do all of these — this is the review rehearsal):
+3. On-device smoke test. First, the review rehearsal: with the reviewer
+   account, do on the phone everything the notes in §8 say. Then these, with
+   an account that shares its library:
    - [ ] First launch shows the Photos permission prompt with the exact
          string from project.yml ("Nuke reads your photos' dates and places
          on this phone. Only photos you pick are sent, unless you share your
@@ -198,74 +204,74 @@ rest from these):
 | 6.7"/6.9" | iPhone 15 Pro Max / 16 Pro Max | 1290×2796 (or 1320×2868) |
 | 6.1"/6.3" | iPhone 15 Pro / 16 Pro | 1179×2556 (or 1206×2622) |
 
-Minimum 1 each, up to 10. **What to capture (in this order):**
-
-1. **TodayView with real data** — uploads today > 0, thumbnails visible.
-   This is the money shot; it proves native functionality.
-2. TodayView's "All time" section showing the held-back counter (the
-   privacy story as a feature).
-3. SignInView.
-4. Account sheet (shows Delete Account — reviewers notice).
+Minimum 1 each, up to 10. **What to capture**, as a new person sees it:
+Explore with cars for sale, a car's page, the map, and a car of your own with
+its photos. Use a new account: the early ones have screens nobody else gets.
 
 How: run on the right simulators (`xcodegen` project opens fine in any) and
-press **⌘S** in Simulator, or capture on-device and pull PNGs from
-Photos. Simulator has no shop-GPS photos, so for screenshot purposes either
-(a) screenshot from the real device (Settings → keep device screenshots at
-native resolution), or (b) temporarily add the simulated location to
-`Config.shopLocations` and drag test images with GPS EXIF into Simulator.
+press **⌘S** in Simulator, or capture on-device and pull PNGs from Photos.
 No device frames/marketing text needed — raw UI screenshots are fine.
 
 ---
 
 ## §7 App Privacy questionnaire (App Store Connect → App Privacy)
 
-Answers MUST match `apps/nuke-capture-ios/PrivacyInfo.xcprivacy`. Declare
-the following data types and purposes:
-
-| Data type | Collected? | Linked to user? | Used for tracking? | Purpose |
-|---|---|---|---|---|
-| Photos or Videos | Yes | Yes | No | App Functionality |
-| Precise Location | Yes | Yes | No | App Functionality |
-| Email Address | Yes | Yes | No | App Functionality |
-| User ID | Yes | Yes | No | App Functionality |
-| Product Interaction | Yes | Yes | No | App Functionality, Product Personalization |
+Answers MUST match `apps/nuke-capture-ios/PrivacyInfo.xcprivacy` in the build
+you submit. That file is the list: copy each data type from it, with its
+purposes and whether it is linked to the user. When a feature that sends data
+is turned on or off, change the file first, then the answers.
 
 "Do you or your third-party partners use data for tracking?" → **No.**
-There are no ad/analytics SDKs in the app; the only dependency is
-supabase-swift (the user's own backend).
+There are no ad/analytics SDKs in the app. Its two packages are
+supabase-swift (Nuke's own backend) and GRDB (a database on the phone).
 
 ---
 
 ## §8 App Review notes (paste into "App Review Information" → Notes)
 
-A **working demo account is mandatory** (the app requires sign-in). Create a
-dedicated reviewer account in Supabase auth, seed it so TodayView shows
-non-zero counters and thumbnails would exist locally is impossible for the
-reviewer — so seed `vehicle_images` rows for the totals and accept that the
-reviewer's thumbnail strip is empty (it renders only local photos).
+Looking around needs no sign-in. Adding a car and sending photos does, so App
+Review needs an account. The owner makes one, puts a car in its garage, and
+types its email and password into App Store Connect's sign-in fields. They
+never go in these notes or anywhere in this repo, which is public.
 
-> **Demo account:** `appreview@nuke.ag` / `<SET-A-REAL-PASSWORD>`
-> *(placeholder — create this account before submitting and paste real
-> credentials here; never reuse a personal password).*
+Read the notes against the build you are submitting before you paste them.
+"Ask this car's agent" needs one more check: guideline 5.1.2(i) wants the app
+itself to say which company gets the question, and to ask first. On 25
+December 2026 it did neither.
+
+> **Without signing in:** on the first page tap "Look around". Explore shows
+> cars for sale and a map. Each listing shows the site it came from, with a
+> link to the original page where we have one.
 >
-> **What the app does:** Nuke Capture adds the photos a vehicle technician
-> takes to their own account on the Nuke vehicle-documentation platform. It
-> is a native PhotoKit app: it reads the photo library and decides on the
-> device what leaves it. Work photos taken at the user's registered shops,
-> and vehicle photos taken anywhere, upload. For every other photo only the
-> time and a rough place (rounded to about 1 km) are sent; the picture stays
-> on the phone.
+> **With the test account** (its sign-in is in the fields above): the first
+> page asks for a car. Type a year, make and model, tap "Add this car", then
+> "Choose photos". Only the photos you choose are sent, and the place each one
+> was taken is removed first. "Look around" skips that page. The account
+> already has a car in Garage, and the plus button there adds another.
 >
-> **What you will see:** a photo of a vehicle uploads from any location.
-> Other photos you take add a time-and-place entry with no image. The demo
-> account is pre-seeded so the all-time counters reflect real usage.
+> **Photo library permission:** the app asks for it to show which days have
+> photos. It reads their dates and places on the phone and sends nothing. A
+> few early accounts also share photos of vehicles from their library. New
+> accounts, this one included, are not offered that.
 >
-> **Account deletion (5.1.1(v)):** Profile icon (top right) → Delete
-> Account → confirmation → server-side deletion of the account and its data.
+> **Questions about a car:** in Garage, hold a car and tap "Ask this car's
+> agent". The question and that car's record go to Anthropic, whose model
+> writes the answer.
 >
-> **Background modes:** BGAppRefreshTask (`ag.nuke.capture.refresh`)
-> periodically checks for new shop photos; all uploads go to the user's own
-> account over HTTPS.
+> **Payments:** nothing digital is sold in the app. "Pay invoice" on a job
+> pays for physical work on a car and opens Stripe's checkout in the browser
+> (guideline 3.1.3(e)).
+>
+> **Deleting an account (5.1.1(v)):** Profile, the account button at the top
+> right, Delete Account, confirm. The name, picture, bio and location come off
+> the profile right away, and the sign-in is closed within about 15 minutes.
+> The cars, photos and work added stay on Nuke, and so does the email address
+> the account was made with.
+>
+> **Background modes (fetch and processing):** while the phone charges, and
+> only with access to the photo library, the app reads photo dates and places
+> on the phone and sends nothing. For the early accounts above, background
+> time also sends new photos.
 
 ---
 
@@ -291,16 +297,20 @@ date is real.
 ## §10 Submission-day checklist
 
 - [ ] §2 deletion RPC live and tested end-to-end with a throwaway account
-- [ ] Demo reviewer account created, seeded, credentials in review notes
-- [ ] `https://nuke.ag/privacy` returns 200 and covers photos/GPS/account
+- [ ] Reviewer account ready, its sign-in typed into App Store Connect only
+      (§8)
+- [ ] `https://nuke.ag/privacy` (photos/GPS/account) and
+      `https://nuke.ag/support` opened signed out, and both match the app
 - [ ] Build on latest `CURRENT_PROJECT_VERSION`, archived from a clean
       `xcodegen generate`, uploaded, processed, tested via internal TestFlight
 - [ ] Screenshots uploaded (6.7" + 6.1" sets)
-- [ ] App Privacy questionnaire saved (matches §7 table exactly)
+- [ ] App Privacy questionnaire saved (matches the privacy manifest, §7)
 - [ ] Description / keywords / support URL / marketing URL filled in
-      (description should repeat the GPS-gating privacy story in plain words)
+      (description says only what this build does: chosen photos are sent,
+      without the place they were taken)
 - [ ] Pricing: Free, all territories (or trim territories deliberately)
-- [ ] App Review notes pasted (§8) with REAL demo credentials
+- [ ] App Review notes (§8) read against this build, then pasted, with no
+      sign-in details in them
 - [ ] Version release option: "Manually release this version" (so a surprise
       approval doesn't ship before the backend deletion job is watched)
 - [ ] Press **Submit for Review**
