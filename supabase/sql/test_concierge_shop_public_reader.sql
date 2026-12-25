@@ -3,6 +3,9 @@
 -- the shop list; a price, range, old price or stock flag shows only when the item was read in the last 7 days; items that
 -- are not public, retired or superseded never show; only the shelf's own fields leave, provenance is cut to the item's page; the table stays closed.
 -- Starts from the live functions, table shape, grants and row security as read on 2026-12-24.
+-- Then 20261225104100_concierge_shop_one_piece.sql: one piece by its id is the same row the shelf gives; a piece of another
+-- shop, or one that is partner-only, retired or superseded, gives nothing; names match from their start in any case, with
+-- no wildcards; calls without the new arguments answer as before; one signature is left; a body changed since is refused.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%'
@@ -168,4 +171,79 @@ SELECT public.t_assert((SELECT array_agg((d.business_name, d.live_products)::tex
   'the shop list holds only shops with a public shelf');
 SELECT public.t_assert((SELECT count(*) FROM public.concierge_products) = 0, 'the table itself still returns nothing to a visitor');
 RESET ROLE;
+
+-- One piece, and names that start with a text. The third shop's items are public and live, so asking the first shop for
+-- one of them can only fail on the shop.
+INSERT INTO public.organizations VALUES ('b0000000-0000-0000-0000-000000000003', 'Boutique Three', 'Gustavia', NULL, false);
+INSERT INTO public.concierge_products (org_id, name, price, observed_at, media, structured_data)
+SELECT 'b0000000-0000-0000-0000-000000000003', v.name, 50, now(), '[{"src": "x.jpg"}]', '{"product_type": "Hat"}'
+  FROM (SELECT unnest(ARRAY['Linen Hat', 'LINEN HAT', 'linen hat - blue', 'Fine linen hat', '100% Linen', '1000 Linen', 'a_b cap', 'axb cap'])
+        UNION ALL SELECT 'Button ' || n FROM generate_series(1, 205) n) v(name);
+CREATE TABLE public.t_ids AS SELECT name, id FROM public.concierge_products;
+-- Every way the shelf is called today: the shop alone, some arguments by name, all of them by name, all by position.
+CREATE FUNCTION public.t_old_calls() RETURNS text LANGUAGE plpgsql AS $$
+DECLARE one CONSTANT uuid := 'b0000000-0000-0000-0000-000000000001';
+BEGIN
+  RETURN concat_ws(E'\n', public.mag_shop_products(one), public.mag_shop_products(p_org => one, p_limit => 1),
+    public.mag_shop_products(p_org => one, p_type => 'Dress', p_brand => 'HOUSE ', p_with_media => true, p_limit => 2, p_offset => 1, p_order => 'name'),
+    public.mag_shop_products(one, 'Dress', 'house', true, 2, 1, 'price'));
+END $$;
+CREATE TABLE public.t_before AS SELECT public.t_old_calls() AS said;
+GRANT SELECT ON public.t_ids, public.t_before TO anon, authenticated;
+
+\ir ../migrations/20261225104100_concierge_shop_one_piece.sql
+\ir ../migrations/20261225104100_concierge_shop_one_piece.sql
+RESET lock_timeout; RESET statement_timeout;
+
+SELECT public.t_assert(to_regprocedure('public.mag_shop_products(uuid, text, text, boolean, integer, integer, text)') IS NULL
+  AND (SELECT count(*) FROM pg_proc WHERE proname = 'mag_shop_products') = 1, 'the old signature is gone, so no call is ambiguous');
+SELECT public.t_assert((SELECT count(*) FROM pg_proc p, aclexplode(p.proacl) a
+   WHERE p.proname = 'mag_shop_products' AND a.privilege_type = 'EXECUTE' AND a.grantee::regrole::text IN ('anon', 'authenticated', 'service_role')) = 3
+  AND (SELECT obj_description(oid, 'pg_proc') LIKE 'A shop''s public shelf for any caller.%' FROM pg_proc WHERE proname = 'mag_shop_products'),
+  'the grants and the comment are back');
+SET ROLE authenticated;
+SELECT public.t_assert(public.t_old_calls() = (SELECT said FROM public.t_before), 'a signed-in caller''s old calls answer as before');
+SET ROLE anon;
+SELECT public.t_assert(public.t_old_calls() = (SELECT said FROM public.t_before), 'a visitor''s old calls answer as before');
+SELECT public.t_assert((SELECT count(*) = 4 AND bool_and(one->>'boutique' = 'Boutique One' AND one->>'total' = '1'
+   AND json_array_length(one->'products') = 1 AND one->'products'->>0 = item::text AND (item->>'price' IS NULL) = (left(item->>'name', 1) IN ('C', 'D')))
+  FROM json_array_elements(public.mag_shop_products('b0000000-0000-0000-0000-000000000001')->'products') item,
+       LATERAL (SELECT public.mag_shop_products('b0000000-0000-0000-0000-000000000001', p_id => (item->>'id')::uuid) AS one) o),
+  'one piece by its id is the same row the shelf gives, an old price withheld');
+SELECT public.t_assert((SELECT count(*) = 5 AND bool_and(one->>'boutique' IS NULL AND one->>'count_all' = '0' AND one->>'total' = '0' AND one->>'products' = '[]')
+  FROM public.t_ids i, LATERAL (SELECT public.mag_shop_products('b0000000-0000-0000-0000-000000000001', p_id => i.id) AS one) o
+  WHERE i.name IN ('E partner only', 'F retired', 'G superseded', 'H partner only', 'Linen Hat')),
+  'a partner-only, retired or superseded piece, or another shop''s, gives nothing and names no shop');
+SELECT public.t_assert((SELECT hat->>'boutique' = 'Boutique Three' AND hat->'products'->0->>'name' = 'Linen Hat' AND partner->>'boutique' IS NULL AND partner->>'products' = '[]'
+  FROM (SELECT public.mag_shop_products('b0000000-0000-0000-0000-000000000003', p_id => (SELECT id FROM public.t_ids WHERE name = 'Linen Hat')) AS hat,
+               public.mag_shop_products('b0000000-0000-0000-0000-000000000002', p_id => (SELECT id FROM public.t_ids WHERE name = 'H partner only')) AS partner) s),
+  'that other piece opens in its own shop, and a partner-only piece does not open even there');
+CREATE FUNCTION pg_temp.names(starts text) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(p->>'name', ', ' ORDER BY p->>'name' COLLATE "C")
+    FROM json_array_elements(public.mag_shop_products('b0000000-0000-0000-0000-000000000003', p_name_starts => starts, p_order => 'name')->'products') p $$;
+SELECT public.t_assert(pg_temp.names('linen HAT') = 'LINEN HAT, Linen Hat, linen hat - blue', 'a name matches from its start, in any case');
+SELECT public.t_assert(pg_temp.names('100%') = '100% Linen' AND pg_temp.names('A_B') = 'a_b cap' AND pg_temp.names('%hat') IS NULL,
+  'percent signs and underscores in a name are only themselves');
+SELECT public.t_assert((SELECT c->>'total' = '1' AND c->'products'->0->>'price' IS NULL AND e->>'boutique' IS NULL AND e->>'total' = '0'
+  FROM (SELECT public.mag_shop_products('b0000000-0000-0000-0000-000000000001', p_name_starts => 'c past') AS c,
+               public.mag_shop_products('b0000000-0000-0000-0000-000000000001', p_name_starts => 'e partner') AS e) s),
+  'names found this way keep the shelf''s rule: an old price withheld, a partner-only item unseen');
+SELECT public.t_assert((SELECT r->>'total' = '205' AND json_array_length(r->'products') = 200
+  FROM (SELECT public.mag_shop_products('b0000000-0000-0000-0000-000000000003', p_name_starts => 'button', p_limit => 5000) AS r) s), 'a page still stops at 200');
+SELECT public.t_assert((SELECT count(*) FROM public.concierge_products) = 0, 'the table itself still returns nothing to a visitor');
+RESET ROLE;
+
+-- The guard. A body someone changed since, or the old signature back beside the new one, stops the migration untouched.
+CREATE FUNCTION public.mag_shop_products(uuid, text, text, boolean, integer, integer, text) RETURNS json LANGUAGE sql AS $$ SELECT '{}'::json $$;
+\echo 'Expected next: the guard refuses two signatures (its ERROR).'
+\set ON_ERROR_STOP off
+\ir ../migrations/20261225104100_concierge_shop_one_piece.sql
+\set ON_ERROR_STOP on
+SELECT public.t_assert((SELECT count(*) FROM pg_proc WHERE proname = 'mag_shop_products') = 2, 'two signatures are left for a person to look at');
+DROP FUNCTION public.mag_shop_products(uuid, text, text, boolean, integer, integer, text, uuid, text);
+\echo 'Expected next: the guard refuses a changed body (its ERROR).'
+\set ON_ERROR_STOP off
+\ir ../migrations/20261225104100_concierge_shop_one_piece.sql
+\set ON_ERROR_STOP on
+SELECT public.t_assert((SELECT prosrc = ' SELECT ''{}''::json ' FROM pg_proc WHERE proname = 'mag_shop_products'), 'a changed body is left alone');
 SELECT 'concierge shop public reader: ok' AS result;
