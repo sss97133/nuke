@@ -107,6 +107,7 @@ final class GuideProofTests: XCTestCase {
         tap("Close")
         tap("plans.preferences")
         switchOption("choices.personalise",from:"0")
+        XCTAssertTrue(app.buttons["Privacy policy"].firstMatch.exists)
         XCTAssertEqual(app.switches["choices.share"].firstMatch.value as? String,"0")
         tap("Close")
         tabs.buttons["Guide"].firstMatch.tap()
@@ -1791,6 +1792,25 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["account.email"].firstMatch.waitForExistence(timeout:4))
         tap("Close")
         XCTAssertTrue(app.buttons["plans.account"].firstMatch.waitForExistence(timeout:4))
+    }
+
+    func testAllIssuesStaysUpWithoutAConnection() {
+        app.terminate()
+        app.launchEnvironment["LOFFICIEL_DEBUG_OFFLINE"] = "1"
+        app.launch()
+        app.tabBars.buttons["Magazine"].firstMatch.tap()
+        tap("All issues")
+        let close = app.buttons["Close the reading room"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout:4))
+        let saved = app.staticTexts["shelf.saved"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["L'Officiel St Barth"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["The house"].firstMatch.exists)
+        capture("All issues, offline")
+        tap("shelf.retry")
+        XCTAssertTrue(saved.waitForExistence(timeout:4))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout:4))
     }
 
     func testPrintIndexDuringRefresh() {

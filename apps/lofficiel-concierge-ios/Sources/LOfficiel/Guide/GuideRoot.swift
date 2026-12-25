@@ -49,7 +49,7 @@ struct GuideRoot: View {
                 ToolbarItem(placement:.cancellationAction) { GuideClose() }
             } }
             case .inbox: NavigationStack { RequestsTray() }
-            case .shelf: NavigationStack { MagazineShelfView() }
+            case .shelf: NavigationStack { MagazineShelfView(saved:store.issues) }
             case .place(let pin):
                 UnitDossier(pin:pin, onShowOnMap: { _ in
                     store.returnTo(.map)
