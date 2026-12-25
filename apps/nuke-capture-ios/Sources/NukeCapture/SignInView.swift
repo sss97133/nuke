@@ -505,7 +505,7 @@ struct AccountView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Your name, picture, bio and location come off your profile right away, and your sign-in is closed within about 15 minutes. The cars, photos and work you added stay on Nuke, and we keep the email you signed up with. This can't be undone.")
+                Text("Your name, picture, bio and location come off your profile right away, and your sign-in is closed within about 15 minutes. The cars, photos and work you added stay on Nuke, and we keep the email you signed up with. If you use the L'Officiel St Barth app with this account, it closes there too. This can't be undone.")
             }
         }
     }
