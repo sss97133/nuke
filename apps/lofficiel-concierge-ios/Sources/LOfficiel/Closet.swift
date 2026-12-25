@@ -68,7 +68,7 @@ struct ClosetSheet: View {
     let onOpen: (String, Int) -> Void
     let onClose: () -> Void
 
-    private let cols = [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 16)]
+    private let cols = [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 16, alignment: .top)]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -123,17 +123,19 @@ struct ClosetSheet: View {
                 if item.shopProduct != nil { open = item } else { onOpen(item.slug, item.page) }
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
-                    Group {
-                        if let img = item.imageURL, let u = URL(string: img) {   // boutique product
-                            ZStack { Color.white; CachedAsyncImage(url: u) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(Color.roomInkSoft) } }
-                        } else {                                                  // magazine piece → source spread
-                            CachedAsyncImage(url: MagazineService.pageRenderURL(slug: item.slug, page: item.page, width: 420)) { img in
-                                img.resizable().scaledToFill()
-                            } placeholder: { Color.roomHairline.overlay(ProgressView().tint(Color.roomInkSoft)) }
+                    if item.imageURL != nil || !item.slug.isEmpty {   // a dish or a piece saved without a photo has neither
+                        Group {
+                            if let img = item.imageURL, let u = URL(string: img) {   // boutique product
+                                ZStack { Color.white; CachedAsyncImage(url: u) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(Color.roomInkSoft) } }
+                            } else {                                                  // magazine piece → source spread
+                                CachedAsyncImage(url: MagazineService.pageRenderURL(slug: item.slug, page: item.page, width: 420)) { img in
+                                    img.resizable().scaledToFill()
+                                } placeholder: { Color.roomHairline.overlay(ProgressView().tint(Color.roomInkSoft)) }
+                            }
                         }
+                        .aspectRatio(0.707, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline))
                     }
-                    .aspectRatio(0.707, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline))
                     VStack(alignment: .leading, spacing: 2) {
                         if let b = item.brand {
                             Text(b.uppercased()).font(.avenir(9, .semibold)).kerning(1).foregroundStyle(Color.roomRed)
