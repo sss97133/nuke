@@ -466,7 +466,7 @@ struct AccountView: View {
                             .foregroundStyle(.red.opacity(0.7))
                     }
                 } footer: {
-                    Text("Anonymizes your account and disables sign-in. This cannot be undone.")
+                    Text("Takes your name, picture, bio and location off your profile and closes your sign-in. This can't be undone.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -494,7 +494,7 @@ struct AccountView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This anonymizes your account and disables sign-in. Your uploaded photos remain in the record.")
+                Text("Your name, picture, bio and location come off your profile right away, and your sign-in is closed within about 15 minutes. The cars, photos and work you added stay on Nuke, and we keep the email you signed up with. This can't be undone.")
             }
         }
     }

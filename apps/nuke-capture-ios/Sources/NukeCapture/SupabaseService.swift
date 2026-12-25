@@ -231,15 +231,12 @@ enum SupabaseService {
     //
     // Apple requires apps with account creation/sign-in to offer in-app
     // account DELETION (not just deactivation). The client cannot delete an
-    // auth.users row with the anon key — deletion is server authority. This
-    // calls a `request_account_deletion` RPC, which the server must implement
-    // (SECURITY DEFINER function or edge function that deletes/queues the
-    // signed-in user's account and data).
-    //
-    // ⚠ If that RPC does not exist in production yet, this throws a PostgREST
-    // "function not found" error, which the UI surfaces verbatim. Creating it
-    // is a PRE-SUBMISSION TODO — see apps/APP_STORE_LAUNCH.md §2. We do NOT
-    // invent server behavior here; the app only makes the documented call.
+    // auth.users row with the anon key — deletion is server authority.
+    // `request_account_deletion` clears the profile's name, picture, bio and
+    // location at once and queues the account; every 15 minutes the
+    // process-account-deletions function closes the sign-in of queued ones.
+    // Neither removes the login record, the email or what the person added:
+    // AccountView's alert says so, and changes with them.
     static func requestAccountDeletion() async throws {
         try await client.rpc("request_account_deletion").execute()
         // Server accepted the deletion request — drop the local session too.
