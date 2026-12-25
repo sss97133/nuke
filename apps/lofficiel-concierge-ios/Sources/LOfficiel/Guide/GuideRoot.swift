@@ -696,7 +696,7 @@ struct GuideRow: View {
     var act: String?
     var reason: String?
     var source: GuideSurface = .guide
-    @ScaledMetric(relativeTo:.caption2) private var timeWidth:CGFloat = 65
+    @ScaledMetric(relativeTo:.caption2) private var timeWidth:CGFloat = 68
     var open: () -> Void
     @Environment(GuideStore.self) private var store
     @Environment(\.dynamicTypeSize) private var size
@@ -732,12 +732,12 @@ struct GuideRow: View {
                         if let next = event.serviceBoundary(store.now), !dated || event.phase(store.now) == .intermission {
                             Text(next.label).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                             Text(next.time).font(.subheadline.weight(.medium)).monospacedDigit()
-                        } else {
+                        } else if event.hour != "TBC" {
                             Text(event.hour).font(.subheadline.weight(.medium)).monospacedDigit()
                         }
                         Countdown(event:event,small:true)
-                        if event.programme.start == nil && event.hour != "TBC" {
-                            Text("Time TBC").font(.caption2).foregroundStyle(.secondary)
+                        if event.programme.start == nil {
+                            Text("Time unconfirmed").font(.caption2).foregroundStyle(.secondary)
                         }
                     }.frame(width:size.isAccessibilitySize ? nil:timeWidth,alignment:.leading)
                     VStack(alignment:.leading,spacing:4) {

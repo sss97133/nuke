@@ -1668,6 +1668,19 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(planned.label.contains("Plan your stay") && planned.label.contains("1 Jan"),planned.label)
     }
 
+    func testListingWithoutATimeSaysSo() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launch()
+        let rows = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@","guide.row."))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout:6))
+        let untimed = rows.matching(NSPredicate(format:"label CONTAINS %@","Time unconfirmed")).firstMatch
+        for _ in 0..<8 where !untimed.exists { app.swipeUp() }
+        XCTAssertTrue(untimed.exists)
+        XCTAssertFalse(untimed.label.contains("TBC"),untimed.label)
+        capture("Listing without a time")
+    }
+
     func testCompareFromEventPreservesSelection() {
         tap("guide.row." + black)
         capture("Compare directly")

@@ -65,7 +65,7 @@ struct GuideSearch: View {
                             HStack {
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(event.title).font(.didot(23,relativeTo:.title3))
-                                    let when = event.hasBarryPortrait ? "Doors at midnight" : event.programme.start == nil ? "Time to confirm" : event.listedStart
+                                    let when = event.hasBarryPortrait ? "Doors at midnight" : event.programme.start == nil ? "Time unconfirmed" : event.listedStart
                                     Text(IslandDay.label(event.day) + "  ·  " + when + "  ·  " + event.place.name)
                                         .font(.footnote).foregroundStyle(.secondary)
                                     if event.finished(store.now) {
