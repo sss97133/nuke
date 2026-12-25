@@ -235,9 +235,10 @@ types its email and password into App Store Connect's sign-in fields. They
 never go in these notes or anywhere in this repo, which is public.
 
 Read the notes against the build you are submitting before you paste them.
-"Ask this car's agent" needs one more check: guideline 5.1.2(i) wants the app
-itself to say which company gets the question, and to ask first. On 25
-December 2026 it did neither.
+Asking an AI about a car is switched off in this release
+(`Config.enableAgentChat`). Guideline 5.1.2(i) wants the app itself to say
+which company gets the question, and to ask first. Build that before turning
+it on, then add a note about it here.
 
 > **Without signing in:** on the first page tap "Look around". Explore shows
 > cars for sale and a map. Each listing shows the site it came from, with a
@@ -253,10 +254,6 @@ December 2026 it did neither.
 > photos. It reads their dates and places on the phone and sends nothing. A
 > few early accounts also share photos of vehicles from their library. New
 > accounts, this one included, are not offered that.
->
-> **Questions about a car:** in Garage, hold a car and tap "Ask this car's
-> agent". The question and that car's record go to Anthropic, whose model
-> writes the answer.
 >
 > **Payments:** nothing digital is sold in the app. "Pay invoice" on a job
 > pays for physical work on a car and opens Stripe's checkout in the browser
