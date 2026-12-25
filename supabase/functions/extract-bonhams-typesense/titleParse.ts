@@ -67,8 +67,8 @@ const NOT_NUMBER = /^(?:NO|REG|VIN|ENG|LOT|BODY|TANK|TYPE|AND|SEE|THE|FOR|WITH|T
  * closes the number (the catalogue prints "0427 GT" and "B45 CW" on its own chassis line). It stops at a bracket, at a word, at "60 of 448",
  * and at a model code the title has already given ("Triumph T100R Frame no. XC07033 T100R").
  *
- * A number that goes on is returned without its separators, the spelling vehicles.vin holds: for 391 such lots on 2026-12-24, 199 live rows
- * held the joined number, 2 the spaced one and 1 the starred one, and holders are looked up by exact text (vinHolder.ts).
+ * A number that goes on is returned without its separators, the spelling vehicles.vin holds: on 2026-12-24, 198 live rows held such a
+ * number joined and 1 with its space, and holders are looked up by exact text (vinHolder.ts).
  */
 function restOfNumber(first: string, after: string, before: string): string {
   const named = new Set(before.toUpperCase().split(/[^A-Z0-9]+/));
