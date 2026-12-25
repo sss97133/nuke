@@ -171,6 +171,18 @@ enum Config {
     /// oauthRedirectURL to the redirect allow-list before flipping to true.
     static let enableGithubSignIn = false
 
+    /// People writing to each other: the comment box and Nuke comments on a car, Contact via Nuke and its inbox.
+    /// Off until a person can report what someone wrote and block them (App Review Guideline 1.2).
+    static let enableMemberMessages = false
+
+    /// The Paperwork scanner. Off: `paperwork-intake` takes pages from admins only, so everyone else's scans
+    /// are refused.
+    static let enablePaperworkScan = false
+
+    /// Wallet, own AI keys and QuickBooks in Connected accounts. Off: the wallet can't be filled in the app,
+    /// photo analysis doesn't use the keys, and `quickbooks-connect` refuses a normal account.
+    static let enableWalletAndKeys = false
+
     /// OAuth callback URL for the ASWebAuthenticationSession providers
     /// (Google, GitHub). The scheme is registered in project.yml's
     /// CFBundleURLTypes; this exact URL must also appear in the Supabase
