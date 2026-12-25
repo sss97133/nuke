@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({
-  rows: [] as any[], sessions: [] as any[], citedIds: [] as string[], fetch: vi.fn(), requests: [] as any[],
+  rows: [] as any[], events: [] as any[], sessions: [] as any[], citedIds: [] as string[], fetch: vi.fn(), requests: [] as any[],
   session: null as { user: { id: string }; access_token: string } | null,
   authEvent: vi.fn(), count: vi.fn(), add: vi.fn(), resume: vi.fn(),
 }));
@@ -17,7 +17,7 @@ vi.mock('../../lib/supabase', () => {
   const meta = { id: 'vehicle-fixture', year: 2006, make: 'Pontiac', model: 'Solstice',
     profile_origin: 'bat_import', discovery_url: 'https://bringatrailer.com/listing/synthetic-fixture/' };
   const query = (table: string) => {
-    const result = { data: table === 'vehicles' ? meta : [], error: null, count: 0 };
+    const result = { data: table === 'vehicles' ? meta : table === 'vehicle_events' ? fixture.events : [], error: null, count: 0 };
     const chain: any = { then: (resolve: any) => Promise.resolve(result).then(resolve) };
     for (const key of ['select', 'eq', 'not', 'in', 'order', 'limit', 'is', 'or', 'gt', 'gte', 'lte', 'range', 'maybeSingle', 'single']) {
       chain[key] = (...args: any[]) => { fixture.requests.push({ table, key, args }); return chain; };
@@ -51,8 +51,8 @@ vi.mock('../../services/uploadQueueService', () => ({
 }));
 vi.mock('../../services/imageDisplayPriority', () => ({ sortImagesByPriority: (rows: any[]) => rows }));
 vi.mock('../../services/imageSetService', () => ({ ImageSetService: {} }));
-vi.mock('../image/ImageLightbox', () => ({ default: ({ imageId, title, onNext, onPrev }: any) => <>
-  <div data-testid="lightbox">{imageId}</div><span data-testid="lightbox-title">{title}</span>
+vi.mock('../image/ImageLightbox', () => ({ default: ({ imageId, title, description, onNext, onPrev }: any) => <>
+  <div data-testid="lightbox">{imageId}</div><span data-testid="lightbox-title">{title}</span><span data-testid="lightbox-date">{description}</span>
   <button data-testid="lightbox-next" onClick={onNext}>Next</button><button data-testid="lightbox-prev" onClick={onPrev}>Previous</button>
 </> }));
 vi.mock('../onboarding/OnboardingSlideshow', () => ({ OnboardingSlideshow: () => null }));
@@ -75,6 +75,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   fixture.rows = photos();
   fixture.sessions = [];
+  fixture.events = [];
   fixture.citedIds = [];
   fixture.fetch.mockReset().mockImplementation(async (_id, _select, options) => {
     options?.onLoadCoverage?.({ loaded: fixture.rows.length, total: fixture.rows.length });
@@ -303,6 +304,7 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
         };
       });
     });
+    if (outcome === 'timeout') fixture.fetch.mockRejectedValueOnce(new Error('reading timed out'));
     await mount({ onAnalysisRead, onReadCount });
     expect(galleryPhotos()).toHaveLength(3);
     expect(onAnalysisRead.mock.calls.at(-1)?.[0]).toMatchObject({ status: 'loading', images: [] });
@@ -323,7 +325,7 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
       expect(read.images[0].ai_scan_metadata.byok_deep_analysis.scene_type).toBe('exterior');
       expect(onReadCount.mock.calls.at(-1)?.[0]).toMatchObject({ shown: 5, partial: false });
     }
-    expect(fixture.fetch).toHaveBeenCalledOnce();
+    expect(fixture.fetch).toHaveBeenCalledTimes(outcome === 'timeout' ? 2 : 1);
   });
 
   it('reports source failures without reusing a prior successful analysis population', async () => {
@@ -542,5 +544,41 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
     expect(galleryPhotos()).toHaveLength(3);
     await act(async () => gallery('https://example.test/4.jpg'));
     expect(counts()).toEqual([1, 2]);
+  });
+
+  it('reads the BaT lots once, and accepts a car with several', async () => {
+    fixture.events = [1, 2].map(n => ({ source_url: `https://bringatrailer.com/listing/lot-${n}/`, started_at: null, ended_at: `2026-0${n}-08T00:00:00Z`, sold_at: null, metadata: {} }));
+    await mount();
+    const events = fixture.requests.filter(r => r.table === 'vehicle_events');
+    expect(events.filter(r => r.key === 'select')).toHaveLength(1);
+    expect(events.filter(r => r.key === 'maybeSingle')).toEqual([]); // 406 when the car has two
+  });
+
+  it('dates listing photos from the only lot', async () => {
+    fixture.events = [{ source_url: 'https://bringatrailer.com/listing/lot/', started_at: null, ended_at: '2026-03-15T12:00:00Z', sold_at: null, metadata: {} }];
+    fixture.rows = photos(3);
+    await mount();
+    await act(async () => (galleryPhotos()[0] as HTMLImageElement).click());
+    expect(container.querySelector('[data-testid="lightbox-date"]')?.textContent).toMatch(/^Mar [78], 2026$/); // seven days before the close
+  });
+
+  it('asks a second time when the photo read fails, without showing an error', async () => {
+    fixture.fetch.mockRejectedValueOnce(new Error('timed out'));
+    fixture.rows = photos(3);
+    await mount();
+    expect(fixture.fetch).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain('Failed to load');
+    expect(galleryPhotos()).toHaveLength(3);
+  });
+
+  it('offers another try after two failures, and that try can succeed', async () => {
+    fixture.fetch.mockRejectedValueOnce(new Error('timed out')).mockRejectedValueOnce(new Error('timed out'));
+    fixture.rows = photos(3);
+    await mount();
+    expect(fixture.fetch).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Failed to load vehicle images');
+    await act(async () => { container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(); await vi.advanceTimersByTimeAsync(500); });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(galleryPhotos()).toHaveLength(3);
   });
 });

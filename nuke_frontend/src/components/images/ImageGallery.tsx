@@ -9,6 +9,7 @@ import { sortImagesByPriority } from '../../services/imageDisplayPriority';
 import ImageLightbox from '../image/ImageLightbox';
 import { SensitiveImageOverlay } from './SensitiveImageOverlay';
 import ImageZoneSection, { groupImagesByZone } from './ImageZoneSection';
+import { supabaseRenderUrl } from '../../lib/imageOptimizer';
 import { ImageSetService } from '../../services/imageSetService';
 import { OnboardingSlideshow } from '../onboarding/OnboardingSlideshow';
 import type { GalleryFilter } from '../../pages/vehicle-profile/VehicleProfileContext';
@@ -172,11 +173,7 @@ const UNKNOWN_DEVICE_FINGERPRINT = 'Unknown-Unknown-Unknown-Unknown';
 // Uses Supabase Image Transformations: /render/image/public/{path}?width=N&quality=Q
 const supabaseTransformUrl = (url: string | undefined, width: number, quality = 60): string => {
   if (!url) return '';
-  // Only transform Supabase storage URLs
-  const match = url.match(/^(https:\/\/[^/]+\.supabase\.co)\/storage\/v1\/object\/public\/(.+)$/);
-  if (!match) return url;
-  // resize=contain required — Supabase /render/image defaults to resize=cover which crops portrait iPhone photos.
-  return `${match[1]}/storage/v1/render/image/public/${match[2]}?width=${width}&quality=${quality}&resize=contain`;
+  return supabaseRenderUrl(url, { width, quality });
 };
 
 // Helper function to get optimal image URL based on variants
@@ -673,37 +670,6 @@ const ImageGallery = ({
     return rows.filter((img: any) => getImageSource(img).type === sourceFilter);
   }, [sourceFilter]);
 
-  // Load auction start date for BaT vehicles (for date calculations)
-  useEffect(() => {
-    (async () => {
-      try {
-        if (!vehicleId) { setAuctionStartDate(null); return; }
-        // Check vehicle_events for auction start date
-        const { data: listing } = await supabase
-          .from('vehicle_events')
-          .select('started_at, ended_at')
-          .eq('vehicle_id', vehicleId)
-          .eq('source_platform', 'bat')
-          .order('ended_at', { ascending: false, nullsFirst: false })
-          .maybeSingle();
-        
-        if (listing?.started_at) {
-          setAuctionStartDate(listing.started_at);
-        } else if (listing?.ended_at) {
-          // Calculate start date as ended_at - 7 days (typical BaT auction duration)
-          const endDate = new Date(listing.ended_at);
-          const startDate = new Date(endDate);
-          startDate.setDate(startDate.getDate() - 7);
-          setAuctionStartDate(startDate.toISOString().split('T')[0]);
-        } else {
-          setAuctionStartDate(null);
-        }
-      } catch {
-        setAuctionStartDate(null);
-      }
-    })();
-  }, [vehicleId]);
-
   const normalizeListingUrlForKey = (u: string | null | undefined): string => {
     const s = String(u || '').trim();
     if (!s) return '';
@@ -767,18 +733,31 @@ const ImageGallery = ({
     }
   };
 
-  // For multi-auction BaT vehicles: keep a small lookup of listing_url -> {lot/date}
+  // One read of the car's BaT lots gives the listing photos their start date and the listing_url -> {lot/date} lookup.
+  // BaT only: the start date assumes BaT's seven-day auction, and the lookup is keyed by bringatrailer.com listing addresses.
   useEffect(() => {
+    let current = true;
     (async () => {
       try {
-        if (!vehicleId) { setBatListingMetaByUrl({}); return; }
+        if (!vehicleId) { setAuctionStartDate(null); setBatListingMetaByUrl({}); return; }
         const { data: rows } = await supabase
           .from('vehicle_events')
-          .select('source_url, ended_at, sold_at, metadata')
+          .select('source_url, started_at, ended_at, sold_at, metadata')
           .eq('vehicle_id', vehicleId)
           .eq('source_platform', 'bat')
           .order('ended_at', { ascending: false, nullsFirst: false })
           .limit(20);
+        if (!current) return;
+
+        // Two lots cannot share one start date, so photos of a car with several keep the dates they carry.
+        const only = rows?.length === 1 ? rows[0] : null;
+        if (only?.ended_at && !only.started_at) {
+          const start = new Date(only.ended_at);
+          start.setDate(start.getDate() - 7);
+          setAuctionStartDate(start.toISOString().split('T')[0]);
+        } else {
+          setAuctionStartDate(only?.started_at ?? null);
+        }
 
         const next: Record<string, { end_date: string | null; sold_at: string | null; lot_number: string | null }> = {};
         for (const r of (rows || [])) {
@@ -793,9 +772,12 @@ const ImageGallery = ({
         }
         setBatListingMetaByUrl(next);
       } catch {
+        if (!current) return;
+        setAuctionStartDate(null);
         setBatListingMetaByUrl({});
       }
     })();
+    return () => { current = false; };
   }, [vehicleId]);
 
   // Load auto-detected sessions when sessions view is activated
@@ -1980,16 +1962,17 @@ const ImageGallery = ({
   // This effect runs again when the fallback or the listing dates arrive while its first read is still out.
   // The rerun joins the reads already sent for the same car and viewer; once a run finishes, the next asks again.
   const openReads = useRef<{ key: string; meta?: Promise<any>; duplicates?: Promise<any> }>({ key: '' });
+  const [retries, setRetries] = useState(0);
   useEffect(() => {
     let current = true;
     const readsKey = `${vehicleId}:${viewerKey}`;
-    if (openReads.current.key !== readsKey) openReads.current = { key: readsKey };
-    const reads = openReads.current;
-    const fetchImages = async () => {
+    const fetchImages = async (secondTry = false): Promise<void> => {
+      if (openReads.current.key !== readsKey) openReads.current = { key: readsKey };
+      const reads = openReads.current;
       try {
         setLoading(true);
         setError(null);
-        setPreview(false);
+        if (!secondTry) setPreview(false);
 
         // Ensure we have vehicle meta before setting images so BaT imports don't briefly render wrong images.
         let meta = vehicleMeta;
@@ -2079,6 +2062,10 @@ const ImageGallery = ({
           setDisplayedImages([]);
         }
         console.error('Error fetching vehicle images:', err);
+        if (!secondTry && !(err instanceof ViewerReadInvalidatedError)) {
+          openReads.current = { key: '' };
+          return await fetchImages(true);
+        }
         setError('Failed to load vehicle images. Please try again.');
       } finally {
         if (current) {
@@ -2090,7 +2077,7 @@ const ImageGallery = ({
 
     fetchImages();
     return () => { current = false; };
-  }, [vehicleId, viewerKey, fallbackLabel, JSON.stringify((fallbackImageUrls || []).slice(0, 50)), Object.keys(batListingMetaByUrl || {}).length]);
+  }, [vehicleId, viewerKey, fallbackLabel, JSON.stringify((fallbackImageUrls || []).slice(0, 50)), Object.keys(batListingMetaByUrl || {}).length, retries]);
 
   // Listen for image processing completion events to refresh gallery
   useEffect(() => {
@@ -2657,12 +2644,18 @@ const ImageGallery = ({
     setActiveTagId(null);
   };
 
+  const tryAgain = <button type="button" className="button button-secondary" onClick={() => setRetries(n => n + 1)}>Try again</button>;
+
   if (loading && !preview) {
     return <div className="text-center p-8">Loading vehicle images...</div>;
   }
 
   if (error && !preview) {
-    return <div className="text-center p-8 text-red-500">{error}</div>;
+    return (
+      <div className="text-center p-8 text-red-500" role="alert">
+        {error} {tryAgain}
+      </div>
+    );
   }
 
   // If gallery filter is active and produces 0 results, show a message
@@ -2764,7 +2757,7 @@ const ImageGallery = ({
   return (
     <div>
       {preview && <p role={error ? 'alert' : 'status'}>
-        {error ? 'The gallery could not finish loading. Showing the photos received.' : 'Reading image analysis and remaining photos…'}
+        {error ? 'The gallery could not finish loading. Showing the photos received.' : 'Reading image analysis and remaining photos…'}{error && <> {tryAgain}</>}
       </p>}
       {usingFallback && (
         <div style={{ marginBottom: 'var(--space-2)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '11px' }}>
