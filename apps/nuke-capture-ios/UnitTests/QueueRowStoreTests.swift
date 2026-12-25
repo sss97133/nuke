@@ -75,6 +75,24 @@ final class QueueRowStoreTests: XCTestCase {
         XCTAssertTrue(QueueRowStore.change(from: [old[0], old[1]], to: [old[1], old[0]], key: \.key).removed.isEmpty)
     }
 
+    func testAHeldPhotoIsStillHeldAfterTheAppRestarts() throws {
+        let db = try DatabaseQueue(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        var state = UploadQueueState()
+        state.identityFollowups = [source(0), source(1)]
+        try IdentityFollowupStore(rows: QueueRowStore { db }).save(&state)
+        state.holdIdentity([source(0).key], now: now)
+        try IdentityFollowupStore(rows: QueueRowStore { db }).save(&state)
+        var restarted = state.checkpoint
+        try IdentityFollowupStore(rows: QueueRowStore { db }).load(into: &restarted)
+        func due(_ time: Date) -> Int {
+            var copy = restarted
+            return copy.identityBatch(userID: source(0).userID, methodVersion: source(0).methodVersion, limit: 10, now: time).count
+        }
+        XCTAssertEqual(due(now.addingTimeInterval(3600)), 1)
+        XCTAssertEqual(due(now.addingTimeInterval(IdentityFollowupSource.holdInterval)), 2)
+        XCTAssertEqual(restarted.identityFollowups?.count, 2)
+    }
+
     func testFollowupsLeaveTheCheckpointAndSurviveAKillBetweenTheTwoWrites() throws {
         let db = try DatabaseQueue()
         var state = UploadQueueState()
