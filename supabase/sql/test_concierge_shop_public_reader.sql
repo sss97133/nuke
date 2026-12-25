@@ -6,6 +6,7 @@
 -- Then 20261225104100_concierge_shop_one_piece.sql: one piece by its id is the same row the shelf gives; a piece of another
 -- shop, or one that is partner-only, retired or superseded, gives nothing; names match from their start in any case, with
 -- no wildcards; calls without the new arguments answer as before; one signature is left; a body changed since is refused.
+-- An item's category is its product type, else its menu section: counted, filtered and returned the same way; empty text is none.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%'
@@ -179,6 +180,19 @@ INSERT INTO public.concierge_products (org_id, name, price, observed_at, media, 
 SELECT 'b0000000-0000-0000-0000-000000000003', v.name, 50, now(), '[{"src": "x.jpg"}]', '{"product_type": "Hat"}'
   FROM (SELECT unnest(ARRAY['Linen Hat', 'LINEN HAT', 'linen hat - blue', 'Fine linen hat', '100% Linen', '1000 Linen', 'a_b cap', 'axb cap'])
         UNION ALL SELECT 'Button ' || n FROM generate_series(1, 205) n) v(name);
+-- A restaurant. Its dishes have a section and no product type; one good has both, two have an empty or null type.
+INSERT INTO public.organizations VALUES ('b0000000-0000-0000-0000-000000000004', 'Restaurant Four', 'Gustavia', NULL, false);
+INSERT INTO public.concierge_products (org_id, name, price, observed_at, structured_data, access_tier)
+SELECT 'b0000000-0000-0000-0000-000000000004', v.name, 30, now(), v.facts::jsonb, v.tier
+  FROM (VALUES
+    ('Mahi', '{"section": "Poissons | Fish"}', 'public'),
+    ('Tuna', '{"section": "Poissons | Fish", "note": "for the kitchen"}', 'public'),
+    ('Rose', '{"section": "Wine"}', 'public'),
+    ('Glass', '{"section": "Wine", "product_type": ""}', 'public'),
+    ('Carafe', '{"section": "Wine", "product_type": null}', 'public'),
+    ('Cap', '{"section": "Wine", "product_type": "Hat"}', 'public'),
+    ('Bread', '{"section": "", "product_type": ""}', 'public'),
+    ('Staff meal', '{"section": "Staff"}', 'partner')) v(name, facts, tier);
 CREATE TABLE public.t_ids AS SELECT name, id FROM public.concierge_products;
 -- Every way the shelf is called today: the shop alone, some arguments by name, all of them by name, all by position.
 CREATE FUNCTION public.t_old_calls() RETURNS text LANGUAGE plpgsql AS $$
@@ -186,10 +200,12 @@ DECLARE one CONSTANT uuid := 'b0000000-0000-0000-0000-000000000001';
 BEGIN
   RETURN concat_ws(E'\n', public.mag_shop_products(one), public.mag_shop_products(p_org => one, p_limit => 1),
     public.mag_shop_products(p_org => one, p_type => 'Dress', p_brand => 'HOUSE ', p_with_media => true, p_limit => 2, p_offset => 1, p_order => 'name'),
-    public.mag_shop_products(one, 'Dress', 'house', true, 2, 1, 'price'));
+    public.mag_shop_products(one, 'Dress', 'house', true, 2, 1, 'price'), (SELECT string_agg(t::text, ' ') FROM public.mag_shop_types(one) t));
 END $$;
 CREATE TABLE public.t_before AS SELECT public.t_old_calls() AS said;
 GRANT SELECT ON public.t_ids, public.t_before TO anon, authenticated;
+SELECT public.t_assert((SELECT array_agg((t.type, t.n)::text) = ARRAY['("",2)', '(Hat,1)'] FROM public.mag_shop_types('b0000000-0000-0000-0000-000000000004') t),
+  'before: a menu''s sections are not listed, and an empty type is');
 
 \ir ../migrations/20261225104100_concierge_shop_one_piece.sql
 \ir ../migrations/20261225104100_concierge_shop_one_piece.sql
@@ -230,10 +246,34 @@ SELECT public.t_assert((SELECT c->>'total' = '1' AND c->'products'->0->>'price' 
   'names found this way keep the shelf''s rule: an old price withheld, a partner-only item unseen');
 SELECT public.t_assert((SELECT r->>'total' = '205' AND json_array_length(r->'products') = 200
   FROM (SELECT public.mag_shop_products('b0000000-0000-0000-0000-000000000003', p_name_starts => 'button', p_limit => 5000) AS r) s), 'a page still stops at 200');
+SELECT public.t_assert((SELECT array_agg((t.type, t.n)::text) = ARRAY['(Wine,3)', '("Poissons | Fish",2)', '(Hat,1)']
+  FROM public.mag_shop_types('b0000000-0000-0000-0000-000000000004') t),
+  'a section is counted as a category; an empty text and a partner-only dish are not');
+SELECT public.t_assert((SELECT string_agg(t.type || ': ' || (r->>'count_all') || ' ' ||
+     (SELECT string_agg(p->>'name', ', ') FROM json_array_elements(r->'products') p), ' / ' ORDER BY t.n DESC)
+   = 'Wine: 3 Carafe, Glass, Rose / Poissons | Fish: 2 Mahi, Tuna / Hat: 1 Cap' AND bool_and(t.n = (r->>'count_all')::int)
+  FROM public.mag_shop_types('b0000000-0000-0000-0000-000000000004') t,
+       LATERAL (SELECT public.mag_shop_products('b0000000-0000-0000-0000-000000000004', p_type => t.type, p_order => 'name') AS r) s),
+  'each category opens exactly the items it counts, and a good with both fields stays under its product type');
+SELECT public.t_assert((SELECT jsonb_object_agg(p->>'name', p->'structured_data') FILTER (WHERE p->>'name' IN ('Tuna', 'Cap'))
+   = '{"Tuna": {"section": "Poissons | Fish"}, "Cap": {"section": "Wine", "product_type": "Hat"}}' AND count(*) = 7
+  FROM json_array_elements(public.mag_shop_products('b0000000-0000-0000-0000-000000000004')->'products') p),
+  'a dish carries its section, and nothing else new leaves');
+SELECT public.t_assert(public.mag_shop_products('b0000000-0000-0000-0000-000000000004', p_type => '')->>'count_all' = '0'
+  AND public.mag_shop_products('b0000000-0000-0000-0000-000000000004', p_type => 'Staff')->>'boutique' IS NULL,
+  'an empty text is no category, and a partner-only section opens nothing');
 SELECT public.t_assert((SELECT count(*) FROM public.concierge_products) = 0, 'the table itself still returns nothing to a visitor');
 RESET ROLE;
 
 -- The guard. A body someone changed since, or the old signature back beside the new one, stops the migration untouched.
+SELECT pg_get_functiondef('public.mag_shop_types(uuid)'::regprocedure) AS types_def \gset
+CREATE OR REPLACE FUNCTION public.mag_shop_types(p_org uuid) RETURNS TABLE (type text, n bigint) LANGUAGE sql AS $$ SELECT 'changed', 1::bigint $$;
+\echo 'Expected next: the guard refuses a changed list of types (its ERROR).'
+\set ON_ERROR_STOP off
+\ir ../migrations/20261225104100_concierge_shop_one_piece.sql
+\set ON_ERROR_STOP on
+SELECT public.t_assert((SELECT prosrc = ' SELECT ''changed'', 1::bigint ' FROM pg_proc WHERE proname = 'mag_shop_types'), 'a changed list of types is left alone');
+:types_def;
 CREATE FUNCTION public.mag_shop_products(uuid, text, text, boolean, integer, integer, text) RETURNS json LANGUAGE sql AS $$ SELECT '{}'::json $$;
 \echo 'Expected next: the guard refuses two signatures (its ERROR).'
 \set ON_ERROR_STOP off
