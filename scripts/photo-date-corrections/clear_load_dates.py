@@ -98,7 +98,7 @@ def write_sql(start, end, batch, undo=False):
     return f"""SET LOCAL lock_timeout = '2s';
 WITH r AS MATERIALIZED (
   {pick}
-   ORDER BY vi.created_at LIMIT {int(batch)} FOR UPDATE OF vi SKIP LOCKED
+   LIMIT {int(batch)} FOR UPDATE OF vi SKIP LOCKED
 ), w AS MATERIALIZED (
   SELECT public.correct_image_provenance(array_agg(r.id), 'taken_at', {value},
            {lit(json.dumps(source))}::jsonb || jsonb_build_object('rule', r.rule), '{by}') AS done
@@ -148,7 +148,7 @@ def query(sql, min_mb):
     except ValueError:
         rows = None
     if p.returncode or not isinstance(rows, list):
-        stop(f"the statement failed or gave no answer; a failed batch is rolled back whole. {(p.stdout or p.stderr)[:300]}")
+        stop(f"the statement failed or gave no answer. A batch lands whole or not at all; run again without --write to count what is left. After a timeout, use a smaller --window-hours. {(p.stdout or p.stderr)[:300]}")
     return rows
 
 
