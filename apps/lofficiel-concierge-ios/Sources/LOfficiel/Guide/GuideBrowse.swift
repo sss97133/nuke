@@ -277,8 +277,11 @@ struct GuidePlans: View {
     @State private var requests = RequestStore.shared
 
     private var heading: some View {
-        Text("My plans").font(Edition.headline).tracking(-1.3)
-            .accessibilityAddTraits(.isHeader)
+        VStack(alignment:.leading,spacing:4) {
+            Text("My plans").font(Edition.headline).tracking(-1.3)
+                .accessibilityAddTraits(.isHeader)
+            Text("Saved on this phone only.").font(.footnote).foregroundStyle(Color.roomInkSoft)
+        }
     }
 
     private var preferences: some View {

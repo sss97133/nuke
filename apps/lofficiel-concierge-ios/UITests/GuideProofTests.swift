@@ -1810,6 +1810,7 @@ final class GuideProofTests: XCTestCase {
     /// Looks only: signing in, sending a reset link and deleting are never pressed.
     func testAccountIsTheLastRowOfPlans() {
         app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Saved on this phone only."].firstMatch.waitForExistence(timeout:5))
         tap("plans.account")
         XCTAssertTrue(app.staticTexts["Account"].firstMatch.waitForExistence(timeout:5))
         for page in ["Privacy","Terms","Support"] { XCTAssertTrue(app.buttons[page].firstMatch.exists,page) }
