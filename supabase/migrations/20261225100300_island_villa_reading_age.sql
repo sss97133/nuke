@@ -1,9 +1,9 @@
 -- A villa no calendar has been read for in 60 hours is 'unknown', not free or taken.
 --
--- The job reads every calendar once a day, 05:15 to 09:30 island time. Three agencies' sites can't be read any more (two
--- ask for a bot check, one doesn't answer), so on 25 December 50 villas still said free or taken tonight from a reading
--- of 8 or 15 December. as_of stays, so a page can still say when the calendar was last read. A villa with one calendar
--- read in time keeps its state: this never turns taken into free. Columns, names and every other row stay as they are.
+-- The job reads every calendar once a day, 05:15 to 09:30 island time. Two agencies' sites now ask for a bot check and
+-- can't be read, so on 25 December 50 villas still said free or taken tonight from a reading of 8 December. as_of stays,
+-- so a page can still say when the calendar was last read. A villa with one calendar read in time keeps its state: this
+-- never turns taken into free. Columns, names and every other row stay as they are.
 --
 -- 60 hours lets one missed day pass: before the landing of 22 December the oldest reading was 55 hours old.
 
