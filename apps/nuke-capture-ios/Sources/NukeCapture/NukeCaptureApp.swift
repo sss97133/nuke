@@ -274,6 +274,7 @@ struct NukeCaptureApp: App {
             let returned = openReads.shouldRead(on: phase)
             switch phase {
             case .active:
+                LocalStore.shared.interruptReclaim()
                 // Back from Settings with the grant now on? Re-arm ignition
                 // (retryAfterSettings no-ops unless phase == .denied).
                 if session.isSignedIn, returned { Task { await sharing.refresh() } }
@@ -318,6 +319,8 @@ struct NukeCaptureApp: App {
                     // A warm phone does none of it: the charging job carries the library.
                     guard !SyncEngine.deviceWarm else { return }
                     await LibraryStore.shared.refreshAlbums()
+                    // Before the long steps: behind them it was not reached in a short visit.
+                    await LibraryIngest.shared.syncNativeAlbums()
                     // The album review reads originals with OCR (seconds per photo): only while
                     // charging at a nominal temperature, never as a cost of opening the app.
                     if LibraryIngest.mayReviewInForeground {
@@ -325,8 +328,8 @@ struct NukeCaptureApp: App {
                         // Already gated to charging at nominal temperature; files the reads just made.
                         await AttributionEngine.shared.run(limit: 500, ocrBudget: 0)
                     }
-                    await LibraryIngest.shared.syncNativeAlbums()
                     await LibraryIngest.shared.runHeadPass(limit: 300)
+                    await LibraryIngest.shared.compactAlbumHistory(limit: 3)
                 }
                 if !LibraryIngest.shared.backlogComplete {
                     Self.scheduleBackgroundBackfill()
@@ -497,6 +500,9 @@ struct NukeCaptureApp: App {
         scheduleBackgroundBackfill()
 
         let work = Task { @MainActor in
+            // First, because the drain can use the whole window: both are short and bounded.
+            await LibraryIngest.shared.syncNativeAlbums(budget: 32)
+            await LibraryIngest.shared.compactAlbumHistory(limit: 60, reclaim: true)
             // BUG #1: the processing task is the real drain organ — it runs
             // sync() (new on-site photos) AND drainBackfill() (history) until
             // empty, gated to un-metered Wi-Fi (charging is the requiresExternalPower
@@ -511,7 +517,6 @@ struct NukeCaptureApp: App {
             // Reverse of runCloudBackfill: push the on-device Apple Vision tags UP to
             // vehicle_images (exif-uuid bridge). Idempotent; resumes via its own cursor.
             await LocalTagPush.run()
-            await LibraryIngest.shared.syncNativeAlbums(budget: 32)
             // Then ATTRIBUTE: route the day's freshly-uploaded orphans home
             // on-device (VIN-match + session inheritance). This is the nightly
             // charging-window slot — upload, then send photos to their vehicle.

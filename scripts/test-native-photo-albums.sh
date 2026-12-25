@@ -17,15 +17,27 @@ trap 'rm -rf "$test_dir"' EXIT
 mkdir -p "$test_dir/Sources/NukeAlbumLedger" "$test_dir/Tests/NukeAlbumLedgerTests"
 cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/LocalStore.swift" "$test_dir/Sources/NukeAlbumLedger/"
 cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/SourceInbox.swift" "$test_dir/Sources/NukeAlbumLedger/"
+cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/AlbumCatalogParts.swift" "$test_dir/Sources/NukeAlbumLedger/"
+cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/LibraryCandidateDiscovery.swift" "$test_dir/Sources/NukeAlbumLedger/"
 cp "$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/ProfileClock.swift" "$test_dir/Sources/NukeAlbumLedger/"
 cp "$repo_root/apps/nuke-capture-ios/Tests/PhotoAlbumLedgerTests.swift" "$test_dir/Tests/NukeAlbumLedgerTests/"
+cp "$repo_root/apps/nuke-capture-ios/Tests/AlbumCatalogPartsTests.swift" "$test_dir/Tests/NukeAlbumLedgerTests/"
 cp "$repo_root/apps/nuke-capture-ios/UnitTests/SubjectProfileTests.swift" "$test_dir/Tests/NukeAlbumLedgerTests/"
 cp "$repo_root/apps/nuke-capture-ios/UnitTests/SourceInboxTests.swift" "$test_dir/Tests/NukeAlbumLedgerTests/"
-# This display DTO is the only UIKit-side type referenced by the ledger. The
-# database, migrations and all album writers/readers are the production source.
+# Two types the ledger refers to live in files that need UIKit or Vision: a display DTO, declared here, and the
+# on-device observation, taken from its source. Everything else is the production source.
 cat > "$test_dir/Sources/NukeAlbumLedger/DisplayDTO.swift" <<'SWIFT'
 struct LibraryDecoration { let known: Bool; let glyph: String }
 SWIFT
+on_device="$repo_root/apps/nuke-capture-ios/Sources/NukeCapture/OnDeviceAnalysis.swift"
+{
+  echo 'import Foundation'
+  sed -n '/^struct OnDeviceObservation/,/^}/p' "$on_device"
+  echo 'enum OnDeviceAnalysis {'
+  grep 'static let maxValueLength' "$on_device"
+  sed -n '/    static func decode(/,/^    }/p' "$on_device"
+  echo '}'
+} > "$test_dir/Sources/NukeAlbumLedger/OnDeviceDTO.swift"
 python3 - "$test_dir/Package.swift" "$GRDB_SOURCE_DIR" <<'PY'
 import json,sys
 path=json.dumps(sys.argv[2])

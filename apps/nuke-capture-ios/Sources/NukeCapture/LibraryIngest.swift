@@ -230,6 +230,26 @@ final class LibraryIngest: ObservableObject {
         if let summary = await NativeAlbumPush.run(budget: budget) { albumSyncSummary = summary }
     }
 
+    /// Convert stored library history to its compact form, a few events at a time on a cool phone, and in the
+    /// background job give the space back. Every step can be the last; the next run carries on from it.
+    func compactAlbumHistory(limit: Int, reclaim: Bool = false) async {
+        var converted = 0
+        do {
+            while converted < limit, !Task.isCancelled, !SyncEngine.deviceWarm {
+                guard try await Task.detached(priority: .utility, operation: { try LocalStore.shared.convertNextAlbumCatalog() }).value else { break }
+                converted += 1
+            }
+            if converted > 0 { NSLog("LibraryIngest: %d library events converted", converted) }
+            guard reclaim, !Task.isCancelled, !SyncEngine.deviceWarm, UIApplication.shared.applicationState == .background else { return }
+            let freed = try await withTaskCancellationHandler {
+                try await Task.detached(priority: .utility) { try LocalStore.shared.reclaimAlbumCatalogSpace() }.value
+            } onCancel: { LocalStore.shared.interruptReclaim() }
+            if freed > 0 { NSLog("LibraryIngest: %lld bytes of library history returned to the phone", freed) }
+        } catch {
+            NSLog("LibraryIngest: library history conversion stopped after %d: %@", converted, String(describing: error))
+        }
+    }
+
     struct AlbumPhotoReviewResult: Sendable {
         let review: LocalAlbumImageReview?
         let pendingReason: String?

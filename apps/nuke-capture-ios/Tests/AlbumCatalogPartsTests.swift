@@ -1,0 +1,234 @@
+import XCTest
+import GRDB
+@testable import NukeAlbumLedger
+
+/// The compact form of the library history: nothing lost at any interruption, small writes, and a sync
+/// that catches up. All data is synthetic.
+final class AlbumCatalogPartsTests: XCTestCase {
+    private func photos(_ range: Range<Int>, version: String = "1") -> [LocalAlbumPhoto] {
+        range.map { LocalAlbumPhoto(localIdentifier: "synthetic-\($0 &* 7919)", sourceVersion: "\(version).25",
+            captureAt: $0 % 3 == 0 ? nil : "2026-01-01T00:00:00Z", latitude: $0 % 2 == 0 ? 0.1 + Double($0) / 7 : nil, longitude: nil) }
+    }
+    private func album(_ id: String, _ name: String?, _ photos: [LocalAlbumPhoto]) -> LocalPhotoAlbum {
+        LocalPhotoAlbum(id: id, name: name, folderPath: ["Folder \"é\" / 1"], sourceKind: "user_album", photos: photos)
+    }
+    private func catalog(_ albums: [LocalPhotoAlbum], scope: String = "full", photos: [LocalAlbumPhoto]? = nil) -> LocalAlbumCatalog {
+        LocalAlbumCatalog(accessScope: scope, observedAt: Date(), albums: albums, photos: photos)
+    }
+    private func json(_ catalog: LocalAlbumCatalog?) throws -> String {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: try encoder.encode(catalog), as: UTF8.self)
+    }
+    /// A row exactly as the earlier app versions wrote it.
+    private func insertPayload(_ payload: String, _ queue: DatabaseQueue) throws {
+        try queue.write { try $0.execute(sql: "INSERT INTO photo_album_catalog(id,digest,payload,observedAt) VALUES (?,?,?,?)",
+            arguments: [UUID().uuidString, UUID().uuidString, payload, Date()]) }
+    }
+    private func history() -> [LocalAlbumCatalog] {
+        let a = album("a", "One", photos(0..<300)), b = album("b", nil, [])
+        return [catalog([a, b], photos: photos(0..<2000)),
+                catalog([a, b], photos: photos(0..<1000) + photos(5000..<5001) + photos(1000..<2000)),
+                catalog([], scope: "limited", photos: []),
+                catalog([album("a", "Two", Array(photos(0..<300).reversed()))], photos: nil),
+                catalog([a, b], photos: photos(0..<2000))]
+    }
+    private func fileQueue() throws -> (DatabaseQueue, String) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("test.sqlite").path
+        return (try DatabaseQueue(path: path), path)
+    }
+    private func send(_ store: LocalStore, _ user: String, collapseAfter: Int = 32) throws -> [NativeAlbumCaptureRequest] {
+        var sent: [NativeAlbumCaptureRequest] = []
+        while let request = try store.nextNativeAlbumCapture(userId: user, collapseAfter: collapseAfter) {
+            sent.append(request)
+            try store.acknowledgeNativeAlbumCapture(request, setId: "set", captureId: request.requestId)
+        }
+        return sent
+    }
+    private func names(_ requests: [NativeAlbumCaptureRequest]) throws -> [String] {
+        try requests.map {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.payloadJSON.utf8)) as? [String: Any])
+            return try XCTUnwrap((json["album"] as? [String: Any])?["name"] as? String)
+        }
+    }
+
+    func testConversionInterruptedAtEveryStepKeepsEveryStateReadable() throws {
+        let (queue, path) = try fileQueue()
+        var store = try LocalStore(databaseQueue: queue)
+        let expected = try history().map(json)
+        for payload in expected { try insertPayload(payload, queue) }
+        func check(_ note: String) throws {
+            for (index, payload) in expected.enumerated() {
+                XCTAssertEqual(try json(store.albumCatalog(rowId: Int64(index + 1))), payload, "\(note), event \(index + 1)")
+            }
+            XCTAssertEqual(try json(store.latestAlbumCatalog()), expected.last, note)
+        }
+        try check("before")
+        while let row = try store.nextUnconvertedAlbumCatalog() {
+            XCTAssertTrue(try store.writeAlbumCatalogParts(rowId: row))
+            store = try LocalStore(databaseQueue: DatabaseQueue(path: path))   // killed after the parts, before the check
+            try check("parts written \(row)")
+            XCTAssertEqual(try store.nextUnconvertedAlbumCatalog(), row)
+            XCTAssertTrue(try store.writeAlbumCatalogParts(rowId: row))
+            try store.retireAlbumCatalogPayload(rowId: row)
+            store = try LocalStore(databaseQueue: DatabaseQueue(path: path))
+            try check("retired \(row)")
+        }
+        XCTAssertFalse(try store.convertNextAlbumCatalog())
+        XCTAssertEqual(try queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM photo_album_catalog WHERE payload<>''") }, 0)
+    }
+
+    func testAbortedWriteLeavesNothingBehind() throws {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
+        let payload = try json(history()[0])
+        try insertPayload(payload, queue)
+        try queue.write { try $0.execute(sql: "CREATE TRIGGER stop BEFORE INSERT ON photo_album_catalog_manifest BEGIN SELECT RAISE(ABORT,'stop'); END") }
+        XCTAssertThrowsError(try store.convertNextAlbumCatalog())
+        XCTAssertEqual(try queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM photo_album_catalog_part") }, 0)
+        try queue.write { try $0.execute(sql: "DROP TRIGGER stop; CREATE TRIGGER stop BEFORE UPDATE ON photo_album_catalog BEGIN SELECT RAISE(ABORT,'stop'); END") }
+        XCTAssertThrowsError(try store.convertNextAlbumCatalog())
+        XCTAssertEqual(try json(store.latestAlbumCatalog()), payload)
+        try queue.write { try $0.execute(sql: "DROP TRIGGER stop") }
+        XCTAssertTrue(try store.convertNextAlbumCatalog())
+        XCTAssertEqual(try json(store.latestAlbumCatalog()), payload)
+    }
+
+    func testPayloadThatPartsCannotReproduceIsKept() throws {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
+        let good = try json(history()[0])
+        let unknownKey = good.replacingOccurrences(of: "\"accessScope\"", with: "\"aFutureKey\":1,\"accessScope\"")
+        for payload in [unknownKey, "not a catalog", good] { try insertPayload(payload, queue) }
+        XCTAssertTrue(try store.writeAlbumCatalogParts(rowId: 3))
+        try queue.write { try $0.execute(sql: "UPDATE photo_album_catalog_part SET body='[]' WHERE id=(SELECT MIN(id) FROM photo_album_catalog_part)") }
+        while try store.convertNextAlbumCatalog() {}
+        XCTAssertEqual(try queue.read { try String.fetchAll($0, sql: "SELECT payload FROM photo_album_catalog ORDER BY rowid") },
+                       [unknownKey, "not a catalog", good])
+        XCTAssertEqual(try json(store.latestAlbumCatalog()), good)
+        XCTAssertEqual(try store.reclaimAlbumCatalogSpace(minimumFree: 0), 0)   // in memory: nothing to return
+    }
+
+    func testASecondConverterCannotUndoAFinishedEvent() throws {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
+        let payload = try json(history()[0])
+        try insertPayload(payload, queue)
+        XCTAssertTrue(try store.convertNextAlbumCatalog())
+        XCTAssertFalse(try store.writeAlbumCatalogParts(rowId: 1))
+        try store.retireAlbumCatalogPayload(rowId: 1)
+        XCTAssertEqual(try json(store.latestAlbumCatalog()), payload)
+        XCTAssertNil(try store.nextUnconvertedAlbumCatalog())
+    }
+
+    func testOnePhotoInTheMiddleWritesKilobytesAndNothingWhenUnchanged() throws {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
+        let all = photos(0..<20_000)
+        try store.recordAlbumCatalog(catalog([album("a", "One", Array(all[0..<4000]))], photos: all))
+        func size() throws -> Int {
+            try queue.read { try Int.fetchOne($0, sql: """
+                SELECT (SELECT SUM(LENGTH(body)) FROM photo_album_catalog_part)+(SELECT SUM(LENGTH(body)) FROM photo_album_catalog_manifest)
+                +(SELECT SUM(LENGTH(payload)) FROM photo_album_catalog)
+                """)! }
+        }
+        let before = try size()
+        try store.recordAlbumCatalog(catalog([album("a", "One", Array(all[0..<4000]))], photos: all))
+        XCTAssertEqual(try size(), before)
+        var changed = all; changed.insert(contentsOf: photos(90_000..<90_001), at: 2000)
+        let next = catalog([album("a", "One", Array(changed[0..<4001]))], photos: changed)
+        try store.recordAlbumCatalog(next)
+        XCTAssertLessThan(try size() - before, 100_000)
+        XCTAssertEqual(try json(store.latestAlbumCatalog()), try json(next))
+    }
+
+    func testReclaimShrinksTheFileAndKeepsRowNumbers() throws {
+        let (queue, path) = try fileQueue()
+        let store = try LocalStore(databaseQueue: queue)
+        let expected = try history().map(json)
+        for payload in expected { try insertPayload(payload, queue) }
+        try queue.write { db in
+            try db.execute(sql: "UPDATE photo_album_catalog SET rowid=rowid+10 WHERE rowid>3")   // a gap in the numbers
+        }
+        XCTAssertEqual(try store.reclaimAlbumCatalogSpace(minimumFree: 0), 0)   // refused while anything is unconverted
+        while try store.convertNextAlbumCatalog() {}
+        let before = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: path)[.size] as? Int)
+        XCTAssertGreaterThan(try store.reclaimAlbumCatalogSpace(minimumFree: 0), 0)
+        XCTAssertLessThan(try XCTUnwrap(FileManager.default.attributesOfItem(atPath: path)[.size] as? Int), before)
+        for (row, payload) in zip([1, 2, 3, 14, 15], expected) { XCTAssertEqual(try json(store.albumCatalog(rowId: Int64(row))), payload) }
+    }
+
+    func testRequestsAreTheSameBeforeAndAfterConversion() throws {
+        let (queue, path) = try fileQueue()
+        let store = try LocalStore(databaseQueue: queue)
+        for state in history() { try insertPayload(json(state), queue) }
+        try queue.write { try $0.execute(sql: "INSERT INTO native_album_account_cursor(userId,catalogRowId) VALUES ('u',0)") }
+        let copy = path + ".copy"
+        try FileManager.default.copyItem(atPath: path, toPath: copy)
+        let converted = try LocalStore(databaseQueue: DatabaseQueue(path: copy))
+        while try converted.convertNextAlbumCatalog() {}
+        let sent = try send(store, "u")
+        XCTAssertGreaterThan(sent.count, 3)
+        XCTAssertEqual(try send(converted, "u").map(\.payloadJSON), sent.map(\.payloadJSON))
+    }
+
+    func testLongBacklogGoesToTheNewestFullStateAndALostReplyKeepsItsRequest() throws {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
+        func record(_ name: String, _ other: String = "Still") throws {
+            try store.recordAlbumCatalog(catalog([album("a", name, []), album("b", other, [])]))
+        }
+        try record("Start")
+        XCTAssertEqual(try names(send(store, "u")), ["Start", "Still"])
+        for index in 1...40 { try record("Name \(index)", "Other \(index)") }
+        try store.recordAlbumCatalog(catalog([], scope: "limited"))
+        let first = try XCTUnwrap(store.nextNativeAlbumCapture(userId: "u"))
+        XCTAssertEqual(try names([first]), ["Name 40"])
+        try record("Later")                                           // the reply was lost and the library moved on
+        XCTAssertEqual(try store.nextNativeAlbumCapture(userId: "u")?.payloadJSON, first.payloadJSON)
+        XCTAssertEqual(try names(send(store, "u")), ["Name 40", "Other 40", "Later", "Still"])
+        XCTAssertNil(try store.nextNativeAlbumCapture(userId: "u"))
+    }
+
+    func testLostReplyFromAnEarlierEventIsAdoptedOnlyWhenItIsOurs() throws {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
+        for name in ["A", "B", "C"] { try store.recordAlbumCatalog(catalog([album("a", name, [])])) }
+        try queue.write { try $0.execute(sql: "INSERT INTO native_album_account_cursor(userId,catalogRowId) VALUES ('u',0)") }
+        let first = try XCTUnwrap(store.nextNativeAlbumCapture(userId: "u"))   // landed, but its reply was lost
+        let target = try XCTUnwrap(store.nextNativeAlbumCapture(userId: "u", collapseAfter: 1))
+        XCTAssertEqual(try names([first, target]), ["A", "C"])
+        XCTAssertFalse(try store.adoptNativeAlbumCapture(after: target, currentCaptureId: UUID().uuidString, setId: "s"))
+        XCTAssertTrue(try store.adoptNativeAlbumCapture(after: target, currentCaptureId: first.requestId.lowercased(), setId: "s"))
+        let next = try XCTUnwrap(store.nextNativeAlbumCapture(userId: "u"))
+        XCTAssertEqual(next.requestId, target.requestId)
+        XCTAssertTrue(next.payloadJSON.lowercased().contains(first.requestId.lowercased()))
+    }
+
+    func testTwoAccountsKeepTheirOwnCursorTargetAndReceipts() throws {
+        let queue = try DatabaseQueue(), store = try LocalStore(databaseQueue: queue)
+        try store.recordAlbumCatalog(catalog([album("a", "Start", [])]))
+        let one = try send(store, "one")
+        for index in 1...40 { try store.recordAlbumCatalog(catalog([album("a", "Name \(index)", [])])) }
+        XCTAssertEqual(try names([XCTUnwrap(store.nextNativeAlbumCapture(userId: "one"))]), ["Name 40"])
+        let two = try send(store, "two")                              // a new account starts at the present state
+        XCTAssertEqual(try names(two), ["Name 40"])
+        XCTAssertNotEqual(two[0].requestId, one[0].requestId)
+        XCTAssertFalse(two[0].payloadJSON.contains(one[0].requestId))
+        XCTAssertEqual(try names(send(store, "one")), ["Name 40"])
+    }
+
+    func testOnlyAnInstallationThatNeverSentGetsALowercaseId() throws {
+        let fresh = try DatabaseQueue(); _ = try LocalStore(databaseQueue: fresh)
+        let id = try XCTUnwrap(fresh.read { try String.fetchOne($0, sql: "SELECT id FROM native_album_installation") })
+        XCTAssertEqual(id, id.lowercased())
+        // The same file as it was at v11, after its first capture.
+        let used = try DatabaseQueue(); _ = try LocalStore(databaseQueue: used)
+        try used.write { try $0.execute(sql: """
+            DROP TABLE photo_album_catalog_part; DROP TABLE photo_album_catalog_manifest;
+            ALTER TABLE native_album_account_cursor DROP COLUMN targetRowId;
+            DELETE FROM grdb_migrations WHERE identifier='v12_album_catalog_parts';
+            UPDATE native_album_installation SET id=upper(id);
+            INSERT INTO native_album_account_cursor(userId,catalogRowId) VALUES ('u',1);
+            """) }
+        _ = try LocalStore(databaseQueue: used)
+        let kept = try XCTUnwrap(used.read { try String.fetchOne($0, sql: "SELECT id FROM native_album_installation") })
+        XCTAssertEqual(kept, kept.uppercased())
+    }
+}

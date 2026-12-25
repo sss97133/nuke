@@ -56,9 +56,8 @@ final class PhotoAlbumLedgerTests: XCTestCase {
         try store.recordAlbumCatalog(first) // A → B → A is a new event, not ignored
         XCTAssertEqual(try store.latestAlbumCatalog()?.albums, first.albums)
         XCTAssertEqual(try queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM photo_album_catalog") }, 3)
-        let payloads = try queue.read { try String.fetchAll($0, sql: "SELECT payload FROM photo_album_catalog ORDER BY rowid") }
-        XCTAssertTrue(payloads[1].contains("Renamed"))
-        XCTAssertTrue(payloads[0].contains("Human grouping"))
+        XCTAssertEqual(try store.albumCatalog(rowId: 2)?.albums, second.albums)
+        XCTAssertEqual(try store.albumCatalog(rowId: 1)?.albums, first.albums)
     }
 
     func testNativeOutboxRetriesIdenticalContentAndPreservesOrderedOfflineChanges() throws {

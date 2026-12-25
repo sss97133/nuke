@@ -100,6 +100,8 @@ enum LocalTagPush {
         let status: String
         let image_set_id: String?
         let capture_id: String?
+        let current_capture_id: String?
+        let current_set_id: String?
         let is_current: Bool?
         let source_count: Int?
         let linked_count: Int?
@@ -120,6 +122,11 @@ enum LocalTagPush {
                 }).value else { break }
                 let receipt = try await send(request, readings: [])
                 guard SupabaseService.currentUserId == userId else { break }
+                if receipt.status == "predecessor_conflict", let current = receipt.current_capture_id,
+                   let setId = receipt.current_set_id,
+                   try await Task.detached(operation: {
+                       try LocalStore.shared.adoptNativeAlbumCapture(after: request, currentCaptureId: current, setId: setId)
+                   }).value { continue }
                 guard receipt.status == "retained", receipt.is_current == true,
                       let setId = receipt.image_set_id, let captureId = receipt.capture_id else {
                     return "Album sync needs source-lineage review. Your local record is retained."
@@ -150,6 +157,10 @@ enum LocalTagPush {
                 return "\(captured) album captures synced · \(linked) byte-qualified links · \(pendingGroups.count) groups with unlinked source photos"
             }
             return nil
+        } catch let error as PostgrestError {
+            // A refusal repeats until something changes, so it is not "pending": say what the server said.
+            NSLog("NativeAlbumPush: refused after %d captures: %@ %@", captured, error.code ?? "", error.message)
+            return "Album sync stopped after \(captured) captures: the server refused the next one (\(error.message)). Your local record is retained."
         } catch {
             NSLog("NativeAlbumPush: intake pending: %@", String(describing: error))
             return "Album sync pending. Your local record is retained."
