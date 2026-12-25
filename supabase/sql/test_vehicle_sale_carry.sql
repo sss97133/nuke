@@ -1,5 +1,5 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_vehicle_sale_carry -f this-file.sql
--- Contract for 20261225020000_carry_latest_sale_to_vehicle.sql, through the live sale writer and sale-price guard:
+-- Contract for 20261225020000_carry_latest_sale_to_vehicle.sql and 20261225031500_sale_carry_older_corrections.sql, through the live sale writer and guard:
 -- the newest sold lot reaches the car from any house, any listing and a merge; an ambiguous one is held with its reason;
 -- a car for sale or relisted keeps its status; a refused car never stops the others; a second run changes nothing.
 \set ON_ERROR_STOP on
@@ -33,6 +33,7 @@ CREATE TABLE public.vehicles(
   listing_url text, deleted_at timestamptz, merged_into_vehicle_id uuid, status text DEFAULT 'active',
   is_for_sale boolean, sale_price_currency text, user_id uuid, owner_id uuid, vin text,
   sale_price_usd numeric, sale_price_fx_rate numeric, sale_price_fx_date date, sale_price_fx_source text, sale_price_fx_provider text, updated_at timestamptz);
+CREATE TABLE public.listing_page_snapshots(id serial PRIMARY KEY, listing_url text, markdown text);
 CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid, is_superseded boolean);
 CREATE TABLE public.auction_events(
   id uuid PRIMARY KEY, vehicle_id uuid, source text, source_url text, outcome text, high_bid numeric, winning_bid numeric,
@@ -149,4 +150,69 @@ SELECT pg_temp.ok('closed to the public', NOT has_function_privilege('anon', 'pu
   AND NOT has_table_privilege('anon', 'public.vehicle_sale_carry_held', 'SELECT'));
 \ir ../migrations/20261225020000_carry_latest_sale_to_vehicle.sql
 SELECT pg_temp.ok('applies twice', (SELECT count(*) = 1 FROM vehicle_sale_carry_cursor));
+
+-- 20261225031500: a correction dated before the sale does not block it; January 1 from the one importer is not a day
+INSERT INTO vehicles (id, year, sale_price, sale_date, sale_status, is_for_sale) VALUES
+  (pg_temp.u(21), 1991, 31250, '2018-08-10', 'sold', false),   -- another house's 2018 page replaced the 2024 price
+  (pg_temp.u(22), 1970, NULL, '2020-01-09', 'not_sold', false), -- same, by run date
+  (pg_temp.u(23), 1993, NULL, NULL, NULL, false),               -- the correction read this sale's own page
+  (pg_temp.u(24), 1935, NULL, NULL, 'available', false);       -- January 1
+SELECT pg_temp.sold(21, 21, '2024-01-15', 71500), pg_temp.sold(22, 22, '2025-04-24', 72600), pg_temp.sold(23, 23, '2023-04-24', 55000),
+       pg_temp.sold(24, 24, '1999-01-01', 14256, 'barrett-jackson');
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_price","original":"71500","corrected":"31250","asserted_by":"a","source":{"latest_auction_end_at":"2018-08-10T17:38:03Z"}}]}' WHERE id = pg_temp.u(21);
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_price","original":"72600","corrected":null,"asserted_by":"a","source":{"latest_run_on":"2020-01-12"}}]}' WHERE id = pg_temp.u(22);
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_price","original":"55000","corrected":null,"asserted_by":"a","source":{"latest_auction_end_at":"2023-04-24T17:13:37Z"}}]}' WHERE id = pg_temp.u(23);
+DELETE FROM vehicle_sale_carry_queue WHERE vehicle_id = pg_temp.u(24);
+SELECT public.vehicle_sale_carry_tick(100, 0);
+SELECT pg_temp.ok('before the fix the older correction blocks', pg_temp.held(21) = 'held_sale_was_corrected_away' AND pg_temp.held(22) = 'held_sale_was_corrected_away');
+\ir ../migrations/20261225031500_sale_carry_older_corrections.sql
+SELECT pg_temp.ok('the blocked cars are queued again', (SELECT count(*) >= 3 FROM vehicle_sale_carry_queue WHERE reason = 'rule_changed'));
+INSERT INTO vehicle_sale_carry_queue (vehicle_id, reason) VALUES (pg_temp.u(24), 'test');
+INSERT INTO vehicles (id, year, model, sale_price, sale_status, is_for_sale, listing_url) VALUES
+  (pg_temp.u(25), 1967, 'CAMARO SS 2 DOOR COUPE', NULL, 'available', false, NULL),
+  (pg_temp.u(26), 1935, 'Custom Roadster', 29700, 'sold', false, 'https://bj.example/las-vegas-2017/docket/vehicle/1935-chevrolet-master-1'),
+  (pg_temp.u(27), 1985, 'C10 Custom Pickup', NULL, 'available', false, NULL),
+  (pg_temp.u(28), 1956, 'F-100', NULL, 'available', false, 'https://bj.example/2020-scottsdale/docket/vehicle/1956-ford-f-100-2');
+INSERT INTO vehicles (id, year, model, vin, sale_status, is_for_sale) VALUES
+  (pg_temp.u(29), 1962, 'Corvette', '20867S100928', 'available', false),
+  (pg_temp.u(30), 1962, 'Corvette', '20867S-111935', 'available', false);
+INSERT INTO listing_page_snapshots (listing_url, markdown) VALUES
+  ('https://www.house.example/lots/5/1962-chevrolet-corvette', E'BLACK\n\nInterior Color\n\n20867S111935\n\nVin'),
+  ('https://house.example/lots/6/1962-chevrolet-corvette', E'BLACK\n\nInterior Color\n\n20867S111935\n\nVin');
+SELECT pg_temp.sold(29, 29, '2011-01-22', 51700, 'mecum', 'https://house.example/lots/5/1962-chevrolet-corvette'),
+       pg_temp.sold(30, 30, '2011-01-22', 51700, 'mecum', 'https://house.example/lots/6/1962-chevrolet-corvette');
+SELECT pg_temp.sold(25, 25, '2016-01-30', 110000, 'mecum', 'https://house.example/lots/1/1967-chevrolet-corvette-coupe'),
+       pg_temp.sold(26, 26, '1999-02-03', 14256, 'mecum', 'https://house.example/lots/2/1935-chevrolet-master-roadster'),
+       pg_temp.sold(27, 27, '2022-01-22', 47300, 'mecum', 'https://house.example/lots/3/1985-chevrolet-c10-pickup'),
+       pg_temp.sold(28, 28, '2021-01-22', 41000, 'mecum', 'https://house.example/lots/4/1956-ford-f100-pickup');
+SELECT public.vehicle_sale_carry_tick(100, 0);
+SELECT pg_temp.ok('a later sale at another house is written', pg_temp.car(21) = '71500|2024-01-15|sold' AND pg_temp.car(22) = '72600|2025-04-24|sold');
+SELECT pg_temp.ok('a correction that read this sale stands', pg_temp.car(23) = '-|-|-' AND pg_temp.held(23) = 'held_sale_was_corrected_away');
+SELECT pg_temp.ok('an undated correction stands', pg_temp.car(17) = '12000|2025-02-02|sold');
+SELECT pg_temp.ok('January 1 is not a sale day', pg_temp.car(24) = '-|-|available' AND pg_temp.held(24) = 'held_sale_day_is_placeholder');
+SELECT pg_temp.ok('a lot of another model is held', pg_temp.car(25) = '-|-|available' AND pg_temp.held(25) = 'held_lot_names_another_model');
+SELECT pg_temp.ok('a lot page that states another VIN is held', pg_temp.car(29) = '-|-|available' AND pg_temp.held(29) = 'held_lot_names_another_vin');
+SELECT pg_temp.ok('a lot page that states the same VIN is written', pg_temp.car(30) = '51700|2011-01-22|sold');
+SELECT pg_temp.ok('an older sale does not replace the price of the car''s own later lot', pg_temp.car(26) = '29700|-|sold');
+SELECT pg_temp.ok('the car''s own model is written', pg_temp.car(27) = '47300|2022-01-22|sold' AND pg_temp.car(28) = '41000|2021-01-22|sold');
+\ir ../migrations/20261225073000_sale_carry_vin_forms.sql
+INSERT INTO vehicles (id, year, model, vin, sale_status, is_for_sale) VALUES
+  (pg_temp.u(31), 1956, 'Bel Air', 'VC56K074015', 'available', false),
+  (pg_temp.u(32), 1956, 'Bel Air', 'A56F165036', 'available', false),
+  (pg_temp.u(33), 2023, 'X5', '5UX83DP03P9N75284', 'available', false),
+  (pg_temp.u(34), 2023, 'X5', '5UX83DP03P9N75285', 'available', false);
+INSERT INTO listing_page_snapshots (listing_url, markdown) VALUES
+  ('https://www.house.example/lots/7/1956-chevrolet-bel-air', E'odometer\n\nVIN / Serial\n\nA56F165036\n\n [ Auction details ]'),
+  ('https://www.house.example/lots/8/1956-chevrolet-bel-air', E'odometer\n\nVIN / Serial\n\nA56F165036\n\n [ Auction details ]'),
+  ('https://house.example/lots/9/2023-bmw-x5', E'** 5,300\n**VIN:** 5UX83DP03P9N75284\n**Title'),
+  ('https://house.example/lots/10/2023-bmw-x5', E'** 5,300\n**VIN:** 5UX83DP03P9N75284\n**Title');
+SELECT pg_temp.sold(31, 31, '2024-05-18', 69300, 'mecum', 'https://house.example/lots/7/1956-chevrolet-bel-air'),
+       pg_temp.sold(32, 32, '2024-05-18', 69300, 'mecum', 'https://house.example/lots/8/1956-chevrolet-bel-air'),
+       pg_temp.sold(33, 33, '2024-05-18', 51000, 'mecum', 'https://house.example/lots/9/2023-bmw-x5'),
+       pg_temp.sold(34, 34, '2024-05-18', 51000, 'mecum', 'https://house.example/lots/10/2023-bmw-x5');
+SELECT public.vehicle_sale_carry_tick(100, 0);
+SELECT pg_temp.ok('"VIN / Serial" and "VIN:" pages of another car are held', pg_temp.car(31) = '-|-|available' AND pg_temp.car(34) = '-|-|available'
+  AND pg_temp.held(31) = 'held_lot_names_another_vin' AND pg_temp.held(34) = 'held_lot_names_another_vin');
+SELECT pg_temp.ok('the same pages of the car itself are written', pg_temp.car(32) = '69300|2024-05-18|sold' AND pg_temp.car(33) = '51000|2024-05-18|sold');
+SELECT pg_temp.ok('still closed to the public', NOT has_function_privilege('anon', 'public.vehicle_sale_carry_plan(uuid[])', 'EXECUTE'));
 \echo PASS

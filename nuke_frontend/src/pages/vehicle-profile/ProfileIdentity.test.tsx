@@ -157,3 +157,23 @@ it('empty or failed catalogue reads keep readable identity', async () => {
     expect(host.querySelector('img')).toBeNull();
   } finally { await act(async () => root.unmount()); }
 });
+it('reads artwork once while the tab stays open, and retries on the clock only after a failure', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  const host = document.createElement('div'), root = createRoot(host);
+  const minutes = async (n: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(n * 60_000); }); };
+  try {
+    fixture.rpc.mockReset();
+    fixture.rpc.mockResolvedValueOnce({ data: null, error: { message: 'down' } }).mockRejectedValueOnce(Error('down'));
+    fixture.rpc.mockResolvedValue({ data: managedResponse(), error: null });
+    await act(async () => root.render(<ProfileIdentity vehicleId={id} {...identity} compact />));
+    expect(host.querySelectorAll('img')).toHaveLength(0);
+    await minutes(2);
+    expect(host.querySelectorAll('img')).toHaveLength(3);
+    expect(fixture.rpc).toHaveBeenCalledTimes(3);
+    await minutes(10);
+    expect(fixture.rpc).toHaveBeenCalledTimes(3);
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(fixture.rpc).toHaveBeenCalledTimes(4);
+  } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
+});

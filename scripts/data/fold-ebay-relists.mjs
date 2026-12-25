@@ -16,6 +16,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answerJsonFrom, readCliResult, runClaudeCli } from '../doubts/readers.mjs';
+import { askUntilComplete } from './pair-answers.mjs';
 
 const [mode, ...rest] = process.argv.slice(2);
 const opt = (name, dflt) => { const i = rest.indexOf(`--${name}`); return i < 0 ? dflt : Number(rest[i + 1]); };
@@ -106,13 +107,12 @@ const count = (k, n = 1) => { tally[k] = (tally[k] ?? 0) + n; };
 /** An answer that is not JSON (a bare quote mark in a reason) comes back the same way every time: ask in halves, and leave the
  *  one pair that still cannot be read unanswered, so it never stops the pairs after it. */
 async function judgeReadable(pairs) {
-  try { return await judge(pairs); } catch (e) {
+  try { return await askUntilComplete(pairs, SET.id, judge, count); } catch (e) {
     if (!(e instanceof SyntaxError)) throw e;
     count('unreadable answers');
-    if (pairs.length < 2) return { model: '', answers: [] };
+    if (pairs.length < 2) return [];
     const half = Math.ceil(pairs.length / 2);
-    const a = await judgeReadable(pairs.slice(0, half)), b = await judgeReadable(pairs.slice(half));
-    return { model: a.model || b.model, answers: [...a.answers, ...b.answers] };
+    return [...await judgeReadable(pairs.slice(0, half)), ...await judgeReadable(pairs.slice(half))];
   }
 }
 let left = opt('batches', 1);
@@ -123,14 +123,14 @@ async function reader() {
     for (const [why, n] of Object.entries(undecided)) count(`left apart: ${why}`, n);
     if (merged) count('already merged', merged);
     if (!pairs.length) { if (!merged && !Object.keys(undecided).length) { left = 0; await lapDone(); keepPlace('done'); return; } keepPlace(after); continue; }
-    const { model, answers } = await judgeReadable(pairs);
+    const answers = await judgeReadable(pairs);
     count('unanswered', pairs.length - answers.length);
     for (const a of answers) {
       if (!apply || a.decision !== 'MERGE') console.log(a[SET.id], a.decision, a.confidence, a.reasoning);
       // One refused answer does not end the run; its pair comes back after the lease.
       try {
         count(apply ? await rpc(SET.record, { [SET.recordId]: a[SET.id], p_decision: a.decision,
-          p_confidence: a.confidence, p_reasoning: a.reasoning, p_reader: model }) : `would file ${a.decision}`);
+          p_confidence: a.confidence, p_reasoning: a.reasoning, p_reader: a.reader }) : `would file ${a.decision}`);
       } catch (e) { count('refused'); console.error(a[SET.id], e.message); }
     }
     keepPlace(after);

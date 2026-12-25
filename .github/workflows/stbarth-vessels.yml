@@ -1,0 +1,30 @@
+# Hourly: vessels around St Barth into island.vessel_*. Every writer is idempotent, so each run starts from an empty folder.
+name: St Barth vessels
+
+on:
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stbarth-vessels
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the boxes and keep the raw files
+        id: poll
+        run: python3 scripts/island/poll_stbarth_vessels.py "$RUNNER_TEMP/island" --store
+      - name: Land them
+        if: always() && steps.poll.conclusion != 'skipped'
+        run: python3 scripts/island/land_stbarth_vessels.py "$RUNNER_TEMP/island"

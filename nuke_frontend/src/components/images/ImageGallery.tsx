@@ -1292,7 +1292,7 @@ const ImageGallery = ({
           category: 'general',
           is_document: false,
           is_duplicate: false,
-          taken_at: nowIso,
+          taken_at: null, // a listing photo's capture time is unknown; created_at holds the import time
           is_external: true,
           source: 'bat_import',
           source_url: typeof fallbackSourceUrl === 'string' && fallbackSourceUrl.startsWith('http') ? fallbackSourceUrl : null,

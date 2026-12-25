@@ -20,33 +20,24 @@ struct CardFrameLayer: Decodable, Equatable, Sendable, Identifiable {
 /// The layer rows, read once per launch.
 @MainActor
 enum CardFrameLayers {
-    private static var cached: [CardFrameLayer]?
-    private static var loading: Task<[CardFrameLayer], Never>?
+    private static let read = CardSettingsRead<CardFrameLayer> {
+        try await SupabaseService.client.from("card_frame_layers")
+            .select("frame_key,layer_key,ord,zone_key,material,x_mm,y_mm,w_mm,h_mm,driven_by,reasoning")
+            .is("retired_at", value: nil)
+            .order("ord")
+            .execute().value
+    }
 
     static func all() async -> [CardFrameLayer] {
-        if let cached { return cached }
         #if DEBUG
         // Screenshot loop: NUKE_DEBUG_CARD_LAYERS_FILE=<json> reads the rows from a file (a migration not yet deployed).
         if let path = ProcessInfo.processInfo.environment["NUKE_DEBUG_CARD_LAYERS_FILE"],
            let data = FileManager.default.contents(atPath: path),
            let rows = try? JSONDecoder().decode([CardFrameLayer].self, from: data) {
-            cached = rows
             return rows
         }
         #endif
-        if let loading { return await loading.value }
-        let t = Task { () -> [CardFrameLayer] in
-            (try? await SupabaseService.client.from("card_frame_layers")
-                .select("frame_key,layer_key,ord,zone_key,material,x_mm,y_mm,w_mm,h_mm,driven_by,reasoning")
-                .is("retired_at", value: nil)
-                .order("ord")
-                .execute().value) ?? []
-        }
-        loading = t
-        let rows = await t.value
-        loading = nil
-        if !rows.isEmpty { cached = rows }
-        return rows
+        return await read.rows() ?? []
     }
 
     /// A frame's layers: the frame's own rows and the ones every frame prints ('*'), bottom to top.

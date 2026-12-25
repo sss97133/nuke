@@ -300,7 +300,8 @@ Deno.serve(async (req) => {
         .select("id, taken_at, ai_scan_metadata")
         .eq("vehicle_id", vehicleId)
         .not("ai_scan_metadata->byok_deep_analysis", "is", null)
-        .order("taken_at", { ascending: false })
+        .order("taken_at", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false })
         .limit(20),
     ]);
 
