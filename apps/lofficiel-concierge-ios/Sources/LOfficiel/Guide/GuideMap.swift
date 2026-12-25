@@ -395,6 +395,7 @@ struct GuideMap: View {
     }
 
     @State private var points: [String:CGPoint] = [:]
+    @State private var hullPoints: [String:CGPoint] = [:]
     @State private var cluster: GuidePinGroup?
 
     private var compareAll: Bool {
@@ -418,17 +419,16 @@ struct GuideMap: View {
             box = value.rect
             angle = value.camera.heading * .pi / 180
         }
-        func project(_ places:[IslandEdition.Place],in size:CGSize) -> [String:CGPoint] {
+        func project(_ spots:[(id:String,at:CLLocationCoordinate2D)],in size:CGSize) -> [String:CGPoint] {
             let c = cos(angle),s = sin(angle)
             guard size.width > 0, size.height > 0, !box.isEmpty else { return [:] }
             let scale = (size.width*abs(c) + size.height*abs(s)) / box.width
             var projected: [String:CGPoint] = [:]
-            for place in places {
-                guard let lat = place.latitude, let lon = place.longitude else { continue }
-                let point = MKMapPoint(.init(latitude:lat,longitude:lon))
+            for spot in spots {
+                let point = MKMapPoint(spot.at)
                 let x = point.x-centre.x, y = point.y-centre.y
-                projected[place.id] = CGPoint(x:size.width/2 + scale*(x*c+y*s),
-                                              y:size.height/2 + scale*(y*c-x*s))
+                projected[spot.id] = CGPoint(x:size.width/2 + scale*(x*c+y*s),
+                                             y:size.height/2 + scale*(y*c-x*s))
             }
             return projected
         }
@@ -436,17 +436,31 @@ struct GuideMap: View {
 
     private func project(_ value:Footprint?) {
         guard let value else { return }
-        let next = value.project(places,in:mapSize)
+        let next = value.project(places.compactMap { place in
+            guard let lat = place.latitude, let lon = place.longitude else { return nil }
+            return (place.id,.init(latitude:lat,longitude:lon))
+        },in:mapSize)
         if next != points { points = next }
+        let hulls = value.project(yachts.map { ("\($0.id)",$0.coordinate) },in:mapSize)
+        if hulls != hullPoints { hullPoints = hulls }
     }
 
     private func chart(topInset:CGFloat) -> some View {
-        let focus = active
+        // Only a place someone asked for is marked and given room for its
+        // name. The first listing of the day is not a choice: reserving its
+        // label here once folded the whole island into one number.
+        let focus = kind == nil && (selection != nil || focusedVisit) ? active:nil
         let groups = GuidePinGroup.layout(hasFrame ? visiblePlaces:places,projected:compareAll ? [:]:points,focus:focus?.place.id)
+        // MapKit gives a tap to a hull under a venue's mark, whatever the draw
+        // order. From afar, leave those hulls out; they return on the way in.
+        let clear = harbourScale ? yachts:yachts.filter { yacht in
+            guard let hull = hullPoints["\(yacht.id)"] else { return true }
+            return !groups.contains { $0.covers(hull) }
+        }
         return Group {
             Map(position:$camera,interactionModes:[.pan,.zoom,.rotate]) {
                 // Drawn first, so a venue is never under a hull.
-                ForEach(yachts.sorted { ($0.id == approached ? 0:1,$0.metres) > ($1.id == approached ? 0:1,$1.metres) }) { yacht in
+                ForEach(clear.sorted { ($0.id == approached ? 0:1,$0.metres) > ($1.id == approached ? 0:1,$1.metres) }) { yacht in
                     Annotation(yacht.title,coordinate:yacht.coordinate) {
                         if harbourScale {
                             Button { vessel = yacht } label: { VesselMark(vessel:yacht,named:approached == yacht.id) }
@@ -479,7 +493,7 @@ struct GuideMap: View {
                                 // Leave the active dot visible when a full wordmark
                                 // would run underneath the calendar or search.
                                 let room = (points[place.id]?.y ?? 0) > topInset + (origin == nil ? 190:142)
-                                mapButton(group,event:selected ? (focus ?? first):first,selected:selected,showName:room)
+                                mapButton(group,event:selected ? (focus ?? first):first,selected:selected,showName:room && (selected || group.roomy))
                             }.annotationTitles(.hidden)
                         }
                     }
@@ -497,6 +511,7 @@ struct GuideMap: View {
                     project(value)
                 }
                 .onChange(of:places) { project(footprint) }
+                .onChange(of:yachts) { project(footprint) }
                 .sheet(item:$vessel) { yacht in
                     NavigationStack { VesselSheet(vessel:yacht) { vessel = nil; approach($0) } }.presentationDetents([.medium,.large])
                 }
@@ -786,9 +801,9 @@ struct GuideMap: View {
             let lon = places.compactMap(\.longitude) + (yachts.isEmpty ? []:[-62.872])
             let north = lat.max() ?? 17.925, south = lat.min() ?? 17.875
             let east = lon.max() ?? -62.79, west = lon.min() ?? -62.88
-            // The wider yacht frame lifts Gustavia toward the top controls, where
-            // a venue falls back to a dot. Sit the island a little lower instead.
-            let lift = yachts.isEmpty ? 0:0.004
+            // The yacht note sits at the foot of the map. Raise the island so it
+            // never covers Gustavia.
+            let lift = yachts.isEmpty ? 0:-0.006
             camera = .region(.init(center:.init(latitude:(north+south)/2+lift,longitude:(east+west)/2),
                                   span:.init(latitudeDelta:max(0.012,2.1*(north-south)),longitudeDelta:max(0.013,1.92*(east-west)))))
         }
