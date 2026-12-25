@@ -32,6 +32,7 @@ describe('Support', () => {
   it('says what deleting does today and does not promise erasure', () => {
     expect(text()).toContain('closed within about 15 minutes');
     expect(text()).toContain('What you already sent stays');
+    expect(text()).toContain('We also keep the email address you signed up with.');
     expect(text()).not.toMatch(/eras|permanently/i);
   });
 
