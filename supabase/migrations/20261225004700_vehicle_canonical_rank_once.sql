@@ -56,6 +56,12 @@ $new$ || substr(d, b);
                 END, COALESCE(o.confidence_score, 0::numeric) DESC, o.observed_at DESC, o.id) AS ranked_ids$new$
     FROM a FOR length('END AS discriminator_value'));
 
+  -- The view runs as its owner, so this test is what keeps private cars from signed-out visitors (20261223010000). The
+  -- grouping step is the only place ids come from, so it has to be there.
+  IF position('vehicle_observation_readable(o.id)' IN split_part(d, 'GROUP BY', 1)) = 0 THEN
+    RAISE EXCEPTION 'vehicle_canonical: the grouping step lost its row visibility test';
+  END IF;
+
   EXECUTE 'CREATE OR REPLACE VIEW public.vehicle_canonical AS ' || d;
   IF md5(pg_get_viewdef('public.vehicle_canonical'::regclass)) <> now_ THEN
     RAISE EXCEPTION 'vehicle_canonical did not become the tested definition';
