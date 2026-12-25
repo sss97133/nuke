@@ -10,6 +10,9 @@
 --   The row tests are the same ones and still run in the grouping step, which is where the ids come from, so a caller
 --   gets no reading they could not get before. The source tests that accept or reject a pick are not touched.
 --   One addition: id is the last sort key. Two readings equal on rank, confidence and time had no fixed winner before.
+--   So a tied pick can change once, then stays put. Compared on 455 cars, 43,817 rows, old against new, 2026-12-24: every
+--   row the same but one, transmission_id_stamp on car 20d21fb0, where two tied readings hold the same value and the other
+--   one is now picked. Accepted: the value shown does not change. Cars outside that comparison may hold ties too.
 -- Columns, order, owner, options, grants and comment stay. No table, index or function changes.
 -- Undo: supabase/rollbacks/20261225004700_vehicle_canonical_rank_once_down.sql
 -- Contract: supabase/sql/test_vehicle_canonical_rank_once.sql
