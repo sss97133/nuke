@@ -110,7 +110,7 @@ struct VesselYear: View {
     }
 }
 
-/// Asks the desk to check a yacht with its broker. Nothing is held or booked here.
+/// Asks the house to check a yacht with its broker. Nothing is held or booked here.
 struct VesselRequest: View {
     let vessel: IslandVessel
     @State private var from = Date.now.addingTimeInterval(7 * 86400)
@@ -133,8 +133,8 @@ struct VesselRequest: View {
                     Text(asked.status == "unsent" ? "Not sent yet" : RequestLadder.label(asked.status)).font(.headline)
                         .accessibilityIdentifier("yacht.request.status")
                     Text(asked.status == "unsent"
-                         ? "Your request is saved on this phone. Try again from Requests."
-                         : "The desk has your request. Nothing is held until the broker confirms.")
+                         ? requests.unsentLine(asked)
+                         : "The house has your request. Nothing is held until the broker confirms.")
                 }
             } else {
                 Section {
@@ -144,25 +144,30 @@ struct VesselRequest: View {
                     TextField("Anything we should know?", text: $note, axis: .vertical).lineLimit(2...5)
                         .onChange(of: note) { note = String(note.prefix(600)) }
                 } footer: {
-                    Text(["The desk checks dates and price" + (vessel.charter_company.map { " with \($0)" } ?? " with the broker") + ".",
-                          vessel.weeklyRate.map { "Published rate: \($0) a week." }].compactMap { $0 }.joined(separator: " "))
+                    Text(["The house checks dates and price" + (vessel.charter_company.map { " with \($0)" } ?? " with the broker") + ".",
+                          vessel.weeklyRate.map { "Published rate: \($0) a week." }, requests.gateLine].compactMap { $0 }.joined(separator: " "))
+                        .accessibilityIdentifier("yacht.request.promise")
                 }
                 Section {
                     Button { send() } label: {
-                        HStack { Text("Send request"); if sending { Spacer(); ProgressView() } }
+                        HStack { Text(requests.sendLabel); if sending { Spacer(); ProgressView() } }
                     }.disabled(sending).accessibilityIdentifier("yacht.request.send")
                 }
             }
         }
         .navigationTitle(vessel.title).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        .environment(\.timeZone, IslandDay.zone)
         .onAppear { guests = min(guests, most) }
+        .task { await requests.askHouse() }
     }
 
     private func send() {
         sending = true
-        let day = from.formatted(.iso8601.year().month().day())
-        var lines = ["\(vessel.title), \(vessel.shape)", "From \(day), \(nights) nights, \(guests) guests"]
+        // The day on the island, whatever the phone's own time zone; the picker shows the same one.
+        let day = IslandDay.key(from)
+        let saving = requests.saves
+        var lines = ["From \(day), \(nights) nights, \(guests) guests", "\(vessel.title), \(vessel.shape)"]
         if let company = vessel.charter_company { lines.append("Listed by \(company)") }
         if let page = vessel.charter_source_url ?? vessel.profile_source_url { lines.append(page) }
         if !note.isEmpty { lines.append(note) }
@@ -170,7 +175,7 @@ struct VesselRequest: View {
             result = await RequestStore.shared.commit(
                 kind: "yacht", subject: "Charter \(vessel.title)",
                 context: ["unit": key, "from": day, "nights": String(nights), "guests": String(guests)],
-                message: lines.joined(separator: "\n"))
+                message: lines.joined(separator: "\n"), saving: saving)
             sending = false
         }
     }
