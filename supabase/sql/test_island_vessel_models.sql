@@ -1,4 +1,4 @@
--- Contract: a yacht's 3D model and heading (20261225105100, 20261225113000). Run in a fresh database.
+-- Contract: a yacht's 3D model and heading (20261225105100, 20261225113000, 20261225121500). Run in a fresh database.
 \set ON_ERROR_STOP on
 DO $$
 DECLARE r text;
@@ -25,6 +25,7 @@ SELECT NULL::timestamptz AS booking_event_landed_at, NULL::timestamptz AS calend
 \ir ../migrations/20261224235100_island_vessel_year.sql
 \ir ../migrations/20261225105100_island_vessel_models.sql
 \ir ../migrations/20261225113000_island_model_published_length.sql
+\ir ../migrations/20261225121500_island_hull_length_repeat_reads.sql
 
 BEGIN;
 CREATE TEMP TABLE doc AS SELECT gen_random_uuid() AS id;
@@ -72,6 +73,38 @@ BEGIN
     'grade', 'good', 'photos_used', 5, 'document_id', d)));
   ASSERT j = '{"models_written": 1, "models_held": 0}', 'published length: ' || j;
   ASSERT (SELECT model_url IS NOT NULL FROM public.v_island_vessel WHERE name = 'TOO LONG'), 'shown once it fits';
+
+  -- a bowsprit makes the picture longer than the hull; the hull is what is checked, and it cannot be far from the picture
+  j := public.island_land_vessel_models(jsonb_build_array(jsonb_build_object('vessel_key', 'imo:9509566', 'model_url', 'https://x.test/a.usdz',
+    'model_bytes', 9, 'pin_url', 'https://x.test/p.png', 'plan_url', 'https://x.test/t.png', 'plan_length_m', 66, 'plan_beam_m', 10,
+    'hull_length_m', 60, 'grade', 'good', 'photos_used', 5, 'document_id', d)));
+  ASSERT j = '{"models_written": 1, "models_held": 0}', 'hull length: ' || j;
+  BEGIN
+    PERFORM public.island_land_vessel_models(jsonb_build_array(jsonb_build_object('vessel_key', 'imo:9509566', 'model_url', 'https://x.test/a.usdz',
+      'model_bytes', 9, 'pin_url', 'https://x.test/p.png', 'plan_url', 'https://x.test/t.png', 'plan_length_m', 90, 'plan_beam_m', 10,
+      'hull_length_m', 60, 'grade', 'good', 'photos_used', 5, 'document_id', d)));
+    RAISE EXCEPTION 'a 60 m hull landed in a 90 m picture';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  -- a read with nothing newer is a repeat, alone or in one batch; an empty box stays ok; the day still counts
+  j := public.island_land_vessel_reads((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('box', b, 'fetched_at', f, 'bbox', '[17,-63,18,-62]'::jsonb,
+    'status', 'ok', 'vessels', n, 'newest_seen', s, 'document_id', d))) FROM (VALUES
+      ('bay', '2026-12-24 21:40+00', 5, '2026-12-24 21:28+00'), ('bay', '2026-12-24 22:40+00', 5, '2026-12-24 21:28+00'),
+      ('south', '2026-12-24 21:40+00', 0, NULL), ('south', '2026-12-24 22:40+00', 0, NULL)) v(b, f, n, s)));
+  ASSERT j = '{"reads_inserted": 4, "reads_repeat": 1, "reads_seen": 4}', 'reads: ' || j;
+  j := public.island_land_vessel_reads(jsonb_build_array(jsonb_build_object('box', 'bay', 'fetched_at', '2026-12-24 23:40+00', 'bbox',
+    '[17,-63,18,-62]'::jsonb, 'status', 'ok', 'vessels', 5, 'newest_seen', '2026-12-24 21:28+00', 'document_id', d)));
+  ASSERT (j->>'reads_repeat')::int = 1, 'later repeat: ' || j;
+  j := public.island_land_vessel_reads(jsonb_build_array(jsonb_build_object('box', 'bay', 'fetched_at', '2026-12-25 00:40+00', 'bbox',
+    '[17,-63,18,-62]'::jsonb, 'status', 'ok', 'vessels', 5, 'newest_seen', '2026-12-25 00:30+00', 'document_id', d)));
+  ASSERT (j->>'reads_repeat')::int = 0, 'news: ' || j;
+  ASSERT (SELECT count(*) FROM public.v_island_vessel_day) = 1, 'the local day is still read';
+  -- a complete read after a capped one is ok, or its day would be lost
+  PERFORM public.island_land_vessel_reads(jsonb_build_array(jsonb_build_object('box', 'bay', 'fetched_at', f, 'bbox',
+    '[17,-63,18,-62]'::jsonb, 'status', s, 'vessels', 5, 'newest_seen', '2026-12-26 12:00+00', 'document_id', d)))
+  FROM (VALUES ('2026-12-26 12:10+00', 'capped'), ('2026-12-26 13:10+00', 'ok')) v(f, s);
+  ASSERT (SELECT count(*) FROM public.v_island_vessel_day) = 2, 'complete after capped';
 
   BEGIN
     PERFORM public.island_land_vessel_models(jsonb_build_array(jsonb_build_object('vessel_key', 'imo:1', 'document_id', d)));
