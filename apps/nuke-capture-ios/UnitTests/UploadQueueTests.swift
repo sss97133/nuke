@@ -309,6 +309,18 @@ final class UploadQueueTests: XCTestCase {
         XCTAssertEqual(q.identityFollowups?.count, 3, "an unavailable original remains owed")
     }
 
+    func testNewArrivalsDoNotTakeEveryTurnFromWaitingRetries() {
+        var q = UploadQueueState()
+        for id in ["A", "B"] { q.enqueue(item(id)); q.acknowledge(id, dayKey: "day", identityMethodVersion: "identity") }
+        _ = q.identityBatch(userID: "u", methodVersion: "identity", limit: 2, now: Date(timeIntervalSince1970: 10))
+        for id in ["C", "D", "E", "F"] { q.enqueue(item(id)); q.acknowledge(id, dayKey: "day", identityMethodVersion: "identity") }
+        let mixed = q.identityBatch(userID: "u", methodVersion: "identity", limit: 2, now: Date(timeIntervalSince1970: 20))
+        XCTAssertEqual(mixed.filter { ["A", "B"].contains($0.assetID) }.count, 1)
+        let all = q.identityBatch(userID: "u", methodVersion: "identity", limit: 10, now: Date(timeIntervalSince1970: 30))
+        XCTAssertEqual(all.count, 6, "neither share leaves room unused")
+        XCTAssertEqual(Set(all.map(\.key)).count, 6)
+    }
+
     func testOldQueueWithoutIdentityFieldStillDecodes() throws {
         let old = Data(#"{"items":[],"landedDay":"day","landedToday":1}"#.utf8)
         let q = try JSONDecoder().decode(UploadQueueState.self, from: old)

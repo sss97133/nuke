@@ -168,9 +168,12 @@ final class AttributionEngine: ObservableObject {
     func runAcknowledged(sources: [IdentityFollowupSource], ocrBudget: Int) async -> Set<String> {
         guard let userID = SupabaseService.currentUserId else { return [] }
         let own = Array(sources.filter { $0.userID == userID && $0.methodVersion == LibraryIngest.identityMethodVersion }.prefix(200))
-        guard !own.isEmpty, !isRunning,
-              await run(limit: 500, ocrBudget: ocrBudget, acknowledgedSources: own),
-              SupabaseService.currentUserId == userID else { return [] }
+        guard !own.isEmpty, !isRunning else { return [] }
+        qualifiedFollowupKeys = []
+        // The keys are published only by a pass that reached its end, one photo at a time: another
+        // photo's refusal or profile retry does not hold back the ones whose reading is retained.
+        await run(limit: 500, ocrBudget: ocrBudget, acknowledgedSources: own)
+        guard SupabaseService.currentUserId == userID else { return [] }
         return qualifiedFollowupKeys
     }
 
@@ -379,23 +382,26 @@ final class AttributionEngine: ObservableObject {
             let ids = Array(remoteReads[start..<min(start + 3, remoteReads.count)]).map { $0.row.id }
             return (anchor: ids[0], ids: ids)
         }
-        guard await recordIdentitySourcePass(receiptGroups, signals: signals, runID: identityRunID,
-            method: method, userId: userId, uploadReceipts: receipts) else {
-            lastSummary = "Native source reading remains pending; upload follow-up was retained."
-            return false
-        }
+        // These groups are only transport: each photo stands alone, so a held one is left behind and
+        // stays queued while the others are retained.
+        let receiptPass = await recordIdentitySourcePass(receiptGroups, signals: signals, runID: identityRunID,
+            method: method, userId: userId, uploadReceipts: receipts, splitRefused: true)
         guard SupabaseService.currentUserId == userId, !Task.isCancelled else { return false }
         // A retained unresolved source/privacy read changes the inspection surface even
         // when no identity is qualified and no photo is filed. Failed/document-only
         // passes never publish this event.
-        if !remoteReads.isEmpty { NotificationCenter.default.post(name: SubjectResolutionEngine.didChange, object: nil) }
-        for signal in acknowledgedReads {
+        if !receiptPass.retained.isEmpty { NotificationCenter.default.post(name: SubjectResolutionEngine.didChange, object: nil) }
+        var followupKeysByImage: [String: Set<String>] = [:]
+        for signal in acknowledgedReads where signal.isDocument || receiptPass.retained.contains(signal.row.id) {
             for source in acknowledgedSources where source.matches(assetID: signal.row.exif_data?.uuid,
                 sha256: signal.row.file_hash, userID: userId, methodVersion: method) {
-                qualifiedFollowupKeys.insert(source.key)
+                followupKeysByImage[signal.row.id, default: []].insert(source.key)
             }
         }
-        let acknowledgedReadIDs = Set(remoteReads.map { $0.row.id })
+        let acknowledgedReadIDs = receiptPass.retained
+        // Nothing files, anchors or lends context without its retained reading.
+        let unretainedIDs = Set(remoteReads.map { $0.row.id }).subtracting(acknowledgedReadIDs)
+        signals.removeAll { unretainedIDs.contains($0.row.id) }
         // A filed source still owes its reading receipt, never a reassignment.
         signals.removeAll { $0.row.vehicle_id != nil }
         orphans.removeAll { $0.vehicle_id != nil }
@@ -428,27 +434,28 @@ final class AttributionEngine: ObservableObject {
         }
         await uploadVINReads(sessionContextFrames)
         // anchors × frames × frontier: run off the main actor.
-        let identityGroups = await Task.detached(priority: .utility) {
+        var identityGroups = await Task.detached(priority: .utility) {
             Self.vinAnchoredCaptureGroups(captureFrames, contexts: contextReads)
         }.value
         pendingIdentifiers = Self.pendingIdentifiers(frames: captureFrames, reads: contextReads, groups: identityGroups)
         // Persist bounded 1–3 source reading receipts before any VIN profile write.
         // They use image_observations' protected reading-only lane; no subject membership is asserted.
         var retainedIdentityIDs = acknowledgedReadIDs
+        // Photos this pass still owes work. They stay queued; the rest of the batch does not wait for them.
+        var retryIDs = Set<String>()
         if !identityGroups.isEmpty {
-            guard await recordIdentitySourcePass(identityGroups.map { (anchor: $0.anchorImageID, ids: $0.imageIDs) }, signals: signals, runID: identityRunID,
-                    method: method, userId: userId, uploadReceipts: receipts) else {
-                lastSummary = "Fresh photo readings couldn't be recorded; nothing was filed."
-                return false
-            }
-            retainedIdentityIDs.formUnion(identityGroups.flatMap(\.imageIDs))
+            let pass = await recordIdentitySourcePass(identityGroups.map { (anchor: $0.anchorImageID, ids: $0.imageIDs) }, signals: signals,
+                runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts)
+            retainedIdentityIDs.formUnion(pass.retained)
+            // A capture fold asks for a profile only when every one of its readings is retained.
+            for group in identityGroups where !pass.retained.isSuperset(of: group.imageIDs) { retryIDs.formUnion(group.imageIDs) }
+            identityGroups.removeAll { !pass.retained.isSuperset(of: $0.imageIDs) }
         }
 
         // PASS B — file what the evidence supports.
         var fileItems: [DeviceFileItem] = []
         var filedIDs = Set<String>()
         var extraIdentityReceipts = 0
-        var identityRetentionPending = false
         for s in signals {
             // Fuzzy OCR remains a review suggestion; only an exact source read in a
             // fresh vehicle frame can file this image directly.
@@ -456,11 +463,10 @@ final class AttributionEngine: ObservableObject {
                   Self.qualifiedIdentityRead(s.vinRead, observations: s.onDevice, allowKnownClassicSerial: true), !s.isDocument,
                   s.row.is_document != true, s.row.doc_flag != true, s.row.is_sensitive != true else { continue }
             if !retainedIdentityIDs.contains(s.row.id) {
-                guard extraIdentityReceipts < 2 else { identityRetentionPending = true; continue }
+                guard extraIdentityReceipts < 2 else { retryIDs.insert(s.row.id); continue }
                 guard await recordIdentitySourcePass([(anchor: s.row.id, ids: [s.row.id])], signals: signals,
-                    runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts) else {
-                    lastSummary = "Identifier source reading remains pending; nothing was filed."
-                    return false
+                    runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts).retained.contains(s.row.id) else {
+                    retryIDs.insert(s.row.id); continue
                 }
                 retainedIdentityIDs.insert(s.row.id); extraIdentityReceipts += 1
             }
@@ -505,7 +511,7 @@ final class AttributionEngine: ObservableObject {
         // The server validates current source hash, ownership, document/sensitivity
         // gates, capture clock, GPS and conflicts again before filing.
         var profileResults: [String] = []
-        var profileRetry = identityRetentionPending
+        retryIDs.formUnion(filing.refused)
         let albumMappedIDs = Set(fileItems.filter { $0.method == "album_map" }.map(\.image_id))
         for group in identityGroups {
             // An explicit album mapping is a separate claim. Never include that
@@ -534,7 +540,7 @@ final class AttributionEngine: ObservableObject {
                     album_name: nil, album_native_id: nil,
                     image_ids: ids, evidence: evidence), userId: userId)
             profileResults.append(result.summary)
-            profileRetry = profileRetry || result.retry
+            if result.retry { retryIDs.formUnion(ids) }
             completedIDs.formUnion(result.filed)
             filedIDs.formUnion(result.filed)
         }
@@ -546,18 +552,19 @@ final class AttributionEngine: ObservableObject {
             return !completedIDs.contains(s.row.id) && !s.isDocument && Set(s.vinCandidates).count == 1 && VisionEngine.isValidVIN(vin) &&
                 Self.qualifiedIdentityRead(vin, observations: s.onDevice)
         }
-        profileRetry = profileRetry || singleVINs.count > 2
+        retryIDs.formUnion(singleVINs.dropFirst(2).map { $0.row.id })
         for s in singleVINs.prefix(2) {
             guard let vin = s.unknownVIN else { continue }
             guard await recordIdentitySourcePass([(anchor: s.row.id, ids: [s.row.id])], signals: signals,
-                runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts) else {
-                profileRetry = true; continue
+                runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts).retained.contains(s.row.id) else {
+                retryIDs.insert(s.row.id); continue
             }
             let result = await Self.createProfile(DeviceProfileRequest(basis: "vin", vin: vin, serial: nil,
                 year: nil, make: nil, model: nil, album_name: nil, album_native_id: nil, image_ids: [s.row.id],
                 evidence: ["identity_run_id": identityRunID, "identity_method_version": method,
                     "anchor_image_id": s.row.id, "anchor_source_sha256": s.row.file_hash ?? ""]), userId: userId)
-            profileResults.append(result.summary); profileRetry = profileRetry || result.retry
+            profileResults.append(result.summary)
+            if result.retry { retryIDs.insert(s.row.id) }
             completedIDs.formUnion(result.filed); filedIDs.formUnion(result.filed)
         }
 
@@ -565,15 +572,16 @@ final class AttributionEngine: ObservableObject {
         // engine/class. Retain this exact source pass before asking its writer.
         let tagRequests = Self.tagCandidateRequests(frames: captureFrames, reads: contextReads,
                 excludedIDs: filedIDs.union(albumMappedIDs), runID: identityRunID, method: method)
-        profileRetry = profileRetry || tagRequests.count > 2
+        retryIDs.formUnion(tagRequests.dropFirst(2).flatMap(\.image_ids))
         for request in tagRequests.prefix(2) {
             guard let anchor = request.evidence["anchor_image_id"] else { continue }
             guard await recordIdentitySourcePass([(anchor: anchor, ids: request.image_ids)], signals: signals,
-                    runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts) else {
-                profileRetry = true; profileResults.append("Cowl-tag source readings remain pending"); continue
+                    runID: identityRunID, method: method, userId: userId, uploadReceipts: receipts).retained.isSuperset(of: request.image_ids) else {
+                retryIDs.formUnion(request.image_ids); profileResults.append("Cowl-tag source readings remain pending"); continue
             }
             let result = await candidateProfiles.requestCandidateProfile(request, userId: userId)
-            profileResults.append(result.summary); profileRetry = profileRetry || result.retry
+            profileResults.append(result.summary)
+            if result.retry { retryIDs.formUnion(request.image_ids) }
             completedIDs.formUnion(result.filed); filedIDs.formUnion(result.filed)
         }
 
@@ -588,7 +596,7 @@ final class AttributionEngine: ObservableObject {
                     make: label.make, model: label.model, album_name: group.name, album_native_id: albumId,
                     image_ids: ids, evidence: ["album": group.name]), userId: userId)
             profileResults.append(result.summary)
-            profileRetry = profileRetry || result.retry
+            if result.retry { retryIDs.formUnion(ids) }
             completedIDs.formUnion(result.filed)
             filedIDs.formUnion(result.filed)
         }
@@ -693,7 +701,8 @@ final class AttributionEngine: ObservableObject {
                         awaitingRead > 0 ? "\(awaitingRead) awaiting a read" : nil,
                         skippedNonLocal > 0 ? "\(skippedNonLocal) not on this phone" : nil,
                         changedSources > 0 ? "\(changedSources) source hashes changed; not filed" : nil,
-                        filing.refused > 0 ? "\(filing.refused) refused by the server" : nil,
+                        !filing.refused.isEmpty ? "\(filing.refused.count) refused by the server" : nil,
+                        !unretainedIDs.isEmpty ? "\(unretainedIDs.count) readings held" : nil,
                         "\(vinHits) serial reads"].compactMap { $0 }).joined(separator: " · ")
         NSLog("NukeCapture attribution: %@", lastSummary ?? "")
         if !completedIDs.isEmpty { NotificationCenter.default.post(name: SubjectResolutionEngine.didChange, object: nil) }
@@ -702,14 +711,18 @@ final class AttributionEngine: ObservableObject {
         let props: [String: AnyJSON] = [
             "orphans": .integer(orphans.count), "read": .integer(read), "filed": .integer(completedIDs.count),
             "awaiting_read": .integer(awaitingRead), "album_map_keys": .integer(albumMap.count),
-            "refused": .integer(filing.refused), "suggested": .integer(suggested), "unresolved": .integer(unresolved),
+            "refused": .integer(filing.refused.count), "suggested": .integer(suggested), "unresolved": .integer(unresolved),
             "album_groups": .integer(albumGroups.count), "profiles": .array(profileResults.map { .string($0) }),
-            "ocr_budget": .integer(ocrBudget),
+            "ocr_budget": .integer(ocrBudget), "followups": .integer(acknowledgedSources.count),
+            "readings_retained": .integer(receiptPass.retained.count), "readings_held": .integer(unretainedIDs.count),
+            "reading_refusals": .object(receiptPass.refusals.mapValues { .integer($0) }),
         ]
         struct Row: Encodable { let event: String; let props: [String: AnyJSON]; let user_id: String?; let path: String }
         let row = Row(event: "ios_attribution_pass", props: props, user_id: userId, path: "ios/attribution")
         Task.detached { try? await SupabaseService.client.from("app_events").insert(row).execute() }
-        return filing.refused == 0 && !profileRetry
+        retryIDs.subtract(completedIDs)
+        qualifiedFollowupKeys = followupKeysByImage.filter { !retryIDs.contains($0.key) }.values.reduce(into: []) { $0.formUnion($1) }
+        return retryIDs.isEmpty && unretainedIDs.isEmpty
     }
 
     // ─── Device filing and profile requests (server-gated) ────────────────────
@@ -752,8 +765,8 @@ final class AttributionEngine: ObservableObject {
     /// Each filing fires the vehicle's recount triggers (~250 ms), so the server stops starting
     /// items before the 15 s statement limit and returns the rest as "deferred"; those are sent
     /// again, up to three rounds.
-    private func deviceFile(_ items: [DeviceFileItem]) async -> (filed: Set<String>, byMethod: [String: Int], refused: Int) {
-        var filed = Set<String>(), byMethod: [String: Int] = [:], refused = 0
+    private func deviceFile(_ items: [DeviceFileItem]) async -> (filed: Set<String>, byMethod: [String: Int], refused: Set<String>) {
+        var filed = Set<String>(), byMethod: [String: Int] = [:], refused = Set<String>()
         var pending = items
         for _ in 0..<3 where !pending.isEmpty {
             var deferred: [DeviceFileItem] = []
@@ -772,17 +785,17 @@ final class AttributionEngine: ObservableObject {
                         case "deferred", "busy":
                             deferred.append(it)
                         default:
-                            refused += 1
+                            refused.insert(it.image_id)
                         }
                     }
                 } catch {
                     NSLog("NukeCapture device_file_images failed: %@", String(describing: error))
-                    refused += chunk.count
+                    refused.formUnion(chunk.map(\.image_id))
                 }
             }
             pending = deferred
         }
-        refused += pending.count
+        refused.formUnion(pending.map(\.image_id))
         return (filed, byMethod, refused)
     }
 
@@ -837,48 +850,68 @@ final class AttributionEngine: ObservableObject {
     /// check-digit-valid VIN or explicitly labelled classic-serial candidates, local classification,
     /// labels, qualified non-document native OCR, source hash and reading clock leave the phone.
     /// Document OCR and pixels stay local in this path.
+    /// `splitRefused` is for groups that are only transport: a refused group is resent without the photos
+    /// the server named, or one at a time when it named none.
     private func recordIdentitySourcePass(_ groups: [(anchor: String, ids: [String])], signals: [Signal], runID: String,
-                                         method: String, userId: String, uploadReceipts: [String: DevicePrivacyReceipt] = [:]) async -> Bool {
+                                         method: String, userId: String, uploadReceipts: [String: DevicePrivacyReceipt] = [:],
+                                         splitRefused: Bool = false) async -> IdentityReadingPass {
         let byID = Dictionary(uniqueKeysWithValues: signals.map { ($0.row.id, $0) })
+        var pass = IdentityReadingPass()
         for group in groups {
             let remaining = group.ids.filter { byID[$0] != nil && $0 != group.anchor }
             let batches = remaining.isEmpty ? [[group.anchor]] : stride(from: 0, to: remaining.count, by: 2).map {
                 [group.anchor] + Array(remaining[$0..<min($0 + 2, remaining.count)])
             }
-            for ids in batches {
-                guard ids.count >= 1, ids.count <= 3 else { continue }
-                let selected = ids.compactMap { byID[$0] }
-                guard selected.count == ids.count else { return false }
-                let items = selected.map { signal in IdentitySourceItem(image_id: signal.row.id,
-                    read_at: ISO8601DateFormatter().string(from: signal.identityReadAt),
-                    is_vehicle: signal.isVehicle, is_document: signal.isDocument,
-                    labels: Array(signal.labels.prefix(12)), vin_candidates: Array(signal.vinCandidates.prefix(8)),
-                    on_device: signal.onDevice.isEmpty ? nil : signal.onDevice) }
-                let hashes = Dictionary(uniqueKeysWithValues: selected.compactMap { signal in
-                    signal.row.file_hash.map { (signal.row.id, $0) }
-                })
-                guard hashes.count == ids.count else { return false }
-                let retainedPrivacy = SubjectResolutionEngine.shared.privacyReceipts(for: Set(hashes.values), userId: userId)
-                let privacyByImage = Dictionary(uniqueKeysWithValues: selected.compactMap { signal -> (String, DevicePrivacyReceipt)? in
-                    guard let localID = signal.row.exif_data?.uuid,
-                          let receipt = uploadReceipts[signal.row.file_hash ?? ""] ?? retainedPrivacy[localID] else { return nil }
-                    return (signal.row.id, receipt)
-                })
-                do {
-                    let response: AnyJSON = try await SupabaseService.client.functions.invoke("check-image-vehicle-match",
-                        options: FunctionInvokeOptions(body: DeviceReadingRequest(user_id: userId, image_ids: ids,
-                            expected_source_hashes: hashes, identity_run_id: runID,
-                            identity_method_version: method, observations: items,
-                            device_privacy_receipts: privacyByImage)))
-                    guard Self.identityReadingAcknowledged(response, imageIDs: ids) else {
-                        NSLog("NukeCapture on-device reading refused: %@", String(describing: response)); return false
-                    }
-                } catch {
-                    NSLog("NukeCapture on-device reading retention failed: %@", String(describing: error)); return false
+            for ids in batches where ids.count <= 3 {
+                guard !Task.isCancelled, SupabaseService.currentUserId == userId else { return pass }
+                await pass.record(ids, splitRefused: splitRefused) { ids in
+                    await self.sendIdentityReading(ids.compactMap { byID[$0] }, imageIDs: ids, runID: runID, method: method,
+                                                   userId: userId, uploadReceipts: uploadReceipts)
                 }
+                if pass.stopped { return pass }
             }
         }
-        return true
+        return pass
+    }
+
+    private func sendIdentityReading(_ selected: [Signal], imageIDs ids: [String], runID: String, method: String, userId: String,
+                                     uploadReceipts: [String: DevicePrivacyReceipt]) async -> IdentityReadingPass.Reply {
+        guard selected.count == ids.count else { return .refused(reason: "reading_missing", held: []) }
+        let items = selected.map { signal in IdentitySourceItem(image_id: signal.row.id,
+            read_at: ISO8601DateFormatter().string(from: signal.identityReadAt),
+            is_vehicle: signal.isVehicle, is_document: signal.isDocument,
+            labels: Array(signal.labels.prefix(12)), vin_candidates: Array(signal.vinCandidates.prefix(8)),
+            on_device: signal.onDevice.isEmpty ? nil : signal.onDevice) }
+        let hashes = Dictionary(uniqueKeysWithValues: selected.compactMap { signal in
+            signal.row.file_hash.map { (signal.row.id, $0) }
+        })
+        guard hashes.count == ids.count else {
+            return .refused(reason: "source_hash_missing", held: Set(ids).subtracting(hashes.keys))
+        }
+        let retainedPrivacy = SubjectResolutionEngine.shared.privacyReceipts(for: Set(hashes.values), userId: userId)
+        let privacyByImage = Dictionary(uniqueKeysWithValues: selected.compactMap { signal -> (String, DevicePrivacyReceipt)? in
+            guard let localID = signal.row.exif_data?.uuid,
+                  let receipt = uploadReceipts[signal.row.file_hash ?? ""] ?? retainedPrivacy[localID] else { return nil }
+            return (signal.row.id, receipt)
+        })
+        do {
+            let response: AnyJSON = try await SupabaseService.client.functions.invoke("check-image-vehicle-match",
+                options: FunctionInvokeOptions(body: DeviceReadingRequest(user_id: userId, image_ids: ids,
+                    expected_source_hashes: hashes, identity_run_id: runID,
+                    identity_method_version: method, observations: items,
+                    device_privacy_receipts: privacyByImage)))
+            let reply = IdentityReadingPass.reply(response, imageIDs: ids)
+            if case .refused(let reason, let held) = reply {
+                NSLog("NukeCapture on-device reading refused: %@ (%d of %d named)", reason, held.count, ids.count)
+            }
+            return reply
+        } catch FunctionsError.httpError(let code, _) {
+            NSLog("NukeCapture on-device reading failed: HTTP %d", code)
+            return .failed(code: code)
+        } catch {
+            NSLog("NukeCapture on-device reading retention failed: %@", String(describing: error))
+            return .unreachable
+        }
     }
 
     nonisolated static func identityReadingAcknowledged(_ response: AnyJSON, imageIDs: [String]) -> Bool {

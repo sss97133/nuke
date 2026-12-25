@@ -171,9 +171,13 @@ struct UploadQueueState: Codable, Equatable, Sendable {
     mutating func identityBatch(userID: String, methodVersion: String, limit: Int, now: Date) -> [IdentityFollowupSource] {
         var pending = identityFollowups ?? []
         for i in pending.indices where pending[i].userID == userID { pending[i].methodVersion = methodVersion }
-        let batch = pending.filter { $0.userID == userID }.sorted {
-            ($0.lastAttemptAt ?? .distantPast) < ($1.lastAttemptAt ?? .distantPast)
-        }.prefix(max(0, limit))
+        // Half a batch is new arrivals and half is the longest-waiting retries, each filling the other's
+        // spare room: a long run of new photos the server holds cannot take every turn from the rest.
+        let own = pending.filter { $0.userID == userID }, size = max(0, limit)
+        let fresh = own.filter { $0.lastAttemptAt == nil }
+        let waiting = own.filter { $0.lastAttemptAt != nil }.sorted { $0.lastAttemptAt! < $1.lastAttemptAt! }
+        let freshShare = min(fresh.count, max((size + 1) / 2, size - waiting.count))
+        let batch = fresh.prefix(freshShare) + waiting.prefix(size - freshShare)
         let keys = Set(batch.map(\.key))
         for i in pending.indices where keys.contains(pending[i].key) { pending[i].lastAttemptAt = now }
         identityFollowups = pending
@@ -344,7 +348,6 @@ final class BackgroundUploader: NSObject, ObservableObject {
     private let storedRetries = StoredRowRetries()
     private var identityTask: Task<Void, Never>?
     private var identityRunning = false
-    private var identityProgressed = false
     private var lastIdentityAttempt: Date?
     private var recoveredIdentityUsers = Set<String>()
     private var identityRecoveryTask: Task<Void, Never>?
@@ -751,12 +754,13 @@ final class BackgroundUploader: NSObject, ObservableObject {
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled else { return }
             self.identityTask = nil
-            let ran = await self.drainIdentityFollowups(ocrBudget: 2)
+            let progressed = await self.drainIdentityFollowups(ocrBudget: 2)
             // Only pending metadata is polled while held; no original is read until the gates pass.
-            self.requestIdentityFollowup(after: ran && self.identityProgressed ? 2 : 60)
+            self.requestIdentityFollowup(after: progressed ? 2 : 60)
         }
     }
 
+    /// Returns true only when at least one follow-up left the queue.
     @discardableResult
     func drainIdentityFollowups(ocrBudget: Int, background: Bool = false) async -> Bool {
         guard !identityRunning, !Task.isCancelled, !SyncEngine.shared.isPaused, let userID = SupabaseService.currentUserId,
@@ -769,7 +773,6 @@ final class BackgroundUploader: NSObject, ObservableObject {
         let sources = state.identityBatch(userID: userID, methodVersion: LibraryIngest.identityMethodVersion, limit: background ? 200 : 2, now: now)
         guard !sources.isEmpty, persist() else { return false }
         identityRunning = true
-        identityProgressed = false
         lastIdentityAttempt = now
         defer { identityRunning = false }
         let mayContinue = {
@@ -802,10 +805,10 @@ final class BackgroundUploader: NSObject, ObservableObject {
         }
         guard mayContinue() else { return false }
         let completed = await AttributionEngine.shared.runAcknowledged(sources: qualified, ocrBudget: ocrBudget)
-        identityProgressed = !completed.isEmpty
         state.finishIdentity(completed)
         persist()
-        return true
+        // A turn that finished nothing leaves the charging job free to run the general read.
+        return !completed.isEmpty
     }
 
     private func publish() {
