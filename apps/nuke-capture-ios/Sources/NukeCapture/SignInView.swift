@@ -29,6 +29,7 @@ import SwiftUI
 struct SignInView: View {
     var onBrowse: (() -> Void)? = nil
     @AppStorage("exploreMode") private var exploreMode = false
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isWorking = false
     @State private var errorMessage: String?
     /// Raw nonce for the in-flight Apple request; its SHA-256 hash rides in
@@ -51,7 +52,8 @@ struct SignInView: View {
                 } onCompletion: { result in
                     handleAppleSignIn(result)
                 }
-                .signInWithAppleButtonStyle(.black)
+                .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                .id(colorScheme)  // Apple's button keeps the style it was first drawn with
                 .frame(height: 50)
                 .disabled(isWorking)
 
@@ -103,14 +105,16 @@ struct SignInView: View {
                 .font(.body)
                 .padding(.top, 12)
                 .disabled(isWorking)
+
+                LegalLinks()
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 32)
+            .padding(.bottom, NukeSpace.sm)
         }
     }
 
     /// Shared runner for the ASWebAuthenticationSession OAuth providers
-    /// (Google, GitHub). Spinner + verbatim error surfacing; a user-canceled
+    /// (Google, GitHub). Spinner + a plain sentence on failure; a user-canceled
     /// web sheet is not an error worth showing. SessionStore flips the root
     /// view on the resulting auth change.
     private func runOAuth(_ action: @escaping () async throws -> Void) {
@@ -122,7 +126,7 @@ struct SignInView: View {
             } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
                 // User dismissed the web sheet — silent, like the Apple cancel.
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = AccountFailure.text(error)
             }
             isWorking = false
         }
@@ -160,6 +164,10 @@ struct EmailSignInView: View {
     @State private var password = ""
     @State private var isWorking = false
     @State private var errorMessage: String?
+    @State private var isSendingReset = false
+    @State private var resetNote: String?
+
+    private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         Form {
@@ -202,13 +210,36 @@ struct EmailSignInView: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
-                .disabled(isWorking || email.isEmpty || password.isEmpty)
+                .disabled(isWorking || address.isEmpty || password.isEmpty)
             } footer: {
                 if mode == .createAccount {
-                    Text("Creating an account uses the same login as nuke.ag. If email confirmation is on, check your inbox to finish.")
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("The same login works on nuke.ag.")
+                        LegalLinks()
+                    }
+                }
+            }
+
+            if mode == .signIn {
+                Section {
+                    Button {
+                        sendReset()
+                    } label: {
+                        if isSendingReset {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                        } else {
+                            Text("Forgot password?")
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .disabled(isWorking || isSendingReset)
+                } footer: {
+                    if let resetNote { Text(resetNote) }
                 }
             }
         }
+        .onChange(of: mode) { errorMessage = nil }
         .navigationTitle("Email")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -221,16 +252,26 @@ struct EmailSignInView: View {
             do {
                 switch mode {
                 case .signIn:
-                    try await SupabaseService.signIn(email: email, password: password)
+                    try await SupabaseService.signIn(email: address, password: password)
                 case .createAccount:
-                    try await SupabaseService.signUp(email: email, password: password)
+                    try await SupabaseService.signUp(email: address, password: password)
                 }
                 // SessionStore observes authStateChanges — the root view
                 // flips on its own; nothing else to do here.
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = AccountFailure.text(error)
             }
             isWorking = false
+        }
+    }
+
+    private func sendReset() {
+        guard !address.isEmpty else { resetNote = "Type your email above first."; return }
+        isSendingReset = true
+        resetNote = nil
+        Task {
+            resetNote = await SupabaseService.sendPasswordReset(email: address)
+            isSendingReset = false
         }
     }
 }
@@ -282,6 +323,9 @@ struct AccountView: View {
     @State private var photoStatus = MainTabView.currentPhotoStatus()
     @ObservedObject private var siteStore = SiteStore.shared
     @ObservedObject private var sync = SyncEngine.shared
+    @ObservedObject private var sharing = PhotoSharing.shared
+    @State private var isTechnician = false
+    @AppStorage(ExploreSignalLog.uploadFlagKey) private var sharesActivity = true
     @State private var confirmingDeletion = false
     @State private var isWorking = false
     @State private var errorMessage: String?
@@ -294,22 +338,25 @@ struct AccountView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                // Optional provider keys + accounting; cloud analysis runs on the server credential and prepaid wallet.
                 Section {
-                    NavigationLink {
-                        ConnectedAccountsView()
-                    } label: {
-                        Label("Connected accounts", systemImage: "link")
+                    if Config.enableWalletAndKeys {
+                        NavigationLink {
+                            ConnectedAccountsView()
+                        } label: {
+                            Label("Connected accounts", systemImage: "link")
+                        }
                     }
-                    NavigationLink {
-                        ProviderLinkView()
-                    } label: {
-                        Label("Technician profile", systemImage: "wrench.and.screwdriver")
-                    }
-                    NavigationLink {
-                        MyVouchesView()
-                    } label: {
-                        Label("Vouches you've given", systemImage: "hand.thumbsup")
+                    if isTechnician {
+                        NavigationLink {
+                            ProviderLinkView()
+                        } label: {
+                            Label("Technician profile", systemImage: "wrench.and.screwdriver")
+                        }
+                        NavigationLink {
+                            MyVouchesView()
+                        } label: {
+                            Label("Vouches you've given", systemImage: "hand.thumbsup")
+                        }
                     }
                     NavigationLink {
                         ProviderSetupView()
@@ -325,18 +372,21 @@ struct AccountView: View {
                 // the shop never crosses. OFF = owner mode (your own at-site
                 // photos upload ungated). A held photo's pixels stay on the
                 // phone; its time and place still land (build 160).
-                Section {
-                    Toggle("Contributing to a shop", isOn: Binding(
-                        get: { sync.contributorMode },
-                        set: { sync.setContributorMode($0) }
-                    ))
-                    if sync.contributorMode, sync.totalHeldPrivate > 0 {
-                        LabeledContent("Kept private (held back)") {
-                            Text("\(sync.totalHeldPrivate)").monospacedDigit()
+                // Only for an account that shares its library: nobody else's photos go without being picked.
+                if sharing.state == .library {
+                    Section {
+                        Toggle("Contributing to a shop", isOn: Binding(
+                            get: { sync.contributorMode },
+                            set: { sync.setContributorMode($0) }
+                        ))
+                        if sync.contributorMode, sync.totalHeldPrivate > 0 {
+                            LabeledContent("Kept private (held back)") {
+                                Text("\(sync.totalHeldPrivate)").monospacedDigit()
+                            }
                         }
+                    } footer: {
+                        Text("When on, only clear vehicle/work photos upload to the shop. Anything with a face — or not work-related — stays on your phone and is never sent.")
                     }
-                } footer: {
-                    Text("When on, only clear vehicle/work photos upload to the shop. Anything with a face — or not work-related — stays on your phone and is never sent.")
                 }
 
                 // Always explain the grant, including limited access, which
@@ -389,15 +439,19 @@ struct AccountView: View {
                 // IgnitionView on the next routing pass. The seen-set is kept,
                 // so already-uploaded photos aren't re-sent.
                 // "Re-run ignition" → "Re-scan my library" (softer label).
-                Section {
-                    Button("Re-scan my library") {
-                        UserDefaults.standard.set(false, forKey: IgnitionEngine.completeKey)
-                        SyncEngine.shared.resetForReignition()
-                        dismiss()
+                if sharing.state == .library {
+                    Section {
+                        Button("Re-scan my library") {
+                            UserDefaults.standard.set(false, forKey: IgnitionEngine.completeKey)
+                            SyncEngine.shared.resetForReignition()
+                            dismiss()
+                        }
+                    } footer: {
+                        Text("Re-detects your work sites and re-confirms what uploads. Already-uploaded photos are not sent again.")
                     }
-                } footer: {
-                    Text("Re-detects your work sites and re-confirms what uploads. Already-uploaded photos are not sent again.")
                 }
+
+                ExploreActivitySection(isOn: Binding(get: { sharesActivity }, set: { ExploreActivitySection.save($0) }))
 
                 Section {
                     NavigationLink("Card finishes") { FoilGalleryView() }
@@ -405,13 +459,15 @@ struct AccountView: View {
                     Text("Every foil a vehicle card can wear, and the fact that earns it.")
                 }
 
+                Section { LegalLinks() }
+
                 // ── Sign Out — separated from Delete Account ──────────────────
                 Section {
                     Button("Sign Out") {
                         run { try await SupabaseService.signOut() }
                     }
                 } footer: {
-                    Text("Stops uploads from this device. Your photos and account are unaffected.")
+                    Text("Signs you out on this phone only. Your account and photos stay.")
                 }
 
                 // ── Delete Account — last, de-emphasized, behind a confirm ────
@@ -425,12 +481,13 @@ struct AccountView: View {
                             .foregroundStyle(.red.opacity(0.7))
                     }
                 } footer: {
-                    Text("Anonymizes your account and disables sign-in. This cannot be undone.")
+                    Text("Takes your name, picture, bio and location off your profile and closes your sign-in. This can't be undone.")
                         .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Account")
             .onAppear { photoStatus = MainTabView.currentPhotoStatus() }
+            .task { if case .loaded(let me) = await JobReaders.myIdentity() { isTechnician = me.isTechnician } }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { photoStatus = MainTabView.currentPhotoStatus() }
             }
@@ -453,7 +510,7 @@ struct AccountView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This anonymizes your account and disables sign-in. Your uploaded photos remain in the record.")
+                Text("Your name, picture, bio and location come off your profile right away, and your sign-in is closed within about 15 minutes. The cars, photos and work you added stay on Nuke, and we keep the email you signed up with. If you use the L'Officiel St Barth app with this account, it closes there too. This can't be undone.")
             }
         }
     }
@@ -486,7 +543,7 @@ struct AccountView: View {
         }
     }
 
-    /// Shared async-action runner: spinner + verbatim error surfacing.
+    /// Shared async-action runner: spinner + a plain sentence on failure.
     private func run(_ action: @escaping () async throws -> Void) {
         isWorking = true
         errorMessage = nil
@@ -495,9 +552,7 @@ struct AccountView: View {
                 try await action()
                 dismiss()
             } catch {
-                // Surfaced verbatim on purpose — if the deletion RPC is
-                // missing server-side, this is where we find out honestly.
-                errorMessage = error.localizedDescription
+                errorMessage = AccountFailure.text(error)
             }
             isWorking = false
         }

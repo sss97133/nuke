@@ -3,7 +3,7 @@
 // Each open request: what is needed, the job, the vehicle, the area, any window and the quote
 // state; for a signed-in viewer, how their record lines up input by input (no score; a missing
 // tool or shop means a backup supplier is needed, not a rejection). Rows open JobView, where
-// offers are made. Contact via Nuke appears when the reader allows it.
+// offers are made. Contact via Nuke appears when the reader allows it (off, Config.enableMemberMessages).
 
 import SwiftUI
 

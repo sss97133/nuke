@@ -9,17 +9,34 @@
     • Photos or Videos    — shop photos upload to the user's OWN account.
     • Precise Location    — photo EXIF GPS is read for the on-device shop
                             gate and stored with each uploaded row.
+    • Coarse Location     — the city and radius on a technician page; rounded
+                            photo places from an account sharing its library.
+    • Device ID           — identifierForVendor with the library list
+                            (LibraryInventory), sharing accounts only.
     • Email Address       — sign-in credential (Supabase auth).
     • User ID             — Supabase user id keys storage paths and rows.
+    • Other User Content  — facts and notes people type, questions to a car's
+                            agent, statements they sign on a job.
+    • Other Financial Info — the amount and method of a payment someone
+                            records on a job (JobCloseout).
+    • Other Diagnostics   — counts, build, battery and heat state after a photo
+                            pass (app_events), sharing accounts only.
     • Product Interaction — signed-in Explore views, opens and choices used
                             for the person's private activity and Browse.
+
+  Turning on Config.enableMemberMessages adds Emails or Text Messages;
+  Config.enablePaperworkScan adds Purchase History.
 
   All collection is linked to the user's identity (it lands in their own
   account). Product Interaction also supports Product Personalization.
   No tracking domains, no third-party ad/analytics SDKs.
 
-  Required-reason API: UserDefaults (CA92.1 — the app reads/writes only its
-  own defaults: sync watermark, dedupe seen-set, counters).
+  Required-reason APIs:
+    • UserDefaults CA92.1 — the app reads/writes only its own defaults: sync
+                            watermark, dedupe seen-set, counters.
+    • Boot time 35F9.1    — ProcessInfo.systemUptime times the scroll (ExploreFeed).
+    • File dates C617.1   — oldest map cache files go first (MapLiveActivity).
+    • Disk space E174.1   — no video copy when the phone is full (VideoSyncEngine).
 -->
 <plist version="1.0">
 <dict>
@@ -90,6 +107,66 @@
                 <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
             </array>
         </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeCoarseLocation</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeDeviceID</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeOtherUserContent</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeOtherFinancialInfo</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
     </array>
     <key>NSPrivacyAccessedAPITypes</key>
     <array>
@@ -99,6 +176,30 @@
             <key>NSPrivacyAccessedAPITypeReasons</key>
             <array>
                 <string>CA92.1</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>35F9.1</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>C617.1</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>E174.1</string>
             </array>
         </dict>
     </array>

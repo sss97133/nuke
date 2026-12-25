@@ -109,7 +109,7 @@ struct ProviderSetupView: View {
         } header: {
             Text("Your page")
         } footer: {
-            Text("Keep logging what you do with photos, and Nuke sends you jobs that fit. Each step is optional; skip any and come back.")
+            Text("Each step is optional; skip any and come back.")
         }
     }
 
