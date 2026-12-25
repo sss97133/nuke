@@ -23,7 +23,7 @@ enum GuidePage: Hashable {
     case place(IslandPlace)
 }
 enum GuideSheet: Identifiable {
-    case calendar, consult, evening, operations, inbox, shelf, today, preferences
+    case calendar, consult, evening, operations, inbox, shelf, today, preferences, account
     case place(IslandPin)
     var id: String {
         switch self {
@@ -35,6 +35,7 @@ enum GuideSheet: Identifiable {
         case .inbox: "inbox"
         case .shelf: "shelf"
         case .preferences: "preferences"
+        case .account: "account"
         case let .place(pin): "place/" + pin.id
         }
     }
@@ -199,6 +200,7 @@ final class GuideStore {
         case "consult": sheet = .consult
         case "calendar": sheet = .calendar
         case "privacy": sheet = .preferences
+        case "account": sheet = .account
         case "search": follow(.search)
         case "detail": if let focus { follow(.event(focus.id)) }
         default: break
@@ -329,7 +331,11 @@ final class GuideStore {
     var currentStay: GuideBrief? { brief?.remaining(on:today) }
     var suggestedBrief: GuideBrief {
         let start = max(day,today)
-        return currentStay ?? GuideBrief(from:start,through:IslandDay.shift(start,6),people:2,area:area)
+        return currentStay ?? GuideBrief(from:start,through:Self.stayEnd(start),people:2,area:area)
+    }
+    // Seven days, or through 1 January when they would stop a day or two short.
+    private static func stayEnd(_ start:String) -> String {
+        (6...8).map { IslandDay.shift(start,$0) }.first { $0.hasSuffix("-01-01") } ?? IslandDay.shift(start,6)
     }
     var eveningBrief: GuideBrief { suggestedBrief.evening(max(day,today),area:area) }
     var consultation: GuideSheet {
@@ -348,7 +354,7 @@ final class GuideStore {
         if let stay = currentStay, stay.from <= event.day && event.day <= stay.through { return value }
         let start = max(today,event.day)
         value.from = start
-        value.through = IslandDay.shift(start,6)
+        value.through = Self.stayEnd(start)
         value.area = ""
         value.period = "any"
         return value

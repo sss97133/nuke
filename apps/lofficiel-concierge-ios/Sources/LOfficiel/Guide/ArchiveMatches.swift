@@ -60,13 +60,12 @@ struct ArchiveMatches: View {
                 }.pickerStyle(.segmented)
             }
             if let date = archive.savedOn {
-                Text("Saved index · " + date + " · Context and uncached scans need a connection.")
+                Text("Saved list · " + date + ". Connect to see all the pages.")
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("archive.saved")
             }
             if archive.savedOn == nil && !modes.isEmpty {
                 filter
-                research
             }
             ForEach(order,id:\.self) { key in
                 if let matches = groups[key], let book = matches.first?.issue {
@@ -132,8 +131,6 @@ struct ArchiveMatches: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:16) {
                         Text(label(hit.issue) + "  ·  p. \(hit.page)").font(Edition.title)
-                        Text("Each occurrence is checked separately. A page may appear in several filters.")
-                            .foregroundStyle(.secondary).font(.subheadline)
                         if copies.count > 1 {
                             Menu {
                                 ForEach(copies) { copy in
@@ -151,9 +148,9 @@ struct ArchiveMatches: View {
                         }
                         ForEach(readings,id:\.self) { item in
                             Divider()
-                            let source = item.transcribed ? "Scan transcription" :
+                            let source = item.transcribed ? "Read from the page" :
                                 rows.contains { $0.reading == item && $0.printed } ? "Printed text" :
-                                (item.excerpt.isEmpty ? "Index only" : "Garment credit")
+                                (item.excerpt.isEmpty ? "Listed, no page text" : "Clothing credit")
                             Eyebrow(item.role.rawValue + " · " + source)
                             if !item.excerpt.isEmpty {
                                 Text(item.excerpt).textSelection(.enabled).accessibilityIdentifier("archive.excerpt")
@@ -181,13 +178,6 @@ struct ArchiveMatches: View {
         }
         .onChange(of:Set(archive.pages.map(\.issue.publisher))) { _,editions in
             if !editions.contains(publisher) { publisher = "" }
-        }
-    }
-
-    @ViewBuilder private var research:some View {
-        if !archive.incomplete && archive.savedOn == nil && pages.contains(where:{ $0.roles.contains(where:\.qualifies) }) {
-            PrintResearch(term:term,pages:pages)
-                .id(publisher + (role?.rawValue ?? ""))
         }
     }
 

@@ -107,6 +107,7 @@ final class GuideProofTests: XCTestCase {
         tap("Close")
         tap("plans.preferences")
         switchOption("choices.personalise",from:"0")
+        XCTAssertTrue(app.buttons["Privacy policy"].firstMatch.exists)
         XCTAssertEqual(app.switches["choices.share"].firstMatch.value as? String,"0")
         tap("Close")
         tabs.buttons["Guide"].firstMatch.tap()
@@ -324,6 +325,7 @@ final class GuideProofTests: XCTestCase {
         tap("Choose a date")
         let day = app.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@", "31 Dec")).firstMatch
         XCTAssertTrue(day.waitForExistence(timeout:5))
+        XCTAssertTrue(day.label.contains(" listed · Peggy Gou"),day.label)
         day.tap()
         XCTAssertTrue(app.buttons["guide.row."+peggy].firstMatch.waitForExistence(timeout:5))
         let dinner = app.buttons["guide.row.nikki-nye@2026-12-31"].firstMatch
@@ -1646,6 +1648,39 @@ final class GuideProofTests: XCTestCase {
         capture("Restored stay")
     }
 
+    func testPlannerHasOneNameAndRunsThroughNewYear() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launch()
+        let entry = app.buttons["guide.consult"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout:6))
+        XCTAssertEqual(entry.label,"Plan your stay")
+        tap("guide.consult")
+        tap("consult.results")
+        let dates = app.staticTexts["match.dates"].firstMatch
+        XCTAssertTrue(dates.waitForExistence(timeout:4))
+        XCTAssertTrue(dates.label.contains("24 Dec") && dates.label.contains("1 Jan"),dates.label)
+        tap("consult.edit")
+        tap("Close")
+        app.tabBars.buttons["Plans"].firstMatch.tap()
+        let planned = app.buttons["plans.consult"].firstMatch
+        XCTAssertTrue(planned.waitForExistence(timeout:4))
+        XCTAssertTrue(planned.label.contains("Plan your stay") && planned.label.contains("1 Jan"),planned.label)
+    }
+
+    func testListingWithoutATimeSaysSo() {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launch()
+        let rows = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@","guide.row."))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout:6))
+        let untimed = rows.matching(NSPredicate(format:"label CONTAINS %@","Time unconfirmed")).firstMatch
+        for _ in 0..<8 where !untimed.exists { app.swipeUp() }
+        XCTAssertTrue(untimed.exists)
+        XCTAssertFalse(untimed.label.contains("TBC"),untimed.label)
+        capture("Listing without a time")
+    }
+
     func testCompareFromEventPreservesSelection() {
         tap("guide.row." + black)
         capture("Compare directly")
@@ -1767,19 +1802,66 @@ final class GuideProofTests: XCTestCase {
         field.tap()
         field.typeText("Hermes")
         XCTAssertTrue(app.staticTexts["archive.count"].firstMatch.waitForExistence(timeout:5))
-        let research = app.descendants(matching:.any)["archive.research"].firstMatch
-        XCTAssertTrue(research.waitForExistence(timeout:15))
-        research.tap()
-        let login = app.buttons.matching(NSPredicate(format:"label == 'Sign in'")).firstMatch
-        XCTAssertTrue(login.waitForExistence(timeout:4))
-        XCTAssertFalse(app.staticTexts["Index coverage"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["archive.filter"].firstMatch.waitForExistence(timeout:15))
+        XCTAssertFalse(app.descendants(matching:.any)["archive.research"].firstMatch.exists)
         capture("Guest can read print")
-        login.tap()
-        XCTAssertTrue(app.staticTexts["Continue with email"].firstMatch.waitForExistence(timeout:6) || app.buttons["Continue with email"].firstMatch.exists)
-        capture("Existing sign in")
-        tap("Done")
-        XCTAssertTrue(app.staticTexts["archive.count"].firstMatch.waitForExistence(timeout:5))
-        XCTAssertEqual(field.value as? String,"Hermes")
+    }
+
+    /// Looks only: signing in, sending a reset link and deleting are never pressed.
+    func testAccountIsTheLastRowOfPlans() {
+        app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Saved on this phone only."].firstMatch.waitForExistence(timeout:5))
+        tap("plans.account")
+        XCTAssertTrue(app.staticTexts["Account"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["Optional. The guide works without an account. The same account opens Nuke."].firstMatch.exists)
+        for page in ["Privacy","Terms","Support"] { XCTAssertTrue(app.buttons[page].firstMatch.exists,page) }
+        XCTAssertFalse(app.buttons["account.delete"].firstMatch.exists)
+        capture("Account, signed out")
+        tap("account.email")
+        XCTAssertTrue(app.buttons["account.forgot"].firstMatch.waitForExistence(timeout:4))
+        XCTAssertFalse(app.buttons["account.submit"].firstMatch.isEnabled)
+        capture("Account, by email")
+        navigateBack()
+        XCTAssertTrue(app.buttons["account.email"].firstMatch.waitForExistence(timeout:4))
+        tap("Close")
+        XCTAssertTrue(app.buttons["plans.account"].firstMatch.waitForExistence(timeout:4))
+    }
+
+    /// Opens as if this phone had asked for a deletion that is now done. Nothing is deleted.
+    func testADeletedAccountSaysSoOnce() {
+        app.terminate()
+        app.launchArguments += ["-account.deletion","apple"]
+        app.launch()
+        let deleted = app.staticTexts["account.deleted"].firstMatch
+        XCTAssertTrue(deleted.waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["To remove the Apple link too, open Settings, tap your name, then Sign in with Apple."].firstMatch.exists)
+        XCTAssertFalse(app.buttons["account.email"].firstMatch.exists)
+        capture("Account deleted")
+        tap("Close")
+        XCTAssertTrue(deleted.waitForNonExistence(timeout:4))
+        app.tabBars.firstMatch.buttons["Plans"].firstMatch.tap()
+        tap("plans.account")
+        XCTAssertTrue(app.buttons["account.email"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertFalse(deleted.exists)
+    }
+
+    func testAllIssuesStaysUpWithoutAConnection() {
+        app.terminate()
+        app.launchEnvironment["LOFFICIEL_DEBUG_OFFLINE"] = "1"
+        app.launch()
+        app.tabBars.buttons["Magazine"].firstMatch.tap()
+        tap("All issues")
+        let close = app.buttons["Close the reading room"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout:4))
+        let saved = app.staticTexts["shelf.saved"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout:4))
+        XCTAssertTrue(app.staticTexts["L'Officiel St Barth"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["The house"].firstMatch.exists)
+        capture("All issues, offline")
+        tap("shelf.retry")
+        XCTAssertTrue(saved.waitForExistence(timeout:4))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout:4))
     }
 
     func testPrintIndexDuringRefresh() {
