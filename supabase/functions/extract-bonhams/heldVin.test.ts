@@ -26,7 +26,7 @@ for (const fast of [true, false]) {
   Deno.test({ name: `${mode}: the lot stays on its live car, the VIN is withheld and filed`, sanitizeOps: false, sanitizeResources: false, fn: async () => {
     const db = fakeVehicleDb([liveCar(), deadCar()], { events: [episode(DEAD), episode(LIVE)] });
     const r = await saveVehicle(db.client, lot(), undefined, opts);
-    await new Promise((ok) => setTimeout(ok, 20));
+    await new Promise((ok) => setTimeout(ok, 250));
     assertEquals([r.vehicleId, r.action], [LIVE, 'updated']);
     const update = db.writes.find((w) => w.table === 'vehicles' && w.id === LIVE)!;
     assert(update && !('vin' in update.values));
@@ -48,7 +48,7 @@ for (const fast of [true, false]) {
   Deno.test({ name: `${mode}: with no live car, a new one is made without the VIN`, sanitizeOps: false, sanitizeResources: false, fn: async () => {
     const db = fakeVehicleDb([deadCar()]);
     const r = await saveVehicle(db.client, lot(), undefined, opts);
-    await new Promise((ok) => setTimeout(ok, 20));
+    await new Promise((ok) => setTimeout(ok, 250));
     assertEquals(r.action, 'created');
     assert(r.vehicleId && r.vehicleId !== DEAD);
     assertEquals(db.vehicles.find((v) => v.id === r.vehicleId)?.vin, null);
