@@ -38,7 +38,7 @@ END $$;
 \set undo_a `cat supabase/sql/revert_20261224025900_card_readers_main_level.sql`
 
 -- Production's facet body is the text 20261224235830 holds; the undo turns it into main's, checked against the replay's md5.
-\set facets `sed -n "/^SELECT pg_temp.swap_definition('public.vehicle_facet_items(uuid,text)'/,/^\$live\$);/p" supabase/migrations/20261224235830_record_more_live_app_readers.sql`
+\set facets `sed -n "/^SELECT pg_temp.swap_definition('public.vehicle_facet_items(uuid,text)'/,/^[$]live[$]);/p" supabase/migrations/20261224235830_record_more_live_app_readers.sql`
 SELECT split_part(:'facets', :'tag', 2) \gexec
 \ir helpers/card_readers_main_bodies_20261224.sql
 
