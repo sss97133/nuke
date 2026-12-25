@@ -411,7 +411,7 @@ struct ProviderFaceContent: View {
     }
 
     @ViewBuilder private func contactSection(_ p: ProviderProfile) -> some View {
-        if !(p.isSelf || isOwn) {
+        if Config.enableMemberMessages, !(p.isSelf || isOwn) {
             Section {
                 ContactViaNukeRow(block: p.contact, recipientName: p.subject?.name ?? "them",
                                   contextLabel: p.subject.map { "Their profile (\($0.name))" })

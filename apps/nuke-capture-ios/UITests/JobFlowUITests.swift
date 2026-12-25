@@ -397,6 +397,22 @@ final class JobFlowUITests: XCTestCase {
         XCTAssertEqual(posted?["p_body"] as? String, "Yes, after the 25th works.")
     }
 
+    func testContactIsNotOfferedOnAProfileWhileItIsOff() throws {
+        try XCTSkipUnless(messagesHidden, "Contact via Nuke is shown in this release")
+        let app = launch("client", scenario: "contact-send", ["NUKE_DEBUG_PROVIDER": contactProfileId])
+        XCTAssertTrue(app.staticTexts["@fixture_tech"].firstMatch.waitForExistence(timeout: 10))
+        let labels = allLabels(app, pages: 12)
+        XCTAssertFalse(labels.contains { $0.contains("Contact via Nuke") }, "the page reads that contact is available and must not offer it")
+    }
+
+    func testMessagesAreNotShownInWorkWhileTheyAreOff() throws {
+        try XCTSkipUnless(messagesHidden, "Messages are shown in this release")
+        let app = launch("provider", scenario: "contact-inbox", ["NUKE_DEBUG_SCREEN": "work"])
+        reveal(text(app, contains: "Needs your OK"), in: app)
+        let labels = allLabels(app, pages: 8)
+        XCTAssertFalse(labels.contains("Messages") || labels.contains { $0.contains("K5 wiring") }, "a waiting request must not show")
+    }
+
     // MARK: 6. Privacy: a visitor never sees payment amounts or contact fields
 
     private let planted = ["planted.person@example.com", "702-555-0199", "Planted Person", "1 Planted Street", "4,321.09", "4321.09"]

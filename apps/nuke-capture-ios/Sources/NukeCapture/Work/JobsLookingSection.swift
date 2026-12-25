@@ -31,7 +31,7 @@ struct JobsLookingSection: View {
                     if let match = row.match, !match.isEmpty {
                         MatchTable(inputs: match)
                     }
-                    if let block = page.contact(for: row), block.canRequest {
+                    if Config.enableMemberMessages, let block = page.contact(for: row), block.canRequest {
                         ContactViaNukeRow(block: block, recipientName: "The people on this job",
                                           contextLabel: "\(OfferCopy.kind(row.kind)) on \(row.displayTitle ?? "this job")")
                     }
