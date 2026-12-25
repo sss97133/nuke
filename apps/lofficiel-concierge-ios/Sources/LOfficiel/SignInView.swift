@@ -1,8 +1,9 @@
 // SignInView.swift — the guest's account: sign in, sign out, delete it.
 //
 // Opened from the last row of Plans and never a wall: the guide works without
-// it. A request sent while signed in is stored with the account. The same
-// account opens the Nuke app.
+// it. The same account opens the Nuke app. A new account comes from Sign in with
+// Apple only: nothing checks a typed address, and no reset mail reaches a guest
+// yet. Email is for people who already have a Nuke account.
 
 import AuthenticationServices
 import CryptoKit
@@ -62,12 +63,12 @@ struct SignInView: View {
             Button("Delete account", role: .destructive) { deleteAccount() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This account also opens the Nuke app, so deleting it closes both. Your name and profile are cleared right away, and sign-in stops within about 15 minutes. Requests you’ve sent, and anything you’ve added to Nuke, are kept. You can’t undo this.")
+            Text("This account also opens the Nuke app, so deleting it closes both. Your name, picture, city and bio are cleared right away, and sign-in stops within about 15 minutes. Requests you’ve sent, and anything you’ve added to Nuke, are kept. You can’t undo this.")
         }
     }
 
     @ViewBuilder private var signedOut: some View {
-        Text("Requests you send while signed in are kept with your account. The guide works without one.")
+        Text("Optional. The guide works without an account. The same account opens Nuke.")
             .foregroundStyle(Color.roomInkSoft)
 
         SignInWithAppleButton(.signIn) { request in
@@ -84,7 +85,7 @@ struct SignInView: View {
         .disabled(isWorking)
 
         Button { usingEmail = true } label: {
-            Text("Continue with email").font(.avenir(15, .medium))
+            Text("Sign in with your Nuke email").font(.avenir(15, .medium))
                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -143,7 +144,7 @@ struct SignInView: View {
         guard case .success(let authorization) = result else {
             if case .failure(let error) = result,
                (error as? ASAuthorizationError)?.code == .canceled { return }
-            errorMessage = "Apple sign-in didn’t go through. Try again, or continue with email."
+            errorMessage = "Apple sign-in didn’t go through. Try again."
             return
         }
         guard
@@ -152,7 +153,7 @@ struct SignInView: View {
             let idToken = String(data: tokenData, encoding: .utf8),
             let nonce = appleNonce
         else {
-            errorMessage = "Apple sign-in didn’t go through. Try again, or continue with email."
+            errorMessage = "Apple sign-in didn’t go through. Try again."
             return
         }
         appleNonce = nil
@@ -173,7 +174,6 @@ struct SignInView: View {
 private struct EmailSignInView: View {
     private enum Field { case email, password }
 
-    @State private var creating = false
     @State private var email = ""
     @State private var password = ""
     @State private var isWorking = false
@@ -185,7 +185,7 @@ private struct EmailSignInView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text(creating ? "Create account" : "Sign in").font(.didot(41)).tracking(-1.3)
+                Text("Sign in").font(.didot(41)).tracking(-1.3)
                     .accessibilityAddTraits(.isHeader)
 
                 field {
@@ -200,7 +200,7 @@ private struct EmailSignInView: View {
                 }
                 field {
                     SecureField("Password", text: $password)
-                        .textContentType(creating ? .newPassword : .password)
+                        .textContentType(.password)
                         .focused($focus, equals: .password)
                 }
 
@@ -210,7 +210,7 @@ private struct EmailSignInView: View {
 
                 Button { submit() } label: {
                     Group {
-                        if isWorking { ProgressView() } else { Text(creating ? "Create account" : "Sign in") }
+                        if isWorking { ProgressView() } else { Text("Sign in") }
                     }
                     .font(.avenir(16, .semibold)).frame(maxWidth: .infinity, minHeight: 34)
                 }
@@ -218,16 +218,13 @@ private struct EmailSignInView: View {
                 .disabled(isWorking || address.isEmpty || password.isEmpty)
                 .accessibilityIdentifier("account.submit")
 
-                VStack(alignment: .leading, spacing: 0) {
-                    if !creating {
-                        quiet("Forgot password?") { sendReset() }.accessibilityIdentifier("account.forgot")
-                    }
-                    quiet(creating ? "Already have an account? Sign in" : "New here? Create an account") {
-                        creating.toggle()
-                        message = nil
-                    }
-                    .accessibilityIdentifier("account.switch")
+                Button { sendReset() } label: {
+                    Text("Forgot password?").font(.avenir(15, .medium)).frame(minHeight: 44).contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.roomInkSoft)
+                .disabled(isWorking)
+                .accessibilityIdentifier("account.forgot")
             }
             .font(.avenir(16))
             .frame(maxWidth: 510, alignment: .leading)
@@ -244,25 +241,12 @@ private struct EmailSignInView: View {
         }
     }
 
-    private func quiet(_ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.avenir(15, .medium)).frame(minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(Color.roomInkSoft)
-        .disabled(isWorking)
-    }
-
     private func submit() {
         isWorking = true
         message = nil
         Task {
             do {
-                if creating {
-                    try await ConciergeService.signUp(email: address, password: password)
-                } else {
-                    try await ConciergeService.signIn(email: address, password: password)
-                }
+                try await ConciergeService.signIn(email: address, password: password)
             } catch {
                 message = ConciergeService.plainWords(error)
             }

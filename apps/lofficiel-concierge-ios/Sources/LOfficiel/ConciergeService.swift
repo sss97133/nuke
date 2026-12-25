@@ -37,10 +37,6 @@ enum ConciergeService {
         try await client.auth.signIn(email: email, password: password)
     }
 
-    static func signUp(email: String, password: String) async throws {
-        try await client.auth.signUp(email: email, password: password)
-    }
-
     static func signInWithApple(idToken: String, nonce: String) async throws {
         try await client.auth.signInWithIdToken(
             credentials: OpenIDConnectCredentials(
@@ -65,7 +61,7 @@ enum ConciergeService {
 
     enum PasswordReset { case sent, tooMany, failed }
 
-    /// Asked for directly: `resetPasswordForEmail` ties the mailed link to a key only
+    /// Asked for directly: the library's own call ties the mailed link to a key only
     /// this phone holds, and the link opens on the web page that sets the password.
     static func requestPasswordReset(email: String) async -> PasswordReset {
         var parts = URLComponents(url: Config.supabaseURL.appendingPathComponent("auth/v1/recover"),
@@ -92,8 +88,6 @@ enum ConciergeService {
         guard let code = (error as? AuthError)?.errorCode else { return "That didn’t go through. Try again in a moment." }
         switch code {
         case .invalidCredentials: return "That email and password don’t match an account."
-        case .userAlreadyExists, .emailExists: return "That email already has an account. Sign in instead."
-        case .weakPassword: return "That password is too easy to guess. Try a longer one."
         case .validationFailed: return "Check the email address, then try again."
         case .overRequestRateLimit: return "Too many tries. Wait a few minutes, then try again."
         case .userBanned: return "This account is closed."

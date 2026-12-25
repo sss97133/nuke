@@ -1813,16 +1813,14 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Saved on this phone only."].firstMatch.waitForExistence(timeout:5))
         tap("plans.account")
         XCTAssertTrue(app.staticTexts["Account"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["Optional. The guide works without an account. The same account opens Nuke."].firstMatch.exists)
         for page in ["Privacy","Terms","Support"] { XCTAssertTrue(app.buttons[page].firstMatch.exists,page) }
         XCTAssertFalse(app.buttons["account.delete"].firstMatch.exists)
         capture("Account, signed out")
         tap("account.email")
-        let forgot = app.buttons["account.forgot"].firstMatch
-        XCTAssertTrue(forgot.waitForExistence(timeout:4))
+        XCTAssertTrue(app.buttons["account.forgot"].firstMatch.waitForExistence(timeout:4))
         XCTAssertFalse(app.buttons["account.submit"].firstMatch.isEnabled)
         capture("Account, by email")
-        tap("account.switch")
-        XCTAssertTrue(forgot.waitForNonExistence(timeout:4))
         navigateBack()
         XCTAssertTrue(app.buttons["account.email"].firstMatch.waitForExistence(timeout:4))
         tap("Close")
