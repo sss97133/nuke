@@ -103,9 +103,11 @@ struct SignInView: View {
                 .font(.body)
                 .padding(.top, 12)
                 .disabled(isWorking)
+
+                LegalLinks()
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 32)
+            .padding(.bottom, NukeSpace.sm)
         }
     }
 
@@ -205,7 +207,10 @@ struct EmailSignInView: View {
                 .disabled(isWorking || email.isEmpty || password.isEmpty)
             } footer: {
                 if mode == .createAccount {
-                    Text("Creating an account uses the same login as nuke.ag. If email confirmation is on, check your inbox to finish.")
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("The same login works on nuke.ag.")
+                        LegalLinks()
+                    }
                 }
             }
         }
@@ -404,6 +409,8 @@ struct AccountView: View {
                 } footer: {
                     Text("Every foil a vehicle card can wear, and the fact that earns it.")
                 }
+
+                Section { LegalLinks() }
 
                 // ── Sign Out — separated from Delete Account ──────────────────
                 Section {
