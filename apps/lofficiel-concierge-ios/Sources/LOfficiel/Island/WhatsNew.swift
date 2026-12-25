@@ -8,12 +8,14 @@ enum WhatsNew {
     static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
 
     static let changes: [(glyph: String, title: String, detail: String)] = [
-        ("cube", "Villas in 3D",
-         "On Map, tap Villas in 3D. Choose a home, drag to turn it, pinch for detail or tap From above. The exterior is an estimate from photographs."),
-        ("ferry", "Yachts in 3D",
-         "On today’s map, tap the yacht count and choose 3D only. Past visits have their own list. The last signal shows when a yacht was heard here."),
-        ("calendar", "Check a night",
-         "Tap a villa’s calendar to see how many listings cover the date. Rates follow your selection and show which bedroom count the agency published."),
+        ("house", "Villas for your nights",
+         "In Search, open Villas. Slide along the bars to your arrival day, then choose how many nights. Each villa shows its size and the day it is next taken."),
+        ("fork.knife", "Tables tonight",
+         "In Search, open Tables tonight for the times restaurants showed on their booking pages today."),
+        ("ferry", "Yachts",
+         "In Search, open Yachts for every yacht heard here. The ones marked 3D can be turned. Past visits have their own list."),
+        ("phone", "Reach a place",
+         "A place’s page now has its address and phone, and a website opens over the app."),
         ("tray", "Requests on this phone",
          "If the house is unavailable, you can save a request on your phone. Open Requests in Plans to send it later or remove it.")
     ]

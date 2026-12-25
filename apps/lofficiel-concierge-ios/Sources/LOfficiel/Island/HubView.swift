@@ -89,7 +89,7 @@ struct HubView: View {
     private var topBar: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                logoBall
+                iconButton("info", id: "hub.whatsnew", label: "What’s new", isNew: whatsNewSeen != WhatsNew.build) { showNews = true }
                 Spacer()
                 if Brand.magazineEnabled {
                     iconButton("books.vertical", id: "hub.library", label: "Reading room") { showLibrary = true }
@@ -122,23 +122,7 @@ struct HubView: View {
         .accessibilityIdentifier("hub.pins.status")
     }
 
-    /// The mark: a clear system-glass ball, nothing drawn on it. Opens What's new.
-    private var logoBall: some View {
-        Button { Haptics.touch(); showNews = true } label: {
-            Color.clear.frame(width: 26, height: 26)
-                .overlay(alignment: .topTrailing) {
-                    if whatsNewSeen != WhatsNew.build {
-                        Circle().fill(Color.lofficielRed).frame(width: 9, height: 9).offset(x: 9, y: -9)
-                    }
-                }
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .accessibilityLabel("St Barth · What's new")
-        .accessibilityIdentifier("hub.whatsnew")
-    }
-
-    private func iconButton(_ glyph: String, id: String, label: String, badge: Int = 0,
+    private func iconButton(_ glyph: String, id: String, label: String, badge: Int = 0, isNew: Bool = false,
                             action: @escaping () -> Void) -> some View {
         Button { Haptics.touch(); action() } label: {
             Image(systemName: glyph)
@@ -150,6 +134,8 @@ struct HubView: View {
                             .padding(.horizontal, 5).padding(.vertical, 1)
                             .background(Capsule().fill(Color.lofficielRed))
                             .offset(x: 10, y: -10)
+                    } else if isNew {
+                        Circle().fill(Color.lofficielRed).frame(width: 9, height: 9).offset(x: 8, y: -8)
                     }
                 }
         }

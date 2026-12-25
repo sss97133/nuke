@@ -337,24 +337,19 @@ struct GuideMap: View {
                     .overlay(alignment:.top) { top.padding(.top,geo.safeAreaInsets.top+6) }
                     .overlay(alignment:.bottomLeading) {
                         VStack(alignment:.leading,spacing:6) {
-                        HStack(alignment: .bottom, spacing: 6) {
+                        HStack(spacing: 6) {
                             if showsReports { yachtChip }
                             if showsModelHomes {
                                 Button { listsVillas = true } label: {
                                     Label("Villas in 3D", systemImage: "house.fill")
                                         .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 12).frame(minHeight: 44)
+                                        .padding(.horizontal, 12).frame(minHeight: 44, maxHeight: .infinity)
                                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                                 }
                                 .buttonStyle(.plain).accessibilityIdentifier("map.villas3D")
                             }
-                        }
-                        if directory == nil && places.contains(where:\.usesOpenStreetMap) {
-                            Link("Pins © OpenStreetMap contributors",destination:URL(string:"https://www.openstreetmap.org/copyright")!)
-                                .font(.caption2.weight(.medium)).tint(.primary)
-                                .padding(.horizontal,9).padding(.vertical,6)
-                                .background(.regularMaterial,in:Capsule())
-                        }
+                        }.fixedSize(horizontal: false, vertical: true)
+                        credits
                         }.padding(.leading,10).padding(.bottom,33)
                     }
                     .frame(width:wide ? geo.size.width * 0.5:nil)
@@ -762,10 +757,21 @@ struct GuideMap: View {
             .overlay(Circle().stroke(.white,lineWidth:2))
     }
 
-    /// How many, how old, and whose signal. Opens the list.
+    /// Whose signals and whose pins, on one line.
+    @ViewBuilder private var credits: some View {
+        let signals = showsReports ? IslandVessel.creditNames(yachts) : ""
+        let pins = directory == nil && places.contains(where:\.usesOpenStreetMap)
+        let names = [signals.isEmpty ? nil : signals,pins ? "© OpenStreetMap" : nil].compactMap { $0 }.joined(separator:" · ")
+        if !names.isEmpty {
+            Group {
+                if pins { Link(names,destination:URL(string:"https://www.openstreetmap.org/copyright")!).tint(.primary) } else { Text(names) }
+            }.font(.caption2).padding(.horizontal,9).padding(.vertical,4).background(.regularMaterial,in:Capsule())
+        }
+    }
+
+    /// How many and how old. Opens the list.
     private var yachtChip: some View {
         let newest = yachts.compactMap(\.lastHeard).max()
-        let credits = IslandVessel.creditNames(yachts)
         let count = yachts.filter { $0.modelURL != nil }.count
         return Button { listsYachts = true } label: {
             VStack(alignment:.leading,spacing:1) {
@@ -775,7 +781,6 @@ struct GuideMap: View {
                 } else {
                     Text("Last signal · " + IslandVessel.signalTime(newest)).font(.caption2)
                 }
-                if !credits.isEmpty { Text(credits).font(.caption2).foregroundStyle(.secondary) }
             }
             .font(.caption.weight(.medium)).padding(.horizontal,10).padding(.vertical,6)
             .frame(minHeight: 44)

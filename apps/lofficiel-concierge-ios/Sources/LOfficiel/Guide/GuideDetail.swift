@@ -64,7 +64,7 @@ struct GuideDetail: View {
     private func guideLinks(_ event:GuideEvent) -> OpenURLAction {
         OpenURLAction { url in
             if let action = event.linkAction(url) { store.observe(action,event) }
-            return .systemAction
+            return .overTheApp(url)
         }
     }
 

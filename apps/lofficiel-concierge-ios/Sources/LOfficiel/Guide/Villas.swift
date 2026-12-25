@@ -119,6 +119,23 @@ struct ArrivalBars: View {
     }
 }
 
+/// A villa with its picture, its size and one line about it: the free list and a search draw the same row.
+struct VillaRow: View {
+    let pin: IslandPin
+    let line: String
+    @State private var live = IslandLive.shared
+    var body: some View {
+        let face = live.villaFaces[pin.id], model = live.villaModels.first { $0.id == pin.id }
+        HStack(spacing:12) {
+            FaceRow(photo:face?.photo_thumb.flatMap(URL.init(string:)) ?? model?.previewURL,glyph:"house",title:pin.name,turns:model != nil,
+                    lines:[[pin.bedrooms.map { $0 == 1 ? "1 bedroom" : "\($0) bedrooms" },face?.guests.map { "sleeps \($0)" }]
+                            .compactMap { $0 }.joined(separator:" · "),line])
+            Spacer(minLength:0)
+            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+        }.padding(.vertical,9).contentShape(Rectangle())
+    }
+}
+
 /// The villas free for a stay, by area, each with its picture and the day it is next taken. Those with a picture come first.
 struct VillaList: View {
     @Environment(GuideStore.self) private var store
@@ -234,16 +251,9 @@ struct VillaList: View {
     }
 
     private func row(_ villa:VillaCalendar.Villa,_ calendar:VillaCalendar,_ from:Int) -> some View {
-        let face = live.villaFaces[villa.id], model = live.villaModels.first { $0.id == villa.id }
         let end = from + villa.runs[from]
-        let until = end < villa.letters.count ? "Free to " + IslandDay.label(calendar.day(end),"d MMM") : "Free past " + IslandDay.label(calendar.day(end - 1),"d MMM")
-        return HStack(spacing:12) {
-            FaceRow(photo:face?.photo_thumb.flatMap(URL.init(string:)) ?? model?.previewURL,glyph:"house",title:villa.pin.name,turns:model != nil,
-                    lines:[[villa.pin.bedrooms.map { $0 == 1 ? "1 bedroom" : "\($0) bedrooms" },face?.guests.map { "sleeps \($0)" }]
-                            .compactMap { $0 }.joined(separator:" · "),until])
-            Spacer(minLength:0)
-            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
-        }.padding(.vertical,9).contentShape(Rectangle())
+        return VillaRow(pin:villa.pin,line:end < villa.letters.count ? "Free to " + IslandDay.label(calendar.day(end),"d MMM")
+                                                                     : "Free past " + IslandDay.label(calendar.day(end - 1),"d MMM"))
     }
 
     private func shelves(_ villas:[VillaCalendar.Villa]) -> [Shelf] {

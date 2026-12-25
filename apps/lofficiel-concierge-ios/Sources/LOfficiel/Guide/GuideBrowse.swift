@@ -93,9 +93,18 @@ struct GuideSearch: View {
                         }.buttonStyle(.plain)
                     }
                 }
-                if !places.isEmpty {
+                let villas = places.filter { $0.kind == .villa }, others = places.filter { $0.kind != .villa }
+                if !villas.isEmpty {
+                    Eyebrow("Villas").padding(.vertical,14)
+                    ForEach(villas) { villa in
+                        Button { pin = villa } label: { VillaRow(pin:villa,line:villa.area ?? "") }
+                            .buttonStyle(.plain).accessibilityIdentifier("search.villa." + villa.id)
+                        Divider()
+                    }
+                }
+                if !others.isEmpty {
                     Eyebrow(directory.isEmpty ? "Places":"More places").padding(.vertical,14)
-                    ForEach(places) { place in
+                    ForEach(others) { place in
                         Button { pin = place } label: {
                             HStack {
                                 Text(place.name).font(.body)

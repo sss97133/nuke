@@ -291,13 +291,28 @@ privatized events ... i have no clue how to investigate whats happening at eden 
   signed-in, per-guest reader first.
 - Tests: `UITests/IslandPlacesTests.swift`.
 
+## G2 — Find (`Guide/Find.swift`, `Guide/Villas.swift`, `Guide/YachtIndex.swift`), added 2026-12-29
+
+An empty Search lists what a guest can look for, each row with its live count, each opening a page of its own.
+
+- **Tables tonight** (`TablesTonight`): times seen on booking pages in the last 26 hours, by hour. A row opens the place.
+- **Villas** (`VillaList`): the villas free for a stay. One bar per arrival day over the next 60 nights, from
+  `v_island_villa_nights` (a letter a night: free, taken, closed, unknown). Tap or slide to choose the day, then the
+  number of nights. A night is free only when a calendar that is read daily and kept up says so. Villas whose calendars
+  don't say are counted under the list. A row opens H5 on the chosen night. Pictures and guest counts: `v_unit_listing`.
+- **Yachts** (`YachtIndex`): the map's `VesselList` as a page.
+- A search for a villa's name draws the same row (`VillaRow`).
+- H5's state line, calendar and rates are about the chosen night. **Request** follows the calendar.
+- A web page opens over the app (`OpenURLAction.Result.overTheApp`); addresses open Maps and numbers open Phone.
+- Tests: `UITests/FindTests.swift`.
+
 ## G3 — 3D exteriors
 
 - On the unfiltered Map, **Villas in 3D** opens the photographed exteriors published
   by `v_island_villa_model`. Choose a home to open H5 with its model, calendar,
   rates and request. The map uses the same unit ID and identifies approximate areas.
 - On Today, **Yachts** shows the newest signal time on the island clock. Marks
-  indicate last reported positions. They fade after a day. Silence alone does
+  indicate last reported positions. One line under the chips credits the signals and the pins. They fade after a day. Silence alone does
   not establish a departure. When only past visits remain, **Yacht reports**
   still opens the archive. Use **3D only** or search by yacht,
   former name or yard. **Past** opens older models with dates, without map pins or
