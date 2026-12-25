@@ -26,7 +26,10 @@ extension Color {
 struct LOfficielApp: App {
     @StateObject private var session = SessionStore()
 
-    init() { Typeface.ensureRegistered() }
+    init() {
+        Typeface.ensureRegistered()
+        PlanReminders.shared.listen()
+    }
 
     var body: some Scene {
         WindowGroup {

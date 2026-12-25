@@ -72,6 +72,11 @@ final class GuideStore {
         path.removeAll()
         tab = target
     }
+    /// From outside the app: a tapped reminder.
+    func open(_ event:String, from surface:GuideSurface) {
+        returnTo(.guide)
+        follow(.event(event,surface))
+    }
     var day = IslandDay.key(.now)
     var area = ""
     private(set) var eveningOnly = false
@@ -107,6 +112,14 @@ final class GuideStore {
     #if DEBUG
     static var testing: Bool { ProcessInfo.processInfo.environment["LOFFICIEL_GUIDE_TEST"] == "1" }
     #endif
+    /// A test asks the phone for nothing and sends nothing.
+    static var live: Bool {
+        #if DEBUG
+        !testing && ProcessInfo.processInfo.environment["LOFFICIEL_UITEST"] != "1"
+        #else
+        true
+        #endif
+    }
     var today: String { IslandDay.key(now) }
     var time: String {
         let parts = IslandDay.calendar.dateComponents([.hour,.minute],from:now)
@@ -292,6 +305,7 @@ final class GuideStore {
         if hasSaved(id), let item = event(id) { observe(.remove,item,at:surface) }
         saved.removeAll { $0.id == id }
         saveChoices()
+        remind()
     }
     func toggle(_ event: GuideEvent, surface:GuideSurface = .detail, people:Int? = nil) {
         if hasSaved(event.id) { removeSaved(event.id,surface:surface) }
@@ -302,8 +316,13 @@ final class GuideStore {
             saved.append(SavedDate(event,people:count))
             saved.sort { ($0.day, $0.time) < ($1.day, $1.time) }
             saveChoices()
+            remind(asking:[.scheduled,.unconfirmed].contains(event.phase(now)))
         }
         Haptics.select()
+    }
+    /// Asking is for the moment someone saves an event that is still to come, never for a launch.
+    func remind(asking:Bool = false) {
+        PlanReminders.shared.match(saved.compactMap { event($0.id) },asking:asking)
     }
 
     private func saveChoices() {
@@ -390,6 +409,7 @@ final class GuideStore {
                 return
             }
             install(document)
+            remind()
             checkedOnline = true
             IslandCache.write(Self.editionKey,bytes)
         } catch { checkedOnline = false }

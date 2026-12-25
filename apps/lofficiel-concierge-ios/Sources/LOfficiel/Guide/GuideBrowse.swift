@@ -274,7 +274,9 @@ struct GuideLibrary: View {
 struct GuidePlans: View {
     @Environment(GuideStore.self) private var store
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.openURL) private var openURL
     @State private var requests = RequestStore.shared
+    @State private var reminders = PlanReminders.shared
 
     private var heading: some View {
         VStack(alignment:.leading,spacing:4) {
@@ -293,12 +295,27 @@ struct GuidePlans: View {
             .accessibilityHint("Choose personal picks and whether to share activity with the editors.")
     }
 
+    private var remindersOff: some View {
+        Button {
+            if let settings = URL(string:UIApplication.openNotificationSettingsURLString) { openURL(settings) }
+        } label: {
+            HStack(spacing:6) {
+                Text("Reminders are off")
+                Image(systemName:"chevron.right").imageScale(.small).accessibilityHidden(true)
+            }.font(.avenir(13)).foregroundStyle(Color.roomInkSoft).frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("plans.reminders")
+            .accessibilityHint("Opens your phone’s settings for this app.")
+    }
+
     var body: some View {
         PaperTab(tab:.plans) {
             VStack(alignment:.leading,spacing:0) {
-                ViewThatFits(in:.horizontal) {
-                    HStack { heading.fixedSize(); Spacer(minLength:12); preferences.fixedSize() }
-                    VStack(alignment:.leading,spacing:12) { heading; preferences }
+                VStack(alignment:.leading,spacing:0) {
+                    ViewThatFits(in:.horizontal) {
+                        HStack { heading.fixedSize(); Spacer(minLength:12); preferences.fixedSize() }
+                        VStack(alignment:.leading,spacing:12) { heading; preferences }
+                    }
+                    if reminders.refused, !store.saved.isEmpty { remindersOff }
                 }.padding(.horizontal,Edition.margin).padding(.vertical,23)
                 if store.saved.isEmpty {
                     VStack(alignment:.leading,spacing:14) {

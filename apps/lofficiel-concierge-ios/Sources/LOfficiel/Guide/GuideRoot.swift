@@ -11,6 +11,7 @@ enum Edition {
 
 struct GuideRoot: View {
     @State private var store = GuideStore()
+    @State private var reminders = PlanReminders.shared
     @Environment(\.scenePhase) private var phase
     @EnvironmentObject private var session: SessionStore
 
@@ -64,6 +65,11 @@ struct GuideRoot: View {
         .onChange(of:phase) { _, value in
             if value == .background { store.activity.resetVisit() }
         }
+        .onChange(of:reminders.tapped,initial:true) { _, event in
+            guard let event else { return }
+            store.open(event,from:.plans)
+            reminders.tapped = nil
+        }
         .task(id:phase) {
             guard phase == .active else { return }
             while !Task.isCancelled {
@@ -75,6 +81,7 @@ struct GuideRoot: View {
         }
         .task(id:phase) {
             guard phase == .active else { return }
+            store.remind()
             while !Task.isCancelled {
                 await store.refresh()
                 do { try await Task.sleep(for:.seconds(241)) } catch { break }
