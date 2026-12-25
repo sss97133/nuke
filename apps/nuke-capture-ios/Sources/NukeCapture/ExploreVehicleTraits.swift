@@ -1,14 +1,9 @@
-// ExploreVehicleTraits.swift — configuration and expert notes for a discovery card, from fields the
-// feed already carries. No new database read.
+// ExploreVehicleTraits.swift — configuration for a discovery card, from fields the feed already carries.
+// No new database read.
 //
 // Drivetrain and bed are taken only from explicit listing text or from a model series that encodes them
 // (GM C = 2WD, K = 4WD). Condition is only the classified board's `condition` field, never inferred
-// from photos or from an expert note. A position against a year/family cohort is still a loose match
-// and never a buy verdict.
-//
-// "Worth more as parts" is shown only when a named expert note applies to this truck's class and
-// configuration. The ~$500 titled-frame-plus-solid-cab figure for 1967–72 GM one-ton 2WD flatbeds is
-// Skylar's expert note, not a Nuke market number. Market parts comps stay behind ExploreFlags.partsValue.
+// from photos. A position against a year/family cohort is still a loose match and never a buy verdict.
 
 import Foundation
 
@@ -51,15 +46,6 @@ struct ExploreVehicleTraits: Equatable {
             out.condition = Sourced(value: cond, origin: "Listing condition")
         }
         return out
-    }
-
-    /// One-ton (1-ton / 3500 / C30 / C35) in the name or model, not in a facts mileage figure.
-    static func isOneTon(_ item: ExploreFeedItem) -> Bool {
-        let text = [item.listingTitle, item.title, item.model]
-            .compactMap { $0?.lowercased() }.joined(separator: " ")
-        guard !text.isEmpty else { return false }
-        if text.range(of: #"\b(1[\s-]?ton|one[\s-]?ton)\b"#, options: .regularExpression) != nil { return true }
-        return text.range(of: #"\b([ckrv]-?(30|35|3500)|3500)\b"#, options: .regularExpression) != nil
     }
 
     // MARK: Parsing (pure)
@@ -108,8 +94,8 @@ struct ExploreVehicleTraits: Equatable {
     }
 }
 
-/// A named expert note, attributed and never mixed in as Nuke data. Catalogued in the app until a
-/// notes table exists (see ExploreFlags / the DB batch list).
+/// A named person's note, attributed and never mixed in as Nuke data. None is written into the app: a note
+/// has to come from the database, dated and signed, and no reader serves one yet.
 struct ExploreUserNote: Equatable {
     let author: String
     let kind: String
@@ -119,43 +105,16 @@ struct ExploreUserNote: Equatable {
 
     var credit: String { kind + " · " + author }
 
-    /// The 1967–72 GM one-ton 2WD flatbed class. Applies only when year, make, one-ton series, 2WD and
-    /// flatbed are all known from the record or its series coding.
-    static let gmOneTonCabFrame = ExploreUserNote(
-        author: "Skylar",
-        kind: "Expert note",
-        text: "Worth more as parts. A titled frame and a solid cab for this class run about $500; buying those and building the rest is the better buy.",
-        partsFloor: 500
-    )
-
-    static func matching(_ item: ExploreFeedItem) -> ExploreUserNote? {
-        let traits = ExploreVehicleTraits.of(item)
-        guard let year = item.year, (1967...1972).contains(year) else { return nil }
-        let make = (item.make ?? "").lowercased()
-        guard make == "chevrolet" || make == "chevy" || make == "gmc" else { return nil }
-        guard ExploreVehicleTraits.isOneTon(item) else { return nil }
-        guard traits.drive?.value == .two, traits.bed?.value == .flatbed else { return nil }
-        return gmOneTonCabFrame
-    }
-
-    static func partsVerdict(for item: ExploreFeedItem) -> Bool { matching(item) != nil }
+    static func matching(_ item: ExploreFeedItem) -> ExploreUserNote? { nil }
 }
 
-/// The one short phrase on the card: a parts verdict from an expert note, otherwise the rail's relationship.
+/// The one short phrase on the card: the rail's relationship.
 enum ExploreCardCopy {
-    static func phrase(item: ExploreFeedItem, rail: ExplorePriceRail) -> String? {
-        if ExploreUserNote.partsVerdict(for: item) { return "Worth more as parts" }
-        return rail.phrase
-    }
+    static func phrase(item: ExploreFeedItem, rail: ExplorePriceRail) -> String? { rail.phrase }
 
-    /// The amount, small, always next to what it means. A parts verdict replaces the cohort phrase (and
-    /// "loose match") on the card; the sheet still explains the cohort.
+    /// The amount, small, always next to what it means.
     static func inline(item: ExploreFeedItem, rail: ExplorePriceRail) -> String {
-        let amount = item.displayedAmount
-        if ExploreUserNote.partsVerdict(for: item) {
-            return amount + " · Worth more as parts"
-        }
-        var parts = [amount]
+        var parts = [item.displayedAmount]
         if let phrase = rail.phrase { parts.append(phrase) }
         if rail.looseMatch { parts.append("loose match") }
         return parts.joined(separator: " · ")

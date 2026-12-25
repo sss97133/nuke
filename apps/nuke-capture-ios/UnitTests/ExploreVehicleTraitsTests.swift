@@ -1,7 +1,6 @@
-// ExploreVehicleTraitsTests.swift — configuration parsing and the expert-note parts verdict.
-// A year/family cohort placement is still a loose match and never a "cheap" buy verdict.
-// "Worth more as parts" only appears when a named note matches 2WD + flatbed on the 1967–72
-// GM one-ton class, and the $500 floor is labelled as that note, not as Nuke data.
+// ExploreVehicleTraitsTests.swift — configuration parsing and the card's one short phrase.
+// A year/family cohort placement is still a loose match and never a "cheap" buy verdict, and no
+// person's opinion is written into the app.
 
 import XCTest
 @testable import NukeCapture
@@ -46,44 +45,17 @@ final class ExploreVehicleTraitsTests: XCTestCase {
         XCTAssertNil(ExploreVehicleTraits.of(item(listingTitle: "beat and ugly 2wd")).condition)
     }
 
-    func testPartsVerdictNeedsClassAndConfigurationAndIsLabelledAUserNote() {
+    func testNoCardCarriesAnOpinionWrittenIntoTheApp() {
         let truck = item(listingTitle: "1972 Chevy 3500 2wd flatbed")
-        XCTAssertTrue(ExploreUserNote.partsVerdict(for: truck))
-        let note = ExploreUserNote.matching(truck)
-        XCTAssertEqual(note?.author, "Skylar")
-        XCTAssertEqual(note?.kind, "Expert note")
-        XCTAssertEqual(note?.partsFloor, 500)
-        XCTAssertEqual(note?.credit, "Expert note · Skylar")
-        XCTAssertEqual(ExploreCardCopy.phrase(item: truck, rail: .plain(caption: ExplorePriceRail.noOpinion)),
-                       "Worth more as parts")
-        XCTAssertEqual(ExploreCardCopy.inline(item: truck, rail: .plain(caption: ExplorePriceRail.noOpinion)),
-                       LiveBoardView.bidNumber(3_000) + " · Worth more as parts")
-        XCTAssertFalse(ExploreCardCopy.inline(item: truck, rail: .plain(caption: ExplorePriceRail.noOpinion))
-                        .lowercased().contains("cheap"))
-        XCTAssertLessThanOrEqual("Worth more as parts".split(separator: " ").count, 5)
-    }
-
-    func testPartsVerdictDoesNotFireWithout2WDFlatbedOrOnTheWrongClass() {
-        XCTAssertFalse(ExploreUserNote.partsVerdict(for: item(listingTitle: nil)), "bare 3500, no drive or bed")
-        XCTAssertFalse(ExploreUserNote.partsVerdict(for: item(listingTitle: "1972 Chevy 3500 4x4 flatbed")), "4WD")
-        XCTAssertFalse(ExploreUserNote.partsVerdict(for: item(listingTitle: "1972 Chevy 3500 2wd fleetside")), "factory bed")
-        XCTAssertFalse(ExploreUserNote.partsVerdict(for: item(title: "1972 Chevrolet C20", model: "C20",
-                                                              listingTitle: "C20 2wd flatbed")), "not one-ton")
-        XCTAssertFalse(ExploreUserNote.partsVerdict(for: item(title: "1968 Chevrolet Corvette", year: 1968,
-                                                              model: "Corvette", amount: 1_000)))
-        XCTAssertFalse(ExploreUserNote.partsVerdict(for: item(year: 1977, listingTitle: "1977 Chevy 3500 2wd flatbed")),
-                       "outside 1967–72")
-        XCTAssertFalse(ExploreUserNote.partsVerdict(for: item(make: "Ford", model: "F-350",
-                                                              listingTitle: "1972 Ford F-350 2wd flatbed")))
+        XCTAssertNil(ExploreUserNote.matching(truck))
+        let rail = ExplorePriceRail.plain(caption: ExplorePriceRail.noOpinion)
+        XCTAssertEqual(ExploreCardCopy.phrase(item: truck, rail: rail), ExplorePriceRail.noOpinion)
+        XCTAssertEqual(ExploreCardCopy.inline(item: truck, rail: rail),
+                       LiveBoardView.bidNumber(3_000) + " · " + ExplorePriceRail.noOpinion)
     }
 
     func testKnownRecordsMatchThePreviewFixtures() {
-        let c3500 = item(id: "ask:f8d29aeb", title: "1972 Chevrolet 3500", listingTitle: "1972 Chevy 3500 2wd flatbed")
-        XCTAssertTrue(ExploreUserNote.partsVerdict(for: c3500))
-        XCTAssertEqual(ExploreCardCopy.inline(item: c3500, rail: .plain(caption: ExplorePriceRail.noOpinion)),
-                       LiveBoardView.bidNumber(3_000) + " · Worth more as parts")
         let c20 = item(title: "1972 Chevrolet C20 Pickup", model: "C20", listingTitle: nil, amount: 9_000)
-        XCTAssertFalse(ExploreUserNote.partsVerdict(for: c20))
         XCTAssertEqual(ExploreVehicleTraits.of(c20).drive?.value, .two)
         let k5 = item(title: "1977 Chevrolet Blazer K5", year: 1977, model: "Blazer K5", amount: 189_000)
         XCTAssertEqual(ExploreVehicleTraits.of(k5).drive?.value, .four)
@@ -91,12 +63,11 @@ final class ExploreVehicleTraitsTests: XCTestCase {
         XCTAssertNil(ExploreVehicleTraits.of(f250).drive)
     }
 
-    func testLowAskAloneIsNotAPartsVerdictOrACheapBuy() {
+    func testALowAskAloneIsNeverACheapBuy() {
         var ask = item(title: "1968 Chevrolet Corvette", year: 1968, model: "Corvette", amount: 1_000)
         // Default helper already uses year/make/model; keep it a Corvette with no flatbed.
         ask.listingTitle = nil
         let rail = ExplorePriceRail.cohort(ask: 1_000, position: nil)
-        XCTAssertFalse(ExploreUserNote.partsVerdict(for: ask))
         XCTAssertFalse((ExploreCardCopy.phrase(item: ask, rail: rail) ?? "").lowercased().contains("cheap"))
         XCTAssertFalse((ExploreCardCopy.inline(item: ask, rail: rail)).lowercased().contains("cheap"))
     }
