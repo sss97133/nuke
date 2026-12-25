@@ -17,7 +17,7 @@ import { useViewHistory } from '../../hooks/useViewHistory';
 import { useProfileRead } from './profileDocument';
 import { relistedResult } from './relistedResult';
 import { useResearchProfileOpen } from '../../hooks/useResearchProfileOpen';
-import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult } from './buildAuctionPulse';
+import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult, isAuctionSettled } from './buildAuctionPulse';
 import { loadVehicleImpl, selectBestHeroImage, type RpcLoadResult, type TimelineReadState } from './loadVehicleData';
 import { isPromoGraphic } from './imageFilterUtils';
 import { resolveVehicleImages } from './resolveVehicleImages';
@@ -729,13 +729,14 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     };
   }, [vehicle?.id, queryClient]);
 
-  // ── Auction pulse polling (60s) ──
+  // ── Auction pulse polling (60s, until the lot is settled) ──
 
   useEffect(() => {
     if (!vehicle?.id) return;
     if (!auctionPulse?.listing_url) return;
 
     let cancelled = false;
+    let settled = false;
 
     const refreshAuctionPulse = async () => {
       try {
@@ -778,6 +779,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
               .eq('is_seller', true).order('posted_at', { ascending: false }).limit(1).maybeSingle(),
           ]);
 
+          settled = isAuctionSettled(merged) && ![cCount, lastBid, lastComment, lastSeller].some((read: any) => read?.error);
           if (commentCount === null) commentCount = typeof (cCount as any)?.count === 'number' ? (cCount as any).count : null;
           lastBidAt = (lastBid as any)?.data?.posted_at || lastBidAt;
           lastCommentAt = (lastComment as any)?.data?.posted_at || lastCommentAt;
@@ -820,7 +822,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
 
     refreshAuctionPulse();
     const id = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
+      if (settled || document.visibilityState !== 'visible') return;
       refreshAuctionPulse();
     }, 60000);
 

@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { mustWrite } from '../_shared/writeResult.ts';
+import { listingImageDate } from './imageDate.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -238,14 +239,8 @@ Deno.serve(async (req: Request) => {
     const ALLOWED_SOURCES = new Set(['bat_import', 'external_import', 'organization_import']);
     const effectiveSource = ALLOWED_SOURCES.has(source) ? source : 'external_import';
 
-    // Determine image date from listed_date or origin_metadata
-    let imageDate = listed_date;
-    if (!imageDate && vehicle?.origin_metadata?.listed_date) {
-      imageDate = vehicle.origin_metadata.listed_date;
-    }
-    if (!imageDate) {
-      imageDate = new Date().toISOString().split('T')[0];
-    }
+    // The listing date from the request or origin_metadata; null when neither has one.
+    const imageDate = listingImageDate(listed_date, vehicle?.origin_metadata?.listed_date);
 
     const results = {
       uploaded: 0,
@@ -640,7 +635,7 @@ Deno.serve(async (req: Request) => {
             display_order: i,
             // Only set primary if there isn't one already (prevents later chunks from overwriting primary).
             is_primary: !hasPrimaryAlready && results.uploaded === 0,
-            taken_at: imageDate,
+            taken_at: imageDate.takenAt,
             // `vehicle_images` does NOT have a generic `metadata` column in production.
             // Store import provenance in `exif_data` (jsonb) and `source_url` (text).
             exif_data: {
@@ -649,6 +644,7 @@ Deno.serve(async (req: Request) => {
               effective_source: effectiveSource,
               import_index: i,
               imported_at: new Date().toISOString(),
+              ...imageDate.exif,
               // Store vehicle info for validation tracking
               vehicle_year: vehicle.year,
               vehicle_make: vehicle.make,
@@ -821,7 +817,7 @@ Deno.serve(async (req: Request) => {
               image_urls: uniqueUrls, // same canonical ordered list
               source,
               run_analysis,
-              listed_date: imageDate,
+              listed_date: imageDate.takenAt ?? undefined,
               max_images,
               start_index: nextIndex,
               continue: true,

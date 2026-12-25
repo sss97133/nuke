@@ -2,7 +2,8 @@
 # Daily: append the BaT lots that settled since the last run to the local BaT archive, so the model 31 band and the
 # model 32 and 33 finish estimates (scripts/market/live-bands.mjs, live-finish.mjs, live-finish-33.py) price from current sales.
 #
-# Local only: BaT is the only network; no production reads or writes (bat-keep-fresh runs --no-db). Run from a
+# BaT is the only site read (bat-keep-fresh runs --no-db). The one production write is the page save: each new lot
+# page goes to the database through extract-bat-core's own page writer (load_archive_pages.ts). Run from a
 # checkout of origin/main (the lot-page parser imports the production parsers by relative path) against the data
 # folder of the shared checkout (gitignored, about 10 GB): NUKE_DATA, default /Users/skylar/nuke/scripts/data.
 # Launchd ag.nuke.bat-archive-append runs at 16:10 local. Check its actual clock
@@ -64,6 +65,12 @@ if [ ! -s "$DATA/bat-archive.duckdb" ]; then rebuild; fi
 queue_urls > "$DATA/bat-lots/queue-append.txt"
 stamp "lot pages to fetch: $(wc -l < "$DATA/bat-lots/queue-append.txt" | tr -d ' ')"
 deno run -A "$RUNNER/scripts/bat-lots-local.ts" --urls "$DATA/bat-lots/queue-append.txt" --out "$DATA/bat-lots" --workers 2 --delay-ms 2000 | tail -1
+# Pages belong in the database, not only on this Mac. The log is the resume point, so a page that fails today is sent
+# tomorrow; a failure is logged, not fatal to the price models below.
+PAGE_LOG="${BAT_PAGE_LOG:-$HOME/nuke-logs/bat-pages-load/pages.jsonl}"
+mkdir -p "$(dirname "$PAGE_LOG")"
+(cd "$DATA/../.." && BAT_HTML_DIR="$DATA/bat-lots/html" dotenvx run -q -- deno run -A "$RUNNER/scripts/bat-corrections/load_archive_pages.ts" "$PAGE_LOG" --write --workers 2) 2>&1 | tail -1 \
+  || echo "page save to the database failed"
 rebuild
 stamp "archive last close: $(duckdb -readonly -noheader -list "$DATA/bat-archive.duckdb" -c "SELECT max(end_ts)::date FROM sales")"
 "$PY" "$RUNNER/scripts/market/live-finish.py" --build-cache --archive "$DATA/bat-archive.duckdb" \

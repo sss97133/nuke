@@ -96,3 +96,13 @@ Deno.test('vinBlocker counts what the trigger counts: deleted rows and rows with
   try { await ask([], 'timeout'); } catch { threw = true; }
   assertEquals(threw, true);
 });
+
+Deno.test('vinBlocker with a make: under 11 characters only the same make blocks, from 11 on any make does, as the database refuses them', async () => {
+  const { vinBlocker } = await import('./vinHolder.ts');
+  const ask = async (vin: string, theirs: string | null, ours: string | null) =>
+    (await vinBlocker(fakeVehicleDb([{ id: 'x', vin, make: theirs }] as any).client, 'me', vin, ours))?.id ?? null;
+  assertEquals(await ask('213891', 'Porsche', 'Porsche'), 'x');
+  assertEquals(await ask('213891', 'Bentley', 'Porsche'), null);
+  assertEquals(await ask('213891', null, null), null);
+  assertEquals(await ask('9F02R482090', 'Shelby', 'Ford'), 'x');
+});

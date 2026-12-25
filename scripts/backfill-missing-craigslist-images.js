@@ -193,7 +193,7 @@ async function importImages(vehicleId, imageUrls, listingUrl, importUserId) {
             user_id: importUserId, // Must be real auth user for triggers
             is_primary: i === 0,
             source: 'craigslist_scrape',
-            taken_at: new Date().toISOString(),
+            taken_at: null, // capture time unknown
             exif_data: {
               source_url: imageUrl,
               discovery_url: listingUrl,

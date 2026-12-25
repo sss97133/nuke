@@ -65,7 +65,7 @@ import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChass
 import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
-import { liveBatVehicle, resolveBatVehicleIdentity } from "./vehicleIdentity.ts";
+import { liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
 import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { auctionClose, planEndRows, writtenBeforeItsEnd, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
 import { recordListingDescription } from "./descriptionObservation.ts";
@@ -1503,6 +1503,7 @@ Deno.serve(async (req) => {
     if (liveId !== vehicleId) existing = null;
     vehicleId = liveId;
     let vinHeldBy: string | null = null; // the deleted vehicle that has this lot's VIN: the lot lands without the column
+    let vinWithheld = false; // another vehicle, live or deleted, has it: kept as evidence, never sent to the column again
 
     const identityResolution = await resolveBatVehicleIdentity(supabase, {
       vehicleId, vin: essentials.vin, sourceUrl: listingUrlCanonical, comments: rawComments,
@@ -1625,6 +1626,7 @@ Deno.serve(async (req) => {
         // a unique conflict here only means another row of the same make already holds this chassis; the lot stays VIN-less
         const { error: chassisErr } = await supabase.from("vehicles").update({ vin: essentials.vin }).eq("id", vehicleId);
         vinHeldBy = await deletedVinHolder(supabase, chassisErr, essentials.vin);
+        vinWithheld = uniqueConflictFields(chassisErr, { vin: essentials.vin }).includes("vin");
         if (chassisErr) console.warn(`chassis ${essentials.vin} not landed on ${vehicleId}: ${chassisErr.message || chassisErr}`);
       }
     } else {
@@ -2022,6 +2024,13 @@ Deno.serve(async (req) => {
       }
       normalizeVehicleFields(updatePayload);
 
+      const vinTakenBy = await withholdTakenVin(supabase, vehicleId, updatePayload, existing?.make);
+      if (vinTakenBy) {
+        vinWithheld = true;
+        if (vinTakenBy.deleted) vinHeldBy = vinTakenBy.id;
+        console.log(`[vin] ${essentials.vin} is on vehicle ${vinTakenBy.id}; ${vehicleId} keeps it as evidence`);
+      }
+
       // ── Tetris provenance layer: write extraction_metadata receipts ──
       // Fields that carry provenance-trackable values (excludes meta/timestamp fields)
       const provenanceFields: Record<string, any> = {};
@@ -2143,6 +2152,7 @@ Deno.serve(async (req) => {
         for (let pass = 0; current && pass < 3; pass++) {
           const fields = uniqueConflictFields(current, updatePayload).filter(f => !dropped.includes(f));
           if (!fields.length) break;
+          if (fields.includes("vin")) vinWithheld = true;
           if (fields.includes("vin")) vinHeldBy ??= await deletedVinHolder(supabase, current, essentials.vin);
           for (const f of fields) { delete updatePayload[f]; dropped.push(f); }
           console.warn(`Unique conflict for vehicle ${vehicleId}. Retrying update without: ${dropped.join(", ")}`);
@@ -2207,7 +2217,7 @@ Deno.serve(async (req) => {
         fields: obsFields,
         observationKind: essentials.sale_price ? "sale_result" : "listing",
         extractionMethod: "html_match",
-        ...heldVinObservation(vinHeldBy ? essentials.vin : null),
+        ...heldVinObservation(vinHeldBy || vinWithheld ? essentials.vin : null),
       }).catch((e: any) => console.warn(`[BAT] observationWriter error for ${vehicleId}: ${e?.message}`));
     }
 

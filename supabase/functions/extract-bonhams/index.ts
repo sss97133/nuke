@@ -31,6 +31,7 @@ import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
 import { chassisFromLotUrl, pickChassis } from "./lotPage.ts";
 import { identityConflict } from "../_shared/identityMatch.ts";
 import { EXISTING_COLUMNS, updateFields } from "./updateFields.ts";
+import { chassisCutShort, shortChassisClash, shortChassisConflict, shortChassisHolder } from "../_shared/shortChassis.ts";
 import { recordRevision } from "../_shared/revision.ts";
 import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin, vinClashHolder } from "../_shared/vinHolder.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
@@ -1352,7 +1353,12 @@ export async function saveVehicle(
   // The lot's vehicle may be a merged-away duplicate (write to its keeper) or deleted (write nothing to it); without one, by VIN.
   // Fast path: a chassis number is not unique across makes, so only a full 17-character VIN may join two lots.
   const fullVin = [extracted.vin, extracted.chassis_number].find((v) => v && /^[A-HJ-NPR-Z0-9]{17}$/i.test(v)) ?? null;
-  const target = await liveTarget(supabase, targetId, opts.fast ? fullVin : extracted.vin);
+  // Two steps, the same reads: a car the lot is already linked to (its episode, its URL or the caller's id) and a car that only
+  // holds its VIN are different facts when the lot is refused.
+  const joinVin = opts.fast ? fullVin : extracted.vin;
+  const own = await liveTarget(supabase, targetId, null);
+  const byVin = own.id ? null : await liveTarget(supabase, null, joinVin);
+  const target = byVin?.id ? byVin : own;
   targetId = target.id;
   if (target.deleted) {
     await reportDeletedTarget(supabase, { url: extracted.url, raised_by: "extract-bonhams", vehicle_id: target.deleted });
@@ -1364,9 +1370,14 @@ export async function saveVehicle(
   // Fast path (Typesense lander): a VIN/chassis that another vehicle already holds is resolved, not thrown.
   // A full 17-character VIN names the same car, so the lot links to that vehicle; a short chassis number is not
   // unique across makes, so the lot keeps its own vehicle without the vin column (the chassis stays in origin_metadata).
+  // The unique index's refusal names no vehicle and is not matched here: see shortVin below.
   const vinClash = (msg: string): string | null => opts.fast ? vinClashHolder(msg) : null;
   // In both paths, a VIN only a deleted vehicle holds never moves the lot there: the lot lands without the vin column.
   let heldVin: { vin: string; heldBy: string } | null = null;
+  // A short chassis number is looked up before the write: the index that refuses it names no vehicle (shortChassis.ts).
+  const shortNumber: string | null = opts.fast && !fullVin && vehicleData.vin ? vehicleData.vin : null;
+  const shortVin = extracted.non_vehicle_item ? null : shortNumber; // an engine or a model sold under a car's number is not that car
+  let keptOff: string | null = null; // a short number another live car of the make holds, left off this lot's vehicle
   action = "updated";
   // Identity guard: a lot may only update the vehicle it is (same sale and lot), or one whose identity does not contradict
   // it. A different car is refused before anything is written and raised as a revision item; on another lot's vehicle the
@@ -1375,25 +1386,32 @@ export async function saveVehicle(
     const m = (u ?? "").match(/\/auction\/(\d+)\/lot\/([^/?#]+)(?:\/([^/?#]+))?/i);
     return m ? (m[2] === "0" ? `${m[1]}/0/${m[3] ?? ""}` : `${m[1]}/${m[2]}`) : null; // lot 0 is the preview number: the slug names the lot
   };
-  const guardTarget = async (id: string): Promise<{ refused: string | null; update: Record<string, any> }> => {
+  const guardTarget = async (id: string): Promise<{ refused: string | null; update: Record<string, any>; onFile?: Record<string, any> }> => {
     const { data: row } = await supabase.from("vehicles").select(EXISTING_COLUMNS).eq("id", id).maybeSingle();
     if (!row) return { refused: null, update: vehicleData };
     const same = lotKey(row.discovery_url) !== null && lotKey(row.discovery_url) === lotKey(extracted.url);
-    if (same) return { refused: null, update: updateFields(vehicleData, row, true) };
+    if (same) return { refused: null, update: updateFields(vehicleData, row, true), onFile: row };
     const conflict = identityConflict(row, { year: vehicleData.year, make: vehicleData.make, model: vehicleData.model, vin: vehicleData.vin });
     if (conflict) return { refused: conflict, update: vehicleData };
-    return { refused: null, update: updateFields(vehicleData, row, false) };
+    return { refused: null, update: updateFields(vehicleData, row, false), onFile: row };
   };
-  const refuse = async (id: string, why: string) => {
-    await recordRevision(supabase, { url: extracted.url, missing: ["identity_match"], reason: "bad_data", next_action: "relink", raised_by: "extract-bonhams", vehicle_id: id, detail: { reason: "different_car", detail: why } });
+  // vehicle_id on the queue row says which car the lot is linked to (record_revision_item keeps the last one passed), so it is
+  // only ever the lot's own car. A car that merely holds the lot's number is named in the detail.
+  const refuse = async (id: string, why: string, vin?: string | null) => {
+    await recordRevision(supabase, { url: extracted.url, missing: ["identity_match"], reason: "bad_data", next_action: "relink", raised_by: "extract-bonhams", vehicle_id: own.id,
+      detail: { reason: "different_car", detail: why, ...(id === own.id ? {} : { vin, vin_held_by_vehicle_id: id }) } });
     return { vehicleId: null, action: "refused", qualityScore: gateResult.score, issues: [`different_car: ${why}`] };
   };
   if (targetId) {
     const g0 = await guardTarget(targetId);
-    if (g0.refused) return await refuse(targetId, g0.refused);
+    if (g0.refused) return await refuse(targetId, g0.refused, joinVin);
     // A no-sale lot (upcoming, bought in, withdrawn) never writes the sale fields of an existing vehicle: its null price and
     // auction date would replace a sale another lot recorded. The vehicles_guard_sale_fields trigger enforces the same.
     if (extracted.auction_status !== "sold") { delete g0.update.sale_price; delete g0.update.sale_date; delete g0.update.sale_status; }
+    if (shortNumber && g0.update.vin && String(g0.onFile?.vin ?? "").toUpperCase() !== shortNumber) {
+      const holder = await shortChassisHolder(supabase, shortNumber, g0.update.make ?? g0.onFile?.make);
+      if (holder && holder.id !== targetId) { delete g0.update.vin; keptOff = shortNumber; }
+    }
     let { error } = await supabase.from("vehicles").update(g0.update).eq("id", targetId);
     const dead = error && g0.update.vin ? await deletedVinHolder(supabase, error, g0.update.vin) : null;
     if (dead) {
@@ -1405,7 +1423,7 @@ export async function saveVehicle(
     if (error && other) {
       if (fullVin) {
         const g1 = await guardTarget(other);
-        if (g1.refused) return await refuse(other, g1.refused);
+        if (g1.refused) return await refuse(other, g1.refused, fullVin);
         targetId = other; action = "linked_by_vin"; error = null;
       } else {
         delete g0.update.vin; // the lot's short chassis belongs to another car too; the VIN already on this car stays
@@ -1416,7 +1434,29 @@ export async function saveVehicle(
     console.log(`[Bonhams] ${action} vehicle: ${targetId}`);
   } else {
     const row = opts.fast && extracted.non_vehicle_item ? { ...vehicleData, listing_kind: "non_vehicle_item" } : vehicleData;
-    let ins = await supabase.from("vehicles").insert(row).select("id").maybeSingle();
+    // The live car of this make that holds the lot's short number takes the lot when year, make and model agree. When they do
+    // not, or cannot be told, the pair is filed for a person: nothing is posted, on this pass or the next.
+    const joinHolder = async (make: string | null | undefined) => {
+      const holder = shortVin ? await shortChassisHolder(supabase, shortVin, make) : null;
+      if (!holder) return null;
+      const why = chassisCutShort(extracted.title, extracted.chassis_number) ? `chassis number ${shortVin} is cut short in the title`
+        : shortChassisConflict(holder, { year: vehicleData.year, make, model: vehicleData.model, vin: shortVin });
+      return { id: holder.id, why };
+    };
+    let join = await joinHolder(vehicleData.make);
+    if (join?.why) return await refuse(join.id, join.why, shortVin);
+    let ins = join ? { data: { id: join.id }, error: null } as any : await supabase.from("vehicles").insert(row).select("id").maybeSingle();
+    // The database can store another spelling of the make than the lot's, and another writer can land the car first.
+    const clash = shortNumber ? shortChassisClash(ins.error) : null;
+    if (clash && !shortVin && !(await deletedVinHolder(supabase, ins.error, shortNumber))) {
+      keptOff = shortNumber; // a part lands as its own row without the car's number
+      ins = await supabase.from("vehicles").insert({ ...row, vin: null }).select("id").maybeSingle();
+    } else if (clash) {
+      join = await joinHolder(clash.make ?? vehicleData.make);
+      if (join?.why) return await refuse(join.id, join.why, shortVin);
+      if (join) ins = { data: { id: join.id }, error: null } as any;
+    }
+    if (join) action = "linked_by_vin";
     const dead = ins.error && vehicleData.vin ? await deletedVinHolder(supabase, ins.error, vehicleData.vin) : null;
     if (dead) {
       heldVin = { vin: vehicleData.vin, heldBy: dead };
@@ -1426,7 +1466,7 @@ export async function saveVehicle(
     if (ins.error && other) {
       if (fullVin) {
         const g2 = await guardTarget(other);
-        if (g2.refused) return await refuse(other, g2.refused);
+        if (g2.refused) return await refuse(other, g2.refused, fullVin);
         ins = { data: { id: other }, error: null } as typeof ins; action = "linked_by_vin";
       }
       else ins = await supabase.from("vehicles").insert({ ...vehicleData, vin: null }).select("id").maybeSingle();
@@ -1457,7 +1497,7 @@ export async function saveVehicle(
       vehicleId: targetId,
       source: { platform: "bonhams", url: extracted.url, trustScore: 0.9, sourceIdentifier: extracted.event_key },
       fields: obsFields,
-      ...heldVinObservation(heldVin?.vin),
+      ...heldVinObservation(heldVin?.vin ?? keptOff),
       observationKind: extracted.sale_price ? "sale_result" : "listing",
       extractionMethod: opts.method ?? "json_ld_parse",
       observedAt: opts.observedAt,

@@ -1,5 +1,5 @@
 // Test double: an in-memory `vehicles` table that refuses a held VIN with enforce_vin_uniqueness's own words (deleted rows
-// count, merged ones do not), refuses a discovery_url any other row has (vehicles_discovery_url_unique
+// count, merged ones do not), refuses a short number its make already holds (vehicles_vin_unique_short_v2), refuses a discovery_url any other row has (vehicles_discovery_url_unique
 // counts every row) and records every write, landed or refused. Every other table answers empty and accepts writes.
 // deno-lint-ignore-file no-explicit-any
 export interface Write { table: string; op: string; values: any; id?: string }
@@ -12,6 +12,12 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
     if (key.length < 11) return null;
     const holder = vehicles.find((v) => v.id !== self && v.status !== 'merged' && String(v.vin ?? '').trim().toUpperCase() === key);
     return holder ? { code: '23505', message: `VIN or chassis identifier ${key} already exists on vehicle ${holder.id}` } : null;
+  };
+  // vehicles_vin_unique_short_v2: one unmerged row per (vin, make) under 17 characters. The words name no vehicle.
+  const shortClash = (vin: unknown, make: unknown, self?: string) => {
+    if (!vin || !make || String(vin).length >= 17) return null;
+    return vehicles.some((v) => v.id !== self && v.status !== 'merged' && v.vin === vin && v.make === make)
+      ? { code: '23505', message: 'duplicate key value violates unique constraint "vehicles_vin_unique_short_v2"', details: `Key (vin, make)=(${vin}, ${make}) already exists.` } : null;
   };
   const urlClash = (url: unknown) => url && vehicles.some((v) => v.discovery_url === url)
     ? { code: '23505', message: 'duplicate key value violates unique constraint "vehicles_discovery_url_unique"' } : null;
@@ -30,7 +36,8 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
       if (op === 'update') {
         const hit = rowsOf(table).filter((r) => tests.every((t) => t(r)));
         for (const r of hit) {
-          const error = table === 'vehicles' && 'vin' in values ? clash(values.vin, r.id) : null;
+          const next = { ...r, ...values };
+          const error = table !== 'vehicles' ? null : ('vin' in values ? clash(values.vin, r.id) : null) ?? shortClash(next.vin, next.make, r.id);
           if (error) { refused.push({ table, op, values: { ...values }, id: r.id }); return { data: null, error }; }
           writes.push({ table, op, values: { ...values }, id: r.id });
           Object.assign(r, values);
@@ -38,7 +45,7 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
         return { data: hit, error: null };
       }
       const row = Array.isArray(values) ? values[0] : values;
-      const error = table === 'vehicles' ? clash(row?.vin) ?? urlClash(row?.discovery_url) : null;
+      const error = table === 'vehicles' ? clash(row?.vin) ?? shortClash(row?.vin, row?.make) ?? urlClash(row?.discovery_url) : null;
       if (error) { refused.push({ table, op, values: { ...row } }); return { data: null, error }; }
       const made = { id: crypto.randomUUID(), ...row };
       writes.push({ table, op, values: Array.isArray(values) ? values : { ...row }, id: made.id });

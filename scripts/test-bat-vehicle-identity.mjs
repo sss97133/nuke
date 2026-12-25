@@ -36,13 +36,13 @@ function vehicleTable(rows,u,method,body){
  const row=Array.isArray(body)?body[0]:body,o=held(row.vin);if(o)return refuse(row.vin,o);
  const made={id:`00000000-0000-4000-8000-0000000000${20+rows.length}`,...row};rows.push(made);return Response.json([made],{status:201});
 }
-async function exercise(conflict=false,provided=true,liveStream=false,rows=null,terminals={}){
+async function exercise(conflict=false,provided=true,liveStream=false,rows=null,terminals={},chassis=vin){
  const events=[],modules=new Map();let handler;
  const locator={id:locatorId,vin:conflict?'1HGCM82643A004352':null,listing_url:url,status:'active',
   origin_metadata:{source:'bat_auctions_page',platform:'bringatrailer',external_id:'123456'}};
  const owner={id:ownerId,vin,year:2003,make:'Honda',model:'Accord',listing_url:'https://bringatrailer.com/listing/prior-lot',
   discovery_url:'https://bringatrailer.com/listing/prior-lot',platform_source:'bringatrailer',status:'active'};
- const html=`<title>2003 Honda Accord</title><div class="essentials"><strong>Listing Details</strong><ul><li>Chassis: ${vin}</li></ul></div>
+ const html=`<title>2003 Honda Accord</title><div class="essentials"><strong>Listing Details</strong><ul><li>Chassis: ${chassis}</li></ul></div>
  <div class="post-excerpt">${'This vehicle has documented source history and a manual transmission. '.repeat(20)}</div>
  <script>var data={"comments":[{"id":12345,"post":123456,"type":"bat-bid","bidAmount":15000,"timestamp":1700000000,"authorName":"fixture"}]};</script>`;
  const network=async(raw,init={})=>{
@@ -171,4 +171,21 @@ test("a merged vehicle of the lot answers with its keeper",async()=>{
  const rows=[{id:locatorId,...car,...lot,status:'merged',merged_into_vehicle_id:ownerId},{id:ownerId,...car,status:'active'}];
  const r=await exercise(false,true,false,rows,{[locatorId]:ownerId});assert.equal(r.status,200,JSON.stringify(r.body));
  assert.equal(rows.length,2);assert.deepEqual(touched(r,locatorId),[]);assert.ok(touched(r,ownerId).length>3);
+});
+
+for(const [why,holder] of [['live',{status:'active'}],['deleted',gone]])test(`a chassis number a ${why} vehicle has is never sent to the lot's own car, on any read, and is kept as evidence`,async()=>{
+ const chassis='9F02R482090',rows=[{id:locatorId,...car,vin:null,...lot,status:'active'},{id:ownerId,...car,make:'Shelby',vin:chassis,...holder}];
+ for(let read=0;read<2;read++){
+  const r=await exercise(false,true,false,rows,{},chassis);assert.equal(r.status,200,JSON.stringify(r.body));
+  const fills=r.events.filter(e=>e.table==='vehicles'&&e.method==='PATCH');
+  assert.ok(fills.length>0);assert.deepEqual(fills.filter(e=>'vin' in e.body),[]);assert.deepEqual(touched(r,ownerId),[]);
+  const seen=r.events.find(e=>e.writer==='observation');assert.equal(seen.vehicleId,locatorId);
+  assert.equal(seen.input.evidenceOnly.vin,chassis);assert.deepEqual([...seen.input.testimonyOnly],['vin']);
+  assert.deepEqual(revisions(r),why==='deleted'?[['extract-bat-core',locatorId,'vin_held_by_deleted_vehicle']]:[]);
+ }
+ assert.equal(rows[0].vin,null);
+});
+test('a chassis number nobody else has still lands on the car',async()=>{
+ const rows=[{id:locatorId,...car,vin:null,...lot,status:'active'}];
+ const r=await exercise(false,true,false,rows,{},'9F02R482090');assert.equal(r.status,200,JSON.stringify(r.body));assert.equal(rows[0].vin,'9F02R482090');
 });

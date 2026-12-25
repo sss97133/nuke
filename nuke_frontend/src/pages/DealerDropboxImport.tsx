@@ -434,8 +434,8 @@ const DealerDropboxImport: React.FC = () => {
               .from('vehicle-data')
               .getPublicUrl(storagePath).data.publicUrl;
 
-            // Determine taken_at date from EXIF
-            const takenAt = exifData.DateTimeOriginal || exifData.CreateDate || exifData.ModifyDate || new Date().toISOString();
+            // The camera's date from EXIF; unknown stays null
+            const takenAt = exifData.DateTimeOriginal || exifData.CreateDate || exifData.ModifyDate || null;
 
             const { data: imageData, error: insertError } = await supabase
               .from('vehicle_images')
@@ -455,8 +455,8 @@ const DealerDropboxImport: React.FC = () => {
               throw insertError;
             }
 
-            // Create vehicle timeline event with the correct date from EXIF
-            const { error: timelineError } = await supabase
+            // Vehicle timeline event on the EXIF date; an undated photo has no day to put one on
+            const { error: timelineError } = !takenAt ? { error: null } : await supabase
               .from('timeline_events')
               .insert({
                 vehicle_id: vehicleId,
@@ -477,7 +477,7 @@ const DealerDropboxImport: React.FC = () => {
             }
 
             // Also create organization timeline event
-            if (orgId) {
+            if (orgId && takenAt) {
               const { error: orgTimelineError } = await supabase
                 .from('business_timeline_events')
                 .insert({
