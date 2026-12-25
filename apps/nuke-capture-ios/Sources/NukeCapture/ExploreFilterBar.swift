@@ -251,7 +251,7 @@ struct ExploreTuningSheet: View {
                     } header: {
                         Text("Card style")
                     } footer: {
-                        Text("Preview. Controls float on the photos in Apple's glass. Changes right away.")
+                        Text("Buttons float on the photos. Changes right away.")
                     }
                 }
 
