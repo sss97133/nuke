@@ -54,7 +54,7 @@ extension MagazineService {
         var id: String { "\(issue.slug).\(page)" }
         var source: String {
             if inPrint { return "In print" }
-            return caption == nil ? "Index only" : "Credit"
+            return caption == nil ? "Listed, no page text" : "Credit"
         }
     }
 
@@ -182,7 +182,7 @@ extension MagazineService {
                 }
             }
             if readings.isEmpty {
-                readings = [.init(role:.review,reason:"No corroborating words on this page.",excerpt:"")]
+                readings = [.init(role:.review,reason:"The page doesn’t say more about this name.",excerpt:"")]
             }
             // An unanchored page classification cannot be assigned to
             // one occurrence when the same name has competing meanings.

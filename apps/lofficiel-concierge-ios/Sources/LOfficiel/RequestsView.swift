@@ -98,7 +98,7 @@ struct RequestsView: View {
         case "confirmed", "payable":  return "Confirmed"
         case "booked", "executed":    return "Arranged"
         case "cancelled":             return "Cancelled"
-        default:                      return status.replacingOccurrences(of: "_", with: " ")
+        default:                      return "With the house"
         }
     }
 

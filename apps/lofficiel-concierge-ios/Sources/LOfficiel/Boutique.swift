@@ -17,8 +17,13 @@ struct BoutiqueProduct: Identifiable, Hashable, Codable {
     let colors: [String]
 
     var priceText: String? {
-        guard let p = price, p > 0, let currency else { return nil }
-        return (["EUR": "€", "USD": "$", "GBP": "£"][currency] ?? "\(currency) ") + "\(Int(p.rounded()))"
+        guard let price, price > 0, let currency else { return nil }
+        return Self.figure(price, currency)
+    }
+    /// A price as the shop gives it, never rounded.
+    static func figure(_ price: Double, _ currency: String) -> String {
+        (["EUR": "€", "USD": "$", "GBP": "£"][currency] ?? "\(currency) ")
+            + (price == price.rounded() ? String(Int(price)) : String(format: "%.2f", price))
     }
 }
 
@@ -39,7 +44,9 @@ enum BoutiqueService {
     struct Page {
         let boutique: String
         let total: Int
-        let types: [(type: String, n: Int)]
+        let types: [(type: String, label: String, n: Int)]
+        /// False when the shelf leaves out pieces without a photo: the counts in `types` include those.
+        let counted: Bool
         let products: [BoutiqueProduct]
         let page: Int
         let instagram: BoutiqueInstagram?
@@ -53,9 +60,9 @@ enum BoutiqueService {
               let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NSError(domain: "Boutique", code: -1, userInfo: [NSLocalizedDescriptionKey: "shop fetch failed"])
         }
-        let types: [(String, Int)] = ((j["types"] as? [[String: Any]]) ?? []).compactMap {
+        let types: [(type: String, label: String, n: Int)] = ((j["types"] as? [[String: Any]]) ?? []).compactMap {
             guard let t = $0["type"] as? String else { return nil }
-            return (t, ($0["n"] as? Int) ?? 0)
+            return (type: t, label: ($0["label"] as? String) ?? t, n: ($0["n"] as? Int) ?? 0)
         }
         let products: [BoutiqueProduct] = ((j["products"] as? [[String: Any]]) ?? []).compactMap { p in
             guard let id = p["id"] as? String, let name = p["name"] as? String else { return nil }
@@ -81,7 +88,8 @@ enum BoutiqueService {
             if !posts.isEmpty { instagram = BoutiqueInstagram(handle: handle, posts: posts) }
         }
         return Page(boutique: (j["boutique"] as? String) ?? "Boutique",
-                    total: (j["total"] as? Int) ?? products.count, types: types, products: products,
+                    total: (j["total"] as? Int) ?? products.count, types: types,
+                    counted: j["total"] as? Int == j["countAll"] as? Int, products: products,
                     page: (j["page"] as? Int) ?? page, instagram: instagram)
     }
 }
@@ -95,7 +103,9 @@ struct BoutiqueSheet: View {
 
     @State private var boutique = ""
     @State private var total = 0
-    @State private var types: [(type: String, n: Int)] = []
+    @State private var everything = 0
+    @State private var types: [(type: String, label: String, n: Int)] = []
+    @State private var counted = true
     @State private var products: [BoutiqueProduct] = []
     @State private var selectedType: String?
     @State private var page = 1
@@ -112,7 +122,7 @@ struct BoutiqueSheet: View {
         VStack(spacing: 0) {
             Capsule().fill(Color.roomInkFaint.opacity(0.5)).frame(width: 40, height: 5).padding(.top, 10).padding(.bottom, 6)
             header
-            if !types.isEmpty { typeChips }
+            if !chips.isEmpty { typeChips }
             Divider().overlay(Color.roomHairline).padding(.top, 8)
             grid
         }
@@ -131,9 +141,9 @@ struct BoutiqueSheet: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Eyebrow("The boutique · St Barth")
+                Eyebrow(hasPhotos ? "The boutique · St Barth" : "St Barth")
                 Text(boutique.isEmpty ? fallbackName : boutique).font(.didot(28)).foregroundStyle(Color.roomInk)
-                if total > 0 { Text("\(total) pieces").font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint) }
+                if total > 0 { Text("\(total) \(hasPhotos ? "piece" : "item")\(total == 1 ? "" : "s")").font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint) }
             }
             Spacer()
             Button { onClose() } label: {
@@ -145,22 +155,25 @@ struct BoutiqueSheet: View {
         .padding(.horizontal, 20).padding(.bottom, 4)
     }
 
+    /// A section of one item filters nothing; one shop names 1,376 of them.
+    private var chips: [(type: String, label: String, n: Int)] { types.filter { $0.n > 1 } }
+
     private var typeChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip("All", n: total, active: selectedType == nil) { pick(nil) }
-                ForEach(types, id: \.type) { t in
-                    chip(t.type, n: t.n, active: selectedType == t.type) { pick(t.type) }
+                chip("All", n: everything, active: selectedType == nil) { pick(nil) }
+                ForEach(chips, id: \.type) { t in
+                    chip(t.label, n: counted ? t.n : nil, active: selectedType == t.type) { pick(t.type) }
                 }
             }
             .padding(.horizontal, 20).padding(.top, 10)
         }
     }
-    private func chip(_ label: String, n: Int, active: Bool, _ tap: @escaping () -> Void) -> some View {
+    private func chip(_ label: String, n: Int?, active: Bool, _ tap: @escaping () -> Void) -> some View {
         Button { Haptics.select(); tap() } label: {
             HStack(spacing: 5) {
                 Text(label).font(.avenir(12, .medium))
-                Text("\(n)").font(.avenir(9, .semibold)).foregroundStyle(active ? Color.roomBackground.opacity(0.7) : Color.roomInkFaint)
+                if let n { Text("\(n)").font(.avenir(9, .semibold)).foregroundStyle(active ? Color.roomBackground.opacity(0.7) : Color.roomInkFaint) }
             }
             .foregroundStyle(active ? Color.roomBackground : Color.roomInk)
             .padding(.horizontal, 12).padding(.vertical, 7)
@@ -170,21 +183,57 @@ struct BoutiqueSheet: View {
         .buttonStyle(.plain)
     }
 
+    /// The shelf's own sections (a menu's "Entrees", "Desserts"), in the order they first appear; rows without one come last.
+    private var sections: [String] {
+        let all = products.reduce(into: [String]()) { found, p in
+            if p.image == nil, !found.contains(p.type ?? "") { found.append(p.type ?? "") }
+        }
+        return all.filter { !$0.isEmpty } + all.filter { $0.isEmpty }
+    }
+    private func heading(_ section: String) -> String? {
+        if section.isEmpty { return sections.count > 1 ? "More" : nil }
+        return types.first { $0.type == section }?.label ?? section
+    }
+    private var hasPhotos: Bool { products.isEmpty || products.contains { $0.image != nil } }
+
+    private func opens<Face: View>(_ p: BoutiqueProduct, @ViewBuilder face: () -> Face) -> some View {
+        Button { Haptics.select(); detail = p } label: { face() }.buttonStyle(.plain)
+    }
+
     private var grid: some View {
         ScrollView {
             if let ig { igSection(ig) }
-            LazyVGrid(columns: cols, spacing: 18) {
-                ForEach(products) { p in
-                    Button { Haptics.select(); detail = p } label: { card(p) }.buttonStyle(.plain)
-                        .onAppear { if p.id == products.last?.id { Task { await load(reset: false) } } }
+            let pictured = products.filter { $0.image != nil }
+            if !pictured.isEmpty {
+                LazyVGrid(columns: cols, spacing: 18) {
+                    ForEach(pictured) { p in opens(p) { card(p) } }
+                }
+                .padding(20)
+            }
+            if !sections.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(sections, id: \.self) { section in
+                        if let title = heading(section) { Eyebrow(title).padding(.top, 20).accessibilityAddTraits(.isHeader) }
+                        ForEach(products.filter { $0.image == nil && ($0.type ?? "") == section }) { p in opens(p) { row(p) } }
+                    }
+                }
+                .padding(.horizontal, 20).padding(.bottom, 20)
+            }
+            // The end of the list is on screen: the next page.
+            LazyVStack {
+                if !products.isEmpty && !reachedEnd {
+                    Color.clear.frame(height: 1).id(products.count).onAppear { Task { await load(reset: false) } }
                 }
             }
-            .padding(20)
-            if loadFailed && products.isEmpty && !loading {
+            if products.isEmpty && !loading && reachedEnd {
+                Text("Nothing on this page right now.").font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
+                    .frame(maxWidth: .infinity, minHeight: 160)
+            }
+            if loadFailed && !loading {
                 VStack(spacing: 10) {
-                    Text("The boutique didn't answer.")
+                    Text(products.isEmpty ? "\(fallbackName) didn’t load." : "The rest didn’t load.")
                         .font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
-                    Button { Haptics.touch(); Task { await load(reset: true) } } label: {
+                    Button { Haptics.touch(); Task { await load(reset: products.isEmpty) } } label: {
                         Text("Try again").font(.avenir(13, .semibold)).foregroundStyle(Color.roomRed)
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }
@@ -238,26 +287,53 @@ struct BoutiqueSheet: View {
         }
     }
 
+    /// A dish or a piece the shop shows without a photo.
+    private func row(_ p: BoutiqueProduct) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(p.name).font(.avenir(15, .medium)).foregroundStyle(Color.roomInk)
+                Spacer(minLength: 0)
+                if let price = p.priceText { Text(price).font(.avenir(13, .semibold)).foregroundStyle(Color.roomInkSoft) }
+            }
+            if let d = p.description, !d.isEmpty {
+                Text(d).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).lineLimit(3)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .overlay(alignment: .bottom) { Divider().overlay(Color.roomHairline) }
+        .contentShape(Rectangle())
+    }
+
     private func pick(_ type: String?) {
         guard type != selectedType else { return }
         selectedType = type; products = []; page = 1; reachedEnd = false
         Task { await load(reset: true) }
     }
     private func load(reset: Bool) async {
-        guard !loading, reset || !reachedEnd else { return }
-        loading = true; defer { loading = false }
-        let next = reset ? 1 : page + 1
-        guard let result = try? await BoutiqueService.shop(orgId: orgId, page: next, type: selectedType) else {
-            // A blank grid must not be the failure state (audit blocker #10).
-            loadFailed = true
-            return
-        }
-        loadFailed = false
-        boutique = result.boutique; total = result.total
-        if types.isEmpty { types = result.types }
-        if reset { products = result.products; if let feed = result.instagram { ig = feed } } else { products += result.products }
-        page = next
-        if result.products.isEmpty { reachedEnd = true }
+        guard reset || (!loading && !reachedEnd) else { return }
+        let type = selectedType
+        loading = true; defer { if type == selectedType { loading = false } }
+        var next = reset ? 1 : page + 1
+        repeat {
+            let answer = try? await BoutiqueService.shop(orgId: orgId, page: next, type: type)
+            // Another section was picked while this one was on its way.
+            guard type == selectedType else { return }
+            guard let result = answer else {
+                // A blank grid must not be the failure state (audit blocker #10).
+                loadFailed = true
+                return
+            }
+            loadFailed = false
+            boutique = result.boutique; total = result.total
+            if type == nil { everything = result.total; counted = result.counted }
+            if types.isEmpty { types = result.types }
+            if next == 1 { products = result.products; if let feed = result.instagram { ig = feed } } else { products += result.products }
+            page = next; next += 1
+            if result.products.isEmpty { reachedEnd = true }
+            // Every page of a list adds rows to every section, so a list is read to its end before anyone scrolls.
+        } while !hasPhotos && !reachedEnd
     }
 }
 
@@ -284,14 +360,14 @@ struct BoutiqueProductDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ZStack {
-                    Color.white
-                    if let img = product.image, let u = URL(string: img) {
+                if let img = product.image, let u = URL(string: img) {
+                    ZStack {
+                        Color.white
                         CachedAsyncImage(url: u) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(Color.roomInkSoft) }
                     }
+                    .frame(height: 320).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline))
                 }
-                .frame(height: 320).clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline))
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(boutique.uppercased()).font(.avenir(10, .semibold)).kerning(1.2).foregroundStyle(Color.roomRed)
@@ -304,14 +380,16 @@ struct BoutiqueProductDetail: View {
                         }
                     }
                 }
+                .padding(.trailing, product.image == nil ? 52 : 0)   // clear of the close button
                 if let d = product.description, !d.isEmpty {
                     Text(d).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
                 }
                 if enquiring {
-                    InquiryForm(subjectKind: "product", subject: "\(boutique) — \(product.name)", slug: orgId, page: 0, context: item)
+                    InquiryForm(subjectKind: "product", subject: "\(boutique) — \(product.name)", slug: orgId, page: 0, context: item,
+                                label: product.image == nil ? "Your request" : "Size, colour, anything else")
                 } else {
                     Button { Haptics.select(); enquiring = true } label: {
-                        Text("Ask about this piece").font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
+                        Text(product.image == nil ? "Ask about this" : "Ask about this piece").font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
                             .frame(maxWidth: .infinity, minHeight: 50).background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
                     }
                     .buttonStyle(.plain)
@@ -394,11 +472,7 @@ struct IgFeedPager: View {
                 HStack(spacing: 14) {
                     Text("@\(feed.handle)").font(.avenir(10, .semibold))
                     if let d = post.dateText { Text(d).font(.avenir(10, .regular)) }
-                    if let link = post.permalink, let u = URL(string: link) {
-                        Link(destination: u) {
-                            Text("View on Instagram").font(.avenir(10, .semibold))
-                        }
-                    }
+                    if let link = post.permalink { PageLink("View on Instagram", link) }
                     Spacer()
                 }
                 .foregroundStyle(.white.opacity(0.75))
