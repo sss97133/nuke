@@ -310,14 +310,14 @@ struct GuidePlans: View {
                         else {
                             VStack(alignment:.leading,spacing:9) {
                                 Text(saved.title).font(.title2)
-                                Text(IslandDay.label(saved.day) + " · No longer listed. Check with the desk.")
+                                Text(IslandDay.label(saved.day) + " · No longer listed. Check with the venue before you go.")
                                 Button("Remove bookmark") { store.removeSaved(saved.id) }
                             }.padding(21)
                         }
                     }
                 }
                 if !store.saved.isEmpty {
-                    Text(requests.requests.isEmpty ? "Saving an idea doesn’t reserve a place." : "Check the inbox for replies to your requests.")
+                    Text(requests.requests.isEmpty ? "Saving an idea doesn’t reserve a place." : "Answers from the house appear under Requests.")
                         .font(.footnote).foregroundStyle(Color.roomInkSoft).padding(.horizontal,Edition.margin).padding(.bottom,14)
                 }
                 if let picks = store.planIdeas {

@@ -31,8 +31,8 @@ struct GuideDetail: View {
                     .environment(\.openURL,guideLinks(event))
             }
             else {
-                ContentUnavailableView("Listing changed",systemImage:"calendar.badge.exclamationmark",
-                                       description:Text("This date is no longer in the current selection. Check with the desk."))
+                ContentUnavailableView("No longer listed",systemImage:"calendar.badge.exclamationmark",
+                                       description:Text("This date is no longer in the guide. Check with the venue before you go."))
             }
         }.background(Color.roomBackground).navigationBarTitleDisplayMode(.inline)
             .navigationTitle(store.event(id).map { IslandDay.label($0.day,"EEE, d MMM") } ?? "Programme")
@@ -507,7 +507,7 @@ struct GuideDetail: View {
                             .onAppear { store.observe(.ask,event) }
                     } label: {
                         actionTitle("Ask","bubble.left")
-                    }.accessibilityLabel(event.programme.tickets == true ? "Ask about tickets":"Ask L’Officiel")
+                    }.accessibilityLabel(event.programme.tickets == true ? "Ask about tickets":"Ask the house")
                         .accessibilityIdentifier("event.ask")
                 }
             }.buttonStyle(.plain).foregroundStyle(Color.roomInk)
