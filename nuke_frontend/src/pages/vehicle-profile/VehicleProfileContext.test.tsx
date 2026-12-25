@@ -1087,6 +1087,13 @@ describe('the reread after a load', () => {
       comment_count: 3, last_bid_at: '2026-10-01T00:00:00Z', winner_name: 'someone', seller_username: 'someone' });
   });
 
+  it('keeps the counted comments when the listing carries no count of its own', async () => {
+    serve(() => [{ ...live, metadata: {} }]);
+    await render();
+    expect(current.auctionPulse).toMatchObject({ comment_count: 48 });
+    expect(requests.filter(r => endpoint(r, 'auction_comments', a) && r.method === 'HEAD')).toHaveLength(1);
+  });
+
   it('still rereads a running lot every minute', async () => {
     let row = live;
     serve(() => [row]);

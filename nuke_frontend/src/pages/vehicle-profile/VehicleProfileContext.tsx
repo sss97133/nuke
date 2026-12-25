@@ -825,6 +825,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     // The load that set this very pulse object has just read the listing: use its answers instead of asking
     // again. Any other pulse (a failed or partial load, a synced or live update) is read at once.
     const loaded = loadedPulseRef.current;
+    loadedPulseRef.current = null;
     refreshAuctionPulse(loaded?.pulse === auctionPulse ? loaded?.reads : undefined);
     const id = window.setInterval(() => {
       if (settled || document.visibilityState !== 'visible') return;
