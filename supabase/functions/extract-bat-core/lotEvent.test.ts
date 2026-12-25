@@ -15,9 +15,12 @@ Deno.test("the live writer's event on the monitor's car is the lot's event", asy
 Deno.test("the trailing-slash form on the same car is the same lot", async () => {
   assertEquals(await run([ev("slash", "owner", "18:00:00", { source_url: URL_ + "/" })]), "slash");
 });
-Deno.test("the first event wins, and one marked a duplicate only when it is the only one", async () => {
-  assertEquals(await run([ev("b", "owner", "18:37:22"), ev("a", "stub", "18:37:21")]), "a");
-  assertEquals(await run([ev("b", "owner", "18:37:22"), ev("a", "stub", "18:37:21", { duplicate_of: "b" })]), "b");
+Deno.test("a lot split earlier keeps the event the page reader already writes", async () => {
+  assertEquals(await run([ev("own", "owner", "18:37:22"), ev("older", "stub", "18:37:21"), ev("slash", "owner", "17:00:00", { source_url: URL_ + "/" })]), "own");
+});
+Deno.test("between other events the first one not marked a duplicate is used, a marked one only when alone", async () => {
+  assertEquals(await run([ev("b", "stub", "18:37:22", { source_url: URL_ + "/" }), ev("a", "stub", "18:37:21")]), "a");
+  assertEquals(await run([ev("b", "stub", "18:37:22", { source_url: URL_ + "/" }), ev("a", "stub", "18:37:21", { duplicate_of: "b" })]), "b");
   assertEquals(await run([ev("a", "stub", "18:37:21", { duplicate_of: "x" })]), "a");
 });
 Deno.test("another lot, an unrelated car, a deleted car and a car with another VIN are not used", async () => {

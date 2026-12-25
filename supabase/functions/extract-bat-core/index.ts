@@ -2824,7 +2824,8 @@ Deno.serve(async (req) => {
     }
 
     mark("org_link");
-    const lotMonitor = vehicleId ? await findBatHtmlRecoveryMonitor(supabase, urlCandidates, vehicleId) : null;
+    const lotMonitor = vehicleId
+      ? await findBatHtmlRecoveryMonitor(supabase, auction.parsed ? urlCandidates : [listingUrlCanonical], vehicleId) : null;
     // auction_events (multi-auction history per vehicle)
     if (vehicleId && !streamOwnsAuction) {
       const hasSale = Number.isFinite(essentials.sale_price) && (essentials.sale_price || 0) > 0;

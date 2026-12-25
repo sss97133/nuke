@@ -4,9 +4,9 @@ const slugOf = (url: unknown) => String(url ?? "").match(/bringatrailer\.com\/li
 const fullVin = (vin: unknown) => { const v = String(vin ?? "").trim().toUpperCase(); return v.length === 17 ? v : null; };
 
 /** The lot's one auction event, on the page's car or on the car its monitor or stub holds; null when there is none yet.
- * The live writer (ingest_bat_live_events) makes the event on the monitor's car before the page's VIN is known, and picks
- * by the same order. A car that is deleted or has another full VIN is not this lot's. A failed read throws: a guess here
- * would make the lot's second event. */
+ * The live writer (ingest_bat_live_events) makes the event on the monitor's car before the page's VIN is known. An event
+ * already on the page's car is kept first, so re-reading a lot that was split earlier moves nothing. A car that is deleted
+ * or has another full VIN is not this lot's. A failed read throws: a guess here would make the lot's second event. */
 // deno-lint-ignore no-explicit-any
 export async function findBatLotEvent(db: any, args: {
   url: string; vehicleId: string; vin: string | null; otherVehicleIds: (string | null | undefined)[];
@@ -27,7 +27,8 @@ export async function findBatLotEvent(db: any, args: {
   const { data, error } = await db.from("auction_events").select("id,vehicle_id,source_url,duplicate_of,created_at").in("vehicle_id", ids);
   if (error) throw new Error(`BaT lot event lookup failed: ${error.message}`);
   const events = ((data ?? []) as LotEvent[]).filter((e) => slugOf(e.source_url) === slug);
-  events.sort((a, b) => Number(!!a.duplicate_of) - Number(!!b.duplicate_of)
+  const rank = (e: LotEvent) => e.vehicle_id !== args.vehicleId ? 2 : e.source_url !== args.url ? 1 : 0;
+  events.sort((a, b) => rank(a) - rank(b) || Number(!!a.duplicate_of) - Number(!!b.duplicate_of)
     || Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id < b.id ? -1 : 1));
   return events[0] ?? null;
 }
