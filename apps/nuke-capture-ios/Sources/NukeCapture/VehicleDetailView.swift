@@ -545,6 +545,7 @@ struct VehicleDetailView: View {
     @State private var localFieldTrail: [VehicleFieldRoute] = []
     @State private var cohortTarget: CohortDrill?           // identity chip → its market cohort
     @State private var workLaborRoute: WorkLaborRoute?
+    @State private var workShown = false      // the page's work or labor section draws something for this viewer
     /// Where the car stands on the market (open lot, counts, estimate, seller): one read, drawn by the header's
     /// banner, the seller row and the record table.
     @State private var market = VehicleMarketRead()
@@ -1048,9 +1049,13 @@ struct VehicleDetailView: View {
                         // Work and labor are the owner's sections. Anyone else sees them only when the car has a work
                         // order or an appraised segment to show (owner, 2026-12-04: on a car for sale they were
                         // "hard to understand in the vehicle state").
+                        VStack(alignment: .leading, spacing: 0) {
                         VehicleWorkSection(vehicleId: vehicleId, ownerContext: isOwner, followsMarketState: true).id("work")
                         // The labor appraisal, segment by segment: the web profile's reader and words (one reader, two renderers).
                         VehicleLaborAppraisalSection(vehicleId: vehicleId, hideUnlessAppraised: !isOwner).id("labor")
+                        }
+                        // Both draw at no height when they have nothing for this viewer; the shortcut follows them.
+                        .onGeometryChange(for: Bool.self, of: { $0.size.height > 0 }) { workShown = $0 }
                         }
                         specTable.id("specs")
                         webCTA
@@ -1104,7 +1109,7 @@ struct VehicleDetailView: View {
                 CohortTerminalView(make: c.make, model: c.model, year: c.year)
             }
             .navigationDestination(item: $workLaborRoute) { route in
-                VehicleWorkLaborDetail(vehicleId: vehicleId, vehicleTitle: vehicle?.title,
+                VehicleWorkLaborDetail(vehicleId: vehicleId, vehicleTitle: vehicle?.title, isOwner: isOwner,
                                        accountAtOpen: route.accountAtOpen)
             }
             #if DEBUG
@@ -2372,13 +2377,15 @@ struct VehicleDetailView: View {
 
     /// Actions share one glass surface. Following, saving, discussion and sharing
     /// keep their own meaning and their existing writers/presenters.
-    private var workAndLaborShortcut: some View {
-        Button {
-            workLaborRoute = WorkLaborRoute(accountAtOpen: SupabaseService.currentUserId)
-        } label: {
-            Label("Work & labor", systemImage: "wrench.and.screwdriver")
+    @ViewBuilder private var workAndLaborShortcut: some View {
+        if isOwner || (lowerOpen && workShown) {
+            Button {
+                workLaborRoute = WorkLaborRoute(accountAtOpen: SupabaseService.currentUserId)
+            } label: {
+                Label("Work & labor", systemImage: "wrench.and.screwdriver")
+            }
+            .accessibilityIdentifier("vehicle.work-labor")
         }
-        .accessibilityIdentifier("vehicle.work-labor")
     }
 
     @ViewBuilder private var followButton: some View {
@@ -3015,6 +3022,7 @@ struct VehicleDetailView: View {
 private struct VehicleWorkLaborDetail: View {
     let vehicleId: String
     let vehicleTitle: String?
+    let isOwner: Bool
     // SwiftUI may rebuild a destination after account changes; keep the opening identity.
     @State private var accountAtOpen: String?
     @EnvironmentObject private var session: SessionStore
@@ -3023,9 +3031,10 @@ private struct VehicleWorkLaborDetail: View {
     @State private var hasAppeared = false
     @State private var selectedLaborSegment: String?
 
-    init(vehicleId: String, vehicleTitle: String?, accountAtOpen: String?) {
+    init(vehicleId: String, vehicleTitle: String?, isOwner: Bool, accountAtOpen: String?) {
         self.vehicleId = vehicleId
         self.vehicleTitle = vehicleTitle
+        self.isOwner = isOwner
         _accountAtOpen = State(initialValue: accountAtOpen)
     }
 
@@ -3047,8 +3056,10 @@ private struct VehicleWorkLaborDetail: View {
                             Text(title).font(.caption).foregroundStyle(.secondary)
                                 .padding(.horizontal, 16)
                         }
-                        VehicleWorkSection(vehicleId: vehicleId, requireAuthoritativeAccess: true)
-                        VehicleLaborAppraisalSection(vehicleId: vehicleId, showEmptyState: true) { segment in
+                        // As on the car's page: only the owner is told that a half has nothing in it.
+                        VehicleWorkSection(vehicleId: vehicleId, ownerContext: isOwner, requireAuthoritativeAccess: true,
+                                           followsMarketState: true)
+                        VehicleLaborAppraisalSection(vehicleId: vehicleId, showEmptyState: isOwner) { segment in
                             selectedLaborSegment = segment
                         }
                     }

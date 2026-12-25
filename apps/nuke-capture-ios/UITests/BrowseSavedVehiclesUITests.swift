@@ -281,11 +281,15 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
         XCTAssertTrue(menu.isHittable)
         menu.tap()
         XCTAssertTrue(app.buttons["vehicle.share"].waitForExistence(timeout: 5), "The restored native actions control must respond")
-        let work = try XCTUnwrap(app.buttons.matching(identifier: "vehicle.work-labor").allElementsBoundByIndex.first(where: \.isHittable))
-        work.tap()
-        let workBar = app.navigationBars["Work & labor"]
-        XCTAssertTrue(workBar.waitForExistence(timeout: 20))
-        workBar.buttons.firstMatch.tap()
+        // The icon is there only for a car with work or an appraisal this viewer can read.
+        if let work = app.buttons.matching(identifier: "vehicle.work-labor").allElementsBoundByIndex.first(where: \.isHittable) {
+            work.tap()
+            let workBar = app.navigationBars["Work & labor"]
+            XCTAssertTrue(workBar.waitForExistence(timeout: 20))
+            workBar.buttons.firstMatch.tap()
+        } else {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()   // closes the menu
+        }
         XCTAssertTrue(wait { done.exists && done.isHittable })
         done.tap()
         XCTAssertTrue(wait { app.buttons["debug.open-vehicle"].isHittable && !done.exists }, "Done must dismiss an actual presented profile")
@@ -314,13 +318,13 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
 
     func testProfileActionsKeepDistinctAccessibilityTargets() throws {
         let app = try openRealProfile()
-        let work = app.buttons["vehicle.work-labor"]
-        XCTAssertTrue(wait(35) { work.exists && work.isHittable })
-        XCTAssertEqual(app.buttons.matching(identifier: "vehicle.work-labor").count, 1)
+        let share = app.buttons["vehicle.share"]
+        XCTAssertTrue(wait(35) { share.exists && share.isHittable })
+        XCTAssertLessThanOrEqual(app.buttons.matching(identifier: "vehicle.work-labor").count, 1)
         XCTAssertEqual(app.buttons.matching(identifier: "vehicle.share").count, 1)
         XCTAssertEqual(app.buttons.matching(identifier: "vehicle.save").count, 1)
         XCTAssertEqual(app.buttons.matching(identifier: "vehicle.actions").count, 0, "A container identifier must not replace every action's identity")
-        XCTAssertGreaterThanOrEqual(work.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(share.frame.height, 44)
         XCTAssertGreaterThanOrEqual(app.buttons["vehicle.save"].frame.height, 44)
         attach(app, "profile-distinct-native-actions")
         app.buttons["vehicle.done"].tap()
