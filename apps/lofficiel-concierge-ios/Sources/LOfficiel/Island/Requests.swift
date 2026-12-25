@@ -34,7 +34,7 @@ enum RequestLadder {
         case "claimed": return "House in touch"
         case "closed": return "Closed"
         case "closed_no_stock": return "Closed — not available"
-        default: return steps.first { $0.key == status }?.label ?? status.replacingOccurrences(of: "_", with: " ")
+        default: return steps.first { $0.key == status }?.label ?? "With the house"
         }
     }
     /// Index on the ladder (claimed sits with connected).
@@ -217,6 +217,12 @@ final class RequestStore {
                 unclear[r.id] = "Saved on this phone, not sent. Too many requests in the last hour. Try again later."
             } else {
                 unclear[r.id] = "Saved on this phone. The house didn’t confirm it. Try again."
+                let kept = keep(r)
+                // The house can have it although the answer was lost on the way.
+                await refresh()
+                guard let known = requests.first(where: { $0.id == r.id }), known.status != "unsent" else { return kept }
+                unclear[r.id] = nil
+                return known
             }
             return keep(r)
         }
@@ -433,6 +439,7 @@ private struct RequestForm: View {
     }
 
     private func send() {
+        guard !sending else { return }
         sending = true
         var asked = ["unit": unitKey]
         if facts != .line {

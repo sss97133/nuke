@@ -74,6 +74,7 @@ struct InquiryForm: View {
     }
 
     private func send() {
+        guard canSend else { return }
         sending = true
         let note = String(line.prefix(600))
         var asked = ["slug": slug, "page": String(page), "unit": "\(subjectKind):\(subject)", "note": note]
