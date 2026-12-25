@@ -110,7 +110,7 @@ struct VesselYear: View {
     }
 }
 
-/// Asks the desk to check a yacht with its broker. Nothing is held or booked here.
+/// Asks the house to check a yacht with its broker. Nothing is held or booked here.
 struct VesselRequest: View {
     let vessel: IslandVessel
     @State private var from = Date.now.addingTimeInterval(7 * 86400)
@@ -134,7 +134,7 @@ struct VesselRequest: View {
                         .accessibilityIdentifier("yacht.request.status")
                     Text(asked.status == "unsent"
                          ? "Your request is saved on this phone. Try again from Requests."
-                         : "The desk has your request. Nothing is held until the broker confirms.")
+                         : "The house has your request. Nothing is held until the broker confirms.")
                 }
             } else {
                 Section {
@@ -144,7 +144,7 @@ struct VesselRequest: View {
                     TextField("Anything we should know?", text: $note, axis: .vertical).lineLimit(2...5)
                         .onChange(of: note) { note = String(note.prefix(600)) }
                 } footer: {
-                    Text(["The desk checks dates and price" + (vessel.charter_company.map { " with \($0)" } ?? " with the broker") + ".",
+                    Text(["The house checks dates and price" + (vessel.charter_company.map { " with \($0)" } ?? " with the broker") + ".",
                           vessel.weeklyRate.map { "Published rate: \($0) a week." }].compactMap { $0 }.joined(separator: " "))
                 }
                 Section {
