@@ -31,7 +31,7 @@ export interface UserProfileData {
   success_stories: any[];
   comments_of_note: any[];
   /** Lists that are empty because their read failed. The page says so instead of showing none. */
-  reads_failed: Array<'listings' | 'auction_wins'>;
+  reads_failed: Array<'listings' | 'bids' | 'auction_wins'>;
 }
 
 export interface SellerVehicleRecord {
@@ -204,7 +204,8 @@ export async function getUserProfileData(userId: string): Promise<UserProfileDat
     bids: batBids || [],
     comments: platformComments,
     auction_wins: auctionWins || [],
-    reads_failed: 'error' in auctionWinsRes && auctionWinsRes.error ? ['auction_wins'] : [],
+    reads_failed: [...('error' in batBidsRes && batBidsRes.error ? ['bids' as const] : []),
+      ...('error' in auctionWinsRes && auctionWinsRes.error ? ['auction_wins' as const] : [])],
     success_stories: [],
     comments_of_note: [],
   };

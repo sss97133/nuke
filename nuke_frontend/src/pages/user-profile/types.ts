@@ -65,7 +65,7 @@ export interface UserComprehensiveData {
   success_stories: any[];
   comments_of_note: any[];
   /** Lists that are empty because their read failed. */
-  reads_failed?: Array<'listings' | 'auction_wins'>;
+  reads_failed?: Array<'listings' | 'bids' | 'auction_wins'>;
 }
 
 export interface ContributionEvent {

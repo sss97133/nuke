@@ -100,9 +100,9 @@ describe('public source-account comments', () => {
     expect([profile?.reads_failed, profile?.listings, profile?.auction_wins]).toEqual([[], [], []]);
   });
 
-  it('names failed wins on a claimed account', async () => {
+  it('names failed bids and wins on a claimed account', async () => {
     fixture.identity.claimed_by_user_id = 'nuke-user'; fixture.eventErrorField = 'buyer_external_identity_id';
-    expect((await getPublicProfileByExternalIdentity('source-account'))?.reads_failed).toEqual(['auction_wins']);
+    expect((await getPublicProfileByExternalIdentity('source-account'))?.reads_failed).toEqual(['bids', 'auction_wins']);
   });
 
   it('retains the existing claimed-account route and its distinct Nuke comments', async () => {

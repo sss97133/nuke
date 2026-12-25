@@ -197,9 +197,10 @@ const UserHeader: React.FC = () => {
 // ---------------------------------------------------------------------------
 
 /** Says a list could not be read, so a missing count is not taken for none. Nothing when every read worked. */
-export const FailedReads: React.FC<{ failed?: Array<'listings' | 'auction_wins'> }> = ({ failed }) => {
+const FAILED_READ_LABEL = { listings: 'listing', bids: 'bid', auction_wins: 'auction-win' };
+export const FailedReads: React.FC<{ failed?: Array<keyof typeof FAILED_READ_LABEL> }> = ({ failed }) => {
   if (!failed?.length) return null;
-  const what = failed.map((f) => (f === 'listings' ? 'listing' : 'auction-win')).join(' and ');
+  const what = failed.map((f) => FAILED_READ_LABEL[f]).join(' and ');
   return <p role="status" className="up-header__meta">{what[0].toUpperCase() + what.slice(1)} records could not load. Totals are unknown.</p>;
 };
 
