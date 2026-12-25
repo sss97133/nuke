@@ -9,6 +9,9 @@ BEGIN
 END
 $$;
 CREATE SCHEMA island;
+-- as on Supabase: these roles get everything on a new view, and a view they could write through is refused
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+\ir ../migrations/20261014214500_view_write_guard.sql
 -- columns the two views, and the ones created beside them, read
 CREATE TABLE island.villa (id uuid PRIMARY KEY, villa_key text, canonical_name text, area text, bedrooms int2, lat numeric, lon numeric, legacy_property_id uuid);
 CREATE TABLE island.listing_villa (property_id uuid, villa_id uuid, superseded_by uuid);
@@ -48,6 +51,9 @@ END $$;
 DO $$
 DECLARE d date := (now() AT TIME ZONE 'America/St_Barthelemy')::date; k text;
 BEGIN
+  -- both views change together, or the map and the villa page disagree on tonight
+  ASSERT (SELECT count(DISTINCT xmin::text) = 1 FROM pg_rewrite WHERE ev_class IN ('public.v_island_pin'::regclass, 'public.v_unit_nights'::regclass)), 'the migration is not one transaction';
+
   -- the previous definition plus one branch, and nothing else
   ASSERT (SELECT count(*) = 2 FROM public.before_view WHERE def =
     regexp_replace(public.view_text(v), 'WHEN \((st\.as_of|max\(rd\.fetched_at\)) < \(now\(\) - ''60:00:00''::interval\)\) THEN ''unknown''::text ', '')
@@ -68,6 +74,10 @@ BEGIN
   -- when the calendar was last read is still there to say
   ASSERT (SELECT as_of FROM public.v_island_pin WHERE unit_id = 'f') = now() - interval '400 hours'
      AND (SELECT as_of FROM public.v_island_pin WHERE unit_id = 'h') IS NULL, 'the date of the reading';
+
+  ASSERT NOT EXISTS (SELECT FROM pg_class WHERE oid IN ('public.v_island_pin'::regclass, 'public.v_unit_nights'::regclass) AND reloptions IS NOT NULL), 'a view no longer runs as its owner';
+  ASSERT NOT EXISTS (SELECT FROM unnest('{anon,authenticated}'::text[]) r, unnest('{public.v_island_pin,public.v_unit_nights}'::text[]) v
+                      WHERE has_table_privilege(r, v, 'INSERT, UPDATE, DELETE, TRUNCATE') OR NOT has_table_privilege(r, v, 'SELECT')), 'the grants changed';
 END $$;
 SET LOCAL ROLE anon;
 DO $$ BEGIN
