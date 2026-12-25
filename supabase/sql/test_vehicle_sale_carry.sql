@@ -214,5 +214,16 @@ SELECT public.vehicle_sale_carry_tick(100, 0);
 SELECT pg_temp.ok('"VIN / Serial" and "VIN:" pages of another car are held', pg_temp.car(31) = '-|-|available' AND pg_temp.car(34) = '-|-|available'
   AND pg_temp.held(31) = 'held_lot_names_another_vin' AND pg_temp.held(34) = 'held_lot_names_another_vin');
 SELECT pg_temp.ok('the same pages of the car itself are written', pg_temp.car(32) = '69300|2024-05-18|sold' AND pg_temp.car(33) = '51000|2024-05-18|sold');
+\ir ../migrations/20261225083000_sale_carry_undated_listing.sql
+INSERT INTO vehicles (id, year, model, sale_status, is_for_sale) VALUES
+  (pg_temp.u(35), 1968, 'Mustang', 'not_sold', false), (pg_temp.u(36), 1968, 'Mustang', 'not_sold', false);
+SELECT pg_temp.sold(35, 35, '2025-10-15', 126500, 'mecum', 'https://house.example/lots/11/1968-ford-mustang'),
+       pg_temp.sold(36, 36, '2025-10-15', 126500, 'mecum', 'https://house.example/lots/12/1968-ford-mustang');
+INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, created_at) VALUES
+  (pg_temp.u(135), pg_temp.u(35), 'mecum', 'https://house.example/lots/13/1968-ford-mustang', 'live', now() - interval '60 days'),
+  (pg_temp.u(136), pg_temp.u(36), 'mecum', 'https://house.example/lots/14/1968-ford-mustang', 'live', now() - interval '2 days');
+SELECT public.vehicle_sale_carry_tick(100, 0);
+SELECT pg_temp.ok('an old lot with no date does not keep a sold car unsold', pg_temp.car(35) = '126500|2025-10-15|sold');
+SELECT pg_temp.ok('a lot loaded this month does', pg_temp.car(36) = '126500|2025-10-15|not_sold');
 SELECT pg_temp.ok('still closed to the public', NOT has_function_privilege('anon', 'public.vehicle_sale_carry_plan(uuid[])', 'EXECUTE'));
 \echo PASS
