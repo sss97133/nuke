@@ -12,7 +12,7 @@ $$;
 CREATE SCHEMA island;
 GRANT USAGE ON SCHEMA island TO service_role;
 -- columns public.v_island_place reads
-CREATE TABLE public.organizations (id uuid PRIMARY KEY, business_name text, phone text, address text, city text, website text,
+CREATE TABLE public.organizations (id uuid PRIMARY KEY, business_name text, phone text, address text, city text, website text, source_url text,
   latitude numeric, longitude numeric, metadata jsonb NOT NULL DEFAULT '{}', created_at timestamptz NOT NULL DEFAULT '2026-07-04');
 CREATE TABLE public.concierge_supply_stbarth (org_id uuid, name text, city text, subcategory text, website text, instagram text, lead_image text);
 
@@ -25,9 +25,13 @@ INSERT INTO public.organizations (id, business_name, phone, address, city, websi
   ('c290d572-96bb-412a-8285-77f065e70367', 'FIRST NUMBER', '06 91 00 01 03', NULL, 'Gustavia', 'https://first.test', 17.9, -62.85,
    '{"description": "The best!", "description_source": "https://first.test/about", "description_at": "2026-07-03T00:00:59+00:00"}'),
   ('6da5bad4-5459-48f7-a7c3-eead7703f381', 'SECOND NUMBER', '06 91 00 01 04 / 05 90 70 01 05', NULL, 'Gustavia', 'https://second.test', 17.9, -62.85, '{}'),
-  ('bffbd280-7a54-4fed-a83c-68fd628e555d', 'NEITHER NUMBER', '05 90 27 01 06', NULL, 'Gustavia', 'https://neither.test', 17.9, -62.85, '{}');
+  ('bffbd280-7a54-4fed-a83c-68fd628e555d', 'NEITHER NUMBER', '05 90 27 01 06', NULL, 'Gustavia', 'https://neither.test', 17.9, -62.85, '{}'),
+  ('480ee528-015d-4185-ab87-ba8f9a46cc05', 'DIRECTORY NUMBER', '05 90 27 01 07', NULL, 'Gustavia', NULL, 17.9, -62.85, '{}'),
+  ('1c44cb21-1f75-48b3-94d5-660e2ca3ea40', 'ADDRESS LEFT', '05 90 27 01 08', 'Rue Quittée', 'Gustavia', NULL, 17.9, -62.85, '{}');
+UPDATE public.organizations SET source_url = 'https://directory.test/list' WHERE business_name = 'DIRECTORY NUMBER';
 INSERT INTO public.concierge_supply_stbarth (org_id, name, city, subcategory, website)
-SELECT id, business_name, city, 'restaurants', website FROM public.organizations WHERE business_name LIKE '% NUMBER' OR business_name = 'OLD NAME';
+SELECT id, business_name, city, 'restaurants', website FROM public.organizations
+ WHERE business_name LIKE '% NUMBER' OR business_name IN ('OLD NAME', 'ADDRESS LEFT');
 
 \ir ../migrations/20261224235317_island_place_directory.sql
 CREATE TABLE public.old_columns AS
@@ -41,6 +45,9 @@ CREATE FUNCTION pg_temp.place(n int, phone text, address text, city text DEFAULT
           '{"scraped_at": "2026-01-30T14:03:17.827Z"}');
   INSERT INTO public.concierge_supply_stbarth (org_id, name, city, subcategory)
   VALUES (('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'PLACE ' || n, city, 'vetements-et-accessoires');
+$$;
+CREATE FUNCTION pg_temp.vouch(n text) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO island.place_phone_check SELECT id, phone, 1, 'https://place.test', '2026-12-25' FROM public.organizations WHERE business_name = n;
 $$;
 CREATE FUNCTION pg_temp.shown(n text) RETURNS public.v_island_place LANGUAGE sql AS $$ SELECT * FROM public.v_island_place WHERE name = n $$;
 CREATE FUNCTION pg_temp.phone(n int) RETURNS text LANGUAGE sql AS $$ SELECT (pg_temp.shown('PLACE ' || n)).phone $$;
@@ -58,34 +65,40 @@ BEGIN
            WHERE attrelid = 'public.v_island_place'::regclass AND attnum > 11)
          = ARRAY['phone text', 'address text', 'about text', 'contact_read_on date'], 'the new columns';
 
-  -- phone: a landline of this island in E.164, whichever way it was typed
+  -- phone: a checked landline in E.164, whichever way it was typed
   PERFORM pg_temp.place(1, '05 90 27 00 01', 'Rue du Test, Gustavia'), pg_temp.place(2, '+590 590 27 00 02', NULL);
+  PERFORM pg_temp.vouch('PLACE 1'), pg_temp.vouch('PLACE 2');
   ASSERT pg_temp.phone(1) = '+590590270001' AND pg_temp.phone(2) = '+590590270002', 'landline';
   -- not shown: a mainland number, a mobile, an 87 number, half a number, another island's landline
   PERFORM pg_temp.place(3, '+33 1 99 00 00 03', NULL), pg_temp.place(4, '06 91 00 00 04', NULL),
           pg_temp.place(5, '05 90 87 00 00', NULL), pg_temp.place(6, '05 90 27', NULL), pg_temp.place(9, '05 90 70 00 09', NULL);
   ASSERT num_nulls(pg_temp.phone(3), pg_temp.phone(4), pg_temp.phone(5), pg_temp.phone(6), pg_temp.phone(9)) = 5,
          'a number nobody vouches for is shown';
+  -- a page doesn't make a mainland number or half a number an island line
+  PERFORM pg_temp.vouch('PLACE 3'), pg_temp.vouch('PLACE 6');
+  ASSERT num_nulls(pg_temp.phone(3), pg_temp.phone(6)) = 2, 'a number that is not an island line is shown';
   -- a mobile or an 87 number its own page prints is shown
-  INSERT INTO island.place_phone_check SELECT id, phone, 1, 'https://place.test', '2026-12-25' FROM public.organizations
-   WHERE business_name IN ('PLACE 4', 'PLACE 5');
+  PERFORM pg_temp.vouch('PLACE 4'), pg_temp.vouch('PLACE 5');
   ASSERT pg_temp.phone(4) = '+590691000004' AND pg_temp.phone(5) = '+590590870000', 'checked number';
-  -- one number for two places is nobody's, checked or not
+  -- one number for two places is nobody's, whether one of them is checked or both
   PERFORM pg_temp.place(7, '05 90 27 00 07', NULL), pg_temp.place(8, '0590.27.00.07 / 05 90 27 00 08', NULL);
-  INSERT INTO island.place_phone_check SELECT id, phone, 1, 'https://place.test', '2026-12-25' FROM public.organizations WHERE business_name = 'PLACE 7';
+  PERFORM pg_temp.vouch('PLACE 7');
+  ASSERT pg_temp.phone(7) IS NULL, 'a number an unchecked place holds too is shown';
+  PERFORM pg_temp.vouch('PLACE 8');
   ASSERT num_nulls(pg_temp.phone(7), pg_temp.phone(8)) = 2, 'a shared number is shown';
   -- a corrected number is judged again
   UPDATE public.organizations SET phone = '06 91 00 00 09' WHERE business_name = 'PLACE 4';
   ASSERT pg_temp.phone(4) IS NULL, 'a check outlived the number it judged';
 
-  -- the checks the migration lands, and what they show
-  ASSERT (SELECT array_agg(own_no ORDER BY own_no) FROM island.place_phone_check WHERE source_url LIKE 'https://%.test' AND org_id::text NOT LIKE '0000%')
-         = '{0,1,2}', 'checks landed for places named in the migration';
+  -- the checks the migration lands, each with its page, and what they show
+  ASSERT (SELECT array_agg(own_no || ' ' || split_part(source_url, '/', 3) ORDER BY source_url) FROM island.place_phone_check WHERE org_id::text NOT LIKE '0000%')
+         = '{1 directory.test,1 first.test,0 neither.test,2 second.test,1 www.access.sb}', 'checks landed for places named in the migration';
   r := pg_temp.shown('FIRST NUMBER');
   ASSERT r.phone = '+590691000103' AND r.contact_read_on = '2026-12-25', 'own site prints the first number';
   ASSERT (pg_temp.shown('SECOND NUMBER')).phone = '+590590700105', 'own site prints the second number';
   r := pg_temp.shown('NEITHER NUMBER');
   ASSERT r.phone IS NULL AND r.contact_read_on IS NULL, 'own site prints another number';
+  ASSERT (pg_temp.shown('DIRECTORY NUMBER')).phone = '+590590270107', 'the directory prints it';
 
   -- address
   PERFORM pg_temp.place(20, NULL, 'Carré d&#039;Or, rue du Test , Gustavia'), pg_temp.place(21, NULL, 'Rue du Test, B.P. 471, Gustavia'),
@@ -97,12 +110,13 @@ BEGIN
   ASSERT num_nulls(pg_temp.address(22), pg_temp.address(23), pg_temp.address(24), pg_temp.address(25)) = 4,
          'a post box, an e-mail or the bare area is shown as an address';
   ASSERT pg_temp.address(26) = 'Rue du Test', 'a place without an area lost its address';
+  PERFORM pg_temp.vouch('BAR ONE');
   r := pg_temp.shown('Sand Bar at Eden Rock');
   ASSERT r.address = 'Baie de St Jean, St Jean' AND r.phone = '+590590270102', 'a bar is at its hotel''s address, with its own number';
 
   -- the day it was read: the check, else the directory, else the day the row came in
   ASSERT (pg_temp.shown('PLACE 5')).contact_read_on = '2026-12-25', 'day of the check';
-  ASSERT (pg_temp.shown('PLACE 1')).contact_read_on = '2026-01-30' AND (pg_temp.shown('PLACE 20')).contact_read_on = '2026-01-30', 'day of the directory';
+  ASSERT (pg_temp.shown('PLACE 20')).contact_read_on = '2026-01-30', 'day of the directory';
   ASSERT (pg_temp.shown('Eden Rock')).contact_read_on = '2026-07-04', 'day the row came in';
   ASSERT (pg_temp.shown('PLACE 3')).contact_read_on IS NULL, 'a date with nothing to date';
 
@@ -116,6 +130,35 @@ BEGIN
     RAISE EXCEPTION 'a line longer than 200 characters landed';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
+END $$;
+
+-- no page, no number, whatever its first digits
+DO $$ BEGIN
+  PERFORM pg_temp.place(30, '05 90 27 00 30', NULL);
+  ASSERT pg_temp.phone(30) IS NULL, 'a landline nobody checked is shown';
+END $$;
+
+-- typed another way, a hidden number stays hidden
+DO $$ BEGIN
+  UPDATE public.organizations SET phone = '0590.27.01.06' WHERE business_name = 'NEITHER NUMBER';
+  ASSERT (pg_temp.shown('NEITHER NUMBER')).phone IS NULL, 'a hidden number came back';
+END $$;
+
+-- one badly written day doesn't take the list down
+DO $$ BEGIN
+  PERFORM pg_temp.place(31, NULL, 'Rue du Test');
+  UPDATE public.organizations SET metadata = '{"scraped_at": "unknown"}' WHERE business_name = 'PLACE 31';
+  ASSERT (pg_temp.shown('PLACE 31')).contact_read_on = '2026-07-04', 'day the row came in, for a day nobody can read';
+END $$;
+
+-- an address the place has left stays hidden, whatever happens to its number, until organizations holds another
+DO $$ BEGIN
+  ASSERT (pg_temp.shown('ADDRESS LEFT')).address IS NULL, 'an address the place has left is shown';
+  ASSERT (pg_temp.shown('ADDRESS LEFT')).phone = '+590590270108', 'its number went with the address';
+  UPDATE public.organizations SET phone = '05 90 27 01 09' WHERE business_name = 'ADDRESS LEFT';
+  ASSERT (pg_temp.shown('ADDRESS LEFT')).address IS NULL, 'a new number brought the old address back';
+  UPDATE public.organizations SET address = 'Rue du Test' WHERE business_name = 'ADDRESS LEFT';
+  ASSERT (pg_temp.shown('ADDRESS LEFT')).address = 'Rue du Test', 'a corrected address stays hidden';
 END $$;
 
 -- a phone reads the view, not the tables behind it, and writes nothing
