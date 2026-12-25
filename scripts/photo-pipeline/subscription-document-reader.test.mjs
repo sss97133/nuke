@@ -61,7 +61,7 @@ async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extra
       if (path.startsWith('/rest/v1/image_stage_receipts')) { calls.queries.push(path); return recentFails ? json(500, { code: 'XX000' }) : json(200, recent.map((n) => ({ observed_at: new Date().toISOString(), vehicle_images: frame(n) }))); }
       if (path.startsWith('/rest/v1/vehicle_images') && path.includes('&id=in.(')) {
         calls.queries.push(path);
-        return json(200, path.match(/&id=in\.\(([^)]*)\)/)[1].split(',').map(frame));
+        return json(200, path.split('&id=in.(')[1].split(')')[0].split(',').map(frame));
       }
       if (path.startsWith('/rest/v1/vehicle_images')) {
         calls.queries.push(path);
