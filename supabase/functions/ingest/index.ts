@@ -45,7 +45,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { vicariListingId } from "../_shared/vicariParser.ts";
 import { prepareGatewayCapture, landGatewayCapture, type GatewayCapture } from "./gateway.ts";
 import { gatewayListing } from "../_shared/gatewayParser.ts";
-import { dealerListing, dealerHost } from "../_shared/dealerParser.ts";
+import { dealerListing, dealerHost, isNativeDealer, loadSchemaOrgDealers } from "../_shared/dealerParser.ts";
 import { prepareDealerCapture, landDealerCapture, dealerIdentityConflict, type DealerCapture } from "./dealer.ts";
 import { mccormickTarget } from "../_shared/mccormickParser.ts";
 import { ingestMcCormick } from "./mccormick.ts";
@@ -955,7 +955,7 @@ async function tryAutoEnrich(url: string, platform: string, ccPin?: CcSnapshotPi
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceKey = projectSecretKey()!;
 
-  if (platform === "gr_auto_gallery" || platform === "streetside_classics") {
+  if (isNativeDealer(platform)) {
     try {
       const capture = await prepareDealerCapture(supabaseAdmin, url);
       return { ok: true, data: { ...capture.fields, listing_url: capture.fields.url, dealer_capture: capture } };
@@ -1345,7 +1345,9 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     const identityUncertain = false;
 
     if (input.url) {
-      const source = detectSource(input.url);
+      let source = detectSource(input.url);
+      // Registered schema.org dealers live in listing_feeds rows; read them only for a URL no fixed pattern claims.
+      if (source.platform === "unknown") { await loadSchemaOrgDealers(supabaseAdmin); source = detectSource(input.url); }
       platform = source.platform;
       externalId = source.externalId;
       const nativeDealerHost = dealerHost(input.url);
@@ -1474,9 +1476,9 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     let gatewayCapture: GatewayCapture | undefined;
     let gatewayReceipt: Record<string, unknown> | undefined;
 
-    if (listingUrl && (["vicari", "mccormicks", "collecting_cars"].includes(platform) || (platform === "gr_auto_gallery" || platform === "streetside_classics") || platform === "gateway_classics" || (input.enrich !== false && !input.description))) {
+    if (listingUrl && (["vicari", "mccormicks", "collecting_cars"].includes(platform) || isNativeDealer(platform) || platform === "gateway_classics" || (input.enrich !== false && !input.description))) {
       const enrichResult = await tryAutoEnrich(listingUrl, platform, ccPin);
-      if (["gr_auto_gallery", "streetside_classics", "gateway_classics"].includes(platform) && !enrichResult.ok) return { status: "rejected", reason: `enrichment_failed: ${enrichResult.error}`, source: platform };
+      if ((isNativeDealer(platform) || platform === "gateway_classics") && !enrichResult.ok) return { status: "rejected", reason: `enrichment_failed: ${enrichResult.error}`, source: platform };
       if (enrichResult.ok) {
         enrichmentSucceeded = true;
         const enriched = enrichResult.data;

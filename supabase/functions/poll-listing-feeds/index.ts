@@ -27,6 +27,7 @@
  *     (last_error / error_count) -- a silent 0 is a lie.
  */
 
+import { SCHEMA_ORG_DEALER_PARSER, SCHEMA_ORG_DEALER_STRATEGY, schemaOrgDealerFromFeed } from "../_shared/dealerParser.ts";
 import { runCraigslistCards } from "./cards.ts";
 import { cardPriority, readCardHints, type CardPriority } from "./cardPriority.ts";
 import { countPreferred, orderByTaste, readUrlTaste, type TasteSummary } from "./taste.ts";
@@ -625,7 +626,9 @@ async function pollFirecrawlHtmlFeed(
   let htmlForCards: string | null = null;
   let blockNote = "";
   let confirmedEmptySearch = false;
-  const nativeDealer = ["gr_auto_gallery", "streetside_classics"].includes(feed.source_slug);
+  const schemaOrgDealer = feed.search_criteria?.fetch_strategy === SCHEMA_ORG_DEALER_STRATEGY ? schemaOrgDealerFromFeed(feed) : null;
+  const nativeDealer = ["gr_auto_gallery", "streetside_classics"].includes(feed.source_slug) || schemaOrgDealer !== null;
+  const dealerParserVersion = schemaOrgDealer ? SCHEMA_ORG_DEALER_PARSER : "dealer_microdata_v2";
   const nativeCc = feed.source_slug === "collecting-cars";
   const ccHistory = nativeCc && feed.search_criteria?.fetch_strategy === "collecting_cars_history";
   let historyPage: Awaited<ReturnType<typeof prepareCollectingCarsHistory>> | null = null;
@@ -659,9 +662,11 @@ async function pollFirecrawlHtmlFeed(
         confirmedEmptySearch = retained.receipt.complete;
       }
     } catch (error) { return await failFeed(error instanceof Error ? error.message : String(error)); }
-  } else if (feed.source_slug === "gr_auto_gallery" || feed.source_slug === "streetside_classics") {
+  } else if (feed.search_criteria?.fetch_strategy === SCHEMA_ORG_DEALER_STRATEGY && !schemaOrgDealer) {
+    return await failFeed("config_error: dealer_schema_org needs host, observation_source_slug and a listing_url_regex with a capture group");
+  } else if (nativeDealer) {
     const [source, capability] = await Promise.all([
-      supabase.from("observation_sources").select("id,species,supported_observations").eq("slug", feed.source_slug.replaceAll("_", "-")).maybeSingle(),
+      supabase.from("observation_sources").select("id,species,supported_observations").eq("slug", schemaOrgDealer?.slug ?? feed.source_slug.replaceAll("_", "-")).maybeSingle(),
       supabase.functions.invoke("ingest", { method: "GET" }),
     ]);
     if (source.error || source.data?.species !== "dealer" || !source.data.supported_observations?.includes("listing")) return await failFeed("blocked: dealer source not registered");
@@ -673,7 +678,7 @@ async function pollFirecrawlHtmlFeed(
     if (!page.html || page.error || page.archiveError || page.statusCode !== 200 || !page.snapshotId
       || isAwsWafChallengeHtml(page.html) || isGarbageHtml(page.html, feed.source_slug)) return await failFeed("blocked: dealer public inventory unavailable");
     urls = extractListingUrlsByRegex(page.html, null, feed.search_criteria?.listing_url_regex ?? "(?!)",
-      feed.search_criteria?.listing_url_prefix ?? null, feed.source_slug);
+      feed.search_criteria?.listing_url_prefix ?? (schemaOrgDealer ? `https://${schemaOrgDealer.host}/` : null), feed.source_slug);
   } else if (feed.source_slug === "gateway_classics") {
     try {
       const capture = await readGatewayBrowserCapture(supabase, feed.feed_url, true, feed.poll_interval_minutes * 60);
@@ -940,13 +945,13 @@ async function pollFirecrawlHtmlFeed(
     for (const url of urls) {
       const raw = nativeLedger.get(url), receipt = raw?.dealer_receipt, o = admitted.get(receipt?.observation_id);
       const clock = Date.parse(o?.observed_at ?? "");
-      const valid = o && o.is_superseded === false && o.vehicle_id === ledgerRows.get(url)?.vehicle_id && o.source_id === nativeSourceId && o.source_url === url && o.extraction_method === "dealer_microdata_v2"
+      const valid = o && o.is_superseded === false && o.vehicle_id === ledgerRows.get(url)?.vehicle_id && o.source_id === nativeSourceId && o.source_url === url && o.extraction_method === dealerParserVersion
         && o.raw_source_ref === `listing_page_snapshots:${receipt.snapshot_id}` && Number.isFinite(clock) && clock <= Date.now();
       const fresh = valid && Date.now() - clock < feed.poll_interval_minutes * 60_000;
       if (valid) proved.set(url, clock);
       if (fresh) onVehicles.add(url);
       const prior = ledgerRows.get(url);
-      if (!fresh && (prior?.status === "complete" || (prior?.status === "skipped" && raw?.dealer_native_version !== "dealer_microdata_v2"))) ledgerRows.delete(url);
+      if (!fresh && (prior?.status === "complete" || (prior?.status === "skipped" && raw?.dealer_native_version !== dealerParserVersion))) ledgerRows.delete(url);
     }
     // Missing canonical evidence first, then oldest source reads. Existing failed
     // backoff and terminal native rejections remain with the ordinary planner.
@@ -1044,7 +1049,7 @@ async function pollFirecrawlHtmlFeed(
       const captureFields = captureLedgerFields(w.ingest);
       if (nativeDealer) {
         write.row.raw_data = { ...((write.row.raw_data as Record<string, unknown> | undefined) ?? {}),
-          dealer_native_version: "dealer_microdata_v2", ...(w.ingest.dealer_receipt ? { dealer_receipt: w.ingest.dealer_receipt } : {}) };
+          dealer_native_version: dealerParserVersion, ...(w.ingest.dealer_receipt ? { dealer_receipt: w.ingest.dealer_receipt } : {}) };
       }
       if (nativeCc) {
         if (write.status === "skipped" && w.ingest.collecting_cars_noncar) {
@@ -1517,7 +1522,7 @@ Deno.serve(async (req) => {
       }
 
       if (
-        ["firecrawl_html", "rss_direct_ingest", "mecum_public_index"].includes(
+        ["firecrawl_html", "rss_direct_ingest", "mecum_public_index", SCHEMA_ORG_DEALER_STRATEGY].includes(
           feed.search_criteria?.fetch_strategy
         ) || (feed.source_slug === "collecting-cars" && feed.search_criteria?.fetch_strategy === "collecting_cars_history")
       ) {

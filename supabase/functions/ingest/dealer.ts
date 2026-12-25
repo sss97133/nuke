@@ -1,5 +1,5 @@
 import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
-import { dealerListing, parseDealerListing, DEALERS, DEALER_PARSER } from "../_shared/dealerParser.ts";
+import { dealerListing, parseDealerListing, dealerConfig } from "../_shared/dealerParser.ts";
 import { intakeThrottle } from "../poll-listing-feeds/ledger.ts";
 import { landClassifiedListing } from "./classifiedEvent.ts";
 import { normalizeVehicleFields } from "../_shared/normalizeVehicle.ts";
@@ -16,10 +16,10 @@ export interface DealerCapture {
   hash: string; visit_run_id?: string | null; acquisition: "retained_direct" | "public_direct"; fields: ReturnType<typeof parseDealerListing>;
 }
 export async function prepareDealerCapture(db: any, url: string, fetchPage = archiveFetch, readPage = readArchivedPage): Promise<DealerCapture> {
-  const listing = dealerListing(url);
-  if (!listing) throw Error("dealer_listing_url_invalid");
+  const listing = dealerListing(url), cfg = listing && dealerConfig(listing.platform);
+  if (!listing || !cfg) throw Error("dealer_listing_url_invalid");
   const [source, feed, config] = await Promise.all([
-    db.from("observation_sources").select("id,species,supported_observations").eq("slug", DEALERS[listing.platform].slug).maybeSingle(),
+    db.from("observation_sources").select("id,species,supported_observations").eq("slug", cfg.slug).maybeSingle(),
     db.from("listing_feeds").select("enabled,poll_interval_minutes").eq("source_slug", listing.platform).single(),
     db.from("platform_config").select("config_value").eq("config_key", "source_intake").maybeSingle(),
   ]);
@@ -84,10 +84,11 @@ export async function prepareDealerCapture(db: any, url: string, fetchPage = arc
 }
 
 export async function landDealerCapture(db: any, capture: DealerCapture, vehicleId: string) {
-  const f = capture.fields, { price: _asking, ...fields } = f;
-  const payload = { source_slug: DEALERS[f.platform].slug, vehicle_id: vehicleId, kind: "listing", source_url: f.url,
-    source_identifier: `${DEALER_PARSER}:${capture.snapshot_id}:${capture.observed_at}`, observed_at: capture.observed_at,
-    raw_source_ref: `listing_page_snapshots:${capture.snapshot_id}`, extraction_method: DEALER_PARSER, defer_analysis: true,
+  const f = capture.fields, { price: _asking, ...fields } = f, cfg = dealerConfig(f.platform);
+  if (!cfg) throw Error("dealer_listing_url_invalid");
+  const payload = { source_slug: cfg.slug, vehicle_id: vehicleId, kind: "listing", source_url: f.url,
+    source_identifier: `${cfg.parser}:${capture.snapshot_id}:${capture.observed_at}`, observed_at: capture.observed_at,
+    raw_source_ref: `listing_page_snapshots:${capture.snapshot_id}`, extraction_method: cfg.parser, defer_analysis: true,
     content_text: f.description ?? `${f.year} ${f.make} ${f.model}`,
     structured_data: { ...fields, asking_price: f.price, source_claims_only: true, source_event_time_status: "unknown",
       factory_configuration_status: "unknown", current_configuration_status: "unknown" },
