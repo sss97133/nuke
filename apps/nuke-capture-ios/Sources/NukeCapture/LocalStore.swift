@@ -740,13 +740,6 @@ final class LocalStore {
             try AlbumCatalogParts.createTables(db)
             // While a long backlog is sent, the event it is being brought to (see nextNativeAlbumCapture).
             try db.alter(table: "native_album_account_cursor") { t in t.add(column: "targetRowId", .integer) }
-            // The server compares this id as lowercase text, so an uppercase one is refused at an album's second
-            // capture. Only an installation that has never sent may change: the id is part of every sent request.
-            try db.execute(sql: """
-                UPDATE native_album_installation SET id=lower(id)
-                WHERE NOT EXISTS (SELECT 1 FROM native_album_account_cursor)
-                  AND NOT EXISTS (SELECT 1 FROM native_album_sync_receipt)
-                """)
         }
         return m
     }

@@ -213,22 +213,4 @@ final class AlbumCatalogPartsTests: XCTestCase {
         XCTAssertFalse(two[0].payloadJSON.contains(one[0].requestId))
         XCTAssertEqual(try names(send(store, "one")), ["Name 40"])
     }
-
-    func testOnlyAnInstallationThatNeverSentGetsALowercaseId() throws {
-        let fresh = try DatabaseQueue(); _ = try LocalStore(databaseQueue: fresh)
-        let id = try XCTUnwrap(fresh.read { try String.fetchOne($0, sql: "SELECT id FROM native_album_installation") })
-        XCTAssertEqual(id, id.lowercased())
-        // The same file as it was at v11, after its first capture.
-        let used = try DatabaseQueue(); _ = try LocalStore(databaseQueue: used)
-        try used.write { try $0.execute(sql: """
-            DROP TABLE photo_album_catalog_part; DROP TABLE photo_album_catalog_manifest;
-            ALTER TABLE native_album_account_cursor DROP COLUMN targetRowId;
-            DELETE FROM grdb_migrations WHERE identifier='v12_album_catalog_parts';
-            UPDATE native_album_installation SET id=upper(id);
-            INSERT INTO native_album_account_cursor(userId,catalogRowId) VALUES ('u',1);
-            """) }
-        _ = try LocalStore(databaseQueue: used)
-        let kept = try XCTUnwrap(used.read { try String.fetchOne($0, sql: "SELECT id FROM native_album_installation") })
-        XCTAssertEqual(kept, kept.uppercased())
-    }
 }
