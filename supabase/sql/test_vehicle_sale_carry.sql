@@ -1,5 +1,5 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_vehicle_sale_carry -f this-file.sql
--- Contract for 20261225020000_carry_latest_sale_to_vehicle.sql, through the live sale writer and sale-price guard:
+-- Contract for 20261225020000_carry_latest_sale_to_vehicle.sql and 20261225031500_sale_carry_older_corrections.sql, through the live sale writer and guard:
 -- the newest sold lot reaches the car from any house, any listing and a merge; an ambiguous one is held with its reason;
 -- a car for sale or relisted keeps its status; a refused car never stops the others; a second run changes nothing.
 \set ON_ERROR_STOP on
@@ -149,4 +149,28 @@ SELECT pg_temp.ok('closed to the public', NOT has_function_privilege('anon', 'pu
   AND NOT has_table_privilege('anon', 'public.vehicle_sale_carry_held', 'SELECT'));
 \ir ../migrations/20261225020000_carry_latest_sale_to_vehicle.sql
 SELECT pg_temp.ok('applies twice', (SELECT count(*) = 1 FROM vehicle_sale_carry_cursor));
+
+-- 20261225031500: a correction dated before the sale does not block it; January 1 from the one importer is not a day
+INSERT INTO vehicles (id, year, sale_price, sale_date, sale_status, is_for_sale) VALUES
+  (pg_temp.u(21), 1991, 31250, '2018-08-10', 'sold', false),   -- another house's 2018 page replaced the 2024 price
+  (pg_temp.u(22), 1970, NULL, '2020-01-09', 'not_sold', false), -- same, by run date
+  (pg_temp.u(23), 1993, NULL, NULL, NULL, false),               -- the correction read this sale's own page
+  (pg_temp.u(24), 1935, NULL, NULL, 'available', false);       -- January 1
+SELECT pg_temp.sold(21, 21, '2024-01-15', 71500), pg_temp.sold(22, 22, '2025-04-24', 72600), pg_temp.sold(23, 23, '2023-04-24', 55000),
+       pg_temp.sold(24, 24, '1999-01-01', 14256, 'barrett-jackson');
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_price","original":"71500","corrected":"31250","asserted_by":"a","source":{"latest_auction_end_at":"2018-08-10T17:38:03Z"}}]}' WHERE id = pg_temp.u(21);
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_price","original":"72600","corrected":null,"asserted_by":"a","source":{"latest_run_on":"2020-01-12"}}]}' WHERE id = pg_temp.u(22);
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_price","original":"55000","corrected":null,"asserted_by":"a","source":{"latest_auction_end_at":"2023-04-24T17:13:37Z"}}]}' WHERE id = pg_temp.u(23);
+DELETE FROM vehicle_sale_carry_queue WHERE vehicle_id = pg_temp.u(24);
+SELECT public.vehicle_sale_carry_tick(100, 0);
+SELECT pg_temp.ok('before the fix the older correction blocks', pg_temp.held(21) = 'held_sale_was_corrected_away' AND pg_temp.held(22) = 'held_sale_was_corrected_away');
+\ir ../migrations/20261225031500_sale_carry_older_corrections.sql
+SELECT pg_temp.ok('the blocked cars are queued again', (SELECT count(*) >= 3 FROM vehicle_sale_carry_queue WHERE reason = 'rule_changed'));
+INSERT INTO vehicle_sale_carry_queue (vehicle_id, reason) VALUES (pg_temp.u(24), 'test');
+SELECT public.vehicle_sale_carry_tick(100, 0);
+SELECT pg_temp.ok('a later sale at another house is written', pg_temp.car(21) = '71500|2024-01-15|sold' AND pg_temp.car(22) = '72600|2025-04-24|sold');
+SELECT pg_temp.ok('a correction that read this sale stands', pg_temp.car(23) = '-|-|-' AND pg_temp.held(23) = 'held_sale_was_corrected_away');
+SELECT pg_temp.ok('an undated correction stands', pg_temp.car(17) = '12000|2025-02-02|sold');
+SELECT pg_temp.ok('January 1 is not a sale day', pg_temp.car(24) = '-|-|available' AND pg_temp.held(24) = 'held_sale_day_is_placeholder');
+SELECT pg_temp.ok('still closed to the public', NOT has_function_privilege('anon', 'public.vehicle_sale_carry_plan(uuid[])', 'EXECUTE'));
 \echo PASS
