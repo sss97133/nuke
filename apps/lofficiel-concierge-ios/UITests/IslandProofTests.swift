@@ -85,19 +85,6 @@ final class IslandProofTests: XCTestCase {
         shot("02-hub-warm")
     }
 
-    func test02_HeaderDefinitions() {
-        app.launch(); _ = waitForMap()
-        let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'datum.header.'"))
-        if tiles.count == 0 { shot("03-header-absent"); return }
-        for i in 0..<min(tiles.count, 5) {
-            let t = tiles.element(boundBy: i)
-            let id = t.identifier
-            t.tap(); sleep(1)
-            shot("03-header-\(id.replacingOccurrences(of: "datum.header.", with: ""))")
-            close()
-        }
-    }
-
     func test03_FilterAndPinDossier() {
         app.launch(); _ = waitForMap()
         let villas = app.buttons["filter.villa"]
@@ -198,27 +185,20 @@ final class IslandProofTests: XCTestCase {
         app.swipeUp(); sleep(1); shot("09d-villa-bottom")
     }
 
-    func test04_DrawerFeedAndTonight() {
+    func test04_DrawerShowsTonightOnly() {
         app.launch(); _ = waitForMap()
+        XCTAssertTrue(app.navigationBars["Villas and tables"].firstMatch.waitForExistence(timeout: 5))
         let drawer = app.descendants(matching: .any).matching(identifier: "hub.drawer").firstMatch
         if drawer.exists { drawer.swipeUp(); sleep(1) }
-        shot("11-drawer-bookings")
-        let tonight = app.buttons["Tonight"].firstMatch
-        if tonight.exists { tonight.tap(); sleep(1); shot("12-drawer-tonight") }
-        let card = app.buttons.matching(identifier: "feed.card").firstMatch
-        if app.buttons["Latest bookings"].exists { app.buttons["Latest bookings"].tap(); sleep(1) }
-        if card.exists { card.tap(); sleep(2); shot("13-feed-card-opens-villa"); close() }
+        XCTAssertTrue(app.staticTexts["Tonight"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Latest bookings"].exists)
+        XCTAssertFalse(app.buttons.matching(identifier: "feed.card").firstMatch.exists)
+        shot("12-drawer-tonight")
     }
 
-    func test05_TrayNewsLibrary() {
+    func test05_TrayLibrary() {
         app.launch(); _ = waitForMap()
         app.buttons["hub.requests"].tap(); sleep(2); shot("14-requests-tray"); close()
-        let news = app.buttons["hub.whatsnew"]
-        _ = news.waitForExistence(timeout: 5)
-        for _ in 0..<3 where !app.otherElements["whatsnew"].exists && !app.navigationBars["What's new"].exists {
-            news.tap(); sleep(1)
-        }
-        shot("15-whats-new"); close()
         // The L’Officiel edition exposes the reading room from the island too.
         let library = app.buttons["hub.library"].firstMatch
         XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 6))
@@ -230,8 +210,6 @@ final class IslandProofTests: XCTestCase {
         XCTAssertTrue(exit.waitForNonExistence(timeout: 5))
         XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 6))
         shot("15b-reading-room-return")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Freed'")).firstMatch.tap(); sleep(1); shot("16-feed-freed")
-        shot("17-back-on-island")
     }
 
     /// One real request, marked TEST in its subject (the app prefixes it under LOFFICIEL_UITEST).

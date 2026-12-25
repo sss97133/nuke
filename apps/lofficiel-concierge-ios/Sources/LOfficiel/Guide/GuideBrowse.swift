@@ -337,13 +337,7 @@ struct GuidePlans: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("plans.consult")
                 Divider().padding(.horizontal,Edition.margin)
-                Button { store.sheet = .operations } label: {
-                    HStack {
-                        Label("Island data & availability",systemImage:"globe.americas")
-                        Spacer()
-                        Image(systemName:"chevron.right")
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).padding(21).accessibilityIdentifier("guide.operations")
+                row("Villas and tables",.operations).accessibilityIdentifier("guide.operations")
                 Divider().padding(.horizontal,Edition.margin)
                 row("Account",.account).accessibilityIdentifier("plans.account")
             }.padding(.bottom,22)
