@@ -14,6 +14,6 @@ an `island.document`.
 | Season | — | Named by its first year. A `here` day from November to April counts as that winter; May to October counts for none. |
 | `year_marks` | one hull | 365 characters ending on `year_ends`: `h` here, `e` elsewhere, `.` not heard. |
 | `island.vessel_profile` | one hull | Published facts, photos and charter offer. `pin_url` is the cut-out drawn on the map. |
-| `island.vessel_model` | one hull | Her current 3D model, ours, made by measuring published photos: a USDZ in metres, a three-quarter picture for the pin and a picture from straight above (bow at the top) that covers `plan_length_m` × `plan_beam_m`. Held when its length does not fit the hull. The view shows only `good` or `fair` ones measured on two photos or more. |
+| `island.vessel_model` | one hull | Her current 3D model, ours, made by measuring published photos: a USDZ in metres, a three-quarter picture for the pin and a picture from straight above (bow at the top) that covers `plan_length_m` × `plan_beam_m`. Held when its length does not fit the published length, or the broadcast one when none is published. The view shows only `good` or `fair` ones measured on two photos or more. |
 | `heading` | one fix | Degrees from true north the bow pointed. Null means not broadcast. |
 | `charter_status` | one hull | Whether she is offered for charter by a published listing. It says nothing about who is aboard; no source does. |
