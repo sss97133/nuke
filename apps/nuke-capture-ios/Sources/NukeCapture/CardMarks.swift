@@ -116,34 +116,19 @@ enum CardStatePick {
     }
 }
 
-/// card_state_marks, read once per launch like card_frame_zones. `current` is the table's rows once read, else the
+/// card_state_marks, read once per launch like card_frame_zones. `load` is the table's rows once read, else the
 /// built-in copy of the same rows (a failed or empty read never replaces it, and is never cached as the table).
 @MainActor
 enum CardStateMarks {
-    private(set) static var table: [CardStateMark]?
-    private static var loading: Task<[CardStateMark], Never>?
-    /// When the last read failed or came back empty: no card asks again for ten minutes (the built-in rows print).
-    private static var missedAt: Date?
-
-    static var current: [CardStateMark] { table ?? builtIn }
-
-    static func load() async -> [CardStateMark] {
-        if let table { return table }
-        if let missedAt, Date().timeIntervalSince(missedAt) < 600 { return builtIn }
-        if let loading { return await loading.value }
-        let t = Task { () -> [CardStateMark] in
-            (try? await SupabaseService.client.from("card_state_marks")
-                .select("state_key,ord,label,symbol,rule,reader,reasoning")
-                .is("retired_at", value: nil)
-                .order("ord")
-                .execute().value) ?? []
-        }
-        loading = t
-        let rows = await t.value
-        loading = nil
-        if rows.isEmpty { missedAt = Date() } else { table = rows; missedAt = nil }
-        return current
+    private static let read = CardSettingsRead<CardStateMark> {
+        try await SupabaseService.client.from("card_state_marks")
+            .select("state_key,ord,label,symbol,rule,reader,reasoning")
+            .is("retired_at", value: nil)
+            .order("ord")
+            .execute().value
     }
+
+    static func load() async -> [CardStateMark] { await read.rows() ?? builtIn }
 
     /// The mark for a key: the table's row, else the built-in row.
     nonisolated static func mark(_ key: String, in rows: [CardStateMark]) -> CardStateMark? {
