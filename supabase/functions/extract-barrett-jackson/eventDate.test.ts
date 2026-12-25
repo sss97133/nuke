@@ -92,3 +92,11 @@ Deno.test("the docket year reads from multi-word event slugs", () => {
   equal(docketEventYear("https://barrett-jackson.com/las-vegas-2017/docket/vehicle/2009-bmw-z4-211077"), "2017");
   equal(docketEventYear("https://barrett-jackson.com/scottsdale-march-2021/docket/vehicle/x"), "2021");
 });
+
+Deno.test("an event slug that names its year first dates its lots too", () => {
+  equal(docketEventYear("https://www.barrett-jackson.com/2026-scottsdale/docket/vehicle/x-1"), "2026");
+  equal(docketEventYear("https://www.barrett-jackson.com/2020-fall-auction-at-westworld-of-scottsdale/docket/vehicle/x-1"), "2020");
+  equal(docketEventYear("https://www.barrett-jackson.com/showroom/docket/vehicle/1969-chevrolet-camaro-1"), null);
+  const row = frame({ event_slug: "2024-scottsdale-fall" }, { slug: "2024-scottsdale-fall" });
+  equal(day(push(row), url.replace("scottsdale-fall-2024", "2024-scottsdale-fall")), "2024-10-12");
+});
