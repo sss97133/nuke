@@ -72,6 +72,7 @@ import { recordListingDescription } from "./descriptionObservation.ts";
 import { loadDescriptionInput, descriptionInputFingerprint, descriptionPreview } from "../discover-description-data/descriptionInput.ts";
 import { handoffBatLiveCollection } from "./liveStream.ts";
 import { admitBatHtmlRecovery, findBatHtmlRecoveryMonitor } from "./batHtmlRecovery.ts";
+import { findBatLotEvent } from "./lotEvent.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { retainFetchedCapture, type CaptureAcknowledgement } from "../_shared/archiveFetch.ts";
 import { saveBatPageSnapshot } from "./batPageRetention.ts";
@@ -1411,6 +1412,7 @@ Deno.serve(async (req) => {
     if (vinRejected) essentials.vin = null;
     let saleSupersession: any = null;
     let auctionEventId: string | null = null;
+    let auctionVehicleId: string | null = null; // the car the lot's event is on; its comments and bids go with it
     let commentsWritten = 0;
     let commentsWriteError: string | null = null;
     let bidsWritten = 0;
@@ -2822,6 +2824,7 @@ Deno.serve(async (req) => {
     }
 
     mark("org_link");
+    const lotMonitor = vehicleId ? await findBatHtmlRecoveryMonitor(supabase, urlCandidates, vehicleId) : null;
     // auction_events (multi-auction history per vehicle)
     if (vehicleId && !streamOwnsAuction) {
       const hasSale = Number.isFinite(essentials.sale_price) && (essentials.sale_price || 0) > 0;
@@ -2844,12 +2847,13 @@ Deno.serve(async (req) => {
         (essentials.auction_end_date ? new Date(`${essentials.auction_end_date}T00:00:00Z`).toISOString() : null);
       const readClock = sourceReadClock(htmlSource, sourceFetchedAt, outcome === 'live' ? essentials.high_bid : null);
 
-      const { data, error } = await supabase
-        .from("auction_events")
-        .upsert({
-          vehicle_id: vehicleId,
+      // One event per lot: the live writer may have made it already, on the monitor's car.
+      const lotEvent = await findBatLotEvent(supabase, {
+        url: listingUrlCanonical, vehicleId, vin: essentials.vin,
+        otherVehicleIds: [identityResolution.redirectedFrom, lotMonitor?.vehicle_id],
+      });
+      const eventRow = {
           source: "bat",
-          source_url: listingUrlCanonical,
           source_listing_id: essentials.lot_number,
           lot_number: essentials.lot_number,
           auction_end_date: endAt,
@@ -2888,7 +2892,12 @@ Deno.serve(async (req) => {
               body_style: inferredBodyStyle,
             },
           },
-        }, { onConflict: "vehicle_id,source_url" })
+      };
+      auctionVehicleId = lotEvent?.vehicle_id ?? vehicleId;
+      const { data, error } = await (lotEvent && (lotEvent.vehicle_id !== vehicleId || lotEvent.source_url !== listingUrlCanonical)
+        ? supabase.from("auction_events").update(eventRow).eq("id", lotEvent.id)
+        : supabase.from("auction_events").upsert({ vehicle_id: vehicleId, source_url: listingUrlCanonical, ...eventRow },
+          { onConflict: "vehicle_id,source_url" }))
         .select("id")
         .maybeSingle();
 
@@ -2901,8 +2910,7 @@ Deno.serve(async (req) => {
     // uses (sha256 of 'bat'|url|sequence|posted_at|author|text; rows built by the shared builder), so the two writers dedupe on
     // (vehicle_id, content_hash); bids also into bat_bids when the lot has a bat_listings row. Skylar's rule:
     // a BaT auction's comments, bids, open and close belong on the vehicle's timeline at their precise moments.
-    const closingCommentMonitor = vehicleId && auction.parsed
-      ? await findBatHtmlRecoveryMonitor(supabase, urlCandidates, vehicleId) : null;
+    const closingCommentMonitor = auction.parsed ? lotMonitor : null;
     const closingCommentId = closingCommentMonitor?.id;
     const nativeClosingIntake = closingCommentId && (streamOwnsAuction ||
       (Date.parse(closingCommentMonitor!.auction_end_time) <= Date.now()+15*60000
@@ -2927,13 +2935,13 @@ Deno.serve(async (req) => {
         const endAt = essentials.auction_end_at ? new Date(essentials.auction_end_at) : (auction.recordAt ? new Date(auction.recordAt) : null);
         // one builder for the reader and the archive loader (_shared/batAuctionRecord.ts); every comment lands,
         // a text-less one too (v4.1, 2026-09-27) — the earlier "< 3 chars" skip dropped 443 of 30,805 comments on 400 pages
-        const rows = await buildAuctionCommentRows({ rawComments, listingUrlNorm, vehicleId, auctionEventId, endAt });
+        const rows = await buildAuctionCommentRows({ rawComments, listingUrlNorm, vehicleId: auctionVehicleId ?? vehicleId, auctionEventId, endAt });
         // A BaT comment this vehicle already holds — by BaT's own comment id — is never written again, whatever
         // its position in today's JSON. content_hash carries the sequence number, which shifts as a thread grows:
         // a re-read of 1981-honda-civic-7 (71 rows from 2026-03-31) added 57 rows of which 45 were the same
         // comments; 65 of the 302 lots re-read on 2026-09-27 gained 1,924 such rows. Older rows stay as they are.
         const { data: have, error: haveError } = await supabase
-          .from("auction_comments").select("bat_comment_id").eq("vehicle_id", vehicleId).not("bat_comment_id", "is", null).limit(5000);
+          .from("auction_comments").select("bat_comment_id").eq("vehicle_id", auctionVehicleId ?? vehicleId).not("bat_comment_id", "is", null).limit(5000);
         if (haveError) throw new Error(`Comment replay lookup failed: ${haveError.message}`);
         const haveIds = new Set((have ?? []).map((x: any) => Number(x.bat_comment_id)).filter(Number.isFinite));
         const fresh = haveIds.size ? rows.filter((r) => r.bat_comment_id == null || !haveIds.has(r.bat_comment_id)) : rows;
@@ -2975,7 +2983,7 @@ Deno.serve(async (req) => {
             const { error: bErr } = await supabase.from("bat_bids").upsert(
               bidRows.map((r) => ({
                 bat_listing_id: batListingId,
-                vehicle_id: vehicleId,
+                vehicle_id: auctionVehicleId ?? vehicleId,
                 bat_user_id: null,
                 bat_username: r.author_username,
                 bid_amount: r.bid_amount,
