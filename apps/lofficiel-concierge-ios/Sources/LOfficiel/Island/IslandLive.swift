@@ -28,6 +28,9 @@ enum IslandEndpoint {
     static let vessels = "v_island_vessel"
     /// Restaurants, shops, hotels, food shops and things to do, one row per place.
     static let places = "v_island_place"
+    static let beaches = "v_island_beach"
+    /// Taxis, pharmacies, doctors, banks, ferries.
+    static let services = "v_island_service"
 }
 
 enum LooseDate {
@@ -102,8 +105,8 @@ struct PinRow: Codable {
 
     var pin: IslandPin? {
         guard let lat, let lon, lat != 0 else { return nil }
-        return IslandPin(id: unit_id, kind: PinKind(loose: kind ?? "villa"), name: name ?? "Unnamed",
-                         area: area, lat: lat, lon: lon, bedrooms: bedrooms,
+        return IslandPin(id: unit_id, kind: PinKind(loose: kind ?? "villa"), name: name.map(IslandPlace.title) ?? "Unnamed",
+                         area: IslandPlace.area(area), lat: lat, lon: lon, bedrooms: bedrooms,
                          state: PinState(loose: tonight_state), metric: tonight_fill,
                          asOf: LooseDate.parse(as_of), orgId: org_id)
     }
@@ -220,23 +223,45 @@ final class IslandLive {
 
     private var realtimeTask: Task<Void, Never>?
 
-    private init() { places = Self.savedPlaces() }
+    /// The three lists `places` joins, each with its shipped copy. They are read apart, so one
+    /// that can't be read keeps what it had and takes nothing from the others.
+    private static let placeLists = [IslandEndpoint.places: "IslandPlaces",
+                                     IslandEndpoint.beaches: "IslandBeaches",
+                                     IslandEndpoint.services: "IslandServices"]
+    private var placeRows: [String: [IslandPlace]] = [:]
+
+    private init() {
+        placeRows = Self.placeLists.reduce(into: [:]) { $0[$1.key] = Self.savedPlaces($1.key, shipped: $1.value) }
+        joinPlaces()
+    }
+
+    private func joinPlaces() { places = placeRows.keys.sorted().flatMap { placeRows[$0] ?? [] } }
 
     /// The last good answer, or the copy shipped with the app on a first launch.
-    private static func savedPlaces() -> [IslandPlace] {
-        if let (d, _) = IslandCache.read("places"),
+    private static func savedPlaces(_ list: String, shipped: String) -> [IslandPlace] {
+        if let (d, _) = IslandCache.read(list),
            let rows = try? JSONDecoder().decode([IslandPlace].self, from: d), !rows.isEmpty { return rows }
-        guard let url = Bundle.main.url(forResource: "IslandPlaces", withExtension: "json"),
+        guard let url = Bundle.main.url(forResource: shipped, withExtension: "json"),
               let d = try? Data(contentsOf: url) else { return [] }
         return (try? JSONDecoder().decode([IslandPlace].self, from: d)) ?? []
     }
 
     func refreshPlaces() async {
-        if let rows = await fetch("places", IslandEndpoint.places, [
-            .init(name: "select", value: IslandPlace.columns),
+        async let a: Void = refreshPlaces(IslandEndpoint.places)
+        async let b: Void = refreshPlaces(IslandEndpoint.beaches)
+        async let c: Void = refreshPlaces(IslandEndpoint.services)
+        async let d: Void = Shelves.shared.refresh()
+        _ = await (a, b, c, d)
+    }
+
+    /// Every column, because the server refuses a request that names one it doesn't have yet.
+    private func refreshPlaces(_ list: String) async {
+        if let rows = await fetch(list, list, [
+            .init(name: "select", value: "*"),
             .init(name: "order", value: "place_id.asc"),
-            .init(name: "limit", value: "1000")], as: IslandPlace.self), !rows.isEmpty, rows != places {
-            places = rows
+            .init(name: "limit", value: "1000")], as: IslandPlace.self), !rows.isEmpty, rows != placeRows[list] {
+            placeRows[list] = rows
+            joinPlaces()
         }
     }
 

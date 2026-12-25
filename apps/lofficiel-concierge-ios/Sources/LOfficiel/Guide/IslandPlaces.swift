@@ -1,8 +1,9 @@
 import SwiftUI
 import CoreLocation
 
-/// One row of `v_island_place`: a restaurant, shop, hotel, grocery or activity
-/// with an address-grade point. The kinds come from the database's rule table.
+/// One row of `v_island_place`, `v_island_beach` or `v_island_service`: a restaurant,
+/// shop, hotel, food shop, activity, beach or practical place. The kinds come from the
+/// database's rule table. A list can lack a column, so all but the id and name are optional.
 struct IslandPlace: Codable, Hashable, Identifiable {
     let place_id: String
     let org_id, kind, label: String?
@@ -10,26 +11,52 @@ struct IslandPlace: Codable, Hashable, Identifiable {
     let name: String
     let lat, lon: Double?
     let website, instagram, image: String?
+    let phone, address, about, contact_read_on: String?
     var id: String { place_id }
     private enum CodingKeys: String, CodingKey {
         case place_id, org_id, kind, label, name, lat, lon, website, instagram, image
+        case phone, address, about, contact_read_on
         case district = "area"
     }
-    /// The guide's spelling of the area, so one filter covers both.
-    var area: String? {
+    var area: String? { Self.area(district) }
+    /// The guide's spelling of an area, so one filter covers places, villas and events.
+    static func area(_ district:String?) -> String? {
         switch district {
         case "Saint Jean": "Saint-Jean"
-        case "Grand Cul de Sac": "Grand Cul-de-Sac"
+        case "Grand Cul de Sac","Grand Cul De Sac": "Grand Cul-de-Sac"
+        case "Petit Cul De Sac": "Petit Cul-de-Sac"
+        case "Anse Des Cayes": "Anse des Cayes"
+        case "Anse Des Lezards": "Anse des Lézards"
+        case "Saline": "Salines"
         case "Public": nil
         default: district
         }
     }
 
-    static let columns = "place_id,org_id,kind,label,name,area,lat,lon,website,instagram,image"
-    var listed: Bool { place_id.hasPrefix("org:") }
+    /// In one of the island's lists. A guide venue they don't hold has an id made here.
+    var listed: Bool { !place_id.hasPrefix("guide:") }
+    /// A beach or a practical place takes no request.
+    var takesRequests: Bool { kind != IslandKind.beach.rawValue && kind != IslandKind.service.rawValue }
 
+    /// +590 590 27 61 40, as the island writes it. A short number stays as it is dialled.
+    var number: String? {
+        guard let phone, !phone.isEmpty else { return nil }
+        guard phone.hasPrefix("+590"), phone.count == 13 else { return phone }
+        let n = Array(phone)
+        return [n[0..<4],n[4..<7],n[7..<9],n[9..<11],n[11...]].map { String($0) }.joined(separator:" ")
+    }
+    var call: URL? {
+        number.flatMap { URL(string:"tel:" + $0.filter { $0.isNumber || $0 == "+" }) }
+    }
+    /// Without a number the date belongs to the address, and nothing is said.
+    var numberRead: String? {
+        guard number != nil, let day = contact_read_on, IslandDay.date(day) != nil else { return nil }
+        return "Number read in " + IslandDay.label(day,"MMMM yyyy")
+    }
+
+    var title: String { Self.title(name) }
     /// The register writes most names in capitals. Mixed-case names are kept.
-    var title: String {
+    static func title(_ name:String) -> String {
         guard name == name.uppercased() else { return name }
         return name.split(separator:" ").enumerated().map { i,word in
             let raw = String(word), low = raw.lowercased()
@@ -76,6 +103,7 @@ struct IslandPlace: Codable, Hashable, Identifiable {
         name = place.name; district = place.area
         lat = place.latitude; lon = place.longitude
         website = nil; instagram = place.instagram; image = nil
+        phone = nil; address = place.address; about = nil; contact_read_on = nil
     }
     /// The map draws guide venues and register places with the same marks.
     var mark: IslandEdition.Place {
@@ -87,9 +115,13 @@ struct IslandPlace: Codable, Hashable, Identifiable {
 /// The ways into the island. Special dates are the programme's one-off
 /// events; the rest are places.
 enum IslandKind: String, CaseIterable, Identifiable {
-    case special, restaurant, shop, hotel, activity, grocery
+    case special, restaurant, beach, activity, shop, hotel, grocery, service
     var id: String { rawValue }
-    static let places = allCases.filter { $0 != .special }
+    /// The kinds the island's lists hold a place for.
+    @MainActor static var places: [IslandKind] {
+        let held = Set(IslandLive.shared.places.compactMap(\.kind))
+        return allCases.filter { held.contains($0.rawValue) }
+    }
     var title: String {
         switch self {
         case .special: "Special events"
@@ -98,6 +130,8 @@ enum IslandKind: String, CaseIterable, Identifiable {
         case .hotel: "Hotels"
         case .activity: "Things to do"
         case .grocery: "Food shops"
+        case .beach: "Beaches"
+        case .service: "Practical"
         }
     }
     var glyph: String {
@@ -108,6 +142,8 @@ enum IslandKind: String, CaseIterable, Identifiable {
         case .hotel: "bed.double"
         case .activity: "figure.sailing"
         case .grocery: "basket"
+        case .beach: "mappin.and.ellipse"
+        case .service: "phone"
         }
     }
 }
