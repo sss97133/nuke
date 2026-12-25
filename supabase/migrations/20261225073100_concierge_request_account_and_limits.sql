@@ -1,16 +1,16 @@
--- concierge_request: carry a contact, cap floods per network and overall, and make it the only public way in.
+-- concierge_request: record the signed-in guest, cap floods per network and overall, and make it the only public way in.
 --
 -- Read on production 2026-12-24:
---   * concierge_inquiries holds 10 rows and contact is null on all ten. The guest forms never ask for one, so the house
---     hears of a request (concierge-notify emails it within five minutes) and has nobody to answer.
+--   * concierge_inquiries has no account column and the function never reads auth.uid(), so a guest who signed in and then
+--     changes phone loses the request, and nothing bought through it can be shown as theirs.
 --   * The hourly limit counts rows per p_client_id, an id the caller makes up: a new id per call is never limited.
 --   * Policy inquiries_insert_anon (INSERT to anon, WITH CHECK true) lets anyone write the table without the function.
 --     The gateway log shows no accepted direct insert (12-22 17:00 to 12-23 17:00 and the 24 h to 12-24 23:07 AST), and
 --     neither client repo has one: the app and the site both call this function.
 --
--- After: p_contact lands in concierge_inquiries.contact and, because the notifier's email shows the first 120 characters
--- of the message, at the front of the message. Limits per hour: 30 a device (unchanged), 120 a network, 600 in all.
--- A refusal answers 429. Installed builds send the six old arguments by name and keep working.
+-- After: concierge_inquiries.user_id holds the account when there is one. The request form stays one ask with no contact
+-- field (CRITIQUE_LEDGER L18): the device is the identity, and an account is what makes it portable. Limits per hour:
+-- 30 a device (unchanged), 120 a network, 600 in all. A refusal answers 429. The arguments do not change.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -21,8 +21,9 @@ DECLARE
   v_old text := (SELECT md5(p.prosrc) FROM pg_proc p
                   WHERE p.oid = to_regprocedure('public.concierge_request(uuid,uuid,text,text,jsonb,text)'));
 BEGIN
-  IF to_regprocedure('public.concierge_request(uuid,uuid,text,text,jsonb,text,text)') IS NULL
-     AND v_old IS DISTINCT FROM '69715863729ec847c8566ce51390c95e' THEN
+  IF v_old IS DISTINCT FROM '69715863729ec847c8566ce51390c95e' AND NOT EXISTS (
+       SELECT 1 FROM pg_attribute a WHERE a.attrelid = 'public.concierge_inquiries'::regclass
+          AND a.attname = 'user_id' AND NOT a.attisdropped) THEN
     RAISE EXCEPTION 'concierge_request changed since 2026-12-24 (md5 %): rebuild this migration on its live body', v_old;
   END IF;
   IF to_regprocedure('public.rate_limit_increment(text,timestamptz,timestamptz)') IS NULL THEN
@@ -30,8 +31,10 @@ BEGIN
   END IF;
 END $$;
 
--- One signature only: with two, a call that names the six old arguments would match both.
-DROP FUNCTION IF EXISTS public.concierge_request(uuid, uuid, text, text, jsonb, text);
+ALTER TABLE public.concierge_inquiries
+  ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES auth.users (id) ON DELETE SET NULL;
+COMMENT ON COLUMN public.concierge_inquiries.user_id IS
+  'The account the guest was signed in to when they asked. Null for a guest, who is known by client_id (the device).';
 
 CREATE OR REPLACE FUNCTION public.concierge_request(
   p_id uuid,
@@ -39,15 +42,14 @@ CREATE OR REPLACE FUNCTION public.concierge_request(
   p_subject_kind text,
   p_subject text,
   p_context jsonb DEFAULT '{}'::jsonb,
-  p_message text DEFAULT NULL,
-  p_contact text DEFAULT NULL
+  p_message text DEFAULT NULL
 ) RETURNS TABLE (id uuid, status text, created_at timestamptz)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $function$
 DECLARE
   v_context jsonb := coalesce(p_context, '{}'::jsonb);
-  v_contact text := left(nullif(btrim(p_contact), ''), 300);
-  v_message text := left(nullif(btrim(p_message), ''), 2000);
+  -- Looked up, not trusted: a token can outlive its account, and that guest may still ask.
+  v_user uuid := (SELECT u.id FROM auth.users u WHERE u.id = auth.uid());
   v_headers jsonb := coalesce(nullif(current_setting('request.headers', true), ''), '{}')::jsonb;
   v_hour timestamptz := date_trunc('hour', now(), 'UTC');
   v_window text := ':' || extract(epoch FROM date_trunc('hour', now(), 'UTC'))::bigint;
@@ -99,20 +101,19 @@ BEGIN
 
   RETURN QUERY
   INSERT INTO public.concierge_inquiries AS i
-    (id, client_id, subject_kind, subject, context, message, contact, status, attribution)
-  VALUES (p_id, p_client_id, left(btrim(p_subject_kind), 40), left(btrim(p_subject), 300), v_context,
-    concat_ws(E'\n', 'Reply to: ' || v_contact, coalesce(v_message, 'Request: ' || left(btrim(p_subject), 300))),
-    v_contact, 'requested',
+    (id, client_id, user_id, subject_kind, subject, context, message, status, attribution)
+  VALUES (p_id, p_client_id, v_user, left(btrim(p_subject_kind), 40), left(btrim(p_subject), 300), v_context,
+    coalesce(left(nullif(btrim(p_message), ''), 2000), 'Request: ' || left(btrim(p_subject), 300)), 'requested',
     jsonb_build_object('surface', 'ios_concierge', 'path', 'instant_commit', 'address_header', coalesce(v_header, 'none')))
   RETURNING i.id, i.status, i.created_at;
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.concierge_request(uuid, uuid, text, text, jsonb, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.concierge_request(uuid, uuid, text, text, jsonb, text, text)
+REVOKE ALL ON FUNCTION public.concierge_request(uuid, uuid, text, text, jsonb, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.concierge_request(uuid, uuid, text, text, jsonb, text)
   TO anon, authenticated, service_role;
-COMMENT ON FUNCTION public.concierge_request(uuid, uuid, text, text, jsonb, text, text) IS
-  'The one public way to write concierge_inquiries: a guest''s request, with an optional contact the house can answer. '
+COMMENT ON FUNCTION public.concierge_request(uuid, uuid, text, text, jsonb, text) IS
+  'The one public way to write concierge_inquiries: a guest''s request, with their account when they are signed in. '
   'Idempotent on p_id. Limits per hour: 30 a device, 120 a network, 600 in all; over a limit it answers 429.';
 
 -- The function is the only public writer. Reads stay as they are: row security on, no read policy.
@@ -133,7 +134,7 @@ BEGIN
   IF (SELECT count(*) FROM pg_proc WHERE proname = 'concierge_request' AND pronamespace = 'public'::regnamespace) <> 1 THEN
     RAISE EXCEPTION 'concierge_request must have exactly one signature';
   END IF;
-  IF NOT has_function_privilege('anon', 'public.concierge_request(uuid,uuid,text,text,jsonb,text,text)', 'EXECUTE') THEN
+  IF NOT has_function_privilege('anon', 'public.concierge_request(uuid,uuid,text,text,jsonb,text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'a guest cannot call concierge_request';
   END IF;
 END $$;

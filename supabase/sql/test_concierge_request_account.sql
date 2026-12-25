@@ -1,6 +1,6 @@
--- Empty disposable PG17 only: scripts/ci/run-db-contracts.sh test_concierge_request_contact.sql
--- Proves 20261225073100_concierge_request_contact_and_limits.sql: a guest can leave a contact; builds that send the six
--- old arguments still work; a retry writes nothing new; a caller who invents a device id per call, or types its own
+-- Empty disposable PG17 only: scripts/ci/run-db-contracts.sh test_concierge_request_account.sql
+-- Proves 20261225073100_concierge_request_account_and_limits.sql: a signed-in guest's request holds their account, and a
+-- guest's still works without one; a retry writes nothing new; a caller who invents a device id per call, or types its own
 -- x-forwarded-for, is still stopped at 120 an hour for its network and 600 for everyone; no address is stored; and the
 -- function is the only public way in. Starts from the live table, policy and grants as read on 2026-12-24. The two
 -- functions and the limiter come from the migrations that made them.
@@ -18,6 +18,11 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
 END $$;
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+CREATE SCHEMA auth;
+CREATE TABLE auth.users (id uuid PRIMARY KEY);
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
+$$ SELECT nullif(current_setting('test.auth_uid', true), '')::uuid $$;
+INSERT INTO auth.users VALUES ('a0000000-0000-0000-0000-000000000001');
 
 CREATE TABLE public.concierge_inquiries (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), created_at timestamptz DEFAULT now(), subject_kind text NOT NULL,
@@ -74,26 +79,25 @@ SELECT t_assert(t_try($q$INSERT INTO public.concierge_inquiries (subject_kind, s
 SELECT t_assert(t_flood(130, '{"cf-connecting-ip":"203.0.113.9"}') = 130, 'before: 130 invented devices from one address all pass');
 ROLLBACK;
 
-\ir ../migrations/20261225073100_concierge_request_contact_and_limits.sql
+\ir ../migrations/20261225073100_concierge_request_account_and_limits.sql
 -- A deploy that is run again changes nothing.
-\ir ../migrations/20261225073100_concierge_request_contact_and_limits.sql
+\ir ../migrations/20261225073100_concierge_request_account_and_limits.sql
 
 SET ROLE anon;
 SELECT set_config('request.headers', '{"cf-connecting-ip":"203.0.113.9","x-forwarded-for":"198.51.100.1, 203.0.113.9"}', false);
--- An installed build: six arguments, by name.
+-- A guest, as the installed builds send it: by name.
 SELECT t_assert((SELECT r.status = 'requested' AND r.id = 'c0000000-0000-0000-0000-000000000001' AND r.created_at IS NOT NULL
     FROM public.concierge_request(p_id => 'c0000000-0000-0000-0000-000000000001', p_client_id => 'd0000000-0000-0000-0000-000000000001',
       p_subject_kind => 'island_event', p_subject => 'Gala', p_context => '{"party":"2"}', p_message => 'Gala
-2 guests') r), 'the six old arguments still make a request');
--- A build that asks how to answer.
+2 guests') r), 'a guest makes a request');
 SELECT t_assert((SELECT r.status = 'requested' FROM public.concierge_request(p_id => 'c0000000-0000-0000-0000-000000000002',
       p_client_id => 'd0000000-0000-0000-0000-000000000001', p_subject_kind => 'island_consult', p_subject => 'Island advice',
-      p_context => '{}', p_message => 'Dinner for four', p_contact => '  guest@example.invalid ') r), 'a request can carry a contact');
+      p_context => '{}', p_message => 'Dinner for four') r), 'and another');
 SELECT t_assert(t_try($q$SELECT * FROM public.concierge_request('c0000000-0000-0000-0000-000000000003', 'd0000000-0000-0000-0000-000000000001',
-  'villa', 'Villa', '{}', NULL, '   ')$q$) = 'ok', 'a blank contact is no contact');
+  'villa', 'Villa')$q$) = 'ok', 'a request needs no message');
 -- Retries.
 SELECT t_assert((SELECT count(*) = 1 FROM public.concierge_request('c0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001',
-  'island_consult', 'Island advice', '{}', 'Changed', 'other@example.invalid')), 'a retry returns its receipt');
+  'island_consult', 'Island advice', '{}', 'Changed')), 'a retry returns its receipt');
 SELECT t_assert((SELECT count(*) = 0 FROM public.concierge_request('c0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000009',
   'island_consult', 'Island advice')), 'another device gets no receipt for it');
 -- Refusals.
@@ -116,8 +120,13 @@ RESET ROLE;
 SET ROLE authenticated;
 SELECT t_assert(t_try($q$INSERT INTO public.concierge_inquiries (subject_kind, subject, status) VALUES ('x', 'x', 'closed')$q$) LIKE '42501 %',
   'nor can a signed-in user insert');
-SELECT t_assert(t_try($q$SELECT * FROM public.concierge_request(gen_random_uuid(), gen_random_uuid(), 'villa', 'Villa')$q$) = 'ok',
-  'a signed-in user makes a request the same way');
+SELECT set_config('test.auth_uid', 'a0000000-0000-0000-0000-000000000001', false);
+SELECT t_assert(t_try($q$SELECT * FROM public.concierge_request('c0000000-0000-0000-0000-000000000004', gen_random_uuid(), 'villa', 'Villa')$q$) = 'ok',
+  'a signed-in guest makes a request the same way');
+SELECT set_config('test.auth_uid', 'a0000000-0000-0000-0000-00000000dead', false);
+SELECT t_assert(t_try($q$SELECT * FROM public.concierge_request('c0000000-0000-0000-0000-000000000005', gen_random_uuid(), 'villa', 'Villa')$q$) = 'ok',
+  'so does one whose account is gone but whose token is not');
+SELECT set_config('test.auth_uid', '', false);
 RESET ROLE;
 SET ROLE service_role;
 SELECT t_assert(t_try($q$INSERT INTO public.concierge_messages (inquiry_id, sender, body) VALUES ('c0000000-0000-0000-0000-000000000001', 'concierge', 'Yes')$q$) = 'ok'
@@ -125,14 +134,20 @@ SELECT t_assert(t_try($q$INSERT INTO public.concierge_messages (inquiry_id, send
   'the house still answers with the service key');
 RESET ROLE;
 
-SELECT t_assert((SELECT contact IS NULL AND message = E'Gala\n2 guests' AND context = '{"party":"2"}'
+SELECT t_assert((SELECT user_id IS NULL AND message = E'Gala\n2 guests' AND context = '{"party":"2"}'
     AND attribution->>'address_header' = 'cf-connecting-ip' FROM public.concierge_inquiries WHERE id = 'c0000000-0000-0000-0000-000000000001'),
-  'without a contact the message is stored as sent');
-SELECT t_assert((SELECT contact = 'guest@example.invalid' AND message = E'Reply to: guest@example.invalid\nDinner for four'
-    FROM public.concierge_inquiries WHERE id = 'c0000000-0000-0000-0000-000000000002'),
-  'the contact is stored trimmed, leads the message, and a retry does not rewrite it');
-SELECT t_assert((SELECT contact IS NULL AND message = 'Request: Villa' FROM public.concierge_inquiries
-    WHERE id = 'c0000000-0000-0000-0000-000000000003'), 'no message and no contact reads as before');
+  'a guest''s request is stored as sent, with no account');
+SELECT t_assert((SELECT message = 'Dinner for four' FROM public.concierge_inquiries WHERE id = 'c0000000-0000-0000-0000-000000000002'),
+  'a retry does not rewrite it');
+SELECT t_assert((SELECT message = 'Request: Villa' FROM public.concierge_inquiries WHERE id = 'c0000000-0000-0000-0000-000000000003'),
+  'no message reads as before');
+SELECT t_assert((SELECT user_id = 'a0000000-0000-0000-0000-000000000001' FROM public.concierge_inquiries
+    WHERE id = 'c0000000-0000-0000-0000-000000000004'), 'a signed-in guest''s request holds their account');
+SELECT t_assert((SELECT user_id IS NULL FROM public.concierge_inquiries WHERE id = 'c0000000-0000-0000-0000-000000000005'),
+  'an account that is gone is not recorded');
+DELETE FROM auth.users;
+SELECT t_assert((SELECT user_id IS NULL AND subject = 'Villa' FROM public.concierge_inquiries WHERE id = 'c0000000-0000-0000-0000-000000000004'),
+  'deleting the account keeps the request and drops the link');
 SELECT t_assert((SELECT count(*) = 1 AND bool_and(house_reply = 'Yes') FROM public.concierge_request_status(
     'd0000000-0000-0000-0000-000000000001', '{c0000000-0000-0000-0000-000000000001}')), 'a guest still reads the answer');
 SELECT t_assert((SELECT count(*) = 0 FROM public.rate_limits WHERE key LIKE '%203.0.113%'), 'no address is stored');
@@ -159,8 +174,8 @@ ROLLBACK;
 BEGIN;
 DELETE FROM public.rate_limits;
 SELECT t_assert(t_flood(610, '{"x-forwarded-for":"not an address"}') = 600, 'with no usable address the 600 in all still holds');
-SELECT t_assert((SELECT bool_and(attribution->>'address_header' = 'none') FROM public.concierge_inquiries WHERE subject = 'Island advice'
-    AND contact IS NULL), 'and the rows say no address was seen');
+SELECT t_assert((SELECT count(*) = 600 FROM public.concierge_inquiries WHERE attribution->>'address_header' = 'none'),
+  'and the rows say no address was seen');
 SELECT set_config('request.headers', '{"cf-connecting-ip":"203.0.113.77"}', true);
 SELECT t_assert(t_try($q$SELECT * FROM public.concierge_request(gen_random_uuid(), gen_random_uuid(), 'x', 'x')$q$) LIKE 'PT429 %limit: all',
   'the refusal is a 429 that names its limit');
