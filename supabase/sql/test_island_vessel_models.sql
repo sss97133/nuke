@@ -1,4 +1,4 @@
--- Contract: a yacht's 3D model and heading (20261225105100). Run in a fresh database.
+-- Contract: a yacht's 3D model and heading (20261225105100, 20261225113000). Run in a fresh database.
 \set ON_ERROR_STOP on
 DO $$
 DECLARE r text;
@@ -24,6 +24,7 @@ SELECT NULL::timestamptz AS booking_event_landed_at, NULL::timestamptz AS calend
 \ir ../migrations/20261224200000_island_vessel_profiles.sql
 \ir ../migrations/20261224235100_island_vessel_year.sql
 \ir ../migrations/20261225105100_island_vessel_models.sql
+\ir ../migrations/20261225113000_island_model_published_length.sql
 
 BEGIN;
 CREATE TEMP TABLE doc AS SELECT gen_random_uuid() AS id;
@@ -62,6 +63,15 @@ BEGIN
       'grade', 'good', 'photos_used', 6, 'document_id', d)));
     ASSERT (j->>'models_written')::int = 2 - i, 'pass ' || i || ': ' || j;
   END LOOP;
+
+  -- the published length decides when there is one: right model, wrong broadcast length
+  INSERT INTO island.vessel_profile (vessel_id, source_name, source_url, read_date, source_length_m, status, document_id)
+  SELECT id, 'fixture', 'https://x.test', current_date, 60, 'attached', d FROM island.vessel WHERE vessel_key = 'imo:9509566';
+  j := public.island_land_vessel_models(jsonb_build_array(jsonb_build_object('vessel_key', 'imo:9509566', 'model_url', 'https://x.test/a.usdz',
+    'model_bytes', 9, 'pin_url', 'https://x.test/p.png', 'plan_url', 'https://x.test/t.png', 'plan_length_m', 60, 'plan_beam_m', 10,
+    'grade', 'good', 'photos_used', 5, 'document_id', d)));
+  ASSERT j = '{"models_written": 1, "models_held": 0}', 'published length: ' || j;
+  ASSERT (SELECT model_url IS NOT NULL FROM public.v_island_vessel WHERE name = 'TOO LONG'), 'shown once it fits';
 
   BEGIN
     PERFORM public.island_land_vessel_models(jsonb_build_array(jsonb_build_object('vessel_key', 'imo:1', 'document_id', d)));
