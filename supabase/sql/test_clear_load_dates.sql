@@ -2,7 +2,7 @@
 --
 -- Runs the statements the script prints against the real correct_image_provenance: only a Marketplace photo dated 0 to
 -- 3 days before its import, on a car with no listing date, is cleared; every other photo stays as it was; the batch
--- limit holds; a second run writes nothing; the undo restores the old values and the correction does not take them again.
+-- limit holds; rule B is left alone, by the correction and by the undo, unless asked for; a second run writes nothing; the undo restores the old values and the correction does not take them again.
 -- ALLOW_RAW_TESTIMONY_WRITE: made-up rows in a disposable database, refused anywhere else by the check below.
 \set ON_ERROR_STOP on
 SELECT current_database() LIKE 'dm_refinement_%' AS disposable \gset
@@ -54,17 +54,22 @@ UPDATE public.vehicle_images SET created_at = '2026-12-11 00:00+00' WHERE label 
 CREATE TABLE public.start AS SELECT * FROM public.vehicle_images;
 
 \set count `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql count`
+\set count_both `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql count --rule both`
 \set two `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql write --batch 2`
 \set all `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql write`
+\set b `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql write --rule B`
 \set undo `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql write --undo`
+\set undo_b `python3 scripts/photo-date-corrections/clear_load_dates.py --day 2026-12-10 --print-sql write --undo --rule B`
 
 CREATE FUNCTION public.ok(p_what text, p_ok boolean) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF p_ok IS NOT TRUE THEN RAISE EXCEPTION 'FAILED: %', p_what; END IF; END $$;
 
 SELECT ok('the writer is the body the script expects', md5(prosrc) = '7e5996fceb104fcd44950faf6f3d8476')
   FROM pg_proc WHERE proname = 'correct_image_provenance' \g /dev/null
-:count \gset n_
-SELECT ok('dry run counts', :n_a = 3 AND :n_b = 2) \g /dev/null
+:count \gset d_
+SELECT ok('dry run counts rule A by default', :d_a = 3) \g /dev/null
+:count_both \gset n_
+SELECT ok('dry run counts both', :n_a = 3 AND :n_b = 2) \g /dev/null
 SELECT ok('dry run writes nothing', NOT EXISTS (TABLE public.vehicle_images EXCEPT TABLE public.start)) \g /dev/null
 
 BEGIN; :two \gset w_
@@ -73,7 +78,13 @@ SELECT ok('a batch of 2 writes 2', :w_corrected = 2 AND
   (SELECT count(*) = 2 FROM public.vehicle_images WHERE taken_at IS NULL)) \g /dev/null
 BEGIN; :all \gset w_
 COMMIT;
-SELECT ok('the next batch writes the other 3', :w_corrected = 3) \g /dev/null
+SELECT ok('the next batch writes the last rule A photo', :w_corrected = 1) \g /dev/null
+SELECT ok('by default only rule A is cleared', bool_and((taken_at IS NULL) = (label LIKE 'clear A%'))) FROM public.vehicle_images \g /dev/null
+SELECT ok('a rule B row is left exactly as it was', NOT EXISTS (
+  (SELECT * FROM public.vehicle_images WHERE label LIKE 'clear B%') EXCEPT TABLE public.start)) \g /dev/null
+BEGIN; :b \gset w_
+COMMIT;
+SELECT ok('--rule B writes the 2 rule B photos', :w_corrected = 2) \g /dev/null
 SELECT ok('exactly the clear rows are empty', bool_and((taken_at IS NULL) = (label LIKE 'clear%'))) FROM public.vehicle_images \g /dev/null
 SELECT ok('no kept row changed', NOT EXISTS (
   (SELECT * FROM public.vehicle_images WHERE label LIKE 'keep%') EXCEPT TABLE public.start)) \g /dev/null
@@ -94,7 +105,11 @@ SELECT correct_image_provenance(ARRAY[id], 'taken_at', NULL, '{"type":"other"}',
   FROM public.vehicle_images WHERE label = 'clear B 3 days' \g /dev/null
 BEGIN; :undo \gset w_
 COMMIT;
-SELECT ok('the undo writes 4', :w_corrected = 4) \g /dev/null
+SELECT ok('the undo writes the 3 rule A photos', :w_corrected = 3) \g /dev/null
+SELECT ok('the default undo leaves rule B', bool_and(taken_at IS NULL)) FROM public.vehicle_images WHERE label LIKE 'clear B%' \g /dev/null
+BEGIN; :undo_b \gset w_
+COMMIT;
+SELECT ok('--undo --rule B writes the 1 that is still ours', :w_corrected = 1) \g /dev/null
 SELECT ok('the undo restores every old value', bool_and(i.taken_at IS NOT DISTINCT FROM s.taken_at))
   FROM public.vehicle_images i JOIN public.start s USING (id) WHERE i.label <> 'clear B 3 days' \g /dev/null
 SELECT ok('a later correction by someone else stands', taken_at IS NULL) FROM public.vehicle_images WHERE label = 'clear B 3 days' \g /dev/null

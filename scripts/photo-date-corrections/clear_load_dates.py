@@ -7,6 +7,9 @@
   clear_load_dates.py --from 2026-12-06 --write --max-batches 50
   clear_load_dates.py --day 2026-12-10 --undo [--write] put the old values back (a dry run without --write)
 
+Rule A, the default: the photo's date is the day it was imported. Rule B: 1 to 3 days before the import. Nothing on a
+rule B row shows that its date is a load date, so --rule B or --rule both is needed to touch one, in either direction.
+
 Why: from 2026-10-18 (#2124) extract-facebook-marketplace sent the day it saw a listing as the listing's date, and
 backfill-images stored that as the photo's date.
 
@@ -74,25 +77,34 @@ def window(start, end):
     return f"vi.created_at >= '{start:%Y-%m-%d %H:%M}+00' AND vi.created_at < '{end:%Y-%m-%d %H:%M}+00'"
 
 
-def count_sql(start, end, undo=False):
+def only(rule, undo=False):
+    """The --rule filter. The undo reads the rule the correction recorded on the photo."""
+    if rule == "both":
+        return ""
+    which = f"{LAST}->'source'->>'rule'" if undo else WHICH
+    return f"\n     AND {which} = '{rule}'"
+
+
+def count_sql(start, end, undo=False, rule="A"):
     if undo:
         return (f"SELECT count(*) AS undo FROM public.vehicle_images vi\n   WHERE {window(start, end)}\n"
-                f"     AND {UNDO_RULE}")
-    return (f"SELECT count(*) FILTER (WHERE q.rule = 'A') AS a, count(*) FILTER (WHERE q.rule = 'B') AS b FROM (\n"
+                f"     AND {UNDO_RULE}{only(rule, undo)}")
+    shown = ", ".join(f"count(*) FILTER (WHERE q.rule = '{x}') AS {x.lower()}" for x in ("AB" if rule == "both" else rule))
+    return (f"SELECT {shown} FROM (\n"
             f"  SELECT {WHICH} AS rule FROM public.vehicle_images vi JOIN public.vehicles v ON v.id = vi.vehicle_id\n"
-            f"   WHERE {window(start, end)}\n     AND {RULE}) q")
+            f"   WHERE {window(start, end)}\n     AND {RULE}{only(rule)}) q")
 
 
-def write_sql(start, end, batch, undo=False):
+def write_sql(start, end, batch, undo=False, rule="A"):
     """One statement: lock and judge the rows, then hand those ids to the writer, one call per rule or old value."""
     if undo:
         pick = (f"SELECT vi.id, 'undo'::text AS rule, {LAST}->>'original' AS original\n"
-                f"    FROM public.vehicle_images vi\n   WHERE {window(start, end)}\n     AND {UNDO_RULE}")
+                f"    FROM public.vehicle_images vi\n   WHERE {window(start, end)}\n     AND {UNDO_RULE}{only(rule, undo)}")
         value, source, by = "r.original", UNDO_SOURCE, BY_UNDO
     else:
         pick = (f"SELECT vi.id, {WHICH} AS rule, vi.taken_at::text AS original\n"
                 f"    FROM public.vehicle_images vi JOIN public.vehicles v ON v.id = vi.vehicle_id\n"
-                f"   WHERE {window(start, end)}\n     AND {RULE}")
+                f"   WHERE {window(start, end)}\n     AND {RULE}{only(rule)}")
         value, source, by = "NULL", SOURCE, BY
     group = "r.rule, r.original" if undo else "r.rule"
     return f"""SET LOCAL lock_timeout = '2s';
@@ -167,6 +179,7 @@ def main():
     ap.add_argument("--to", dest="last", type=dt.date.fromisoformat, default=None, help="last day, included")
     ap.add_argument("--write", action="store_true", help="without it nothing is written")
     ap.add_argument("--undo", action="store_true")
+    ap.add_argument("--rule", choices=["A", "B", "both"], default="A", help="which photos; also filters --undo")
     ap.add_argument("--max-batches", type=int, default=1)
     ap.add_argument("--batch", type=int, default=400)
     ap.add_argument("--window-hours", type=int, default=6, help="how much of a day one statement reads")
@@ -184,7 +197,8 @@ def main():
         ap.error(f"the rule holds from {FIRST_DAY}; earlier photos may carry a real listing date")
     if a.print_sql:
         start, end = next(windows(a.first, 24))
-        print(count_sql(start, end, a.undo) if a.print_sql == "count" else write_sql(start, end, a.batch, a.undo))
+        print(count_sql(start, end, a.undo, a.rule) if a.print_sql == "count"
+              else write_sql(start, end, a.batch, a.undo, a.rule))
         return
 
     if a.write:
@@ -194,7 +208,7 @@ def main():
         os.makedirs(RUNS, exist_ok=True)
 
     def count(start, end):
-        return query(count_sql(start, end, a.undo), a.min_mb)[0]
+        return query(count_sql(start, end, a.undo, a.rule), a.min_mb)[0]
 
     batches = total = 0
     day = a.first
@@ -208,7 +222,7 @@ def main():
             while a.write and left:
                 if batches >= a.max_batches:
                     stop(f"{batches} batch(es) done, {total} photos; resume with --from {day}", 0)
-                res = query(write_sql(start, end, a.batch, a.undo), a.min_mb)[0]
+                res = query(write_sql(start, end, a.batch, a.undo, a.rule), a.min_mb)[0]
                 photos, n, ms = res["photos"], res["corrected"], res["ms"]  # ms on the server, without the wait for the lock
                 batches, total = batches + 1, total + n
                 with open(os.path.join(RUNS, f"{day}{'-undo' if a.undo else ''}.jsonl"), "a") as f:
