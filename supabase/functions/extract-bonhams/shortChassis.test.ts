@@ -174,6 +174,44 @@ test("a lot's own vehicle is updated without a number another car of the make ho
   assertEquals(db.vehicles.find((v) => v.id === OTHER)?.vin, null);
 });
 
+// 2026-12-25T03:39:10Z: lot 22722/143, stored as "Mga", reads "MG", and another row holds (YD12456, MG) from lot 21902/357.
+const MG_URL = 'https://www.bonhams.com/auction/22722/lot/143/1959-mga-twin-cam-roadster-chassis-no-yd12456';
+const mgLot = lot({ url: MG_URL, title: '1959 MGA Twin Cam Roadster Chassis no. YD12456', year: 1959, make: 'MG', model: 'A Twin Cam Roadster', chassis_number: 'YD12456', sale_id: '22722', lot_number: '143', event_key: '22722-143',
+  description: 'The page text as read today.' });
+const mgOwn = (more = {}) => ({ id: OTHER, year: 1959, make: 'Mga', model: 'twin cam roadster', vin: 'YD12456', description: null, status: 'active', deleted_at: null, discovery_url: MG_URL, ...more });
+const mgHolder = { id: HOLDER, year: 1959, make: 'MG', model: 'a twin cam roadster', vin: 'YD12456', status: 'active', deleted_at: null, discovery_url: 'https://www.bonhams.com/auction/21902/lot/357/1959-mga-twin-cam-roadster-chassis-no-yd12456' };
+const mgEvents = () => [{ ...EPISODE, vehicle_id: OTHER, source_url: MG_URL, source_listing_id: '22722-143' }];
+
+test("an update the index refuses over the make's spelling lands without make and vin, and the pair is filed once", async () => {
+  const db = fakeVehicleDb([mgOwn(), { ...mgHolder }], { events: mgEvents() });
+  const r = await save(db, mgLot);
+  assertEquals([r.vehicleId, r.action, posts(db), db.refused.length], [OTHER, 'updated', 0, 1]);
+  const row = db.vehicles.find((v) => v.id === OTHER)!;
+  assertEquals([row.make, row.vin, row.description], ['Mga', 'YD12456', 'The page text as read today.']);
+  assertEquals(db.vehicles.find((v) => v.id === HOLDER), mgHolder);
+  assertEquals(db.touching(HOLDER), []);
+  const filed = db.revisions();
+  assertEquals(filed.length, 1);
+  assertEquals([filed[0].p_vehicle_id, filed[0].p_reason, filed[0].p_next_action], [OTHER, 'duplicate_key', 'relink']);
+  assertEquals([filed[0].p_detail.vin, filed[0].p_detail.vehicle_id, filed[0].p_detail.vin_held_by_vehicle_id, filed[0].p_detail.make_on_file, filed[0].p_detail.make_read],
+    ['YD12456', OTHER, HOLDER, 'Mga', 'MG']);
+});
+
+test('the same spelling on file is written as before, and nothing is filed', async () => {
+  const db = fakeVehicleDb([mgOwn({ make: 'MG' })], { events: mgEvents() });
+  assertEquals((await save(db, mgLot)).action, 'updated');
+  assertEquals([db.refused.length, db.revisions().length, db.writes.find((w) => w.id === OTHER)?.values.make], [0, 0, 'MG']);
+});
+
+test('an update refused by another index still fails, with nothing filed', async () => {
+  const db = fakeVehicleDb([mgOwn()], { events: mgEvents() });
+  const from = db.client.from;
+  const refuse = { eq: () => Promise.resolve({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "vehicles_discovery_url_unique"' } }) };
+  db.client.from = (t: string) => t !== 'vehicles' ? from(t) : new Proxy(from(t), { get: (x, k) => k === 'update' ? () => refuse : x[k] });
+  await assertRejects(() => save(db, mgLot), Error, 'vehicles_discovery_url_unique');
+  assertEquals(db.revisions(), []);
+});
+
 Deno.test('agreement', () => {
   const car = (year: number | null, make: string | null, model: string | null) => ({ year, make, model });
   const same = (a: [number | null, string | null, string | null], b: [number | null, string | null, string | null]) => shortChassisConflict(car(...a), car(...b)) === null;

@@ -33,7 +33,7 @@ import { identityConflict } from "../_shared/identityMatch.ts";
 import { EXISTING_COLUMNS, updateFields } from "./updateFields.ts";
 import { chassisCutShort, shortChassisClash, shortChassisConflict, shortChassisHolder } from "../_shared/shortChassis.ts";
 import { recordRevision } from "../_shared/revision.ts";
-import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin, vinClashHolder } from "../_shared/vinHolder.ts";
+import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin, vinBlocker, vinClashHolder } from "../_shared/vinHolder.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import {
   bonhamsLotPageUrl, type LotPage, parseLotPage, type SellerAssessment, SELLER_ASSESSMENT_VERSION, sellerAssessmentConditionScore,
@@ -1282,6 +1282,21 @@ export async function saveVehicle(
       } else {
         delete g0.update.vin; // the lot's short chassis belongs to another car too; the VIN already on this car stays
         ({ error } = await supabase.from("vehicles").update(g0.update).eq("id", targetId));
+      }
+    }
+    // The page spells the make as another row with this number does ("Mga" on file, "MG" on the page and on the other row): the
+    // index refuses the whole update. The lot's other facts land without make and vin, and the pair is filed for a person.
+    const pair = shortChassisClash(error);
+    if (pair) {
+      const sent = g0.update.vin ?? null, vin = sent ?? g0.onFile?.vin ?? null, make = pair.make ?? g0.update.make ?? g0.onFile?.make ?? null;
+      delete g0.update.make;
+      delete g0.update.vin;
+      ({ error } = await supabase.from("vehicles").update(g0.update).eq("id", targetId));
+      if (!error) {
+        if (sent && !heldVin && String(g0.onFile?.vin ?? "").toUpperCase() !== String(sent).toUpperCase()) keptOff = sent;
+        const holder = vin ? await vinBlocker(supabase, targetId, vin, make).catch(() => null) : null;
+        if (!heldVin) await recordRevision(supabase, { url: extracted.url, missing: ["identity_match"], reason: "duplicate_key", next_action: "relink", raised_by: "extract-bonhams", vehicle_id: targetId,
+          detail: { reason: "same_short_chassis_two_vehicles", vin, make_read: make, make_on_file: g0.onFile?.make ?? null, vehicle_id: targetId, vin_held_by_vehicle_id: holder?.id ?? null } });
       }
     }
     if (error) throw new Error(`Vehicle update failed: ${error.message}`);
