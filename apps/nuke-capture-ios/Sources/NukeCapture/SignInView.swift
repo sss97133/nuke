@@ -321,6 +321,8 @@ struct AccountView: View {
     @State private var photoStatus = MainTabView.currentPhotoStatus()
     @ObservedObject private var siteStore = SiteStore.shared
     @ObservedObject private var sync = SyncEngine.shared
+    @ObservedObject private var sharing = PhotoSharing.shared
+    @State private var isTechnician = false
     @State private var confirmingDeletion = false
     @State private var isWorking = false
     @State private var errorMessage: String?
@@ -333,22 +335,25 @@ struct AccountView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                // Optional provider keys + accounting; cloud analysis runs on the server credential and prepaid wallet.
                 Section {
-                    NavigationLink {
-                        ConnectedAccountsView()
-                    } label: {
-                        Label("Connected accounts", systemImage: "link")
+                    if Config.enableWalletAndKeys {
+                        NavigationLink {
+                            ConnectedAccountsView()
+                        } label: {
+                            Label("Connected accounts", systemImage: "link")
+                        }
                     }
-                    NavigationLink {
-                        ProviderLinkView()
-                    } label: {
-                        Label("Technician profile", systemImage: "wrench.and.screwdriver")
-                    }
-                    NavigationLink {
-                        MyVouchesView()
-                    } label: {
-                        Label("Vouches you've given", systemImage: "hand.thumbsup")
+                    if isTechnician {
+                        NavigationLink {
+                            ProviderLinkView()
+                        } label: {
+                            Label("Technician profile", systemImage: "wrench.and.screwdriver")
+                        }
+                        NavigationLink {
+                            MyVouchesView()
+                        } label: {
+                            Label("Vouches you've given", systemImage: "hand.thumbsup")
+                        }
                     }
                     NavigationLink {
                         ProviderSetupView()
@@ -364,18 +369,21 @@ struct AccountView: View {
                 // the shop never crosses. OFF = owner mode (your own at-site
                 // photos upload ungated). A held photo's pixels stay on the
                 // phone; its time and place still land (build 160).
-                Section {
-                    Toggle("Contributing to a shop", isOn: Binding(
-                        get: { sync.contributorMode },
-                        set: { sync.setContributorMode($0) }
-                    ))
-                    if sync.contributorMode, sync.totalHeldPrivate > 0 {
-                        LabeledContent("Kept private (held back)") {
-                            Text("\(sync.totalHeldPrivate)").monospacedDigit()
+                // Only for an account that shares its library: nobody else's photos go without being picked.
+                if sharing.state == .library {
+                    Section {
+                        Toggle("Contributing to a shop", isOn: Binding(
+                            get: { sync.contributorMode },
+                            set: { sync.setContributorMode($0) }
+                        ))
+                        if sync.contributorMode, sync.totalHeldPrivate > 0 {
+                            LabeledContent("Kept private (held back)") {
+                                Text("\(sync.totalHeldPrivate)").monospacedDigit()
+                            }
                         }
+                    } footer: {
+                        Text("When on, only clear vehicle/work photos upload to the shop. Anything with a face — or not work-related — stays on your phone and is never sent.")
                     }
-                } footer: {
-                    Text("When on, only clear vehicle/work photos upload to the shop. Anything with a face — or not work-related — stays on your phone and is never sent.")
                 }
 
                 // Always explain the grant, including limited access, which
@@ -428,14 +436,16 @@ struct AccountView: View {
                 // IgnitionView on the next routing pass. The seen-set is kept,
                 // so already-uploaded photos aren't re-sent.
                 // "Re-run ignition" → "Re-scan my library" (softer label).
-                Section {
-                    Button("Re-scan my library") {
-                        UserDefaults.standard.set(false, forKey: IgnitionEngine.completeKey)
-                        SyncEngine.shared.resetForReignition()
-                        dismiss()
+                if sharing.state == .library {
+                    Section {
+                        Button("Re-scan my library") {
+                            UserDefaults.standard.set(false, forKey: IgnitionEngine.completeKey)
+                            SyncEngine.shared.resetForReignition()
+                            dismiss()
+                        }
+                    } footer: {
+                        Text("Re-detects your work sites and re-confirms what uploads. Already-uploaded photos are not sent again.")
                     }
-                } footer: {
-                    Text("Re-detects your work sites and re-confirms what uploads. Already-uploaded photos are not sent again.")
                 }
 
                 Section {
@@ -472,6 +482,7 @@ struct AccountView: View {
             }
             .navigationTitle("Account")
             .onAppear { photoStatus = MainTabView.currentPhotoStatus() }
+            .task { if case .loaded(let me) = await JobReaders.myIdentity() { isTechnician = me.isTechnician } }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { photoStatus = MainTabView.currentPhotoStatus() }
             }
