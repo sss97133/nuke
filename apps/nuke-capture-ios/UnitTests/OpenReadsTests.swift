@@ -15,9 +15,9 @@ final class OpenReadsTests: XCTestCase {
         return d
     }
 
-    private func reads(_ phases: [(ScenePhase, TimeInterval)]) -> Int {
+    private func reads(app: UIApplication.State = .inactive, _ phases: [(ScenePhase, TimeInterval)]) -> Int {
         var open = OpenReads()
-        open.started(now: t0)
+        open.started(now: t0, app: app)
         return 1 + phases.filter { open.shouldRead(on: $0.0, now: t0.addingTimeInterval($0.1)) }.count
     }
 
@@ -32,7 +32,28 @@ final class OpenReadsTests: XCTestCase {
     }
 
     func testABackgroundLaunchReadsWhenThePersonArrives() {
-        XCTAssertEqual(reads([(.active, 600)]), 2)
+        XCTAssertEqual(reads(app: .background, [(.active, 600)]), 2)
+        XCTAssertEqual(reads(app: .background, [(.inactive, 0.2), (.active, 0.4)]), 2, "however soon they arrive")
+    }
+
+    /// The activation reaches the screen first when the main thread is busy between drawing it and starting its reads.
+    func testAnActivationBeforeTheReadsHaveStartedAddsNone() {
+        var open = OpenReads()
+        XCTAssertFalse(open.shouldRead(on: .active, now: t0), "the screen's own reads are still to come")
+        open.started(now: t0.addingTimeInterval(2), app: .active)
+        XCTAssertFalse(open.shouldRead(on: .background, now: t0.addingTimeInterval(60)))
+        XCTAssertTrue(open.shouldRead(on: .active, now: t0.addingTimeInterval(90)), "the next return reads")
+    }
+
+    /// The app starts its sync on its own activation; the screen can hear of it seconds after its reads have started.
+    func testASlowOpenStillReadsOnce() {
+        XCTAssertEqual(reads([(.inactive, 7), (.active, 7.3)]), 1)
+        XCTAssertEqual(reads([(.active, 7.3), (.background, 60), (.active, 90)]), 2, "the next return reads")
+    }
+
+    func testAScreenStartedInAnOpenAppIsOwedNoLateActivation() {
+        XCTAssertEqual(reads(app: .active, [(.active, 0.4)]), 1)
+        XCTAssertEqual(reads(app: .active, [(.inactive, 599), (.active, 600)]), 2)
     }
 
     /// The cause of the double open: a stored answer read after the first screen was drawn swapped the root under it.
