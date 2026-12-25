@@ -234,7 +234,7 @@ struct GuideLibrary: View {
                                 HStack {
                                     CoverCaption(issue:issue,lead:true)
                                     Spacer()
-                                    Image(systemName:"arrow.up.right")
+                                    Image(systemName:"chevron.right").accessibilityHidden(true)
                                 }
                             }.containerRelativeFrame(.horizontal) { w,_ in min(420,w * (short ? 0.88:0.91)) }
                         }.buttonStyle(.plain).accessibilityIdentifier("issue."+issue.slug)
@@ -427,7 +427,7 @@ struct GuidePlans: View {
                 } else if event.finished(store.now) { Text("Past event").font(.subheadline) }
                 else if poster == nil {
                     Button { store.follow(.event(event.id,.plans)) } label: {
-                        Label("View details",systemImage:"arrow.up.right").font(.subheadline.weight(.medium))
+                        Text("View details").font(.subheadline.weight(.medium))
                             .frame(minHeight:33)
                     }.buttonStyle(.glass).tint(.primary).padding(.top,5)
                 }

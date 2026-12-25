@@ -384,7 +384,7 @@ struct PlacePage: View {
                 Image(systemName:icon).frame(width:24).foregroundStyle(Color.roomRed)
                 Text(title).lineLimit(1)
                 Spacer(minLength:8)
-                if let detail { Text(detail + " ↗").foregroundStyle(.secondary) }
+                if let detail { Text(detail).foregroundStyle(.secondary) }
             }.font(.subheadline.weight(.medium)).frame(minHeight:44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier(id)
     }
