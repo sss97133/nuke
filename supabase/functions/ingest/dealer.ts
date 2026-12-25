@@ -1,5 +1,5 @@
 import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
-import { dealerListing, parseDealerListing, DEALERS, DEALER_PARSER } from "../_shared/dealerParser.ts";
+import { dealerListing, dealerParserVersion, parseDealerListing, DEALERS, type DealerPlatform } from "../_shared/dealerParser.ts";
 import { intakeThrottle } from "../poll-listing-feeds/ledger.ts";
 import { landClassifiedListing } from "./classifiedEvent.ts";
 import { normalizeVehicleFields } from "../_shared/normalizeVehicle.ts";
@@ -15,6 +15,27 @@ export interface DealerCapture {
   snapshot_id: string; source_id: string; observed_at: string; snapshot_fetched_at: string;
   hash: string; visit_run_id?: string | null; acquisition: "retained_direct" | "public_direct"; fields: ReturnType<typeof parseDealerListing>;
 }
+
+/**
+ * A dealer that keeps sold cars online: the page's Sold badge says sold, and only the dealer's own current inventory says
+ * for sale. A page with neither is refused, so a badge the parser stops seeing cannot turn sold cars into live offers.
+ */
+export async function onCurrentInventory(platform: DealerPlatform, url: string, maxAgeSec: number, fetchPage = archiveFetch): Promise<string | null> {
+  const dealer = DEALERS[platform];
+  if (!("current" in dealer)) return null;
+  const first = new URL(dealer.current);
+  const linked = new RegExp(`href=["']${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/?["']`, "i");
+  for (let page = 1; page <= 5; page++) {
+    const address = page === 1 ? first.href : `${first.origin}${first.pathname}page/${page}/${first.search}`;
+    const read = await fetchPage(address, { platform, maxAgeSec, useFirecrawl: false, firecrawlOnBlock: false,
+      includeMarkdown: false, directFetchOptions: { publicOnly: true }, callerName: "ingest:dealer-current" });
+    if (read.error || read.archiveError || !read.html || !read.snapshotId) throw Error("dealer_current_inventory_unavailable");
+    if (linked.test(read.html)) return read.snapshotId;
+    if (!read.html.includes(`${first.pathname}page/${page + 1}/`)) return null;
+  }
+  return null;
+}
+
 export async function prepareDealerCapture(db: any, url: string, fetchPage = archiveFetch, readPage = readArchivedPage): Promise<DealerCapture> {
   const listing = dealerListing(url);
   if (!listing) throw Error("dealer_listing_url_invalid");
@@ -52,7 +73,7 @@ export async function prepareDealerCapture(db: any, url: string, fetchPage = arc
     capture = { html: saved.html, markdown: null, snapshotId: saved.snapshotId, cached: true, source: "cache",
       url: listing.url, platform: listing.platform, statusCode: null, error: null, costCents: 0 };
   } else {
-    capture = await fetchPage(listing.url, { platform: listing.platform, maxAgeSec,
+    capture = await fetchPage(listing.fetch_url, { platform: listing.platform, maxAgeSec,
       useFirecrawl: false, firecrawlOnBlock: false, includeMarkdown: false, directFetchOptions: { publicOnly: true }, callerName: "ingest:dealer-native" });
   }
   const observedAt = new Date().toISOString();
@@ -64,6 +85,11 @@ export async function prepareDealerCapture(db: any, url: string, fetchPage = arc
   if (row.error || !s || !s.success || s.http_status !== 200 || s.platform !== listing.platform || s.listing_url !== listing.url
     || s.html_sha256 !== hash || !Number.isFinite(Date.parse(s.fetched_at)) || Date.parse(s.fetched_at) > Date.parse(observedAt)) throw Error("dealer_capture_mismatch");
   const fields = parseDealerListing(capture.html, listing.url);
+  if ("current" in DEALERS[listing.platform] && fields.availability !== "sold") {
+    const seen = await onCurrentInventory(listing.platform, listing.url, maxAgeSec, fetchPage);
+    if (!seen) throw Error("dealer_sale_status_not_established");
+    Object.assign(fields, { availability: "for_sale", availability_basis: `current_inventory:${seen}` });
+  }
   let visitClock = s.fetched_at, visitRunId: string | null = witness?.id ?? null;
   if (witness) {
     if (witness.metadata.snapshot_id !== s.id || witness.metadata.html_sha256 !== hash
@@ -84,10 +110,10 @@ export async function prepareDealerCapture(db: any, url: string, fetchPage = arc
 }
 
 export async function landDealerCapture(db: any, capture: DealerCapture, vehicleId: string) {
-  const f = capture.fields, { price: _asking, ...fields } = f;
+  const f = capture.fields, { price: _asking, ...fields } = f, parser = dealerParserVersion(f.platform);
   const payload = { source_slug: DEALERS[f.platform].slug, vehicle_id: vehicleId, kind: "listing", source_url: f.url,
-    source_identifier: `${DEALER_PARSER}:${capture.snapshot_id}:${capture.observed_at}`, observed_at: capture.observed_at,
-    raw_source_ref: `listing_page_snapshots:${capture.snapshot_id}`, extraction_method: DEALER_PARSER, defer_analysis: true,
+    source_identifier: `${parser}:${capture.snapshot_id}:${capture.observed_at}`, observed_at: capture.observed_at,
+    raw_source_ref: `listing_page_snapshots:${capture.snapshot_id}`, extraction_method: parser, defer_analysis: true,
     content_text: f.description ?? `${f.year} ${f.make} ${f.model}`,
     structured_data: { ...fields, asking_price: f.price, source_claims_only: true, source_event_time_status: "unknown",
       factory_configuration_status: "unknown", current_configuration_status: "unknown" },
@@ -102,8 +128,9 @@ export async function landDealerCapture(db: any, capture: DealerCapture, vehicle
   const o = read.data;
   if (read.error || !o || o.vehicle_id !== vehicleId || o.source_id !== capture.source_id || o.source_url !== f.url || o.raw_source_ref !== payload.raw_source_ref) throw Error("dealer_observation_readback_failed");
   const listing = await landClassifiedListing(db, { vehicleId, platform: f.platform, listingUrl: f.url, listingId: f.stock_id,
-    price: f.price, postedAt: null, observedAt: capture.observed_at });
+    price: f.price, postedAt: null, observedAt: capture.observed_at,
+    ...(f.availability === "sold" || f.availability === "for_sale" ? { offer: f.availability } : {}) });
   if (listing.event.action === "error" || !("id" in listing.event) || !listing.event.id || listing.for_sale === "error") throw Error("dealer_listing_projection_failed");
   return { observation_id: o.id, snapshot_id: capture.snapshot_id, listing_event_id: listing.event.id,
-    duplicate: admitted.data.duplicate === true, observed_at: capture.observed_at };
+    duplicate: admitted.data.duplicate === true, observed_at: capture.observed_at, availability: f.availability };
 }

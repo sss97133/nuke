@@ -35,6 +35,8 @@ import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { firecrawlGate, ALLOWANCE_EXHAUSTED } from "../_shared/firecrawlGate.ts";
 import { archiveFetch, isAwsWafChallengeHtml, isGarbageHtml } from "../_shared/archiveFetch.ts";
+import { DEALERS, dealerParserVersion, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
+import { dealerReadIsFresh, sitemapLastmods } from "./dealerSitemap.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
 import { readGatewayBrowserCapture } from "../_shared/gatewayCapture.ts";
 import { fetchMecumFeedUrls } from "../_shared/mecumSearch.ts";
@@ -280,7 +282,7 @@ interface FeedResult {
     ledger_write_status?: 'acknowledged' | 'unavailable';
     ingest_attempted?: boolean;
     collecting_cars_receipt?: CollectingCarsReceipt;
-    dealer_receipt?: { observation_id: string; snapshot_id: string; listing_event_id: string; observed_at: string };
+    dealer_receipt?: { observation_id: string; snapshot_id: string; listing_event_id: string; observed_at: string; availability?: string };
   }>;
   error: string | null;
   deferred_reason?: string | null;
@@ -625,7 +627,9 @@ async function pollFirecrawlHtmlFeed(
   let htmlForCards: string | null = null;
   let blockNote = "";
   let confirmedEmptySearch = false;
-  const nativeDealer = ["gr_auto_gallery", "streetside_classics"].includes(feed.source_slug);
+  const dealer: DealerPlatform | null = isDealerPlatform(feed.source_slug) ? feed.source_slug : null;
+  const nativeDealer = dealer !== null, dealerVersion = dealer && dealerParserVersion(dealer);
+  let dealerLastmods = new Map<string, number>(); // a dealer feed that is a sitemap: when the site says each page last changed
   const nativeCc = feed.source_slug === "collecting-cars";
   const ccHistory = nativeCc && feed.search_criteria?.fetch_strategy === "collecting_cars_history";
   let historyPage: Awaited<ReturnType<typeof prepareCollectingCarsHistory>> | null = null;
@@ -659,13 +663,13 @@ async function pollFirecrawlHtmlFeed(
         confirmedEmptySearch = retained.receipt.complete;
       }
     } catch (error) { return await failFeed(error instanceof Error ? error.message : String(error)); }
-  } else if (feed.source_slug === "gr_auto_gallery" || feed.source_slug === "streetside_classics") {
+  } else if (dealer) {
     const [source, capability] = await Promise.all([
-      supabase.from("observation_sources").select("id,species,supported_observations").eq("slug", feed.source_slug.replaceAll("_", "-")).maybeSingle(),
+      supabase.from("observation_sources").select("id,species,supported_observations").eq("slug", DEALERS[dealer].slug).maybeSingle(),
       supabase.functions.invoke("ingest", { method: "GET" }),
     ]);
     if (source.error || source.data?.species !== "dealer" || !source.data.supported_observations?.includes("listing")) return await failFeed("blocked: dealer source not registered");
-    if (capability.error || capability.data?.capabilities?.dealer_microdata_native !== true) return await failFeed("blocked: native dealer intake not deployed");
+    if (capability.error || capability.data?.capabilities?.[dealerVersion!.replace(/_v\d+$/, "_native")] !== true) return await failFeed("blocked: native dealer intake not deployed");
     nativeSourceId = source.data.id;
     const page = await archiveFetch(feed.feed_url, { platform: feed.source_slug, useFirecrawl: false,
       firecrawlOnBlock: false, skipCache: true, includeMarkdown: false,
@@ -674,6 +678,7 @@ async function pollFirecrawlHtmlFeed(
       || isAwsWafChallengeHtml(page.html) || isGarbageHtml(page.html, feed.source_slug)) return await failFeed("blocked: dealer public inventory unavailable");
     urls = extractListingUrlsByRegex(page.html, null, feed.search_criteria?.listing_url_regex ?? "(?!)",
       feed.search_criteria?.listing_url_prefix ?? null, feed.source_slug);
+    dealerLastmods = sitemapLastmods(page.html);
   } else if (feed.source_slug === "gateway_classics") {
     try {
       const capture = await readGatewayBrowserCapture(supabase, feed.feed_url, true, feed.poll_interval_minutes * 60);
@@ -940,13 +945,14 @@ async function pollFirecrawlHtmlFeed(
     for (const url of urls) {
       const raw = nativeLedger.get(url), receipt = raw?.dealer_receipt, o = admitted.get(receipt?.observation_id);
       const clock = Date.parse(o?.observed_at ?? "");
-      const valid = o && o.is_superseded === false && o.vehicle_id === ledgerRows.get(url)?.vehicle_id && o.source_id === nativeSourceId && o.source_url === url && o.extraction_method === "dealer_microdata_v2"
+      const valid = o && o.is_superseded === false && o.vehicle_id === ledgerRows.get(url)?.vehicle_id && o.source_id === nativeSourceId && o.source_url === url && o.extraction_method === dealerVersion
         && o.raw_source_ref === `listing_page_snapshots:${receipt.snapshot_id}` && Number.isFinite(clock) && clock <= Date.now();
-      const fresh = valid && Date.now() - clock < feed.poll_interval_minutes * 60_000;
+      const fresh = valid && dealerReadIsFresh({ readAt: clock, now: Date.now(), intervalMs: feed.poll_interval_minutes * 60_000,
+        sold: receipt.availability === "sold", lastmod: dealerLastmods.get(url) });
       if (valid) proved.set(url, clock);
       if (fresh) onVehicles.add(url);
       const prior = ledgerRows.get(url);
-      if (!fresh && (prior?.status === "complete" || (prior?.status === "skipped" && raw?.dealer_native_version !== "dealer_microdata_v2"))) ledgerRows.delete(url);
+      if (!fresh && (prior?.status === "complete" || (prior?.status === "skipped" && raw?.dealer_native_version !== dealerVersion))) ledgerRows.delete(url);
     }
     // Missing canonical evidence first, then oldest source reads. Existing failed
     // backoff and terminal native rejections remain with the ordinary planner.
@@ -1044,7 +1050,7 @@ async function pollFirecrawlHtmlFeed(
       const captureFields = captureLedgerFields(w.ingest);
       if (nativeDealer) {
         write.row.raw_data = { ...((write.row.raw_data as Record<string, unknown> | undefined) ?? {}),
-          dealer_native_version: "dealer_microdata_v2", ...(w.ingest.dealer_receipt ? { dealer_receipt: w.ingest.dealer_receipt } : {}) };
+          dealer_native_version: dealerVersion, ...(w.ingest.dealer_receipt ? { dealer_receipt: w.ingest.dealer_receipt } : {}) };
       }
       if (nativeCc) {
         if (write.status === "skipped" && w.ingest.collecting_cars_noncar) {

@@ -12,7 +12,7 @@ const SOURCE_NAMES: Record<string, string> = { craigslist: 'Craigslist', faceboo
   // The board's other admitted asks, by raw platform and by canonical slug (population.by_source, 20261203051700).
   'facebook-marketplace': 'Facebook Marketplace', ebay_motors: 'eBay Motors', ebay: 'eBay Motors',
   classiccars: 'ClassicCars.com', 'classiccars-com': 'ClassicCars.com', 'GR Auto Gallery': 'GR Auto Gallery',
-  'gr-auto-gallery': 'GR Auto Gallery', 'Streetside Classics': 'Streetside Classics', 'streetside-classics': 'Streetside Classics',
+  'gr-auto-gallery': 'GR Auto Gallery', 'gmtv-garage': 'GMTV Garage', 'Streetside Classics': 'Streetside Classics', 'streetside-classics': 'Streetside Classics',
   'www.gatewayclassiccars.com': 'Gateway Classic Cars', gatewayclassiccars: 'Gateway Classic Cars',
   'gateway-classic-cars': 'Gateway Classic Cars' };
 export const sourceName = (platform: string) => SOURCE_NAMES[platform] ?? platform;
