@@ -1346,7 +1346,7 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
         if request.url?.lastPathComponent == "market_pulse_live_houses",
            ProcessInfo.processInfo.environment["NUKE_FIXTURE_HOUSES"] == "slow" {
             // Off the loading thread: a sleep here would hold the first board back too.
-            DispatchQueue.global().asyncAfter(deadline: .now() + 4) { [self] in deliver(status: status, data: data) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [self] in deliver(status: status, data: data) }
             return
         }
         if status == -1 {

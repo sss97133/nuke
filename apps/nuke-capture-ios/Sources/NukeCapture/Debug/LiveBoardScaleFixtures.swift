@@ -12,7 +12,7 @@ import QuartzCore
 enum LiveBoardScaleFixtures {
     static let scenario = "live-scale"
     /// Three Bring a Trailer lots beside five from two other houses (one of them also on Bring a Trailer's board).
-    /// NUKE_FIXTURE_HOUSES=fail refuses the second read; =slow answers it after four seconds;
+    /// NUKE_FIXTURE_HOUSES=fail refuses the second read; =slow answers it after twenty seconds;
     /// =bad-id gives the £41,500 lot an id that is no vehicle's. NUKE_FIXTURE_BAT=fail refuses the first.
     static let twoHouses = "live-two-houses"
     private static let makes = ["PORSCHE", "FORD", "CHEVROLET", "BMW", "MERCEDES-BENZ", "TOYOTA", "FERRARI", "JAGUAR",

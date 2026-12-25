@@ -63,8 +63,9 @@ final class LiveHousesUITests: XCTestCase {
 
     func testBringATrailerShowsBeforeASlowSecondRead() {
         let app = launch("live", ["NUKE_FIXTURE_HOUSES": "slow"])
+        // The first board stands alone for twenty seconds, so one slow look at the screen on CI cannot miss it.
         XCTAssertTrue(text(app, "3 open lots").waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertTrue(text(app, "7 open lots").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(text(app, "7 open lots").waitForExistence(timeout: 40), app.debugDescription)
     }
 
     func testAFailedSecondReadLeavesBringATrailerIntact() {
