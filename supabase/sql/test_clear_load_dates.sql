@@ -29,7 +29,7 @@ CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(
   vehicle_id int REFERENCES public.vehicles (id), user_id uuid, source text, image_identity_id uuid, taken_at timestamptz,
   created_at timestamptz, exif_data jsonb, ai_scan_metadata jsonb, is_duplicate boolean, duplicate_of uuid,
   image_vehicle_match_status text);
-CREATE TABLE public.marketplace_listings (vehicle_id int, raw_scrape_data jsonb);
+CREATE TABLE public.marketplace_listings (vehicle_id int REFERENCES public.vehicles(id), raw_scrape_data jsonb);
 \i supabase/migrations/20260928220000_image_provenance_duplicate_and_match_status.sql
 
 INSERT INTO public.vehicles VALUES (1, NULL), (2, '{"listed_date":"2026-12-02"}'), (3, '{"listed_date":""}'), (4, NULL), (5, NULL), (6, NULL), (7, NULL), (8, NULL);
