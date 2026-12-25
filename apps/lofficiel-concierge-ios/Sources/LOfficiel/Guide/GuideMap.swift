@@ -44,6 +44,8 @@ struct GuideMap: View {
 
     @Environment(GuideStore.self) private var store
     @State private var camera: MapCameraPosition = .automatic
+    /// The yacht last brought close, named on the map among its neighbours.
+    @State private var approached: IslandVessel.ID?
     @State private var imagery = true
     @AppStorage("mapYachts") private var showsYachts = true
     @State private var live = IslandLive.shared
@@ -55,6 +57,8 @@ struct GuideMap: View {
         guard showsYachts, origin == nil, directory == nil, kind == nil, store.day == store.today else { return [] }
         return live.vessels
     }
+    /// The yacht the map has moved in on, while the map is still close enough to name her.
+    private var close: IslandVessel? { harbourScale ? yachts.first { $0.id == approached } : nil }
     @State private var selection: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -189,6 +193,15 @@ struct GuideMap: View {
                     VStack(alignment:.leading,spacing:0) {
                         if !hasFrame && !mapped.isEmpty {
                             ProgressView().frame(maxWidth:.infinity).padding(.vertical,24)
+                        } else if rows.isEmpty, let close {
+                            Button { vessel = close } label: {
+                                HStack {
+                                    VesselRow(vessel:close)
+                                    Spacer(minLength:8)
+                                    Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                }.padding(.vertical,14).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityIdentifier("map.close")
+                            Divider()
                         } else if rows.isEmpty {
                             emptyList
                         } else {
@@ -447,10 +460,10 @@ struct GuideMap: View {
         return Group {
             Map(position:$camera,interactionModes:[.pan,.zoom,.rotate]) {
                 // Drawn first, so a venue is never under a hull.
-                ForEach(clear) { yacht in
+                ForEach(clear.sorted { ($0.id == approached ? 0:1,$0.metres) > ($1.id == approached ? 0:1,$1.metres) }) { yacht in
                     Annotation(yacht.title,coordinate:yacht.coordinate) {
                         if harbourScale {
-                            Button { vessel = yacht } label: { VesselMark(vessel:yacht) }
+                            Button { vessel = yacht } label: { VesselMark(vessel:yacht,named:approached == yacht.id) }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(yacht.title + ", " + yacht.shape)
                                 .accessibilityIdentifier("map.vessel")
@@ -500,9 +513,9 @@ struct GuideMap: View {
                 .onChange(of:places) { project(footprint) }
                 .onChange(of:yachts) { project(footprint) }
                 .sheet(item:$vessel) { yacht in
-                    NavigationStack { VesselSheet(vessel:yacht) }.presentationDetents([.medium,.large])
+                    NavigationStack { VesselSheet(vessel:yacht) { vessel = nil; approach($0) } }.presentationDetents([.medium,.large])
                 }
-                .sheet(isPresented:$listsYachts) { VesselList(vessels:yachts).presentationDetents([.medium,.large]) }
+                .sheet(isPresented:$listsYachts) { VesselList(vessels:yachts) { listsYachts = false; approach($0) }.presentationDetents([.medium,.large]) }
                 .sheet(item:$cluster) { group in
                     NavigationStack {
                         List {
@@ -770,8 +783,9 @@ struct GuideMap: View {
     }
     /// From the wide view a dot brings its anchorage close enough to choose a hull.
     private func approach(_ yacht: IslandVessel) {
+        approached = yacht.id
         withAnimation(reduceMotion ? nil:.smooth) {
-            camera = .region(.init(center:yacht.coordinate,span:.init(latitudeDelta:0.022,longitudeDelta:0.022)))
+            camera = .region(.init(center:yacht.coordinate,span:.init(latitudeDelta:0.013,longitudeDelta:0.013)))
         }
     }
     private func frameDay() {

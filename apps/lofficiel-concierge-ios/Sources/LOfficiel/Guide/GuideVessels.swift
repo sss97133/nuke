@@ -53,8 +53,13 @@ struct IslandVessel: Codable, Identifiable, Hashable {
     let charter_source_url: String?
     let stories: [VesselStory]?
     let previous_visit: String?
+    let pin_url: String?
+    let year_marks: String?
+    let year_ends: String?
+    let seasons_at_least: Int?
+    let season_sources: [VesselSeason]?
 
-    static let columns = "vessel_id,name,rig,length_m,flag,lat,lon,first_heard,last_heard,presence,reported_owner,owner_wording,owner_source,owner_source_url,owner_source_date,support_vessel_to,position_credit,builder,built,refit,former_names,exterior_designer,interior_designer,gross_tons,guests,cabins,crew,top_speed_kn,charter_status,rate_low,rate_high,rate_currency,rate_season,toys,tenders,photos,photo_credit,profile_source,profile_source_url,profile_read_date,charter_company,charter_source_url,stories,previous_visit"
+    static let columns = "vessel_id,name,rig,length_m,flag,lat,lon,first_heard,last_heard,presence,reported_owner,owner_wording,owner_source,owner_source_url,owner_source_date,support_vessel_to,position_credit,builder,built,refit,former_names,exterior_designer,interior_designer,gross_tons,guests,cabins,crew,top_speed_kn,charter_status,rate_low,rate_high,rate_currency,rate_season,toys,tenders,photos,photo_credit,profile_source,profile_source_url,profile_read_date,charter_company,charter_source_url,stories,previous_visit,pin_url,year_marks,year_ends,seasons_at_least,season_sources"
 
     var id: String { vessel_id.value }
     var title: String { name.map { $0.isEmpty ? "Unnamed yacht" : $0.capitalized } ?? "Unnamed yacht" }
@@ -109,6 +114,11 @@ struct IslandVessel: Codable, Identifiable, Hashable {
         guard let guests else { return nil }
         return cabins.map { "\(guests) in \($0) cabins" } ?? "\(guests)"
     }
+    /// "At least 5 winters": a floor, and only worth saying from two up.
+    var seasonsLine: String? {
+        guard let n = seasons_at_least, n > 1 else { return nil }
+        return "At least \(n) winters at St Barth"
+    }
     var sourceDay: String? { Self.day(owner_source_date) }
     static func day(_ raw: String?) -> String? {
         guard let raw, let d = LooseDate.parse(raw) else { return nil }
@@ -126,11 +136,31 @@ struct VesselStory: Codable, Hashable {
     let url: String?
 }
 
-/// One mark per hull, sized by length, faded when it hasn't been heard for two days.
+/// The yacht itself, cut out of its photo and sized by length; a symbol when there is no photo to cut.
+/// Faded when it hasn't been heard for two days.
 struct VesselMark: View {
     let vessel: IslandVessel
+    var named = false
     private var side: CGFloat { vessel.metres >= 60 ? 26 : vessel.metres >= 40 ? 21 : 16 }
+    private var span: CGFloat { min(84, max(34, vessel.metres * 0.72)) }
     var body: some View {
+        mark.overlay(alignment: .bottom) {
+            if named {
+                Text(vessel.title).font(.caption2.weight(.semibold)).foregroundStyle(.black).fixedSize()
+                    .padding(.horizontal, 6).padding(.vertical, 2).background(.white, in: Capsule())
+                    .offset(y: 16).accessibilityHidden(true)
+            }
+        }
+    }
+    @ViewBuilder private var mark: some View {
+        if let pin = vessel.pin_url {
+            CachedAsyncImage(url: NukeImage.thumb(pin, width: 260)) { $0.resizable().scaledToFit() } placeholder: { symbol }
+                .frame(width: span, height: span * 0.62)
+                .opacity(vessel.heardLately ? 1 : 0.55)
+                .frame(minHeight: 28).contentShape(Rectangle())
+        } else { symbol }
+    }
+    private var symbol: some View {
         Image(systemName: vessel.rig == "sail" ? "sailboat.fill" : "ferry.fill")
             .font(.system(size: side * 0.5, weight: .semibold)).foregroundStyle(.white)
             .frame(width: side, height: side)
@@ -192,6 +222,8 @@ struct VesselPhotos: View {
 
 struct VesselSheet: View {
     let vessel: IslandVessel
+    let show: (IslandVessel) -> Void
+    @State private var asks = false
     var body: some View {
         List {
             if !vessel.photoURLs.isEmpty {
@@ -208,10 +240,12 @@ struct VesselSheet: View {
                     }
                 }.accessibilityIdentifier("vessel.stories")
             }
+            year
+            charter
             Section {
                 if let yard = vessel.yard { LabeledContent("Built", value: yard) }
                 if let refit = vessel.refit { LabeledContent("Refit", value: String(refit)) }
-                if let names = vessel.former_names, !names.isEmpty { LabeledContent("Formerly", value: names.joined(separator: ", ")) }
+                if let names = vessel.former_names?.filter({ $0.caseInsensitiveCompare(vessel.title) != .orderedSame }), !names.isEmpty { LabeledContent("Formerly", value: names.joined(separator: ", ")) }
                 if let who = vessel.exterior_designer { LabeledContent("Exterior", value: who) }
                 if let who = vessel.interior_designer { LabeledContent("Interior", value: who) }
                 if let sleeps = vessel.sleeps { LabeledContent("Guests", value: sleeps) }
@@ -221,7 +255,6 @@ struct VesselSheet: View {
             } header: {
                 Text(vessel.shape).textCase(nil).font(.subheadline)
             } footer: { profileSource }
-            charter
             if let owner = vessel.reported_owner {
                 Section {
                     LabeledContent(vessel.ownerLabel, value: owner)
@@ -261,6 +294,34 @@ struct VesselSheet: View {
         .navigationTitle(vessel.title)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("vessel.sheet")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { show(vessel) } label: { Image(systemName: "map") }
+                    .accessibilityLabel("Show on the map").accessibilityIdentifier("vessel.map")
+            }
+        }
+        .sheet(isPresented: $asks) { NavigationStack { VesselRequest(vessel: vessel) }.presentationDetents([.medium, .large]) }
+    }
+
+    @ViewBuilder private var year: some View {
+        if let marks = vessel.year_marks, let ends = vessel.year_ends.flatMap({ LooseDate.parse($0) }) {
+            Section {
+                VesselYear(marks: Array(marks), ends: ends)
+                if let line = vessel.seasonsLine {
+                    DisclosureGroup {
+                        ForEach(vessel.season_sources ?? [], id: \.self) { season in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(season.line)
+                                if let source = season.source { page(source, season.url) }
+                            }
+                        }
+                    } label: { Text(line).font(.headline) }
+                    .accessibilityIdentifier("vessel.seasons")
+                }
+            } header: { Text("Last 365 days") } footer: {
+                Text("Days its own radio was heard. Not heard doesn’t mean away.")
+            }
+        }
     }
 
     @ViewBuilder private var charter: some View {
@@ -279,7 +340,13 @@ struct VesselSheet: View {
                         LabeledContent("Broker") { Link(company, destination: url) }
                     } else { LabeledContent("Broker", value: company) }
                 }
+                Button("Ask about a charter") { asks = true }.accessibilityIdentifier("vessel.ask")
             }
+        } else if vessel.charter_status == "not_offered" {
+            Section("Charter") {
+                Text("Not offered for charter")
+                if let source = vessel.profile_source { page(source, vessel.profile_source_url) }
+            }.accessibilityIdentifier("vessel.private")
         }
     }
     @ViewBuilder private var profileSource: some View {
@@ -297,34 +364,65 @@ struct VesselSheet: View {
     }
 }
 
-/// Every yacht on the map, longest first.
+/// One yacht in a line: her photograph, size, yard, winters and reported owner.
+struct VesselRow: View {
+    let vessel: IslandVessel
+    var body: some View {
+        HStack(spacing: 12) {
+            Color.secondary.opacity(0.12).frame(width: 72, height: 48)
+                .overlay { CachedAsyncImage(url: vessel.photoURLs.first) { $0.resizable().scaledToFill() } placeholder: {
+                    Image(systemName: vessel.rig == "sail" ? "sailboat" : "ferry").foregroundStyle(.secondary) } }
+                .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vessel.title).font(.headline)
+                Text([vessel.length_m.map { "\(Int($0.rounded())) m" }, vessel.yard].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let line = vessel.seasonsLine { Text(line).font(.caption).foregroundStyle(.secondary) }
+                if let owner = vessel.reported_owner {
+                    Text("\(vessel.ownerLabel) \(owner)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// Every yacht on the map, longest first or by winters here, all or only those for charter.
 struct VesselList: View {
     let vessels: [IslandVessel]
+    let show: (IslandVessel) -> Void
+    @State private var byWinters = false
+    @State private var charterOnly = false
+    private var rows: [IslandVessel] {
+        vessels.filter { !charterOnly || $0.charter_status == "offered" || $0.charter_company != nil }
+            .sorted { a, b in
+                let x = a.seasons_at_least ?? 0, y = b.seasons_at_least ?? 0
+                return byWinters && x != y ? x > y : a.metres > b.metres
+            }
+    }
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
-            List(vessels.sorted { $0.metres > $1.metres }) { v in
+            List(rows) { v in
                 NavigationLink(value: v) {
-                    HStack(spacing: 12) {
-                        Color.secondary.opacity(0.12).frame(width: 72, height: 48)
-                            .overlay { CachedAsyncImage(url: v.photoURLs.first) { $0.resizable().scaledToFill() } placeholder: {
-                                Image(systemName: v.rig == "sail" ? "sailboat" : "ferry").foregroundStyle(.secondary) } }
-                            .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(v.title).font(.headline)
-                            Text([v.length_m.map { "\(Int($0.rounded())) m" }, v.yard].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(.secondary)
-                            if let owner = v.reported_owner {
-                                Text("\(v.ownerLabel) \(owner)").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                    VesselRow(vessel: v)
                 }
             }
             .navigationTitle("Yachts around the island")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: IslandVessel.self) { VesselSheet(vessel: $0) }
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationDestination(for: IslandVessel.self) { VesselSheet(vessel: $0, show: show) }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Picker("Order", selection: $byWinters) {
+                            Text("Longest first").tag(false)
+                            Text("Most winters here").tag(true)
+                        }
+                        Toggle("For charter only", isOn: $charterOnly)
+                    } label: { Image(systemName: "line.3.horizontal.decrease") }
+                    .accessibilityLabel("Sort and filter").accessibilityIdentifier("yachts.sort")
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
         .accessibilityIdentifier("vessel.list")
     }

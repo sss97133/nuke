@@ -44,6 +44,7 @@
 		4C5A4E067361820A31E87016 /* IslandEdition.json in Resources */ = {isa = PBXBuildFile; fileRef = BDC556FC4463A6E4DE36DC8F /* IslandEdition.json */; };
 		4F4271B9CF9F0175607FC901 /* GuideFolio.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F3FECF8B9A8C42A88E6E10 /* GuideFolio.swift */; };
 		535626B0133B7B290CB7E107 /* IslandLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5618F105AA41AE17AB941785 /* IslandLive.swift */; };
+		55B4E64CD9AE2E4D23C61284 /* VesselYear.swift in Sources */ = {isa = PBXBuildFile; fileRef = 590B13EB4025B8E32CE7492B /* VesselYear.swift */; };
 		57DA8C2E183277105781BB57 /* PrintWardrobe.swift in Sources */ = {isa = PBXBuildFile; fileRef = E61D2C7FB2DA24F9EE72514C /* PrintWardrobe.swift */; };
 		5C2AC957AD9CEEB5D0F6B231 /* Boutiques.json in Resources */ = {isa = PBXBuildFile; fileRef = 367D29C69322E5C0EE2C689C /* Boutiques.json */; };
 		6027E24CC6F8CEC265494B05 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994CBEF20E46192E3E8905AA /* Haptics.swift */; };
@@ -158,6 +159,7 @@
 		516341AF08AF5637317B74B9 /* ReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderView.swift; sourceTree = "<group>"; };
 		548C13A922F4CFCE69A9A7DD /* GreetingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GreetingSheet.swift; sourceTree = "<group>"; };
 		5618F105AA41AE17AB941785 /* IslandLive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandLive.swift; sourceTree = "<group>"; };
+		590B13EB4025B8E32CE7492B /* VesselYear.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VesselYear.swift; sourceTree = "<group>"; };
 		5F48646AB3F9EA1AD87FC690 /* DidotHTF-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DidotHTF-Medium.ttf"; sourceTree = "<group>"; };
 		61F045D9F44065316421ADCB /* GuideDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideDetail.swift; sourceTree = "<group>"; };
 		648D77CEFCDAA98F73B617FE /* Occasion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Occasion.swift; sourceTree = "<group>"; };
@@ -398,6 +400,7 @@
 				E47FD306E5A04474F3A31FE4 /* ReaderTaste.swift */,
 				7ED19263A17BC7DCB13F93FC /* ScanTextCheck.swift */,
 				AD8E765682CEFB95D5B84516 /* VenueMark.swift */,
+				590B13EB4025B8E32CE7492B /* VesselYear.swift */,
 			);
 			path = Guide;
 			sourceTree = "<group>";
@@ -592,6 +595,7 @@
 				F7CAAAEEA8B95F8BAC389E37 /* Theme.swift in Sources */,
 				4264271FEB4A3937890450B2 /* UnitDossier.swift in Sources */,
 				05CA81DE1568F0A4B246E2EA /* VenueMark.swift in Sources */,
+				55B4E64CD9AE2E4D23C61284 /* VesselYear.swift in Sources */,
 				BE5C6895308A88695A8D44E5 /* WhatsNew.swift in Sources */,
 				8E6D1558F25FF7D4EB4E3CC0 /* ZoomableSpread.swift in Sources */,
 			);
@@ -729,7 +733,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1798138222;
+				CURRENT_PROJECT_VERSION = 1798161940;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -809,7 +813,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1798138222;
+				CURRENT_PROJECT_VERSION = 1798161940;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
