@@ -504,6 +504,8 @@ struct NukeCaptureApp: App {
             // Every step asks first: iOS may have ended the job, or the phone got too hot.
             @MainActor func mayGoOn() -> Bool { !Task.isCancelled && !SyncEngine.deviceTooHotOrLow }
             let ingest = LibraryIngest.shared
+            // Albums first: at most 32 small requests of what is already recorded. Then a little conversion.
+            if mayGoOn() { await ingest.sendNativeAlbums(budget: 32) }
             await ingest.compactAlbumHistory(limit: 10)
             // New photos before the library. BUG #1: this job is the real drain organ: sync() (new on-site
             // photos) and drainBackfill() (history) until empty, on un-metered Wi-Fi.
@@ -515,9 +517,8 @@ struct NukeCaptureApp: App {
             // its reads can fill the whole job, and the steps below then never ran.
             var batchDone = true
             if mayGoOn() { batchDone = await ingest.runBackfillBatch(timeLimit: 120) }
-            // On-device Vision tags up to vehicle_images (exif-uuid bridge), then the albums.
+            // On-device Vision tags up to vehicle_images (exif-uuid bridge).
             if mayGoOn() { await LocalTagPush.run() }
-            if mayGoOn() { await ingest.syncNativeAlbums(budget: 32) }
             // Send the day's freshly uploaded photos to their vehicle. The upload backlog has priority; fresh
             // reads use LibraryIngest's original-byte reader and are kept for later zero-OCR passes.
             var identityDone = false

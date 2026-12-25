@@ -50,6 +50,7 @@ final class LibraryIngest: ObservableObject {
     @Published private(set) var albumReviewSummary: String?
     @Published private(set) var albumSyncSummary: String?
     private var openSync: Task<Void, Never>?
+    private var openTurnUsed = false
     private var openSyncGrant = UIBackgroundTaskIdentifier.invalid
     @Published private(set) var albumReviewDone = 0
     @Published private(set) var albumReviewTarget = 0
@@ -233,19 +234,40 @@ final class LibraryIngest: ObservableObject {
         }
     }
 
-    func syncNativeAlbums(budget: Int = 8) async {
+    /// With the app on screen. It waits for the open's own turn; while stored history is still in the old form
+    /// (each event holds the store far longer), that turn is the only one the visit gets.
+    func syncNativeAlbums() async {
+        await openSync?.value
+        let budget = await foregroundSyncBudget()
+        guard budget == Self.convertedSyncBudget || !openTurnUsed else { return }
+        await sendNativeAlbums(budget: budget)
+    }
+
+    private static let convertedSyncBudget = 8
+    private func foregroundSyncBudget() async -> Int {
+        let oldForm = await Task.detached(priority: .utility) { (try? LocalStore.shared.nextUnconvertedAlbumCatalog()) != nil }.value
+        return oldForm ? 2 : Self.convertedSyncBudget
+    }
+
+    func sendNativeAlbums(budget: Int) async {
         guard await PhotoSharing.shared.allowsLibrary() else { return }
         if let summary = await NativeAlbumPush.run(budget: budget) { albumSyncSummary = summary }
     }
 
     /// The album sync's own turn at every open. It sends what is already recorded, so it waits for no library
-    /// read and no other step, and a merely warm phone does not stop it: at most `budget` small requests.
+    /// read and no other step, and a merely warm phone does not stop it: at most 8 small requests, 2 while
+    /// history is in the old form.
     /// iOS grants about 30 s after the app is left, so a visit of a few seconds is enough.
-    func syncAlbumsOnOpen(budget: Int = 8) {
-        guard openSync == nil, !SyncEngine.deviceTooHotOrLow else { return }
+    func syncAlbumsOnOpen() {
+        guard openSync == nil else { return }
+        openTurnUsed = false
+        guard !SyncEngine.deviceTooHotOrLow else { return }
         openSync = Task(priority: .utility) {
-            try? await Task.sleep(for: .seconds(1))      // the first screen reads the same store
-            if !Task.isCancelled { await syncNativeAlbums(budget: budget) }
+            try? await Task.sleep(for: .seconds(5))      // the first screen reads the same store
+            if !Task.isCancelled {
+                openTurnUsed = true
+                await sendNativeAlbums(budget: foregroundSyncBudget())
+            }
             openSync = nil
             endOpenSyncGrant()
         }
