@@ -2,26 +2,31 @@
 -- as trailing columns of v_island_place. The first 11 columns are unchanged: older builds read them by name.
 --
 -- island.place_phone_check  which number in organizations.phone is the business's own line, from a page we opened.
---                           A landline in the exchanges this island's places use (27, 29, 51, 52, 77) shows without a
---                           row. Any other number (a mobile, 87 which Saint-Martin uses too) needs one. own_no 0 hides
---                           a number that is somebody else's or that we can't tell.
---                           The row copies the phone it judged, so correcting organizations.phone voids it.
+--                           Without a row no number shows, landlines included: Saint-Martin uses the same exchanges, and
+--                           a number no page prints any more may be somebody else's by now. own_no 0 keeps a number
+--                           hidden that is somebody else's or that we can't tell.
+--                           The row copies the phone it judged: any edit of organizations.phone hides the number until
+--                           a new row judges it.
+--                           left_address is the address the place has left, by that page. It is hidden for as long as
+--                           organizations holds it.
 -- island.place_about        one plain line per place, reworded from the description on the page it names.
 -- public.v_island_place     a number two listed places share, a mainland number and an e-mail typed into the
 --                           address field are left out; an address that only repeats the area is too.
 
-SET lock_timeout = '5s';
-SET statement_timeout = '60s';
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 
 CREATE TABLE island.place_phone_check (
   org_id     uuid PRIMARY KEY REFERENCES public.organizations(id),
   phone      text NOT NULL,
   own_no     smallint NOT NULL CHECK (own_no BETWEEN 0 AND 2),
   source_url text NOT NULL CHECK (btrim(source_url) <> ''),
-  read_on    date NOT NULL
+  read_on    date NOT NULL,
+  left_address text
 );
 COMMENT ON TABLE island.place_phone_check IS
-  'Which number in organizations.phone (first or second, 0 = neither) is the place''s own business line, and the page that shows it. phone = the value judged; a later correction there voids the row.';
+  'Which number in organizations.phone (first or second, 0 = neither) is the place''s own business line, and the page that shows it. v_island_place shows no number without a row. phone = the value judged: an edit there hides the number until a new row judges it. left_address = the address that page says the place has left, hidden while organizations still holds it.';
 
 CREATE TABLE island.place_about (
   org_id     uuid PRIMARY KEY REFERENCES public.organizations(id),
@@ -61,31 +66,94 @@ SELECT o.id, o.phone, 1, o.website, DATE '2026-12-25'
     '474ceb34-6d89-4c22-ac29-0d2a3d3e56c3'
    ]::uuid[]);
 
+-- the first number is the one the island directory prints under the place's name, on the page the place came from
 INSERT INTO island.place_phone_check (org_id, phone, own_no, source_url, read_on)
-SELECT o.id, o.phone, v.own_no, coalesce(v.source_url, o.website), v.read_on
+SELECT o.id, o.phone, 1, o.source_url, DATE '2026-12-25'
+  FROM public.organizations o
+ WHERE o.phone IS NOT NULL AND o.source_url IS NOT NULL
+   AND o.id = ANY (ARRAY[
+    '012c550f-9d69-4eba-a9a9-066c62f6c487', '0358df78-bfd9-4f9e-9475-c795a484c89e', '036a57e9-648a-4735-81a4-34a08c0321ae',
+    '0555c84c-dc76-41fe-b0a7-dc214021c53a', '0732da79-0f15-4046-9582-396b75071670', '094631ae-9db2-4ed0-920e-20b4cdabfb11',
+    '125136ea-c509-4149-9f5e-ec13d9907f67', '1435a8b6-6cb7-4519-bb75-975016d5c89d', '1469ed27-7823-470f-ab77-7881d838b62e',
+    '15d26875-fe26-4d92-991b-03a055eed2f6', '16778395-17da-4a32-90aa-c08d4f8433ed', '1fa6ce8e-24d7-47c5-ad7b-134f5a083377',
+    '26165fee-1db6-4bba-9abc-5a9aef4cd35c', '2741f557-280d-4129-897e-3958b3134beb', '2766b49a-0269-40f6-8087-630114e497ec',
+    '29a9438d-5d81-485e-b185-8e20c69c4652', '2b9ff28a-fc19-4e1a-b482-69d88b8f45f2', '3360b1e8-b510-4f99-ab06-6bcc46a6ecb8',
+    '35e24b18-0929-4789-825b-2ae43145fe91', '360d5faf-e871-4402-96a9-47f998401299', '3b5540b2-e72f-4fcd-ab9f-3e9d75d69218',
+    '3d5efafb-ad30-4b2a-8131-1528ac6e1577', '3d955431-d388-4979-a2f0-bddcf6641541', '40774545-3942-4871-aed5-c1de610ba001',
+    '43937d64-ae6e-466b-9912-d5442ebe37ed', '443b8c91-4e05-494c-bd8a-d035aecdbfeb', '44ba1d4b-eed6-47f5-a46e-6991a6d22639',
+    '4596d3f6-54fd-45e7-bda3-0df04ec0909c', '480ee528-015d-4185-ab87-ba8f9a46cc05', '48cd2021-c862-48ff-9dcd-abfdc91695d7',
+    '492005a7-2eee-4890-a3c7-c90e78ab7369', '4f3b572e-931a-4db7-878f-6a54b3964609', '4ffdec37-0be5-4cc1-88cc-891afa3740f0',
+    '52b9363b-4369-4aa1-bb2c-951efa518508', '56569b85-73f0-4468-9584-5dd62dd8abc9', '573ffdd7-a222-4444-87d0-e510af34ccf2',
+    '595d6539-a037-4de5-9700-3eb8fcc1e54c', '5ac3d5f5-50c1-4942-9515-c46fd2e7816c', '5cf01e8c-8170-448c-aa7c-82410169e265',
+    '605018a0-8ba2-49d7-aa0b-019e054ad5a2', '605c52e7-265f-4cab-b119-18ef2eb92dda', '6197ef84-0ba2-4075-9007-2baeec903283',
+    '64ee431b-90f1-429e-9533-56088d028b73', '664d194c-6eeb-4a17-a9bc-a156c983de37', '66a9763f-4ddf-4e9a-af00-b721ef19ab9c',
+    '69c4dca0-695b-460f-8fe7-1023af6202b2', '6b5787ea-d1a0-49c8-8ee8-ce93e5800d3d', '6bf89f2d-8450-40b0-9c2b-7a359f02aa51',
+    '6e3a09fb-7a79-4cb8-a253-72af439ae2d4', '6e4744c4-9449-459b-a91b-e969b1a3bc40', '713bd025-51eb-42ae-97d4-5ef3aaf869fc',
+    '734c3b30-5ead-4a79-9650-3d9fd0eb1c6c', '74d3354e-c273-4bc5-9c0e-e0331c972dd5', '7c169b8f-cc11-4a39-8eab-7a1255a2a873',
+    '7c1f0c90-b6bd-47ea-a0b7-591b945c94be', '815cec20-fb7f-4d9a-8461-6d242de5ab85', '84157748-582a-46e9-abf8-c857238688e4',
+    '852514ea-f575-4073-a4b4-42505cef8a4d', '87035c4f-49d0-45a3-9924-2dc8f1e1da0a', '88a499d0-644d-4705-8f11-53f091ffdcb5',
+    '8a3553b7-ade9-4169-ac2d-23085f2a9568', '8c3122fe-16f3-45a1-9683-508cd7f089f1', '8d184376-b3c1-4ef5-b74c-e8828bd1fb4e',
+    '8e071958-5c66-4e32-aabe-02b545956389', '95de6945-ef20-4321-8d7a-800f02ba777e', '97b59b8e-fd47-451c-9eec-66f557a7a8bf',
+    '98d8d079-831f-4181-bd9f-fe53445e48ff', '9db1195d-ab8f-4bea-b9c5-38083be1ae09', 'a1885a5a-1861-4cf3-a2dd-629a2b3e9623',
+    'a7886b34-983f-4f4b-93c8-748ac6f5e8f6', 'ab8ad494-2978-49c1-9728-b6e0afdcff16', 'ac2877f1-52c7-421a-b27f-8abf81296fcc',
+    'ac8a572a-b40c-43ed-83fa-40c6c9fe96cb', 'ad796691-fbc8-478a-b25a-b7177acd5803', 'b258f1ba-7410-490a-b3b1-8714b1b359bf',
+    'b33a6979-7df1-4496-9c91-134ba69ddbe2', 'b4fca640-39f2-41bf-8ce1-d1e4d8ede5a9', 'b8850ed2-6bef-4e43-a83d-b5ff20b409e2',
+    'b9aba03c-6e71-43bf-b82d-a33130f0d0b9', 'bcc0bd75-060f-40e6-967c-3d65ae68f50e', 'bd028d62-c6bd-409f-80ae-1566e1a87517',
+    'bd5b9629-ae01-4a68-ac5d-f03f7c3c7092', 'bdcac733-bd47-4cfb-9ba4-70635f1a4233', 'bfd4e989-4598-4d75-a593-14dd21d617cd',
+    'c104af2e-cdab-43a1-9806-91eebdab9100', 'c49c0d02-0b79-4673-a841-521e145a76a6', 'c64cb065-77eb-4198-8aeb-07e131758546',
+    'c658b2e4-4d43-4ac6-bcde-e0e59ae89d19', 'cab0f4c6-d619-4346-881e-25236aa78b34', 'd04bee48-6966-440d-bfbf-a54f48d4e575',
+    'd46c1222-e3d8-4691-bfb1-55c394e68d11', 'd7ce7545-6214-429c-8b82-4f72078dfe9c', 'd9589ac8-b8f4-4ec2-987d-7207f6b908a5',
+    'da3c1569-6932-433b-86d8-d64bcdc546cd', 'e033ee9d-a6fb-47e8-9496-74fcdad144c8', 'e1f00fec-3a29-4abf-a54f-7ccd8768b70e',
+    'e5bb7c67-0443-4615-98ad-065b20334fa0', 'ed0d8b6a-c0d7-449d-98c2-6d6e60fbb66d', 'ef945816-dda2-4c36-a69c-132a35db2219',
+    'f03c72ce-07c7-412d-a07f-a77abb337d14', 'f04c6431-2e45-4e15-b78b-e19fd115d8b1', 'f11ec789-4f49-42ff-ad13-b3f561478838',
+    'f28db1b8-52d4-4a8b-a837-127ae4243d8a', 'f32d272d-7887-4eb8-b0f8-f4ee33e02450', 'f4effe84-9287-4b58-80d3-29a4b5db3166',
+    'f8bcccc7-d452-40f4-b4aa-dc5b5c210704', 'faf2309b-863d-4e22-a5c2-0b8f825b24d9', 'fe783426-1726-4aba-b0ed-1d5bc398f107',
+    'fe8623d4-3036-43e5-b26f-54100b201e9d'
+   ]::uuid[]);
+
+INSERT INTO island.place_phone_check (org_id, phone, own_no, source_url, read_on)
+SELECT o.id, o.phone, v.own_no, coalesce(v.source_url, o.website), DATE '2026-12-25'
   FROM (VALUES  -- no source_url: the place's own site
-  ('6da5bad4-5459-48f7-a7c3-eead7703f381', 2, NULL, DATE '2026-12-25'),  -- SERIAL DIVERS
-  ('7f0ad450-53a3-4df5-853a-eb6f95635bcc', 2, NULL, DATE '2026-12-25'),  -- KALINAS & TAINOS
-  ('006c61fa-2203-4f7e-96dc-803d17c8e44c', 0, NULL, DATE '2026-12-25'),  -- AMIS ST. BARTH RESTAURANT
-  ('cbf12155-b8e3-45c3-8d56-2ea1ca6cece7', 0, NULL, DATE '2026-12-25'),  -- AUBERGE DE LA PETITE ANSE
-  ('162ba8e0-f587-400b-9e74-7c4998b80fe7', 0, NULL, DATE '2026-12-25'),  -- BARRY CLUB
-  ('bffbd280-7a54-4fed-a83c-68fd628e555d', 0, NULL, DATE '2026-12-25'),  -- FLEUR DE LUNE
-  ('42a0c337-18d7-4a91-859c-3bea09dd6ff7', 0, NULL, DATE '2026-12-25'),  -- LE TI ST-BARTH
-  ('cb95f317-9164-4eb4-92aa-a9fac616e771', 0, NULL, DATE '2026-12-25'),  -- MODJO
-  ('3cb50267-8b37-43a2-a769-1a95732b1d5d', 0, NULL, DATE '2026-12-25'),  -- SEA MEMORY
-  ('0e6ae84d-1c43-42ba-b6e0-e9e817368126', 1, 'https://us.louisvuitton.com/eng-us/point-of-sale/france/louis-vuitton-st-barthelemy-gustavia', DATE '2026-12-25'),  -- LOUIS VUITTON
-  ('399d631c-a3be-4d42-92eb-02a5d27041e7', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/bar-des-pres-sb/', DATE '2026-07-04'),  -- BAR DES PRES
-  ('6b083895-14b0-48ed-b960-f142e7da8130', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/le-papillon-ivre/', DATE '2026-07-04'),  -- LE PAPILLON IVRE
-  ('d8e9bb3e-fb19-44ba-82db-06dc388f605e', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/mamo-sb/', DATE '2026-07-04'),  -- MAMO ST BARTH
-  ('3140f245-1a6a-4f3c-83fe-d0c225fe1351', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/nyama/', DATE '2026-07-04'),  -- NYAMA ST BARTH
-  ('d4025441-da92-4958-b16e-277b789e701c', 1, 'https://www.access.sb/en/st-barts/restaurants/lunch/ticorail/', DATE '2026-07-04'),  -- TI'CORAIL
-  ('1c44cb21-1f75-48b3-94d5-660e2ca3ea40', 1, 'https://www.access.sb/en/st-barts/services/sushi-delivery/yosushimania-sb/', DATE '2026-07-04'),  -- YO SUSHI MANIA
-  ('d5c57172-e35f-44b0-9c11-63838a51ea12', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/les-bananiers/', DATE '2026-12-25'),  -- LES BANANIERS
-  ('beb20810-0e58-492c-a107-497af4315ce1', 0, 'https://www2.luxuryhomes-stbarth.com/contact/', DATE '2026-12-25'),  -- an estate agency at the same address prints it as its own
-  ('0eed1de5-4de5-4105-afeb-6e62f54bef44', 0, 'https://www.directory-saintbarth.com/fr/categorie/bijouterie-joaillerie-horlogerie', DATE '2026-01-30')  -- listed under its owner's name
-  ) v(org_id, own_no, source_url, read_on)
+  ('6da5bad4-5459-48f7-a7c3-eead7703f381', 2, NULL),  -- SERIAL DIVERS
+  ('7f0ad450-53a3-4df5-853a-eb6f95635bcc', 2, NULL),  -- KALINAS & TAINOS
+  ('006c61fa-2203-4f7e-96dc-803d17c8e44c', 0, NULL),  -- AMIS ST. BARTH RESTAURANT
+  ('cbf12155-b8e3-45c3-8d56-2ea1ca6cece7', 0, NULL),  -- AUBERGE DE LA PETITE ANSE
+  ('162ba8e0-f587-400b-9e74-7c4998b80fe7', 0, NULL),  -- BARRY CLUB
+  ('bffbd280-7a54-4fed-a83c-68fd628e555d', 0, NULL),  -- FLEUR DE LUNE
+  ('42a0c337-18d7-4a91-859c-3bea09dd6ff7', 0, NULL),  -- LE TI ST-BARTH
+  ('cb95f317-9164-4eb4-92aa-a9fac616e771', 0, NULL),  -- MODJO
+  ('3cb50267-8b37-43a2-a769-1a95732b1d5d', 0, NULL),  -- SEA MEMORY
+  ('0e6ae84d-1c43-42ba-b6e0-e9e817368126', 1, 'https://us.louisvuitton.com/eng-us/point-of-sale/france/louis-vuitton-st-barthelemy-gustavia'),  -- LOUIS VUITTON
+  ('399d631c-a3be-4d42-92eb-02a5d27041e7', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/bar-des-pres-sb/'),  -- BAR DES PRES
+  ('6b083895-14b0-48ed-b960-f142e7da8130', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/le-papillon-ivre/'),  -- LE PAPILLON IVRE
+  ('d8e9bb3e-fb19-44ba-82db-06dc388f605e', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/mamo-sb/'),  -- MAMO ST BARTH
+  ('3140f245-1a6a-4f3c-83fe-d0c225fe1351', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/nyama/'),  -- NYAMA ST BARTH
+  ('d4025441-da92-4958-b16e-277b789e701c', 1, 'https://www.access.sb/en/st-barts/restaurants/lunch/ticorail/'),  -- TI'CORAIL
+  ('d5c57172-e35f-44b0-9c11-63838a51ea12', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/les-bananiers/'),  -- LES BANANIERS
+  ('beb20810-0e58-492c-a107-497af4315ce1', 0, 'https://www2.luxuryhomes-stbarth.com/contact/'),  -- an estate agency at the same address prints it as its own
+  ('0eed1de5-4de5-4105-afeb-6e62f54bef44', 0, 'https://www.directory-saintbarth.com/fr/categorie/bijouterie-joaillerie-horlogerie'),  -- listed under its owner's name
+  ('9177d233-cd26-4e89-a416-f4ee88306aac', 1, 'https://www.access.sb/en/st-barts/hotels/5-star-hotel/guanahani/'),  -- ROSEWOOD LE GUANAHANI, under Airelles now
+  ('314ba529-e949-4946-8107-721a94426c17', 1, 'https://it.mc2saintbarth.com/pages/stores-mc2'),  -- MC2 PIPIRI BOUTIQUE
+  ('09a5df45-3048-41e0-9278-c330719d5ea3', 1, 'https://www.directory-saintbarth.com/fr/recherche?q=opticien'),  -- L'OPTICIEN
+  ('e75faf91-803c-49bc-9ba1-3f16d230af8b', 0, 'https://museesstbarth.com/fr/page/brigantin-index'),  -- MUSEE: its own page prints another number, ours is the town hall's
+  ('9a201894-ab8e-45c2-8c17-f861adad425a', 0, 'https://www.access.sb/fr/st-barth/restaurants/petit-dejeuner/grain-de-sel/')  -- LE GRAIN DE SEL: three listings, three numbers
+  ) v(org_id, own_no, source_url)
   JOIN public.organizations o ON o.id = v.org_id::uuid
  WHERE o.phone IS NOT NULL AND coalesce(v.source_url, o.website) IS NOT NULL;
+
+-- places that have left the address organizations still holds, by the page named
+INSERT INTO island.place_phone_check (org_id, phone, own_no, source_url, read_on, left_address)
+SELECT o.id, o.phone, v.own_no, v.source_url, DATE '2026-12-25', btrim(o.address)
+  FROM (VALUES
+  ('1c44cb21-1f75-48b3-94d5-660e2ca3ea40', 1, 'https://www.access.sb/en/st-barts/restaurants/dinner/yosushimania/'),  -- YO SUSHI MANIA: delivers, no longer has a room
+  ('526c28c4-6942-4013-a7dd-81e9a639e1fb', 0, 'https://www.access.sb/en/st-barts/shopping/jewelry/bijoux-de-la-mer-loriginal/'),  -- BIJOUX DE LA MER: closed
+  ('d1fe2798-13aa-46b8-adc1-8369d3470959', 0, 'https://www.access.sb/en/st-barts/shopping/fashion-accessories/montaigne-market/'),  -- MONTAIGNE MARKET: closed
+  ('90aa4c47-b498-4d5d-bb26-bd9df51481b7', 0, 'https://www.access.sb/en/st-barts/restaurants/dinner/casa-coloniale/'),  -- LE BETE A Z'AILES: Casa Coloniale has its room
+  ('c07a447c-f411-4c17-910c-b8ebb20af361', 0, 'https://www.access.sb/en/st-barts/bars-clubs/clubs/barry/'),  -- CASA - ST BARTH: Barry Club has its room
+  ('2558d800-125d-4bf8-b089-f48866a1a95c', 0, 'https://airelles.com/fr/destination/saint-barthelemy/restaurants')  -- BEACH HOUSE: its hotel lists its restaurants without it
+  ) v(org_id, own_no, source_url)
+  JOIN public.organizations o ON o.id = v.org_id::uuid
+ WHERE o.phone IS NOT NULL;
 
 INSERT INTO island.place_about (org_id, about, source_url, read_on)
 SELECT o.id, v.about, o.metadata->>'description_source', left(o.metadata->>'description_at', 10)::date
@@ -177,8 +245,12 @@ placed AS (
          l.website, l.instagram, l.lead_image AS image,
          (m.lat IS NOT NULL OR h.id IS NOT NULL
           OR coalesce(o.metadata->'geocode'->>'precision', 'address') NOT IN ('locality', 'city_fallback')) AS address_grade,
-         o.phone AS phones, btrim(coalesce(h.address, o.address)) AS address,
-         coalesce(left(o.metadata->>'scraped_at', 10)::date, o.created_at::date) AS read_on
+         o.phone AS phones,
+         nullif(btrim(coalesce(h.address, o.address)),
+                (SELECT c.left_address FROM island.place_phone_check c WHERE c.org_id = l.org_id)) AS address,
+         -- one unreadable day must not fail the whole list
+         CASE WHEN pg_input_is_valid(left(o.metadata->>'scraped_at', 10), 'date')
+              THEN left(o.metadata->>'scraped_at', 10)::date ELSE o.created_at::date END AS read_on
     FROM listed l
     JOIN public.organizations o ON o.id = l.org_id
     LEFT JOIN island.place_member m ON m.org_id = l.org_id
@@ -201,8 +273,7 @@ numbered AS (
 ),
 reached AS (
   SELECT n.*,
-         CASE WHEN count(*) OVER (PARTITION BY n.tel) = 1
-               AND coalesce(n.own_no > 0, n.tel ~ '^\+590590(27|29|51|52|77)') THEN n.tel END AS phone_shown,
+         CASE WHEN n.own_no > 0 AND count(*) OVER (PARTITION BY n.tel) = 1 THEN n.tel END AS phone_shown,
          CASE WHEN n.address !~ '@|^B\.P\.'
                AND regexp_replace(lower(translate(n.address, '-', ' ')), '^st ', 'saint ')
                    IS DISTINCT FROM lower(translate(n.area, '-', ' '))
@@ -214,17 +285,19 @@ SELECT 'org:' || r.org_id::text AS place_id,
        r.phone_shown AS phone,
        nullif(r.address_shown, '') AS address,
        a.about,
-       CASE WHEN r.phone_shown IS NOT NULL THEN coalesce(r.checked_on, r.read_on)
+       CASE WHEN r.phone_shown IS NOT NULL THEN r.checked_on
             WHEN r.address_shown <> '' THEN r.read_on END AS contact_read_on
   FROM reached r
   LEFT JOIN island.place_about a ON a.org_id = r.org_id;
 
 COMMENT ON VIEW public.v_island_place IS
   'Concierge app place directory: restaurants, shops, hotels, groceries and activities with address-grade points and public links. '
-  'Kinds from island.place_kind_rule, exceptions from island.place_member. phone (E.164) is the business''s own line or null, '
+  'Kinds from island.place_kind_rule, exceptions from island.place_member. phone (E.164) is the business''s own line as judged in island.place_phone_check, or null, '
   'contact_read_on the day it was read (without a phone, the day the address was read). No email or owner fields.';
 
 REVOKE ALL ON public.v_island_place FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.v_island_place TO anon, authenticated, service_role;
 -- writes revoked first, then it runs as its owner to read island.* (20261210203000 pattern)
 ALTER VIEW public.v_island_place RESET (security_invoker);
+
+COMMIT;
