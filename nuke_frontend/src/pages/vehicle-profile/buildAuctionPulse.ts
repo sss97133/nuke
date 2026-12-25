@@ -87,6 +87,18 @@ export function hasLiveAuction(pulse: AuctionPulse | null | undefined): boolean 
   return !!pulse?.listing_url && isAuctionPresentation(pulse) && ['active', 'live'].includes(pulse.listing_status);
 }
 
+const AUCTION_SETTLE_MS = 24 * 60 * 60 * 1000;
+/** Nothing is left to wait for: the lot has its outcome, or its deadline passed over a day ago.
+ * 'ended' alone is not an outcome (the result is still due), and an unknown deadline proves nothing. */
+export function isAuctionSettled(pulse: { listing_status?: string | null; end_date?: string | null; sold_at?: string | null } | null | undefined, now = Date.now()): boolean {
+  if (!pulse) return false;
+  const end = Date.parse(String(pulse.end_date ?? ''));
+  if (end > now) return false;
+  return Number.isFinite(Date.parse(String(pulse.sold_at ?? '')))
+    || ['sold', 'reserve_not_met', 'no_sale', 'unsold', 'cancelled', 'canceled'].includes(String(pulse.listing_status ?? '').toLowerCase())
+    || now - end > AUCTION_SETTLE_MS;
+}
+
 // A successful empty/disqualified read clears a prior pulse. A failed read
 // cannot establish that an auction disappeared; callers retain their state.
 export function buildAuctionPulseFromReadResult(result: { data: any[] | null; error: unknown }, vehicleId: string): any | null {
