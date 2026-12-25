@@ -36,7 +36,7 @@ struct SubjectProviderDiagnostic: Decodable, Equatable {
         case "analysis_pending":
             return "Nuke is checking an earlier analysis request. Your photos are saved; no second analysis was started."
         case "platform_result_unreadable":
-            return "Nuke couldn't read the analysis result. Your photos are saved; your analysis balance wasn't charged."
+            return "Nuke couldn't read the analysis result. Your photos are saved."
         case "no_connected_key":
             return "Photo analysis needs a connected API key. Review Connected accounts."
         case "credential_lookup_failed":
