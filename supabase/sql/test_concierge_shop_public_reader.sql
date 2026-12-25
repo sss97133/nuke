@@ -1,0 +1,167 @@
+-- Empty disposable PG17 only: scripts/ci/run-db-contracts.sh test_concierge_shop_public_reader.sql
+-- Proves 20261225081200_concierge_shop_public_reader.sql: a visitor with no key gets a shop's public shelf, its types and
+-- the shop list; a price, range, old price or stock flag shows only when the item was read in the last 7 days; items that
+-- are not public, retired or superseded never show; provenance is cut to the item's page; the table stays closed.
+-- Starts from the live functions, table shape, grants and row security as read on 2026-12-24.
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF current_database() NOT LIKE 'dm_refinement_%'
+    OR current_setting('server_version_num')::int / 10000 <> 17
+    OR to_regclass('public.concierge_products') IS NOT NULL THEN
+    RAISE EXCEPTION 'Requires an empty disposable PG17 database';
+  END IF;
+END $$;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
+END $$;
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+
+CREATE TABLE public.organizations (
+  id uuid PRIMARY KEY, business_name text NOT NULL, city text, logo_url text, is_public boolean DEFAULT false);
+CREATE TABLE public.concierge_products (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid NOT NULL REFERENCES public.organizations, name text NOT NULL,
+  description text, price numeric, currency text NOT NULL DEFAULT 'EUR', observed_at timestamptz NOT NULL,
+  provenance jsonb NOT NULL DEFAULT '{}', media jsonb NOT NULL DEFAULT '[]', structured_data jsonb NOT NULL DEFAULT '{}',
+  access_tier text NOT NULL DEFAULT 'public', status text NOT NULL DEFAULT 'live', is_superseded boolean NOT NULL DEFAULT false);
+ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
+CREATE POLICY orgs_public ON public.organizations FOR SELECT TO anon, authenticated USING (is_public);
+ALTER TABLE public.concierge_products ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON public.organizations TO anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.concierge_products TO anon, authenticated, service_role;
+CREATE FUNCTION public.mag_canon_brand_base(raw text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT lower(btrim(raw)) $$;
+
+CREATE OR REPLACE FUNCTION public.mag_shop_directory()
+ RETURNS TABLE(org_id uuid, business_name text, city text, logo_url text, live_products bigint)
+ LANGUAGE sql
+ STABLE
+AS $function$
+  select p.org_id, o.business_name, o.city, o.logo_url, count(*) as live_products
+  from public.concierge_products p
+  join public.organizations o on o.id = p.org_id
+  where p.status = 'live' and coalesce(p.is_superseded, false) = false
+  group by p.org_id, o.business_name, o.city, o.logo_url
+  order by count(*) desc, o.business_name asc;
+$function$;
+CREATE OR REPLACE FUNCTION public.mag_shop_products(p_org uuid, p_type text DEFAULT NULL::text, p_brand text DEFAULT NULL::text, p_with_media boolean DEFAULT false, p_limit integer DEFAULT 60, p_offset integer DEFAULT 0, p_order text DEFAULT 'price'::text)
+ RETURNS json
+ LANGUAGE sql
+ STABLE
+AS $function$
+  with scope as (
+    select cp.id, cp.name, cp.description, cp.price, cp.currency,
+           cp.media, cp.structured_data, cp.provenance,
+           (cp.media is not null and cp.media <> '{}'::jsonb and cp.media <> '[]'::jsonb) as has_media
+    from concierge_products cp
+    where cp.org_id = p_org
+      and cp.status = 'live'
+      and coalesce(cp.is_superseded, false) = false
+      and (p_type is null or cp.structured_data->>'product_type' = p_type)
+      and (p_brand is null
+           or mag_canon_brand_base(cp.structured_data->>'brand') = mag_canon_brand_base(p_brand))
+  ),
+  filtered as (
+    select * from scope where (not p_with_media or has_media)
+  )
+  select json_build_object(
+    'count_all', (select count(*) from scope),
+    'count_photographed', (select count(*) from scope where has_media),
+    'total', (select count(*) from filtered),
+    'products', coalesce((
+      select json_agg(json_build_object(
+        'id', id, 'name', name, 'description', description,
+        'price', price, 'currency', currency,
+        'media', media, 'structured_data', structured_data, 'provenance', provenance
+      ))
+      from (
+        select * from filtered
+        order by
+          case when p_order = 'name' then name end asc,
+          case when p_order <> 'name' then price end asc nulls last,
+          name asc
+        limit p_limit offset p_offset
+      ) t
+    ), '[]'::json)
+  );
+$function$;
+CREATE OR REPLACE FUNCTION public.mag_shop_types(p_org uuid)
+ RETURNS TABLE(type text, n bigint)
+ LANGUAGE sql
+ STABLE
+AS $function$
+  select structured_data->>'product_type' as type, count(*) n
+  from concierge_products
+  where org_id = p_org and status = 'live' and not is_superseded
+    and structured_data->>'product_type' is not null
+  group by 1 order by 2 desc;
+$function$;
+GRANT EXECUTE ON FUNCTION public.mag_shop_products(uuid, text, text, boolean, integer, integer, text),
+  public.mag_shop_types(uuid), public.mag_shop_directory() TO anon, authenticated, service_role;
+
+CREATE FUNCTION public.t_assert(ok boolean, what text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FAILED: %', what; END IF; RAISE NOTICE 'ok: %', what; END $$;
+GRANT EXECUTE ON FUNCTION public.t_assert(boolean, text) TO anon, authenticated;
+
+-- One shop that is not marked public, with six live items, and one shop whose only item is for partners.
+INSERT INTO public.organizations VALUES
+  ('b0000000-0000-0000-0000-000000000001', 'Boutique One', 'Gustavia', NULL, false),
+  ('b0000000-0000-0000-0000-000000000002', 'Boutique Two', 'Gustavia', NULL, true);
+INSERT INTO public.concierge_products (org_id, name, price, currency, observed_at, provenance, media, structured_data, access_tier, status, is_superseded)
+SELECT 'b0000000-0000-0000-0000-000000000001', v.name, 100, 'USD', now() - v.age,
+       '{"url": "https://shop.example/p", "connection": "internal-id"}', v.media::jsonb,
+       '{"product_type": "Dress", "brand": "House", "price_min": 90, "price_max": 110, "compare_at_price": 200, "available": true, "availability": "in_stock"}',
+       v.tier, v.status, v.old
+  FROM (VALUES
+    ('A fresh', interval '1 hour', '[{"src": "a.jpg"}]', 'public', 'live', false),
+    ('B almost seven days', interval '6 days 23 hours', '[{"src": "b.jpg"}]', 'public', 'live', false),
+    ('C past seven days', interval '7 days 1 hour', '[{"src": "c.jpg"}]', 'public', 'live', false),
+    ('D no picture', interval '80 days', '[]', 'public', 'live', false),
+    ('E partner only', interval '1 hour', '[{"src": "e.jpg"}]', 'partner', 'live', false),
+    ('F retired', interval '1 hour', '[{"src": "f.jpg"}]', 'public', 'retired', false),
+    ('G superseded', interval '1 hour', '[{"src": "g.jpg"}]', 'public', 'live', true)) v(name, age, media, tier, status, old);
+INSERT INTO public.concierge_products (org_id, name, price, observed_at, access_tier)
+VALUES ('b0000000-0000-0000-0000-000000000002', 'H partner only', 5, now(), 'partner');
+
+-- Before: a visitor gets an empty shelf, and the server's key gets every price whatever its age.
+SET ROLE anon;
+SELECT public.t_assert((public.mag_shop_products('b0000000-0000-0000-0000-000000000001')->>'total')::int = 0,
+  'before: a visitor sees an empty shelf');
+SET ROLE service_role;
+SELECT public.t_assert((SELECT count(*) FROM json_array_elements(public.mag_shop_products('b0000000-0000-0000-0000-000000000001')->'products') p
+   WHERE p->>'price' = '100') = 5, 'before: an 80-day-old price is returned, and so is a partner-only item');
+RESET ROLE;
+
+\ir ../migrations/20261225081200_concierge_shop_public_reader.sql
+\ir ../migrations/20261225081200_concierge_shop_public_reader.sql
+RESET lock_timeout; RESET statement_timeout;
+
+SET ROLE anon;
+CREATE TEMP TABLE shelf AS
+SELECT p->>'name' AS name, p->>'price' AS price, p->'structured_data' AS sd, p->'provenance' AS prov, p->>'observed_at' AS seen, p->>'currency' AS currency
+  FROM json_array_elements(public.mag_shop_products('b0000000-0000-0000-0000-000000000001', p_order => 'name')->'products') p;
+SELECT public.t_assert((SELECT string_agg(left(name, 1), '' ORDER BY name) FROM shelf) = 'ABCD',
+  'a visitor sees the live, current, public items and no others');
+SELECT public.t_assert((SELECT string_agg(left(name, 1), '' ORDER BY name) FROM shelf WHERE price = '100') = 'AB',
+  'a price shows up to seven days and not after');
+SELECT public.t_assert((SELECT bool_and(sd::jsonb ?& ARRAY['price_min', 'price_max', 'compare_at_price', 'available', 'availability'])
+  FROM shelf WHERE left(name, 1) IN ('A', 'B')), 'range, old price and stock stay beside a current price');
+SELECT public.t_assert((SELECT bool_and(NOT sd::jsonb ?| ARRAY['price_min', 'price_max', 'compare_at_price', 'available', 'availability']
+   AND sd::jsonb ? 'product_type' AND price IS NULL AND seen IS NOT NULL) FROM shelf WHERE left(name, 1) IN ('C', 'D')),
+  'an old item keeps its type and its date and loses every figure');
+SELECT public.t_assert((SELECT bool_and(prov::jsonb = '{"url": "https://shop.example/p"}') FROM shelf),
+  'provenance is cut to the item''s own page');
+SELECT public.t_assert((SELECT r->>'boutique' = 'Boutique One' AND r->>'count_all' = '4' AND r->>'count_photographed' = '3' AND r->>'total' = '3'
+  FROM (SELECT public.mag_shop_products('b0000000-0000-0000-0000-000000000001', p_with_media => true) AS r) s),
+  'the shop''s name and counts come with the shelf, though the shop is not marked public');
+SELECT public.t_assert((SELECT r->>'boutique' IS NULL AND r->>'total' = '0'
+  FROM (SELECT public.mag_shop_products('b0000000-0000-0000-0000-000000000002') AS r) s), 'a shop with nothing public is not named');
+SELECT public.t_assert(json_array_length(public.mag_shop_products('b0000000-0000-0000-0000-000000000001', p_limit => 2, p_offset => 3)->'products') = 1
+  AND json_array_length(public.mag_shop_products('b0000000-0000-0000-0000-000000000001', p_limit => -5)->'products') = 0, 'pages hold');
+SELECT public.t_assert((SELECT array_agg((t.type, t.n)::text) = ARRAY['(Dress,4)'] FROM public.mag_shop_types('b0000000-0000-0000-0000-000000000001') t),
+  'types count the same shelf');
+SELECT public.t_assert((SELECT array_agg((d.business_name, d.live_products)::text) = ARRAY['("Boutique One",4)'] FROM public.mag_shop_directory() d),
+  'the shop list holds only shops with a public shelf');
+SELECT public.t_assert((SELECT count(*) FROM public.concierge_products) = 0, 'the table itself still returns nothing to a visitor');
+RESET ROLE;
+SELECT 'concierge shop public reader: ok' AS result;
