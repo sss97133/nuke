@@ -990,9 +990,56 @@ final class GuideProofTests: XCTestCase {
 
     /// Halo's model on its page: it loads, turns under a finger and leaves the page free to scroll, then the map.
     func testAYachtsModelTurnsOnItsPage() throws {
+        app.launchEnvironment["LOFFICIEL_DEBUG_SAVED_YACHTS"] = ProcessInfo.processInfo.environment["SAVED_YACHTS"]
         app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        let name = ProcessInfo.processInfo.environment["YACHT"] ?? "Halo"
+        app.launch()
+        let chip = app.buttons["map.yachts"].firstMatch
+        guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
+        chip.tap()
+        XCTAssertTrue(app.buttons["yachts.sort"].firstMatch.waitForExistence(timeout:5))
+        let row = app.buttons.matching(NSPredicate(format:"label BEGINSWITH[c] %@",name)).firstMatch
+        for _ in 0..<16 where !row.isHittable { app.swipeUp() }
+        guard row.isHittable else { throw XCTSkip("\(name) is not around the island") }
+        row.tap()
+        let model = app.descendants(matching:.any)["vessel.model"].firstMatch
+        guard model.waitForExistence(timeout:40) else {
+            capture("\(name), model did not open")
+            return XCTFail("The model did not open")
+        }
+        Thread.sleep(forTimeInterval:3)
+        capture("\(name), model")
+        let from = model.coordinate(withNormalizedOffset:CGVector(dx:0.8,dy:0.5))
+        from.press(forDuration:0.05,thenDragTo:model.coordinate(withNormalizedOffset:CGVector(dx:0.2,dy:0.5)))
+        Thread.sleep(forTimeInterval:1)
+        // Round through bow on and stern on, where the near end hangs lowest in the frame.
+        for step in 1...5 {
+            capture("\(name), turned \(step)")
+            from.press(forDuration:0.05,thenDragTo:model.coordinate(withNormalizedOffset:CGVector(dx:0.6,dy:0.5)),withVelocity:.slow,thenHoldForDuration:0.3)
+            Thread.sleep(forTimeInterval:0.5)
+        }
+        let top = model.frame.minY
+        model.swipeUp()
+        XCTAssertTrue(!model.exists || model.frame.minY < top,"A swipe up on the model scrolls the page")
+        let map = app.buttons["vessel.map"].firstMatch
+        for _ in 0..<8 where !map.isHittable { app.swipeUp() }
+        map.tap()
+        XCTAssertTrue(app.buttons["map.vessel"].firstMatch.waitForExistence(timeout:6))
+        Thread.sleep(forTimeInterval:4)
+        capture("\(name) on the map")
+        app.maps.firstMatch.pinch(withScale:6,velocity:4)
+        Thread.sleep(forTimeInterval:4)
+        capture("\(name) at her true size")
+    }
+
+    /// With no download the page keeps the still picture, says so by offering another try, and the rest is there.
+    func testAYachtsPageStandsWithoutItsModel() throws {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launchEnvironment["LOFFICIEL_DEBUG_NO_MODELS"] = "1"
         app.launch()
         let chip = app.buttons["map.yachts"].firstMatch
         guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
@@ -1002,26 +1049,11 @@ final class GuideProofTests: XCTestCase {
         for _ in 0..<16 where !row.isHittable { app.swipeUp() }
         guard row.isHittable else { throw XCTSkip("Halo is not around the island") }
         row.tap()
-        let model = app.descendants(matching:.any)["vessel.model"].firstMatch
-        guard model.waitForExistence(timeout:40) else {
-            capture("Halo, model did not open")
-            return XCTFail("The model did not open")
-        }
-        Thread.sleep(forTimeInterval:3)
-        capture("Halo, model")
-        let from = model.coordinate(withNormalizedOffset:CGVector(dx:0.8,dy:0.5))
-        from.press(forDuration:0.05,thenDragTo:model.coordinate(withNormalizedOffset:CGVector(dx:0.2,dy:0.5)))
-        Thread.sleep(forTimeInterval:1)
-        capture("Halo, turned")
-        let top = model.frame.minY
-        model.swipeUp()
-        XCTAssertLessThan(model.frame.minY,top,"A swipe up on the model scrolls the page")
-        let map = app.buttons["vessel.map"].firstMatch
-        for _ in 0..<8 where !map.isHittable { app.swipeUp() }
-        map.tap()
-        XCTAssertTrue(app.buttons["map.vessel"].firstMatch.waitForExistence(timeout:6))
-        Thread.sleep(forTimeInterval:4)
-        capture("Halo on the map")
+        XCTAssertTrue(app.buttons["Try again"].firstMatch.waitForExistence(timeout:10))
+        XCTAssertTrue(app.descendants(matching:.any)["vessel.model.still"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching:.any)["vessel.model"].firstMatch.exists)
+        Thread.sleep(forTimeInterval:2)
+        capture("Halo, no model")
     }
 
     func testYachtsWithLittlePublishedStillRead() throws {

@@ -13,6 +13,9 @@ enum VesselModelFiles {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("vessel-models", isDirectory: true)
     }
     static func file(for url: URL) async throws -> URL {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_NO_MODELS"] != nil { throw URLError(.notConnectedToInternet) }
+        #endif
         let kept = folder.appendingPathComponent(url.lastPathComponent)
         if FileManager.default.fileExists(atPath: kept.path) { return kept }
         let (temporary, response) = try await URLSession.shared.download(from: url)
@@ -54,11 +57,14 @@ struct VesselModel: View {
     @State private var zoom: CGFloat = 1
     @GestureState private var pinch: CGFloat = 1
     @State private var updates: EventSubscription?
-    private static let view: Float = 24 * .pi / 180
+    private static let view: Float = 14 * .pi / 180
+    private static let tilt: Float = 0.2
+    /// Width over height: a motor yacht is long and low, a mast needs the room.
+    private var shape: CGFloat { vessel.rig == "sail" ? 1.2 : 1.9 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Color.clear.aspectRatio(1.5, contentMode: .fit)
+            Color.clear.aspectRatio(shape, contentMode: .fit)
                 .overlay { if let boat { scene(boat) } else { still } }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .accessibilityElement(children: .ignore)
@@ -81,9 +87,23 @@ struct VesselModel: View {
         guard boat == nil else { return }
         do {
             let file = try await VesselModelFiles.file(for: url)
-            do { boat = try await Entity(contentsOf: file) }
+            do { boat = Self.bothSides(try await Entity(contentsOf: file)) }
             catch { VesselModelFiles.forget(url); throw error }
         } catch { if !Task.isCancelled { failed = true } }
+    }
+
+    /// Sails, flags and awnings are single sheets: drawn from one side only, they vanish from the other.
+    private static func bothSides(_ entity: Entity) -> Entity {
+        if var model = entity.components[ModelComponent.self] {
+            model.materials = model.materials.map { material in
+                guard var sheet = material as? PhysicallyBasedMaterial else { return material }
+                sheet.faceCulling = .none
+                return sheet
+            }
+            entity.components.set(model)
+        }
+        for child in entity.children { _ = bothSides(child) }
+        return entity
     }
 
     private var still: some View {
@@ -125,12 +145,20 @@ struct VesselModel: View {
         .transition(.opacity)
     }
 
-    /// Far enough back that the whole boat stays in frame at every angle, masts included.
+    /// Far enough back that the whole boat stays in frame at every angle: her length side on,
+    /// and end on both the near bow, which hangs lowest, and the masthead.
     private func aim(_ eye: Entity, _ size: SIMD3<Float>) {
-        let half = tan(Self.view / 2)
-        let fit = max(hypot(size.x, size.z) / 2 / (half * 1.5), size.y / 2 / half) * 1.1
+        let half = tan(Self.view / 2), room: Float = 1.06
+        let reach = hypot(size.x, size.z) / 2, up = size.y / 2 * cos(Self.tilt)
+        let wide = half * Float(shape) / room
+        var fit = reach * (1 / (wide * wide) + 1).squareRoot()
+        func below(_ d: Float) -> Float { (up + reach * sin(Self.tilt)) / (d - reach * cos(Self.tilt)) }
+        // Masts stand within the middle third or so of the length.
+        func above(_ d: Float) -> Float { (up + 0.3 * reach * sin(Self.tilt)) / (d + 0.3 * reach * cos(Self.tilt)) }
+        while below(fit) + above(fit) > 2 * half / room, fit < 4000 { fit *= 1.01 }
+        let drop = (below(fit) - above(fit)) / 2 * fit
         let away = fit / Float(min(3, max(1, zoom * pinch)))
-        eye.look(at: .zero, from: [0, sin(0.24) * away, cos(0.24) * away], relativeTo: nil)
+        eye.look(at: [0, -drop, 0], from: [0, sin(Self.tilt) * away - drop, cos(Self.tilt) * away], relativeTo: nil)
     }
 }
 

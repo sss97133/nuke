@@ -154,6 +154,7 @@ struct VesselStory: Codable, Hashable {
 /// The yacht itself, from its model or cut out of its photo, and sized by length; a symbol when there is no photo to cut.
 /// Faded when it hasn't been heard for two days.
 /// Close in, a yacht with a model and a heading lies on the chart from above, at its true size and the way it points.
+/// It changes over once its true size reaches its picture's, so zooming in never makes a hull smaller.
 struct VesselMark: View {
     let vessel: IslandVessel
     var named = false
@@ -172,7 +173,7 @@ struct VesselMark: View {
     @ViewBuilder private var mark: some View {
         if let ground, let plan = vessel.model_plan_url, let heading = vessel.heading,
            let length = vessel.model_plan_length_m, let beam = vessel.model_plan_beam_m,
-           length * ground.pointsPerMetre >= 44 {
+           length * ground.pointsPerMetre >= span {
             let long = length * ground.pointsPerMetre, wide = beam * ground.pointsPerMetre
             let turn = Angle.degrees(heading - ground.heading)
             let c = abs(cos(turn.radians)), s = abs(sin(turn.radians))
