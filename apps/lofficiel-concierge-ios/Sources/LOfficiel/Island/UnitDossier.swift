@@ -67,7 +67,7 @@ struct UnitDossier: View {
     private var requestSubject: String {
         switch pin.kind {
         case .villa: return "\(displayName)\(pin.area.map { " · \($0)" } ?? "")"
-        case .restaurant: return "A table at \(displayName) tonight"
+        case .restaurant: return "A table at \(displayName)"
         case .event: return "Entry: \(displayName)"
         case .harbour: return "A berth: \(displayName)"
         }

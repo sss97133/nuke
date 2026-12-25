@@ -1,25 +1,37 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A successful submission is only useful if staff can retrieve it. This
-/// checks the two server readers, without sharing the brief or a device ID.
+/// A request is only useful if the house can read and answer it. This asks the
+/// site whether it can, without sharing the request or a device ID.
 @MainActor enum GuideDeskStatus {
-    static func reachable() async -> Bool {
+    /// `unknown` means the check itself failed, which says nothing about the house.
+    enum Answer { case open, closed, offline, unknown }
+
+    static func ask() async -> Answer {
         #if DEBUG
-        if GuideStore.testing { return ProcessInfo.processInfo.environment["LOFFICIEL_TEST_DESK"] == "online" }
+        let environment = ProcessInfo.processInfo.environment
+        if GuideStore.testing { return environment["LOFFICIEL_TEST_DESK"] == "online" ? .open : .closed }
+        if environment["LOFFICIEL_DEBUG_OFFLINE"] != nil { return .offline }
         #endif
         struct Status: Decodable { let available: Bool }
-        guard let url = URL(string:MagazineService.webBase + "/api/island/guide/desk") else { return false }
+        guard let url = URL(string:MagazineService.webBase + "/api/island/guide/desk") else { return .unknown }
         do {
-            let (bytes,response) = try await URLSession.shared.data(for: URLRequest(url:url,timeoutInterval:6))
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
-            return try JSONDecoder().decode(Status.self,from:bytes).available
-        } catch { return false }
+            let request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:6)
+            let (bytes,response) = try await URLSession.shared.data(for:request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return .unknown }
+            return try JSONDecoder().decode(Status.self,from:bytes).available ? .open : .closed
+        } catch { return noConnection(error) ? .offline : .unknown }
+    }
+
+    /// True only when nothing can have left the phone.
+    static func noConnection(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return code == .notConnectedToInternet || code == .dataNotAllowed || code == .internationalRoamingOff
     }
 }
 
 /// The review sheet is the only path from a local preference to an attributed request.
-/// It submits to L’Officiel’s existing inbox. It never writes to a venue booking system.
+/// It goes to the house. It never writes to a venue booking system.
 struct GuideEnquiry: View {
     let event: GuideEvent?
     @State private var draft: GuideBrief
@@ -30,8 +42,8 @@ struct GuideEnquiry: View {
     @State private var copied = false
     @Environment(\.dynamicTypeSize) private var size
     @State private var sending = false
-    @State private var available: Bool?
-    @State private var result: IslandRequest?
+    @State private var checking = false
+    @State private var sent: UUID?
     @State private var requests = RequestStore.shared
     @Environment(GuideStore.self) private var store
 
@@ -50,6 +62,7 @@ struct GuideEnquiry: View {
         guard let event else { return nil }
         return requests.request(for:event.key)
     }
+    private var asked: IslandRequest? { requests.requests.first { $0.id == sent } ?? duplicate }
 
     private var direct: Bool { event != nil && !wantsAlternatives }
     private var visibleBrief: GuideBrief {
@@ -94,31 +107,27 @@ struct GuideEnquiry: View {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
-                if let request = result ?? duplicate {
+                if let request = asked {
                     Eyebrow("Your request")
-                    Text(request.subject).font(.didot(30))
-                    Text(request.status == "unsent" ? "No receipt yet" : RequestLadder.label(request.status)).font(.headline)
-                    if request.status == "unsent" {
-                        Text("Open Requests to retry this same enquiry. The details are saved on this phone.")
-                    }
-                    if request.status == "requested" {
-                        Text("The desk has your enquiry. A booking still needs confirmation. Replies will appear in Plans.")
-                    }
-                    Button("View requests") { store.sheet = .inbox }.buttonStyle(.glass)
+                    RequestSummary(request:request)
+                    if request.status == "requested" { Text("A booking still needs confirmation.").font(.avenir(14)) }
+                    Button("View requests") { store.sheet = .inbox }.buttonStyle(.glass).controlSize(.large)
                 } else if changed {
                     ContentUnavailableView("Check your dates",systemImage:"calendar",
                                            description:Text("This selection has changed or passed. Return to the guide for the current details."))
                 } else {
-                    Eyebrow("To the L’Officiel desk")
-                    Text(reviewed ? "Review enquiry" : (event?.title ?? "Plan my stay")).font(.didot(34))
-                    if available == false {
-                        Text("The L’Officiel inbox is unavailable. You can prepare and copy the details here. Nothing has been sent.")
-                            .font(.subheadline).accessibilityIdentifier("enquiry.offline")
+                    Text(reviewed ? "Review your request" : (event?.title ?? "Plan your stay")).font(.didot(34))
+                    if requests.saves {
+                        Text(requests.promise).font(.avenir(15)).accessibilityIdentifier("enquiry.offline")
+                        Button("Check again") {
+                            checking = true
+                            Task { await requests.askHouse(fresh:true); checking = false }
+                        }.buttonStyle(.glass).controlSize(.large).disabled(checking).accessibilityIdentifier("enquiry.recheck")
                         if let event {
                             if let host = event.programme.host, let profile = host.profile {
-                                Link(host.name + " on Instagram ↗",destination:profile).font(.subheadline.weight(.medium))
+                                Link(host.name + " on Instagram",destination:profile).font(.subheadline.weight(.medium))
                             }
-                            Link("Published listing ↗",destination:event.programme.source).font(.subheadline.weight(.medium))
+                            Link("Published listing",destination:event.programme.source).font(.subheadline.weight(.medium))
                         }
                     }
                     if !reviewed {
@@ -135,7 +144,7 @@ struct GuideEnquiry: View {
                             let fit = GuideMatch.evaluate(event,visibleBrief,now:store.now)
                             if fit.fit != .suitable {
                                 Text(fit.explanation).font(.subheadline).foregroundStyle(.secondary)
-                                Text("The desk can check options with the host.").font(.subheadline)
+                                Text("The house can check options with the host.").font(.subheadline)
                             }
                         }
                         if !direct, !visibleBrief.criteria.isEmpty {
@@ -145,7 +154,7 @@ struct GuideEnquiry: View {
                         TextField("Anything we should know?",text:$note,axis:.vertical).focused($editing)
                             .lineLimit(3...6).onChange(of:note) { note = String(note.prefix(600)) }
                         Divider()
-                        Button("Review enquiry") { editing = false; reviewed = true }
+                        Button("Review your request") { editing = false; reviewed = true }
                             .disabled(!valid)
                             .accessibilityIdentifier("enquiry.review").buttonStyle(.glassProminent).controlSize(.large)
                     } else {
@@ -166,63 +175,55 @@ struct GuideEnquiry: View {
                         }
                         if let event { Text("Includes the published link to \(event.place.name).").font(.footnote).foregroundStyle(.secondary) }
                         Divider()
-                        if available == true {
-                            Text("The L’Officiel desk may take time to reply. Confirm urgent plans with the host. An enquiry doesn’t reserve a place.")
-                                .font(.subheadline)
-                        }
+                        Text("The house may take time to reply. Confirm urgent plans with the host. A request doesn’t hold a place.")
+                            .font(.subheadline)
                         let stack = size >= .xxxLarge ? AnyLayout(VStackLayout(alignment:.leading,spacing:12)) : AnyLayout(HStackLayout())
                         stack {
                             Button("Edit") { copied = false; reviewed = false }.buttonStyle(.glass).accessibilityIdentifier("enquiry.edit")
                             if size < .xxxLarge { Spacer() }
-                            if available == true {
-                                sendButton
-                            } else {
-                                Button(available == nil ? "Checking desk…" : "Check desk again") {
-                                    available = nil
-                                    Task { available = await GuideDeskStatus.reachable() }
-                                }.buttonStyle(.glass).disabled(available == nil).accessibilityIdentifier("enquiry.recheck")
-                            }
+                            sendButton
                         }.controlSize(.large).disabled(sending)
                     }
-                    if available == true {
-                        Text("Replies are linked to this phone. Find them in Plans → Requests.").font(.footnote).foregroundStyle(.secondary)
+                    if !requests.saves {
+                        Text(requests.promise).font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
                     }
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).padding(21)
         }
             // The editor can finish far down the page. A new review must begin
             // with the proposed details, even when the note fills the screen.
-            .id((result ?? duplicate) != nil ? "receipt" : reviewed ? "review" : "edit")
+            .id(asked != nil ? "receipt" : reviewed ? "review" : "edit")
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.roomBackground).navigationTitle("Concierge").navigationBarTitleDisplayMode(.inline)
+            .background(Color.roomBackground).navigationTitle("Ask the house").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
-                    Button("Close enquiry",systemImage:"xmark") { if store.sheet != nil { store.sheet = nil } else { store.returnTo(store.tab) } }
+                    Button("Close",systemImage:"xmark") { if store.sheet != nil { store.sheet = nil } else { store.returnTo(store.tab) } }
                         .labelStyle(.iconOnly).accessibilityIdentifier("enquiry.close").disabled(sending)
                 }
                 ToolbarItemGroup(placement:.keyboard) { Spacer(); Button("Done") { editing = false } }
             }
             .interactiveDismissDisabled(sending)
-            .task { available = await GuideDeskStatus.reachable() }
+            .task { await requests.askHouse() }
     }
 
     private var sendButton: some View {
-        Button(sending ? "Sending…" : "Send to L’Officiel") {
+        let saving = requests.saves
+        return Button(sending ? "Sending…" : requests.house == nil ? "Checking…" : requests.sendLabel) {
             #if DEBUG
             if GuideStore.testing { return }
             #endif
-            guard !sending, !changed, valid, duplicate == nil, available == true else { return }
+            guard !sending, !changed, valid, duplicate == nil else { return }
             sending = true
             Task {
                 defer { sending = false }
-                available = await GuideDeskStatus.reachable()
-                guard available == true, !changed, duplicate == nil else { return }
                 var fields = visibleBrief.context(event:event,alternatives:!direct)
                 fields["surface"] = "ios_island"
                 fields["guide_revision"] = store.edition.map { String($0.revision) }
-                result = await requests.commit(kind:event == nil ? "island_consult" : "island_event",
-                                               subject:subject,context:fields,message:summary)
+                if !note.isEmpty { fields["note"] = note }
+                sent = await requests.commit(kind:event == nil ? "island_consult" : "island_event",
+                                             subject:subject,context:fields,message:summary,saving:saving).id
             }
-        }.accessibilityIdentifier("enquiry.send").buttonStyle(.glassProminent)
+        }.disabled(requests.house == nil)
+            .accessibilityIdentifier(saving ? "enquiry.save" : "enquiry.send").buttonStyle(.glassProminent)
     }
 }
