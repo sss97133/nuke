@@ -21,6 +21,7 @@ enum GuidePage: Hashable {
     case event(String, GuideSurface = .guide)
     case browse(IslandKind)
     case place(IslandPlace)
+    case tables, villas, yachts
 }
 enum GuideSheet: Identifiable {
     case calendar, consult, evening, operations, inbox, shelf, today, preferences, account

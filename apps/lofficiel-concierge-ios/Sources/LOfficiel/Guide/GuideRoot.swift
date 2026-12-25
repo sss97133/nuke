@@ -34,6 +34,9 @@ struct GuideRoot: View {
                 case .pulse: IslandPulseView()
                 case .browse(let kind): IslandBrowse(kind:kind)
                 case .place(let place): PlacePage(place:place)
+                case .tables: TablesTonight()
+                case .villas: VillaList()
+                case .yachts: YachtIndex()
                 }
             }
         }
