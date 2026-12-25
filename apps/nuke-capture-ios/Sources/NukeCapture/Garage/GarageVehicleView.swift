@@ -3,7 +3,7 @@
 // vehicle_work_orders_read), and the full vehicle profile.
 //
 // The Work card offers "Post a job" for an owned vehicle until its reader states vehicle_access,
-// then follows the server; a contribution gets "Order an inspection instead".
+// then follows the server.
 
 import SwiftUI
 

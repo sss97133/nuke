@@ -128,7 +128,6 @@ struct GarageSections {
 enum GarageCopy {
     static let organizeScope = "Review groups photos this app uploaded, with a capture date, by day and place. Photos from other sources or without a date still count here."
     static let documentingFooter = "Vehicles you're documenting, such as inventory you photograph for a business. Documenting a vehicle doesn't make it yours."
-    static let contributedFooter = "Vehicles you photographed or added records to. The record doesn't state you own them, so their Work card offers an inspection, not a job post."
 
     static func visibility(_ row: GarageVehicleRow) -> String {
         row.isPublic ? "Public — anyone can open its profile" : "Private — only you and accounts it's shared with"
