@@ -533,8 +533,9 @@ UTC days, heat 3–6 at the garage-wide quartiles, `HeatRamp` in `DesignSystem.s
 tokens; the day of the photo on screen is outlined; a failed read says "Timeline unavailable"), the record's span
 and non-zero counts, and the VIN (tap to copy) or "No VIN recorded". The pure rules live in `GarageTimeline.swift`
 and are unit-tested (`GarageCardTests`). A card's menu (long press) holds the car's agent (`vehicle-agent` through
-`AgentChatView`, writes allowed; hidden by `Config.enableAgentChat` until the app asks before sending to Anthropic), the log book (`vehicle_statements`; Save calls `record_vehicle_statement` with the
-web log book's parameters) and Garage details. Merging a duplicate, adding photos and pinch resize stay on the web.
+`AgentChatView`, writes allowed; hidden by `Config.enableAgentChat` until the app asks before sending to
+Anthropic), the log book (`vehicle_statements`; Save calls `record_vehicle_statement` with the web log book's
+parameters) and Garage details. Merging a duplicate, adding photos and pinch resize stay on the web.
 `my_unorganized_photo_count` (the web's inbox badge, capped at 1,000 and shown as
 "1,000+") leads to `SessionConfirmView`, which reviews only this app's dated uploads; the screen says so.
 Garage details opens a hub: visibility, removal or merge from `vehicle_row_read`, the Work card (jobs,
@@ -571,8 +572,8 @@ Store rule 5.1.1(v) depends on.
 ```
 project.yml                        XcodeGen spec (bundle ag.nuke.capture, iOS 17+,
                                    Background Modes, BGTask ids, usage strings)
-PrivacyInfo.xcprivacy              Apple privacy manifest (photos, precise location,
-                                   email, user id — app functionality, no tracking)
+PrivacyInfo.xcprivacy              Apple privacy manifest: everything a phone sends, all app functionality, no
+                                   tracking; the App Privacy answers in App Store Connect must match it
 Sources/NukeCapture/
   NukeCaptureApp.swift             @main; BGAppRefreshTask register/schedule; routing
   SignInView.swift                 sign in / sign out / account deletion (5.1.1(v))
@@ -590,7 +591,8 @@ Sources/NukeCapture/
   Provider/Toolbox*.swift          Toolbox: maker pack shots, list value, owner-only paid (user_toolbox_read)
   Provider/ToolActionShots*.swift  Seen at work: photos by tool type the image analysis saw, not toolbox items
                                    (user_tool_action_shots_read)
-  Contact/                         Contact via Nuke: request sheet, Work inbox, thread (in-app only)
+  Contact/                         Contact via Nuke: request sheet, Work inbox, thread (in-app only); hidden by
+                                   Config.enableMemberMessages
   Explore/                         Plan the work (listing_work_plan_read) and the Order inspection Sign
   Jobs/JobCloseout*.swift + CloseoutSheets.swift  completion, invoice, payment witness, evidence Signs
   Library/JobAttachBar.swift       select mode → Attach to job (job_evidence_candidates_read + attach_job_evidence)
