@@ -13,8 +13,9 @@ import Foundation
 import Supabase
 
 enum ConciergeService {
-    /// Anon-key client — auth only. RLS denies the concierge tables to anon
-    /// and authenticated roles by design; facts flow through the organ.
+    /// Anon-key client — auth, and a person's own deletion request. RLS denies the
+    /// concierge tables to anon and authenticated roles by design; facts flow
+    /// through the organ.
     static let client = SupabaseClient(
         supabaseURL: Config.supabaseURL,
         supabaseKey: Config.supabaseAnonKey,
@@ -33,12 +34,12 @@ enum ConciergeService {
         client.auth.currentUser?.email
     }
 
-    static func signIn(email: String, password: String) async throws {
-        try await client.auth.signIn(email: email, password: password)
+    static var usesApple: Bool {
+        client.auth.currentUser?.identities?.contains { $0.provider == "apple" } ?? false
     }
 
-    static func signUp(email: String, password: String) async throws {
-        try await client.auth.signUp(email: email, password: password)
+    static func signIn(email: String, password: String) async throws {
+        try await client.auth.signIn(email: email, password: password)
     }
 
     static func signInWithApple(idToken: String, nonce: String) async throws {
@@ -51,8 +52,70 @@ enum ConciergeService {
         )
     }
 
-    static func signOut() async throws {
-        try await client.auth.signOut()
+    /// This phone only: the same account may be open in Nuke. The session leaves the
+    /// phone before the server hears, so a failed call still signs out.
+    static func signOut() async {
+        try? await client.auth.signOut(scope: .local)
+    }
+
+    /// Clears the account's name and profile now and queues its sign-in for closing,
+    /// the same call the Nuke app makes.
+    static func requestAccountDeletion() async throws {
+        try await client.rpc("request_account_deletion").execute()
+    }
+
+    private struct DeletionRequest: Decodable { let status: String }
+
+    /// Whether a deletion asked for has been carried out: the person's own row says so,
+    /// or the auth server no longer accepts the account. No connection, a busy server or
+    /// a page from something in between is no answer.
+    static func accountIsDeleted() async -> Bool {
+        do {
+            _ = try await client.auth.session
+            let asked: [DeletionRequest] = try await client.from("account_deletion_requests")
+                .select("status").execute().value
+            return asked.first?.status == "processed"
+        } catch AuthError.api(_, let code, _, let response) {
+            return code != .unexpectedFailure && response.statusCode < 500 && response.statusCode != 429
+        } catch {
+            return false
+        }
+    }
+
+    enum PasswordReset { case sent, tooMany, failed }
+
+    /// Asked for directly: the library's own call ties the mailed link to a key only
+    /// this phone holds, and the link opens on the web page that sets the password.
+    static func requestPasswordReset(email: String) async -> PasswordReset {
+        var parts = URLComponents(url: Config.supabaseURL.appendingPathComponent("auth/v1/recover"),
+                                  resolvingAgainstBaseURL: false)!
+        parts.percentEncodedQueryItems = [URLQueryItem(
+            name: "redirect_to", value: "https%3A%2F%2Fnuke.ag%2Freset-password%3Ffrom%3Dapp")]
+        var req = URLRequest(url: parts.url!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONEncoder().encode(["email": email])
+        let response = try? await URLSession.shared.data(for: req).1
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: return .sent
+        case 429: return .tooMany
+        default: return .failed
+        }
+    }
+
+    /// Why a sign-in failed, in words a guest can act on.
+    static func plainWords(_ error: Error) -> String {
+        if error is URLError { return "No connection. Check it, then try again." }
+        guard let code = (error as? AuthError)?.errorCode else { return "That didn’t go through. Try again in a moment." }
+        switch code {
+        case .invalidCredentials: return "That email and password don’t match an account."
+        case .validationFailed: return "Check the email address, then try again."
+        case .overRequestRateLimit: return "Too many tries. Wait a few minutes, then try again."
+        case .userBanned: return "This account is closed."
+        default: return "That didn’t go through. Try again in a moment."
+        }
     }
 
     // ─── The organ wire ──────────────────────────────────────────────────────

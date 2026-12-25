@@ -1,0 +1,11 @@
+{
+  "images": [
+    { "filename": "lofficiel-ink.svg", "idiom": "universal" },
+    {
+      "appearances": [ { "appearance": "luminosity", "value": "dark" } ],
+      "filename": "lofficiel-paper.svg",
+      "idiom": "universal"
+    }
+  ],
+  "info": { "author": "xcode", "version": 1 }
+}

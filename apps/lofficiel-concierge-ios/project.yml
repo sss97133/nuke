@@ -79,7 +79,9 @@ targets:
             CFBundleURLSchemes:
               - ag.nuke.lofficiel
         NSLocationWhenInUseUsageDescription: Sort areas by approximate distance to you on St Barth. Your location stays on this device.
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchWordmark
         # Reader supports landscape (double-page spread); the rest of the app is
         # portrait-first but the system honors whatever a view requests.
         UISupportedInterfaceOrientations:
