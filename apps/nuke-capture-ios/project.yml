@@ -146,11 +146,14 @@ targets:
         # photos; a shared library sends every path behind allowsLibrary() (dates,
         # rough places, album names, on-device reads; pictures only of vehicles and
         # work sites), spelled out in Capture's footer (CaptureTools.footer).
-        # iOS shows this same string for limited access; the app never adds to the
-        # library outside the DEBUG simulator seeder, so there is no add-only string.
+        # iOS shows this same string for limited access.
         NSPhotoLibraryUsageDescription: >-
           Nuke reads your photos' dates and places on this phone. Only photos you
           pick are sent, unless you share your library.
+        # ── Photo library (add) ── "Save Image" in the share sheet of a car's card
+        # (VehicleDetailView.shareRecord). iOS requires a sentence for it.
+        NSPhotoLibraryAddUsageDescription: >-
+          Save the car's card to your photos.
         # ── Camera ── Paperwork scan mode only (VisionKit document camera for receipts,
         # work orders and titles). Nothing else in the app opens the camera.
         NSCameraUsageDescription: >-
