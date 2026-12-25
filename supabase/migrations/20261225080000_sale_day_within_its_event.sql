@@ -54,6 +54,7 @@ COMMENT ON TABLE public.sale_event_url_rules IS
 INSERT INTO public.sale_event_url_rules (source_slug, url_pattern, basis) VALUES
   ('barrett-jackson', 'barrett-jackson\.com/([a-z0-9-]*(?:19|20)[0-9]{2}[a-z0-9-]*)/docket/',
    'Lot URLs are /<event>/docket/vehicle/<lot>-<item id>; the event names its year first or last (2026-scottsdale, scottsdale-2015). All 11,319 stored pages read by 2026-12-24 that name an event and a run day agree on the year.');
+SELECT public.register_reference_table('sale_event_url_rules', 'enforced', 'policy', 'basis');
 
 CREATE FUNCTION public.sale_event_day_problem(p_source text, p_url text, p_day date, p_loaded_on date)
 RETURNS text

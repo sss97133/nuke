@@ -117,5 +117,6 @@ DROP TRIGGER IF EXISTS trg_guard_auction_event_day_ins ON public.auction_events;
 DROP TRIGGER IF EXISTS trg_guard_auction_event_day_upd ON public.auction_events;
 DROP FUNCTION IF EXISTS public.guard_auction_event_day();
 DROP FUNCTION IF EXISTS public.sale_event_day_problem(text, text, date, date);
+DELETE FROM public.reference_table_registry WHERE table_name = 'sale_event_url_rules';
 DROP TABLE IF EXISTS public.sale_event_url_rules;
 COMMIT;

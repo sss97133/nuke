@@ -54,6 +54,7 @@ CREATE FUNCTION pg_temp.u(slug text, n int) RETURNS text LANGUAGE sql AS $$
 CREATE FUNCTION pg_temp.v(n int) RETURNS uuid LANGUAGE sql AS $$ SELECT lpad(n::text, 32, '0')::uuid $$;
 CREATE FUNCTION pg_temp.ae(n int) RETURNS public.auction_events LANGUAGE sql AS $$ SELECT a FROM public.auction_events a WHERE id = pg_temp.v(n) $$;
 
+\ir ../migrations/20261215204500_reference_citations.sql
 \ir ../migrations/20261017010000_correct_auction_event_dates.sql
 \ir ../migrations/20261017020000_correct_auction_event_dates_verify.sql
 
@@ -156,6 +157,8 @@ DO $$ BEGIN
   PERFORM pg_temp.ok('only the service role runs the writer and the check', has_function_privilege('service_role', 'public.correct_auction_event_dates(jsonb,text)', 'EXECUTE')
     AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated']) x, unnest(ARRAY['public.correct_auction_event_dates(jsonb,text)', 'public.sale_event_day_problem(text,text,date,date)',
       'public.guard_auction_event_day()', 'public.docket_event_to_sale_events()']) f WHERE has_function_privilege(x, f, 'EXECUTE')));
+  PERFORM pg_temp.ok('the rule table is registered with an enforced citation', NOT EXISTS (SELECT 1 FROM reference_table_registry_violations() WHERE table_name = 'sale_event_url_rules')
+    AND EXISTS (SELECT 1 FROM reference_table_registry WHERE table_name = 'sale_event_url_rules' AND status = 'enforced'));
   PERFORM pg_temp.ok('visitors cannot read the rules', NOT has_table_privilege('anon', 'public.sale_event_url_rules', 'SELECT'));
 END $$;
 
@@ -163,5 +166,5 @@ END $$;
 DO $$ BEGIN
   PERFORM pg_temp.ok('the rollback restores the writer and removes the guard',
     (SELECT md5(prosrc) = '7f00be16ccd718b6e540860ecd7b127d' FROM pg_proc WHERE oid = 'public.correct_auction_event_dates(jsonb,text)'::regprocedure) -- gitleaks:allow (fingerprint)
-    AND to_regclass('public.sale_event_url_rules') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname LIKE 'trg_guard_auction_event_day%'));
+    AND to_regclass('public.sale_event_url_rules') IS NULL AND NOT EXISTS (SELECT 1 FROM reference_table_registry WHERE table_name = 'sale_event_url_rules') AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname LIKE 'trg_guard_auction_event_day%'));
 END $$;
