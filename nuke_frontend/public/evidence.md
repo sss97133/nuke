@@ -1,5 +1,5 @@
 <!-- evidence:start -->
-Measured 2026-12-25 06:36 UTC from the live database by [`scripts/data/readme-stats.mjs`](../scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](../.github/workflows/update-stats.yml). Read-only. The unit is the lot, never a prediction row: a model's grade for a lot is its last prediction before the lot's close, against the lot's winning bid in `auction_events`. The close is the scheduled one where live frames hold it, else the final one, else the one the predictor believed (`predicted`). Models with no graded lot are not listed.
+Measured 2026-12-26 06:34 UTC from the live database by [`scripts/data/readme-stats.mjs`](../scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](../.github/workflows/update-stats.yml). Read-only. The unit is the lot, never a prediction row: a model's grade for a lot is its last prediction before the lot's close, against the lot's winning bid in `auction_events`. The close is the scheduled one where live frames hold it, else the final one, else the one the predictor believed (`predicted`). Models with no graded lot are not listed.
 
 | Model | Sold lots graded, of lots ended | Median absolute error | Bias (mean signed error) | Hammer inside its stated band | Close: scheduled / final / predicted |
 |---|---|---|---|---|---|
@@ -10,7 +10,7 @@ Measured 2026-12-25 06:36 UTC from the live database by [`scripts/data/readme-st
 | 24 | 808 of 1,143 | 24.5% | −12.2% | 210 of 808 = 26.0% (50% band) | 31 / 274 / 503 |
 | 13 | 11 of 14 | 13.1% | −16.9% | 2 of 11 = 18.2% (band width unknown) | 0 / 0 / 11 |
 
-- **Lots predicted:** 13,530 distinct lots, in 332,722 of 358,443 prediction rows; 25,721 rows are not keyed to a lot yet (`hammer_predictions`, distinct `auction_event_id`).
+- **Lots predicted:** 13,530 distinct lots, in 332,722 of 360,573 prediction rows; 27,851 rows are not keyed to a lot yet (`hammer_predictions`, distinct `auction_event_id`).
 - **Lots graded:** 9,095 distinct sold lots, and 19,031 model-lot grades in all, because a lot priced by more than one model is graded once for each (`v_prediction_lot_grades`, horizon `last`, with a hammer; the table is `prediction_accuracy`).
 - **Stacks:** 66 registered, 65 at status measured; 3 at coverage 0.9 or above; mean coverage 0.15 (`v_stacks`). Order book SA v3: coverage 0.56, 10 of 18 needs present, 2 partial, 6 missing; status showable.
 - **Thesis vein V012 v1** (cited by S03; `vein_ledger`, status active): 68,957 distinct buyers, the top 1% took 14% of lots, 39 won 50 or more (discovery run, as of 2026-09-30). Runs that can grade it: 0 of 1 (`vein_runs`).
