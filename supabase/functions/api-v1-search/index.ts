@@ -20,10 +20,12 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "GET, OPTIONS",
 };
 
-function jsonResponse(data: any, status = 200) {
+const ANON_LIMITS = { perIpPerMinute: 20, perIpPerHour: 300, allPerMinute: 300 };
+
+function jsonResponse(data: any, status = 200, extra: Record<string, string> = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, ...extra, "Content-Type": "application/json" },
   });
 }
 
@@ -42,11 +44,12 @@ Deno.serve(reportUsage(async (req) => {
     const supabaseKey = projectSecretKey()!;
     const supabase = createClient(supabaseUrl, supabaseKey);
 
-    const auth = await authenticateRequest(req, supabase, { endpoint: 'search' });
-    if (auth.error || !auth.userId) {
-      return jsonResponse({ error: auth.error || "Authentication required" }, auth.status || 401);
+    // No key needed to try it: an anonymous caller reads the same public rows under per-IP and shared limits.
+    const auth = await authenticateRequest(req, supabase, { endpoint: 'search', anonymous: ANON_LIMITS });
+    if (auth.error || (!auth.userId && !auth.anonymous && !auth.keyId)) {
+      return jsonResponse({ error: auth.error || "Authentication required" }, auth.status || 401, auth.headers);
     }
-    const userId = auth.userId;
+    const userId = auth.userId ?? "anonymous";
 
     const url = new URL(req.url);
     const q = url.searchParams.get("q") || "";
@@ -57,7 +60,7 @@ Deno.serve(reportUsage(async (req) => {
     const hasVin = url.searchParams.get("has_vin");
     const sort = url.searchParams.get("sort") || "relevance"; // relevance, price_desc, price_asc, year_desc, year_asc
     const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10));
-    const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit") || "50", 10), 200));
+    const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit") || "50", 10) || 50, auth.anonymous ? 50 : 200));
     const offset = (page - 1) * limit;
 
     if (!q && !make && !model) {
@@ -69,6 +72,7 @@ Deno.serve(reportUsage(async (req) => {
       .from("vehicles")
       .select("id, vin, year, make, model, trim, color, interior_color, sale_price, mileage, transmission, engine_size, body_style, auction_source, created_at", { count: "estimated" })
       .eq("is_public", true)
+      .is("deleted_at", null)
       .not("year", "is", null)
       .not("make", "is", null)
       .not("model", "is", null);

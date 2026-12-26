@@ -33,6 +33,8 @@ interface ObservationInput {
   };
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -45,19 +47,22 @@ Deno.serve(reportUsage(async (req) => {
 
     // Authenticate
     const auth = await authenticateRequest(req, supabase, { endpoint: 'observations' });
-    if (auth.error || !auth.userId) {
+    // A key with no user (a self-registered agent) may stage a submission (POST) and nothing else.
+    const keyOnlyPost = req.method === "POST" && !auth.error && !auth.userId && !!auth.keyId;
+    if (auth.error || (!auth.userId && !keyOnlyPost)) {
       return new Response(
         JSON.stringify({ error: auth.error || "Authentication required" }),
         { status: auth.status || 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-    const userId = auth.userId;
+    const userId = auth.userId ?? `key:${auth.keyId}`;
 
-    // Detect agent staging: any agent with stage_write scope goes through staging.
-    // This is identity-based (agentId present) + scope-based (stage_write), so even if
-    // an agent somehow gets write scope added, they still stage if stage_write is present.
-    const agentId = auth.agentId;
-    const isStageOnly = agentId ? auth.scopes?.includes('stage_write') : false;
+    // Every caller but the service role stages: sign-up is open, so a signed-in person or a key is an outside
+    // contributor. The staged row's source and confidence are set by the database (agent_submission_server_trust);
+    // what the caller sent is kept as its claim. A key must carry a write scope to stage.
+    const agentId = auth.agentId ?? null;
+    const isStageOnly = !auth.isServiceRole;
+    const STAGE_SCOPES = ["stage_write", "write", "write:observations"];
 
     const url = new URL(req.url);
     const pathParts = url.pathname.split('/').filter(Boolean);
@@ -209,8 +214,23 @@ Deno.serve(reportUsage(async (req) => {
         }
       }
 
-      // --- Agent staging path: write to staging table instead ---
-      if (isStageOnly && agentId) {
+      // --- Staging path: every outside caller ---
+      if (isStageOnly) {
+        if (auth.keyId && !(auth.scopes ?? []).some((s) => STAGE_SCOPES.includes(s))) {
+          return new Response(
+            JSON.stringify({ error: `This key cannot submit observations. It needs one of: ${STAGE_SCOPES.join(", ")}` }),
+            { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+        if (body.vehicle_id) {
+          const { data: known } = await supabase.from("vehicles").select("id").eq("id", body.vehicle_id).maybeSingle();
+          if (!known) {
+            return new Response(
+              JSON.stringify({ error: "vehicle_id not found; send vin instead to let a reviewer resolve it", field: "vehicle_id" }),
+              { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+        }
         // Compute content hash for dedup
         const hashInput = JSON.stringify(body.structured_data) + (body.kind || '');
         const hashBuffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(hashInput));
@@ -227,26 +247,29 @@ Deno.serve(reportUsage(async (req) => {
             content_text: (body as any).content_text || null,
             content_hash: contentHash,
             structured_data: body.structured_data,
+            // The caller's claim; the database replaces it with the server's trust and keeps this as claimed_confidence.
             confidence_score: body.confidence ?? 0.8,
             extraction_metadata: {
               ...body.provenance,
-              ingested_by: agentId,
+              ingested_by: userId,
               ingested_via: "api-v1",
             },
             source_url: body.provenance?.url || null,
             agent_id: agentId,
+            submitted_by_user_id: auth.userId && UUID.test(auth.userId) ? auth.userId : null,
+            api_key_id: auth.keyId ?? null,
           })
-          .select("id")
+          .select("id, source_id, confidence_score, review_status")
           .single();
 
-        if (stageError) throw stageError;
-
-        // Record submission metric
-        await supabase.rpc('record_agent_submission', {
-          p_agent_id: agentId,
-          p_outcome: 'pending',
-          p_kind: body.kind,
-        });
+        if (stageError) {
+          const msg = String(stageError.message ?? "");
+          if (msg.includes("daily submission cap")) {
+            return new Response(JSON.stringify({ error: msg }),
+              { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+          }
+          throw stageError;
+        }
 
         await logApiUsage(req, supabase, userId, "observations", "stage", staged?.id);
 
@@ -254,9 +277,11 @@ Deno.serve(reportUsage(async (req) => {
           JSON.stringify({
             staged: true,
             staging_id: staged?.id,
-            message: "Observation staged for review. Tier 1 agents have submissions reviewed before promotion to production.",
+            review_status: staged?.review_status,
+            server_confidence: staged?.confidence_score,
+            message: "Observation staged for review. Its source and confidence are set by the server; it reaches the ledger only if a reviewer accepts it.",
           }),
-          { status: 201, headers: { ...corsHeaders, "Content-Type": "application/json", ...auth.headers } }
+          { status: 202, headers: { ...corsHeaders, "Content-Type": "application/json", ...auth.headers } }
         );
       }
 
