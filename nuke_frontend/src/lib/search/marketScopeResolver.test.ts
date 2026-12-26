@@ -125,24 +125,9 @@ describe('marketScopeResolver', () => {
     });
   });
 
-  it('resolves cultural shorthands like "73-87 gm trucks", "squarebody", and "fox body" with their era range', async () => {
-    const gmScope = await resolveMarketScopeQuery('73-87 gm trucks');
-    expect(gmScope).toEqual({
-      make: 'Chevrolet',
-      family: 'c10-family-uuid',
-      family_name: 'C10',
-      era: '1973-1987',
-    });
-    expect(buildMarketScopeUrl(gmScope!)).toBe(
-      '/?tab=market&make=Chevrolet&family=c10-family-uuid&family_name=C10&era=1973-1987',
-    );
-    const sqScope = await resolveMarketScopeQuery('squarebody');
-    expect(sqScope).toEqual({
-      make: 'Chevrolet',
-      family: 'c10-family-uuid',
-      family_name: 'C10',
-      era: '1973-1987',
-    });
+  it('resolves cultural shorthands like "fox body" with their era range, and leaves GM truck groups to the stored rows', async () => {
+    // GM truck shorthands are model groups now (stored rows, model_group_by_alias), not a C10 era on one make.
+    expect(await resolveMarketScopeQuery('squarebody')).toBeNull();
     const foxScope = await resolveMarketScopeQuery('fox body');
     expect(foxScope).toEqual({
       make: 'Ford',
