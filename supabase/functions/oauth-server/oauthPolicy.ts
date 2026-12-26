@@ -1,4 +1,4 @@
-export const OAUTH_SCOPES = ["read","write","stage_write","write:observations","mcp:tools","accounting:read","accounting:correct","events:read","events:write","events:read:all","events:write:all"];
+export const OAUTH_SCOPES = ["read","write","stage_write","write:observations","mcp:tools","accounting:read","accounting:correct","events:read","events:write","events:read:all","events:write:all","draft:content"];
 export const DEFAULT_OAUTH_SCOPE = "mcp:tools accounting:read";
 export function validOAuthScope(scope: unknown): scope is string {
  return typeof scope === "string" && scope.length>0 && scope.length<1000 && scope.split(/\s+/).every(s=>OAUTH_SCOPES.includes(s));
