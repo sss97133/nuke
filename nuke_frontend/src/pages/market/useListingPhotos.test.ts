@@ -57,6 +57,31 @@ describe('reading a board page of galleries', () => {
     expect(ranges()).toEqual([[0, 999], [1, 1]]);
   });
 
+  it('keeps at most two continuations in flight and restores their order', async () => {
+    let finish!: (value: { data: ListingPhoto[] }) => void;
+    const slow = new Promise<{ data: ListingPhoto[] }>(resolve => { finish = resolve; });
+    const first = [image(1)];
+    page.mockReturnValueOnce({ data: first, count: 4 })
+      .mockReturnValueOnce(slow)
+      .mockReturnValueOnce({ data: [image(3)] })
+      .mockReturnValueOnce({ data: [image(4)] });
+    const result = readListingPhotos(['v1']);
+    await vi.waitFor(() => expect(page).toHaveBeenCalledTimes(3));
+    expect(ranges()).toEqual([[0, 999], [1, 1], [2, 2]]);
+    finish({ data: [image(2)] });
+    expect(await result).toEqual([image(1), image(2), image(3), image(4)]);
+    expect(first).toHaveLength(1);
+    expect(ranges().at(-1)).toEqual([3, 3]);
+  });
+
+  it('rejects a gap in either range even if a later row arrived', async () => {
+    page.mockReturnValueOnce({ data: [image(1), image(2)], count: 5 })
+      .mockReturnValueOnce({ data: [image(3)] })
+      .mockReturnValueOnce({ data: [image(5)] });
+    await expect(readListingPhotos(['v1'])).rejects.toThrow('Incomplete gallery page');
+    expect(ranges()).toEqual([[0, 999], [2, 3], [4, 4]]);
+  });
+
   it('needs no extra read for an exact multiple, an empty result or an empty board', async () => {
     expect(await readListingPhotos([])).toEqual([]);
     expect(calls).toEqual([]);

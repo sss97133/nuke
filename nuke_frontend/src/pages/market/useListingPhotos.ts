@@ -11,11 +11,8 @@ const PAGE_SIZE = 1000;
 
 export async function readListingPhotos(vehicleIds: string[], signal?: AbortSignal): Promise<ListingPhoto[]> {
   if (!vehicleIds.length) return [];
-  const photos: ListingPhoto[] = [];
-  let total: number | undefined;
-  do {
+  const read = async (start: number, end: number) => {
     signal?.throwIfAborted();
-    const start = photos.length;
     let request = supabase.from('vehicle_images_public')
       .select('vehicle_id,image_url,source_url', start === 0 ? { count: 'exact' } : undefined)
       .in('vehicle_id', vehicleIds)
@@ -25,17 +22,34 @@ export async function readListingPhotos(vehicleIds: string[], signal?: AbortSign
       .not('is_duplicate', 'is', true)
       .not('is_superseded', 'is', true)
       .order('vehicle_id').order('position', { ascending: true, nullsFirst: false }).order('id')
-      .range(start, Math.min(start + PAGE_SIZE, total ?? PAGE_SIZE) - 1);
+      .range(start, end);
     if (signal) request = request.abortSignal(signal);
     const { data, error, count } = await request;
     if (error) throw error;
-    if (total === undefined) {
-      if (count == null || !Number.isSafeInteger(count) || count < 0) throw new Error('Missing gallery size.');
-      total = count;
-    }
-    if (!data || (!data.length && start < total)) throw new Error('Incomplete gallery page.');
-    photos.push(...data);
-  } while (photos.length < total);
+    if (!data) throw new Error('Incomplete gallery page.');
+    return { data, count };
+  };
+  const { data: first, count: total } = await read(0, PAGE_SIZE - 1);
+  if (total == null || !Number.isSafeInteger(total) || total < 0) throw new Error('Missing gallery size.');
+  signal?.throwIfAborted();
+  if (first.length === total) return first;
+  if (!first.length || first.length > total) throw new Error('Incomplete gallery page.');
+
+  // Continue in pairs, using the server's actual page size. Preserve order when
+  // responses arrive out of sequence and reject a short range before appending.
+  const size = first.length;
+  const photos: ListingPhoto[] = [...first];
+  const range = async (start: number) => {
+    const end = Math.min(start + size, total) - 1;
+    const { data } = await read(start, end);
+    if (data.length !== end - start + 1) throw new Error('Incomplete gallery page.');
+    return data;
+  };
+  for (let i = size; i < total; i += 2 * size) {
+    const [left, right] = await Promise.all([range(i), i + size < total ? range(i + size) : []]);
+    signal?.throwIfAborted();
+    photos.push(...left, ...right);
+  }
   return photos;
 }
 
