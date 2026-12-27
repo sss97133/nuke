@@ -53,7 +53,7 @@ struct JobProviderPlaceCard: View {
         } header: {
             Text("Who and where")
         } footer: {
-            Text([JobCopy.updated(read.asOf), "Places and hours as written on the business record; service areas are self-stated."]
+            Text([JobCopy.checked(read.asOf), "Places and hours as written on the business record; service areas are self-stated."]
                 .compactMap { $0 }.joined(separator: " · "))
         }
         if !read.acceptedProviders.isEmpty || !read.recordedPeople.isEmpty {

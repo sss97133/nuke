@@ -85,12 +85,13 @@ struct VehicleWorkCard: View {
         }
     }
 
-    /// Open jobs before finished ones (completion recorded), newest clock first within each.
+    /// Current orders before history. Use the edit date only where the viewer received it.
+    /// Without it, preserve the order the server returned.
     static func ordered(_ rows: [JobRow]) -> [JobRow] {
         rows.enumerated().sorted { a, b in
-            let da = a.element.stageStates[.completion] == .recorded, db = b.element.stageStates[.completion] == .recorded
+            let da = a.element.inHistory, db = b.element.inHistory
             if da != db { return !da }
-            let ta = ProfileClock.date(a.element.asOf), tb = ProfileClock.date(b.element.asOf)
+            let ta = ProfileClock.date(a.element.workload?.updatedAt), tb = ProfileClock.date(b.element.workload?.updatedAt)
             if ta != tb { return EventTime.newestFirst(ta, tb, tie: (a.element.workOrderId, b.element.workOrderId)) }
             return a.offset < b.offset
         }.map(\.element)

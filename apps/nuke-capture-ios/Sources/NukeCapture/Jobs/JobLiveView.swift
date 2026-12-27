@@ -127,7 +127,7 @@ struct JobLiveView: View {
                     HStack {
                         Text("Progress").font(.subheadline.weight(.semibold))
                         Spacer()
-                        Text(JobCopy.updated(p.asOf) ?? "").font(.caption2).foregroundStyle(.tertiary)
+                        Text(JobCopy.checked(p.asOf) ?? "").font(.caption2).foregroundStyle(.tertiary)
                     }
                     AnimatedProgressBar(fraction: appeared ? ActivityCopy.progress(p.steps) : 0)
                     JobProgressTracker(steps: p.steps, current: p.currentStep, selected: $selectedStep)

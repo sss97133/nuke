@@ -216,17 +216,80 @@ struct WorkConsoleContent: View {
     @State private var signing: SignatureItem?
     @State private var opening: SignatureItem?
 
+    private enum Focus: String { case review, jobs, inbox }
+    @State private var focus: Focus?
+    @State private var showAllReviews = false
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var orderCount: Int? {
+        guard case .loaded(let page) = jobs else { return nil }
+        return page.coverage?.totalForViewer
+    }
+
+    private var inboxCount: String? {
+        var requests: Int?
+        var unread: Int?
+        if case .loaded(let box) = inbox { requests = box.pendingIncoming }
+        if case .loaded(let page) = notifications { unread = page.unread }
+        let count = (requests ?? 0) + (unread ?? 0)
+        if requests != nil && unread != nil { return count.formatted() }
+        return count > 0 ? count.formatted() + "+" : nil
+    }
+
+    // One list. A count narrows it to just that reader group. Tap again to restore the full list.
+    private func shortcut(_ target: Focus, _ title: String, _ count: String?, hint: String) -> some View {
+        let active = focus == target
+        return Button {
+            focus = active ? nil : target
+            showAllReviews = false
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                if let count { Text(count).monospacedDigit().bold() }
+                if active { Image(systemName: "xmark.circle.fill").font(.caption) }
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(active ? Color.white : Color.accentColor)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background(active ? Color.accentColor : Color.clear, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("work.filter." + target.rawValue)
+        .accessibilityHint(active ? "Show all work" : hint)
+    }
+
+    private var shortcuts: some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 2))
+        return layout {
+            shortcut(.review, "Review", InboxBadgeStore.toSign(signatures)?.formatted(), hint: "Items awaiting your approval")
+            shortcut(.jobs, "Jobs", orderCount?.formatted(), hint: "All work orders, including history")
+            shortcut(.inbox, "Inbox", inboxCount, hint: "Pending requests and unread notifications")
+        }
+        .padding(.horizontal, 8)
+        .background(.bar)
+    }
+
     var body: some View {
         List {
-            ListingSubmissionsSection(page: listings)
-            PrioritiesSection()
-            MoneyConfirmationsSection(onDecided: onMoneyDecided)
-            signatureSection
-            ContactInboxSection(inbox: inbox, onChanged: onInboxChanged)
-            NotificationsSection(page: notifications, onChanged: onNotificationsChanged)
-            jobsSection
-            JobsLookingSection(open: open, bridge: { if case .loaded(let me) = identity { return me.bridge } else { return nil } }())
-            if showCapture {
+            if focus == nil || focus == .review {
+                signatureSection
+                MoneyConfirmationsSection(onDecided: onMoneyDecided)
+            }
+            if focus == nil || focus == .jobs {
+                jobsSection
+            }
+            if focus == nil || focus == .inbox {
+                NotificationsSection(page: notifications, onChanged: onNotificationsChanged)
+                ContactInboxSection(inbox: inbox, onChanged: onInboxChanged)
+            }
+            if focus == nil || focus == .jobs {
+                PrioritiesSection()
+                JobsLookingSection(open: open, bridge: { if case .loaded(let me) = identity { return me.bridge } else { return nil } }())
+                ListingSubmissionsSection(page: listings)
+            }
+            if showCapture && (focus == nil || focus == .jobs) {
                 // The sync, reading and tool controls are engineering detail: one row that opens them,
                 // not a screenful under the jobs (owner, 2026-10-20: "too much noise").
                 Section {
@@ -244,6 +307,7 @@ struct WorkConsoleContent: View {
                 }
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { shortcuts }
         .sheet(item: $signing) { item in
             WorkSessionSignSheet(item: item) { onSigned?() }
         }
@@ -272,23 +336,27 @@ struct WorkConsoleContent: View {
                     Label("Confirm sessions", systemImage: "checklist")
                 }
             case .loaded(let q):
-                if q.items.isEmpty {
-                    Label("You're all caught up", systemImage: "checkmark.circle")
+                if q.items.isEmpty, q.unreadableItems == 0, (q.coverage?.total ?? 0) == 0 {
+                    Label("No approvals waiting", systemImage: "checkmark.circle")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .frame(minHeight: NukeSize.minTap, alignment: .leading)
                 }
-                ForEach(q.items.prefix(Self.signaturePreview)) { item in
+                let expanded = showAllReviews || focus == .review
+                ForEach(q.items.prefix(expanded ? q.items.count : Self.signaturePreview)) { item in
                     signatureRow(item)
                 }
-                if q.items.count > Self.signaturePreview || q.items.contains(where: { $0.kind == "work_session" }) {
+                if focus == nil && q.items.count > Self.signaturePreview {
+                    Button(expanded ? "Show fewer" : "Show all \(q.items.count) loaded reviews") {
+                        showAllReviews.toggle()
+                    }
+                    .accessibilityIdentifier("work.review.more")
+                }
+                if q.items.contains(where: { $0.kind == "work_session" }) {
                     NavigationLink {
                         WorkDaySignView()
                     } label: {
-                        Label("All work days to confirm", systemImage: "rectangle.stack")
+                        Label("Review work days", systemImage: "rectangle.stack")
                     }
-                }
-                if q.unreadableItems > 0 {
-                    Text(JobCopy.newerVersion(q.unreadableItems)).font(.footnote).foregroundStyle(.secondary)
                 }
             }
         } header: {
@@ -302,7 +370,13 @@ struct WorkConsoleContent: View {
             case .refused:
                 Text("For now, confirm your work days and photo sessions here.")
             case .loaded(let q):
-                if let coming = JobCopy.comingKinds(q.coverage?.kindsNotYetAvailable ?? []) { Text(coming) }
+                VStack(alignment: .leading, spacing: 3) {
+                    if let total = q.coverage?.total, total > q.items.count {
+                        Text("\(q.items.count) of \(total) available to review here.")
+                    }
+                    if q.unreadableItems > 0 { Text(JobCopy.newerVersion(q.unreadableItems)) }
+                    if focus == .review, let coming = JobCopy.comingKinds(q.coverage?.kindsNotYetAvailable ?? []) { Text(coming) }
+                }
             case .loading:
                 EmptyView()
             }
@@ -316,14 +390,30 @@ struct WorkConsoleContent: View {
             RootedValueView(label: JobCopy.state(.unknown(item.kind)), value: item.displayTitle ?? item.vehicle?.text ?? "",
                             status: .recorded)
         } else {
-            let row = RootedValueView(
-                label: JobCopy.action(item.kind),
-                value: item.displayTitle ?? item.vehicle?.text ?? item.summary ?? "Details on the next screen",
-                status: .pending,
-                decay: [item.displayTitle != nil ? item.vehicle?.text : nil, JobCopy.day(item.clock?.sessionDate),
-                        JobCopy.span(item.captureSpanMinutes)].compactMap { $0 }.joined(separator: " · "))
-            Button { if item.kind == "work_session" { signing = item } else { opening = item } } label: { row }
-                .buttonStyle(.plain)
+            let title = item.displayTitle ?? item.vehicle?.text ?? item.summary ?? JobCopy.action(item.kind)
+            let context = [item.displayTitle != nil ? item.vehicle?.text : nil,
+                           JobCopy.day(item.clock?.sessionDate), JobCopy.span(item.captureSpanMinutes)]
+                .compactMap { $0 }.joined(separator: " · ")
+            Button {
+                if item.kind == "work_session" { signing = item } else { opening = item }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: item.kind == "work_session" ? "calendar" : "signature")
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(.subheadline.weight(.semibold))
+                        if title != JobCopy.action(item.kind) {
+                            Text(JobCopy.action(item.kind)).font(.subheadline)
+                        }
+                        if !context.isEmpty { Text(context).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 48).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("work.review." + item.id)
         }
     }
 
@@ -337,22 +427,13 @@ struct WorkConsoleContent: View {
             case .refused(let refusal):
                 JobRefusalRow(refusal: refusal)
             case .loaded(let page):
-                // A job whose completion is on record is finished, not in motion. It moves to the
-                // collapsed Finished row below (owner, 2026-10-20: finished jobs on cars he no longer
-                // works were surfacing as live work).
-                let inMotion = page.rows.filter { $0.stageStates[.completion] != .recorded }
+                let inMotion = page.rows.filter { !$0.inHistory }
                 if inMotion.isEmpty {
-                    VStack(spacing: NukeSpace.sm) {
-                        Image(systemName: "wrench.and.screwdriver").font(.title).foregroundStyle(.tertiary)
-                        Text("No jobs in progress among loaded records").font(.nukeCardTitle)
-                            .accessibilityIdentifier("work.jobs.empty")
-                        Text(page.nextAfter != nil
-                             ? "More jobs are available. Load the next page to check them."
-                             : "This describes the records available in this view.")
-                            .font(.nukeDetail).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, NukeSpace.lg)
+                    Text(page.nextAfter == nil
+                         ? "No current jobs among loaded records"
+                         : "No current jobs among loaded records. More jobs are available.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("work.jobs.empty")
                 }
                 ForEach(inMotion) { row in
                     NavigationLink {
@@ -380,7 +461,7 @@ struct WorkConsoleContent: View {
                 }
             }
         } header: {
-            Text("Jobs in progress")
+            Text("Work orders")
         } footer: {
             // Only a count the server actually sent; no "total not available" filler.
             if case .loaded(let page) = jobs, let coverage = page.coverage,
@@ -389,11 +470,10 @@ struct WorkConsoleContent: View {
             }
         }
         if case .loaded(let page) = jobs {
-            let finished = page.rows.filter { $0.stageStates[.completion] == .recorded }
+            let finished = page.rows.filter(\.inHistory)
             if !finished.isEmpty {
-                let unpaid = finished.filter { $0.stageStates[.accounting] != .recorded && $0.stageStates[.accounting] != .withheld }.count
                 Section {
-                    DisclosureGroup("Finished · \(finished.count)" + (unpaid > 0 ? " · \(unpaid) with no payment on record" : "")) {
+                    DisclosureGroup("History · \(finished.count)") {
                         ForEach(finished) { row in
                             NavigationLink {
                                 JobView(workOrderId: row.workOrderId, titleHint: row.headline, vehicleHint: row.vehicleLabel?.text)
@@ -415,48 +495,37 @@ struct WorkConsoleContent: View {
     }
 }
 
-/// One job in motion: its headline, this viewer's part, the mini rail and the first gap.
+/// One order and the evidence available to the viewer. The full job opens every stage and gap.
 struct JobRowView: View {
     let row: JobRow
     var showVehicle = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.headline)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle((row.displayTitle ?? row.title) == nil ? .secondary : .primary)
-                        .lineLimit(2)
-                    if showVehicle, (row.displayTitle ?? row.title) != nil, let vehicle = row.vehicleLabel?.text {
-                        Text(vehicle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                JobStageRail(states: row.stageStates)
+            Text(row.headline)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle((row.displayTitle ?? row.title) == nil ? .secondary : .primary)
+                .lineLimit(2)
+            if showVehicle, (row.displayTitle ?? row.title) != nil, let vehicle = row.vehicleLabel?.text {
+                Text(vehicle).font(.subheadline).foregroundStyle(.secondary)
             }
-            HStack(spacing: 6) {
-                if !row.slots.isEmpty {
-                    Text("You: " + row.slots.map(JobCopy.slot).joined(separator: " · "))
-                }
-                if let gap = row.firstGap {
-                    if !row.slots.isEmpty { Text("·") }
-                    Text(JobCopy.gap(gap.gap))
-                }
-                Spacer(minLength: 0)
+            let role = row.slots.isEmpty ? nil : row.slots.map(JobCopy.slot).joined(separator: " · ")
+            let context = [row.statusLabel, role].compactMap { $0 }.joined(separator: " · ")
+            if !context.isEmpty { Text(context).font(.caption).foregroundStyle(.secondary) }
+            // first_gap is ordered from intake. On a completed order a missing early inspection
+            // could otherwise look like the next thing to do. Keep the actual evidence rail here.
+            JobStageRail(states: row.stageStates, compact: false)
+                .padding(.vertical, 3)
+            if !row.inHistory, row.statusLabel == nil, let gap = row.firstGap {
+                Text(JobCopy.gap(gap.gap)).font(.caption).foregroundStyle(.secondary)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
             if row.inconsistencyCount > 0 {
                 Label("Records disagree (\(row.inconsistencyCount))", systemImage: "exclamationmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
-            if let updated = JobCopy.updated(row.asOf) {
-                Text(updated)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+            if let clock = row.clockLabel {
+                Text(clock).font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, NukeSpace.xs)
