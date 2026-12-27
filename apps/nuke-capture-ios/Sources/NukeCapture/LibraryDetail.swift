@@ -59,7 +59,8 @@ struct LibraryDetailView: View {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.headline).foregroundStyle(.white)
-                        .padding(10).background(.black.opacity(0.4), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
                 }
                 .accessibilityLabel("Close")
                 Spacer()
@@ -90,7 +91,8 @@ struct LibraryDetailView: View {
                     Button { showInfo = true } label: {
                         Image(systemName: "info.circle")
                             .font(.title3).foregroundStyle(.white)
-                            .padding(10).background(.black.opacity(0.4), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
                     }
                     .accessibilityLabel("Photo info")
                 }

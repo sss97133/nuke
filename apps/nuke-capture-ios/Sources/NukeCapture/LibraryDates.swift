@@ -74,6 +74,7 @@ struct LibraryDateStrip: View {
     let select: (LibraryDates.Group?) -> Void
     @Environment(\.calendar) private var calendar
     @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .caption2) private var labelHeight: CGFloat = 14
     @State private var jump = false
     @State private var days = [LibraryDates.Group]()
     @State private var loaded: LibraryPeriod?
@@ -164,9 +165,10 @@ struct LibraryDateStrip: View {
                         Spacer(minLength: 0)
                         RoundedRectangle(cornerRadius: 1.5).fill(fill)
                             .frame(width: max(1, stride - 2), height: max(group == nil ? 2 : 5, height))
-                        Text(number % 7 == 1 ? "\(number)" : " ")
-                            .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-                            .fixedSize().frame(width: stride, height: 12)
+                        let tick = type.isAccessibilitySize ? number % 14 == 8 : number % 7 == 1
+                        Text(tick ? "\(number)" : " ")
+                            .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                            .fixedSize().frame(width: stride, height: labelHeight)
                     }.frame(width: stride)
                 }
             }
@@ -176,7 +178,7 @@ struct LibraryDateStrip: View {
                 if let group = columns[number] { select(group) }
             }
         }
-        .frame(height: 44)
+        .frame(height: 32 + labelHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("library.month")
         .accessibilityLabel("Photos by day")
@@ -196,6 +198,7 @@ private struct LibraryDatePicker: View {
     let jump: (LibraryDates.Group) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var type
     @State private var years: [LibraryDates.Group]?
     @State private var year: LibraryDates.Group?
     @State private var months = [LibraryDates.Group]()
@@ -226,16 +229,27 @@ private struct LibraryDatePicker: View {
                                     let peak = max(1, months.map { $0.indices.count }.max() ?? 1)
                                     ForEach(months) { month in
                                         Button { jump(month) } label: {
-                                            HStack(spacing: 10) {
-                                                Text(month.start.formatted(.dateTime.month(.wide)))
-                                                    .frame(minWidth: 96, alignment: .leading)
+                                            let stacked = type >= .xxLarge
+                                            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(spacing: 10))
+                                            layout {
+                                                HStack {
+                                                    Text(month.start.formatted(.dateTime.month(.wide)))
+                                                        .frame(minWidth: 96, alignment: .leading)
+                                                        .layoutPriority(1)
+                                                    if stacked {
+                                                        Spacer(minLength: 4)
+                                                        Text(month.indices.count.formatted()).monospacedDigit().foregroundStyle(.secondary)
+                                                    }
+                                                }
                                                 GeometryReader { geo in
                                                     Capsule().fill(Color.accentColor.opacity(0.7))
                                                         .frame(width: max(2, geo.size.width * CGFloat(month.indices.count) / CGFloat(peak)))
                                                 }.frame(height: 6)
-                                                Text(month.indices.count.formatted()).monospacedDigit().foregroundStyle(.secondary)
+                                                if !stacked {
+                                                    Text(month.indices.count.formatted()).monospacedDigit().foregroundStyle(.secondary)
+                                                }
                                             }
-                                            .font(.subheadline).frame(minHeight: 32)
+                                            .font(.subheadline).frame(minHeight: 34)
                                         }
                                         .accessibilityIdentifier("library.month." + String(calendar.component(.month, from: month.start)))
                                     }
@@ -250,7 +264,7 @@ private struct LibraryDatePicker: View {
                 } else { ProgressView() }
             }
             .navigationTitle("Jump to date").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task(id: LibraryPeriod(source: ObjectIdentifier(assets), calendar: calendar, start: nil)) {
                 let source = assets, cal = calendar
                 let worker = Task.detached(priority: .userInitiated) { LibraryDates(source, calendar: cal).groups(.year) }

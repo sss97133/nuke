@@ -28,6 +28,7 @@ struct LibraryView: View {
     @State private var showAlbums = false
 
     @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var type
     @Environment(\.scenePhase) private var phase
     @State private var leading: Int?
     @State private var focusedDay: LibraryDates.Group?
@@ -154,9 +155,13 @@ struct LibraryView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(selectMode ? "Done" : "Select") {
+                    Button {
                         withAnimation { selectMode.toggle() }
                         selected.removeAll()
+                    } label: {
+                        if !selectMode && type.isAccessibilitySize {
+                            Label("Select", systemImage: "checkmark.circle").labelStyle(.iconOnly)
+                        } else { Text(selectMode ? "Done" : "Select") }
                     }
                     .disabled(store.count == 0 && !selectMode)
                 }
@@ -189,11 +194,12 @@ struct LibraryView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: personalMode == .show ? "slider.horizontal.3" : "eye.slash.circle.fill")
                                     .font(.caption)
-                                Text("\(store.count)").font(.subheadline).monospacedDigit()
+                                if !type.isAccessibilitySize { Text("\(store.count)").font(.subheadline).monospacedDigit() }
                             }
                             .foregroundStyle(.secondary)
                         }
                         .accessibilityLabel("Photo visibility")
+                        .accessibilityValue("\(store.count.formatted()) photos")
                         .accessibilityIdentifier("library.visibility")
                     }
                 }

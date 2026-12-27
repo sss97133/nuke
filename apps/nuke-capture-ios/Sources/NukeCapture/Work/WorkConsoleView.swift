@@ -246,7 +246,7 @@ struct WorkConsoleContent: View {
             HStack(spacing: 4) {
                 Text(title)
                 if let count { Text(count).monospacedDigit().bold() }
-                if active { Image(systemName: "xmark.circle.fill").font(.caption) }
+                if active { Image(systemName: "checkmark").font(.caption.bold()) }
             }
             .font(.subheadline.weight(.medium))
             .foregroundStyle(active ? Color.white : Color.accentColor)
