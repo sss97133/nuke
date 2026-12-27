@@ -2,12 +2,10 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const fixture = vi.hoisted(() => ({ query: {} as any, source: vi.fn(), more: vi.fn(), board: vi.fn(), poll: vi.fn(), refresh: vi.fn(), boardQuery: {} as any, photos: vi.fn(), portrait: vi.fn(), retryPhotos: null as (() => void) | null, photoMap: new Map() as Map<string, any[]>, admin: false, analyze: vi.fn() }));
+const fixture = vi.hoisted(() => ({ query: {} as any, source: vi.fn(), more: vi.fn(), board: vi.fn(), poll: vi.fn(), refresh: vi.fn(), boardQuery: {} as any, photos: vi.fn(), retryPhotos: null as (() => void) | null, photoMap: new Map() as Map<string, any[]>, admin: false, analyze: vi.fn() }));
 vi.mock('./useCapturedListings', async original => ({ ...await original<typeof import('./useCapturedListings')>(), useCapturedListings: (source: string, enabled = true) => { if (enabled) fixture.source(source); return fixture.query; } }));
 vi.mock('./useAskBoard', async original => ({ ...await original<typeof import('./useAskBoard')>(), readAskBoard: fixture.poll, useAskBoard: (q: any, enabled = true) => { fixture.board(q, enabled); return fixture.boardQuery; } }));
-vi.mock('./marketplacePortrait', () => ({ readMarketplacePortrait: fixture.portrait }));
 vi.mock('./useListingPhotos', async original => ({ ...await original<typeof import('./useListingPhotos')>(), useListingPhotos: (pages: string[][]) => { fixture.photos(pages); return { photos: fixture.photoMap, retry: fixture.retryPhotos }; } }));
 vi.mock('../../hooks/useAdminAccess', () => ({ useAdminAccess: () => ({ isAdmin: fixture.admin, loading: false, refresh: () => {} }) }));
 vi.mock('./analyzeListing', async original => ({ ...await original<typeof import('./analyzeListing')>(), requestListingRead: fixture.analyze }));
@@ -21,7 +19,7 @@ beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
   fixture.source.mockClear(); fixture.more.mockClear(); fixture.board.mockClear(); fixture.photos.mockClear(); fixture.analyze.mockReset(); fixture.admin = false;
-  fixture.retryPhotos = null; fixture.portrait.mockReset();
+  fixture.retryPhotos = null;
   fixture.poll.mockReset(); fixture.refresh.mockReset();
   fixture.photoMap = new Map([['v1', [
     { vehicle_id: 'v1', image_url: 'https://images.craigslist.org/00b_fixtureB_600x450.jpg' },
@@ -229,43 +227,18 @@ it('labels a previous ad even when the current photo fails, including a lone gal
   expect(first.querySelector('.market-ask__blank')).not.toBeNull();
 });
 
-it('checks only a visible empty Marketplace card, labels its portrait and drops a failed image', async () => {
-  const arrive = vi.fn();
-  const disconnect = vi.fn();
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: IntersectionObserverCallback) {
-      arrive.mockImplementation(() => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
-    }
-    observe() {}
-    disconnect = disconnect;
-  });
-  const client = new QueryClient();
-  try {
-    const [covered, empty] = fixture.boardQuery.data.pages[0].rows;
-    covered.source = empty.source = 'facebook_marketplace';
-    covered.image = 'https://img.example/lead.jpg';
-    empty.url = 'https://www.facebook.com/marketplace/item/987654321';
-    fixture.portrait.mockResolvedValue('https://img.example/portrait.jpg');
-    window.history.replaceState({}, '', '/?collection=listings');
-    await act(async () => root.render(<QueryClientProvider client={client}><BrowserRouter><MarketInventory /></BrowserRouter></QueryClientProvider>));
-    expect(fixture.portrait).not.toHaveBeenCalled();
-    await act(async () => { arrive(); });
-    const card = container.querySelectorAll('.market-ask')[1];
-    expect(fixture.portrait).toHaveBeenCalledOnce();
-    expect(fixture.portrait.mock.calls[0][0]).toMatchObject({ event_id: empty.event_id, vehicle_id: empty.vehicle_id });
-    // React Query schedules the notification after the reader resolves.
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(card.querySelector('.market-ask__count')?.textContent).toBe('Vehicle photo');
-    expect(disconnect).toHaveBeenCalledOnce();
-    const image = card.querySelector('a[href="/vehicle/v2"] img')!;
-    expect(image.getAttribute('src')).toBe('https://img.example/portrait.jpg');
-    await act(async () => { image.dispatchEvent(new Event('error')); });
-    expect(card.querySelector('.market-ask__blank')).not.toBeNull();
-    expect(card.querySelector('.market-ask__count')).toBeNull();
-  } finally {
-    vi.unstubAllGlobals();
-    client.clear();
-  }
+it('uses only the board cover and published gallery on a Marketplace card', async () => {
+  const [covered, held] = fixture.boardQuery.data.pages[0].rows;
+  covered.source = held.source = 'facebook_marketplace';
+  covered.image = 'https://img.example/published.jpg';
+  held.url = 'https://www.facebook.com/marketplace/item/987654321';
+  fixture.photoMap.clear();
+  await render('collection=listings');
+  const [first, second] = [...container.querySelectorAll('.market-ask')];
+  expect(first.querySelector('.market-ask__image img')?.getAttribute('src')).toBe(covered.image);
+  expect(second.querySelector('.market-ask__image img')).toBeNull();
+  expect(second.querySelector('.market-ask__blank')).not.toBeNull();
+  expect(second.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(held.url);
 });
 
 it('keeps the board cover and offers a photo retry independent of the listing query', async () => {

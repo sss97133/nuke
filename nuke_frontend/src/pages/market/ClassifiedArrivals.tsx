@@ -1,5 +1,4 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { Masthead, Text } from '../../kit';
@@ -8,7 +7,6 @@ import { ListingSummary, listingTerms } from './ListingSummary';
 import './ClassifiedArrivals.css';
 import { ASK_SORTS, ASK_TIERS, ASK_WINDOWS, type AskRow, type AskSort, type AskTier, TIER_NAMES, readAskBoard, useAskBoard } from './useAskBoard';
 import { type PhotoFrame, photoList, useListingPhotos } from './useListingPhotos';
-import { readMarketplacePortrait } from './marketplacePortrait';
 import { type PositionRead, headline, milesLine, spreadLine, venuesLine, years } from './askPosition';
 import { type ListingRead, readLines, requestListingRead } from './analyzeListing';
 import { arrivalsAfter, captureFreshness, freshness, listingAgeLabel, newestOf, tidyName } from './listingLabels';
@@ -29,39 +27,10 @@ type Locating = 'off' | 'asking' | 'on' | 'refused' | 'unavailable';
 const SOURCE_MARKS: Record<string, string> = {
   craigslist: '/vendor/craigslist/favicon.ico', facebook_marketplace: '/vendor/facebook/favicon.ico', ksl: '/vendor/ksl/favicon.ico',
 };
-// Only a visible, otherwise empty Marketplace card needs the extra portrait
-// and privacy checks. A failed or ambiguous check leaves the frame empty.
-function MarketplacePortrait({ row, viewer }: { row: AskRow; viewer: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!ref.current || visible) return;
-    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) setVisible(true);
-    });
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, [visible]);
-  const { data } = useQuery({
-    queryKey: ['marketplace-portrait', viewer, row.vehicle_id, row.event_id, row.url],
-    queryFn: ({ signal }) => readMarketplacePortrait(row, signal),
-    enabled: visible,
-    staleTime: 10 * 60_000,
-    retry: 1,
-  });
-  if (!data || failed) return <span ref={ref} className="market-ask__blank" />;
-  return <>
-    <img src={data} width="240" height="160" loading="lazy" alt="Vehicle photo" onError={() => setFailed(true)} />
-    <Text role="caption" className="market-ask__count">Vehicle photo</Text>
-  </>;
-}
-
 // The listing's photos on its card: the board's image first, the rest a swipe (phone) or an arrow (pointer) away, and
 // how many there are. Owner, 2026-10-15, choosing between three cards: "based on one photo here… you're not pulling
 // all the pictures". The photo still opens the record; a photo that fails to load drops out of the count.
-function ListingPhotos({ frames, row, viewer, label }: { frames: PhotoFrame[]; row: AskRow; viewer: string; label: string }) {
+function ListingPhotos({ frames, to, label }: { frames: PhotoFrame[]; to: string; label: string }) {
   const strip = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
@@ -72,12 +41,11 @@ function ListingPhotos({ frames, row, viewer, label }: { frames: PhotoFrame[]; r
   const step = (by: number) => { const el = strip.current; if (el) el.scrollBy({ left: by * el.clientWidth, behavior: 'smooth' }); };
   const onScroll = () => { const el = strip.current; if (el?.clientWidth) setAt(Math.round(el.scrollLeft / el.clientWidth)); };
   return <div className="market-ask__photos">
-    <PrefetchLink to={`/vehicle/${row.vehicle_id}`} className="market-ask__image" aria-label={label} tabIndex={-1}>
+    <PrefetchLink to={to} className="market-ask__image" aria-label={label} tabIndex={-1}>
       {shown.length ? <div className="market-ask__strip" ref={strip} onScroll={onScroll}>
         {shown.map(({ src }) => <img key={src} src={src} width="240" height="160" loading="lazy" alt=""
           onError={() => setFailed(prev => new Set(prev).add(src))} />)}
-      </div> : !row.image && row.source === 'facebook_marketplace' && !frames.length
-        ? <MarketplacePortrait row={row} viewer={viewer} /> : <span className="market-ask__blank" />}
+      </div> : <span className="market-ask__blank" />}
     </PrefetchLink>
     {shown.length > 1 && <>
       <button type="button" className="market-ask__step market-ask__step--back" aria-label="Previous photo" disabled={index <= 0}
@@ -395,7 +363,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
             note(subject(row));
           }
         }}>
-        <ListingPhotos frames={frames} row={row} viewer={history.key} label={identity || 'Vehicle identity unrecorded'} />
+        <ListingPhotos frames={frames} to={`/vehicle/${row.vehicle_id}`} label={identity || 'Vehicle identity unrecorded'} />
         <div className="market-ask__identity">
           <PrefetchLink className="market-ask__summary" to={`/vehicle/${row.vehicle_id}`}>
             <ListingSummary row={row} now={now} />
