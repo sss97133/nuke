@@ -36,7 +36,8 @@ function ListingPhotos({ frames, to, label }: { frames: PhotoFrame[]; to: string
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const shown = frames.filter(frame => !failed.has(frame.src));
   const index = Math.max(0, Math.min(at, shown.length - 1));
-  const gallery = shown[index]?.gallery;
+  const kind = shown[index]?.kind;
+  const origin = kind === 'vehicle' ? 'Vehicle photo' : kind === 'gallery' ? 'Vehicle gallery' : '';
   const count = shown.length > 1 ? `${index + 1} / ${shown.length}` : '';
   const step = (by: number) => { const el = strip.current; if (el) el.scrollBy({ left: by * el.clientWidth, behavior: 'smooth' }); };
   const onScroll = () => { const el = strip.current; if (el?.clientWidth) setAt(Math.round(el.scrollLeft / el.clientWidth)); };
@@ -53,9 +54,9 @@ function ListingPhotos({ frames, to, label }: { frames: PhotoFrame[]; to: string
       <button type="button" className="market-ask__step market-ask__step--next" aria-label="Next photo" disabled={index >= shown.length - 1}
         onClick={() => step(1)}><Text role="measure">›</Text></button>
     </>}
-    {(count || gallery) && <Text role="caption" className="market-ask__count"
-      aria-label={`${gallery ? 'Vehicle gallery, ' : ''}photo ${index + 1} of ${shown.length}`}>
-      {gallery ? (count ? `Vehicle gallery · ${count}` : 'Vehicle gallery') : count}</Text>}
+    {(count || origin) && <Text role="caption" className="market-ask__count"
+      aria-label={`${origin || 'Photo'} ${index + 1} of ${shown.length}`}>
+      {[origin, count].filter(Boolean).join(' · ')}</Text>}
   </div>;
 }
 const count = (n: number | undefined) => (n ?? 0).toLocaleString('en-US');
@@ -351,7 +352,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
     {rows.length > 0 && <div className="market-asks" role="list" aria-label="Classifieds">{rows.map(row => {
       const href = sourceLink(row.source, row.url);
       const identity = [row.year, tidyName(row.make), tidyName(row.model)].filter(Boolean).join(' ');
-      const frames = photoList(row.image, photos.get(row.vehicle_id), row.url);
+      const frames = photoList(row.image, photos.get(row.vehicle_id), row.url, row.vehicle_photo);
       const terms = listingTerms(row);
       const seen = listingAgeLabel(row, now);
       const mark = SOURCE_MARKS[row.source];

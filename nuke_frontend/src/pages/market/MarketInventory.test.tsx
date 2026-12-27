@@ -227,7 +227,7 @@ it('labels a previous ad even when the current photo fails, including a lone gal
   expect(first.querySelector('.market-ask__blank')).not.toBeNull();
 });
 
-it('uses only the board cover and published gallery on a Marketplace card', async () => {
+it('keeps an unadmitted Marketplace photo blank and the ad available', async () => {
   const [covered, held] = fixture.boardQuery.data.pages[0].rows;
   covered.source = held.source = 'facebook_marketplace';
   covered.image = 'https://img.example/published.jpg';
@@ -239,6 +239,24 @@ it('uses only the board cover and published gallery on a Marketplace card', asyn
   expect(second.querySelector('.market-ask__image img')).toBeNull();
   expect(second.querySelector('.market-ask__blank')).not.toBeNull();
   expect(second.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(held.url);
+});
+
+it('identifies the board vehicle photo and keeps its listing and record links', async () => {
+  const row = fixture.boardQuery.data.pages[0].rows[0];
+  row.source = 'facebook_marketplace';
+  row.url = 'https://www.facebook.com/marketplace/item/987654321';
+  row.vehicle_photo = 'https://img.example/vehicle.jpg';
+  fixture.photoMap.clear();
+  await render('collection=listings');
+  const first = container.querySelector('.market-ask')!;
+  const image = first.querySelector('.market-ask__image img')!;
+  expect(image.getAttribute('src')).toBe(row.vehicle_photo);
+  expect(first.querySelector('.market-ask__count')?.textContent).toBe('Vehicle photo');
+  expect(first.querySelector('.market-ask__image')?.getAttribute('href')).toContain(row.vehicle_id);
+  expect(first.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(row.url);
+  await act(async () => { image.dispatchEvent(new Event('error')); });
+  expect(first.querySelector('.market-ask__blank')).not.toBeNull();
+  expect(first.querySelector('.market-ask__count')).toBeNull();
 });
 
 it('keeps the board cover and offers a photo retry independent of the listing query', async () => {

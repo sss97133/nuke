@@ -23,6 +23,8 @@ export type AskRow = {
   listed_at?: string | null; // least(posted_at, first_seen_at): when the listing went up (20261015070000)
   year: number | null; make: string | null; model: string | null; drivetrain: string | null; body_style: string | null;
   mileage: number | null; image: string | null;
+  // The board may publish the vehicle's current primary separately from this ad's cover.
+  vehicle_photo?: string | null;
   // What the listing itself says (20261015080000): its stated miles, a disclosed odometer state, its title status.
   listing_mileage?: number | null; odometer?: 'broken' | 'rolled_over' | null; title_status?: string | null; observation_id?: string | null;
   condition?: string | null; // the seller's declared condition, as stated (20261017050000): a claim, not an inspection

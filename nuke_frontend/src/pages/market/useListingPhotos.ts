@@ -2,7 +2,7 @@ import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 
 export type ListingPhoto = { vehicle_id: string; image_url: string | null; source_url: string | null };
-export type PhotoFrame = { src: string; gallery: boolean };
+export type PhotoFrame = { src: string; kind: 'listing' | 'vehicle' | 'gallery' };
 
 // A board page contains up to 60 vehicles. A single gallery can exceed PostgREST's
 // row limit. Read the ordered set to its first exact count, including a cut inside
@@ -42,26 +42,29 @@ export async function readListingPhotos(vehicleIds: string[], signal?: AbortSign
 // A vehicle can be listed repeatedly. Only a board cover or a photo tied to
 // this exact ad (apart from trailing slashes) belongs to this listing. Keep
 // other published photos accessible with a separate vehicle gallery label.
-export function photoList(lead: string | null, rows: readonly ListingPhoto[] | undefined, listingUrl: string | null): PhotoFrame[] {
+export function photoList(
+  lead: string | null, rows: readonly ListingPhoto[] | undefined, listingUrl: string | null, vehiclePhoto?: string | null,
+): PhotoFrame[] {
   const out: PhotoFrame[] = [];
   const seen = new Set<string>();
-  const add = (value: string | null, gallery: boolean) => {
+  const add = (value: string | null, kind: PhotoFrame['kind']) => {
     if (!value) return;
     try {
       const url = new URL(value);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || seen.has(url.href)) return;
       seen.add(url.href);
-      out.push({ src: url.href, gallery });
+      out.push({ src: url.href, kind });
     } catch { /* Relative or malformed address. */ }
   };
-  add(lead, false);
+  add(lead, 'listing');
   const ad = listingUrl?.replace(/\/+$/, '');
   const other: ListingPhoto[] = [];
   for (const row of rows ?? []) {
-    if (ad?.startsWith('https://') && row.source_url?.replace(/\/+$/, '') === ad) add(row.image_url, false);
+    if (ad?.startsWith('https://') && row.source_url?.replace(/\/+$/, '') === ad) add(row.image_url, 'listing');
     else other.push(row);
   }
-  for (const row of other) add(row.image_url, true);
+  if (!lead && vehiclePhoto) add(vehiclePhoto, 'vehicle');
+  for (const row of other) add(row.image_url, 'gallery');
   return out;
 }
 

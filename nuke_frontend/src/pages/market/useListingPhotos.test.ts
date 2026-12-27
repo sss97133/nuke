@@ -91,13 +91,25 @@ describe('photo attribution', () => {
       { ...image(3), source_url: prior }, { ...image(2), source_url: null }, image(1),
       { ...image(2), source_url: ad + '/' }, { ...image(4), source_url: ad + '?another' },
     ], ad)).toEqual([
-      { src: image(1).image_url, gallery: false }, { src: image(2).image_url, gallery: false },
-      { src: image(3).image_url, gallery: true }, { src: image(4).image_url, gallery: true },
+      { src: image(1).image_url, kind: 'listing' }, { src: image(2).image_url, kind: 'listing' },
+      { src: image(3).image_url, kind: 'gallery' }, { src: image(4).image_url, kind: 'gallery' },
     ]);
   });
 
   it('never treats two missing listing links as a match', () => {
     expect(photoList(null, [{ ...image(1), source_url: null }], null))
-      .toEqual([{ src: image(1).image_url, gallery: true }]);
+      .toEqual([{ src: image(1).image_url, kind: 'gallery' }]);
+  });
+
+  it('keeps the board vehicle photo separate, after this ad and before other gallery frames', () => {
+    const portrait = image(2).image_url;
+    expect(photoList(null, [
+      { ...image(3), source_url: null }, { ...image(2), source_url: portrait }, image(1),
+    ], ad, portrait)).toEqual([
+      { src: image(1).image_url, kind: 'listing' }, { src: portrait, kind: 'vehicle' },
+      { src: image(3).image_url, kind: 'gallery' },
+    ]);
+    expect(photoList(image(1).image_url, [], ad, portrait)).toEqual([{ src: image(1).image_url, kind: 'listing' }]);
+    expect(photoList(null, [], ad, 'javascript:alert(1)')).toEqual([]);
   });
 });
