@@ -1307,8 +1307,18 @@ enum LiveAuctionOrder: String, CaseIterable, Identifiable {
     }
 }
 
+/// A push from the market chart keeps the house fixed. The regular Auctions section
+/// still opens the complete board, calendar and source directory.
+struct MarketBoardScope: Hashable {
+    let house: String?
+    let label: String?
+
+    func includes(_ lot: LiveAuction) -> Bool { house == nil || house == (lot.house ?? "bringatrailer") }
+}
+
 /// The board as a list ending soonest first, refetched every minute as on the web.
 struct LiveBoardView: View {
+    var marketScope: MarketBoardScope? = nil
     enum SubLens: String, CaseIterable, Identifiable {
         case live = "Live Auctions"
         case calendar = "Calendar"
@@ -1357,7 +1367,8 @@ struct LiveBoardView: View {
     private func rebuild() {
         guard board != nil || houses?.auctions.isEmpty == false else { selection = nil; return }
         let merged = LiveHouses.merge(bat: board?.auctions ?? [], houses: houses?.auctions ?? [])
-        selection = LiveSelection(open: LiveBoard.open(merged, at: now), filter: filter, finish: finishBoard, now: now)
+        let scoped = marketScope.map { merged.filter($0.includes) } ?? merged
+        selection = LiveSelection(open: LiveBoard.open(scoped, at: now), filter: filter, finish: finishBoard, now: now)
     }
 
     /// The vehicle a lot's row opens; nil (the row opens nothing) without a readable vehicle id, never a random record.
@@ -1369,6 +1380,10 @@ struct LiveBoardView: View {
     /// The population line: every open lot, each house's share when there is more than one, and the record clock.
     private func coverage(_ selection: LiveSelection) -> String {
         var parts = ["\(selection.openCount.formatted()) open lots"]
+        if marketScope != nil {
+            if let missingNote { parts.append(missingNote) }
+            return parts.joined(separator: " · ")
+        }
         if selection.houseCounts.contains(where: { $0.name != LiveHouses.name("bringatrailer") }) {
             parts += selection.houseCounts.map { "\($0.name) \($0.count.formatted())" }
         }
@@ -1416,20 +1431,22 @@ struct LiveBoardView: View {
             if let selection {
                 List {
                     // The confirmed-sales map lives once, full screen, in Explore → Trends (GlassTreemap.swift).
-                    Section {
-                        Text("Live auctions, calendar and sources across all makes.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Picker("Board", selection: $subLens) {
-                            ForEach(SubLens.allCases) { lens in
-                                Text(lens.rawValue).tag(lens)
+                    if marketScope == nil {
+                        Section {
+                            Text("Live auctions, calendar and sources across all makes.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            Picker("Board", selection: $subLens) {
+                                ForEach(SubLens.allCases) { lens in
+                                    Text(lens.rawValue).tag(lens)
+                                }
                             }
+                            .pickerStyle(.segmented)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 6, trailing: 12))
+                            .listRowBackground(Color.clear)
+                        } header: {
+                            Text("ALL MAKES · MARKET")
+                                .font(.headline).textCase(nil)
                         }
-                        .pickerStyle(.segmented)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 6, trailing: 12))
-                        .listRowBackground(Color.clear)
-                    } header: {
-                        Text("ALL MAKES · MARKET")
-                            .font(.headline).textCase(nil)
                     }
 
                     switch subLens {
@@ -1453,6 +1470,7 @@ struct LiveBoardView: View {
                                 }
                                 .pickerStyle(.menu)
                             }
+                            .labelsHidden()
                             .font(.caption)
                             Picker("Current bid (USD)", selection: $bidRange) {
                                 ForEach(LiveBidRange.allCases) { range in
@@ -1461,19 +1479,22 @@ struct LiveBoardView: View {
                                 }
                             }
                             .pickerStyle(.menu)
-                            RootedValueView(label: "Open lots in selection",
-                                value: "\(selection.lots.count.formatted()) of \(selection.windowedCount.formatted())",
-                                status: .recorded,
-                                decay: "Selection checked " + now.formatted(date: .abbreviated, time: .shortened))
-                            Text("Current bids in each house's own currency, not sold prices or valuations. Unrecorded bids stay separate from recorded zero.")
-                                .font(.caption2).foregroundStyle(.secondary)
+                            if marketScope == nil {
+                                RootedValueView(label: "Open lots in selection",
+                                    value: "\(selection.lots.count.formatted()) of \(selection.windowedCount.formatted())",
+                                    status: .recorded,
+                                    decay: "Selection checked " + now.formatted(date: .abbreviated, time: .shortened))
+                                Text("Current bids in each house's own currency, not sold prices or valuations. Unrecorded bids stay separate from recorded zero.")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
                         }
                         // The board drawn as the web draws it: brands as boxes, decades inside.
                         Section {
-                            DisclosureGroup("Browse live auctions by make") {
-                                LiveInventoryMapView(lots: selection.mapped) { make, decade in
-                                    if filterMake != make { bidRange = .all } // the web clears the bid lens on a make change
-                                    filterMake = make; filterDecade = decade
+                            Group {
+                                if marketScope != nil {
+                                    inventory(selection)
+                                } else {
+                                    DisclosureGroup("Browse live auctions by make") { inventory(selection) }
                                 }
                             }
                             .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
@@ -1486,7 +1507,7 @@ struct LiveBoardView: View {
                                 }
                                 .listRowBackground(Color.clear)
                             }
-                            if let w = weekAgoLine {
+                            if marketScope == nil, let w = weekAgoLine {
                                 Text(w).font(.caption2.monospaced()).foregroundStyle(.secondary)
                                     .listRowBackground(Color.clear)
                             }
@@ -1573,6 +1594,14 @@ struct LiveBoardView: View {
         .onChange(of: filter) { rebuild() }
         .onChange(of: subLens) {
             Task { await loadSubLensIfNeeded() }
+        }
+    }
+
+    private func inventory(_ selection: LiveSelection) -> some View {
+        LiveInventoryMapView(lots: selection.mapped) { make, decade in
+            if filterMake != make { bidRange = .all }
+            filterMake = make
+            filterDecade = decade
         }
     }
 

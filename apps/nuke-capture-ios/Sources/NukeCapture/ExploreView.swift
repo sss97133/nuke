@@ -103,26 +103,27 @@ struct ExploreView: View {
     @State private var searchPresented = false
     /// Bumped by the rail's filter button; Browse opens its filter sheet on each change.
     @State private var tuneRequests = 0
-    // Landing has two lenses on the SAME market: the metro list (where) and the
-    // treemap (what, by volume). Both drill into the cohort terminal.
     @State private var landingMode: LandingMode = {
         #if DEBUG
-        // Screenshot loop: NUKE_DEBUG_EXPLORE_MODE=pulse roots straight on the treemap
-        // (matches the NUKE_DEBUG_* deep-link pattern; DEBUG only, never ships).
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "pulse" { return .treemap }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "live" { return .live }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "feed" { return .feed }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "listings" { return .listings }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "map" { return .map }
+        let env = ProcessInfo.processInfo.environment
+        switch env["NUKE_DEBUG_EXPLORE_MODE"] {
+        case "market": return .market
+        case "pulse": return .treemap
+        case "live": return .live
+        case "feed": return .feed
+        case "listings": return .listings
+        case "map": return .map
+        default:
+            // Keep the standalone Browse deep link. The app (including its app-root debug entry)
+            // always exercises the actual launch destination.
+            if env["NUKE_DEBUG_SCREEN"] == "explore" { return .feed }
+        }
         #endif
-        // Land where the web Market tab lands: the open board, the one population with a
-        // recorded clock (market_pulse_live). Map, Pulse and Listings stay one tap away.
-        // Land on the passive picture feed (live lots + new classifieds); the lenses
-        // stay one tap away in the toggle.
-        return .feed
+        return .market
     }()
-    enum LandingMode: Hashable { case metros, treemap, map, live, listings, feed }
+    enum LandingMode: Hashable { case market, metros, treemap, map, live, listings, feed }
     private static let sections: [(mode: LandingMode, title: String, symbol: String)] = [
+        (.market, "Market", "chart.bar.xaxis"),
         (.feed, "Browse", "rectangle.grid.2x2"), (.map, "Map", "map"),
         (.treemap, "Trends", "chart.xyaxis.line"), (.live, "Auctions", "hammer"),
         (.listings, "For sale", "tag")
@@ -347,6 +348,11 @@ struct ExploreView: View {
                     .onChange(of: isSearching) { _, _ in chromeHidden = false }
                 }
             }
+            .navigationDestination(for: MarketBoardScope.self) { scope in
+                LiveBoardView(marketScope: scope)
+                    .navigationTitle(scope.label ?? "Open lots by make")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
             .navigationDestination(for: VehicleHeaderRow.self) { v in
                 // PUSH (back chevron) — kills the Done-only dead-end.
                 VehicleDetailView(vehicleId: v.id.uuidString.lowercased(),
@@ -427,7 +433,7 @@ struct ExploreView: View {
     }
 
     /// The section switcher, the same control in every section: the section's name with a chevron, opening the
-    /// five sections. Where the device gives a trailing column (iPhone landscape, iPhone Duo) the rail holds them.
+    /// sections. Where the device gives a trailing column (iPhone landscape, iPhone Duo) the rail holds them.
     private func sectionMenu(iconOnly: Bool = false) -> some View {
         let current = Self.sections.first { $0.mode == landingMode }
         let title = current?.title ?? "Explore"
@@ -499,6 +505,7 @@ struct ExploreView: View {
             ZStack(alignment: inColumn ? .bottomTrailing : .trailing) {
                 Group {
                     switch landingMode {
+                    case .market: MarketNowView(select: selectSection)
                     case .metros: metroList
                     case .map: MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas,
                                              searchAll: { allAreas = true }, listingScope: $mapListingScope,

@@ -346,6 +346,17 @@ Standing rules the code carries:
 - **An estimate is defended or absent.** The web's `marketDefends` rule: an estimate shows only against a
   typed price (sold, bid, ask) or a live listing; an unlisted car, such as an owner's build, shows none, on
   screen and on the share card.
+- **Explore opens on the auction market.** The line follows the houses in the latest
+  `live_board_share` snapshot. Its high bids use the reader's converted USD column. A close can remove a
+  high bid. A missing house breaks the line and a mismatched weekly baseline suppresses the change. Tap a
+  house to scope the line, the activity and the open-lot treemap. The treemap opens the current board,
+  whose lots can differ from an earlier snapshot. Browse, Map, Trends, Auctions and For sale stay available.
+- **Auction clocks stay separate.** Only individual bids from `live_bid_tape` matching an open auction's
+  vehicle, listing, currency and house appear in the last 30 minutes. Use the event time even for a bid
+  received late. The next 24 hours show scheduled closes. The reserve calendar keeps the Pacific dates,
+  missing days and comparison states of `market_day_read`. While visible and active, check the tape at most
+  once per 15 seconds and the four other reads once per minute after the opening read. Low Power Mode doubles
+  the intervals. Serious or critical heat pauses automatic polling. A pull requests one refresh.
 - **Explore keeps the ledger cohort explicit.** `LedgerMapView` browses make → family → model → year → sale,
   including a family with one model. Map/List preserves scope; Chart is deliberate, and Back returns one step.
   The confirmed-sales header opens that cohort's contributors as a list. All-sales colors are neutral; Refine
@@ -401,7 +412,8 @@ Standing rules the code carries:
 - **No fabricated data anywhere,** including DEBUG builds and screenshots (`docs/design/CONSTRAINTS.md` C0).
   DEBUG-only deep links (`NUKE_DEBUG_*`, `NukeCaptureApp.swift`) drive the screenshot loop and are compiled
   out of Release: `NUKE_DEBUG_VEHICLE_ID=<uuid>` roots on a profile as anon, `NUKE_DEBUG_SCREEN=app|
-  profile|explore|today|work|library|garage` (`garage` roots on the signed-in account's garage cards; with
+  profile|explore|today|work|library|garage` (the standalone `explore` link opens Browse and `app` opens Market with its
+  tabs. The `garage` link opens the signed-in account's garage cards. With
   `-NukeFixtureBackend 1 -NukeFixturePersona client` and `NUKE_FIXTURE_SCENARIO=garage-cards` it reads the fixture garage), `NUKE_DEBUG_JOB_ID=<uuid>` roots on that work order's `JobView` (with `NUKE_DEBUG_SCROLL_TO=job-completion|job-invoice`) (readable signed out when the reader
   allows it; `NUKE_DEBUG_CODES=1` shows raw reader codes under the plain copy),
   `NUKE_DEBUG_VEHICLE_WORK=<uuid>` hosts a vehicle's Work card alone, `NUKE_DEBUG_STATEMENT_VEHICLE=<uuid>` its statement,
@@ -410,7 +422,7 @@ Standing rules the code carries:
   `NUKE_DEBUG_SCREEN=workbench` opens the card workbench (`TradingCardPreviews.swift`: real lots, every frame, era set, tier, the glass set emblem and the zone map); `NUKE_DEBUG_SCREEN=emblems` shows the era-set emblems (`Sources/NukeCapture/Emblems/*.svg`) in Liquid Glass over a photo. Both are also Xcode canvas previews.
   `NUKE_DEBUG_SCREEN=cards` hosts one live lot's printed trading card (`NUKE_DEBUG_CARD_FRAME=<frame>`, `NUKE_DEBUG_CARD_INDEX=<n>`, `NUKE_DEBUG_CARD_ZONEMAP=1` lays the `card_frame_layers` zone map over it),
   `NUKE_DEBUG_WORK_PLAN=<vehicle uuid>` hosts "Plan the work" for a listed vehicle (scroll anchors plan-work, plan-checklist), `NUKE_DEBUG_SCROLL_TO=worth|proof|asset|specs|events|photos|more`,
-  `NUKE_DEBUG_EXPLORE_MODE=pulse|live|listings|map`, `NUKE_DEBUG_EXPLORE_QUERY=<text>` lands on the search
+  `NUKE_DEBUG_EXPLORE_MODE=market|feed|pulse|live|listings|map`, `NUKE_DEBUG_EXPLORE_QUERY=<text>` lands on the search
   results and `NUKE_DEBUG_EXPLORE_PAGES=<n>` walks n more pages through the door, `NUKE_DEBUG_LIVE_READING=1` opens
   the first hot or cold lot's reading on the board, `NUKE_DEBUG_LEDGER_MAKE=Chevrolet` opens that make on the
   Trends treemap (`GlassTreemap.swift`), and with `NUKE_DEBUG_LEDGER_FAMILY=<family_key>`,

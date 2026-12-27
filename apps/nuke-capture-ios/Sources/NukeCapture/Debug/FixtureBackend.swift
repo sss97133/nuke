@@ -354,7 +354,7 @@ enum FixtureBackend {
     /// reaches the tab bar; they must never show up as writes.
     static func isMarketRead(_ name: String) -> Bool {
         name.hasPrefix("market_") || name.hasPrefix("treemap_") || name.hasPrefix("map_zip_")
-            || ["map_listing_cohort", "map_sale_timing", "classified_ask_board", "classified_ask_finds", "live_finish_estimates", "live_finish_episode_estimates", "price_histogram", "vehicles_by_filters",
+            || ["live_bid_tape", "live_board_share", "map_listing_cohort", "map_sale_timing", "classified_ask_board", "classified_ask_finds", "live_finish_estimates", "live_finish_episode_estimates", "price_histogram", "vehicles_by_filters",
                 "bat_listing_cohort", "bat_market_baseline", "bat_seller_profile", "vehicle_card_foil"].contains(name)
     }
 
