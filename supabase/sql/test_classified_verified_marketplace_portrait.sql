@@ -8,10 +8,10 @@ ALTER TABLE public.vehicles ADD COLUMN is_public boolean, ADD COLUMN listing_url
   ADD COLUMN primary_image_url text, ADD COLUMN listing_kind text,
   ADD COLUMN deleted_at timestamptz, ADD COLUMN merged_into_vehicle_id uuid;
 CREATE TABLE public.fixture_ads (
-  id uuid PRIMARY KEY, vehicle_id uuid, source_platform text, source_url text, source_listing_id text,
+  id uuid PRIMARY KEY, vehicle_id uuid NOT NULL REFERENCES public.vehicles(id), source_platform text, source_url text, source_listing_id text,
   event_type text, event_status text, ended_at timestamptz, current_price numeric);
 CREATE TABLE public.fixture_photos (
-  id uuid PRIMARY KEY, vehicle_id uuid, image_url text, source_url text, storage_path text,
+  id uuid PRIMARY KEY, vehicle_id uuid NOT NULL REFERENCES public.vehicles(id), image_url text, source_url text, storage_path text,
   is_primary boolean DEFAULT true, source text DEFAULT 'facebook_marketplace', user_id uuid,
   is_external boolean DEFAULT false, is_document boolean, doc_flag boolean, is_duplicate boolean,
   is_superseded boolean, is_sensitive boolean DEFAULT false, is_approved boolean DEFAULT true,
