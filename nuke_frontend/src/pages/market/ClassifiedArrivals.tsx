@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { Masthead, Text } from '../../kit';
@@ -6,7 +7,8 @@ import { sourceLink, sourceName } from './useCapturedListings';
 import { ListingSummary, listingTerms } from './ListingSummary';
 import './ClassifiedArrivals.css';
 import { ASK_SORTS, ASK_TIERS, ASK_WINDOWS, type AskRow, type AskSort, type AskTier, TIER_NAMES, readAskBoard, useAskBoard } from './useAskBoard';
-import { photoList, useListingPhotos } from './useListingPhotos';
+import { type PhotoFrame, photoList, useListingPhotos } from './useListingPhotos';
+import { readMarketplacePortrait } from './marketplacePortrait';
 import { type PositionRead, headline, milesLine, spreadLine, venuesLine, years } from './askPosition';
 import { type ListingRead, readLines, requestListingRead } from './analyzeListing';
 import { arrivalsAfter, captureFreshness, freshness, listingAgeLabel, newestOf, tidyName } from './listingLabels';
@@ -27,31 +29,65 @@ type Locating = 'off' | 'asking' | 'on' | 'refused' | 'unavailable';
 const SOURCE_MARKS: Record<string, string> = {
   craigslist: '/vendor/craigslist/favicon.ico', facebook_marketplace: '/vendor/facebook/favicon.ico', ksl: '/vendor/ksl/favicon.ico',
 };
+// Only a visible, otherwise empty Marketplace card needs the extra portrait
+// and privacy checks. A failed or ambiguous check leaves the frame empty.
+function MarketplacePortrait({ row, viewer }: { row: AskRow; viewer: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!ref.current || visible) return;
+    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setVisible(true);
+    });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [visible]);
+  const { data } = useQuery({
+    queryKey: ['marketplace-portrait', viewer, row.vehicle_id, row.event_id, row.url],
+    queryFn: ({ signal }) => readMarketplacePortrait(row, signal),
+    enabled: visible,
+    staleTime: 10 * 60_000,
+    retry: 1,
+  });
+  if (!data || failed) return <span ref={ref} className="market-ask__blank" />;
+  return <>
+    <img src={data} width="240" height="160" loading="lazy" alt="Vehicle photo" onError={() => setFailed(true)} />
+    <Text role="caption" className="market-ask__count">Vehicle photo</Text>
+  </>;
+}
+
 // The listing's photos on its card: the board's image first, the rest a swipe (phone) or an arrow (pointer) away, and
 // how many there are. Owner, 2026-10-15, choosing between three cards: "based on one photo here… you're not pulling
 // all the pictures". The photo still opens the record; a photo that fails to load drops out of the count.
-function ListingPhotos({ urls, to, label }: { urls: string[]; to: string; label: string }) {
+function ListingPhotos({ frames, row, viewer, label }: { frames: PhotoFrame[]; row: AskRow; viewer: string; label: string }) {
   const strip = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
-  const shown = urls.filter(src => !failed.has(src));
+  const shown = frames.filter(frame => !failed.has(frame.src));
+  const index = Math.max(0, Math.min(at, shown.length - 1));
+  const gallery = shown[index]?.gallery;
+  const count = shown.length > 1 ? `${index + 1} / ${shown.length}` : '';
   const step = (by: number) => { const el = strip.current; if (el) el.scrollBy({ left: by * el.clientWidth, behavior: 'smooth' }); };
   const onScroll = () => { const el = strip.current; if (el?.clientWidth) setAt(Math.round(el.scrollLeft / el.clientWidth)); };
   return <div className="market-ask__photos">
-    <PrefetchLink to={to} className="market-ask__image" aria-label={label} tabIndex={-1}>
+    <PrefetchLink to={`/vehicle/${row.vehicle_id}`} className="market-ask__image" aria-label={label} tabIndex={-1}>
       {shown.length ? <div className="market-ask__strip" ref={strip} onScroll={onScroll}>
-        {shown.map(src => <img key={src} src={src} width="240" height="160" loading="lazy" alt=""
+        {shown.map(({ src }) => <img key={src} src={src} width="240" height="160" loading="lazy" alt=""
           onError={() => setFailed(prev => new Set(prev).add(src))} />)}
-      </div> : <span className="market-ask__blank" />}
+      </div> : !row.image && row.source === 'facebook_marketplace' && !frames.length
+        ? <MarketplacePortrait row={row} viewer={viewer} /> : <span className="market-ask__blank" />}
     </PrefetchLink>
     {shown.length > 1 && <>
-      <button type="button" className="market-ask__step market-ask__step--back" aria-label="Previous photo" disabled={at <= 0}
+      <button type="button" className="market-ask__step market-ask__step--back" aria-label="Previous photo" disabled={index <= 0}
         onClick={() => step(-1)}><Text role="measure">‹</Text></button>
-      <button type="button" className="market-ask__step market-ask__step--next" aria-label="Next photo" disabled={at >= shown.length - 1}
+      <button type="button" className="market-ask__step market-ask__step--next" aria-label="Next photo" disabled={index >= shown.length - 1}
         onClick={() => step(1)}><Text role="measure">›</Text></button>
-      <Text role="caption" className="market-ask__count" aria-label={`photo ${Math.min(at + 1, shown.length)} of ${shown.length}`}>
-        {Math.min(at + 1, shown.length)} / {shown.length}</Text>
     </>}
+    {(count || gallery) && <Text role="caption" className="market-ask__count"
+      aria-label={`${gallery ? 'Vehicle gallery, ' : ''}photo ${index + 1} of ${shown.length}`}>
+      {gallery ? (count ? `Vehicle gallery · ${count}` : 'Vehicle gallery') : count}</Text>}
   </div>;
 }
 const count = (n: number | undefined) => (n ?? 0).toLocaleString('en-US');
@@ -215,7 +251,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
   };
   const { isAdmin } = useAdminAccess();
   const pageIds = useMemo(() => (query.data?.pages ?? []).map(page => page.rows.map(row => row.vehicle_id)), [query.data]);
-  const photos = useListingPhotos(pageIds);
+  const { photos, retry: retryPhotos } = useListingPhotos(pageIds, history.key);
 
   // Refresh in place: the control sits top right, shows that it is reading, then says what arrived. The list keeps the
   // reader's place (the newest arrive above it), unlike a pull that jumps. Every two minutes, while the tab is shown,
@@ -341,12 +377,13 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
     </details>
     {query.isPending && <p role="status" className="k-body">Reading arrivals…</p>}
     {query.isError && <p role="status" className="k-body">Arrivals could not be read. <button type="button" className="market-control" onClick={() => void query.refetch()}><Text role="label">Retry</Text></button></p>}
+    {retryPhotos && <p role="status" className="k-body">Some photos could not be read. <button type="button" className="market-control" onClick={retryPhotos}><Text role="label">Retry photos</Text></button></p>}
     {first && !rows.length && <p role="status" className="k-body">{located && population?.with_point === 0
       ? 'No ask in this window has a recorded place yet.' : 'No ask in this window matches these lenses.'}</p>}
     {rows.length > 0 && <div className="market-asks" role="list" aria-label="Classifieds">{rows.map(row => {
       const href = sourceLink(row.source, row.url);
       const identity = [row.year, tidyName(row.make), tidyName(row.model)].filter(Boolean).join(' ');
-      const urls = photoList(row.image, photos.get(row.vehicle_id));
+      const frames = photoList(row.image, photos.get(row.vehicle_id), row.url);
       const terms = listingTerms(row);
       const seen = listingAgeLabel(row, now);
       const mark = SOURCE_MARKS[row.source];
@@ -358,7 +395,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
             note(subject(row));
           }
         }}>
-        <ListingPhotos urls={urls} to={`/vehicle/${row.vehicle_id}`} label={identity || 'Vehicle identity unrecorded'} />
+        <ListingPhotos frames={frames} row={row} viewer={history.key} label={identity || 'Vehicle identity unrecorded'} />
         <div className="market-ask__identity">
           <PrefetchLink className="market-ask__summary" to={`/vehicle/${row.vehicle_id}`}>
             <ListingSummary row={row} now={now} />
