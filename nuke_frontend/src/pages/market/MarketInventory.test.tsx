@@ -3,10 +3,10 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const fixture = vi.hoisted(() => ({ query: {} as any, source: vi.fn(), more: vi.fn(), board: vi.fn(), poll: vi.fn(), refresh: vi.fn(), boardQuery: {} as any, photos: vi.fn(), photoMap: new Map() as Map<string, any[]>, admin: false, analyze: vi.fn() }));
+const fixture = vi.hoisted(() => ({ query: {} as any, source: vi.fn(), more: vi.fn(), board: vi.fn(), poll: vi.fn(), refresh: vi.fn(), boardQuery: {} as any, photos: vi.fn(), retryPhotos: null as (() => void) | null, photoMap: new Map() as Map<string, any[]>, admin: false, analyze: vi.fn() }));
 vi.mock('./useCapturedListings', async original => ({ ...await original<typeof import('./useCapturedListings')>(), useCapturedListings: (source: string, enabled = true) => { if (enabled) fixture.source(source); return fixture.query; } }));
 vi.mock('./useAskBoard', async original => ({ ...await original<typeof import('./useAskBoard')>(), readAskBoard: fixture.poll, useAskBoard: (q: any, enabled = true) => { fixture.board(q, enabled); return fixture.boardQuery; } }));
-vi.mock('./useListingPhotos', async original => ({ ...await original<typeof import('./useListingPhotos')>(), useListingPhotos: (pages: string[][]) => { fixture.photos(pages); return fixture.photoMap; } }));
+vi.mock('./useListingPhotos', async original => ({ ...await original<typeof import('./useListingPhotos')>(), useListingPhotos: (pages: string[][]) => { fixture.photos(pages); return { photos: fixture.photoMap, retry: fixture.retryPhotos }; } }));
 vi.mock('../../hooks/useAdminAccess', () => ({ useAdminAccess: () => ({ isAdmin: fixture.admin, loading: false, refresh: () => {} }) }));
 vi.mock('./analyzeListing', async original => ({ ...await original<typeof import('./analyzeListing')>(), requestListingRead: fixture.analyze }));
 vi.mock('./MarketPulse', () => ({ default: ({ collection }: any) => <section>Existing BaT bid board{collection}</section> }));
@@ -19,6 +19,7 @@ beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
   fixture.source.mockClear(); fixture.more.mockClear(); fixture.board.mockClear(); fixture.photos.mockClear(); fixture.analyze.mockReset(); fixture.admin = false;
+  fixture.retryPhotos = null;
   fixture.poll.mockReset(); fixture.refresh.mockReset();
   fixture.photoMap = new Map([['v1', [
     { vehicle_id: 'v1', image_url: 'https://images.craigslist.org/00b_fixtureB_600x450.jpg' },
@@ -193,12 +194,81 @@ it('a card carries every photo the capture landed: the board image first, one re
 
 it('a photo list keeps web addresses only, once each, the lead first', async () => {
   const { photoList } = await import('./useListingPhotos');
-  expect(photoList('https://a.example/1.jpg', [
-    { vehicle_id: 'v', image_url: 'https://a.example/2.jpg' }, { vehicle_id: 'v', image_url: 'https://a.example/1.jpg' },
-    { vehicle_id: 'v', image_url: 'javascript:alert(1)' }, { vehicle_id: 'v', image_url: 'https://user:pw@a.example/3.jpg' },
-    { vehicle_id: 'v', image_url: null }, { vehicle_id: 'v', image_url: 'storage/relative.jpg' },
-  ])).toEqual(['https://a.example/1.jpg', 'https://a.example/2.jpg']);
-  expect(photoList(null, undefined)).toEqual([]);
+  const rows = ['https://a.example/2.jpg', 'https://a.example/1.jpg', 'javascript:alert(1)',
+    'https://user:pw@a.example/3.jpg', null, 'storage/relative.jpg']
+    .map(image_url => ({ vehicle_id: 'v', image_url, source_url: null }));
+  expect(photoList('https://a.example/1.jpg', rows, null).map(frame => frame.src))
+    .toEqual(['https://a.example/1.jpg', 'https://a.example/2.jpg']);
+  expect(photoList(null, undefined, null)).toEqual([]);
+});
+
+it('labels a previous ad even when the current photo fails, including a lone gallery image', async () => {
+  const item = fixture.boardQuery.data.pages[0].rows[0];
+  const old = 'https://images.craigslist.org/old.jpg';
+  const current = 'https://images.craigslist.org/current.jpg';
+  fixture.photoMap.set('v1', [
+    { vehicle_id: 'v1', image_url: old, source_url: item.url + '-old' },
+    { vehicle_id: 'v1', image_url: current, source_url: item.url + '/' },
+  ]);
+  await render('collection=listings');
+  const first = container.querySelector('.market-ask')!;
+  const strip = first.querySelector<HTMLDivElement>('.market-ask__strip')!;
+  const caption = () => first.querySelector('.market-ask__count')?.textContent;
+  expect([...strip.querySelectorAll('img')].map(img => img.src)).toEqual([current, old]);
+  expect(caption()).toBe('1 / 2');
+  Object.defineProperty(strip, 'clientWidth', { value: 240 });
+  await act(async () => { strip.scrollLeft = 240; strip.dispatchEvent(new Event('scroll')); });
+  expect(caption()).toBe('Vehicle gallery · 2 / 2');
+  await act(async () => { strip.querySelector('img')!.dispatchEvent(new Event('error')); });
+  expect(caption()).toBe('Vehicle gallery');
+  expect(first.querySelector('button[aria-label="Next photo"]')).toBeNull();
+  await act(async () => { strip.querySelector('img')!.dispatchEvent(new Event('error')); });
+  expect(caption()).toBeUndefined();
+  expect(first.querySelector('.market-ask__blank')).not.toBeNull();
+});
+
+it('keeps an unadmitted Marketplace photo blank and the ad available', async () => {
+  const [covered, held] = fixture.boardQuery.data.pages[0].rows;
+  covered.source = held.source = 'facebook_marketplace';
+  covered.image = 'https://img.example/published.jpg';
+  held.url = 'https://www.facebook.com/marketplace/item/987654321';
+  fixture.photoMap.clear();
+  await render('collection=listings');
+  const [first, second] = [...container.querySelectorAll('.market-ask')];
+  expect(first.querySelector('.market-ask__image img')?.getAttribute('src')).toBe(covered.image);
+  expect(second.querySelector('.market-ask__image img')).toBeNull();
+  expect(second.querySelector('.market-ask__blank')).not.toBeNull();
+  expect(second.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(held.url);
+});
+
+it('identifies the board vehicle photo and keeps its listing and record links', async () => {
+  const row = fixture.boardQuery.data.pages[0].rows[0];
+  row.source = 'facebook_marketplace';
+  row.url = 'https://www.facebook.com/marketplace/item/987654321';
+  row.vehicle_photo = 'https://img.example/vehicle.jpg';
+  fixture.photoMap.clear();
+  await render('collection=listings');
+  const first = container.querySelector('.market-ask')!;
+  const image = first.querySelector('.market-ask__image img')!;
+  expect(image.getAttribute('src')).toBe(row.vehicle_photo);
+  expect(first.querySelector('.market-ask__count')?.textContent).toBe('Vehicle photo');
+  expect(first.querySelector('.market-ask__image')?.getAttribute('href')).toContain(row.vehicle_id);
+  expect(first.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(row.url);
+  await act(async () => { image.dispatchEvent(new Event('error')); });
+  expect(first.querySelector('.market-ask__blank')).not.toBeNull();
+  expect(first.querySelector('.market-ask__count')).toBeNull();
+});
+
+it('keeps the board cover and offers a photo retry independent of the listing query', async () => {
+  const retry = vi.fn();
+  fixture.retryPhotos = retry;
+  fixture.photoMap.clear();
+  fixture.boardQuery.data.pages[0].rows[0].image = 'https://images.craigslist.org/cover.jpg';
+  await render('collection=listings');
+  expect(container.querySelector('.market-ask__strip img')?.getAttribute('src')).toBe('https://images.craigslist.org/cover.jpg');
+  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Retry photos')!.click());
+  expect(retry).toHaveBeenCalledOnce();
+  expect(fixture.refresh).not.toHaveBeenCalled();
 });
 
 it('says where an ask lands: the word, the price line, then the counts it rests on; nothing without a position', async () => {
