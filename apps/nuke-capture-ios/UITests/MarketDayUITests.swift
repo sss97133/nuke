@@ -8,11 +8,12 @@ final class MarketDayUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    private func open() -> XCUIApplication {
+    private func open(week: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
                                "-exploreMode", "YES", "-explore.signals.upload", "NO"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "live-two-houses"]
+        if week { app.launchEnvironment["NUKE_FIXTURE_WEEK"] = "1" }
         app.launch()
         waitForForegroundAndElement(app, app.buttons["market.closing"])
         return app
@@ -45,5 +46,41 @@ final class MarketDayUITests: XCTestCase {
         sections.tap()
         app.buttons["Market"].firstMatch.tap()
         XCTAssertTrue(app.buttons["market.closing"].waitForExistence(timeout: 12))
+    }
+
+    func testScrubKeepsTimeAcrossHousesAndAllowsVerticalScroll() {
+        let app = open(week: true)
+        let chart = app.descendants(matching: .any)["market.series.plot"].firstMatch
+        XCTAssertTrue(chart.waitForExistence(timeout: 12))
+        let opening = chart.value as? String
+        XCTAssertTrue(opening?.contains("Previous week") == true)
+        let start = chart.coordinate(withNormalizedOffset: .init(dx: 0.12, dy: 0.5))
+        start.press(forDuration: 0.3, thenDragTo: chart.coordinate(withNormalizedOffset: .init(dx: 0.44, dy: 0.5)))
+        let latest = app.buttons["market.current"].firstMatch
+        XCTAssertTrue(latest.waitForExistence(timeout: 8))
+        XCTAssertNotEqual(chart.value as? String, opening)
+        app.buttons["market.series.lots"].tap()
+        XCTAssertTrue(chart.label.contains("Open lots"))
+        app.buttons["market.series.compare"].tap()
+        let compare = app.buttons["market.compare.pcarmarket"].firstMatch
+        XCTAssertTrue(compare.waitForExistence(timeout: 8))
+        compare.tap()
+        let venue = app.buttons["market.house.pcarmarket"].firstMatch
+        XCTAssertTrue(venue.waitForExistence(timeout: 8))
+        XCTAssertTrue(venue.isSelected)
+        XCTAssertTrue(app.buttons["market.evidence.test-porsche-bid"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["market.bids"].firstMatch.isSelected)
+        XCTAssertTrue(latest.exists)
+        latest.tap()
+        XCTAssertTrue(app.buttons["market.series.info"].waitForExistence(timeout: 8))
+
+        let y = chart.frame.minY
+        let up = chart.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.65))
+        up.press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.05)))
+        XCTAssertTrue(!chart.exists || !chart.isHittable || chart.frame.minY < y - 70)
+        XCTAssertFalse(latest.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["market.history"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["market.retry"].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
     }
 }

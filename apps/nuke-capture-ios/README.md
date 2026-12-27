@@ -348,12 +348,23 @@ Standing rules the code carries:
   screen and on the share card.
 - **Explore opens on the auction market.** The line follows the houses in the latest
   `live_board_share` snapshot. Its high bids use the reader's converted USD column. A close can remove a
-  high bid. A missing house breaks the line and a mismatched weekly baseline suppresses the change. Tap a
-  house to scope the line, the activity and the open-lot treemap. The treemap opens the current board,
-  whose lots can differ from an earlier snapshot. Browse, Map, Trends, Auctions and For sale stay available.
+  high bid. A missing house breaks the line. Compare the last seven days with the seven before them. Tap or
+  drag to inspect a measured instant. VoiceOver can step through the recorded times and read both
+  values. All historical pairs are exactly seven days apart. For the latest
+  point only, a missing exact match may use the reader's weekly reference, with a common clock across
+  the roster. Compare shows the two times and each house's absolute change on a shared scale. Choose a
+  house to scope the chart, current activity and open-lot treemap. The treemap opens the current board,
+  whose lots can differ from an earlier snapshot. Estimate counts follow the filtered lot list. Browse,
+  Map, Trends, Auctions and For sale stay available.
 - **Auction clocks stay separate.** Only individual bids from `live_bid_tape` matching an open auction's
   vehicle, listing, currency and house appear in the last 30 minutes. Use the event time even for a bid
-  received late. The next 24 hours show scheduled closes. The reserve calendar keeps the Pacific dates,
+  received late. Highlight newly recorded reports between nearby checks, leaving them in the minute
+  when they happened. Keep the selected time bin and its rows on the same rolling clock. A later source
+  bid or standing high on the exact listing can refresh its high and extend its close, including in the make
+  drill. Standing highs never count as individual bids. The market snapshot keeps its own reading time.
+  A source may be paused or on a schedule. Report these states from the tape.
+  A lot's update time is a record edit. The next 24 hours show scheduled closes. In the last hour the clock
+  counts down in seconds. A deadline alone establishes no result. The reserve calendar keeps the Pacific dates,
   missing days and comparison states of `market_day_read`. While visible and active, check the tape at most
   once per 15 seconds and the four other reads once per minute after the opening read. Low Power Mode doubles
   the intervals. Serious or critical heat pauses automatic polling. A pull requests one refresh.

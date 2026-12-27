@@ -695,6 +695,9 @@ enum FixtureBackend {
                 default: break
                 }
             }
+            // The same fixture covers market_day_read and the market reads without a _read suffix.
+            if scenario == LiveBoardScaleFixtures.twoHouses, isMarketRead(name),
+               let board = LiveBoardScaleFixtures.respondTwoHouses(name) { return board }
             if !isReader(name) {
                 // Public market reads (Explore's feed, map and terminal) are not writes: answer as
                 // before but keep them out of the write log the UI tests assert on.
@@ -1092,7 +1095,6 @@ enum FixtureBackend {
     // MARK: Writers (receipt-shaped answers)
 
     private static func writer(_ name: String, _ args: [String: Any]) -> (Int, Data) {
-        if scenario == LiveBoardScaleFixtures.twoHouses, let board = LiveBoardScaleFixtures.respondTwoHouses(name) { return board }
         if scenario == LiveBoardScaleFixtures.scenario, let board = LiveBoardScaleFixtures.respond(name) { return (200, board) }
         switch name {
         case "disconnect_assistant": return AgentFixtures.disconnect(args)

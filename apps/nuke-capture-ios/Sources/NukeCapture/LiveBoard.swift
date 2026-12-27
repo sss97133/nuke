@@ -18,8 +18,8 @@ struct LiveAuction: Decodable, Identifiable {
     let year: Int?
     let make: String?
     let model: String?
-    let currentBid: Double?
-    let endsAt: String?
+    private(set) var currentBid: Double?
+    private(set) var endsAt: String?
     let updatedAt: String?
     let listedAt: String?
     let imageUrl: String?
@@ -29,7 +29,7 @@ struct LiveAuction: Decodable, Identifiable {
     /// Expected-price band from comparable sales on the lot's model page; nil when the lot is not priced.
     /// Parsed once at decode time: the list sorts on it, and parsing an ISO string per
     /// comparison cost about 100 ms of main thread per evaluation over 1,100 lots.
-    let endsAtDate: Date?
+    private(set) var endsAtDate: Date?
     let listedAtDate: Date?
     /// The expected-price band (positions 12 to 16) from comparable BaT sales on the lot's model
     /// page (scripts/market/live-bands.mjs), present only when p10, p50 and p90 all came, as
@@ -104,6 +104,19 @@ struct LiveAuction: Decodable, Identifiable {
         if let p10, let p50, let p90 { band = Band(p10: p10, p50: p50, p90: p90, tier: tier ?? "", comps: comps ?? 0) } else { band = nil }
         endsAtDate = ProfileClock.date(endsAt)
         listedAtDate = ProfileClock.date(listedAt)
+    }
+
+    /// MarketTape has already checked the auction, source clocks and amount. Apply to a
+    /// copy only. Keep the underlying record clock distinct from the newer source event.
+    func withNewerReport(_ report: MarketTape.Receipt) -> Self {
+        var lot = self
+        lot.currentBid = report.amount
+        if let original = endsAtDate, let raw = report.end_at ?? report.listing_end_at,
+           let extended = ProfileClock.date(raw), extended > original {
+            lot.endsAt = raw
+            lot.endsAtDate = extended
+        }
+        return lot
     }
 
     // ─── Hot / cold: the bid against where comparable sales usually sit at this point in the
@@ -253,14 +266,17 @@ struct LiveBoard: Decodable {
 
     /// The record clock and its caveats, without the lot count.
     func recordParts(at now: Date) -> [String] {
-        let clock = syncedAtDate.map { d -> String in
-            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
-            f.dateFormat = "MMM d, HH:mm"
-            return f.string(from: d) + "Z"
-        } ?? "clock missing"
-        var parts = ["record updated \(clock) by a writer · source read time unavailable"]
-        if let d = syncedAtDate, now.timeIntervalSince(d) > Self.staleAfter { parts.append("recent record writes are behind") }
-        if skippedRows > 0 { parts.append("\(skippedRows) rows unreadable, skipped") }
+        var parts = Self.recordClock(syncedAtDate, at: now)
+        if skippedRows > 0 { parts.append(skippedRows == 1 ? "1 unreadable row skipped" : "\(skippedRows) unreadable rows skipped") }
+        return parts
+    }
+
+    static func recordClock(_ write: Date?, at now: Date) -> [String] {
+        let clock = write?.formatted(.dateTime.month(.abbreviated).day().hour().minute()) ?? "unavailable"
+        var parts = ["record updated \(clock)", "source check time unavailable"]
+        if let write, now.timeIntervalSince(write) > staleAfter {
+            parts.append("latest record update over 45 minutes old")
+        }
         return parts
     }
 
@@ -1313,7 +1329,40 @@ struct MarketBoardScope: Hashable {
     let house: String?
     let label: String?
 
+    var reports: [MarketTape.Receipt] = []
+
     func includes(_ lot: LiveAuction) -> Bool { house == nil || house == (lot.house ?? "bringatrailer") }
+
+    func visible(_ lots: [LiveAuction], at now: Date) -> [LiveAuction] {
+        let scoped = lots.filter(includes)
+        let updated = MarketTape.reconcile(scoped, reports: reports, at: now)
+        return LiveBoard.open(updated.lots, at: now)
+    }
+
+    /// Keep each board's caveats with its own houses. The board read times are record writes.
+    func qualifications(bat: LiveBoard?, other: LiveHouses?, at now: Date) -> [String] {
+        var parts = [String]()
+        if house == nil || house == "bringatrailer", let bat {
+            let prefix = house == nil ? "Bring a Trailer " : ""
+            parts.append(prefix + bat.recordParts(at: now).joined(separator: " · "))
+        }
+        if house != "bringatrailer", let other {
+            if let house {
+                parts += LiveBoard.recordClock(other.recordWrites[house], at: now)
+            } else {
+                let old = other.recordWrites.filter { now.timeIntervalSince($0.value) > LiveBoard.staleAfter }
+                if !old.isEmpty {
+                    parts.append("Record updates over 45 minutes old at " +
+                                 old.keys.sorted().map { LiveHouses.name($0) }.joined(separator: ", "))
+                }
+            }
+            if other.skippedRows > 0 {
+                parts.append(other.skippedRows == 1 ? "1 unreadable row skipped across other houses"
+                    : "\(other.skippedRows) unreadable rows skipped across other houses")
+            }
+        }
+        return parts
+    }
 }
 
 /// The board as a list ending soonest first, refetched every minute as on the web.
@@ -1367,8 +1416,8 @@ struct LiveBoardView: View {
     private func rebuild() {
         guard board != nil || houses?.auctions.isEmpty == false else { selection = nil; return }
         let merged = LiveHouses.merge(bat: board?.auctions ?? [], houses: houses?.auctions ?? [])
-        let scoped = marketScope.map { merged.filter($0.includes) } ?? merged
-        selection = LiveSelection(open: LiveBoard.open(scoped, at: now), filter: filter, finish: finishBoard, now: now)
+        let open = marketScope?.visible(merged, at: ServerClock.now(now)) ?? LiveBoard.open(merged, at: now)
+        selection = LiveSelection(open: open, filter: filter, finish: finishBoard, now: now)
     }
 
     /// The vehicle a lot's row opens; nil (the row opens nothing) without a readable vehicle id, never a random record.
@@ -1380,7 +1429,8 @@ struct LiveBoardView: View {
     /// The population line: every open lot, each house's share when there is more than one, and the record clock.
     private func coverage(_ selection: LiveSelection) -> String {
         var parts = ["\(selection.openCount.formatted()) open lots"]
-        if marketScope != nil {
+        if let marketScope {
+            parts += marketScope.qualifications(bat: board, other: houses, at: ServerClock.now(now))
             if let missingNote { parts.append(missingNote) }
             return parts.joined(separator: " · ")
         }
@@ -1884,9 +1934,10 @@ struct LiveBoardView: View {
                 }
                 Spacer(minLength: 0)
                 if let ends = lot.endsAtDate {
-                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                        let soon = ends.timeIntervalSince(ctx.date) < 3600
-                        Text(Self.remaining(ends, now: ctx.date))
+                    TimelineView(ExploreClockSchedule(ends: ends)) { ctx in
+                        let instant = ServerClock.now(ctx.date)
+                        let soon = ends.timeIntervalSince(instant) < 3600
+                        Text(Self.countdown(ends, now: instant))
                             .font(.caption.weight(.semibold)).monospacedDigit()
                             .foregroundStyle(soon ? Color.red : Color.secondary)
                     }
@@ -1924,12 +1975,21 @@ struct LiveBoardView: View {
         }
     }
 
+    /// Second precision belongs on a ticking surface. A snapshot only promises the minute.
+    static func countdown(_ ends: Date, now: Date) -> String {
+        let seconds = ends.timeIntervalSince(now)
+        if seconds > 0 && seconds < 1 { return "<1s left" }
+        if seconds < 1 { return remaining(ends, now: now) }
+        return ExploreClock.text(ends: ends, now: now) + " left"
+    }
+
     static func remaining(_ ends: Date, now: Date) -> String {
-        let s = Int(ends.timeIntervalSince(now))
-        if s <= 0 { return "closing" }
-        if s < 3600 { return "\(s / 60)m left" }
-        if s < 86_400 { return "\(s / 3600)h \((s % 3600) / 60)m left" }
-        return "\(s / 86_400)d \((s % 86_400) / 3600)h left"
+        let seconds = ends.timeIntervalSince(now)
+        if seconds <= -900 { return "Status unknown" }
+        if seconds <= 0 { return "closing" }
+        if seconds < 60 { return "<1m left" }
+        if seconds < 3600 { return "\(Int(seconds / 60))m left" }
+        return ExploreClock.text(ends: ends, now: now) + " left"
     }
 }
 

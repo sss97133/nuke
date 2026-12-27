@@ -35,6 +35,7 @@ private final class MarketReads {
     private(set) var window: MarketWindow?
     private(set) var dates: [MarketDay.Slot] = []
     private(set) var paused = false
+    private(set) var newReports = Set<String>()
 
     var failure: String? {
         [series.failure, tape.failure, day.failure, bat.failure, houses.failure].compactMap { $0 }.first
@@ -52,8 +53,17 @@ private final class MarketReads {
     }
 
     private func bids() async {
+        let previous = tape.value
         await tape.read { try await MarketTape.fetch() }
+        if !Task.isCancelled {
+            newReports = tape.failed ? [] : tape.value?.newReports(since: previous) ?? []
+        }
         render()
+    }
+
+    private func history() async {
+        let prior = series.value
+        await series.read { try await MarketSeries.fetch(retaining: prior) }
     }
 
     private func results() async {
@@ -73,22 +83,22 @@ private final class MarketReads {
 
     func refresh() async {
         async let recent: Void = bids()
-        async let history: Void = series.read { try await MarketSeries.fetch() }
+        async let readings: Void = history()
         async let reserve: Void = results()
         async let first: Void = firstBoard(true)
         async let rest: Void = otherBoards(true)
-        _ = await (recent, reserve, first, rest, history)
+        _ = await (recent, reserve, first, rest, readings)
     }
 
     // One slow or refused board must not hold up the other board or the tape. Each loop belongs
     // to the visible app task, so navigating away or backgrounding cancels all five together.
     func follow() async {
         async let recent: Void = repeatRead(15) { await self.bids() }
-        async let history: Void = repeatRead(60) { await self.series.read { try await MarketSeries.fetch() } }
+        async let readings: Void = repeatRead(60) { await self.history() }
         async let reserve: Void = repeatRead(60) { await self.results() }
         async let first: Void = repeatRead(60) { await self.firstBoard(false) }
         async let rest: Void = repeatRead(60) { await self.otherBoards(false) }
-        _ = await (recent, reserve, first, rest, history)
+        _ = await (recent, reserve, first, rest, readings)
     }
 
     private func repeatRead(_ seconds: Int, read: () async -> Void) async {
@@ -116,7 +126,8 @@ struct MarketNowView: View {
     @State private var showDetails = false
     @State private var venue: String?
     @State private var expanded = false
-    @State private var interval: DateInterval?
+    // A selected bar moves with the rolling window. Its label and rows use the very same anchor.
+    @State private var selectedBin: Int?
     @State private var receipt: MarketWindow.Entry?
     private typealias Lane = MarketWindow.Lane
 
@@ -130,6 +141,8 @@ struct MarketNowView: View {
                         Text(reads.bat.failure ?? reads.houses.failure ?? "")
                     } actions: {
                         Button("Try again") { Task { await reads.refresh() } }
+                            .buttonStyle(NukePrimaryButtonStyle())
+                        browse
                     }
                 }
                 if let series = reads.series.value {
@@ -163,31 +176,51 @@ struct MarketNowView: View {
             .frame(maxWidth: 800)
             .frame(maxWidth: .infinity)
         }
-        .onChange(of: venue) { _, _ in selected = nil; expanded = false; interval = nil }
+        .onChange(of: venue) { _, _ in selected = nil; expanded = false; selectedBin = nil }
         .refreshable { await reads.refresh() }
         .task(id: phase) { if phase == .active { await reads.follow() } }
         .sheet(item: $receipt) { MarketReceipt(entry: $0) }
-        .sheet(isPresented: $showDetails) { MarketCoverage(reads: reads) }
+        .sheet(isPresented: $showDetails) { MarketCoverage(reads: reads, venue: venue) }
         .accessibilityIdentifier("market.now")
     }
 
+    private var browse: some View {
+        Button("Browse") { select(.feed) }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("market.browse")
+    }
+
     @ViewBuilder private var status: some View {
+        let matches = reads.window?.bids.rows.filter { venue == nil || $0.house == venue } ?? []
+        let added = matches.filter { reads.newReports.contains($0.id) }.count
         HStack {
             Button { showDetails = true } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "info.circle")
                     if let checked = ProfileClock.date(reads.tape.value?.as_of) {
-                        Text("Bids checked \(checked.formatted(date: .omitted, time: .standard))").monospacedDigit()
+                        Text("Checked \(checked.formatted(date: .omitted, time: .standard))").monospacedDigit()
+                        if added > 0 {
+                            Text(added == 1 ? "1 new report" : "\(added) new reports")
+                                .fontWeight(.semibold).foregroundStyle(Color.accentColor)
+                                .accessibilityIdentifier("market.received")
+                        } else if let latest = matches.first, checked >= latest.time, !reads.tape.failed {
+                            let age = Int(checked.timeIntervalSince(latest.time) / 60)
+                            Text(age == 0 ? "· Bid <1m ago" : "· Bid \(age)m ago")
+                        }
                     } else { Text("Market coverage") }
                 }
                 .font(.caption)
                 .frame(minHeight: 44)
             }.foregroundStyle(.secondary).accessibilityIdentifier("market.coverage")
             Spacer()
-            Button("Browse") { select(.feed) }
-                .font(.subheadline.weight(.semibold))
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("market.browse")
+            browse
+        }
+        if let venue, let note = reads.tape.value?.collectionNote(for: venue) {
+            Label(note, systemImage: "clock.badge.exclamationmark")
+                .font(.footnote).foregroundStyle(.secondary)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("market.collection.note")
         }
         if reads.paused {
             Label("Automatic updates paused while the phone cools.", systemImage: "thermometer.medium")
@@ -206,16 +239,17 @@ struct MarketNowView: View {
         let closing = market.track(.closing, house: venue)
         let active = selected ?? (bids.rows.isEmpty ? .closing : .bids)
         let track = active == .bids ? bids : closing
-        let all = interval.map { range in track.rows.filter { active.contains($0.time, in: range) } } ?? track.rows
+        let interval = track.interval(for: selectedBin)
+        let all = track.entries(in: selectedBin)
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 18))
         layout {
-            measure(bids, active: active, now: market.now)
-            measure(closing, active: active, now: market.now)
+            measure(bids, active: active)
+            measure(closing, active: active)
         }
         HStack(alignment: .firstTextBaseline) {
             if let interval {
                 Button {
-                    self.interval = nil
+                    selectedBin = nil
                     expanded = false
                 } label: {
                     HStack {
@@ -234,7 +268,8 @@ struct MarketNowView: View {
                 Text(active == .bids ? "Latest bids" : "Closing next").font(.title3.bold())
             }
             Spacer(minLength: 4)
-            NavigationLink(value: MarketBoardScope(house: venue, label: venue.flatMap { market.names[$0] })) {
+            NavigationLink(value: MarketBoardScope(house: venue, label: venue.flatMap { market.names[$0] },
+                                                          reports: market.updates)) {
                 Label("Open lots by make", systemImage: "square.grid.3x2.fill").font(.subheadline)
             }.accessibilityIdentifier("market.byMake")
         }.frame(minHeight: 44)
@@ -247,7 +282,7 @@ struct MarketNowView: View {
         }
         ForEach(all.prefix(expanded ? all.count : 5)) { row in
             HStack(spacing: 4) {
-                NavigationLink(value: row.vehicle) { MarketEntry(entry: row) }
+                NavigationLink(value: row.vehicle) { MarketEntry(entry: row, newReport: row.receipt != nil && reads.newReports.contains(row.id)) }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("market.lot." + row.lot.id)
                 Button {
@@ -267,23 +302,30 @@ struct MarketNowView: View {
         }
     }
 
-    private func measure(_ track: MarketWindow.Track, active: Lane, now: Date) -> some View {
+    private func measure(_ track: MarketWindow.Track, active: Lane) -> some View {
         let lane = track.lane, bins = track.bins
         let bids = lane == .bids, selectedLane = lane == active
         let count = track.rows.count
         let unknown = bids && (reads.tape.value == nil || count == 0)
         let ink = selectedLane ? Color.accentColor : Color.secondary
-        let focus = selectedLane ? interval.flatMap { lane.index($0.start.addingTimeInterval(lane.span / 2), now: now) } : nil
+        let focus = selectedLane ? selectedBin : nil
         return VStack(alignment: .leading, spacing: 4) {
             Button {
-                focusTrack(lane, interval: nil)
+                focusTrack(lane, bin: nil)
             } label: {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(bids ? "Last 30 min" : "Next 24 hours").font(.subheadline).foregroundStyle(.secondary)
+                    Text(bids ? (unknown ? "Bids · last 30 min" : "Last 30 min") : "Next 24 hours")
+                        .font(.subheadline).foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(unknown ? "—" : count.formatted()).font(.largeTitle.bold()).monospacedDigit()
-                        Text(bids ? (count == 1 ? "bid" : "bids") : "closing").font(.headline)
+                        if unknown {
+                            Text(reads.tape.value == nil ? (reads.tape.failed ? "Unavailable" : "Checking…") : "No reports")
+                                .font(.title3.weight(.medium))
+                        } else {
+                            Text(count.formatted()).font(.largeTitle.bold()).monospacedDigit()
+                            Text(bids ? (count == 1 ? "bid" : "bids") : "closing").font(.headline)
+                        }
                     }
+                    .frame(minHeight: 40)
                     .foregroundStyle(selectedLane ? Color.accentColor : Color.primary)
                     .minimumScaleFactor(0.75)
                 }
@@ -306,8 +348,7 @@ struct MarketNowView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { location in
                     let bin = min(max(0, Int(location.x / step)), bins.count - 1)
-                    let time = bins[bin] > 0 && bin != focus ? lane.interval(bin, now: now) : nil
-                    focusTrack(lane, interval: time)
+                    focusTrack(lane, bin: bins[bin] > 0 && bin != focus ? bin : nil)
                 }
             }
             .frame(height: 44)
@@ -320,15 +361,15 @@ struct MarketNowView: View {
                 let next = direction == .increment
                     ? filled.first { $0 > (focus ?? -1) }
                     : filled.last { $0 < (focus ?? bins.count) }
-                focusTrack(lane, interval: next.map { lane.interval($0, now: now) })
+                focusTrack(lane, bin: next)
             }
             Rectangle().fill(selectedLane ? Color.accentColor : Color.clear).frame(height: 2)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func focusTrack(_ lane: Lane, interval: DateInterval?) {
+    private func focusTrack(_ lane: Lane, bin: Int?) {
         selected = lane
-        self.interval = interval
+        selectedBin = bin
         expanded = false
     }
 
@@ -336,6 +377,7 @@ struct MarketNowView: View {
 
 private struct MarketEntry: View {
     let entry: MarketWindow.Entry
+    let newReport: Bool
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -372,11 +414,21 @@ private struct MarketEntry: View {
                     if entry.receipt != nil {
                         Text(entry.time, style: .time)
                     } else {
-                        TimelineView(.periodic(from: .now, by: 15)) { context in
-                            Text(LiveBoardView.remaining(entry.time, now: ServerClock.now(context.date)))
+                        TimelineView(ExploreClockSchedule(ends: entry.time)) { context in
+                            Text(LiveBoardView.countdown(entry.time, now: ServerClock.now(context.date)))
+                                .monospacedDigit()
                         }
                     }
                 }.font(.caption).foregroundStyle(.secondary)
+                if let delay = entry.reportDelay, newReport || delay >= 60 {
+                    let seconds = Int(delay.rounded())
+                    let lag = seconds < 60 ? "\(seconds)s" : "\(Int((delay / 60).rounded()))m"
+                    Text(seconds == 0 ? "Recorded in under a second" : "Recorded \(lag) later")
+                        .font(.caption.weight(newReport ? .semibold : .regular))
+                        .foregroundStyle(newReport ? Color.accentColor : Color.secondary)
+                } else if newReport {
+                    Text("New report").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -483,6 +535,7 @@ private struct ReserveHistory: View {
 
 private struct MarketCoverage: View {
     let reads: MarketReads
+    let venue: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -491,7 +544,7 @@ private struct MarketCoverage: View {
                 if let series = reads.series.value {
                     Section("Open auctions · past week") {
                         Text("Each point adds the high bids on open lots across the same houses. A close takes a lot off the board. Amounts use each reading’s published currency rates.")
-                        Text("Gaps mark incomplete readings. New readings usually arrive every 15 minutes. The comparison uses the nearest reading a week earlier.")
+                        Text("Gaps mark incomplete readings. New readings usually arrive every 15 minutes. The dashed line shows the prior seven days. Readings are paired seven days apart. Only the latest can use the nearest weekly reference when an exact match is missing.")
                         stamp("Latest", series.total.last.time)
                         LabeledContent("High bids", value: LiveBoardView.bidNumber(series.total.last.dollars))
                         if let prior = series.total.week {
@@ -500,11 +553,18 @@ private struct MarketCoverage: View {
                         }
                         ForEach(series.ordered, id: \.self) { key in
                             if let line = series.byHouse[key] {
-                                LabeledContent(reads.window?.names[key] ?? LiveHouses.name(key)) {
+                                LabeledContent {
                                     VStack(alignment: .trailing) {
                                         Text(LiveBoardView.bidNumber(line.last.dollars))
                                         Text("\(line.last.lots.formatted()) lots").font(.caption)
                                     }.monospacedDigit()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(reads.window?.names[key] ?? LiveHouses.name(key))
+                                        if let note = reads.tape.value?.collectionNote(for: key) {
+                                            Text(note).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -513,12 +573,22 @@ private struct MarketCoverage: View {
                 Section("Bids · last 30 minutes") {
                     Text("Individual bids on open lots that match the same vehicle, auction, house and currency. Times are when bids happened. Late reports can fill earlier minutes.")
                     Text("Checks every 15 seconds while active, every 30 in Low Power Mode. Reports can arrive late. Snapshots of a standing bid or price stay out of the count.")
-                    stamp("Bids", ProfileClock.date(reads.tape.value?.as_of))
+                    stamp("Checked", ProfileClock.date(reads.tape.value?.as_of))
+                    if let window = reads.window, reads.tape.value != nil {
+                        let rows = window.track(.bids, house: venue).rows
+                        let label = venue.map { window.names[$0] ?? LiveHouses.name($0) } ?? "All houses"
+                        LabeledContent(label, value: rows.isEmpty ? "No reports" : rows.count.formatted())
+                        if let newest = rows.first {
+                            stamp("Latest bid", newest.time)
+                            stamp("Recorded", ProfileClock.date(newest.receipt?.ingested_at))
+                            LabeledContent("Recovered from history", value: rows.filter { $0.receipt?.recovered == true }.count.formatted())
+                        }
+                    }
                 }
                 Section("Closing · next 24 hours") {
-                    Text("One bar per hour of scheduled closes, across all open boards. The amounts here are recorded highs. Houses can change their schedules.")
-                    stamp("Bring a Trailer", reads.bat.checked)
-                    stamp("Other houses", reads.houses.checked)
+                    Text("Each bar shows one hour of scheduled closes. A newer bid or standing high on the same listing can update the amount and extend a deadline. A snapshot never counts as a new bid.")
+                    stamp("BaT checked", reads.bat.checked)
+                    stamp("Other houses checked", reads.houses.checked)
                     if let window = reads.window {
                         LabeledContent("Open lots", value: window.open.count.formatted())
                     }
@@ -575,6 +645,13 @@ private struct MarketReceipt: View {
                         }
                     } else if let amount = entry.lot.currentBid, amount > 0, amount < 10_000_000_000 {
                         LabeledContent("Recorded high", value: LiveMoney.text(amount, currency: entry.lot.currency))
+                        if let standing = entry.standing {
+                            stamp(standing.event_kind == "bid" ? "Bid placed" : "High observed", ProfileClock.date(standing.bid_at))
+                            stamp("Recorded", ProfileClock.date(standing.ingested_at))
+                        }
+                    }
+                    if let updated = ProfileClock.date(entry.lot.updatedAt) {
+                        stamp("Lot record updated", updated)
                     }
                     stamp("Scheduled close", entry.lot.endsAtDate)
                 } header: {
@@ -590,7 +667,7 @@ private struct MarketReceipt: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents(entry.receipt == nil ? [.medium, .large] : [.large])
+        .presentationDetents(entry.receipt == nil && entry.standing == nil ? [.medium, .large] : [.large])
     }
 
     @ViewBuilder private func stamp(_ title: String, _ date: Date?) -> some View {

@@ -11,6 +11,27 @@ final class FinishFreshnessTests: XCTestCase {
                        compsThrough: nil, model: "33")
     }
 
+    func testEstimateCountFollowsTheVisibleLots() throws {
+        let lots = try JSONDecoder().decode(LiveBoard.self, from: LiveBoardScaleFixtures.bat(4, now: now)).auctions
+        let board = FinishBoard(fresh: true, writerAt: now, byId: Dictionary(uniqueKeysWithValues:
+            lots.map { ($0.id, estimate(id: $0.id, age: 30, bid: $0.currentBid)) }))
+        func select(_ filter: LiveSelection.Filter) -> LiveSelection {
+            LiveSelection(open: lots, filter: filter, finish: board, now: now)
+        }
+        let all = select(.init())
+        XCTAssertEqual(all.lots.count, 4)
+        XCTAssertEqual(all.estimates, 3)
+        let ford = select(.init(make: "FORD"))
+        XCTAssertEqual(ford.openCount, 4)
+        XCTAssertEqual(ford.mapped.count, 4)
+        XCTAssertEqual(ford.lots.count, 1)
+        XCTAssertEqual(ford.estimates, 1)
+        XCTAssertEqual(select(.init(make: "PORSCHE")).estimates, 0)
+        XCTAssertEqual(select(.init(make: "FORD", window: .noReserve)).estimates, 0)
+        XCTAssertEqual(select(.init(range: .under10k)).estimates, 1)
+        XCTAssertEqual(select(.init(range: .over100k)).estimates, 0)
+    }
+
     func testFreshHeartbeatDoesNotMakeAnOldLotOrDifferentBidCurrent() {
         let old = estimate(id: "old", age: 21 * 3600, bid: 40_000)
         let current = estimate(id: "current", age: 5 * 60, bid: 42_000)

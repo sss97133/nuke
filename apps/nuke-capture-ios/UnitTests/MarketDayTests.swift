@@ -4,6 +4,20 @@ import XCTest
 final class MarketDayTests: XCTestCase {
     let now = ProfileClock.date("2026-12-27T20:37:56Z")!
 
+    @MainActor
+    func testScheduledClosingShowsSecondsBeforeTheDeadlineAndNeverInfersSale() {
+        func clock(_ interval: TimeInterval) -> String {
+            LiveBoardView.countdown(now.addingTimeInterval(interval), now: now)
+        }
+        XCTAssertEqual(clock(11040), "3h 4m left")
+        XCTAssertEqual(clock(60), "1:00 left")
+        XCTAssertEqual(clock(36), "0:36 left")
+        XCTAssertEqual(clock(0.5), "<1s left")
+        XCTAssertEqual(clock(0), "closing")
+        XCTAssertEqual(clock(-900), "Status unknown")
+        XCTAssertEqual(LiveBoardView.remaining(now.addingTimeInterval(36), now: now), "<1m left")
+    }
+
     func testCalendarLeavesHolesAndDoesNotCarryAResultIntoToday() throws {
         let wire = #"""
         {"v":1,"day":"2026-12-27","timezone":"America/Los_Angeles","as_of":"2026-12-27T20:37:56.574118+00:00",
@@ -56,6 +70,135 @@ final class MarketDayTests: XCTestCase {
         XCTAssertEqual(w.bids.bins[17], 1, "The recovered bid belongs twelve minutes back")
         XCTAssertEqual(w.bids.rows.first?.vehicle?.id.uuidString.lowercased(), "00000000-0000-4000-9000-000000000002")
         XCTAssertTrue(try window([receipt()], advance: 361).bids.rows.isEmpty, "Do not keep a closed lot in the open tape")
+    }
+
+    func testArrivalIsComparedBetweenChecksButBinnedByBidTime() throws {
+        func tape(_ clock: String, _ rows: [[String: Any]]) throws -> MarketTape {
+            let wire: [String: Any] = ["receipt_version": 2, "minutes": 30, "as_of": "2026-12-27T" + clock + "Z", "bids": rows]
+            return try MarketTape.decode(JSONSerialization.data(withJSONObject: wire))
+        }
+        let prior = try tape("20:37:05", [receipt(["id": "known"])])
+        let now = try tape("20:37:20", [
+            receipt(), receipt(), receipt(["id": "known"]),
+            receipt(["id": "late-source", "ingested_at": "2026-12-27T20:37:05Z"]),
+            receipt(["id": "future", "ingested_at": "2026-12-27T20:37:21Z"]),
+            receipt(["id": "snapshot", "event_kind": "bid_snapshot"])
+        ])
+        XCTAssertEqual(now.newReports(since: prior), ["test-1"])
+        XCTAssertTrue(now.newReports(since: nil).isEmpty)
+        XCTAssertTrue(now.newReports(since: now).isEmpty)
+        XCTAssertTrue(prior.newReports(since: now).isEmpty)
+        XCTAssertTrue(try now.newReports(since: tape("20:31:00", [])).isEmpty)
+        let visible = try window([receipt()])
+        XCTAssertEqual(visible.bids.rows.first?.reportDelay, 706)
+        XCTAssertEqual(visible.bids.bins[17], 1)
+        XCTAssertNil(visible.closing.rows.first?.reportDelay)
+    }
+
+    func testSourceNotesDoNotTurnCoverageGapsIntoBidCounts() throws {
+        func tape(_ status: Any) throws -> MarketTape {
+            let wire: [String: Any] = ["receipt_version": 2, "minutes": 30, "as_of": "2026-12-27T21:59:27Z",
+                                       "source_status": status, "bids": [receipt()]]
+            return try MarketTape.decode(JSONSerialization.data(withJSONObject: wire))
+        }
+        let status: [[String: Any]] = [
+            ["house": "cars-and-bids", "collection_state": "paused"],
+            ["house": "purplewave", "native_poll_minutes": 120],
+            ["house": "ebay-motors", "collection_state": "scheduled"],
+            ["house": "pcarmarket", "has_error": true],
+            ["house": "other", "native_poll_minutes": "unknown"]
+        ]
+        let read = try tape(status)
+        XCTAssertEqual(read.collectionNote(for: "cars-and-bids"), "Automatic collection paused")
+        XCTAssertEqual(read.collectionNote(for: "purplewave"), "Collection scheduled every 120 min")
+        XCTAssertEqual(read.collectionNote(for: "pcarmarket"), "Inventory check failed")
+        XCTAssertNil(read.collectionNote(for: "ebay-motors"))
+        XCTAssertNil(read.collectionNote(for: "bringatrailer"))
+        XCTAssertNil(try tape([["house": "purplewave", "native_poll_minutes": -1]]).collectionNote(for: "purplewave"))
+        XCTAssertEqual(try tape("unknown").bids.elements.count, 1)
+    }
+
+    func testSelectedBinAndItsRowsRollTogetherAfterEachCheck() throws {
+        let arriving = receipt(["bid_at": "2026-12-27T20:37:05Z"])
+        let first = try window([arriving])
+        let next = try window([arriving], advance: 15)
+        XCTAssertEqual(first.bids.entries(in: 29).count, 1)
+        XCTAssertEqual(next.bids.entries(in: 29).count, 0)
+        XCTAssertEqual(next.bids.entries(in: 28).count, 1)
+        for track in [first.bids, next.bids, first.closing, next.closing] {
+            for i in track.bins.indices {
+                let interval = try XCTUnwrap(track.interval(for: i))
+                let entries = track.entries(in: i)
+                XCTAssertEqual(track.bins[i], entries.count)
+                XCTAssertEqual(entries.map(\.id), track.rows.filter { track.lane.contains($0.time, in: interval) }.map(\.id))
+            }
+            XCTAssertNil(track.interval(for: nil))
+            XCTAssertEqual(track.entries(in: nil).count, track.rows.count)
+        }
+    }
+
+    func testNewerExactEpisodeExtendsTheScheduleBeforeExpiryAndCarriesIntoTheMap() throws {
+        let later = "2026-12-27T20:47:56Z"
+        let bid = receipt(["amount": 65_000, "bid_at": "2026-12-27T20:37:05Z", "end_at": later])
+        let current = try window([bid, receipt()], advance: 361)
+        let event = try XCTUnwrap(current.bids.rows.first)
+        let extended = try XCTUnwrap(current.closing.rows.first { $0.id == event.lot.id })
+        XCTAssertEqual(extended.time, ProfileClock.date(later))
+        XCTAssertEqual(extended.lot.currentBid, 65_000)
+        XCTAssertEqual(extended.standing?.bid_at, "2026-12-27T20:37:05Z")
+        XCTAssertEqual(extended.lot.updatedAt, "2026-12-27T20:34:56Z")
+        XCTAssertEqual(current.bids.rows.count, 1)
+        let scope = MarketBoardScope(house: "pcarmarket", label: nil, reports: current.updates)
+        let source = try LiveHouses.decode(LiveBoardScaleFixtures.twoHouseBoard(now: now))
+        let shown = scope.visible(source.auctions, at: now.addingTimeInterval(361))
+        XCTAssertEqual(shown.first { $0.id == extended.id }?.endsAtDate, extended.time)
+        XCTAssertEqual(shown.first { $0.id == extended.id }?.currentBid, 65_000)
+        XCTAssertFalse(scope.visible(source.auctions, at: now.addingTimeInterval(601)).contains { $0.id == extended.id })
+        let revisedBoard = try LiveHouses.decode(LiveBoardScaleFixtures.twoHouseBoard(now: now.addingTimeInterval(300)))
+        XCTAssertEqual(scope.visible(revisedBoard.auctions, at: now.addingTimeInterval(361))
+            .first { $0.id == extended.id }?.currentBid, 62_000, "A later board supersedes the earlier receipt")
+    }
+
+    func testSnapshotCanRefreshAStandingHighButCannotBecomeAnIndividualBid() throws {
+        let item = receipt(["event_kind": "bid_snapshot", "bid_at": "2026-12-27T20:37:05Z",
+                            "amount": 61_000, "listing_end_at": "2026-12-27T20:47:56Z"])
+        let latest = try window([item], advance: 361)
+        XCTAssertTrue(latest.bids.rows.isEmpty)
+        XCTAssertEqual(latest.closing.rows.first { $0.house == "pcarmarket" }?.lot.currentBid, 61_000)
+        for edit in [["event_kind": "price_snapshot"], ["bid_at": "2026-12-27T20:34:56Z"],
+                     ["house": "collecting-cars"], ["projection_error": "pending"], ["currency": "EUR"],
+                     ["source_url": "https://pcarmarket.com/auction/another/"],
+                     ["ingested_at": "2026-12-27T21:00:00Z"], ["bid_at": "2026-12-27T21:00:00Z"]] {
+            let stale = try window([item.merging(edit) { $1 }], advance: 361)
+            XCTAssertTrue(stale.updates.isEmpty)
+            XCTAssertNil(stale.closing.rows.first { $0.house == "pcarmarket" })
+        }
+        let shorter = try window([item.merging(["listing_end_at": "2026-12-27T20:39:56Z"]) { $1 }])
+        XCTAssertEqual(shorter.closing.rows.first { $0.house == "pcarmarket" }?.time, now.addingTimeInterval(360))
+    }
+
+    func testScopedBoardKeepsItsOwnWriteClockStalenessAndSkippedRows() throws {
+        func unreadable(_ data: Data) throws -> Data {
+            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            var auctions = try XCTUnwrap(object["auctions"] as? [Any])
+            auctions.append(NSNull())
+            object["auctions"] = auctions
+            return try JSONSerialization.data(withJSONObject: object)
+        }
+        let old = now.addingTimeInterval(-3600)
+        let bat = try JSONDecoder().decode(LiveBoard.self, from: unreadable(LiveBoardScaleFixtures.bat(2, now: old)))
+        let houses = try LiveHouses.decode(unreadable(LiveBoardScaleFixtures.twoHouseBoard(now: old)))
+        func line(_ house: String?) -> String {
+            MarketBoardScope(house: house, label: nil).qualifications(bat: bat, other: houses, at: now).joined()
+        }
+        XCTAssertTrue(line("bringatrailer").contains("over 45 minutes old"))
+        XCTAssertTrue(line("bringatrailer").contains("1 unreadable row skipped"))
+        XCTAssertFalse(line("bringatrailer").contains("other houses"))
+        XCTAssertTrue(line("pcarmarket").contains("over 45 minutes"))
+        XCTAssertTrue(line("pcarmarket").contains("1 unreadable row skipped across other houses"))
+        XCTAssertFalse(line("pcarmarket").contains("Bring a Trailer"))
+        XCTAssertTrue(line(nil).contains("Bring a Trailer record updated"))
+        XCTAssertTrue(line(nil).contains("PCarMarket"))
     }
 
     func testEveryTimeBinOpensExactlyItsOwnMarks() throws {
