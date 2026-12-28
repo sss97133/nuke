@@ -345,7 +345,27 @@ struct ProfileHeaderBlock: View {
                 mark: mark
             )
         }
-        chips.append(contentsOf: read.resolvedFacets.hudChips)
+        let stated = read.recordedFacets
+        chips.append(contentsOf: read.resolvedFacets.hudChips.map { chip in
+            var qualified = chip
+            let field = token(for: chip.kind)
+            // A strip value can be a claim even without a gap. Use its
+            // actual lead, e.g. an SUV with no dated source for the body.
+            if let field, let head = read.masthead?.tokenItems[field].first(where: \.lead),
+               let word = ItemText.valueText(head.value, unit: head.unit), head.status != "conflict" {
+                return ProfileHeaderHUDChip(id: chip.id, kind: chip.kind, prefix: chip.prefix,
+                                            label: word, subLabel: nil, rpoCode: nil, mark: nil,
+                                            status: head.status == "established" ? nil : head.status)
+            }
+            let direct: String? = switch chip.kind {
+            case .series: stated.series
+            case .trimFacet: stated.trim
+            case .bodyFacet: stated.body
+            case .identityMark: nil
+            }
+            if direct != chip.label { qualified.status = "group" }
+            return qualified
+        })
         return stating(chips, gaps: read.strip?.gaps ?? [], conflicted: conflictedTokens(read: read))
     }
 
@@ -364,11 +384,11 @@ struct ProfileHeaderBlock: View {
     static func stating(_ chips: [ProfileHeaderHUDChip], gaps: [ProfileSection.Gap],
                         conflicted: Set<String> = []) -> [ProfileHeaderHUDChip] {
         chips.compactMap { chip in
-            guard let token = token(for: chip.kind),
-                  let gap = gaps.first(where: { tokenDimension(for: $0.dimension) == token }) else { return chip }
+            guard let token = token(for: chip.kind) else { return chip }
             // A token whose items disagree is said by its table row ("Conflicting evidence"), whatever its lead:
             // the chip would print one side and the row it replaces is the warning.
             if conflicted.contains(token) { return nil }
+            guard let gap = gaps.first(where: { tokenDimension(for: $0.dimension) == token }) else { return chip }
             guard let lead = gap.lead, let value = ItemText.valueText(lead.value) else { return nil }
             let status = lead.status.flatMap { $0.isEmpty || $0 == "established" ? nil : $0 }
             return ProfileHeaderHUDChip(id: chip.id, kind: chip.kind, prefix: chip.prefix, label: value,
@@ -686,8 +706,10 @@ struct ProfileHeaderBlock: View {
                     if let matched {
                         open(.identity(matched))
                     } else {
-                        let dimension = chip.kind == .bodyFacet ? "body_style" : "trim"
-                        openToken(dimension, title: chip.label)
+                        // A series groups models. It is not a trim.
+                        let dimension = Self.token(for: chip.kind) ?? "model"
+                        let claim = read.strip?.facets.first(where: { Self.tokenDimension(for: $0.dimension) == dimension })?.member
+                        openToken(dimension, title: chip.label, claim: claim)
                     }
                 } label: {
                     identityChipLabel(VehicleEraMarks.chipLettering(mark: matched, label: chip.label, year: recordedYear, candidates: eraCandidates),
@@ -698,7 +720,7 @@ struct ProfileHeaderBlock: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 16))
-                .accessibilityLabel(Text(chip.prefix.map { "\($0.capitalized) \(chip.label)" } ?? chip.label))
+                .accessibilityLabel(Text([chip.prefix?.capitalized, chip.label, chip.status].compactMap { $0 }.joined(separator: ", ")))
                 .accessibilityIdentifier("vehicle-facet-\(chip.kind.rawValue)")
             }
         }
@@ -853,8 +875,11 @@ struct ProfileHeaderBlock: View {
                     let spec = Self.field(for: f.dimension).map { SpecDrill(label: name, value: f.label, field: $0) }
                     if opensItems(f.dimension) {
                         // A header token opens its line items; the strip's claim stays one tap inside.
-                        RootedValueView(label: name, value: f.label, status: f.member.rootStatus, decay: f.member.decayLine,
-                                        onDrill: { openToken(f.dimension, title: f.label, claim: f.member, spec: spec) })
+                        let conflict = read.masthead?.tokenItems[Self.tokenDimension(for: f.dimension)]
+                            .contains { $0.status == "conflict" } == true
+                        RootedValueView(label: name, value: conflict ? "Conflicting evidence" : f.label,
+                                        status: conflict ? .conflicting : f.member.rootStatus, decay: f.member.decayLine,
+                                        onDrill: { openToken(f.dimension, title: name, claim: f.member, spec: spec) })
                             .accessibilityIdentifier("header-token-\(Self.tokenDimension(for: f.dimension))")
                     } else {
                         claimRow(label: name, value: f.label, claim: f.member, spec: spec)
