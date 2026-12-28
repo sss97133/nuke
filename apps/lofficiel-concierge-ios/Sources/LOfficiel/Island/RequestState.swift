@@ -79,3 +79,19 @@ extension IslandRequest {
         return true
     }
 }
+
+extension IslandRequest {
+    /// A boutique uses its organization ID as the slug. Match the web shop's
+    /// keys so two items with the same label remain distinct at the desk.
+    static func inquiryContext(kind: String, subject: String, slug: String,
+                               page: Int, productID: String?) -> [String: String] {
+        var context = ["slug": slug, "page": String(page), "unit": "\(kind):\(subject)"]
+        guard kind == "product", let productID,
+              UUID(uuidString: slug) != nil, UUID(uuidString: productID) != nil else { return context }
+        context["unit"] = "org:\(slug)"
+        context["org_id"] = slug
+        context["product_id"] = productID
+        context["guide_key"] = "product:\(productID)"
+        return context
+    }
+}
