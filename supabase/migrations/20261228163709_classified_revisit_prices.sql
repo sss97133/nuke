@@ -22,9 +22,9 @@ BEGIN
     WHERE p.oid=target AND NOT p.prosecdef AND p.provolatile='s' AND pg_get_userbyid(p.proowner)='postgres';
   -- Match the production PL/pgSQL reader or its original SQL contract.
   CASE md5(src)
-    WHEN '9df9ce1fbf0c68ae725d74fde871183a' THEN wanted := '97c58708a59530d627da9ba39dda590a';
-    WHEN '8d69d0f1e61c3c6731a12310e1d773c8' THEN wanted := 'c0f97ad69712b018a322dc8fe196b152';
-    WHEN '97c58708a59530d627da9ba39dda590a', 'c0f97ad69712b018a322dc8fe196b152' THEN RETURN;
+    WHEN '9df9ce1fbf0c68ae725d74fde871183a' THEN wanted := '1b2ec4a6650a80af9d66ab183d66456c';
+    WHEN '8d69d0f1e61c3c6731a12310e1d773c8' THEN wanted := '92b42c1779dfcf0a6f2068a726f083f5';
+    WHEN '1b2ec4a6650a80af9d66ab183d66456c', '92b42c1779dfcf0a6f2068a726f083f5' THEN RETURN;
     ELSE RAISE EXCEPTION 'Unexpected % definition, review this reader',target;
   END CASE;
   patched := src;
@@ -113,8 +113,9 @@ BEGIN
            AND CASE WHEN e.metadata->>'listing_posted_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
              AND pg_input_is_valid(e.metadata->>'listing_posted_at','timestamptz')
              THEN (e.metadata->>'listing_posted_at')::timestamptz END <= e.created_at
+           -- Withdrawal belongs to the post even when the seller revised its price.
            AND ((e.event_status='active' AND e.ended_at IS NULL) OR
-                (e.event_status='ended' AND e.ended_at=clocks.checked AND e.current_price=v.asking_price))
+                (e.event_status='ended' AND e.ended_at=clocks.checked))
            AND (SELECT count(*)=1 AND bool_and(coalesce(
              o.source_id=src.observation_source_id AND o.source_identifier=e.source_listing_id
              AND o.source_url=e.source_url AND o.extraction_method='fb_direct_input'

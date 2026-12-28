@@ -180,9 +180,15 @@ BEGIN
   END LOOP;
 
   doc:=card_fixture(true);
-  patch:=jsonb_set(jsonb_set(jsonb_set(doc,'{events,0,event_status}','"ended"'),'{events,0,current_price}','7400'),
+  -- Closing an offer preserves its most recent amount. Exercise both paths
+  -- before and after the board drops the event. The opening quote stays historical.
+  patch:=jsonb_set(jsonb_set(doc,'{events,0,event_status}','"ended"'),
                    '{events,0,ended_at}',doc#>'{events,0,metadata,source_sighted_at}');
-  FOREACH delta IN ARRAY ARRAY[patch,patch-'board'] LOOP
+  FOREACH delta IN ARRAY ARRAY[patch,patch-'board',
+    jsonb_set(patch,'{events,0,current_price}','7400'),
+    jsonb_set(patch-'board','{events,0,current_price}','7400'),
+    jsonb_set(patch,'{events,0,current_price}','8100'),
+    jsonb_set(patch-'board','{events,0,current_price}','8100')] LOOP
     PERFORM fixture_apply(delta);
     SELECT * INTO STRICT fact FROM vehicle_price_facts(ARRAY[car]);
     ASSERT fact.outcome='ended' AND fact.price_kind IS NULL AND fact.price_amount IS NULL
