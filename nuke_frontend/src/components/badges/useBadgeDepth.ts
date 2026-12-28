@@ -1,16 +1,4 @@
-/**
- * useBadgeDepth — Lazy-loads cluster depth + preview items + dimension stats for a BadgePortal.
- *
- * Fetches count, top 6 preview vehicles, and dimension-specific stats matching a badge's filter.
- * Only fires on hover (after 200ms debounce) so idle badges cost zero queries.
- *
- * Dimension-specific stats:
- *   make   → top models, year range
- *   source → top makes, fill rate
- *   price  → price bracket distribution (not fetched here — synthetic)
- *   model  → year range, top body styles
- */
-
+/** Public vehicle counts, photo previews and complete-group badge statistics. */
 import { useState, useCallback, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 
@@ -31,34 +19,32 @@ export interface BadgePreviewItem {
   make: string | null;
   model: string | null;
   primary_image_url: string | null;
-  sale_price: number | null;
 }
 
 /** Dimension-specific aggregate stats returned alongside previews */
 export interface BadgeDimensionStats {
-  avg_price: number | null;
   min_year: number | null;
   max_year: number | null;
   /** Top sub-values (models for make, makes for source, body styles for model) */
   top_facets: { label: string; count: number }[];
   /** For source dimension: data fill rates */
   fill_rates?: { field: string; pct: number }[];
-  /** For price dimension: bracket distribution */
-  price_brackets?: { label: string; count: number; pct: number }[];
 }
 
 export interface BadgeDepthData {
   count: number;
+  photoCount: number | null;
+  countedAt?: string;
   preview: BadgePreviewItem[];
   stats: BadgeDimensionStats | null;
 }
 
-const COLUMN_MAP: Record<BadgeDimension, string> = {
+const COLUMN_MAP: Partial<Record<BadgeDimension, string>> = {
   year: 'year',
   make: 'make',
   model: 'model',
   source: 'platform_source',
-  deal_score: 'deal_score_label',
+  // Deal scores exist only on feed projections.
   status: 'status',
   body_style: 'canonical_body_style',
   drivetrain: 'drivetrain',
@@ -70,228 +56,140 @@ const FACET_COLUMN: Partial<Record<BadgeDimension, string>> = {
   make: 'model',
   source: 'make',
   model: 'canonical_body_style',
-  body_style: 'make',
   year: 'make',
 };
 
-// Cache to avoid re-fetching the same badge across renders
-const depthCache = new Map<string, BadgeDepthData>();
+// Keep the transfer bounded. A group that will not fit still gets both exact
+// counts and six links. Never rank, average or compute coverage from a prefix.
+const MAX_DETAILS = 500;
+const PREVIEW_SIZE = 6;
+const MAX_AGE = 60_000;
+const depthCache = new Map<string, { at: number; data: BadgeDepthData }>();
+const empty: BadgeDepthData = { count: 0, photoCount: 0, preview: [], stats: null };
 
-/**
- * Fetch top N facet values for a sub-dimension within the filtered set.
- * Returns [{label, count}] sorted by count desc.
- */
-async function fetchFacets(
-  filterCol: string,
-  filterValue: string | number,
-  facetCol: string,
-  limit = 5,
-): Promise<{ label: string; count: number }[]> {
-  // Use a raw query via RPC or fall back to a simple group-by approximation
-  // Since supabase-js doesn't support GROUP BY, we fetch the facet column values
-  // and count client-side from a larger sample
-  const { data, error } = await supabase
-    .from('vehicles')
-    .select(facetCol)
-    .eq('is_public', true)
-    .eq(filterCol, filterValue)
-    .not(facetCol, 'is', null)
-    .limit(500);
-
-  if (error) throw error;
-  if (!data || data.length === 0) return [];
-
+function summarize(rows: Record<string, unknown>[], dimension: BadgeDimension): BadgeDimensionStats {
+  const facet = FACET_COLUMN[dimension];
   const counts = new Map<string, number>();
-  for (const row of data) {
-    const val = String((row as Record<string, unknown>)[facetCol] ?? '').trim();
-    if (val) counts.set(val, (counts.get(val) || 0) + 1);
+  const years: number[] = [];
+  for (const row of rows) {
+    if (facet) {
+      const field = String(row[facet] ?? '').trim();
+      if (field) counts.set(field, (counts.get(field) ?? 0) + 1);
+    }
+    const year = Number(row.year);
+    if (Number.isInteger(year) && year > 1900) years.push(year);
   }
-
-  return Array.from(counts.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-    .map(([label, count]) => ({ label, count }));
+  const stats: BadgeDimensionStats = {
+    min_year: years.length ? Math.min(...years) : null,
+    max_year: years.length ? Math.max(...years) : null,
+    top_facets: Array.from(counts, ([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .slice(0, 5),
+  };
+  if (dimension === 'source') {
+    const labels = { sale_price: 'PRICE', mileage: 'MILEAGE', vin: 'VIN', primary_image_url: 'PHOTO', canonical_body_style: 'BODY' };
+    stats.fill_rates = Object.entries(labels).map(([field, label]) => {
+      const n = rows.filter(row => row[field] != null && row[field] !== '' && row[field] !== 0).length;
+      return { field: label, pct: Math.round(n / rows.length * 100) };
+    }).sort((a, b) => b.pct - a.pct);
+  }
+  return stats;
 }
 
-/**
- * Fetch price aggregates and year range for a filtered set.
- */
-async function fetchAggregates(
-  filterCol: string,
-  filterValue: string | number,
-): Promise<{ avg_price: number | null; min_year: number | null; max_year: number | null }> {
-  // Fetch a sample of prices and years to compute aggregates client-side
-  const { data, error } = await supabase
-    .from('vehicles')
-    .select('sale_price, year')
-    .eq('is_public', true)
-    .eq(filterCol, filterValue)
-    .not('sale_price', 'is', null)
-    .gt('sale_price', 0)
-    .limit(500);
-
-  if (error) throw error;
-  if (!data || data.length === 0) {
-    return { avg_price: null, min_year: null, max_year: null };
+async function readDepth(dimension: BadgeDimension, value: string | number, make: string | null, model: string | null): Promise<BadgeDepthData> {
+  const column = COLUMN_MAP[dimension];
+  if (!column) throw new Error('Unsupported badge dimension');
+  // Large makes have a full, dated count maintained for the make popup.
+  // Avoid two cold whole-make scans on pointer hover. A missing cache entry
+  // is different from a failed read or an intentionally empty population.
+  if (dimension === 'make') {
+    const snapshot = await supabase.from('popup_make_stats')
+      .select('total,computed_at').eq('make', String(value))
+      .not('computed_at', 'is', null).maybeSingle();
+    if (snapshot.error) throw snapshot.error;
+    if (snapshot.data) {
+      const { total, computed_at } = snapshot.data;
+      if (!Number.isSafeInteger(total) || total < 0 || !computed_at || !Number.isFinite(Date.parse(computed_at))) {
+        throw new Error('Invalid make count');
+      }
+      return { count: total, countedAt: computed_at, photoCount: null, preview: [], stats: null };
+    }
   }
-
-  const prices = data
-    .map((r) => (r as { sale_price: number }).sale_price)
-    .filter((p) => p > 0);
-  const years = data
-    .map((r) => (r as { year: number | null }).year)
-    .filter((y): y is number => y != null && y > 1800);
-
-  const avg_price = prices.length > 0
-    ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length)
-    : null;
-  const min_year = years.length > 0 ? Math.min(...years) : null;
-  const max_year = years.length > 0 ? Math.max(...years) : null;
-
-  return { avg_price, min_year, max_year };
-}
-
-/**
- * For source dimension: compute fill rates (% of vehicles with key fields populated).
- */
-async function fetchFillRates(
-  filterCol: string,
-  filterValue: string | number,
-): Promise<{ field: string; pct: number }[]> {
-  const fields = ['sale_price', 'mileage', 'vin', 'primary_image_url', 'canonical_body_style'];
-  const { data, count, error } = await supabase
-    .from('vehicles')
-    .select('sale_price, mileage, vin, primary_image_url, canonical_body_style', { count: 'exact' })
-    .eq('is_public', true)
-    .eq(filterCol, filterValue)
-    .limit(500);
-
-  if (error) throw error;
-  const total = data?.length || 0;
-  if (total === 0) return [];
-
-  const rates: { field: string; pct: number }[] = [];
-  const fieldLabels: Record<string, string> = {
-    sale_price: 'PRICE',
-    mileage: 'MILEAGE',
-    vin: 'VIN',
-    primary_image_url: 'PHOTO',
-    canonical_body_style: 'BODY',
+  const scope = <T extends string>(fields: T, head = false) => {
+    const query = supabase.from('vehicles')
+      .select(fields, { count: 'exact', head })
+      .eq('is_public', true)
+      .is('deleted_at', null)
+      .or('listing_kind.is.null,listing_kind.neq.non_vehicle_item')
+      .eq(column, dimension === 'body_style' ? String(value).toUpperCase() : value);
+    if (make) query.eq('make', make);
+    if (model) query.eq('model', model);
+    return query;
   };
 
-  for (const field of fields) {
-    const filled = data!.filter((r) => {
-      const val = (r as Record<string, unknown>)[field];
-      return val != null && val !== '' && val !== 0;
-    }).length;
-    rates.push({ field: fieldLabels[field] || field, pct: Math.round((filled / total) * 100) });
+  const [total, photos] = await Promise.all([
+    scope('id', true),
+    scope('id, year, make, model, primary_image_url')
+      .not('primary_image_url', 'is', null)
+      .neq('primary_image_url', '')
+      .order('created_at', { ascending: false, nullsFirst: false })
+      .order('id')
+      .limit(PREVIEW_SIZE),
+  ]);
+  if (total.error || photos.error) throw total.error ?? photos.error;
+  const count = total.count, photoCount = photos.count;
+  if (count == null || photoCount == null || !Number.isSafeInteger(count) || !Number.isSafeInteger(photoCount)
+      || photoCount < 0 || count < photoCount || !photos.data || photos.data.length !== Math.min(photoCount, PREVIEW_SIZE)) {
+    throw new Error('Incomplete badge counts');
   }
-
-  return rates.sort((a, b) => b.pct - a.pct);
+  let stats: BadgeDimensionStats | null = null;
+  if (count > 0 && count <= MAX_DETAILS) {
+    const group = dimension === 'source' ? scope('year,make,sale_price,mileage,vin,primary_image_url,canonical_body_style')
+      : dimension === 'model' ? scope('year,canonical_body_style')
+      : dimension === 'make' ? scope('year,model')
+      : dimension === 'year' ? scope('year,make') : scope('year');
+    const details = await group.limit(count);
+    if (details.error) throw details.error;
+    // The group may move between requests, or the server may apply a smaller cap.
+    if (details.count === count && details.data?.length === count) {
+      stats = summarize(details.data, dimension);
+    }
+  }
+  return { count, photoCount, preview: photos.data, stats };
 }
 
-export function useBadgeDepth(dimension: BadgeDimension, value: string | number | null) {
-  const [data, setData] = useState<BadgeDepthData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
-  const fetchedRef = useRef(false);
-
-  const cacheKey = `${dimension}:${value}`;
-
+export function useBadgeDepth(dimension: BadgeDimension, value: string | number | null, modelMake?: string | null, modelName?: string | null) {
+  // Compare body classes and verbatim transmissions within this model.
+  const spec = dimension === 'body_style' || dimension === 'transmission';
+  const make = spec || dimension === 'model' ? modelMake || null : null;
+  const model = spec && make ? modelName || null : null;
+  const key = JSON.stringify([dimension, value, make, model]);
+  const [result, setResult] = useState<{ key: string; data: BadgeDepthData | null; unavailable: boolean } | null>(null);
+  const started = useRef<{ key: string; at: number } | null>(null);
   const load = useCallback(async () => {
-    if (!value || fetchedRef.current || loading) return;
-
-    setUnavailable(false);
-
-    // Check cache first
-    const cached = depthCache.get(cacheKey);
-    if (cached) {
-      setData(cached);
-      fetchedRef.current = true;
+    const now = Date.now();
+    if (!value || (started.current?.key === key && now - started.current.at < MAX_AGE)) return;
+    const cached = depthCache.get(key);
+    const request = { key, at: now };
+    started.current = request;
+    if (cached && now - cached.at < MAX_AGE) {
+      request.at = cached.at;
+      setResult({ key, data: cached.data, unavailable: false });
       return;
     }
-
-    fetchedRef.current = true;
-    setLoading(true);
-
+    setResult({ key, data: null, unavailable: false });
     try {
-      const col = COLUMN_MAP[dimension];
-      if (!col) return;
-
-      // Core queries: count + preview (always)
-      const corePromises = [
-        supabase
-          .from('vehicles')
-          .select('id', { count: 'exact', head: true })
-          .eq('is_public', true)
-          .eq(col, value),
-        supabase
-          .from('vehicles')
-          .select('id, year, make, model, primary_image_url, sale_price')
-          .eq('is_public', true)
-          .eq(col, value)
-          .not('primary_image_url', 'is', null)
-          .order('feed_rank_score', { ascending: false, nullsFirst: false })
-          .limit(6),
-      ] as const;
-
-      // Dimension-specific stat queries
-      const facetCol = FACET_COLUMN[dimension];
-      const statPromises: Promise<unknown>[] = [
-        fetchAggregates(col, value),
-      ];
-      if (facetCol) {
-        statPromises.push(fetchFacets(col, value, facetCol));
-      }
-      if (dimension === 'source') {
-        statPromises.push(fetchFillRates(col, value));
-      }
-
-      const [countResult, previewResult, ...statResults] = await Promise.all([
-        ...corePromises,
-        ...statPromises,
-      ]);
-
-      if (countResult.error) throw countResult.error;
-      if (previewResult.error) throw previewResult.error;
-
-      const aggregates = statResults[0] as { avg_price: number | null; min_year: number | null; max_year: number | null };
-      const facets = facetCol ? (statResults[1] as { label: string; count: number }[]) : [];
-      const fillRates = dimension === 'source'
-        ? (statResults[facetCol ? 2 : 1] as { field: string; pct: number }[])
-        : undefined;
-
-      const stats: BadgeDimensionStats = {
-        avg_price: aggregates.avg_price,
-        min_year: aggregates.min_year,
-        max_year: aggregates.max_year,
-        top_facets: facets,
-        fill_rates: fillRates,
-      };
-
-      const result: BadgeDepthData = {
-        count: typeof countResult.count === 'number' ? countResult.count : 0,
-        preview: (previewResult.data as BadgePreviewItem[]) || [],
-        stats,
-      };
-
-      depthCache.set(cacheKey, result);
-      setData(result);
+      if (spec && (!make || !model)) throw new Error('Missing model for comparison');
+      const data = await readDepth(dimension, value, make, model);
+      if (started.current !== request) return;
+      if (depthCache.size >= 100) depthCache.clear();
+      depthCache.set(key, { at: now, data });
+      setResult({ key, data, unavailable: false });
     } catch {
-      setUnavailable(true);
-      setData({ count: 0, preview: [], stats: null });
-    } finally {
-      setLoading(false);
+      if (started.current === request) setResult({ key, data: empty, unavailable: true });
     }
-  }, [dimension, value, cacheKey, loading]);
+  }, [dimension, value, key, make, model, spec]);
 
-  // Reset if value changes
-  const prevValueRef = useRef(value);
-  if (prevValueRef.current !== value) {
-    prevValueRef.current = value;
-    fetchedRef.current = false;
-    setData(null);
-  }
-
-  return { data, loading, unavailable, load };
+  const current = result?.key === key ? result : null;
+  return { data: current?.data ?? null, loading: current?.data === null, unavailable: current?.unavailable ?? false, load };
 }
