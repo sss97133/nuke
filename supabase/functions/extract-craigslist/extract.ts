@@ -131,16 +131,30 @@ export function extractGallery(html: string, jsonLdImages: string[] = []): strin
   return out;
 }
 
+/** Some US share pages omit the Product block but still quote an ask in the post heading.
+ * Only trust the post's own heading before the seller text, never an amount from the body or a related ad. */
+function postHeadingPrice(html: string, url: string, title: string): number | null {
+  if (!/^https:\/\/www\.craigslist\.org\/view\/d\/[\w-]+\/[\w-]+$/.test(url) || /ld_posting_data/i.test(html)) return null;
+  const beforeBody = html.split('<section id="postingbody"', 1)[0]
+    .replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  const canonical = [...beforeBody.matchAll(/<link rel="canonical" href="([^"]+)"/gi)];
+  if (canonical.length !== 1 || canonical[0][1] !== url || !/<meta name="geo\.region" content="US-[A-Z]{2}"/.test(beforeBody)) return null;
+  const headings = [...beforeBody.matchAll(/<h1 class="postingtitle">([\s\S]*?)<\/h1>/gi)];
+  if (headings.length !== 1) return null;
+  const heading = headings[0][1];
+  if (heading.match(/<span class="price">/gi)?.length !== 1) return null;
+  const match = heading.match(/^\s*<span class="postingtitletext">\s*<span id="titletextonly">([^<]+)<\/span>\s*-\s*<span class="price">\s*\$([1-9]\d{0,2}(?:,\d{3}){1,2}|[1-9]\d{0,8})\s*<\/span>/i);
+  if (!match || textOf(match[1]) !== title) return null;
+  return Number(match[2].replace(/,/g, ""));
+}
+
 export function extractFromHtml(html: string, url: string): CraigslistExtracted {
   // Parse JSON-LD structured data
   const jsonLd = extractJsonLd(html);
 
   // Extract title and basic info
-  // A post with no asking price carries no Product JSON-LD, so no name and no place there (measured 2026-10-15: 25 of 332
-  // post pages in 10 h were refused as "lacks full listing evidence" for this alone). The page's own title line and its
-  // geo.placename meta hold the same two facts.
+  // The page can carry a title, place and asking price even without Product JSON-LD.
   const title = jsonLd?.name || textOf(html.match(/<span id="titletextonly">([^<]*)<\/span>/i)?.[1]) || null;
-  const price = jsonLd?.offers?.price ? Math.round(parseFloat(jsonLd.offers.price)) : null;
   const location = jsonLd?.offers?.availableAtOrFrom?.address?.addressLocality
     || textOf(html.match(/<meta name="geo\.placename" content="([^"]*)"/i)?.[1]) || null;
 
@@ -172,6 +186,9 @@ export function extractFromHtml(html: string, url: string): CraigslistExtracted 
       .trim()
       .slice(0, 30000) || null;
   }
+
+  const price = jsonLd?.offers?.price ? Math.round(parseFloat(jsonLd.offers.price))
+    : title && post_id && posted_at && description ? postHeadingPrice(html, url, title) : null;
 
   // Extract images from JSON-LD
   const image_urls: string[] = extractGallery(

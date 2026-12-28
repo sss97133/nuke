@@ -326,6 +326,26 @@ Deno.test("a capture-qualified post lands an active listing episode and marks th
   assert(landing.for_sale === "set" || landing.for_sale === "already", "the landing reports the for-sale outcome");
 });
 
+Deno.test("a US title price reaches the existing ad with its own snapshot and observation clock", async () => {
+  const html = page("classic-vin-manual-truck.html")
+    .replace(/<script type="application\/ld\+json" id="ld_posting_data"[\s\S]*?<\/script>/, "")
+    .replace("</head>", '<meta name="geo.region" content="US-NV"></head>');
+  const source_capture = { snapshot_id: "33333333-3333-4333-8333-333333333333", observed_at: "2026-01-04T01:02:03.000Z" };
+  const extracted = { ...extractFromHtml(html, URL1), source_capture };
+  const capture = pickCapture(JSON.parse(JSON.stringify(extracted)));
+  assert(capture && capture.asking_price === 1234, "missing post price");
+  const w = world({ existingEventSeen: "2026-01-03T19:00:00.000Z" });
+  await landCraigslistCapture(
+    { supabase: w.client, writeObservation },
+    { vehicleId: VEHICLE, listingUrl: URL1, capture, written: WRITTEN },
+  );
+  const events = writes(w.calls, "vehicle_events", "update");
+  equal(events.length, 1);
+  const row = op(events[0], "update")?.[0] as Record<string, any>;
+  equal([row.current_price, row.metadata.observation_id, row.metadata.snapshot_id, row.metadata.source_observed_at],
+    [1234, "observation-1", source_capture.snapshot_id, source_capture.observed_at]);
+});
+
 Deno.test("a delayed re-read reaches the listing change cursor without changing the observation or post clocks", async () => {
   const w = world({ existingEventSeen: "2026-01-03T19:00:00.000Z", row: { asking_price: 6500 } });
   const capture = { ...classic(), asking_price: 5900, source_capture: {
