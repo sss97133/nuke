@@ -305,7 +305,8 @@ private struct BoutiqueProductDetail: View {
                     Text(d).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
                 }
                 if enquiring {
-                    InquiryForm(subjectKind: "product", subject: "\(boutique) — \(product.name)", slug: orgId, page: 0)
+                    InquiryForm(subjectKind: "product", subject: "\(boutique) — \(product.name)",
+                                slug: orgId, page: 0, productID: product.id)
                 } else {
                     Button { Haptics.select(); enquiring = true } label: {
                         Text("Order via concierge").font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)

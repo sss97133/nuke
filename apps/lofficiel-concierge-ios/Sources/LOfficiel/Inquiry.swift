@@ -1,7 +1,7 @@
 // Inquiry.swift — intent capture routed to a human. Used from the dock (piece /
 // brand / ad) and the boutique (a product). ONE ask, zero forms: identity is the
 // device (`MagazineService.clientId`), so there is NO contact field — asking for
-// email/phone was the lead-gen cruft the owner wanted gone. POSTs /api/mag/inquire.
+// email/phone was the lead-gen cruft the owner wanted gone. Uses RequestStore.
 // No price/availability invented — a quiet request to a person, never a checkout.
 
 import SwiftUI
@@ -11,6 +11,7 @@ struct InquiryForm: View {
     let subject: String
     let slug: String
     let page: Int
+    var productID: String? = nil
 
     @State private var message = ""
     @State private var sending = false
@@ -75,7 +76,8 @@ struct InquiryForm: View {
                 // audit trap M2: inquiries used to vanish after "sent").
                 let r = await RequestStore.shared.commit(
                     kind: subjectKind, subject: subject,
-                    context: ["slug": slug, "page": String(page), "unit": "\(subjectKind):\(subject)"],
+                    context: IslandRequest.inquiryContext(kind: subjectKind, subject: subject,
+                                                          slug: slug, page: page, productID: productID),
                     message: message)
                 if r.status == "unsent" { throw URLError(.cannotConnectToHost) }
                 sent = true; sendFailed = false
