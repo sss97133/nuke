@@ -75,8 +75,8 @@ struct IslandPin: Identifiable, Hashable, Codable {
 
     var stateWords: String {
         switch (kind, state) {
-        case (.villa, .taken): return "taken tonight"
-        case (.villa, .free): return "free tonight"
+        case (.villa, .taken): return "marked unavailable tonight"
+        case (.villa, .free): return "marked free tonight"
         case (.villa, .closed): return "closed tonight"
         case (.restaurant, .full), (.restaurant, .taken): return "no slot seen"
         case (.restaurant, .open), (.restaurant, .free): return "slot seen"

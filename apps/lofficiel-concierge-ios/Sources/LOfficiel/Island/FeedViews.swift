@@ -18,7 +18,7 @@ struct BookingFeed: View {
     var body: some View {
         if cards.isEmpty {
             ContentUnavailableView {
-                Label(failure == nil ? "No bookings read yet" : "Bookings didn't load", systemImage: "calendar.badge.clock")
+                Label(failure == nil ? "No calendar changes yet" : "Calendars didn’t load", systemImage: "calendar.badge.clock")
             } description: {
                 Text(failure ?? "Villa calendars are read every morning at 05:15. New stays appear here as they turn taken.")
             }
@@ -27,8 +27,8 @@ struct BookingFeed: View {
                 LazyVStack(spacing: 8) {
                     let booked = cards.filter { $0.change != "released" }.count
                     Picker("", selection: $freed) {
-                        Text("Booked \(booked)").tag(false)
-                        Text("Freed \(cards.count - booked)").tag(true)
+                        Text("Blocked \(booked)").tag(false)
+                        Text("Reopened \(cards.count - booked)").tag(true)
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("feed.change")
@@ -47,8 +47,8 @@ struct BookingCardView: View {
     @State private var valueOpen = false
 
     private var valueDatum: Datum {
-        Datum(key: "booking.value.\(card.id)", label: "stay value (estimate)", value: Fmt.usd(card.valueUSD),
-              definition: "The nights of this stay × the agency's published nightly rate for that season. The price actually agreed is private, so this is an estimate."
+        Datum(key: "booking.value.\(card.id)", label: "rate estimate", value: Fmt.usd(card.valueUSD),
+              definition: "The length of this calendar change multiplied by the agency’s published nightly rate. A blocked date may be a hold, a private stay or a reservation."
                 + (card.valueUSD == nil ? " No published rate covers these nights, so there is no value." : ""),
               cite: "booking_event, priced from \(card.rateSource ?? "the agency rate tables")",
               asOf: card.observedAt, isEstimate: true)
@@ -67,7 +67,7 @@ struct BookingCardView: View {
                             .font(.subheadline.weight(.semibold))
                         Text("\(Fmt.span(card.nightStart, card.nightEnd))\(card.nights.map { " · \($0) night\($0 == 1 ? "" : "s")" } ?? "")")
                             .font(.caption).foregroundStyle(.secondary)
-                        Text("\(card.change == "released" ? "Freed" : "Booked") · seen \(AsOf.relative(card.observedAt))")
+                        Text("\(card.change == "released" ? "Reopened" : "Marked unavailable") · seen \(AsOf.relative(card.observedAt))")
                             .font(.caption2).foregroundStyle(.tertiary)
                     }
                     Spacer(minLength: 0)

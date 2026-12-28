@@ -53,6 +53,10 @@ struct GuideMap: View {
     @State private var ground = MapGround()
     @State private var vessel: IslandVessel?
     @State private var listsYachts = false
+    @State private var listsVillas = false
+    private var showsModelHomes: Bool {
+        origin == nil && directory == nil && kind == nil && !live.villaModels.isEmpty
+    }
     // A position is only true for today, so another date shows no yachts.
     private var yachts: [IslandVessel] {
         guard showsYachts, origin == nil, directory == nil, kind == nil, store.day == store.today else { return [] }
@@ -322,7 +326,18 @@ struct GuideMap: View {
                     .overlay(alignment:.top) { top.padding(.top,geo.safeAreaInsets.top+6) }
                     .overlay(alignment:.bottomLeading) {
                         VStack(alignment:.leading,spacing:6) {
-                        if !yachts.isEmpty { yachtChip }
+                        HStack(alignment: .bottom, spacing: 6) {
+                            if !yachts.isEmpty { yachtChip }
+                            if showsModelHomes {
+                                Button { listsVillas = true } label: {
+                                    Label("Villas in 3D", systemImage: "house.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 12).frame(minHeight: 44)
+                                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                                }
+                                .buttonStyle(.plain).accessibilityIdentifier("map.villas3D")
+                            }
+                        }
                         if directory == nil && places.contains(where:\.usesOpenStreetMap) {
                             Link("Pins © OpenStreetMap contributors",destination:URL(string:"https://www.openstreetmap.org/copyright")!)
                                 .font(.caption2.weight(.medium)).tint(.primary)
@@ -379,6 +394,7 @@ struct GuideMap: View {
             }
         }
         .task { if origin == nil { await live.refreshVessels() } }
+        .task { if origin == nil { await live.refreshVillaModels() } }
         .onChange(of:yachts.isEmpty) { _, none in
             if !none && footprint != nil && selection == nil && directory == nil && store.mapFocus == nil { frameDay() }
         }
@@ -479,7 +495,22 @@ struct GuideMap: View {
                     }.annotationTitles(.hidden)
                 }
                 if let pin = directory {
-                    Marker(pin.name,coordinate:.init(latitude:pin.lat,longitude:pin.lon)).tint(Color.roomRed)
+                    if pin.kind == .villa, let villa = live.villaModels.first(where: { $0.id == pin.id }) {
+                        Annotation(pin.name, coordinate: .init(latitude: pin.lat, longitude: pin.lon)) {
+                            Button { store.sheet = .place(pin) } label: {
+                                VStack(spacing: 2) {
+                                    CachedAsyncImage(url: villa.previewURL) { $0.resizable().scaledToFit() }
+                                        placeholder: { Image(systemName: "house") }.frame(width: 92, height: 58)
+                                    Text(villa.approximate ? "Approximate area" : villa.name).font(.caption2)
+                                }
+                                .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain).accessibilityLabel(villa.name + (villa.approximate ? ", approximate area" : ""))
+                            .accessibilityIdentifier("map.modelVilla")
+                        }.annotationTitles(.hidden)
+                    } else {
+                        Marker(pin.name,coordinate:.init(latitude:pin.lat,longitude:pin.lon)).tint(Color.roomRed)
+                    }
                 } else if kind != nil {
                     ForEach(groups) { group in
                         if let lat = group.lead.latitude, let lon = group.lead.longitude {
@@ -525,6 +556,13 @@ struct GuideMap: View {
                     NavigationStack { VesselSheet(vessel:yacht) { vessel = nil; approach($0) } }.presentationDetents([.medium,.large])
                 }
                 .sheet(isPresented:$listsYachts) { VesselList(vessels:yachts) { listsYachts = false; approach($0) }.presentationDetents([.medium,.large]) }
+                .sheet(isPresented: $listsVillas) {
+                    ModelledVillas(live: live) { pin in
+                        listsVillas = false
+                        store.directoryPin = pin
+                    }
+                    .presentationDetents([.medium, .large])
+                }
                 .sheet(item:$cluster) { group in
                     NavigationStack {
                         List {
@@ -708,12 +746,15 @@ struct GuideMap: View {
     private var yachtChip: some View {
         let newest = yachts.compactMap(\.lastHeard).max()
         let credits = IslandVessel.creditNames(yachts)
+        let count = yachts.filter { $0.modelURL != nil }.count
         return Button { listsYachts = true } label: {
             VStack(alignment:.leading,spacing:1) {
-                Label("\(yachts.count) yachts · heard \(AsOf.relative(newest))",systemImage:"ferry.fill")
+                Label("\(yachts.count) yachts" + (count > 0 ? " · \(count) in 3D" : ""),systemImage:"ferry.fill")
+                Text("Last signal \(AsOf.relative(newest))").font(.caption2)
                 if !credits.isEmpty { Text(credits).font(.caption2).foregroundStyle(.secondary) }
             }
             .font(.caption.weight(.medium)).padding(.horizontal,10).padding(.vertical,6)
+            .frame(minHeight: 44)
             .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14))
         }.buttonStyle(.plain).accessibilityIdentifier("map.yachts")
     }
@@ -792,6 +833,7 @@ struct GuideMap: View {
     }
     /// From the wide view a dot brings its anchorage close enough to choose a hull.
     private func approach(_ yacht: IslandVessel) {
+        guard !yacht.pastVisit else { return }
         approached = yacht.id
         withAnimation(reduceMotion ? nil:.smooth) {
             camera = .region(.init(center:yacht.coordinate,span:.init(latitudeDelta:0.013,longitudeDelta:0.013)))
@@ -854,5 +896,51 @@ struct VenueBubble: View {
         .contentShape(Circle())
         .glassEffect(.regular.tint(dark ? .black:.white.opacity(0.7)).interactive(),in:Circle())
         .accessibilityHidden(true)
+    }
+}
+
+/// The public model directory and the villa calendar share unit identifiers.
+/// Tapping a villa reuses the full dossier, including rates and requests.
+private struct ModelledVillas: View {
+    let live: IslandLive
+    let locate: (IslandPin) -> Void
+    @State private var selected: IslandPin?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(live.villaModels) { model in
+                Button {
+                    selected = model.pin(in: live.pins)
+                } label: {
+                    HStack(spacing: 14) {
+                        CachedAsyncImage(url: model.previewURL) { $0.resizable().scaledToFit() }
+                            placeholder: { Color.clear }
+                            .frame(width: 104, height: 72)
+                            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(model.name).font(.didot(23))
+                            Text([model.area, model.bedrooms.map { "\($0) bedrooms" }].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text("3D exterior · \(model.fileSize)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("villa3D." + model.id)
+            }
+            .listStyle(.plain)
+            .navigationTitle("Villas in 3D").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task { await live.refreshPins() }
+            .sheet(item: $selected) { pin in
+                UnitDossier(pin: live.pins.first { $0.kind == .villa && $0.id == pin.id } ?? pin,
+                            onShowOnMap: { place in selected = nil; locate(place) })
+                .presentationDetents([.large])
+            }
+        }
     }
 }

@@ -206,7 +206,7 @@ final class IslandProofTests: XCTestCase {
         let tonight = app.buttons["Tonight"].firstMatch
         if tonight.exists { tonight.tap(); sleep(1); shot("12-drawer-tonight") }
         let card = app.buttons.matching(identifier: "feed.card").firstMatch
-        if app.buttons["Latest bookings"].exists { app.buttons["Latest bookings"].tap(); sleep(1) }
+        if app.buttons["Calendar changes"].exists { app.buttons["Calendar changes"].tap(); sleep(1) }
         if card.exists { card.tap(); sleep(2); shot("13-feed-card-opens-villa"); close() }
     }
 
@@ -230,8 +230,51 @@ final class IslandProofTests: XCTestCase {
         XCTAssertTrue(exit.waitForNonExistence(timeout: 5))
         XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 6))
         shot("15b-reading-room-return")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Freed'")).firstMatch.tap(); sleep(1); shot("16-feed-freed")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reopened'")).firstMatch.tap(); sleep(1); shot("16-feed-freed")
         shot("17-back-on-island")
+    }
+
+    /// The disconnected path must work without calling the submission RPC.
+    func test06_SaveVillaWhileClosed() throws {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1"
+        app.launchEnvironment["LOFFICIEL_TEST_DESK"] = "offline"
+        app.launchEnvironment["LOFFICIEL_DEBUG_UNIT"] = "sbh-lurin-nirvana"
+        app.launch()
+        func reveal(_ id: String) -> XCUIElement {
+            let item = app.buttons[id].firstMatch
+            for _ in 0..<7 {
+                if item.wait(for: \.isHittable, toEqual: true, timeout: 1) { break }
+                app.swipeUp()
+            }
+            return item
+        }
+        let nights = app.descendants(matching: .any)["dossier.nights"].firstMatch
+        XCTAssertTrue(nights.waitForExistence(timeout: 35))
+        let open = reveal("request.commit")
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+        let save = reveal("request.send")
+        guard save.isHittable && save.label == "Save on this phone" else {
+            return XCTFail("No local save offered, stopped before any submission")
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["request.guests"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["request.nights"].firstMatch.exists)
+        shot("Villa request while desk closed")
+        save.tap()
+        let result = app.staticTexts["request.result"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        XCTAssertEqual(result.label, "Not sent yet")
+        shot("Saved on this phone")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(nights.waitForExistence(timeout: 35))
+        let entry = reveal("request.status")
+        XCTAssertTrue(entry.label.localizedCaseInsensitiveContains("Not sent yet"), entry.label)
+        shot("Draft after relaunch")
+        let remove = reveal("request.remove")
+        guard remove.isHittable else { return XCTFail("Cannot remove the draft") }
+        remove.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
     }
 
     /// One real request, marked TEST in its subject (the app prefixes it under LOFFICIEL_UITEST).

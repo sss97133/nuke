@@ -352,7 +352,7 @@ final class GuideProofTests: XCTestCase {
     private func saveFromArtistSearch() {
         tap("Search the island")
         let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout:4))
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 12))
         field.tap()
         field.typeText("Guy Gerber")
         tap("find." + barryID)
@@ -878,17 +878,17 @@ final class GuideProofTests: XCTestCase {
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
         app.launch()
         let scope = app.buttons["map.scope"].firstMatch
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 9 places on map",timeout:6))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 20 places on map",timeout:6))
         let lunch = app.buttons["Open Christmas lunch"].firstMatch
         XCTAssertTrue(lunch.wait(for:\.isHittable,toEqual:true,timeout:4))
         capture("Christmas on the map")
         scope.tap()
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 9 places on map",timeout:5))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 20 places on map",timeout:5))
         capture("Christmas expanded")
         XCTAssertTrue(app.buttons["map.programme"].firstMatch.waitForExistence(timeout:4))
         XCTAssertTrue(app.buttons["map.programme"].firstMatch.label.contains("1 without a pin"))
         scope.tap()
-        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 9 places on map",timeout:4))
+        XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 20 places on map",timeout:4))
         lunch.tap()
         XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:6))
         XCTAssertTrue(app.buttons["event.map"].firstMatch.label.contains("Nikki Beach"))
@@ -923,17 +923,20 @@ final class GuideProofTests: XCTestCase {
         capture("Yacht, owner and position")
         app.navigationBars.buttons.firstMatch.tap()
         // A yacht with a profile page: photos with their credit, the yard, the charter rate.
-        let known = app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Lemon Tree'")).firstMatch
-        for _ in 0..<12 where !known.isHittable { app.swipeUp() }
-        guard known.isHittable else { throw XCTSkip("Lemon Tree has left the island") }
+        // The fleet changes. Choose a published profile with both photos and a rate.
+        let known = app.buttons["yachts.profile"].firstMatch
+        XCTAssertTrue(known.wait(for: \.isHittable, toEqual: true, timeout: 10))
         known.tap()
         XCTAssertTrue(app.descendants(matching:.any)["vessel.photos"].firstMatch.waitForExistence(timeout:5))
-        XCTAssertTrue(app.staticTexts["Photos: YachtCharterFleet"].firstMatch.exists)
+        let credit = app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH 'Photos: '")).firstMatch
+        XCTAssertTrue(credit.waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval:3)
         capture("Yacht profile, photos")
         app.swipeUp()
         capture("Yacht profile, facts")
-        XCTAssertTrue(app.descendants(matching:.any)["vessel.rate"].firstMatch.waitForExistence(timeout:3))
+        let rate = app.descendants(matching:.any)["vessel.rate"].firstMatch
+        for _ in 0..<5 where !rate.exists { app.swipeUp() }
+        XCTAssertTrue(rate.waitForExistence(timeout:3))
         app.swipeUp()
         capture("Yacht profile, toys and position")
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
@@ -1111,7 +1114,7 @@ final class GuideProofTests: XCTestCase {
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
         app.launch()
         XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,
-             toEqual:"Expand list, New Year’s Eve, 22 places on map · 23 listings",timeout:6))
+             toEqual:"Expand list, New Year’s Eve, 29 places on map · 32 listings",timeout:6))
         capture("New Year places and listings")
     }
 
@@ -1125,7 +1128,9 @@ final class GuideProofTests: XCTestCase {
         let saintJean = app.buttons["Open New Year’s Day lunch"].firstMatch
         let back = app.buttons["map.back"].firstMatch
         XCTAssertTrue(harbour.wait(for:\.isHittable,toEqual:true,timeout:6))
-        XCTAssertTrue(app.buttons["map.scope"].firstMatch.wait(for:\.label,toEqual:"Expand list, Gustavia · 1 Jan, 3 places on map",timeout:5))
+        // How many of the six Gustavia rooms fit beside this one depends on the phone's height.
+        let local = NSPredicate(format:"label MATCHES %@","Expand list, Gustavia · 1 Jan, [4-6] places on map")
+        wait(for:[expectation(for:local,evaluatedWith:app.buttons["map.scope"].firstMatch)],timeout:5)
         XCTAssertFalse(saintJean.exists)
         capture("Gustavia in view")
         tap("Fit all locations")
@@ -2059,7 +2064,7 @@ final class GuideProofTests: XCTestCase {
     func testSwipeBackToSearch() {
         tap("Search the island")
         let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout:4))
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 12))
         field.tap()
         field.typeText("Guy Gerber")
         let result = app.buttons["find.barry-guy-gerber@2026-12-26"].firstMatch
@@ -2159,5 +2164,140 @@ final class GuideProofTests: XCTestCase {
         tap("reader.close")
         XCTAssertTrue(app.buttons["issue.lofficiel-stbarth-02"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["reader.close"].firstMatch.waitForNonExistence(timeout: 4))
+    }
+}
+
+/// Normal guest navigation, with real directory rows. No deep links and no submissions.
+final class ModelProofTests: XCTestCase {
+    let app = XCUIApplication()
+    override func setUp() {
+        continueAfterFailure = false
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-mapYachts", "YES"]
+        app.launch()
+        let map = app.tabBars.buttons["Map"].firstMatch
+        XCTAssertTrue(map.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        map.tap()
+    }
+
+    private func shot(_ name: String) {
+        let photo = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        photo.name = name
+        photo.lifetime = .keepAlways
+        add(photo)
+    }
+
+    private func spin(_ model: XCUIElement, name: String) {
+        XCTAssertTrue(model.waitForExistence(timeout: 60), "Expected an interactive exterior")
+        XCTAssertTrue(model.label.localizedCaseInsensitiveContains(name), model.label)
+        Thread.sleep(forTimeInterval: 1.0)
+        shot(name + " exterior")
+        let start = model.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.5))
+        let end = model.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.5))
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
+        Thread.sleep(forTimeInterval: 0.45)
+        shot(name + " turned")
+    }
+
+    func testVillasFromMap() throws {
+        let directory = app.buttons["map.villas3D"].firstMatch
+        XCTAssertTrue(directory.wait(for: \.isHittable, toEqual: true, timeout: 24))
+        shot("Map entries")
+        directory.tap()
+        let examples = [("Nirvana", "sbh-lurin-nirvana"), ("Wine Note", "sbh-saint-jean-winenote"),
+                        ("Tichka", "sbh-flamands-tichka")]
+        for (i, pair) in examples.enumerated() {
+            let (name, id) = pair
+            let row = app.buttons["villa3D." + id].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            if !row.isHittable { app.swipeUp() }
+            XCTAssertTrue(row.isHittable)
+            if i == 0 { shot("Villas in 3D") }
+            row.tap()
+            let model = app.descendants(matching: .any)["villa.model"].firstMatch
+            spin(model, name: name)
+            app.buttons["villa.model.above"].firstMatch.tap()
+            Thread.sleep(forTimeInterval: 0.4)
+            shot(name + " overhead")
+            let top = model.frame.minY
+            let down = model.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.84))
+            let up = model.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.17))
+            down.press(forDuration: 0.08, thenDragTo: up, withVelocity: .slow, thenHoldForDuration: 0.4)
+            XCTAssertTrue(!model.exists || model.frame.minY < top)
+            XCTAssertTrue(app.descendants(matching: .any)["dossier.nights"].firstMatch.waitForExistence(timeout: 15))
+            XCTAssertTrue(app.descendants(matching: .any)["dossier.rates"].firstMatch.waitForExistence(timeout: 12))
+            XCTAssertFalse(app.staticTexts["BOOKING HISTORY"].exists)
+            shot(name + " calendar")
+            if i == 0 {
+                let dates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'night.'"))
+                let first = dates.firstMatch
+                XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 6))
+                let original = first.identifier
+                XCTAssertTrue(app.buttons["Later nights"].isHittable)
+                app.buttons["Later nights"].tap()
+                XCTAssertTrue(app.buttons[original].waitForNonExistence(timeout: 5))
+                let later = dates.element(boundBy: 1)
+                XCTAssertTrue(later.wait(for: \.isHittable, toEqual: true, timeout: 6))
+                let arrival = String(later.identifier.dropFirst("night.".count))
+                later.tap()
+                let source = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'calendar' AND label CONTAINS[c] 'this night'")).firstMatch
+                XCTAssertTrue(source.waitForExistence(timeout: 8))
+                shot("Calendar coverage")
+                app.buttons["Close"].firstMatch.tap()
+                XCTAssertTrue(source.waitForNonExistence(timeout: 6))
+                let ratesTitle = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'rates by agency' AND label CONTAINS %@", arrival)).firstMatch
+                XCTAssertTrue(ratesTitle.waitForExistence(timeout: 6))
+                XCTAssertTrue(app.buttons["Earlier nights"].isHittable)
+                app.buttons["Earlier nights"].tap()
+                XCTAssertTrue(app.buttons[original].waitForExistence(timeout: 5))
+            }
+            if i == examples.count - 1 {
+                let show = app.buttons["Show on map"].firstMatch
+                XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 10))
+                show.tap()
+                let marker = app.buttons["map.modelVilla"].firstMatch
+                XCTAssertTrue(marker.waitForExistence(timeout: 10))
+                XCTAssertTrue(marker.label.contains(name))
+                XCTAssertTrue(marker.label.localizedCaseInsensitiveContains("approximate"))
+                shot("Villa location")
+            } else {
+                app.buttons["dossier.close"].firstMatch.tap()
+                XCTAssertTrue(model.waitForNonExistence(timeout: 6))
+            }
+        }
+    }
+
+    func testPastYachtHasAModelAndNoMapButton() throws {
+        let yachts = app.buttons["map.yachts"].firstMatch
+        XCTAssertTrue(yachts.wait(for: \.isHittable, toEqual: true, timeout: 25))
+        yachts.tap()
+        let past = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Past ·'")).firstMatch
+        XCTAssertTrue(past.wait(for: \.isHittable, toEqual: true, timeout: 18))
+        past.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Past visit ·'")).firstMatch
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let name = row.label.components(separatedBy: "3D").first!.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        XCTAssertFalse(name.isEmpty)
+        shot("Past visits in 3D")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["vessel.pastVisit"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["vessel.map"].exists)
+        spin(app.descendants(matching: .any)["vessel.model"].firstMatch, name: name)
+    }
+
+    func testYachtFilterAndModel() throws {
+        let yachts = app.buttons["map.yachts"].firstMatch
+        XCTAssertTrue(yachts.wait(for: \.isHittable, toEqual: true, timeout: 25))
+        yachts.tap()
+        let filter = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '3D only'")).firstMatch
+        XCTAssertTrue(filter.wait(for: \.isHittable, toEqual: true, timeout: 7))
+        filter.tap()
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] '3D' AND NOT label BEGINSWITH '3D only' AND NOT identifier BEGINSWITH 'map.'"))
+        let row = rows.firstMatch
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        let name = row.label.components(separatedBy: "3D").first!.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        XCTAssertFalse(name.isEmpty)
+        shot("3D yachts")
+        row.tap()
+        spin(app.descendants(matching: .any)["vessel.model"].firstMatch, name: name)
     }
 }

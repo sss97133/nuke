@@ -29,6 +29,7 @@ enum IslandEndpoint {
     static let changes = "v_island_changes"
     /// Yachts of 24 m and over heard by radio near the island.
     static let vessels = "v_island_vessel"
+    static let villaModels = "v_island_villa_model"
     /// Restaurants, shops, hotels, food shops and things to do, one row per place.
     static let places = "v_island_place"
 }
@@ -234,6 +235,39 @@ enum IslandREST {
 
 // ─── The store ──────────────────────────────────────────────────────────────
 
+/// Only rows in the published projection have a current villa and matching photographs.
+/// Use the stable unit id for both the calendar and the model, never a place name or nearby pin.
+struct VillaExterior: Decodable, Identifiable, Equatable {
+    let unit_id, name: String
+    let area: String?
+    let bedrooms: Int?
+    let model_sha256, preview_sha256: String
+    let model_bytes, photos_used: Int
+    let approximate: Bool
+    let yaw, elevation: Float
+
+    var id: String { unit_id }
+    var usable: Bool {
+        let hex = CharacterSet(charactersIn: "0123456789abcdef")
+        return [model_sha256, preview_sha256].allSatisfy {
+            $0.utf8.count == 64 && $0.unicodeScalars.allSatisfy(hex.contains)
+        } && model_bytes > 0 && photos_used >= 2 && yaw.isFinite && elevation.isFinite
+    }
+    private var directory: URL {
+        Config.supabaseURL.appendingPathComponent("storage/v1/object/public/concierge-media/villas/models")
+    }
+    var modelURL: URL { directory.appendingPathComponent(model_sha256 + ".usdz") }
+    var previewURL: URL { directory.appendingPathComponent(preview_sha256 + ".webp") }
+    var fileSize: String { ByteCountFormatter.string(fromByteCount: Int64(model_bytes), countStyle: .file) }
+
+    func pin(in pins: [IslandPin]) -> IslandPin {
+        if let pin = pins.first(where: { $0.kind == .villa && $0.id == id }) { return pin }
+        // A villa can have no coordinates. Load its nights directly, as for a calendar result.
+        return IslandPin(id: id, kind: .villa, name: name, area: area, lat: 0, lon: 0,
+                         bedrooms: bedrooms, state: .unknown, metric: nil, asOf: nil, orgId: nil)
+    }
+}
+
 @MainActor
 @Observable
 final class IslandLive {
@@ -246,6 +280,7 @@ final class IslandLive {
     private(set) var venues: [VenueNight] = []
     /// Yachts whose newest stay here hasn't ended.
     private(set) var vessels: [IslandVessel] = []
+    private(set) var villaModels: [VillaExterior] = []
     private(set) var places: [IslandPlace] = []
     /// When each set was last fetched from the server (nil = never this launch).
     private(set) var fetchedAt: [String: Date] = [:]
@@ -342,6 +377,23 @@ final class IslandLive {
         guard vessels.isEmpty, let (d, _) = IslandCache.read("vessels"),
               let rows = try? JSONDecoder().decode([IslandVessel].self, from: d) else { return }
         vessels = rows
+    }
+
+    /// Recheck eligibility on entry. The USDZ cache is never a directory of active models.
+    func refreshVillaModels() async {
+        do {
+            let bytes = try await IslandREST.get(IslandEndpoint.villaModels, query: [
+                .init(name: "select", value: "unit_id,name,area,bedrooms,approximate,model_sha256,model_bytes,preview_sha256,photos_used,yaw,elevation"),
+                .init(name: "order", value: "name.asc")
+            ])
+            let rows = try JSONDecoder().decode([VillaExterior].self, from: bytes).filter(\.usable)
+            if !Task.isCancelled && villaModels != rows { villaModels = rows }
+        } catch {
+            if !Task.isCancelled {
+                villaModels = []
+                Diagnostics.degraded("villa models", subject: IslandEndpoint.villaModels, error)
+            }
+        }
     }
 
     func refreshVessels() async {
@@ -441,12 +493,31 @@ final class IslandLive {
 
     // ─── Dossier reads ──────────────────────────────────────────────────────
 
-    struct NightRow: Codable { let unit_id: String; let night: String; let state: String?; let as_of: String? }
+    struct NightRow: Codable { let unit_id: String; let night: String; let state: String?; let calendars: Int?; let as_of: String? }
     struct RateRow: Decodable {
         let unit_id: String; let agency: String?; let rate: LooseNumber?; let currency: String?
         let rate_unit: String?; let rate_per_night: LooseNumber?; let bedrooms: Int?
         let season_label: String?; let season_start: String?; let season_end: String?
-        let source_url: String?; let observed_at: String?
+        let source_url: String?; let observed_at: String?; let min_nights: Int?; let host: String?
+
+        // The bedroom count is sometimes only present in the agency's season label.
+        private static let roomLabel = try? NSRegularExpression(
+            pattern: #"\b([1-9]\d?)\s*(?:brs?|bed(?:room)?s?|ch(?:ambres?)?\.?)(?![a-z])"#, options: .caseInsensitive)
+        var roomCount: Int? {
+            if let bedrooms, bedrooms > 0 { return bedrooms }
+            guard let label = season_label, let regex = Self.roomLabel else { return nil }
+            let matches = regex.matches(in: label, range: NSRange(label.startIndex..., in: label))
+            guard matches.count == 1, let match = matches.first, let digits = Range(match.range(at: 1), in: label) else { return nil }
+            let before = String(label[..<digits.lowerBound])
+            if before.range(of: #"\b\d{1,2}\s*(?:[&/,\-–]|to|or|à)\s*$"#,
+                            options: [.regularExpression, .caseInsensitive]) != nil { return nil }
+            return Int(label[digits])
+        }
+
+        func covers(_ night: String) -> Bool {
+            guard let start = season_start, let end = season_end else { return false }
+            return start <= night && night <= end
+        }
     }
     struct ListingRow: Codable {
         let unit_id: String; let name: String?; let area: String?; let bedrooms: Int?; let guests: Int?
@@ -456,7 +527,7 @@ final class IslandLive {
     func nights(unit: String) async throws -> [NightRow] {
         let today = LooseDate.dayString(Date().addingTimeInterval(-4 * 3600))
         let data = try await IslandREST.get(IslandEndpoint.nights, query: [
-            .init(name: "select", value: "unit_id,night,state,as_of"),
+            .init(name: "select", value: "unit_id,night,state,calendars,as_of"),
             .init(name: "unit_id", value: "eq.\(unit)"),
             .init(name: "night", value: "gte.\(today)"),
             .init(name: "order", value: "night.asc"),

@@ -1,6 +1,5 @@
 // UnitDossier.swift — every pin opens here. Sections follow the kind and the
-// state: a villa shows its nights, its rates across agencies and its booking
-// history; a restaurant shows tonight against its usual night; an event shows
+// state: a villa shows its nights and its rates across agencies; a restaurant shows tonight against its usual night; an event shows
 // when and where. Each number opens its definition. One Request control.
 
 import SwiftUI
@@ -14,8 +13,9 @@ struct UnitDossier: View {
     @State private var listing: IslandLive.ListingRow?
     @State private var nights: [IslandLive.NightRow] = []
     @State private var rates: [IslandLive.RateRow] = []
-    @State private var history: [BookingCard] = []
+    @State private var selectedNight: String?
     @State private var loaded = false
+    @State private var reading = false
     @State private var loadNote: String?
     @State private var openDatum: Datum?
     @State private var orgProfile: ConciergeService.MapPin?
@@ -35,9 +35,10 @@ struct UnitDossier: View {
                     }
                     nearby
                     RequestControl(kind: pin.kind.rawValue, subject: requestSubject, unitKey: pin.id,
-                                   context: ["unit_kind": pin.kind.rawValue, "name": displayName, "area": pin.area ?? ""])
+                                   context: requestContext)
                     if let loadNote {
                         Text(loadNote).font(.caption).foregroundStyle(.secondary)
+                        Button("Try again") { Task { loaded = false; self.loadNote = nil; await load() } }.buttonStyle(.glass)
                     }
                 }
                 .padding(16)
@@ -60,14 +61,24 @@ struct UnitDossier: View {
             .sheet(item: $orgProfile) { p in DossierSheet(pin: p).presentationDetents([.large]) }
         }
         .task { await load() }
+        .task(id: pin.id) {
+            if pin.kind == .villa { await live.refreshVillaModels() }
+        }
         .accessibilityIdentifier("dossier.\(pin.kind.rawValue)")
     }
 
     private var displayName: String { listing?.name ?? pin.name }
+    private var requestContext: [String: String] {
+        var facts = ["unit_kind": pin.kind.rawValue, "name": displayName, "area": pin.area ?? ""]
+        if pin.kind == .villa, let selectedNight { facts["from"] = selectedNight }
+        if let start = event?.startsAt { facts["from"] = IslandDay.key(max(start, .now)) }
+        return facts
+    }
+
     private var requestSubject: String {
         switch pin.kind {
         case .villa: return "\(displayName)\(pin.area.map { " · \($0)" } ?? "")"
-        case .restaurant: return "A table at \(displayName) tonight"
+        case .restaurant: return "A table at \(displayName)"
         case .event: return "Entry: \(displayName)"
         case .harbour: return "A berth: \(displayName)"
         }
@@ -76,6 +87,9 @@ struct UnitDossier: View {
     // ─── Hero ───────────────────────────────────────────────────────────────
 
     @ViewBuilder private var hero: some View {
+        if pin.kind == .villa, let villa = live.villaModels.first(where: { $0.id == pin.id }) {
+            ExteriorModelView(villa: villa).id(villa.model_sha256)
+        }
         if let img = listing?.lead_image, let src = listing?.lead_image_source, !src.isEmpty,
            !src.lowercased().contains("airbnb"), let url = URL(string: img) {
             Color.clear
@@ -156,8 +170,14 @@ struct UnitDossier: View {
     // ─── Villa ──────────────────────────────────────────────────────────────
 
     @ViewBuilder private var villaSections: some View {
-        if !nights.isEmpty { NightStrip(nights: nights) { openDatum = $0 } }
-        if !rates.isEmpty { RateSpread(rates: rates) { openDatum = $0 } }
+        if reading && nights.isEmpty && rates.isEmpty { ProgressView("Reading calendars and rates…") }
+        if !nights.isEmpty {
+            NightStrip(nights: nights, selection: $selectedNight) { openDatum = $0 }
+        }
+        if !rates.isEmpty {
+            VillaRates(rates: rates, bedrooms: listing?.bedrooms ?? pin.bedrooms,
+                       date: selectedNight ?? IslandDay.key(.now)) { openDatum = $0 }
+        }
         if let by = listing?.listed_by, !by.isEmpty {
             SectionCard(title: "Listed by") {
                 FlowRow(items: by) { a in
@@ -167,32 +187,7 @@ struct UnitDossier: View {
                 }
             }
         }
-        if !history.isEmpty {
-            SectionCard(title: "Booking history") {
-                VStack(spacing: 8) {
-                    ForEach(history.prefix(12)) { c in
-                        Button {
-                            openDatum = Datum(key: "history.\(c.id)", label: c.change == "released" ? "stay freed" : "stay booked",
-                                              value: c.valueUSD == nil ? "unpriced" : Fmt.usd(c.valueUSD),
-                                              definition: "Seen on the calendars \(AsOf.absolute(c.observedAt)): \(Fmt.span(c.nightStart, c.nightEnd)), \(c.nights ?? 0) nights. The value is nights × the agency's published rate, an estimate.",
-                                              cite: "booking_event · priced from \(c.rateSource ?? "agency rates")", asOf: c.observedAt, isEstimate: true)
-                        } label: {
-                            HStack {
-                                Image(systemName: c.change == "released" ? "minus.circle" : "checkmark.circle.fill")
-                                    .foregroundStyle(c.change == "released" ? Color.secondary : Color.lofficielRed)
-                                Text(Fmt.span(c.nightStart, c.nightEnd)).font(.subheadline)
-                                Text("\(c.nights ?? 0)n").font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Text(c.valueUSD == nil ? "—" : "≈\(Fmt.usd(c.valueUSD))").monospacedDigit().font(.subheadline)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .accessibilityIdentifier("dossier.history")
-        }
+
     }
 
     // ─── Restaurant ─────────────────────────────────────────────────────────
@@ -222,8 +217,10 @@ struct UnitDossier: View {
 
     // ─── Event ──────────────────────────────────────────────────────────────
 
+    private var event: TonightEvent? { live.tonight.first { "pulse:\($0.id)" == pin.id } }
+
     @ViewBuilder private var eventSections: some View {
-        if let e = live.tonight.first(where: { "pulse:\($0.id)" == pin.id || ($0.orgId != nil && $0.orgId == pin.orgId) }) {
+        if let e = event {
             SectionCard(title: "When and where") {
                 VStack(alignment: .leading, spacing: 8) {
                     EventRow(event: e)
@@ -280,17 +277,19 @@ struct UnitDossier: View {
         loaded = true
         let t0 = Date()
         guard pin.kind == .villa else { Diagnostics.mark("dossier.open", since: t0); return }
-        async let l = try? live.listing(unit: pin.id)
-        async let n = try? live.nights(unit: pin.id)
-        async let r = try? live.rates(unit: pin.id)
-        async let h = try? live.history(unit: pin.id)
-        let (L, N, R, H) = await (l, n, r, h)
-        listing = L ?? nil
-        nights = N ?? []
-        rates = R ?? []
-        history = H ?? []
-        if L == nil && N == nil && R == nil { loadNote = "Couldn't reach the island's records for this villa. Pull to retry." }
-        Diagnostics.mark("dossier.open", since: t0, count: nights.count + rates.count + history.count)
+        reading = true
+        defer { reading = false }
+        async let l = live.listing(unit: pin.id)
+        async let n = live.nights(unit: pin.id)
+        async let r = live.rates(unit: pin.id)
+        // The three reads are independent. Retain every successful section if a retry fails.
+        var missing: [String] = []
+        do { nights = try await n } catch { missing.append("calendar") }
+        do { rates = try await r } catch { missing.append("rates") }
+        do { listing = try await l } catch { missing.append("listing") }
+        if Task.isCancelled { loaded = false; return }
+        if !missing.isEmpty { loadNote = "Couldn’t refresh the " + missing.formatted() + "." }
+        Diagnostics.mark("dossier.open", since: t0, count: nights.count + rates.count)
     }
 }
 
@@ -310,112 +309,219 @@ struct SectionCard<Content: View>: View {
     }
 }
 
-/// The next nights as squares: red taken, green free, grey unknown. Tap a night for its record.
+/// Two weeks at a time, with a date and a separate target for every reported night.
 struct NightStrip: View {
     let nights: [IslandLive.NightRow]
+    @Binding var selection: String?
     let onTap: (Datum) -> Void
+    private static func explanation(_ n: IslandLive.NightRow, state: PinState) -> String {
+        guard let count = n.calendars, count > 0 else { return "No calendar covers this night." }
+        let coverage = count == 1 ? "One listing calendar covers this night." : "\(count) listing calendars cover this night."
+        switch state {
+        case .taken: return coverage + " At least one marks it unavailable. A block can be a hold, a private stay or a reservation."
+        case .closed: return coverage + " At least one marks this date closed or off sale."
+        case .free: return coverage + " We saw no block. Ask the agency to confirm availability."
+        default: return coverage + " The status is unknown."
+        }
+    }
+
     private static let wd: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE d MMM"; f.timeZone = TimeZone(identifier: "UTC"); return f }()
+
+    @State private var offset = 0
+    private let pageSize = 14
+    private static let monthDay: DateFormatter = {
+        let f = DateFormatter()
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "d MMM"
+        return f
+    }()
+    private static let weekday: DateFormatter = {
+        let f = DateFormatter()
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "EEE"
+        return f
+    }()
+
+    private func dateLabel(_ row: IslandLive.NightRow) -> String {
+        LooseDate.parse(row.night).map { Self.monthDay.string(from: $0) } ?? row.night
+    }
+
+    private func night(_ row: IslandLive.NightRow) -> some View {
+        let state = PinState(loose: row.state)
+        let date = LooseDate.parse(row.night)
+        let title = date.map { Self.wd.string(from: $0) } ?? row.night
+        let label = state == .taken ? "Marked unavailable" : state == .free ? "Marked free" : state == .closed ? "Closed" : "Unknown"
+        let selected = (selection ?? IslandDay.key(.now)) == row.night
+        let color: Color = state == .taken ? .lofficielRed : state == .free ? .green : .secondary
+        return Button {
+            selection = row.night
+            onTap(Datum(key: "night.\(row.night)", label: title, value: label,
+                        definition: Self.explanation(row, state: state),
+                        cite: "Agency and listing calendars · latest read for this night", asOf: LooseDate.parse(row.as_of), isEstimate: false))
+        } label: {
+            VStack(spacing: 2) {
+                Text(date.map { Self.weekday.string(from: $0) } ?? "–")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+                Text(Int(row.night.suffix(2)).map(String.init) ?? "–")
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .strikethrough(state == .taken || state == .closed, color: color)
+                Capsule().fill(color).frame(width: 14, height: 3)
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(color.opacity(0.08), in: .rect(cornerRadius: 8))
+            .overlay {
+                if selected { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary, lineWidth: 1.5) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("night.\(row.night)")
+    }
 
     var body: some View {
         let taken = nights.filter { PinState(loose: $0.state) == .taken }.count
         let known = nights.filter { PinState(loose: $0.state) != .unknown }.count
+        let start = min(offset, max(0, nights.count - 1) / pageSize * pageSize)
+        let page = nights.dropFirst(start).prefix(pageSize)
         SectionCard(title: "Next \(nights.count) nights") {
             VStack(alignment: .leading, spacing: 8) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 15), spacing: 3) {
-                    ForEach(nights, id: \.night) { n in
-                        let s = PinState(loose: n.state)
-                        Button {
-                            let d = LooseDate.parse(n.night)
-                            onTap(Datum(key: "night.\(n.night)", label: d.map { Self.wd.string(from: $0) } ?? n.night,
-                                        value: s == .taken ? "taken" : s == .free ? "free" : "unknown",
-                                        definition: "Whether this villa is blocked on this night on the calendars we read. Taken means at least one calendar blocks it; unknown means no calendar we read covers it.",
-                                        cite: "availability_observation", asOf: LooseDate.parse(n.as_of), isEstimate: false))
-                        } label: {
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(s == .taken ? Color.lofficielRed : s == .free ? Color.green.opacity(0.55) : Color.secondary.opacity(0.25))
-                                .aspectRatio(1, contentMode: .fit)
+                if let first = page.first, let last = page.last {
+                    HStack {
+                        Button { offset = max(0, start - pageSize) } label: {
+                            Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                    }
+                        .disabled(start == 0)
+                        .accessibilityLabel("Earlier nights")
+                        Spacer()
+                        Text(first.night == last.night ? dateLabel(first) : dateLabel(first) + " – " + dateLabel(last))
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Button { offset = start + pageSize } label: {
+                            Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .disabled(start + pageSize >= nights.count)
+                        .accessibilityLabel("Later nights")
+                    }.buttonStyle(.plain)
                 }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 4) {
+                    ForEach(page, id: \.night) { row in night(row) }
+                }
+                Text("Choose a night to see its calendars and rates.").font(.caption).foregroundStyle(.secondary)
                 Button {
-                    onTap(Datum(key: "nights.taken", label: "nights taken of the next \(nights.count)",
+                    onTap(Datum(key: "nights.taken", label: "nights marked unavailable in the next \(nights.count)",
                                 value: "\(taken) of \(known)",
                                 definition: "Nights blocked on the calendars we read, out of the nights those calendars cover. Nights no calendar covers are left out.",
-                                cite: "availability_observation", asOf: nights.compactMap { LooseDate.parse($0.as_of) }.max(), isEstimate: false))
+                                cite: "v_unit_nights · agency and listing calendars", asOf: nights.compactMap { LooseDate.parse($0.as_of) }.max(), isEstimate: false))
                 } label: {
-                    Text("\(taken) of \(known) known nights taken").font(.caption).foregroundStyle(.secondary)
+                    Text(known == 0 ? "No nights covered" : "\(taken) of \(known) nights marked unavailable").font(.caption).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                if taken > 0 {
+                    Text("Dates may be blocked for a hold, a private stay or a reservation.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dossier.nights")
     }
 }
 
-/// Rates from every agency, side by side, for the season that covers tonight (or the next one).
-struct RateSpread: View {
+/// Only an explicit date range and matching bedroom count support the lead price list.
+/// Preserve overlapping seasons and currencies without inferring which one applies.
+struct VillaRates: View {
+    private struct Offer: Identifiable {
+        let id: Int
+        let rate: IslandLive.RateRow
+        let rooms: Int?
+        var agency: String { rate.agency ?? rate.host ?? "Agency" }
+    }
     let rates: [IslandLive.RateRow]
+    let bedrooms: Int?
+    let date: String
     let onTap: (Datum) -> Void
 
-    private var current: [IslandLive.RateRow] {
-        let today = LooseDate.dayString(Date().addingTimeInterval(-4 * 3600))
-        let covering = rates.filter { ($0.season_start ?? "") <= today && today <= ($0.season_end ?? "9999") }
-        if !covering.isEmpty { return covering }
-        let next = rates.filter { ($0.season_start ?? "") > today }.map { $0.season_start ?? "" }.min()
-        return rates.filter { $0.season_start == next }
+    private var groups: (matched: [Offer], unknown: [Offer], other: [Offer]) {
+        var matched: [Offer] = [], unknown: [Offer] = [], other: [Offer] = []
+        for (index, r) in rates.enumerated() {
+            let item = Offer(id: index, rate: r, rooms: r.roomCount)
+            if !r.covers(date) { other.append(item) }
+            else if bedrooms == nil || item.rooms == nil { unknown.append(item) }
+            else if item.rooms == bedrooms { matched.append(item) }
+            else { other.append(item) }
+        }
+        return (matched, unknown, other)
     }
 
     var body: some View {
-        // One line per agency: the whole-villa rate (most bedrooms) for this season, per night.
-        let rows = Dictionary(grouping: current, by: { $0.agency ?? "agency" })
-            .compactMap { agency, rs -> (String, IslandLive.RateRow)? in
-                let top = rs.map { $0.bedrooms ?? 0 }.max() ?? 0
-                guard let r = rs.filter({ ($0.bedrooms ?? 0) == top })
-                    .min(by: { ($0.rate_per_night?.value ?? .infinity) < ($1.rate_per_night?.value ?? .infinity) }) else { return nil }
-                return (agency, r)
+        let result = groups
+        SectionCard(title: "Rates by agency · " + date) {
+            if rates.count >= 1000 { Text("Showing the first 1,000 published rates.").font(.caption) }
+            if result.matched.isEmpty {
+                Text("No rate confirms both this date and bedroom count.").font(.subheadline)
+            } else {
+                offers(result.matched)
             }
-            .sorted { ($0.1.rate_per_night?.value ?? 0) < ($1.1.rate_per_night?.value ?? 0) }
-        let usd = rows.filter { $0.1.currency == "USD" }.compactMap { $0.1.rate_per_night?.value }
-        let vals = usd.count > 1 ? usd : rows.compactMap { $0.1.rate_per_night?.value }
-        SectionCard(title: current.first?.season_label.map { "Rates · \($0.components(separatedBy: " / ").first ?? $0)" } ?? "Rates") {
-            VStack(spacing: 8) {
-                ForEach(rows, id: \.0) { agency, r in
-                    Button {
-                        onTap(Datum(key: "rate.\(agency)", label: "\(agency) rate",
-                                    value: "\(r.currency ?? "") \(Fmt.count(r.rate_per_night?.value)) / night",
-                                    definition: "The rate \(agency) publishes for this villa\(r.bedrooms.map { " with \($0) bedrooms open" } ?? "") for \(r.season_label ?? "this season") (\(r.season_start ?? "?") to \(r.season_end ?? "?")): \(r.currency ?? "") \(Fmt.count(r.rate?.value)) per \(r.rate_unit ?? "week"), shown per night. Published, before any negotiation.",
-                                    cite: "agency rate table, \(agency)", asOf: LooseDate.parse(r.observed_at), isEstimate: false,
-                                    sourceURL: r.source_url.flatMap(URL.init(string:))))
-                    } label: {
-                        HStack {
-                            Text(agency).font(.subheadline)
-                            Spacer()
-                            Text("\(r.currency ?? "") \(Fmt.count(r.rate_per_night?.value))").monospacedDigit().font(.subheadline.weight(.semibold))
-                            Text("/ night").font(.caption).foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                if vals.count > 1, let lo = vals.min(), let hi = vals.max(), lo > 0 {
-                    Button {
-                        onTap(Datum(key: "rate.spread", label: "spread between agencies",
-                                    value: "\(Int(((hi - lo) / lo * 100).rounded()))%",
-                                    definition: "How much more the highest agency asks than the lowest, per night, for the same villa and season (compared in one currency).",
-                                    cite: "agency rate tables", asOf: current.compactMap { LooseDate.parse($0.observed_at) }.max(), isEstimate: false))
-                    } label: {
-                        HStack {
-                            Text("Spread").font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Text("\(Int(((hi - lo) / lo * 100).rounded()))%").font(.caption.weight(.semibold)).monospacedDigit()
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
+            if !result.unknown.isEmpty {
+                DisclosureGroup("For this date, bedrooms unconfirmed (\(result.unknown.count))") {
+                    offers(result.unknown)
+                }.font(.subheadline)
+            }
+            if !result.other.isEmpty {
+                DisclosureGroup("Other dates or configurations (\(result.other.count))") {
+                    offers(result.other)
+                }.font(.subheadline)
+            }
+            Text("Agencies can publish overlapping seasons. Confirm the applicable rate, minimum stay and fees before booking.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dossier.rates")
+    }
+
+    private func offers(_ list: [Offer]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(list) { item in
+                offer(item)
             }
         }
-        .accessibilityIdentifier("dossier.rates")
+    }
+
+    private func offer(_ item: Offer) -> some View {
+        let r = item.rate
+        let rooms = item.rooms.map { "\($0) " + ($0 == 1 ? "bedroom" : "bedrooms") } ?? "Bedrooms unspecified"
+        let period = [r.season_start, r.season_end].compactMap { $0 }
+        let dates = period.count == 2 ? period.joined(separator: " – ") : "Dates unconfirmed"
+        let minimum = r.min_nights.map { "Minimum \($0) " + ($0 == 1 ? "night" : "nights") }
+        let terms = [rooms, r.season_label, minimum].compactMap { $0 }.joined(separator: " · ")
+        let value = price(r.rate_per_night?.value, r.currency) + " / night"
+        let total = price(r.rate?.value, r.currency) + (r.rate_unit.map { " / " + $0 } ?? "")
+        return Button {
+            onTap(Datum(key: "rate.\(item.id)", label: item.agency + " rate", value: value,
+                        definition: [terms, dates, total].joined(separator: "\n"),
+                        cite: item.agency + " rate table", asOf: LooseDate.parse(r.observed_at), isEstimate: false,
+                        sourceURL: r.source_url.flatMap(URL.init(string:))))
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.agency).font(.subheadline.weight(.semibold))
+                Text(value).monospacedDigit().font(.subheadline)
+                Text(terms).font(.caption).foregroundStyle(.secondary)
+                Text(dates).font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("rate." + String(item.id))
+    }
+
+    private func price(_ value: Double?, _ currency: String?) -> String {
+        guard let value else { return "—" }
+        return (currency ?? "Currency unknown") + " " + value.formatted(.number.precision(.fractionLength(0...2)))
     }
 }
 
