@@ -278,7 +278,7 @@ final class IslandLive {
     private(set) var facts: [String: IslandFact] = [:]
     private(set) var tonight: [TonightEvent] = []
     private(set) var venues: [VenueNight] = []
-    /// Yachts whose newest stay here hasn't ended.
+    /// Last reported positions with no subsequent fix away. A silent vessel may have moved.
     private(set) var vessels: [IslandVessel] = []
     private(set) var villaModels: [VillaExterior] = []
     private(set) var places: [IslandPlace] = []
@@ -376,7 +376,7 @@ final class IslandLive {
     func loadSavedVessels() {
         guard vessels.isEmpty, let (d, _) = IslandCache.read("vessels"),
               let rows = try? JSONDecoder().decode([IslandVessel].self, from: d) else { return }
-        vessels = rows
+        vessels = rows.filter { !$0.pastVisit }
     }
 
     /// Recheck eligibility on entry. The USDZ cache is never a directory of active models.
@@ -406,7 +406,7 @@ final class IslandLive {
             .init(name: "presence", value: "neq.left"),
             .init(name: "order", value: "length_m.asc"),
             .init(name: "limit", value: "500")], as: IslandVessel.self), rows != vessels {
-            vessels = rows
+            vessels = rows.filter { !$0.pastVisit }
         }
     }
 

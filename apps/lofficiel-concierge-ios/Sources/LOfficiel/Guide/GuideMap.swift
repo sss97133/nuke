@@ -57,10 +57,21 @@ struct GuideMap: View {
     private var showsModelHomes: Bool {
         origin == nil && directory == nil && kind == nil && !live.villaModels.isEmpty
     }
-    // A position is only true for today, so another date shows no yachts.
+    @Environment(\.scenePhase) private var scenePhase
+    // Keep the 3D archive reachable even if every reported yacht has since left.
+    // Other programme dates must never inherit these last known positions.
+    private var allowsYachts: Bool {
+        showsYachts && origin == nil && directory == nil && kind == nil && store.day == store.today
+    }
     private var yachts: [IslandVessel] {
-        guard showsYachts, origin == nil, directory == nil, kind == nil, store.day == store.today else { return [] }
+        guard allowsYachts else { return [] }
+        #if DEBUG
+        if GuideStore.testing && ProcessInfo.processInfo.environment["LOFFICIEL_TEST_NO_OPEN_VISITS"] == "1" { return [] }
+        #endif
         return live.vessels
+    }
+    private var showsReports: Bool {
+        allowsYachts && (!yachts.isEmpty || live.fetchedAt["vessels"] != nil || live.failures["vessels"] != nil)
     }
     /// The yacht the map has moved in on, while the map is still close enough to name her.
     private var close: IslandVessel? { harbourScale ? yachts.first { $0.id == approached } : nil }
@@ -327,7 +338,7 @@ struct GuideMap: View {
                     .overlay(alignment:.bottomLeading) {
                         VStack(alignment:.leading,spacing:6) {
                         HStack(alignment: .bottom, spacing: 6) {
-                            if !yachts.isEmpty { yachtChip }
+                            if showsReports { yachtChip }
                             if showsModelHomes {
                                 Button { listsVillas = true } label: {
                                     Label("Villas in 3D", systemImage: "house.fill")
@@ -393,7 +404,10 @@ struct GuideMap: View {
                 frameDay()
             }
         }
-        .task { if origin == nil { await live.refreshVessels() } }
+        .task(id: scenePhase) {
+            guard origin == nil, scenePhase == .active else { return }
+            await live.refreshVessels()
+        }
         .task { if origin == nil { await live.refreshVillaModels() } }
         .onChange(of:yachts.isEmpty) { _, none in
             if !none && footprint != nil && selection == nil && directory == nil && store.mapFocus == nil { frameDay() }
@@ -487,6 +501,7 @@ struct GuideMap: View {
                             Button { vessel = yacht } label: { VesselMark(vessel:yacht,named:approached == yacht.id,ground:ground) }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(yacht.title + ", " + yacht.shape)
+                                .accessibilityValue(yacht.signalLabel + " island time")
                                 .accessibilityIdentifier("map.vessel")
                         } else {
                             VesselDot(vessel:yacht).onTapGesture { approach(yacht) }
@@ -749,8 +764,12 @@ struct GuideMap: View {
         let count = yachts.filter { $0.modelURL != nil }.count
         return Button { listsYachts = true } label: {
             VStack(alignment:.leading,spacing:1) {
-                Label("\(yachts.count) yachts" + (count > 0 ? " · \(count) in 3D" : ""),systemImage:"ferry.fill")
-                Text("Last signal \(AsOf.relative(newest))").font(.caption2)
+                Label(count > 0 ? "Yachts · \(count) in 3D" : "Yacht reports", systemImage:"ferry.fill")
+                if yachts.isEmpty {
+                    Text("See past visits").font(.caption2)
+                } else {
+                    Text("Last signal · " + IslandVessel.signalTime(newest)).font(.caption2)
+                }
                 if !credits.isEmpty { Text(credits).font(.caption2).foregroundStyle(.secondary) }
             }
             .font(.caption.weight(.medium)).padding(.horizontal,10).padding(.vertical,6)

@@ -2294,10 +2294,33 @@ final class ModelProofTests: XCTestCase {
         spin(app.descendants(matching: .any)["vessel.model"].firstMatch, name: name)
     }
 
+    func testOnlyPastVisitsStillHasTheArchive() throws {
+        app.terminate()
+        app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1"
+        app.launchEnvironment["LOFFICIEL_TEST_NO_OPEN_VISITS"] = "1"
+        app.launch()
+        app.tabBars.buttons["Map"].firstMatch.tap()
+        let reports = app.buttons["map.yachts"].firstMatch
+        XCTAssertTrue(reports.wait(for: \.isHittable, toEqual: true, timeout: 25))
+        XCTAssertTrue(reports.label.contains("See past visits"), reports.label)
+        XCTAssertFalse(app.buttons["map.vessel"].exists)
+        reports.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Past visit ·'")).firstMatch
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        XCTAssertFalse(app.buttons["yachts.models"].exists)
+        shot("Only past yacht visits")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["vessel.pastVisit"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["vessel.map"].exists)
+    }
+
     func testYachtFilterAndModel() throws {
         let yachts = app.buttons["map.yachts"].firstMatch
         XCTAssertTrue(yachts.wait(for: \.isHittable, toEqual: true, timeout: 25))
+        XCTAssertTrue(yachts.label.contains("Last signal · "), yachts.label)
+        shot("Dated yacht positions")
         yachts.tap()
+        XCTAssertTrue(app.navigationBars["Last reported positions"].firstMatch.waitForExistence(timeout: 8))
         let filter = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '3D only'")).firstMatch
         XCTAssertTrue(filter.wait(for: \.isHittable, toEqual: true, timeout: 7))
         filter.tap()
@@ -2306,8 +2329,12 @@ final class ModelProofTests: XCTestCase {
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
         let name = row.label.components(separatedBy: "3D").first!.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
         XCTAssertFalse(name.isEmpty)
+        XCTAssertTrue(row.label.contains("Last signal · "), row.label)
         shot("3D yachts")
         row.tap()
+        let signal = app.descendants(matching: .any)["vessel.signal"].firstMatch
+        XCTAssertTrue(signal.waitForExistence(timeout: 8))
+        XCTAssertTrue(signal.label.contains("may have moved"), signal.label)
         spin(app.descendants(matching: .any)["vessel.model"].firstMatch, name: name)
     }
 }

@@ -296,7 +296,10 @@ privatized events ... i have no clue how to investigate whats happening at eden 
 - On the unfiltered Map, **Villas in 3D** opens the photographed exteriors published
   by `v_island_villa_model`. Choose a home to open H5 with its model, calendar,
   rates and request. The map uses the same unit ID and identifies approximate areas.
-- On Today, the yacht count opens the list with **3D only**. Search by yacht,
+- On Today, **Yachts** shows the newest signal time on the island clock. Marks
+  indicate last reported positions. They fade after a day. Silence alone does
+  not establish a departure. When only past visits remain, **Yacht reports**
+  still opens the archive. Use **3D only** or search by yacht,
   former name or yard. **Past** opens older models with dates, without map pins or
   a button to move the map to a departed yacht. The map uses a small
   render or an overhead plan at a known heading. A yacht page shows the turnable

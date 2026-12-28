@@ -3,7 +3,7 @@
 // One row of v_island_vessel per hull: where it was last heard, since when, what
 // it is (yard, year, size, charter rate, toys, photos, from a published profile
 // page) and what publications say about it. The feed runs hours behind, so every position
-// carries its time. A row says where the yacht is, never who is aboard.
+// carries its time. A fix locates a hull at that instant. It cannot identify a passenger.
 
 import SwiftUI
 import MapKit
@@ -85,7 +85,23 @@ struct IslandVessel: Codable, Identifiable, Hashable {
         weeklyRate != nil && photo_credit != nil && !photoURLs.isEmpty &&
         (charter_status == "offered" || charter_company != nil)
     }
-    var heardLately: Bool { presence == "heard_here" }
+    // The public "heard_here" state lasts 48 hours. It is not a live position.
+    var heardLately: Bool {
+        guard presence == "heard_here", let age = AsOf.ageHours(lastHeard) else { return false }
+        return age >= 0 && age < 24
+    }
+    private static let signalClock: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = IslandDay.zone
+        f.dateFormat = "d MMM, HH:mm"
+        return f
+    }()
+    static func signalTime(_ date: Date?) -> String {
+        guard let date else { return "time unknown" }
+        return signalClock.string(from: date)
+    }
+    var signalLabel: String { "Last signal · " + Self.signalTime(lastHeard) }
     var metres: Double { length_m ?? 0 }
     var modelURL: URL? {
         guard let raw = model_url, let url = URL(string: raw) else { return nil }
@@ -170,7 +186,7 @@ struct VesselStory: Codable, Hashable {
 }
 
 /// The yacht itself, from its model or cut out of its photo, and sized by length; a symbol when there is no photo to cut.
-/// Faded when it hasn't been heard for two days.
+/// Fade positions that are at least a day old or have an unknown time.
 /// Close in, a yacht with a model and a heading lies on the chart from above, at its true size and the way it points.
 /// It changes over once its true size reaches its picture's, so zooming in never makes a hull smaller.
 struct VesselMark: View {
@@ -278,9 +294,13 @@ struct VesselSheet: View {
             if vessel.pastVisit {
                 Text(vessel.visitLabel).font(.subheadline.weight(.medium))
                     .accessibilityIdentifier("vessel.pastVisit")
-            } else if !vessel.heardLately {
-                Text("Last signal " + AsOf.relative(vessel.lastHeard) + ". The yacht may have moved.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(vessel.signalLabel + " island time").font(.subheadline.weight(.medium))
+                    Text("The yacht may have moved.").font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("vessel.signal")
             }
             if let model = vessel.modelURL {
                 Section { ExteriorModelView(vessel: vessel, url: model).id(model) }
@@ -358,7 +378,7 @@ struct VesselSheet: View {
             if !vessel.pastVisit {
                 ToolbarItem(placement: .primaryAction) {
                     Button { show(vessel) } label: { Image(systemName: "map") }
-                        .accessibilityLabel("Show on the map").accessibilityIdentifier("vessel.map")
+                        .accessibilityLabel("Show last reported position").accessibilityIdentifier("vessel.map")
                 }
             }
         }
@@ -452,7 +472,7 @@ struct VesselRow: View {
                     if let line = vessel.seasonsLine {
                         Text(line).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("Last signal " + AsOf.relative(vessel.lastHeard)).font(.caption).foregroundStyle(.secondary)
+                    Text(vessel.signalLabel).font(.caption).foregroundStyle(.secondary)
                 }
                 if let owner = vessel.reported_owner {
                     Text("\(vessel.ownerLabel) \(owner)").font(.caption).foregroundStyle(.secondary)
@@ -469,7 +489,12 @@ struct VesselList: View {
     @State private var byWinters = false
     @State private var charterOnly = false
     private enum SectionChoice: Hashable { case recent, models, past }
-    @State private var choice: SectionChoice = .recent
+    @State private var choice: SectionChoice
+    init(vessels: [IslandVessel], show: @escaping (IslandVessel) -> Void) {
+        self.vessels = vessels
+        self.show = show
+        _choice = State(initialValue: vessels.isEmpty ? .past : .recent)
+    }
     @State private var query = ""
     @State private var past: [IslandVessel] = []
     @State private var pastError = false
@@ -527,9 +552,9 @@ struct VesselList: View {
             }
             .searchable(text: $query, prompt: "Yacht, former name or yard")
             .safeAreaInset(edge: .top, spacing: 0) {
-                if modelCount > 0 || !past.isEmpty || pastError || choice == .past {
+                if !vessels.isEmpty && (modelCount > 0 || !past.isEmpty || pastError || choice == .past) {
                     Picker("Yacht models", selection: $choice) {
-                        Text("All yachts").tag(SectionChoice.recent)
+                        Text("Reports · \(vessels.count)").tag(SectionChoice.recent)
                         Text("3D only · \(modelCount)").tag(SectionChoice.models)
                         Text(past.isEmpty ? "Past visits" : "Past · \(past.count)").tag(SectionChoice.past)
                     }
@@ -543,13 +568,19 @@ struct VesselList: View {
                     ProgressView("Opening past visits…")
                 } else if choice == .past && pastError {
                     Button("Try past visits again") { Task { await loadPast() } }
+                } else if choice == .past && past.isEmpty {
+                    ContentUnavailableView("No past visits in 3D", systemImage: "ferry",
+                        description: Text("No earlier yacht models are available right now."))
                 } else if rows.isEmpty {
                     ContentUnavailableView("No yachts match", systemImage: "ferry",
                         description: Text("Change the search or filters to see more yachts."))
                 }
             }
             .task { await loadPast() }
-            .navigationTitle(choice == .past ? "Past visits in 3D" : "Yachts around the island")
+            .onChange(of: vessels.isEmpty) { _, empty in
+                if empty { choice = .past }
+            }
+            .navigationTitle(choice == .past ? "Past visits in 3D" : "Last reported positions")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: IslandVessel.self) { VesselSheet(vessel: $0, show: show) }
             .toolbar {
