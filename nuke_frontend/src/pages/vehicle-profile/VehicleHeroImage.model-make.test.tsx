@@ -58,7 +58,7 @@ async function openModel(expectedMake: string, expectedTotal: number) {
   await act(async () => reads[0].resolve(new Response(JSON.stringify(result), { status: 200, headers: { 'Content-Type': 'application/json' } })));
   expect(fixture.current).toEqual(raw); expect(rowsByMake).toEqual(rows); expect(reads).toHaveLength(1); expect(fixture.load).not.toHaveBeenCalled();
   expect({ props: content.props, requested: reads[0].body, after: popup.textContent }).toEqual({
-    props: { make: expectedMake, model: 'Coupe' }, requested: { p_make: expectedMake, p_model: 'Coupe' }, after: `TOTAL${expectedTotal}TAB`,
+    props: { make: expectedMake, model: 'Coupe' }, requested: { p_make: expectedMake, p_model: 'Coupe' }, after: `Same make & model on file${expectedTotal}TAB`,
   });
 }
 beforeEach(() => {
