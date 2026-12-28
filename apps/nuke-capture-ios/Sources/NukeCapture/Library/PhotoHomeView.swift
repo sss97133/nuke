@@ -245,33 +245,44 @@ private struct PhotoMonthView: View {
     private func grid(_ month: PhotoMonth) -> some View {
         let peak = max(1, month.days.values.map(\.indices.count).max() ?? 1)
         let symbols = calendar.veryShortStandaloneWeekdaySymbols
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 3) {
-            ForEach(0..<7, id: \.self) { index in
-                Text(symbols[(calendar.firstWeekday - 1 + index) % 7])
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+        // A calendar has at most six weeks. Measure the complete grid once so a
+        // self-sizing list row never alternates between two lazy height estimates.
+        let weeks = (month.offset + month.count + 6) / 7
+        return Grid(horizontalSpacing: 3, verticalSpacing: 3) {
+            GridRow {
+                ForEach(0..<7, id: \.self) { index in
+                    Text(symbols[(calendar.firstWeekday - 1 + index) % 7])
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
             }
-            ForEach(0..<month.offset, id: \.self) { _ in Color.clear.frame(height: 1) }
-            ForEach(1...month.count, id: \.self) { number in
-                if let group = month.days[number] {
-                    let strength = sqrt(Double(group.indices.count) / Double(peak))
-                    Button { select(group.start) } label: {
-                        VStack(spacing: 1) {
-                            Text(number.formatted()).font(.subheadline.weight(.semibold))
-                            Text(group.indices.count.formatted()).font(.caption2.weight(.medium))
-                                .lineLimit(1).minimumScaleFactor(0.65)
+            ForEach(0..<weeks, id: \.self) { week in
+                GridRow {
+                    ForEach(0..<7, id: \.self) { column in
+                        let number = week * 7 + column - month.offset + 1
+                        if number < 1 || number > month.count {
+                            Color.clear.frame(height: 1).accessibilityHidden(true)
+                        } else if let group = month.days[number] {
+                            let strength = sqrt(Double(group.indices.count) / Double(peak))
+                            Button { select(group.start) } label: {
+                                VStack(spacing: 1) {
+                                    Text(number.formatted()).font(.subheadline.weight(.semibold))
+                                    Text(group.indices.count.formatted()).font(.caption2.weight(.medium))
+                                        .lineLimit(1).minimumScaleFactor(0.65)
+                                }
+                                .foregroundStyle(strength > 0.6 ? Color.white : Color.primary)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(Color.accentColor.opacity(0.13 + 0.87 * strength), in: RoundedRectangle(cornerRadius: 7))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("photos.day.\(number)")
+                            .accessibilityLabel(group.start.formatted(date: .complete, time: .omitted))
+                            .accessibilityValue(group.indices.count == 1 ? "1 photo" : "\(group.indices.count) photos")
+                        } else {
+                            Text(number.formatted()).font(.subheadline).foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity, minHeight: 44).accessibilityHidden(true)
                         }
-                        .foregroundStyle(strength > 0.6 ? Color.white : Color.primary)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(Color.accentColor.opacity(0.13 + 0.87 * strength), in: RoundedRectangle(cornerRadius: 7))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("photos.day.\(number)")
-                    .accessibilityLabel(group.start.formatted(date: .complete, time: .omitted))
-                    .accessibilityValue(group.indices.count == 1 ? "1 photo" : "\(group.indices.count) photos")
-                } else {
-                    Text(number.formatted()).font(.subheadline).foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, minHeight: 44).accessibilityHidden(true)
                 }
             }
         }
@@ -318,12 +329,15 @@ private struct DayPreview: View {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("photos.covered")
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 3), count: 4), spacing: 3) {
+                HStack(spacing: 3) {
                     ForEach(visible) { sample in
                         LibraryCell(index: sample.index, expectedID: sample.id) { id in
                             if id == sample.id { opened = sample }
                         }.clipShape(RoundedRectangle(cornerRadius: 5))
                             .accessibilityIdentifier("photos.preview.\(sample.index)")
+                    }
+                    ForEach(0..<(4 - visible.count), id: \.self) { _ in
+                        Color.clear.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
                     }
                 }
             }
