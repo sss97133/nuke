@@ -357,8 +357,8 @@ struct MarketWeekendView: View {
             func delta(_ percent: Double?) -> String {
                 Story.movement(percent).map { " (\($0))" } ?? ""
             }
-            return bids.formatted() + (bids == 1 ? " bid" : " bids") + delta(changes?.bids)
-                + " on " + current.lots.formatted() + (current.lots == 1 ? " vehicle" : " vehicles") + delta(changes?.lots)
+            return Story.counted(bids, "bid") + delta(changes?.bids)
+                + " on " + Story.counted(current.lots, "vehicle") + delta(changes?.lots)
         }
         if let amount = current.display(.volume, hasWindow: true), current.priced != nil, current.sold != nil {
             return "\(amount) · USD confirmed for \(priced(current))"
@@ -450,7 +450,7 @@ struct MarketWeekendView: View {
 
     private func priced(_ total: Story.Total?) -> String {
         guard let n = total?.priced, let sales = total?.sold else { return "—" }
-        return "\(n.formatted()) of \(sales.formatted())" + (sales == 1 ? " sale" : " sales")
+        return "\(n.formatted()) of \(Story.counted(sales, "sale"))"
     }
 
     private func change(_ m: Story.Measure, _ c: Story.Changes?, comparable: Bool) -> String? {
@@ -501,8 +501,7 @@ struct MarketWeekendView: View {
                     ForEach([Story.Side.current, against], id: \.self) { key in
                         if let row = read.total(key, make: make), let p = read.periods.first(where: { $0.key == key }) {
                             let late = row.late ?? 0
-                            let noun = late == 1 ? "bid" : "bids"
-                            Text("\(p.range(.bids)) · Bid logs for \(row.logged ?? 0) of \(row.lots) vehicles. \(late) \(noun) reached Nuke after the cutoff.")
+                            Text("\(p.range(.bids)) · Bid logs for \(row.logged ?? 0) of \(Story.counted(row.lots, "vehicle")). \(Story.counted(late, "bid")) reached Nuke after the cutoff.")
                             if (row.unidentified ?? 0) > 0 {
                                 Text("Some posts have no linked account.")
                             }
@@ -594,7 +593,7 @@ struct MarketWeekendView: View {
                 }
             }.id("weekend.auctions")
             if hour < 48, let point = read.total(side, make: make)?.hours?[hour] {
-                Text(point.bids.formatted() + (point.bids == 1 ? " bid through " : " bids through ")
+                Text(Story.counted(point.bids, "bid") + " through "
                      + Story.stamp(period.cut - Double(48-hour)*3600) + " Pacific")
                     .font(.subheadline)
                 Button("All 48 hours") { hour = 48 }

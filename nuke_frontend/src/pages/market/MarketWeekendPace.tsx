@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
-import { Text } from '../../kit';
-import { clock, movement, number, rangeLabel, type Period, type Side } from './weekendComparison';
+import { plural, Text } from '../../kit';
+import { clock, movement, rangeLabel, type Period, type Side } from './weekendComparison';
 
 type Samples = [number,number][];
 
@@ -49,7 +49,7 @@ export function MarketWeekendPace({current, reference, currentLots, referenceLot
   function sample(period: Period, row: Samples, primary: boolean) {
     const [n,ratio] = row[selected];
     const lots = primary ? currentLots : referenceLots;
-    const basis = number(n) + (n === 1 ? ' bid / ' : ' bids / ') + number(lots) + (lots === 1 ? ' vehicle' : ' vehicles');
+    const basis = plural(n,'bid') + ' / ' + plural(lots,'vehicle');
     const change = primary && selected === 48 ? movement(delta) : null;
     return <button type="button" className={'mw-sample' + (primary ? ' mw-now' : '')}
       aria-label={describe(period,row) + ', ' + basis} onClick={() => open(period.key,selected)}>

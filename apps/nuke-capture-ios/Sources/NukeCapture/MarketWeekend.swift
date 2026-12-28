@@ -6,6 +6,10 @@ import Supabase
 struct MarketWeekend: Decodable {
     static let christmas = "2026-12-27"
 
+    static func counted(_ n: Int, _ noun: String) -> String {
+        n.formatted() + " " + noun + (n == 1 ? "" : "s")
+    }
+
     enum House: String, Codable, CaseIterable {
         case bat
         case carsAndBids = "cars_and_bids"
@@ -64,11 +68,11 @@ struct MarketWeekend: Decodable {
         func explain(_ t: Total) -> String {
             switch self {
             case .lots: return "Public vehicle auctions with a model year and a known close. A vehicle can appear in separate auctions."
-            case .bids: return "\((t.bids ?? 0).formatted()) distinct bids on \((t.active ?? 0).formatted()) vehicles. Nuke uses the time each bid was posted."
+            case .bids: return "\(MarketWeekend.counted(t.bids ?? 0, "distinct bid")) on \(MarketWeekend.counted(t.active ?? 0, "vehicle")). Nuke uses the time each bid was posted."
             case .accounts: return "Each linked account counts once across the group. One bidder can bid on several vehicles."
-            case .reach: return "\((t.active ?? 0).formatted()) of \(t.lots.formatted()) vehicles drew at least one recorded bid."
-            case .sold: return "\((t.sold ?? 0).formatted()) sales out of \((t.known ?? 0).formatted()) known results. Later deals can count."
-            case .volume: return (t.volume.map(MarketWeekend.cash) ?? "—") + " in confirmed USD for \((t.priced ?? 0).formatted()) of \((t.sold ?? 0).formatted()) sales. Fees excluded."
+            case .reach: return "\((t.active ?? 0).formatted()) of \(MarketWeekend.counted(t.lots, "vehicle")) drew at least one recorded bid."
+            case .sold: return "\(MarketWeekend.counted(t.sold ?? 0, "sale")) out of \(MarketWeekend.counted(t.known ?? 0, "known result")). Later deals can count."
+            case .volume: return (t.volume.map(MarketWeekend.cash) ?? "—") + " in confirmed USD for \((t.priced ?? 0).formatted()) of \(MarketWeekend.counted(t.sold ?? 0, "sale")). Fees excluded."
             }
         }
     }
@@ -154,7 +158,7 @@ struct MarketWeekend: Decodable {
                 guard let volume else { return nil }
                 if volume < 100_000 { return MarketWeekend.cash(volume) }
                 return volume.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))
-                    .notation(.compactName).precision(.fractionLength(1)))
+                    .notation(.compactName).precision(.fractionLength(0...1)))
             }
         }
         // Tapping a share opens its whole denominator, including reserve misses.
@@ -300,10 +304,10 @@ struct MarketWeekend: Decodable {
             guard let t = total(key, make: make), let p = periods.first(where: { $0.key == key }) else { return nil }
             let label = p.range(view)
             if let bids = t.bids, let rate = t.perLot {
-                return "\(label) · \(rate.formatted(.number.precision(.fractionLength(2)))) bids per vehicle (\(bids.formatted()) bids on \(t.lots.formatted()) vehicles)"
+                return "\(label) · \(rate.formatted(.number.precision(.fractionLength(2)))) bids per vehicle (\(Self.counted(bids, "bid")) on \(Self.counted(t.lots, "vehicle")))"
             }
             guard let sold = t.sold, let known = t.known, let share = t.sellThrough else { return nil }
-            return "\(label) · \(share.formatted(.number.precision(.fractionLength(1))))% sold (\(sold.formatted()) of \(known.formatted()) known results)"
+            return "\(label) · \(share.formatted(.number.precision(.fractionLength(1))))% sold (\(sold.formatted()) of \(Self.counted(known, "known result")))"
         }.joined(separator: "\n")
     }
 

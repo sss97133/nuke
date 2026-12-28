@@ -202,7 +202,9 @@ final class MarketWeekendTests: XCTestCase {
         XCTAssertNil(story.comparisonGap(make: nil, against: .year))
         let summary = story.shareReading(make: nil, against: .year)
         XCTAssertTrue(summary.contains("1 of 2 known results"))
-        XCTAssertTrue(summary.contains("1 of 1 known results"))
+        XCTAssertTrue(summary.contains("1 of 1 known result)"))
+        XCTAssertTrue(Story.Measure.sold.explain(current).contains("1 sale out of 2 known results"))
+        XCTAssertTrue(Story.Measure.volume.explain(current).contains("1 of 1 sale."))
         XCTAssertTrue(summary.contains("50.0% sold"))
     }
 

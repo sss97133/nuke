@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { plural } from '../../kit/format';
 
 export const christmas = '2026-12-27';
 export const houses = {bat: 'Bring a Trailer', cars_and_bids: 'Cars & Bids'} as const;
@@ -179,7 +180,7 @@ export function bidDelay(seconds: number) {
 
 export const lotName = (l: Lot) => [l.year,l.make,l.model].filter(Boolean).join(' ');
 export const lotNote = (l: Lot) => 'ticks' in l
-  ? !l.logged ? 'Bid log unavailable' : l.ticks.length ? number(l.ticks.length) + (l.ticks.length === 1 ? ' bid' : ' bids') : 'No bids recorded in 48h'
+  ? !l.logged ? 'Bid log unavailable' : l.ticks.length ? plural(l.ticks.length,'bid') : 'No bids recorded in 48h'
   : l.outcome === 'sold' ? (l.usd != null ? 'Sold · ' + usd(l.usd) : 'Sold') : l.outcome === 'unsold' ? 'Unsold' : 'Result unknown';
 /** The reader provides percentage movements, or points for a change in a share. */
 export function movement(value: number | null | undefined, points = false) {
@@ -229,8 +230,8 @@ export function shareReading(story: Story, a?: Total, b?: Total) {
     const p = story.periods.find(item => item.key === t.key)!;
     const label = rangeLabel(p,story.view);
     if ('bids' in t) return label + ' · ' + t.perLot.toFixed(2) + ' bids per vehicle (' +
-      number(t.bids) + ' bids on ' + number(t.lots) + ' vehicles)';
-    return label + ' · ' + t.sellThrough!.toFixed(1) + '% sold (' + number(t.sold) + ' of ' + number(t.known) + ' known results)';
+      plural(t.bids,'bid') + ' on ' + plural(t.lots,'vehicle') + ')';
+    return label + ' · ' + t.sellThrough!.toFixed(1) + '% sold (' + number(t.sold) + ' of ' + plural(t.known,'known result') + ')';
   }).join('\n');
 }
 

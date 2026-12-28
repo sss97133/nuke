@@ -275,7 +275,13 @@ it('answers the seasonal question with year-ago outcomes without carrying over t
   expect(params().get('compare')).toBe('year');
   expect(params().has('side') || params().has('show')).toBe(false);
   expect(host.textContent).toContain('Dec 22–28, 2023');
-  expect(host.textContent).toContain('$10K · USD confirmed for 1 of 1 sale');
+  expect(host.querySelector('.mw-counts summary')?.textContent).toBe('$10K · USD confirmed for 1 of 1 sale');
+  const pair = sales('year');
+  const earlier = pair.totals.find(t => t.key === 'year' && !t.make)!;
+  const current = pair.totals.find(t => t.key === 'current' && !t.make)!;
+  const reading = shareReading(pair,earlier,current);
+  expect(reading).toContain('1 of 2 known results)');
+  expect(reading).toContain('1 of 1 known result)');
   click('Bidding');
   expect(params().has('compare')).toBe(false);
   expect(rpc).not.toHaveBeenCalled();

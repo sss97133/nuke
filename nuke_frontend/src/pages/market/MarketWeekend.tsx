@@ -10,7 +10,7 @@ import { OrgLogo } from '../../components/common/OrgLogo';
 import { resolveSourceLogo } from '../../kit/sourceLogo';
 import { sourceLogoInk } from './sourceLogoInk';
 import { MarketWeekendPace } from './MarketWeekendPace';
-import { Text } from '../../kit';
+import { plural, Text } from '../../kit';
 import {
   bidDelay, christmas, clock, comparisonGap, dateLabel, decodeWeekend, movement, inFilter, lotFilters, isWeek, latestSunday, previewBoard, houses, hasPosts, type House,
   lotName, lotNote, number, rangeLabel, shareReading, shift, through, throughHour, usd, type Lens, type Lot, type Period, type Side, type Story, type Total,
@@ -49,14 +49,14 @@ function explainMeasure(which: Measure, row: Total) {
   if (which === 'lots') return 'Public vehicle auctions with a model year and a known close. A vehicle can appear in separate auctions.';
   if ('bids' in row) {
     if (which === 'people') return 'Each linked account counts once across the group. One bidder can bid on several vehicles.';
-    if (which === 'activeShare') return number(row.active) + ' of ' + number(row.lots) + ' vehicles drew at least one recorded bid.';
-    return number(row.bids) + ' distinct bids on ' + number(row.active) + ' vehicles. Nuke uses the time each bid was posted.';
+    if (which === 'activeShare') return number(row.active) + ' of ' + plural(row.lots,'vehicle') + ' drew at least one recorded bid.';
+    return plural(row.bids,'distinct bid') + ' on ' + plural(row.active,'vehicle') + '. Nuke uses the time each bid was posted.';
   }
-  return which === 'sold' ? number(row.sold) + ' sales out of ' + number(row.known) + ' known results. Later deals can count.'
-    : (row.volume == null ? 'No confirmed USD amounts' : usd(row.volume) + ' in winning bids confirmed in USD') + ' for ' + number(row.priced) + ' of ' + number(row.sold) + (row.sold === 1 ? ' sale.' : ' sales.') + ' Fees excluded.';
+  return which === 'sold' ? plural(row.sold,'sale') + ' out of ' + plural(row.known,'known result') + '. Later deals can count.'
+    : (row.volume == null ? 'No confirmed USD amounts' : usd(row.volume) + ' in winning bids confirmed in USD') + ' for ' + number(row.priced) + ' of ' + plural(row.sold,'sale') + '. Fees excluded.';
 }
 
-const compactUSD = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:1});
+const compactUSD = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',minimumFractionDigits:0,maximumFractionDigits:1});
 
 function showAuctions() {
   requestAnimationFrame(() => {
@@ -145,7 +145,7 @@ function LeadComparison({ story, periods, rows, hour, change, gap }: {
       const day = rangeLabel(p,story.view);
       const measured = format(values[i]);
       const basis = 'sold' in row ? number(row.sold) + ' of ' + number(row.known) :
-        number(row.bids) + ' bids / ' + number(row.lots) + ' vehicles';
+        plural(row.bids,'bid') + ' / ' + plural(row.lots,'vehicle');
       return <button key={p.key} type="button" className="mw-observation"
         aria-label={'Show auctions for ' + day + ', ' + title + ' ' + measured + ', ' + basis} onClick={() => open(p.key,48)}>
         <Text role="label">{day}</Text>
@@ -162,10 +162,10 @@ function countSummary(current?: Total, reference?: Total) {
   if (!current || !reference) return 'Recorded counts';
   const changes = reference.changes;
   const delta = (n: Scalar) => n == null ? '' : ' (' + movement(n) + ')';
-  return 'bids' in current ? number(current.bids) + (current.bids === 1 ? ' bid' : ' bids') + delta(changes?.bids)
-    + ' on ' + number(current.lots) + (current.lots === 1 ? ' vehicle' : ' vehicles') + delta(changes?.lots)
+  return 'bids' in current ? plural(current.bids,'bid') + delta(changes?.bids)
+    + ' on ' + plural(current.lots,'vehicle') + delta(changes?.lots)
     : current.volume == null ? number(current.sold) + ' sold · No confirmed USD prices' : compactUSD.format(current.volume) + ' · USD confirmed for ' +
-      number(current.priced) + ' of ' + number(current.sold) + (current.sold === 1 ? ' sale' : ' sales');
+      number(current.priced) + ' of ' + plural(current.sold,'sale');
 }
 
 function Comparison({ left, right, story, periods, inspect, change, gap }: {
@@ -200,7 +200,7 @@ function Comparison({ left, right, story, periods, inspect, change, gap }: {
     </div>
     {fields.map(f => <Metric {...f} key={f.field} pair={pair} inspect={inspect} lens={lens} comparable={!gap}
       choose={(side,field,show) => change({side,show,lot:null,inspect:field ? field + '-' + side : null})} />)}
-    {u && <Text role="caption">{rangeLabel(periods[1],lens)} · USD confirmed for {number(u.priced)} of {number(u.sold)} {u.sold === 1 ? 'sale' : 'sales'}.</Text>}
+    {u && <Text role="caption">{rangeLabel(periods[1],lens)} · USD confirmed for {number(u.priced)} of {plural(u.sold,'sale')}.</Text>}
     {lens === 'bids' && <Text role="caption">Only linked bidder accounts count.</Text>}
     {(!left || !right) && <Text role="caption">A dash means no eligible records.</Text>}
   </details>;
@@ -217,7 +217,7 @@ function Method({ story, left, right }: { story: Story; left?: Total; right?: To
       <Text role="body" as="p">Nuke counts distinct bids by posting time. A log can include earlier bids.
         Linked accounts count once across vehicles. One account may represent several people.</Text>
       {[right,left].map(row => row && 'logged' in row && <Text role="body" as="p" key={row.key}>
-        {rangeLabel(story.periods.find(p => p.key === row.key)!,'bids')} · Bid logs for {number(row.logged)} of {number(row.lots)} vehicles.
+        {rangeLabel(story.periods.find(p => p.key === row.key)!,'bids')} · Bid logs for {number(row.logged)} of {plural(row.lots,'vehicle')}.
         {' '}{number(row.late)} {row.late === 1 ? 'bid reached' : 'bids reached'} Nuke after the cutoff.
         {row.unidentified > 0 && ' Some posts have no linked account.'}
       </Text>)}
@@ -264,7 +264,7 @@ function Details({ lot, cut, hasWindow, hour }: { lot: Lot; cut: number; hasWind
       ? 'Recorded close · ' + dateLabel(lot.closeDay,true)
       : 'Close ' + clock(lot.ends,true) + ' Pacific'}</Text>
     {'ticks' in lot ? <>
-      {hour === 48 && hasWindow && lot.logged && <Text role="body">{number(lot.people)} bidder {lot.people === 1 ? 'account' : 'accounts'}</Text>}
+      {hour === 48 && hasWindow && lot.logged && <Text role="body">{plural(lot.people,'bidder account')}</Text>}
       {lot.ticks.length ? <Text role="body">First bid in window {clock(lot.ticks[0])}.
         {lot.ticks.length > 1 && ' Last bid ' + clock(lot.ticks[lot.ticks.length-1]) + '.'}</Text> : <>
         {lot.before && <Text role="body">Earlier bid · {clock(lot.before)}</Text>}
@@ -317,10 +317,10 @@ function Auctions({ lots, period, lens, total, selected, change, hasWindow, filt
       </label>}
     </div>
     {hour < 48 && point ? <div className="mw-between mw-through">
-      <Text role="body">{number(point[0])} {point[0] === 1 ? 'bid' : 'bids'} through {clock(period.cut - (48-hour)*3600)} Pacific</Text>
+      <Text role="body">{plural(point[0],'bid')} through {clock(period.cut - (48-hour)*3600)} Pacific</Text>
       <button type="button" onClick={() => change({hour:null,lot:null})}><Text role="label">All 48 hours</Text></button>
     </div> : total && <Text role="caption">{'active' in total
-      ? hasWindow && total.logged ? number(total.active) + ' of ' + number(total.lots) + ' vehicles drew recorded bids. Each mark is one bid, from Friday to Sunday.'
+      ? hasWindow && total.logged ? number(total.active) + ' of ' + plural(total.lots,'vehicle') + ' drew recorded bids. Each mark is one bid, from Friday to Sunday.'
         : 'No timed bid records for this selection.'
       : number(total.sold) + ' sold · ' + number(total.unsold) + ' unsold · ' + number(total.unknown) + ' unknown'}</Text>}
     {!rows.length && <Text role="body">{hour < 48 ? 'No recorded bids by this hour.' : 'No eligible auctions for this selection.'}</Text>}
@@ -439,7 +439,7 @@ function selection(story: Story, params: URLSearchParams, against: 'prior' | 'ye
   const point = selected && 'hours' in selected && selected.hours?.[hour];
   const stamp = hour < 48 ? 'Through ' + clock(period.cut - (48-hour)*3600) + ' Pacific' : rangeLabel(period,story.view);
   const text = lot ? [lotName(lot),stamp,timed ? lotNote(lot) : 'No timed data this weekend'].join(' · ')
-    : hour < 48 && point ? stamp + ' · ' + number(point[0]) + (point[0] === 1 ? ' recorded bid' : ' recorded bids')
+    : hour < 48 && point ? stamp + ' · ' + plural(point[0],'recorded bid')
     : [make,shareReading(story,left,right)].filter(Boolean).join(' · ');
   return {title,text,url:link.href};
 }
