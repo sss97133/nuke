@@ -39,7 +39,7 @@ struct MarketWeekendView: View {
     @State private var failed = false
     @State private var retry = 0
     @State private var make: String?
-    @State private var against = Story.Side.prior
+    private var against: Story.Side { request.against }
     @State private var side = Story.Side.current
     @State private var selected: UUID?
     @State private var filter: Story.Filter?
@@ -95,7 +95,7 @@ struct MarketWeekendView: View {
                 }.accessibilityIdentifier("weekend.house")
             }
             ToolbarItem(placement: .topBarTrailing) {
-                if let url = Story.link(request, make: make, against: against, side: side, event: selected, filter: filter) {
+                if let url = Story.link(request, make: make, side: side, event: selected, filter: filter) {
                     let issuer = make.map { $0 + " · " + request.p_source.short } ?? request.p_source.name
                     let title = Text(issuer + " · " + Story.day(request.p_sunday, "MMM d, yyyy") + " · Nuke")
                     ShareLink(item: url, subject: title, message: shareMessage,
@@ -111,7 +111,7 @@ struct MarketWeekendView: View {
                   read?.sunday != sunday || read?.source != source else { return }
             if let brief = try? await Story.Preview.fetch(sunday, source), !Task.isCancelled { preview = brief }
         }
-        .task(id: request.p_sunday + request.p_view.rawValue + request.p_source.rawValue + String(retry)) {
+        .task(id: request.p_sunday + request.wireView + request.p_source.rawValue + String(retry)) {
             let query = request
             if read?.matches(query) == true { return }
             failed = false
@@ -132,7 +132,6 @@ struct MarketWeekendView: View {
         }
         .onChange(of: request) { reset() }
         .onChange(of: make) { reset() }
-        .onChange(of: against) { reset() }
         .onChange(of: request.p_source) { make = nil }
         .accessibilityIdentifier("weekend.story")
     }
@@ -193,7 +192,12 @@ struct MarketWeekendView: View {
                 ForEach(Story.Lens.allCases, id: \.self) { Text($0.name).tag($0) }
             }
             .pickerStyle(.segmented)
-            .onChange(of: request.p_view) { if request.p_view == .bids { against = .prior } }
+            if request.p_view == .sales {
+                Picker("Compare sales with", selection: $request.reference) {
+                    Text("Prior week").tag(Story.Side.prior)
+                    Text("Year earlier").tag(Story.Side.year)
+                }.pickerStyle(.segmented)
+            }
         }
     }
 
@@ -229,12 +233,6 @@ struct MarketWeekendView: View {
                             .font(.subheadline.weight(.semibold)).frame(minHeight: NukeSize.minTap)
                     }
                 }
-            }
-            if read.view == .sales {
-                Picker("Compare sales with", selection: $against) {
-                    Text("Prior week").tag(Story.Side.prior)
-                    Text("Year earlier").tag(Story.Side.year)
-                }.pickerStyle(.segmented)
             }
         }
     }
@@ -293,7 +291,7 @@ struct MarketWeekendView: View {
                 .accessibilityHint("Show this period’s auctions")
                 .accessibilityIdentifier("weekend.chart." + p.key.rawValue)
             }
-            Text(sales ? "Of vehicles with a recorded outcome. Choose a date to see its auctions." :
+            Text(sales ? read.saleBasis(make: make) + " Choose a date to see its auctions." :
                 "48 hours per weekend · Monday–Thursday closings. Choose a date to see its auctions.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -306,7 +304,8 @@ struct MarketWeekendView: View {
            let current = read.periods.first(where: { $0.key == .current }) {
             VStack(alignment: .leading, spacing: NukeSpace.md) {
                 if read.view == .bids {
-                    Text("48 hours ending Sunday at 10:15 AM Pacific. Vehicles due to close Monday through Thursday.")
+                    Text(make == nil ? "48 hours ending Sunday at 10:15 AM Pacific. Vehicles due to close Monday through Thursday." :
+                            "Both windows end Sunday at 10:15 AM Pacific.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     Text("Recorded results by closing week, Pacific time. Later deals can count as sold.")
@@ -526,8 +525,8 @@ struct MarketWeekendView: View {
                     Text("Two weekends can’t establish a seasonal pattern. See how sales compared on the same dates last year.")
                         .font(.subheadline)
                     Button {
-                        against = .year
                         request.p_view = .sales
+                        request.reference = .year
                     } label: {
                         HStack {
                             Text("Compare sales a year apart")
@@ -606,7 +605,7 @@ struct MarketWeekendView: View {
                 } else {
                     if let prior = lot.before { Text("Earlier bid · " + Story.stamp(prior)) }
                     if let after = lot.after {
-                        Text("The next bid came \(Int((after - period.cut) / 60)) minutes after the cutoff.")
+                        Text("The next bid came \(Story.bidDelay(after - period.cut)) after the cutoff.")
                     }
                 }
                 if let late = lot.late, late > 0 { Text("Recorded after cutoff · \(late)") }

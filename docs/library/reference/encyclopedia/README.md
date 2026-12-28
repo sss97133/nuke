@@ -375,8 +375,10 @@ Sharing preserves the selection. Later receipts and corrections can change the r
   covers only confirmed USD winning bids. Each period shows how many sales have those amounts.
   The result reflects later deals recorded by Nuke and the mix of vehicles in each group.
 
-The [reader](../../../../supabase/migrations/20261228120000_market_weekend_read.sql) checks
+The [reader](../../../../supabase/migrations/20261228135431_batch_market_weekend_read.sql) checks
 caller visibility and calculates both sides, including the percentage and point changes.
+The web and iPhone sales views request the current week and one reference week together
+using `sales_prior` or `sales_year`. Both clients check that the returned weeks match the selection.
 The [Market contract](../../../market/MARKET_MEASUREMENT_UI_CONTRACT.md) describes the
 evidence required for a measure.
 

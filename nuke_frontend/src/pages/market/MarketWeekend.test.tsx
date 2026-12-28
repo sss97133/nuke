@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import MarketWeekend from './MarketWeekend';
 import {
-  decodeWeekend, movement, inFilter, intro, isWeek, latestSunday, lotFilters, lotNote, periodLabel, previewBoard,
+  bidDelay, decodeWeekend, movement, inFilter, intro, isWeek, latestSunday, lotFilters, lotNote, periodLabel, previewBoard,
 } from './weekendComparison';
 import fixture from './__fixtures__/weekend-contract.json';
 
@@ -14,7 +14,26 @@ const rpc = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/supabase', () => ({ supabase: { rpc } }));
 const sunday = fixture.bids.sunday;
 const bids = () => decodeWeekend(fixture.bids, sunday, 'bids', 'bat');
-const sales = () => decodeWeekend(fixture.sales, sunday, 'sales', 'bat');
+const salePair = (against: 'year' | 'prior') => {
+  const selected = (row: { key: string }) => row.key === 'current' || row.key === against;
+  const { periods, lots, totals } = fixture.sales;
+  return structuredClone({ ...fixture.sales, periods: periods.filter(selected), lots: lots.filter(selected), totals: totals.filter(selected) });
+};
+const sales = (against: 'year' | 'prior') => decodeWeekend(salePair(against), sunday, 'sales', 'bat', against);
+
+it('reads only the selected closing weeks and rejects a different pair or an extra period', () => {
+  expect(sales('prior').periods.map(p => p.key)).toEqual(['prior','current']);
+  expect(sales('year').periods.map(p => p.key)).toEqual(['year','current']);
+  expect(() => decodeWeekend(salePair('prior'),sunday,'sales','bat','year')).toThrow();
+  expect(() => decodeWeekend(fixture.sales,sunday,'sales','bat','prior')).toThrow();
+  const mixed = salePair('year');
+  mixed.lots.push(fixture.sales.lots.find(row => row.key === 'prior')!);
+  expect(() => decodeWeekend(mixed,sunday,'sales','bat','year')).toThrow();
+});
+
+it('distinguishes a bid seconds after the cutoff from one on the following day', () => {
+  expect([3,101,2820,3600,85982].map(bidDelay)).toEqual(['less than a minute','1 minute','47 minutes','1 hour','23h 53m']);
+});
 
 it('observes both Pacific clock changes and rejects incomplete calendar dates', () => {
   expect(latestSunday(new Date('2024-03-10T17:14:59Z'))).toBe('2024-03-03');
@@ -40,9 +59,9 @@ it('keeps quiet auctions distinct from absent logs, and a missing snapshot disti
   expect(lotFilters(after,false)).toEqual([]);
   expect(intro(story,before,after)[0]).toBe('Open lots fell 50% in two weeks.');
   expect(intro({...story,totals:[]} as typeof story,undefined,undefined)[0]).toBe('Bidding coverage is incomplete.');
-  const outcomes = sales();
+  const outcomes = sales('year');
   expect(periodLabel(outcomes.periods[0],'sales')).toBe('Dec 22–28, 2023');
-  expect(lotFilters(outcomes.totals[2],true).map(f => f.id)).toEqual(['sold','priced','unsold','unknown']);
+  expect(lotFilters(outcomes.totals[1],true).map(f => f.id)).toEqual(['sold','priced','unsold','unknown']);
 });
 
 it('refuses different scopes, repeated episodes, missing totals, wrong clocks and invalid money', () => {
@@ -61,11 +80,11 @@ it('refuses different scopes, repeated episodes, missing totals, wrong clocks an
   check(r => { r.totals[0].perLot = 1.5; });
   expect(() => decodeWeekend(fixture.bids,sunday,'bids','cars_and_bids')).toThrow();
   expect(() => previewBoard({...fixture.bids,view:'board'},'2024-12-22','bat')).toThrow();
-  const raw = structuredClone(fixture.sales);
+  const raw = salePair('prior');
   raw.lots[1].usd = 5000;
   expect(() => decodeWeekend(raw,sunday,'sales','bat')).toThrow();
-  const unresolved = structuredClone(fixture.sales);
-  unresolved.totals[2].sellThrough = 33;
+  const unresolved = salePair('prior');
+  unresolved.totals[1].sellThrough = 33;
   expect(() => decodeWeekend(unresolved,sunday,'sales','bat')).toThrow();
 });
 
@@ -95,7 +114,8 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   client = new QueryClient();
-  for (const story of [bids(), sales()]) client.setQueryData(['market_weekend_read',sunday,'bat',story.view],story);
+  client.setQueryData(['market_weekend_read',sunday,'bat','bids'],bids());
+  for (const ref of ['prior','year'] as const) client.setQueryData(['market_weekend_read',sunday,'bat','sales_' + ref],sales(ref));
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -108,7 +128,8 @@ afterEach(() => {
 it('drills to a specific Nuke vehicle and source auction, then changes the date and measure', () => {
   open();
   click('Ferrari');
-  expect(host.querySelector('h1')?.textContent).toBe('3 Ferraris, then 2. 2 bids both weekends.');
+  expect(host.querySelector('h1')?.textContent).toBe('Ferrari drew 2 bids each weekend.');
+  expect(host.textContent).toContain('Listings fell from 3 to 2.');
   click('Bids · Dec 29 · 2');
   expect(params().get('show')).toBe('active');
   expect(host.querySelector('.mw-explanation')?.textContent).toContain('Nuke uses the time each bid was posted.');
@@ -132,6 +153,8 @@ it('drills to a specific Nuke vehicle and source auction, then changes the date 
   click('Year earlier');
   expect(host.textContent).toContain('Dec 22–28, 2023');
   expect(host.textContent).toContain('50.0%');
+  expect(host.textContent).toContain('1 of 2 sold, compared with 1 of 1 a year earlier.');
+  expect(host.textContent).toContain('Excludes 1 unknown result from Dec 22–28.');
   click('USD sales · Dec 22–28 · $10,000');
   expect(params().get('show')).toBe('priced');
   expect(host.querySelector('.mw-row')?.textContent).toContain('Sold · $10,000');
@@ -139,6 +162,24 @@ it('drills to a specific Nuke vehicle and source auction, then changes the date 
   expect(host.querySelector('.mw-row')?.textContent).toContain('Result unknown');
   expect(host.querySelector('.mw-row')?.textContent).not.toContain('$');
   expect(rpc).not.toHaveBeenCalled();
+});
+
+it('asks for the selected pair and cancels a slow year comparison without relabeling the cached week', () => {
+  client.removeQueries({queryKey:['market_weekend_read',sunday,'bat','sales_year']});
+  const abortSignal = vi.fn((signal: AbortSignal) => new Promise<never>((_,reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), {once:true});
+  }));
+  rpc.mockReturnValue({abortSignal});
+  open('&measure=sales');
+  expect(host.textContent).toContain('1 of 1 the week before.');
+  click('Year earlier');
+  expect(rpc).toHaveBeenCalledExactlyOnceWith('market_weekend_read',{p_source:'bat',p_sunday:sunday,p_view:'sales_year'});
+  expect(host.textContent).toContain('Reading the two weeks');
+  expect(host.querySelector('h1')).toBeNull();
+  click('Prior week');
+  expect(abortSignal.mock.calls[0][0].aborted).toBe(true);
+  expect(host.textContent).toContain('1 of 1 the week before.');
+  expect(host.textContent).not.toContain('a year earlier.');
 });
 
 it('answers the seasonal question with year-ago outcomes without carrying over the bid filters', () => {

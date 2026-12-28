@@ -278,7 +278,7 @@ Updated: 2026-03-27
 
 ### Auction System
 
-- [Weekend comparison definitions](../encyclopedia/README.md#weekend-auction-comparisons) and the [SQL reader](../../../../supabase/migrations/20261228120000_market_weekend_read.sql) with its [database contract](../../../../supabase/sql/test_market_weekend_read.sql)
+- [Weekend comparison definitions](../encyclopedia/README.md#weekend-auction-comparisons) and the [SQL reader](../../../../supabase/migrations/20261228135431_batch_market_weekend_read.sql) with its [database contract](../../../../supabase/sql/test_market_weekend_read.sql)
 - [Web Market](../../../../nuke_frontend/src/pages/market/MarketWeekend.tsx) and [iPhone Explore](../../../../apps/nuke-capture-ios/Sources/NukeCapture/MarketWeekendView.swift) use the same [comparison test cases](../../../../nuke_frontend/src/pages/market/__fixtures__/weekend-contract.json).
 - **Sync live auctions**: `supabase/functions/sync-live-auctions/index.ts` (active cron)
 - **Score live auctions**: `supabase/functions/score-live-auctions/index.ts` (active cron)

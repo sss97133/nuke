@@ -182,7 +182,8 @@ struct MarketWeekend: Decodable {
     let lots: [Lot]
 
     func matches(_ request: Request) -> Bool {
-        source == request.p_source && view == request.p_view && sunday == request.p_sunday
+        source == request.p_source && view == request.p_view && sunday == request.p_sunday &&
+            periods.count == 2 && Set(periods.map(\.key)) == request.sides
     }
 
     func total(_ side: Side, make: String?) -> Total? {
@@ -210,6 +211,15 @@ struct MarketWeekend: Decodable {
         return movement(board.last?.change)
     }
 
+    func saleBasis(make: String?) -> String {
+        let excluded = periods.compactMap { period -> String? in
+            guard let count = total(period.key, make: make)?.unknown, count > 0 else { return nil }
+            let noun = count == 1 ? "unknown result" : "unknown results"
+            return "\(count.formatted()) \(noun) from \(period.label(.sales))"
+        }
+        return excluded.isEmpty ? "Of vehicles with a recorded outcome." : "Excludes " + excluded.joined(separator: " and ") + "."
+    }
+
     func headline(make: String?, against: Side) -> String {
         if !hasPosts(.current) || !hasPosts(against) { return "Bidding coverage is incomplete." }
         guard let a = total(against, make: make), let b = total(.current, make: make) else {
@@ -228,10 +238,9 @@ struct MarketWeekend: Decodable {
             return "Open lots fell \(change.dropFirst()) in two weeks."
         }
         if let n = b.bids, n > 0, n == a.bids, b.lots < a.lots {
-            if make == "Ferrari" && b.lots > 1 {
-                return "\(a.lots.formatted()) Ferraris, then \(b.lots.formatted()). \(n.formatted()) bids both weekends."
-            }
-            return "\(n.formatted()) bids again, spread across fewer vehicles."
+            let bids = n.formatted() + (n == 1 ? " bid" : " bids")
+            if let make { return "\(make) drew \(bids) each weekend." }
+            return "\(bids) again, spread across fewer vehicles."
         }
         if let left = a.perLot, let right = b.perLot, b.lots < a.lots {
             if right > left { return "Fewer vehicles. More bids per vehicle." }
@@ -250,9 +259,15 @@ struct MarketWeekend: Decodable {
         guard let a = total(against, make: make), let b = total(.current, make: make) else { return nil }
         if view == .sales {
             guard let sold = b.sold, let known = b.known, known > 0 else { return nil }
-            let results = known == 1
-                ? (sold == 1 ? "The one vehicle with a known outcome sold." : "The one vehicle with a known outcome missed reserve.")
-                : "\(sold.formatted()) of \(known.formatted()) vehicles with a known outcome sold."
+            let results: String
+            if let previous = a.sold, let outcomes = a.known, outcomes > 0 {
+                let when = against == .year ? "a year earlier" : "the week before"
+                results = "\(sold.formatted()) of \(known.formatted()) sold, compared with \(previous.formatted()) of \(outcomes.formatted()) \(when)."
+            } else if known == 1 {
+                results = sold == 1 ? "The one vehicle with a known outcome sold." : "The one vehicle with a known outcome missed reserve."
+            } else {
+                results = "\(sold.formatted()) of \(known.formatted()) vehicles with a known outcome sold."
+            }
             guard let priced = b.priced, priced > 0, let volume = b.volume else { return results }
             let money = volume >= 1_000_000
                 ? "$" + (volume / 1_000_000).formatted(.number.precision(.fractionLength(1))) + "M"
@@ -264,11 +279,20 @@ struct MarketWeekend: Decodable {
         if make == nil, let supply = Self.movement(a.changes?.lots), supply.hasPrefix("-"),
            let bids = Self.movement(a.changes?.bids), bids.hasPrefix("-"),
            let perLot = Self.movement(a.changes?.perLot), perLot.hasPrefix("+") {
-            return "Bidding held up better than supply. For Monday–Thursday closings, weekend bids fell \(bids.dropFirst()) on \(supply.dropFirst()) fewer vehicles. That’s \(perLot.dropFirst()) more bids per vehicle than the weekend before."
+            let opening: String
+            if b.unidentified == 0, later > 1, let count = b.bids {
+                opening = "For Monday–Thursday closings, \(later.formatted()) accounts placed \(count.formatted()) bids in 48 hours. That’s "
+            } else {
+                opening = "For Monday–Thursday closings, there were "
+            }
+            return opening + "\(bids.dropFirst()) fewer bids on \(supply.dropFirst()) fewer vehicles than the prior weekend. Bids per vehicle rose \(perLot.dropFirst())."
         }
         let accounts = a.unidentified == 0 && b.unidentified == 0
             ? "Bidding accounts went from \(earlier.formatted()) to \(later.formatted())."
             : "Nuke could identify \(earlier.formatted()) and \(later.formatted()) bidding accounts. Some posts were unlinked."
+        if make != nil, let n = b.bids, n > 0, n == a.bids, b.lots < a.lots {
+            return "Listings fell from \(a.lots.formatted()) to \(b.lots.formatted()). " + accounts
+        }
         if make == nil, Self.boardChange(board)?.hasPrefix("-") == true,
            let change = Self.movement(a.changes?.perLot), change != "0%" {
             let verb = change.hasPrefix("-") ? "fell" : "rose"
@@ -308,23 +332,42 @@ struct MarketWeekend: Decodable {
         guard let base = f.date(from: iso), let t = calendar.date(byAdding: .day, value: weeks * 7, to: base) else { return nil }
         return f.string(from: t)
     }
+    static func bidDelay(_ seconds: TimeInterval) -> String {
+        if seconds < 60 { return "less than a minute" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return minutes == 1 ? "1 minute" : "\(minutes) minutes" }
+        let hours = minutes / 60
+        if minutes % 60 == 0 { return hours == 1 ? "1 hour" : "\(hours) hours" }
+        return "\(hours)h \(minutes % 60)m"
+    }
     static func cash(_ amount: Double) -> String {
         amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")).precision(.fractionLength(0)))
     }
 
     struct Request: Hashable, Encodable {
         var p_sunday = MarketWeekend.christmas
-        var p_view = Lens.bids
+        var p_view = Lens.bids {
+            didSet { if p_view == .bids { reference = .prior } }
+        }
         var p_source = House.bat
+        var reference = Side.prior
+
+        var against: Side { p_view == .sales && reference == .year ? .year : .prior }
+        var sides: Set<Side> { [against, .current] }
+        var wireView: String { p_view == .sales ? "sales_" + against.rawValue : "bids" }
+
+        func encode(to encoder: Encoder) throws {
+            try ["p_sunday": p_sunday, "p_source": p_source.rawValue, "p_view": wireView].encode(to: encoder)
+        }
     }
     // A selected auction travels with the issue. Opening a share does not depend on device time.
-    static func link(_ request: Request, make: String?, against: Side, side: Side, event: UUID?, filter: Filter? = nil) -> URL? {
+    static func link(_ request: Request, make: String?, side: Side, event: UUID?, filter: Filter? = nil) -> URL? {
         var link = URLComponents(string: "https://nuke.ag/")
         var query = [URLQueryItem(name: "tab", value: "market"), .init(name: "view", value: "weekend"),
                      .init(name: "week", value: request.p_sunday), .init(name: "measure", value: request.p_view.rawValue)]
         if request.p_source != .bat { query.append(.init(name: "house", value: request.p_source.rawValue)) }
         if let make { query.append(.init(name: "brand", value: make)) }
-        if against == .year { query.append(.init(name: "compare", value: "year")) }
+        if request.against == .year { query.append(.init(name: "compare", value: "year")) }
         if side != .current { query.append(.init(name: "side", value: side.rawValue)) }
         if let filter { query.append(.init(name: "show", value: filter.rawValue)) }
         if let event { query.append(.init(name: "lot", value: event.uuidString.lowercased())) }
@@ -333,8 +376,8 @@ struct MarketWeekend: Decodable {
     }
     static func decode(_ data: Data, for request: Request) throws -> MarketWeekend {
         let story = try JSONDecoder().decode(Self.self, from: data)
-        let sides: Set<Side> = request.p_view == .bids ? [.prior, .current] : [.year, .prior, .current]
-        guard story.sunday == request.p_sunday, story.view == request.p_view, story.source == request.p_source,
+        let sides = request.sides
+        guard story.matches(request),
               story.lots.allSatisfy({ lot in
                   guard lot.source?.host == story.source.host, sides.contains(lot.key) else { return false }
                   guard let image = lot.image else { return true }
@@ -343,7 +386,6 @@ struct MarketWeekend: Decodable {
                   return host == story.source.host || host.hasSuffix("." + story.source.host)
               }),
               story.board.count == 3, story.board.last?.day == story.sunday,
-              Set(story.periods.map(\.key)) == sides, story.periods.count == sides.count,
               Set(story.lots.map(\.id)).count == story.lots.count else { throw URLError(.cannotParseResponse) }
         for period in story.periods {
             let cars = story.lots.filter { $0.key == period.key }

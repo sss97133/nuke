@@ -49,9 +49,9 @@ export type Lot = Story['lots'][number];
 export type Total = Story['totals'][number];
 export type Period = Story['periods'][number];
 
-export function decodeWeekend(raw: unknown, sunday: string, view: Lens, source: House): Story {
+export function decodeWeekend(raw: unknown, sunday: string, view: Lens, source: House, against: 'prior' | 'year' = 'prior'): Story {
   const read = story.parse(raw);
-  const keys: Side[] = view === 'sales' ? ['year','prior','current'] : ['prior','current'];
+  const keys: Side[] = [view === 'sales' ? against : 'prior','current'];
   const periods = new Map(read.periods.map(p => [p.key, p]));
   const fail = () => { throw new Error('The market comparison is incomplete.'); };
   if (read.source !== source || read.sunday !== sunday || read.view !== view || read.board[2].day !== sunday ||
@@ -140,6 +140,15 @@ export function periodLabel(p: Period, lens: Lens) {
 
 export const number = (n: number) => n.toLocaleString('en-US');
 export const usd = (n: number) => '$' + n.toLocaleString('en-US',{maximumFractionDigits: 0});
+export function bidDelay(seconds: number) {
+  if (seconds < 60) return 'less than a minute';
+  const minutes = Math.floor(seconds/60);
+  if (minutes < 60) return minutes === 1 ? '1 minute' : minutes + ' minutes';
+  const hours = Math.floor(minutes/60);
+  if (!(minutes % 60)) return hours === 1 ? '1 hour' : hours + ' hours';
+  return hours + 'h ' + (minutes % 60) + 'm';
+}
+
 export const lotName = (l: Lot) => [l.year,l.make,l.model].filter(Boolean).join(' ');
 export const lotNote = (l: Lot) => 'ticks' in l
   ? !l.logged ? 'Bid log unavailable' : l.ticks.length ? number(l.ticks.length) + (l.ticks.length === 1 ? ' bid' : ' bids') : 'No bids recorded in 48h'
@@ -160,7 +169,10 @@ export function headline(a?: Total,b?: Total) {
     return b.sellThrough > a.sellThrough ? 'A larger share sold.' : b.sellThrough < a.sellThrough ? 'A smaller share sold.' : 'The same share sold.';
   }
   if ('bids' in a && 'bids' in b) {
-    if (b.bids > 0 && b.bids === a.bids && b.lots < a.lots) return number(b.bids) + ' bids again, spread across fewer vehicles.';
+    if (b.bids > 0 && b.bids === a.bids && b.lots < a.lots) {
+      const bids = number(b.bids) + (b.bids === 1 ? ' bid' : ' bids');
+      return b.make ? b.make + ' drew ' + bids + ' each weekend.' : bids + ' again, spread across fewer vehicles.';
+    }
     if (b.lots < a.lots && b.perLot !== a.perLot) return b.perLot > a.perLot
       ? 'Fewer vehicles. More bids per vehicle.' : 'Fewer vehicles and less bidding per vehicle.';
     if (!a.unidentified && !b.unidentified && b.people !== a.people) return b.people > a.people ? 'More accounts joined the bidding.' : 'Fewer accounts placed bids.';
@@ -177,8 +189,11 @@ export function intro(story: Story, a?: Total, b?: Total): [string, string | nul
   if (!a || !b) return [title,null];
   if ('sold' in a && 'sold' in b) {
     if (!b.known) return [title, null];
-    const results = b.known === 1 ? (b.sold ? 'The one vehicle with a known outcome sold.' : 'The one vehicle with a known outcome missed reserve.')
-      : number(b.sold) + ' of ' + number(b.known) + ' vehicles with a known outcome sold.';
+    const when = a.key === 'year' ? 'a year earlier' : 'the week before';
+    const results = a.known
+      ? number(b.sold) + ' of ' + number(b.known) + ' sold, compared with ' + number(a.sold) + ' of ' + number(a.known) + ' ' + when + '.'
+      : b.known === 1 ? (b.sold ? 'The one vehicle with a known outcome sold.' : 'The one vehicle with a known outcome missed reserve.')
+        : number(b.sold) + ' of ' + number(b.known) + ' vehicles with a known outcome sold.';
     if (!b.priced || b.volume == null) return [title, results];
     const money = b.volume >= 1_000_000 ? '$' + (b.volume/1_000_000).toFixed(1) + 'M' : usd(b.volume);
     return [title, results + ' Winning bids totaled ' + money + ' across ' +
@@ -195,11 +210,13 @@ export function intro(story: Story, a?: Total, b?: Total): [string, string | nul
     : 'Bidding accounts went from ' + number(a.people) + ' to ' + number(b.people) + '.';
   const supply = movement(a.changes?.lots), bids = movement(a.changes?.bids);
   if (!b.make && supply?.startsWith('-') && bids?.startsWith('-') && per?.startsWith('+')) {
-    return [scope, 'Bidding held up better than supply. For Monday–Thursday closings, weekend bids fell ' +
-      bids.slice(1) + ' on ' + supply.slice(1) + ' fewer vehicles. That’s ' + per.slice(1) + ' more bids per vehicle than the weekend before.'];
+    const opening = !b.unidentified && b.people > 1
+      ? 'For Monday–Thursday closings, ' + number(b.people) + ' accounts placed ' + number(b.bids) + ' bids in 48 hours. That’s '
+      : 'For Monday–Thursday closings, there were ';
+    return [scope, opening + bids.slice(1) + ' fewer bids on ' + supply.slice(1) + ' fewer vehicles than the prior weekend. Bids per vehicle rose ' + per.slice(1) + '.'];
   }
-  if (b.make === 'Ferrari' && a.lots > b.lots && b.lots > 1 && a.bids === b.bids && b.bids > 0) {
-    return [number(a.lots) + ' Ferraris, then ' + number(b.lots) + '. ' + number(b.bids) + ' bids both weekends.', accounts];
+  if (b.make && a.lots > b.lots && a.bids === b.bids && b.bids > 0) {
+    return [title, 'Listings fell from ' + number(a.lots) + ' to ' + number(b.lots) + '. ' + accounts];
   }
   return [scope, (traffic && scope !== title ? traffic + ' for Monday–Thursday closings. ' : '') + accounts];
 }

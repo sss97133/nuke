@@ -8,7 +8,7 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
 import { Text } from '../../kit';
 import {
-  christmas, clock, dateLabel, decodeWeekend, movement, intro, inFilter, lotFilters, isWeek, latestSunday, previewBoard, houses, hasPosts, type House,
+  bidDelay, christmas, clock, dateLabel, decodeWeekend, movement, intro, inFilter, lotFilters, isWeek, latestSunday, previewBoard, houses, hasPosts, type House,
   lotName, lotNote, number, periodLabel, shift, usd, type Lens, type Lot, type Period, type Side, type Story, type Total,
 } from './weekendComparison';
 import './MarketWeekend.css';
@@ -107,6 +107,9 @@ function LeadComparison({ story, periods, rows, side, select }: {
   const scale = sales ? 100 : Math.max(...values.map(v => v ?? 0));
   const diff = rows[0]?.changes;
   const title = sales ? 'Share sold' : 'Bids per vehicle';
+  const excluded = rows.flatMap((row,i) => row && 'unknown' in row && row.unknown
+    ? [number(row.unknown) + (row.unknown === 1 ? ' unknown result' : ' unknown results') + ' from ' + periodLabel(periods[i],'sales')] : []);
+  const basis = excluded.length ? 'Excludes ' + excluded.join(' and ') + '.' : 'Of vehicles with a recorded outcome.';
   return <section className="mw-board mw-feature" aria-label={title}>
     <div className="mw-between">
       <Text role="measure" as="h2">{title}</Text>
@@ -122,7 +125,7 @@ function LeadComparison({ story, periods, rows, side, select }: {
         <Text role="measure" dense>{measured}</Text>
       </button>;
     })}
-    <Text role="caption">{sales ? 'Of vehicles with a recorded outcome.' : '48 hours per weekend · Monday–Thursday closings.'} Choose a date to see its auctions.</Text>
+    <Text role="caption">{sales ? basis : '48 hours per weekend · Monday–Thursday closings.'} Choose a date to see its auctions.</Text>
   </section>;
 }
 
@@ -214,7 +217,7 @@ function Details({ lot, cut, hasWindow }: { lot: Lot; cut: number; hasWindow: bo
       {lot.ticks.length ? <Text role="body">First bid in window {clock(lot.ticks[0])}.
         {lot.ticks.length > 1 && ' Last bid ' + clock(lot.ticks[lot.ticks.length-1]) + '.'}</Text> : <>
         {lot.before && <Text role="body">Earlier bid · {clock(lot.before)}</Text>}
-        {lot.after && <Text role="body">The next bid came {Math.floor((lot.after - cut)/60)} minutes after the cutoff.</Text>}
+        {lot.after && <Text role="body">The next bid came {bidDelay(lot.after - cut)} after the cutoff.</Text>}
       </>}
       {lot.late > 0 && <Text role="caption">Recorded after cutoff · {lot.late}</Text>}
     </> : <Text role="body">{lotNote(lot)}</Text>}
@@ -293,10 +296,9 @@ function Auctions({ lots, period, lens, total, selected, change, hasWindow, filt
   </section>;
 }
 
-function Reading({ story, params, change }: { story: Story; params: URLSearchParams; change: Change }) {
+function Reading({ story, params, change, against }: { story: Story; params: URLSearchParams; change: Change; against: 'prior' | 'year' }) {
   const make = params.get('brand') || null;
   const sales = story.view === 'sales';
-  const against = sales && params.get('compare') === 'year' ? 'year' : 'prior';
   const side: Side = params.get('side') === against ? against : 'current';
   const makes = [...new Set(story.totals.map(t => t.make).filter((x): x is string => !!x))].sort();
   const total = (key: Side) => story.totals.find(t => t.make === make && t.key === key);
@@ -320,11 +322,6 @@ function Reading({ story, params, change }: { story: Story; params: URLSearchPar
     <div className="mw-layout">
       <div className="mw-reading">
         <header className="mw-lead">
-          {sales && <div className="mw-columns" role="group" aria-label="Compare sales with">
-            {(['prior','year'] as const).map(k => <button type="button" className="mw-control" key={k}
-              aria-pressed={against===k} onClick={() => change({compare:k,side:null,lot:null})}>
-              <Text role="label">{k === 'prior' ? 'Prior week' : 'Year earlier'}</Text></button>)}
-          </div>}
           <Text role="figure" as="h1" aria-live="polite">{title}</Text>
           {summary && <Text role="body" as="p">{summary}</Text>}
           {!sales && !make ? <Board story={story} /> :
@@ -334,7 +331,8 @@ function Reading({ story, params, change }: { story: Story; params: URLSearchPar
         <div className="mw-comparison">
         <Text role="body" as="p">{sales
           ? 'Recorded results by closing week, Pacific time. Later deals can count as sold.'
-          : '48 hours ending Sunday at 10:15 AM Pacific. Vehicles due to close Monday through Thursday.'}</Text>
+          : make ? 'Both windows end Sunday at 10:15 AM Pacific.'
+            : '48 hours ending Sunday at 10:15 AM Pacific. Vehicles due to close Monday through Thursday.'}</Text>
         <div className="mw-columns" role="group" aria-label="Show auctions from">
           {[get(against),get('current')].map(p => <button type="button" key={p.key} className="mw-control"
             aria-pressed={side===p.key} onClick={() => change({side:p.key,lot:null})}>
@@ -366,15 +364,17 @@ export default function MarketWeekend() {
   const sunday = params.get('week') ?? christmas;
   const source: House = params.get('house') === 'cars_and_bids' ? 'cars_and_bids' : 'bat';
   const lens: Lens = params.get('measure') === 'sales' ? 'sales' : 'bids';
+  const against = lens === 'sales' && params.get('compare') === 'year' ? 'year' : 'prior';
+  const requestView = lens === 'sales' ? 'sales_' + against : 'bids';
   const latest = latestSunday(new Date());
   const valid = isWeek(sunday) && sunday <= latest;
   const [copy,setCopy] = useState<'copied'|'select'|null>(null);
   const {data,isError,refetch} = useQuery({
-    queryKey: ['market_weekend_read',sunday,source,lens],
+    queryKey: ['market_weekend_read',sunday,source,requestView],
     queryFn: async ({signal}) => {
-      const {data, error} = await supabase.rpc('market_weekend_read', {p_sunday:sunday, p_source:source, p_view:lens}).abortSignal(signal);
+      const {data, error} = await supabase.rpc('market_weekend_read', {p_sunday:sunday, p_source:source, p_view:requestView}).abortSignal(signal);
       if (error) throw error;
-      return decodeWeekend(data,sunday,lens,source);
+      return decodeWeekend(data,sunday,lens,source,against);
     },
     enabled: valid, staleTime: 120_000, retry: 1, refetchOnWindowFocus: false,
   });
@@ -437,8 +437,13 @@ export default function MarketWeekend() {
         </button>)}
       </div>
     </div>
+    {valid && lens === 'sales' && <div className="mw-columns" role="group" aria-label="Compare sales with">
+      {(['prior','year'] as const).map(k => <button type="button" className="mw-control" key={k}
+        aria-pressed={against===k} onClick={() => change({compare:k,side:null,lot:null})}>
+        <Text role="label">{k === 'prior' ? 'Prior week' : 'Year earlier'}</Text></button>)}
+    </div>}
     {!valid ? <Text role="body" as="p">Choose a completed Sunday.</Text> :
-      data ? <Reading story={data} params={params} change={change}/> :
+      data ? <Reading story={data} params={params} change={change} against={against}/> :
         <>
         {lens === 'bids' && !params.get('brand') && preview.data && <Board story={{board:preview.data,source}} />}
         {isError ? <div role="alert" className="mw-between">
