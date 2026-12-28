@@ -8,20 +8,14 @@ enum WhatsNew {
     static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
 
     static let changes: [(glyph: String, title: String, detail: String)] = [
-        ("map", "The map follows you",
-         "Move or zoom the map to see listings in view. Tap the arrows to fit all pins. Hold them to switch between satellite and street maps."),
-        ("hand.draw", "Back to your event",
-         "Tap a venue on an event page. Swipe down or use Back to return to the same event."),
-        ("clock", "On island time",
-         "Countdowns follow the published programme. An artist’s exact set time may still be unconfirmed. Tap the flyer or the source to check."),
-        ("location", "Find your neighbourhood",
-         "Choose an area near your stay or tap Near me. Distances are straight lines. Your position stays on your device."),
-        ("fork.knife", "Dinner for your party",
-         "Change the number of guests to see a sample total where menu prices are available. Confirm special menus and minimum spend with the house."),
-        ("bag", "Before dinner",
-         "Open a Gustavia dinner to see a nearby boutique when the hours fit. Choose a later dinner to compare stops."),
-        ("book", "From the magazine",
-         "Search the archive by cover subject or house. Follow a photo credit to the issue.")
+        ("cube", "Villas in 3D",
+         "On Map, tap Villas in 3D. Choose a home, drag to turn it, pinch for detail or tap From above. The exterior is an estimate from photographs."),
+        ("ferry", "Yachts in 3D",
+         "On today’s map, tap the yacht count and choose 3D only. Past visits have their own list. The last signal shows when a yacht was heard here."),
+        ("calendar", "Check a night",
+         "Tap a villa’s calendar to see how many listings cover the date. Rates follow your selection and show which bedroom count the agency published."),
+        ("tray", "Requests on this phone",
+         "If the house is unavailable, you can save a request on your phone. Open Requests in Plans to send it later or remove it.")
     ]
 
     static let landing: [(glyph: String, title: String, detail: String)] = [
@@ -30,7 +24,7 @@ enum WhatsNew {
         ("bookmark", "Plans and requests",
          "Saving an event keeps a reminder. A table needs a separate confirmation. If the desk is offline you can copy your enquiry without sending it."),
         ("house", "Villa calendars",
-         "Dates marked taken or released reflect changes to a calendar. They cannot establish who booked or what was paid.")
+         "A date may be blocked for a hold, a private stay or a reservation. The agency confirms the terms.")
     ]
 
     /// Items waiting on the owner. Empty: nothing here needs him.
