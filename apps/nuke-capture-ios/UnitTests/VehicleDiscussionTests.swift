@@ -40,6 +40,53 @@ final class VehicleDiscussionTests: XCTestCase {
         XCTAssertNil(ListingDiscussionScope(vehicleId: vehicle, listingURL: URL(string: "javascript:alert(1)")))
     }
 
+    func testSeparateAuctionNeedsAUniqueLiveListingAndTheSameClosingClock() throws {
+        let listing = "https://bringatrailer.com/listing/fixture"
+        let card = try XCTUnwrap(ListingDiscussionScope(vehicleId: vehicle, listingURL: URL(string: listing)))
+        let parent = UUID()
+        let event = UUID()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let end = now.addingTimeInterval(3600)
+        func lot(_ owner: UUID? = nil, source: String = "bat", outcome: String = "live", url: String? = nil)
+            -> ListingAuctionMatch.Event {
+            .init(id: event, vehicle_id: owner ?? parent, source_url: url ?? listing,
+                  source: source, outcome: outcome, auction_end_date: end.formatted(.iso8601))
+        }
+        func match(_ lots: [ListingAuctionMatch.Event]) -> ListingAuctionMatch? {
+            ListingAuctionMatch(lots, for: card, end: end, now: now)
+        }
+        let receipt = try XCTUnwrap(match([lot()]))
+        XCTAssertEqual(receipt.event, event)
+        XCTAssertEqual(receipt.scope.vehicleId, parent)
+        XCTAssertNotEqual(receipt.scope.vehicleId, card.vehicleId)
+        XCTAssertNil(match([]))
+        XCTAssertNil(match([lot(), lot()]))
+        XCTAssertNil(match([lot(card.vehicleId)]))
+        XCTAssertNil(match([lot(source: "other")]))
+        XCTAssertNil(match([lot(outcome: "sold")]))
+        XCTAssertNil(match([lot(url: listing + "-2")]))
+        XCTAssertNil(ListingAuctionMatch([lot()], for: card, end: nil, now: now))
+        XCTAssertNil(ListingAuctionMatch([lot()], for: card, end: now, now: now))
+        XCTAssertNil(ListingAuctionMatch([lot()], for: card, end: end.addingTimeInterval(60), now: now))
+        let missingFields = try entry(vehicle: parent.uuidString, source: listing,
+                                      event: event.uuidString, canonical: event.uuidString)
+        XCTAssertFalse(receipt.contains(missingFields))
+        func comment(_ parentID: UUID, url: String, status: String = "active") throws -> ListingDiscussionEntry {
+            let body = """
+            {"id":"\(UUID().uuidString)","vehicle_id":"\(parent.uuidString)","source_url":"\(listing)/",
+             "auction_event_id":"\(event.uuidString)","vehicles":{"id":"\(parent.uuidString)","status":"\(status)"},
+             "canonical":{"id":"\(event.uuidString)","vehicle_id":"\(parentID.uuidString)","source_url":"\(url)"}}
+            """
+            return try JSONDecoder().decode(ListingDiscussionEntry.self, from: Data(body.utf8))
+        }
+        let accepted = try comment(parent, url: listing)
+        XCTAssertTrue(receipt.contains(accepted))
+        XCTAssertFalse(card.contains(accepted))
+        XCTAssertFalse(receipt.contains(try comment(card.vehicleId, url: listing)))
+        XCTAssertFalse(receipt.contains(try comment(parent, url: listing + "-2")))
+        XCTAssertFalse(receipt.contains(try comment(parent, url: listing, status: "rejected")))
+    }
+
     func testOnlyAnExplicitCommentReceiptConfirmsPosting() throws {
         func reply(_ json: String) throws -> DiscussionPostReply {
             try JSONDecoder().decode(DiscussionPostReply.self, from: Data(json.utf8))

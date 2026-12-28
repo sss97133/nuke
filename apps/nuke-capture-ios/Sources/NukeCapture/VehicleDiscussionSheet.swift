@@ -11,7 +11,11 @@ struct ListingDiscussionEntry: Decodable, Identifiable {
         let deleted_at: String?
         let merged_into_vehicle_id: UUID?
     }
-    struct CanonicalEvent: Decodable { let id: UUID }
+    struct CanonicalEvent: Decodable {
+        let id: UUID
+        let vehicle_id: UUID?
+        let source_url: String?
+    }
     let id: UUID
     let vehicle_id: UUID
     let source_url: String?
@@ -88,6 +92,46 @@ struct ListingDiscussionScope {
     }
 }
 
+/// A live card may point to a different public record from the one
+/// holding the exact auction. This is a match to a listing, never a claim
+/// that the vehicles are identical. Keep Nuke comments and drafts separate.
+struct ListingAuctionMatch {
+    struct Event: Decodable {
+        let id: UUID
+        let vehicle_id: UUID
+        let source_url: String
+        let source: String
+        let outcome: String?
+        let auction_end_date: String?
+    }
+
+    let event: UUID
+    let scope: ListingDiscussionScope
+
+    static func canCheck(_ scope: ListingDiscussionScope, end: Date?, now: Date) -> Bool {
+        guard let end, end > now else { return false }
+        return scope.listingURL.absoluteString.wholeMatch(of: /^https:\/\/bringatrailer[.]com\/listing\/[A-Za-z0-9_-]+/) != nil
+    }
+
+    init?(_ events: [Event], for card: ListingDiscussionScope, end: Date?, now: Date) {
+        guard Self.canCheck(card, end: end, now: now), let end,
+              events.count == 1, let lot = events.first,
+              lot.source == "bat", lot.outcome == "live", lot.vehicle_id != card.vehicleId,
+              ProfileClock.date(lot.auction_end_date) == end,
+              AuctionLocationClock.sourceKey(lot.source_url) == card.key,
+              let scope = ListingDiscussionScope(vehicleId: lot.vehicle_id.uuidString, listingURL: card.listingURL)
+        else { return nil }
+        event = lot.id
+        self.scope = scope
+    }
+
+    func contains(_ entry: ListingDiscussionEntry) -> Bool {
+        scope.contains(entry) && entry.auction_event_id == event && entry.canonical?.id == event
+            && entry.canonical?.vehicle_id == scope.vehicleId
+            && AuctionLocationClock.sourceKey(entry.canonical?.source_url) == scope.key
+    }
+}
+
 /// Keyset pagination keeps a newly captured comment at the top from shifting
 /// older pages. Only a validated UTC timestamp and UUID enter the filter.
 struct ListingDiscussionCursor: Equatable {
@@ -115,9 +159,12 @@ private struct ListingDiscussionPage {
     let next: ListingDiscussionCursor?
     let continuationUnavailable: Bool
 
-    init(rows: [ListingDiscussionEntry], scope: ListingDiscussionScope) {
+    let emptyResponse: Bool
+
+    init(rows: [ListingDiscussionEntry], card: ListingDiscussionScope, match: ListingAuctionMatch?) {
+        emptyResponse = rows.isEmpty
         let consumed = Array(rows.prefix(30))
-        entries = consumed.filter(scope.contains)
+        entries = consumed.filter { match?.contains($0) ?? card.contains($0) }
         let hasMore = rows.count > 30
         next = hasMore ? consumed.last.flatMap { ListingDiscussionCursor(id: $0.id, timestamp: $0.posted_at) } : nil
         continuationUnavailable = hasMore && next == nil
@@ -154,6 +201,7 @@ struct VehicleDiscussionSheet: View {
     let vehicleId: String
     var listingURL: URL? = nil
     var listingSource: String = "Listing"
+    let auctionEnd: Date?
     var onPosted: () async -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
@@ -161,6 +209,7 @@ struct VehicleDiscussionSheet: View {
     @EnvironmentObject private var session: SessionStore
     @State private var native: DiscussionLoad<VehicleEngagement> = .loading
     @State private var source: DiscussionLoad<[ListingDiscussionEntry]> = .loading
+    @State private var auction: ListingAuctionMatch?
     @State private var sourceCursor: ListingDiscussionCursor?
     @State private var sourceContinuationUnavailable = false
     @State private var sourceMoreLoading = false
@@ -174,10 +223,11 @@ struct VehicleDiscussionSheet: View {
     @State private var showListing: Bool
 
     init(vehicleId: String, listingURL: URL? = nil, listingSource: String = "Listing",
-         startWithListing: Bool = true, onPosted: @escaping () async -> Void = {}) {
+         startWithListing: Bool = true, auctionEnd: Date? = nil, onPosted: @escaping () async -> Void = {}) {
         self.vehicleId = vehicleId
         self.listingURL = listingURL
         self.listingSource = listingSource
+        self.auctionEnd = auctionEnd
         self.onPosted = onPosted
         _showListing = State(initialValue: startWithListing)
     }
@@ -212,7 +262,9 @@ struct VehicleDiscussionSheet: View {
                             .padding(16)
                         }
                     }
-                    .safeAreaInset(edge: .bottom) { composer }
+                    .safeAreaInset(edge: .bottom) {
+                        if !showListing || auction == nil { composer }
+                    }
                 } else {
                     ProgressView("Loading discussion…")
                 }
@@ -263,8 +315,15 @@ struct VehicleDiscussionSheet: View {
                 EvidenceSheetHeader(eyebrow: "Listing discussion",
                                     title: EvidenceWords.source(label: listingSource, url: scope.listingURL))
             }
-            Text("Entries retained for this listing. Some may be missing.")
-                .font(.footnote).foregroundStyle(.secondary)
+            if auction != nil {
+                Label("Nuke filed this auction under a separate vehicle record.",
+                      systemImage: "link")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("listing-discussion-auction")
+            } else {
+                Text("Entries retained for this listing. Some may be missing.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             switch source {
             case .loading:
                 ProgressView("Loading listing discussion…")
@@ -272,16 +331,19 @@ struct VehicleDiscussionSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Couldn't load the listing discussion.")
                     Button("Retry listing discussion") { Task { await loadSource(viewer) } }
+                    Link("Open the \(listingSource) listing", destination: scope.listingURL)
                 }.font(.subheadline)
             case .loaded(let entries):
                 let events = Set(entries.compactMap(\.auction_event_id))
-                if scope.key.hasPrefix("bringatrailer.com/listing/"), events.count == 1, let event = events.first {
+                if auction == nil, scope.key.hasPrefix("bringatrailer.com/listing/"), events.count == 1, let event = events.first {
                     ListingBidTimeline(scope: scope, event: event, viewer: viewer)
                         .id("\(viewer)|\(scope.key)|\(event.uuidString)")
                 }
                 if entries.isEmpty {
                     Text("No matching listing entries were returned.")
                         .font(.subheadline).foregroundStyle(.secondary)
+                    Link("Open the \(listingSource) listing", destination: scope.listingURL)
+                        .accessibilityIdentifier("listing-discussion-open-source")
                 } else {
                     ForEach(entries) { entry in
                         NavigationLink {
@@ -293,6 +355,12 @@ struct VehicleDiscussionSheet: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("listing-discussion-\(entry.id.uuidString.lowercased())")
                     }
+                }
+                // Lead with the listing evidence in this case. A separate
+                // auction can have questions before it has a single bid.
+                if let auction {
+                    ListingBidTimeline(scope: auction.scope, event: auction.event, viewer: viewer)
+                        .id("\(viewer)|\(auction.scope.key)|\(auction.event.uuidString)")
                 }
                 if sourceMoreLoading {
                     ProgressView("Loading older entries…")
@@ -396,14 +464,31 @@ struct VehicleDiscussionSheet: View {
         guard current(reader), let scope else { return }
         let generation = UUID()
         sourceGeneration = generation
+        auction = nil
         source = .loading
         sourceCursor = nil
         sourceContinuationUnavailable = false
         sourceMoreLoading = false
         sourceMoreFailed = false
         do {
-            let page = try await readSourcePage(scope, after: nil)
+            var page = try await readSourcePage(scope, after: nil)
             guard current(reader), sourceGeneration == generation else { return }
+            // Never replace a failed read, refused entries or a partial page.
+            if page.emptyResponse, ListingAuctionMatch.canCheck(scope, end: auctionEnd, now: ServerClock.now()) {
+                let events: [ListingAuctionMatch.Event] = try await SupabaseService.client
+                    .from("auction_events_canonical")
+                    .select("id,vehicle_id,source_url,source,outcome,auction_end_date")
+                    .in("source_url", values: scope.aliases).limit(2).execute().value
+                guard current(reader), sourceGeneration == generation else { return }
+                if let match = ListingAuctionMatch(events, for: scope, end: auctionEnd, now: ServerClock.now()) {
+                    let linked = try await readSourcePage(scope, after: nil, match: match)
+                    guard current(reader), sourceGeneration == generation else { return }
+                    if !linked.entries.isEmpty {
+                        auction = match
+                        page = linked
+                    }
+                }
+            }
             source = .loaded(page.entries)
             sourceCursor = page.next
             sourceContinuationUnavailable = page.continuationUnavailable
@@ -421,7 +506,7 @@ struct VehicleDiscussionSheet: View {
         sourceMoreFailed = false
         defer { if sourceGeneration == generation { sourceMoreLoading = false } }
         do {
-            let page = try await readSourcePage(scope, after: cursor)
+            let page = try await readSourcePage(scope, after: cursor, match: auction)
             guard current(reader), sourceGeneration == generation, sourceCursor == cursor else { return }
             var seen = Set(prior.map(\.id))
             let unique = page.entries.filter { seen.insert($0.id).inserted }
@@ -434,19 +519,23 @@ struct VehicleDiscussionSheet: View {
         }
     }
 
-    private func readSourcePage(_ scope: ListingDiscussionScope, after cursor: ListingDiscussionCursor?) async throws -> ListingDiscussionPage {
+    private func readSourcePage(_ card: ListingDiscussionScope, after cursor: ListingDiscussionCursor?,
+                                match: ListingAuctionMatch? = nil) async throws -> ListingDiscussionPage {
+        let scope = match?.scope ?? card
+        let eventColumns = match == nil ? "id" : "id,vehicle_id,source_url"
         let query = SupabaseService.client.from("auction_comments")
-                .select("id,vehicle_id,source_url,posted_at,author_username,comment_text,comment_type,bid_amount,auction_event_id,vehicles!inner(id,status,deleted_at,merged_into_vehicle_id),canonical:auction_events_canonical(id)")
+                .select("id,vehicle_id,source_url,posted_at,author_username,comment_text,comment_type,bid_amount,auction_event_id,vehicles!inner(id,status,deleted_at,merged_into_vehicle_id),canonical:auction_events_canonical(\(eventColumns))")
                 .or("auction_event_id.is.null,canonical.not.is.null")
-                .eq("vehicle_id", value: vehicleId).in("source_url", values: scope.aliases)
+                .eq("vehicle_id", value: scope.vehicleId.uuidString.lowercased()).in("source_url", values: scope.aliases)
                 .eq("vehicles.is_public", value: true).is("vehicles.deleted_at", value: nil)
                 .is("vehicles.merged_into_vehicle_id", value: nil)
                 .or("and(or(status.is.null,status.not.in.(deleted,merged,rejected,duplicate)),or(listing_kind.is.null,listing_kind.neq.non_vehicle_item))", referencedTable: "vehicles")
+        if let match { _ = query.eq("auction_event_id", value: match.event.uuidString.lowercased()) }
         if let cursor { _ = query.or(cursor.filter) }
         let rows: [ListingDiscussionEntry] = try await query
             .order("posted_at", ascending: false, nullsFirst: false).order("id", ascending: true)
             .limit(31).execute().value
-        return ListingDiscussionPage(rows: rows, scope: scope)
+        return ListingDiscussionPage(rows: rows, card: card, match: match)
     }
 
     private func post() async {
