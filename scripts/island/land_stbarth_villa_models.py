@@ -66,7 +66,7 @@ def prepare(root, manifest):
     row['status_reason'] = review.get('status_reason')
     if not row['listing_key'].startswith('https://') or not row['villa_key'].startswith('sbh-'):
         raise ValueError('expected an island villa and source listing')
-    docs.key(manifest, 'Villa exterior review')
+    docs.key(manifest, 'Villa exterior review', row['listing_key'])
     photos = []
     for photo in review['photos']:
         rel = photo['path']

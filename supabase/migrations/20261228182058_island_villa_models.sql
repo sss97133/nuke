@@ -9,6 +9,8 @@ CREATE TABLE island.villa_model (
   document_id uuid PRIMARY KEY REFERENCES island.document(id),
   villa_id uuid NOT NULL REFERENCES island.villa(id),
   listing_id uuid NOT NULL REFERENCES island.listing_villa(id),
+  photos_used integer NOT NULL CHECK (photos_used >= 2),
+  reference_digest bytea NOT NULL CHECK (octet_length(reference_digest) = 32),
   revision integer NOT NULL CHECK (revision > 0),
   status text NOT NULL CHECK (status IN ('attached','held')),
   status_reason text,
@@ -31,6 +33,8 @@ COMMENT ON TABLE island.villa_model IS 'Append-only exterior model versions. Del
 COMMENT ON COLUMN island.villa_model.document_id IS 'Content-addressed manifest for one review, including the scene and output fingerprints.';
 COMMENT ON COLUMN island.villa_model.villa_id IS 'Stable villa identity, independent of coordinates or display name.';
 COMMENT ON COLUMN island.villa_model.listing_id IS 'Exact island.listing_villa match under which the source views were verified.';
+COMMENT ON COLUMN island.villa_model.photos_used IS 'Distinct image documents verified against the source at admission. The review manifest retains their paths and hashes.';
+COMMENT ON COLUMN island.villa_model.reference_digest IS 'SHA256 of the sorted source document fingerprints. A replay must present the same exhibits.';
 COMMENT ON COLUMN island.villa_model.revision IS 'Sequential per villa. The latest review wins, including a hold.';
 COMMENT ON COLUMN island.villa_model.status IS 'attached or held. An attached review still needs current identity and witnesses.';
 COMMENT ON COLUMN island.villa_model.status_reason IS 'Required for a hold. Private review note.';
@@ -46,20 +50,9 @@ COMMENT ON COLUMN island.villa_model.yaw IS 'Initial model rotation around the u
 COMMENT ON COLUMN island.villa_model.elevation IS 'Initial camera elevation above the horizon, radians.';
 COMMENT ON COLUMN island.villa_model.landed_at IS 'Time this review reached Postgres.';
 
-CREATE TABLE island.villa_model_photo (
-  model_id uuid NOT NULL REFERENCES island.villa_model(document_id),
-  photo_id uuid NOT NULL REFERENCES island.document(id),
-  PRIMARY KEY (model_id, photo_id),
-  CHECK (model_id <> photo_id)
-);
-CREATE INDEX villa_model_photo_source_idx ON island.villa_model_photo (photo_id);
-COMMENT ON TABLE island.villa_model_photo IS 'Private links to the source photographs checked against this model. Original files stay private.';
-COMMENT ON COLUMN island.villa_model_photo.model_id IS 'Reviewed manifest.';
-COMMENT ON COLUMN island.villa_model_photo.photo_id IS 'Photograph document with source listing URL and file digest.';
 ALTER TABLE island.villa_model ENABLE ROW LEVEL SECURITY;
-ALTER TABLE island.villa_model_photo ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON island.villa_model, island.villa_model_photo FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT ON island.villa_model, island.villa_model_photo TO service_role;
+REVOKE ALL ON island.villa_model FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON island.villa_model TO service_role;
 
 CREATE FUNCTION public.island_land_villa_model(p jsonb)
 RETURNS jsonb
@@ -72,6 +65,7 @@ DECLARE
   rev integer := (p->>'revision')::integer;
   photos uuid[];
   matches integer;
+  fingerprint bytea;
   prior integer;
   item island.villa_model%ROWTYPE;
   old island.villa_model%ROWTYPE;
@@ -89,8 +83,13 @@ BEGIN
     WHERE lv.villa_id = v_id AND lv.superseded_by IS NULL AND lv.superseded_at IS NULL
       AND lv.confidence = 'high' AND pr.listing_key = p->>'listing_key'
     FOR SHARE OF lv;
+  IF NOT EXISTS (SELECT FROM island.document d
+                 WHERE d.id = d_id AND d.origin_url = p->>'listing_key' AND d.byte_size > 0) THEN
+    RAISE EXCEPTION 'manifest does not match the listing' USING ERRCODE = '22023';
+  END IF;
   SELECT array_agg(x::uuid ORDER BY x::uuid) INTO photos FROM jsonb_array_elements_text(p->'photo_ids') x;
-  SELECT count(DISTINCT d.sha1) INTO matches FROM island.document d
+  SELECT count(DISTINCT d.sha1), sha256(convert_to(string_agg(d.sha1, ',' ORDER BY d.sha1), 'UTF8'))
+    INTO matches, fingerprint FROM island.document d
     WHERE d.id = ANY(photos) AND d.origin_url = p->>'listing_key' AND d.byte_size > 0 AND d.id <> d_id;
   IF matches < 2 OR matches <> cardinality(photos) THEN
     RAISE EXCEPTION 'two or more distinct photographs from this listing are required' USING ERRCODE = '22023';
@@ -99,11 +98,12 @@ BEGIN
   item := jsonb_populate_record(NULL::island.villa_model, p);
   item.villa_id := v_id;
   item.listing_id := l_id;
+  item.photos_used := matches;
+  item.reference_digest := fingerprint;
   SELECT m.* INTO old FROM island.villa_model m WHERE m.document_id = d_id;
   IF FOUND THEN
     item.landed_at := old.landed_at;
-    IF item IS DISTINCT FROM old OR photos IS DISTINCT FROM
-        ARRAY(SELECT a.photo_id FROM island.villa_model_photo a WHERE a.model_id = d_id ORDER BY a.photo_id) THEN
+    IF item IS DISTINCT FROM old THEN
       RAISE EXCEPTION 'manifest already bound to another review' USING ERRCODE = '22023';
     END IF;
     RETURN jsonb_build_object('written',false,'revision',rev,'photos',matches);
@@ -118,7 +118,6 @@ BEGIN
   END IF;
   item.landed_at := now();
   INSERT INTO island.villa_model SELECT item.*;
-  INSERT INTO island.villa_model_photo(model_id, photo_id) SELECT d_id, unnest(photos);
   RETURN jsonb_build_object('written',true,'revision',rev,'photos',matches);
 END
 $$;
@@ -133,21 +132,16 @@ SELECT v.villa_key AS unit_id, v.canonical_name AS name, initcap(replace(v.area,
        v.bedrooms::integer AS bedrooms,
        coalesce(v.point_precision <> 'yes' OR v.parcel_confidence = 'disagree', true) AS approximate,
        m.revision, m.model_sha256, m.model_bytes, m.web_sha256, m.web_bytes, m.preview_sha256,
-       m.yaw, m.elevation, photos.n AS photos_used
+       m.yaw, m.elevation, m.photos_used
 FROM island.villa_model m
 JOIN island.villa v ON v.id = m.villa_id AND v.superseded_by IS NULL AND v.superseded_at IS NULL
 JOIN island.listing_villa l ON l.id = m.listing_id AND l.villa_id = m.villa_id
   AND l.superseded_by IS NULL AND l.superseded_at IS NULL AND l.confidence = 'high'
 JOIN public.properties pr ON pr.id = l.property_id
-JOIN LATERAL (
-  SELECT count(DISTINCT d.sha1)::integer AS n
-  FROM island.villa_model_photo a JOIN island.document d ON d.id = a.photo_id
-  WHERE a.model_id = m.document_id AND d.origin_url = pr.listing_key AND d.byte_size > 0
-) photos ON photos.n >= 2
+JOIN island.document d ON d.id = m.document_id AND d.origin_url = pr.listing_key
 WHERE m.status = 'attached'
-  AND photos.n = (SELECT count(*) FROM island.villa_model_photo a WHERE a.model_id = m.document_id)
   AND NOT EXISTS (SELECT 1 FROM island.villa_model newer WHERE newer.villa_id = v.id AND newer.revision > m.revision);
-COMMENT ON VIEW island.villa_model_visible IS 'Approved model assets only. The villa, listing and entire witness set must still agree. No source paths, parcel, owner or location data.';
+COMMENT ON VIEW island.villa_model_visible IS 'Approved model assets only. The villa, listing and review manifest must still agree. No source paths, parcel, owner or location data.';
 REVOKE ALL ON island.villa_model_visible FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON island.villa_model_visible TO anon, authenticated, service_role;
 

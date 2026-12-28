@@ -41,6 +41,7 @@ DECLARE
 BEGIN
   FOREACH bad IN ARRAY ARRAY[
     jsonb_build_object('villa_key','sbh-two'), jsonb_build_object('villa_key','missing'),
+    jsonb_build_object('document_id',md5('wrong')::uuid),
     jsonb_build_object('revision',2), jsonb_build_object('model_sha256','../bad'),
     jsonb_build_object('web_bytes',0), jsonb_build_object('status','held'),
     jsonb_build_object('photo_ids',array[md5('a')::uuid]),
@@ -66,7 +67,7 @@ BEGIN
   ASSERT NOT has_function_privilege('anon','public.island_land_villa_model(jsonb)','EXECUTE');
   ASSERT NOT has_function_privilege('authenticated','public.island_land_villa_model(jsonb)','EXECUTE');
   ASSERT has_function_privilege('service_role','public.island_land_villa_model(jsonb)','EXECUTE');
-  ASSERT NOT has_table_privilege('anon','island.villa_model_photo','SELECT');
+  ASSERT NOT has_table_privilege('anon','island.villa_model','SELECT');
   ASSERT NOT has_table_privilege('authenticated','island.villa_model','SELECT');
   ASSERT NOT has_table_privilege('anon','public.v_island_villa_model','UPDATE');
 END $$;
@@ -100,6 +101,6 @@ ROLLBACK TO published;
 UPDATE island.listing_villa SET superseded_at=now();
 DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM public.v_island_villa_model); END $$;
 ROLLBACK TO published;
-UPDATE island.document SET origin_url='https://example.org/other' WHERE id=md5('b')::uuid;
+UPDATE island.document SET origin_url='https://example.org/other' WHERE id=md5('third')::uuid;
 DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM public.v_island_villa_model); END $$;
 ROLLBACK;
