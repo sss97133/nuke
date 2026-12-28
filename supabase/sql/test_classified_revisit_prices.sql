@@ -3,6 +3,7 @@
 \set ON_ERROR_STOP on
 \ir test_classified_ebay_search_quote.sql
 \ir ../migrations/20261228142812_classified_ebay_search_quote.sql
+\ir ../migrations/20261228180109_classified_price_item_lookup.sql
 
 CREATE OR REPLACE VIEW vehicles WITH (security_invoker=true) AS
  SELECT *, NULL::text listing_kind, NULL::uuid merged_into_vehicle_id,
@@ -85,8 +86,8 @@ BEGIN
 END $$;
 RESET ROLE;
 
-\ir ../migrations/20261228163709_classified_revisit_prices.sql
-\ir ../migrations/20261228163709_classified_revisit_prices.sql
+\ir ../migrations/20261228180627_classified_revisit_prices.sql
+\ir ../migrations/20261228180627_classified_revisit_prices.sql
 DO $$
 BEGIN
   ASSERT (SELECT settings=to_jsonb(p)-'prosrc' AND def<>pg_get_functiondef(p.oid)
@@ -218,8 +219,8 @@ BEGIN
 END;
 $test$;
 RESET ROLE;
-\ir ../rollbacks/20261228163709_classified_revisit_prices_down.sql
-\ir ../rollbacks/20261228163709_classified_revisit_prices_down.sql
+\ir ../rollbacks/20261228180627_classified_revisit_prices_down.sql
+\ir ../rollbacks/20261228180627_classified_revisit_prices_down.sql
 DO $$ BEGIN
   ASSERT (SELECT settings=to_jsonb(p)-'prosrc' AND def=pg_get_functiondef(p.oid)
           FROM pg_proc p JOIN saved_card_reader USING(oid)), 'exact prior reader and grants';

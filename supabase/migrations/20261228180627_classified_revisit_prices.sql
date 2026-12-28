@@ -2,7 +2,7 @@
 -- new scalar on the vehicle. Keep the existing source and history untouched.
 -- The public price reader only uses its existing invoker-visible relations.
 -- No data, privilege or job changes. Revert with
--- supabase/rollbacks/20261228163709_classified_revisit_prices_down.sql
+-- supabase/rollbacks/20261228180627_classified_revisit_prices_down.sql
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL lock_timeout = '500ms';
@@ -22,9 +22,9 @@ BEGIN
     WHERE p.oid=target AND NOT p.prosecdef AND p.provolatile='s' AND pg_get_userbyid(p.proowner)='postgres';
   -- Match the production PL/pgSQL reader or its original SQL contract.
   CASE md5(src)
-    WHEN '9df9ce1fbf0c68ae725d74fde871183a' THEN wanted := '1b2ec4a6650a80af9d66ab183d66456c';
-    WHEN '8d69d0f1e61c3c6731a12310e1d773c8' THEN wanted := '92b42c1779dfcf0a6f2068a726f083f5';
-    WHEN '1b2ec4a6650a80af9d66ab183d66456c', '92b42c1779dfcf0a6f2068a726f083f5' THEN RETURN;
+    WHEN 'cd282ced186eff249f140fec8a758280' THEN wanted := '0811b293f7b7e8e201dbbde2b1a6f3af';
+    WHEN '2ac8a32df44d24a53e07c96399c4f261' THEN wanted := 'defd33dd98aa5882b72df59743592219';
+    WHEN '0811b293f7b7e8e201dbbde2b1a6f3af', 'defd33dd98aa5882b72df59743592219' THEN RETURN;
     ELSE RAISE EXCEPTION 'Unexpected % definition, review this reader',target;
   END CASE;
   patched := src;
@@ -61,7 +61,17 @@ BEGIN
         AND craigslist.amount IS NULL AND changed_ask.amount IS NULL AND native_ask.observed_at IS NULL
         OFFSET 0) candidate
       JOIN public.vehicles car ON car.id=candidate.id
-      JOIN public.vehicle_events e ON e.vehicle_id=car.id
+      -- Keep the lookups keyed to this ad under row security. OFFSET 0 prevents join flattening.
+      JOIN LATERAL (
+        SELECT x.bid_count, x.created_at, x.currency_code, x.current_price, x.duplicate_of_event_id,
+               x.ended_at, x.event_status, x.event_type, x.extracted_at, x.extraction_method,
+               x.final_price, x.high_bid, x.id, x.identity_check, x.merged_from_vehicle_id, x.metadata,
+               x.price_basis_conflict, x.price_kind, x.price_verification, x.sale_outcome, x.sold_at,
+               x.source_listing_id, x.source_platform, x.source_suspect, x.source_url, x.vehicle_id
+        FROM public.vehicle_events x
+        WHERE x.vehicle_id=car.id
+        OFFSET 0
+      ) e ON true
       JOIN public.classified_ask_sources src ON src.source_platform=e.source_platform AND src.admitted
       LEFT JOIN public.classified_asks_live b ON b.vehicle_id=car.id
       CROSS JOIN LATERAL (SELECT CASE WHEN e.source_platform='craigslist'

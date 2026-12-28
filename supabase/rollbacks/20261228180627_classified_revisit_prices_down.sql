@@ -18,9 +18,9 @@ BEGIN
     WHERE p.oid=target AND NOT p.prosecdef AND p.provolatile='s' AND pg_get_userbyid(p.proowner)='postgres';
   -- Match the production PL/pgSQL reader or its original SQL contract.
   CASE md5(src)
-    WHEN '1b2ec4a6650a80af9d66ab183d66456c' THEN wanted := '9df9ce1fbf0c68ae725d74fde871183a';
-    WHEN '92b42c1779dfcf0a6f2068a726f083f5' THEN wanted := '8d69d0f1e61c3c6731a12310e1d773c8';
-    WHEN '9df9ce1fbf0c68ae725d74fde871183a', '8d69d0f1e61c3c6731a12310e1d773c8' THEN RETURN;
+    WHEN '0811b293f7b7e8e201dbbde2b1a6f3af' THEN wanted := 'cd282ced186eff249f140fec8a758280';
+    WHEN 'defd33dd98aa5882b72df59743592219' THEN wanted := '2ac8a32df44d24a53e07c96399c4f261';
+    WHEN 'cd282ced186eff249f140fec8a758280', '2ac8a32df44d24a53e07c96399c4f261' THEN RETURN;
     ELSE RAISE EXCEPTION 'Unexpected % definition, review this reader',target;
   END CASE;
   restored := src;
