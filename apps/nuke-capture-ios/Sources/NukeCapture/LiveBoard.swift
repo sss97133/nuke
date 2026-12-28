@@ -1515,6 +1515,7 @@ struct LiveBoardView: View {
                     switch subLens {
                     case .live:
                         Section {
+                            if marketScope == nil { MarketWeekendLink() }
                             HStack {
                                 Picker("Auction window", selection: $auctionWindow) {
                                     ForEach(LiveAuctionWindow.allCases.filter { window in
@@ -1638,6 +1639,7 @@ struct LiveBoardView: View {
                     Text(loadErrorDetail ?? "The read failed.")
                 } actions: {
                     Button("Retry") { Task { await load() } }.buttonStyle(.borderedProminent)
+                    if marketScope == nil { MarketWeekendLink() }
                 }
             } else {
                 VStack(spacing: 10) {

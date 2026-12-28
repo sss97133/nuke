@@ -59,6 +59,17 @@ it.each(['dashboard', 'detail'] as const)('preserves the explicit Rank sort on t
   await click('Deals'); expect(fixture.feed.mock.lastCall?.[0].sortBy).toBe('deal_score');
 });
 
+it('links the general market to the dated issue and leaves a narrowed browse alone', async () => {
+  await render('dashboard');
+  const issue = () => host.querySelector('a.market-weekend-link');
+  expect(issue()?.getAttribute('href')).toBe('/?tab=market&view=weekend&week=2026-12-27');
+  expect(issue()?.textContent).toContain('Did the holiday bidders leave?');
+  await click('Deals');
+  expect(issue()).toBeNull();
+  await click('Rank');
+  expect(issue()).not.toBeNull();
+});
+
 it('keeps definitions visible despite placeholder zero coverage and never labels fund AUM as vehicle value', async () => {
   await render('dashboard'); expect(text()).toContain('Synthetic definition');
   expect(host.querySelector('a[href="/market/segments/synthetic"]')).not.toBeNull();
