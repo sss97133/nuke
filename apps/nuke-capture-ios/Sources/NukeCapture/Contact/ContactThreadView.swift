@@ -8,13 +8,16 @@ import SwiftUI
 struct ContactThreadView: View {
     let requestId: String
     var loadOnAppear = true
+    var onChanged: (() -> Void)?
 
     @State private var thread: JobLoad<ContactThread>
     @State private var draft = ""
     @State private var busy = false
     @State private var failure: String?
 
-    init(requestId: String, thread: JobLoad<ContactThread> = .loading, loadOnAppear: Bool = true) {
+    init(requestId: String, thread: JobLoad<ContactThread> = .loading, loadOnAppear: Bool = true,
+         onChanged: (() -> Void)? = nil) {
+        self.onChanged = onChanged
         self.requestId = requestId
         self.loadOnAppear = loadOnAppear
         _thread = State(initialValue: thread)
@@ -27,6 +30,9 @@ struct ContactThreadView: View {
                 Section { HStack(spacing: 8) { ProgressView(); Text("Loading…").font(.footnote).foregroundStyle(.secondary) } }
             case .refused(let refusal):
                 Section { JobRefusalRow(refusal: refusal) }
+            case .loaded(let t) where t.request?.requestId != requestId:
+                Text("This conversation could not be matched to the request. Pull down to check again.")
+                    .accessibilityIdentifier("thread.unmatched")
             case .loaded(let t):
                 if let r = t.request {
                     Section {
@@ -37,6 +43,19 @@ struct ContactThreadView: View {
                         RootedValueView(label: "Status", value: ContactCopy.status(r.status), status: .recorded)
                         if let m = r.message {
                             Text(m).font(.footnote)
+                        }
+                        if r.allowsReply(to: requestId), !t.canPost {
+                            HStack {
+                                Button("Accept") { Task { await respond(r, accept: true) } }
+                                    .buttonStyle(.borderedProminent)
+                                    .accessibilityIdentifier("thread.accept")
+                                Button("Decline") { Task { await respond(r, accept: false) } }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityIdentifier("thread.decline")
+                                if busy { ProgressView() }
+                            }
+                            .disabled(busy)
+                            if let failure { Text(failure).font(.footnote).foregroundStyle(.secondary) }
                         }
                     } header: {
                         Text("Request")
@@ -92,8 +111,32 @@ struct ContactThreadView: View {
         .refreshable { await load() }
     }
 
+    @State private var reads = ReadRequestGuard()
+
     private func load() async {
-        thread = await ContactReaders.thread(requestId)
+        let request = reads.begin()
+        let owner = SupabaseService.currentUserId
+        let result = await ContactReaders.thread(requestId)
+        guard !Task.isCancelled, owner == SupabaseService.currentUserId, reads.isCurrent(request) else { return }
+        thread = result
+    }
+
+    private func respond(_ request: ContactItem, accept: Bool) async {
+        guard !busy, request.allowsReply(to: requestId),
+              case .loaded(let current) = thread, current.request == request, !current.canPost else { return }
+        let owner = SupabaseService.currentUserId
+        busy = true
+        failure = nil
+        defer { busy = false }
+        let reason = await ContactReaders.respond(requestId, accept: accept)
+        guard owner == SupabaseService.currentUserId else { return }
+        if let reason {
+            failure = reason
+        } else {
+            thread = .loading
+            onChanged?()
+            await load()
+        }
     }
 
     private func post() async {
@@ -104,6 +147,7 @@ struct ContactThreadView: View {
             failure = "Not sent. \(reason)"
         } else {
             draft = ""
+            onChanged?()
             await load()
         }
     }

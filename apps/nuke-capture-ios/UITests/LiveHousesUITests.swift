@@ -43,11 +43,16 @@ final class LiveHousesUITests: XCTestCase {
             let app = launch("live")
             XCTAssertTrue(text(app, "7 open lots").waitForExistence(timeout: 30), app.debugDescription)
             for _ in 0..<6 where !text(app, bid).isHittable { app.swipeUp() }
-            XCTAssertFalse(app.buttons["BackButton"].exists)
+            let board = app.navigationBars["Auctions"].firstMatch
+            XCTAssertTrue(board.exists)
             text(app, bid).tap()
-            XCTAssertTrue(app.buttons["BackButton"].waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue(board.waitForNonExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue(app.navigationBars.buttons["Auctions"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
             sleep(3)
             shot("opened-\(house)")
+            app.navigationBars.buttons["Auctions"].firstMatch.tap()
+            XCTAssertTrue(board.waitForExistence(timeout: 10))
+            XCTAssertTrue(text(app, bid).waitForExistence(timeout: 8))
         }
     }
 
@@ -58,7 +63,11 @@ final class LiveHousesUITests: XCTestCase {
         XCTAssertTrue(text(app, "£41,500").waitForExistence(timeout: 5), app.debugDescription)
         shot("no-vehicle-id")
         text(app, "£41,500").tap()
-        XCTAssertFalse(app.buttons["BackButton"].waitForExistence(timeout: 3))
+        let board = app.navigationBars["Auctions"].firstMatch
+        XCTAssertFalse(board.waitForNonExistence(timeout: 3), "Malformed lot must leave the board in place")
+        XCTAssertTrue(text(app, "£41,500").isHittable)
+        app.swipeDown()
+        XCTAssertTrue(text(app, "7 open lots").waitForExistence(timeout: 5))
     }
 
     func testBringATrailerShowsBeforeASlowSecondRead() {

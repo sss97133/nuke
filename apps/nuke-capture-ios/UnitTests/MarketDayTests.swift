@@ -47,12 +47,14 @@ final class MarketDayTests: XCTestCase {
         return defaults.merging(changes) { $1 }
     }
 
-    private func window(_ receipts: [[String: Any]], advance: Double = 0) throws -> MarketWindow {
+    private func window(_ receipts: [[String: Any]], advance: Double = 0,
+                        prior: [MarketTape.Receipt] = []) throws -> MarketWindow {
         let wire: [String: Any] = ["receipt_version": 2, "minutes": 30, "as_of": "2026-12-27T20:37:56Z", "bids": receipts]
         let tape = try MarketTape.decode(JSONSerialization.data(withJSONObject: wire))
         let houses = try LiveHouses.decode(LiveBoardScaleFixtures.twoHouseBoard(now: now))
         let board = try JSONDecoder().decode(LiveBoard.self, from: LiveBoardScaleFixtures.bat(3, now: now))
-        return MarketWindow(bat: board.auctions, houses: houses.auctions, tape: tape, now: now.addingTimeInterval(advance))
+        return MarketWindow(bat: board.auctions, houses: houses.auctions, tape: tape,
+                            now: now.addingTimeInterval(advance), priorReadings: prior)
     }
 
     func testExcludedLiveHouseIsDifferentFromOneReportingAnEmptyList() throws {
@@ -190,6 +192,53 @@ final class MarketDayTests: XCTestCase {
         }
         let shorter = try window([item.merging(["listing_end_at": "2026-12-27T20:39:56Z"]) { $1 }])
         XCTAssertEqual(shorter.closing.rows.first { $0.house == "pcarmarket" }?.time, now.addingTimeInterval(360))
+    }
+
+    private func high(_ changes: [String: Any] = [:]) -> [String: Any] {
+        let reading: [String: Any] = ["event_kind": "bid_snapshot", "clock_basis": "board_read",
+                                      "bid_count": 21, "bid_at": "2026-12-27T20:37:05Z"]
+        return receipt(reading.merging(changes) { $1 })
+    }
+
+    func testLatestHighCountsEachOpenLotOnceAndRemembersWhatChanged() throws {
+        let older = high(["id": "early", "bid_count": 20, "amount": 61_500, "bid_at": "2026-12-27T20:08:00Z",
+                          "ingested_at": "2026-12-27T20:08:03Z"])
+        let first = try window([older])
+        XCTAssertNil(first.highs.rows.first?.observedChange)
+        let next = try window([high(), high()], advance: 15, prior: first.recentHighs)
+        XCTAssertEqual(next.highs.rows.count, 1)
+        XCTAssertEqual(next.highs.bins.reduce(0, +), 1)
+        XCTAssertTrue(next.bids.rows.isEmpty)
+        let item = try XCTUnwrap(next.highs.rows.first)
+        XCTAssertEqual(item.receipt?.bid_count, 21)
+        XCTAssertEqual(item.observedChange, 500)
+        XCTAssertEqual(item.priorHigh?.bid_count, 20)
+        XCTAssertEqual(item.time, ProfileClock.date("2026-12-27T20:37:05Z"))
+        XCTAssertTrue(next.track(.highs, house: "collecting-cars").rows.isEmpty)
+        XCTAssertEqual(try window([high(), older]).highs.rows.first?.observedChange, 500)
+        XCTAssertNil(try window([high(["amount": 61_500]), older]).highs.rows.first?.observedChange)
+        XCTAssertNil(try window([high(["clock_basis": "source_read"]), older]).highs.rows.first?.observedChange)
+        XCTAssertTrue(try window([], prior: next.recentHighs).highs.rows.isEmpty)
+    }
+
+    func testHighRequiresTimedReadingBidCountAndMatchingAuction() throws {
+        let excluded: [[String: Any]] = [
+            ["bid_at": "2026-12-27T20:07:56Z"], ["ingested_at": "2026-12-27T20:38:00Z"],
+            ["bid_at": "2026-12-27T20:38:00Z"], ["event_kind": "price_snapshot"],
+            ["source_url": "https://pcarmarket.com/auction/relisted"], ["house": "collecting-cars"],
+            ["currency": "CAD"], ["amount": 0], ["bid_count": 0], ["bid_count": NSNull()],
+            ["clock_basis": "unknown"], ["clock_basis": NSNull()], ["projection_error": "pending"]
+        ]
+        for change in excluded {
+            XCTAssertTrue(try window([high(change)]).highs.rows.isEmpty, String(describing: change))
+        }
+        let conflict = high(["amount": 65_000, "id": "other"])
+        XCTAssertTrue(try window([high(), conflict]).highs.rows.isEmpty)
+        let expired = try window([high()], advance: 361)
+        XCTAssertTrue(expired.highs.rows.isEmpty, "A reading cannot revive a closed lot")
+        let pair = try window([high(), receipt(["id": "real-bid"])])
+        XCTAssertEqual(pair.bids.rows.map(\.id), ["real-bid"])
+        XCTAssertEqual(pair.highs.rows.map(\.id), ["test-1"])
     }
 
     func testScopedBoardKeepsItsOwnWriteClockStalenessAndSkippedRows() throws {

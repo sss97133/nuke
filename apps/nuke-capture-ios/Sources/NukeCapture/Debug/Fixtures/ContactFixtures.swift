@@ -33,31 +33,45 @@ enum ContactFixtures {
         """
     }
 
-    static let inbox = """
-    {"viewer":{"context":"self","slots":[]},"as_of":"2026-10-19T09:00:00Z",
-     "incoming":[
-      \(item(id: "00000000-0000-4000-8000-00000000c001", direction: "incoming",
-             counterpart: #"{"kind":"user","profile_id":"p2","handle":"fixture_owner"}"#, status: "pending",
-             actions: #"["respond_contact_request"]"#,
+    static func incomingRequest(status: String) -> String {
+        let actions: String
+        switch status {
+        case "pending": actions = #"["respond_contact_request"]"#
+        case "accepted": actions = #"["post_contact_message"]"#
+        default: actions = "[]"
+        }
+        return item(id: "00000000-0000-4000-8000-00000000c001", direction: "incoming",
+             counterpart: #"{"kind":"user","profile_id":"p2","handle":"fixture_owner"}"#, status: status,
+             actions: actions,
              context: #"{"kind":"work_order","id":"00000000-0000-4000-8000-000000000001","label":"Exhaust fabrication"}"#,
-             message: "Could you look at the exhaust hangers next week?", messages: 0)),
-      \(item(id: "00000000-0000-4000-8000-00000000c002", direction: "incoming",
-             counterpart: #"{"kind":"user","label":"unnamed party"}"#, status: "accepted",
-             actions: #"["post_contact_message"]"#,
-             context: #"{"kind":"profile","id":"p1","label":null}"#,
-             message: "Do you take K5 wiring jobs?", messages: 3)),
-      {"broken":"item"}
-     ],
-     "outgoing":[
-      \(item(id: "00000000-0000-4000-8000-00000000c003", direction: "outgoing",
-             counterpart: #"{"kind":"organization","organization_id":"o1","name":"Fixture Garage"}"#, status: "pending",
-             actions: #"["withdraw_contact_request"]"#,
-             context: #"{"kind":"vehicle","id":"v1","label":"1983 GMC K2500"}"#,
-             message: "Is the truck still for sale?", messages: 0))
-     ],
-     "limits":{"requests_per_day":10,"requests_sent_last_day":3,"messages_per_thread_per_day":200},
-     "delivery":"in_app only; no e-mail, SMS or push","contact_fields":"never exposed"}
-    """
+             message: "Could you look at the exhaust hangers next week?", messages: 0)
+    }
+
+    static let inbox = inboxWithRequest(status: "pending")
+
+    static func inboxWithRequest(status: String) -> String {
+        """
+        {"viewer":{"context":"self","slots":[]},"as_of":"2026-10-19T09:00:00Z",
+         "incoming":[
+          \(incomingRequest(status: status)),
+          \(item(id: "00000000-0000-4000-8000-00000000c002", direction: "incoming",
+                 counterpart: #"{"kind":"user","label":"unnamed party"}"#, status: "accepted",
+                 actions: #"["post_contact_message"]"#,
+                 context: #"{"kind":"profile","id":"p1","label":null}"#,
+                 message: "Do you take K5 wiring jobs?", messages: 3)),
+          {"broken":"item"}
+         ],
+         "outgoing":[
+          \(item(id: "00000000-0000-4000-8000-00000000c003", direction: "outgoing",
+                 counterpart: #"{"kind":"organization","organization_id":"o1","name":"Fixture Garage"}"#, status: "pending",
+                 actions: #"["withdraw_contact_request"]"#,
+                 context: #"{"kind":"vehicle","id":"v1","label":"1983 GMC K2500"}"#,
+                 message: "Is the truck still for sale?", messages: 0))
+         ],
+         "limits":{"requests_per_day":10,"requests_sent_last_day":3,"messages_per_thread_per_day":200},
+         "delivery":"in_app only; no e-mail, SMS or push","contact_fields":"never exposed"}
+        """
+    }
 
     static let thread = """
     {"viewer":{"context":"self","slots":[]},"as_of":"2026-10-19T09:00:00Z",

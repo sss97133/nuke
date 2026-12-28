@@ -671,6 +671,9 @@ struct SignatureItem: Decodable, Equatable, Identifiable {
     let evidenceCounts: [String: JobJSON]
     let sign: Sign?
     let displayTitle: String?
+    let requestDate: String?
+    let contextSummary: String?
+    var reviewDate: String? { JobCopy.day(clock?.sessionDate ?? requestDate) }
     let summary: String?
     /// facility_reservation_to_confirm: the asset, shop, requester and proposed fee.
     let facilityRequest: FacilityRequestSummary?
@@ -696,6 +699,18 @@ struct SignatureItem: Decodable, Equatable, Identifiable {
         workOrderId = try? c.decode(String.self, forKey: .workOrderId)
         vehicle = (try? c.decode(JobVehicleLabel.self, forKey: .vehicle)) ?? (try? c.decode(JobVehicleLabel.self, forKey: .vehicleLabel))
         displayTitle = try? c.decode(String.self, forKey: .displayTitle)
+        // A small allowlist from signature_queue_extend. Never stringify a
+        // terms block or copy an identifier, hash or invoice into an inbox row.
+        let dates = try? c.decode([String: JobJSON].self, forKey: .clock)
+        requestDate = ["issued_at", "offered_at", "created_at", "attested_at", "requested_at", "from"]
+            .compactMap { dates?[$0]?.stringValue }.first
+        let details = try? c.decode([String: JobJSON].self, forKey: .summary)
+        switch kind {
+        case "offer_to_accept": contextSummary = details?["requirement_description"]?.stringValue
+        case "quote_to_accept", "change_order_to_accept":
+            contextSummary = details?["version"]?.intValue.map { "Version \($0)" }
+        default: contextSummary = nil
+        }
         summary = try? c.decode(String.self, forKey: .summary)
         clock = try? c.decode(Clock.self, forKey: .clock)
         captureSpanMinutes = try? c.decode(Int.self, forKey: .captureSpanMinutes)

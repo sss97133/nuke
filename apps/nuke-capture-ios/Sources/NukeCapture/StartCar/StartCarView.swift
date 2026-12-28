@@ -33,7 +33,7 @@ struct StartCarView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                if car == nil { Button("Look around") { onDone(nil) }.accessibilityIdentifier("startCar.skip") }
+                if car == nil { Button("View market") { onDone(nil) }.accessibilityIdentifier("startCar.skip") }
             }
             ToolbarItem(placement: .confirmationAction) {
                 if let car { Button("Done") { onDone(car.id) }.disabled(working).accessibilityIdentifier("startCar.done") }

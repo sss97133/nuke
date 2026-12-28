@@ -29,7 +29,14 @@ struct JobView: View {
     @State private var place: JobLoad<JobProviderPlace> = .loading
     @State private var publication: JobLoad<WorkOrderPublication> = .loading
     @State private var supplierRows: [OpenRequirement] = []
-    @State private var mode: Mode = JobView.defaultMode
+    @State private var mode: Mode
+
+    init(workOrderId: String, titleHint: String? = nil, vehicleHint: String? = nil, initialMode: Mode? = nil) {
+        self.workOrderId = workOrderId
+        self.titleHint = titleHint
+        self.vehicleHint = vehicleHint
+        _mode = State(initialValue: initialMode ?? JobView.defaultMode)
+    }
 
     /// Live: the order-in-motion screen (JobLiveView). Details: every stage, quote, part and action.
     enum Mode: String, CaseIterable, Identifiable {

@@ -336,7 +336,7 @@ enum GarageCardReads {
 
     /// The first 12 gallery-eligible, non-sensitive photos in the web's order (primary first, then position, then upload).
     static func reel(_ vehicleId: String) async -> [GarageReelPhoto]? {
-        try? await reels.value(vehicleId) {
+        try? await reels.value("\(vehicleId)|\(SupabaseService.currentUserId ?? "visitor")") {
             let rows: [GarageReelPhoto] = try await VehicleGalleryImage.eligible(SupabaseService.client
                 .from(VehicleImageLoader.source)
                 .select("image_url,taken_at,is_sensitive")

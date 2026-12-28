@@ -377,7 +377,7 @@ final class PhotoDaysTests: XCTestCase {
         XCTAssertFalse(none.contains("these sites"), none)
         for note in [withSites, none] {
             XCTAssertTrue(note.contains("rough place"), note)
-            XCTAssertTrue(note.hasSuffix("Turn it off in Work › Capture › Uploads."), note)
+            XCTAssertTrue(note.hasSuffix("Turn it off in Photos › Capture and sync › Uploads."), note)
             XCTAssertFalse(note.contains("Today"), note)
         }
     }

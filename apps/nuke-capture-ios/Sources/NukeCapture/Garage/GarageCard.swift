@@ -37,7 +37,7 @@ struct GarageCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            photo
+            if !pages.isEmpty { photo }
             VStack(alignment: .leading, spacing: 4) {
                 if let live {
                     NukeLiveStrip(listing: live)
@@ -45,6 +45,13 @@ struct GarageCard: View {
                 }
                 head
                 lane
+                if pages.isEmpty && vehicle.image_count > 0 {
+                    Label("No cover photo", systemImage: "photo")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .task(id: vehicle.id) {
+                            if reel == nil { reel = await GarageCardReads.reel(vehicle.vehicle_id) }
+                        }
+                }
                 grid
                 record
                 foot
@@ -74,28 +81,22 @@ struct GarageCard: View {
             .frame(maxWidth: .infinity)
             .aspectRatio(4.0 / 3.0, contentMode: .fit)
             .overlay {
-                if pages.isEmpty {
-                    // No cover was read. The stored image_count can't say whether the car has photos, so the
-                    // card says only what it knows.
-                    Text("No cover photo").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    TabView(selection: $page) {
-                        ForEach(Array(pages.enumerated()), id: \.element.url) { i, p in
-                            pagePhoto(p.url, sheet: i)
-                                .tag(i)
-                                .onTapGesture(perform: onOpen)
-                                .accessibilityLabel(Text(reel == nil ? "Photo" : "Photo \(i + 1) of \(pages.count)"))
-                        }
-                        if awaitingReel {
-                            Color(.tertiarySystemFill)
-                                .overlay { ProgressView() }
-                                .tag(pages.count)
-                                .accessibilityLabel(Text("More photos"))
-                        }
+                TabView(selection: $page) {
+                    ForEach(Array(pages.enumerated()), id: \.element.url) { i, p in
+                        pagePhoto(p.url, sheet: i)
+                            .tag(i)
+                            .onTapGesture(perform: onOpen)
+                            .accessibilityLabel(Text(reel == nil ? "Photo" : "Photo \(i + 1) of \(pages.count)"))
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
-                    .onChange(of: page) { _, now in if now > 0 { loadReel() } }
+                    if awaitingReel {
+                        Color(.tertiarySystemFill)
+                            .overlay { ProgressView() }
+                            .tag(pages.count)
+                            .accessibilityLabel(Text("More photos"))
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .onChange(of: page) { _, now in if now > 0 { loadReel() } }
             }
             .overlay(alignment: .bottomTrailing) {
                 if reel != nil && pages.count > 1 {
@@ -203,7 +204,7 @@ struct GarageCard: View {
             Text("Timeline unavailable")
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.vertical, 6)
-        } else {
+        } else if let timeline, !timeline.days.isEmpty {
             let lit = pages.isEmpty ? nil : pages[min(page, pages.count - 1)].day
             GarageDayGrid(timeline: timeline, axis: axis, litDay: lit)
                 .padding(.top, 8).padding(.bottom, 4)

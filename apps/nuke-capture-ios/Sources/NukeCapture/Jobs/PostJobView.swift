@@ -180,7 +180,7 @@ struct PostJobView: View {
                 notYours = f.text == PostJobCopy.vehicleRefusal
             case .success(let data):
                 do { result = try JobReaders.decode(PostedJob.self, from: data) }
-                catch { failure = "Posted, but the answer couldn't be read. Find it under Work → Jobs in motion." }
+                catch { failure = "Posted, but the answer couldn't be read. Find it under Garage › Jobs." }
             }
         }
     }

@@ -538,7 +538,7 @@ struct VehicleDetailView: View {
     // the field trail. Regular width shows it in the data pane beside the card; compact pushes it. The trail
     // lives in NukeNavigationModel when there is one, so a fold or unfold keeps it.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(NukeNavigationModel.self) private var navModel: NukeNavigationModel?
+    @Environment(VehicleFieldHistory.self) private var fieldHistory: VehicleFieldHistory?
     @State private var localFieldTrail: [VehicleFieldRoute] = []
     @State private var cohortTarget: CohortDrill?           // identity chip → its market cohort
     @State private var workLaborRoute: WorkLaborRoute?
@@ -890,12 +890,12 @@ struct VehicleDetailView: View {
     private var isSplit: Bool { horizontalSizeClass == .regular && mapContext == nil }
 
     private var fieldTrailRoutes: [VehicleFieldRoute] {
-        (navModel?.vehicleFieldTrail ?? localFieldTrail).filter { $0.vehicleId == vehicleId }
+        (fieldHistory?.routes ?? localFieldTrail).filter { $0.vehicleId == vehicleId }
     }
 
     private var fieldTrail: VehicleFieldTrail {
         VehicleFieldTrail(routes: fieldTrailRoutes, compact: !isSplit) { routes in
-            if let navModel { navModel.vehicleFieldTrail = routes } else { localFieldTrail = routes }
+            if let fieldHistory { fieldHistory.routes = routes } else { localFieldTrail = routes }
         }
     }
 
