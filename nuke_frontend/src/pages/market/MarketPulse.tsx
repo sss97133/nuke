@@ -861,7 +861,10 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
   // Only what the visitor needs to read the headline at all stays visible: a house held off the board, or every other
   // house unread. The currency conversion is in the dollar figure's hover.
   const heldOff = (data?.houses ?? []).filter((h: HouseStatus) => !h.onBoard);
+  const unavailableUSD = (a: LiveAuction) => a.currentBid != null && a.currentBid > 0 && usdBid(a) == null;
+  const unconverted = cohort.filter(unavailableUSD).length;
   const boardNotes = [
+    unconverted ? count(unconverted) + (unconverted === 1 ? ' high bid is' : ' high bids are') + ' missing from the dollar total.' : null,
     ...heldOff.map((h: HouseStatus) => `${houseName(h.house)}: ${count(h.lots)} lots held off, last read ${h.readAt ? new Date(h.readAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'never'}`),
     data?.batFailed ? 'Bring a Trailer is unavailable. Totals cover the other houses shown.' : null,
     data?.housesFailed ? 'Other houses are unavailable. Totals cover Bring a Trailer only.' : null,
@@ -882,6 +885,8 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
       const basis = shareOnBasis(share.data, now, measure);
       const week = basis.data?.weekAgo ?? {};
       const counted = (house ? [house] : boardHouses).filter(h => week[h]);
+      if (measure === 'bids' && (counted.some(h => week[h].lotsUnconverted)
+        || (basis.converted && live.some(a => counted.includes(a.house) && unavailableUSD(a))))) return null;
       if (counted.length) {
         const nowV = live.filter(a => counted.includes(a.house)).reduce((n, a) => n + (measure === 'bids' ? basis.bidOf(a) : 1), 0);
         const before = counted.reduce((n, h) => n + (measure === 'bids' ? week[h].bidUsd : week[h].lots), 0);
@@ -898,6 +903,7 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
       if (house && house !== BAT_HOUSE) return null;
     } else if (!baselineApplies) return null;
     // BaT's own index at this UTC hour on each earlier week, then now.
+    if (measure === 'bids' && batInScope.some(unavailableUSD)) return null;
     const hour = data?.sameHour?.hourUtc;
     const pick = (r: { bids: number; n: number | null; byMake: Record<string, [number, number]> | null }) => make == null
       ? (measure === 'bids' ? r.bids : r.n)
