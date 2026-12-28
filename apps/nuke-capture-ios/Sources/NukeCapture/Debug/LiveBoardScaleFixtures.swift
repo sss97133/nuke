@@ -44,8 +44,47 @@ enum LiveBoardScaleFixtures {
     }
 
     static func respondTwoHouses(_ name: String) -> (Int, Data)? {
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_WEEK"] == "1" {
+            let now = Date()
+            let clock = ISO8601DateFormatter()
+            switch name {
+            case "live_board_share": return (200, pairedWeeks())
+            case "live_bid_tape":
+                let bid: [String: Any] = [
+                    "id": "test-porsche-bid", "event_kind": "bid", "house": "pcarmarket",
+                    "vehicle_id": "00000000-0000-4000-9000-000000000002",
+                    "source_url": "https://www.pcarmarket.com/auction/fixture-2", "currency": "USD",
+                    "amount": 62_000, "bid_at": clock.string(from: now.addingTimeInterval(-240)),
+                    "ingested_at": clock.string(from: now.addingTimeInterval(-180))
+                ]
+                return (200, json(["receipt_version": 2, "minutes": 30, "as_of": clock.string(from: now), "bids": [bid]]))
+            case "market_day_read":
+                let date = now.formatted(Date.ISO8601FormatStyle(timeZone: MarketDay.zone).year().month().day())
+                return (200, json(["v": 1, "day": date, "timezone": MarketDay.zone.identifier, "as_of": clock.string(from: now),
+                                   "met": 0, "unmet": 0, "unscored": 0, "no_reserve_sold": 0, "awaiting": 0,
+                                   "state": "unknown", "houses": [], "days": []]))
+            default: break
+            }
+        }
         guard name == "market_pulse_live" else { return nil }
         return ProcessInfo.processInfo.environment["NUKE_FIXTURE_BAT"] == "fail" ? refused : (200, bat(3))
+    }
+
+    /// Optional chart for gesture tests. Keep the ordinary two-house launch without history.
+    private static func pairedWeeks() -> Data {
+        FrameGapLog.startIfAsked()
+        let clock = ISO8601DateFormatter()
+        let end = Date()
+        var points = [[Any]]()
+        for step in 0..<(336 * 4) where step < 48 * 4 || step.isMultiple(of: 4) {
+            let at = clock.string(from: end.addingTimeInterval(-900 * Double(step)))
+            let first = 25_000 + 500 * ((step / 4) % 31)
+            let second = 62_000 + 100 * ((step / 4) % 79)
+            points.append([at, "bringatrailer", first, 3, 2, first])
+            points.append([at, "pcarmarket", second, 2, 1, second])
+        }
+        return json(["columns": ["taken_at", "house", "bid_usd", "lots", "lots_with_bid", "bid_usd_converted"],
+                     "points": points, "week_ago": [String: Any]()])
     }
 
     private static let refused = (400, Data(#"{"code":"fixture_read_error","message":"fixture read failed","details":null,"hint":null}"#.utf8))
@@ -74,7 +113,8 @@ enum LiveBoardScaleFixtures {
             ["house": slug, "label": label, "lots": lots, "read_at": at(0), "on_board": onBoard]
         }
         return json(["columns": houseColumns, "auctions": rows,
-                     "houses": [house("collecting-cars", "Collecting Cars", 2, true), house("pcarmarket", "PCARMARKET", 3, true),
+                     "houses": [house("collecting-cars", "Collecting Cars", 2, true), house("pcarmarket", "PCARMARKET", 3,
+                                    ProcessInfo.processInfo.environment["NUKE_FIXTURE_HOUSES"] != "pcar-withheld"),
                                 house("off-board-house", "Off board", 1, false)]])
     }
 

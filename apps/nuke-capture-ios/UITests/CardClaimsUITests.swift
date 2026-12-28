@@ -17,6 +17,10 @@ final class CardClaimsUITests: XCTestCase {
         let explore = app.tabBars.buttons["Explore"].firstMatch
         XCTAssertTrue(explore.waitForExistence(timeout: 15))
         explore.tap()
+        // Start on the ordinary signed-in Market screen and take the visible path to a feed card.
+        let browse = app.buttons["market.browse"].firstMatch
+        XCTAssertTrue(browse.waitForExistence(timeout: 12), app.debugDescription)
+        browse.tap()
         return app
     }
 
