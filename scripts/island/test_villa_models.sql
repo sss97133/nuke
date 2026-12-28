@@ -38,22 +38,30 @@ DECLARE
     'model_bytes',1000,'web_bytes',500,'span_x_m',25,'span_y_m',30,'span_z_m',10,
     'yaw',2.4,'elevation',0.6,'photo_ids',array[md5('a')::uuid,md5('b')::uuid]);
   bad jsonb;
+  checking boolean;
 BEGIN
   FOREACH bad IN ARRAY ARRAY[
     jsonb_build_object('villa_key','sbh-two'), jsonb_build_object('villa_key','missing'),
     jsonb_build_object('document_id',md5('wrong')::uuid),
     jsonb_build_object('revision',2), jsonb_build_object('model_sha256','../bad'),
     jsonb_build_object('web_bytes',0), jsonb_build_object('status','held'),
+    jsonb_build_object('span_x_m',0), jsonb_build_object('span_y_m',-1),
+    jsonb_build_object('span_z_m',10000), jsonb_build_object('span_z_m',null),
+    jsonb_build_object('yaw',3.2), jsonb_build_object('elevation',1.6),
+    jsonb_build_object('status','draft'), jsonb_build_object('status','held','status_reason',' '),
+    jsonb_build_object('preview_sha256',null), jsonb_build_object('model_bytes',null),
     jsonb_build_object('photo_ids',array[md5('a')::uuid]),
     jsonb_build_object('photo_ids',array[md5('a')::uuid,md5('wrong')::uuid]),
     jsonb_build_object('photo_ids',array[md5('a')::uuid,md5('copy')::uuid]),
     jsonb_build_object('photo_ids',array[md5('a')::uuid,md5('a')::uuid])
   ] LOOP
-    BEGIN
-      PERFORM public.island_land_villa_model(p || bad);
-      RAISE EXCEPTION 'invalid review accepted: %', bad USING ERRCODE = 'P0004';
-    EXCEPTION WHEN invalid_parameter_value OR check_violation OR foreign_key_violation OR no_data_found THEN NULL;
-    END;
+    FOREACH checking IN ARRAY ARRAY[true,false] LOOP
+      BEGIN
+        PERFORM public.island_land_villa_model(p || bad || jsonb_build_object('check_only',checking));
+        RAISE EXCEPTION 'invalid review accepted: %, check_only %', bad, checking USING ERRCODE = 'P0004';
+      EXCEPTION WHEN invalid_parameter_value OR check_violation OR foreign_key_violation OR no_data_found THEN NULL;
+      END;
+    END LOOP;
   END LOOP;
   ASSERT (public.island_land_villa_model(p || '{"check_only":true}'::jsonb)->>'checked')::boolean;
   ASSERT NOT EXISTS (SELECT FROM island.villa_model);
@@ -95,6 +103,18 @@ BEGIN
 END $$;
 
 SAVEPOINT published;
+UPDATE island.document SET origin_url='https://example.org/correction' WHERE id=md5('a')::uuid;
+DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM public.v_island_villa_model); END $$;
+ROLLBACK TO published;
+UPDATE island.document SET sha1='corrected' WHERE id=md5('b')::uuid;
+DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM public.v_island_villa_model); END $$;
+ROLLBACK TO published;
+DELETE FROM island.document WHERE id=md5('a')::uuid;
+DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM public.v_island_villa_model); END $$;
+ROLLBACK TO published;
+UPDATE island.document SET origin_url='https://example.org/other' WHERE id=md5('copy')::uuid;
+DO $$ BEGIN ASSERT EXISTS (SELECT FROM public.v_island_villa_model); END $$;
+ROLLBACK TO published;
 UPDATE island.villa SET superseded_at=now(), superseded_by=md5('other')::uuid WHERE villa_key='sbh-one';
 DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM public.v_island_villa_model); END $$;
 ROLLBACK TO published;

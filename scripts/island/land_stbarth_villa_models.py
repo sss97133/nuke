@@ -9,6 +9,7 @@ Only those three files are ever sent to the existing public media bucket.
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import struct
 import sys
@@ -64,6 +65,18 @@ def prepare(root, manifest):
     if row['status'] not in ('attached', 'held') or (row['status'] == 'held' and not review.get('status_reason')):
         raise ValueError('expected attached or held with a reason')
     row['status_reason'] = review.get('status_reason')
+    if row['status'] == 'held' and not str(row['status_reason']).strip():
+        raise ValueError('expected a reason for a hold')
+    if type(row['revision']) is not int or row['revision'] < 1:
+        raise ValueError('expected a positive revision')
+    for key in ('span_x_m', 'span_y_m', 'span_z_m', 'yaw', 'elevation'):
+        value = row[key]
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError(f'{key}: expected a finite number')
+        if key.startswith('span') and not 0 < round(value, 3) < 10000:
+            raise ValueError(f'{key}: invalid mesh extent')
+    if abs(row['yaw']) > 3.14160 or not 0 <= row['elevation'] <= 1.57080:
+        raise ValueError('invalid camera angles')
     if not row['listing_key'].startswith('https://') or not row['villa_key'].startswith('sbh-'):
         raise ValueError('expected an island villa and source listing')
     docs.key(manifest, 'Villa exterior review', row['listing_key'])

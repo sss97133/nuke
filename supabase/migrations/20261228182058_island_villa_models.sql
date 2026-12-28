@@ -10,6 +10,7 @@ CREATE TABLE island.villa_model (
   villa_id uuid NOT NULL REFERENCES island.villa(id),
   listing_id uuid NOT NULL REFERENCES island.listing_villa(id),
   photos_used integer NOT NULL CHECK (photos_used >= 2),
+  reference_documents uuid[] NOT NULL CHECK (cardinality(reference_documents) = photos_used),
   reference_digest bytea NOT NULL CHECK (octet_length(reference_digest) = 32),
   revision integer NOT NULL CHECK (revision > 0),
   status text NOT NULL CHECK (status IN ('attached','held')),
@@ -34,6 +35,7 @@ COMMENT ON COLUMN island.villa_model.document_id IS 'Content-addressed manifest 
 COMMENT ON COLUMN island.villa_model.villa_id IS 'Stable villa identity, independent of coordinates or display name.';
 COMMENT ON COLUMN island.villa_model.listing_id IS 'Exact island.listing_villa match under which the source views were verified.';
 COMMENT ON COLUMN island.villa_model.photos_used IS 'Distinct image documents verified against the source at admission. The review manifest retains their paths and hashes.';
+COMMENT ON COLUMN island.villa_model.reference_documents IS 'Sorted private island.document keys of the reviewed source images. Revalidated at display time.';
 COMMENT ON COLUMN island.villa_model.reference_digest IS 'SHA256 of the sorted source document fingerprints. A replay must present the same exhibits.';
 COMMENT ON COLUMN island.villa_model.revision IS 'Sequential per villa. The latest review wins, including a hold.';
 COMMENT ON COLUMN island.villa_model.status IS 'attached or held. An attached review still needs current identity and witnesses.';
@@ -99,7 +101,23 @@ BEGIN
   item.villa_id := v_id;
   item.listing_id := l_id;
   item.photos_used := matches;
+  item.reference_documents := photos;
   item.reference_digest := fingerprint;
+  -- jsonb_populate_record casts the input but does not enforce NOT NULL or
+  -- CHECK. Validate the actual typed row before either an upload or a write.
+  IF (item.status IN ('attached','held')
+      AND (item.status <> 'held' OR nullif(btrim(item.status_reason),'') IS NOT NULL)
+      AND item.revision > 0
+      AND item.model_sha256 ~ '^[0-9a-f]{64}$' AND item.model_bytes > 0
+      AND item.web_sha256 ~ '^[0-9a-f]{64}$' AND item.web_bytes > 0
+      AND item.preview_sha256 ~ '^[0-9a-f]{64}$'
+      AND item.span_x_m > 0 AND item.span_x_m < 10000
+      AND item.span_y_m > 0 AND item.span_y_m < 10000
+      AND item.span_z_m > 0 AND item.span_z_m < 10000
+      AND item.yaw BETWEEN -3.14160 AND 3.14160
+      AND item.elevation BETWEEN 0 AND 1.57080) IS NOT TRUE THEN
+    RAISE EXCEPTION 'invalid model metadata' USING ERRCODE = '22023';
+  END IF;
   SELECT m.* INTO old FROM island.villa_model m WHERE m.document_id = d_id;
   IF FOUND THEN
     item.landed_at := old.landed_at;
@@ -138,7 +156,16 @@ JOIN island.villa v ON v.id = m.villa_id AND v.superseded_by IS NULL AND v.super
 JOIN island.listing_villa l ON l.id = m.listing_id AND l.villa_id = m.villa_id
   AND l.superseded_by IS NULL AND l.superseded_at IS NULL AND l.confidence = 'high'
 JOIN public.properties pr ON pr.id = l.property_id
-JOIN island.document d ON d.id = m.document_id AND d.origin_url = pr.listing_key
+JOIN island.document d ON d.id = m.document_id AND d.origin_url = pr.listing_key AND d.byte_size > 0
+-- A registry correction (including an origin URL change on the same document)
+-- withdraws the affected review without exposing reference keys to clients.
+JOIN LATERAL (
+  SELECT count(DISTINCT source.sha1) AS n,
+         sha256(convert_to(string_agg(source.sha1, ',' ORDER BY source.sha1), 'UTF8')) AS digest
+  FROM island.document source
+  WHERE source.id = ANY(m.reference_documents) AND source.id <> m.document_id
+    AND source.origin_url = pr.listing_key AND source.byte_size > 0
+) evidence ON evidence.n = m.photos_used AND evidence.digest = m.reference_digest
 WHERE m.status = 'attached'
   AND NOT EXISTS (SELECT 1 FROM island.villa_model newer WHERE newer.villa_id = v.id AND newer.revision > m.revision);
 COMMENT ON VIEW island.villa_model_visible IS 'Approved model assets only. The villa, listing and review manifest must still agree. No source paths, parcel, owner or location data.';
