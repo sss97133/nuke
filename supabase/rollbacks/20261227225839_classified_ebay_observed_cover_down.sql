@@ -14,9 +14,9 @@ BEGIN
     AND provolatile='s' AND pg_get_userbyid(proowner)='postgres';
   IF md5(src)='47a6240cd8effbbc97d96139f8629bf6' THEN RETURN; END IF;
   replacement := replace(src,$was$            ), '{}'::jsonb) ELSE '{}'::jsonb END
-        -- A repeat ad may use an existing gallery image. Require the exact first URL
-        -- in this ad's full observation. Later URLs can be shared dealer graphics.
-        -- Never transfer the earlier image row or override an existing seller cover.
+        /* A repeat ad may use an existing gallery image. Require the exact first URL
+           in this ad's full observation. Later URLs can be shared dealer graphics.
+           Never transfer the earlier image row or override an existing seller cover. */
         || CASE WHEN m.source_platform='ebay_motors' AND m.card->>'image' IS NULL
               AND m.card->>'source'=m.source_platform
               AND m.card->>'vehicle_id'=m.vehicle_id::text AND m.card->>'event_id'=m.event_id::text
@@ -53,8 +53,8 @@ BEGIN
                 AND v.year=m.year AND o.structured_data->>'year'=m.year::text
                 AND lower(v.make)=lower(m.card->>'make') AND lower(o.structured_data->>'make')=lower(v.make)
                 AND nullif(upper(btrim(v.vin)),'')=upper(o.structured_data->>'vin')
-                -- Multiple earlier appearances can publish the very same URL. The ad
-                -- selects one URL. An eligible row grants no access to any other frame.
+                /* Multiple earlier appearances can publish the very same URL. The ad
+                   selects one URL. An eligible row grants no access to any other frame. */
                 AND EXISTS (
                   SELECT 1 FROM public.vehicle_images_public i
                   WHERE i.vehicle_id=m.vehicle_id AND i.image_url=a.ad#>>'{image_urls,0}'
@@ -67,7 +67,7 @@ BEGIN
                     AND i.redaction_level::text='none' AND public.vehicle_image_gallery_eligible(i)
                 )
             ), '{}'::jsonb) ELSE '{}'::jsonb END AS row_json$was$,$now$            ), '{}'::jsonb) ELSE '{}'::jsonb END AS row_json$now$);
-  IF md5(src)<>'3efc62cb72db41f6d5422c047b161803' OR md5(replacement)<>'47a6240cd8effbbc97d96139f8629bf6' THEN
+  IF md5(src)<>'704c2ceb614bbec0e31b43c13edf9390' OR md5(replacement)<>'47a6240cd8effbbc97d96139f8629bf6' THEN
     RAISE EXCEPTION 'Classified page reader changed';
   END IF;
   EXECUTE replace(pg_get_functiondef(target),src,replacement);
