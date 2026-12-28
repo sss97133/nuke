@@ -49,10 +49,23 @@ struct ScanTextCheck: View {
     }
 
     nonisolated static func scanExcerpts(_ data:Data,term:String) throws -> [String] {
+        let matches = try recognize(data, term: term, footer: false)
+        guard matches.isEmpty else { return matches }
+        try Task.checkCancellation()
+        // Small type in the lower margin may disappear in a whole-page reading.
+        // Re-read that region on the device, keeping the same name matcher.
+        return try recognize(data, term: term, footer: true)
+    }
+
+    nonisolated private static func recognize(_ data: Data, term: String, footer: Bool) throws -> [String] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["fr-FR","en-US"]
         request.usesLanguageCorrection = false
+        if footer {
+            request.minimumTextHeight = 0.003
+            request.regionOfInterest = CGRect(x: 0, y: 0, width: 1, height: 0.21)
+        }
         try VNImageRequestHandler(data:data,options:[:]).perform([request])
         let name = MagazineService.PrintName(term)
         var snippets:[String] = []

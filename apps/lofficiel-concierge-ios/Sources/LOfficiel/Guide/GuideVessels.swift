@@ -3,7 +3,7 @@
 // One row of v_island_vessel per hull: where it was last heard, since when, what
 // it is (yard, year, size, charter rate, toys, photos, from a published profile
 // page) and what publications say about it. The feed runs hours behind, so every position
-// carries its time. A row says where the yacht is, never who is aboard.
+// carries its time. A fix locates a hull at that instant. It cannot identify a passenger.
 
 import SwiftUI
 import MapKit
@@ -58,16 +58,59 @@ struct IslandVessel: Codable, Identifiable, Hashable {
     let year_ends: String?
     let seasons_at_least: Int?
     let season_sources: [VesselSeason]?
+    /// Degrees from north the bow points, as broadcast with the last position.
+    let heading: Double?
+    let model_url: String?
+    let model_pin_url: String?
+    /// Seen straight down, bow at the top, filling exactly the metres below.
+    let model_plan_url: String?
+    let model_plan_length_m: Double?
+    let model_plan_beam_m: Double?
 
-    static let columns = "vessel_id,name,rig,length_m,flag,lat,lon,first_heard,last_heard,presence,reported_owner,owner_wording,owner_source,owner_source_url,owner_source_date,support_vessel_to,position_credit,builder,built,refit,former_names,exterior_designer,interior_designer,gross_tons,guests,cabins,crew,top_speed_kn,charter_status,rate_low,rate_high,rate_currency,rate_season,toys,tenders,photos,photo_credit,profile_source,profile_source_url,profile_read_date,charter_company,charter_source_url,stories,previous_visit,pin_url,year_marks,year_ends,seasons_at_least,season_sources"
+    static let columns = "vessel_id,name,rig,length_m,flag,lat,lon,first_heard,last_heard,presence,reported_owner,owner_wording,owner_source,owner_source_url,owner_source_date,support_vessel_to,position_credit,builder,built,refit,former_names,exterior_designer,interior_designer,gross_tons,guests,cabins,crew,top_speed_kn,charter_status,rate_low,rate_high,rate_currency,rate_season,toys,tenders,photos,photo_credit,profile_source,profile_source_url,profile_read_date,charter_company,charter_source_url,stories,previous_visit,pin_url,year_marks,year_ends,seasons_at_least,season_sources,heading,model_url,model_pin_url,model_plan_url,model_plan_length_m,model_plan_beam_m"
 
     var id: String { vessel_id.value }
     var title: String { name.map { $0.isEmpty ? "Unnamed yacht" : $0.capitalized } ?? "Unnamed yacht" }
     var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) }
     var lastHeard: Date? { LooseDate.parse(last_heard) }
     var firstHeard: Date? { LooseDate.parse(first_heard) }
-    var heardLately: Bool { presence == "heard_here" }
+    var pastVisit: Bool { presence == "left" }
+    var visitLabel: String {
+        guard let lastHeard else { return "Past visit" }
+        var style = Date.FormatStyle.dateTime.day().month(.abbreviated).year()
+        style.timeZone = TimeZone(identifier: "America/St_Barthelemy") ?? .gmt
+        return "Past visit · " + lastHeard.formatted(style)
+    }
+    var hasRateProfile: Bool {
+        weeklyRate != nil && photo_credit != nil && !photoURLs.isEmpty &&
+        (charter_status == "offered" || charter_company != nil)
+    }
+    // The public "heard_here" state lasts 48 hours. It is not a live position.
+    var heardLately: Bool {
+        guard presence == "heard_here", let age = AsOf.ageHours(lastHeard) else { return false }
+        return age >= 0 && age < 24
+    }
+    private static let signalClock: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = IslandDay.zone
+        f.dateFormat = "d MMM, HH:mm"
+        return f
+    }()
+    static func signalTime(_ date: Date?) -> String {
+        guard let date else { return "time unknown" }
+        return signalClock.string(from: date)
+    }
+    var signalLabel: String { "Last signal · " + Self.signalTime(lastHeard) }
     var metres: Double { length_m ?? 0 }
+    var modelURL: URL? {
+        guard let raw = model_url, let url = URL(string: raw) else { return nil }
+        let file = url.lastPathComponent
+        let folder = Config.supabaseURL.appendingPathComponent("storage/v1/object/public/concierge-media/yachts/models")
+        guard file.range(of: #"^(imo|mmsi)[0-9]+-[a-f0-9]{12}\.usdz$"#, options: .regularExpression) != nil,
+              folder.appendingPathComponent(file).absoluteString == raw else { return nil }
+        return url
+    }
     var shape: String {
         [length_m.map { "\(Int($0.rounded())) m" },
          rig == "sail" ? "sailing yacht" : "motor yacht",
@@ -136,11 +179,20 @@ struct VesselStory: Codable, Hashable {
     let url: String?
 }
 
-/// The yacht itself, cut out of its photo and sized by length; a symbol when there is no photo to cut.
-/// Faded when it hasn't been heard for two days.
+/// How the map lies under the yachts, kept apart so a pinch redraws only them.
+@Observable final class MapGround {
+    var pointsPerMetre = 0.0
+    var heading = 0.0
+}
+
+/// The yacht itself, from its model or cut out of its photo, and sized by length; a symbol when there is no photo to cut.
+/// Fade positions that are at least a day old or have an unknown time.
+/// Close in, a yacht with a model and a heading lies on the chart from above, at its true size and the way it points.
+/// It changes over once its true size reaches its picture's, so zooming in never makes a hull smaller.
 struct VesselMark: View {
     let vessel: IslandVessel
     var named = false
+    var ground: MapGround?
     private var side: CGFloat { vessel.metres >= 60 ? 26 : vessel.metres >= 40 ? 21 : 16 }
     private var span: CGFloat { min(84, max(34, vessel.metres * 0.72)) }
     var body: some View {
@@ -153,7 +205,20 @@ struct VesselMark: View {
         }
     }
     @ViewBuilder private var mark: some View {
-        if let pin = vessel.pin_url {
+        if let ground, let plan = vessel.model_plan_url, let heading = vessel.heading,
+           let length = vessel.model_plan_length_m, let beam = vessel.model_plan_beam_m,
+           length * ground.pointsPerMetre >= span {
+            let long = length * ground.pointsPerMetre, wide = beam * ground.pointsPerMetre
+            let turn = Angle.degrees(heading - ground.heading)
+            let c = abs(cos(turn.radians)), s = abs(sin(turn.radians))
+            CachedAsyncImage(url: NukeImage.thumb(plan, width: 260, quality: 90)) { $0.resizable() } placeholder: { Color.clear }
+                .frame(width: wide, height: long)
+                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                .rotationEffect(turn)
+                .frame(width: max(28, long * s + wide * c), height: max(28, long * c + wide * s))
+                .opacity(vessel.heardLately ? 1 : 0.55)
+                .contentShape(Rectangle())
+        } else if let pin = vessel.model_pin_url ?? vessel.pin_url {
             CachedAsyncImage(url: NukeImage.thumb(pin, width: 260)) { $0.resizable().scaledToFit() } placeholder: { symbol }
                 .frame(width: span, height: span * 0.62)
                 .opacity(vessel.heardLately ? 1 : 0.55)
@@ -226,6 +291,21 @@ struct VesselSheet: View {
     @State private var asks = false
     var body: some View {
         List {
+            if vessel.pastVisit {
+                Text(vessel.visitLabel).font(.subheadline.weight(.medium))
+                    .accessibilityIdentifier("vessel.pastVisit")
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(vessel.signalLabel + " island time").font(.subheadline.weight(.medium))
+                    Text("The yacht may have moved.").font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("vessel.signal")
+            }
+            if let model = vessel.modelURL {
+                Section { ExteriorModelView(vessel: vessel, url: model).id(model) }
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
             if !vessel.photoURLs.isEmpty {
                 Section { VesselPhotos(vessel: vessel) }
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -281,7 +361,7 @@ struct VesselSheet: View {
                     }
                 }
                 if let first = vessel.firstHeard {
-                    LabeledContent("Here since at least", value: first.formatted(.dateTime.day().month(.wide)))
+                    LabeledContent(vessel.pastVisit ? "First heard on that visit" : "First heard this visit", value: first.formatted(.dateTime.day().month(.wide)))
                 }
                 if let before = LooseDate.parse(vessel.previous_visit) {
                     LabeledContent("Visit before that", value: before.formatted(.dateTime.day().month(.wide).year()))
@@ -295,9 +375,11 @@ struct VesselSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("vessel.sheet")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { show(vessel) } label: { Image(systemName: "map") }
-                    .accessibilityLabel("Show on the map").accessibilityIdentifier("vessel.map")
+            if !vessel.pastVisit {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { show(vessel) } label: { Image(systemName: "map") }
+                        .accessibilityLabel("Show last reported position").accessibilityIdentifier("vessel.map")
+                }
             }
         }
         .sheet(isPresented: $asks) { NavigationStack { VesselRequest(vessel: vessel) }.presentationDetents([.medium, .large]) }
@@ -374,10 +456,24 @@ struct VesselRow: View {
                     Image(systemName: vessel.rig == "sail" ? "sailboat" : "ferry").foregroundStyle(.secondary) } }
                 .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(vessel.title).font(.headline)
+                HStack(spacing: 7) {
+                    Text(vessel.title).font(.headline)
+                    if vessel.modelURL != nil {
+                        Text("3D").font(.caption2.weight(.bold)).foregroundStyle(Color.roomRed)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(Color.roomRed.opacity(0.08), in: Capsule())
+                    }
+                }
                 Text([vessel.length_m.map { "\(Int($0.rounded())) m" }, vessel.yard].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
-                if let line = vessel.seasonsLine { Text(line).font(.caption).foregroundStyle(.secondary) }
+                if vessel.pastVisit {
+                    Text(vessel.visitLabel).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    if let line = vessel.seasonsLine {
+                        Text(line).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(vessel.signalLabel).font(.caption).foregroundStyle(.secondary)
+                }
                 if let owner = vessel.reported_owner {
                     Text("\(vessel.ownerLabel) \(owner)").font(.caption).foregroundStyle(.secondary)
                 }
@@ -392,8 +488,54 @@ struct VesselList: View {
     let show: (IslandVessel) -> Void
     @State private var byWinters = false
     @State private var charterOnly = false
+    private enum SectionChoice: Hashable { case recent, models, past }
+    @State private var choice: SectionChoice
+    init(vessels: [IslandVessel], show: @escaping (IslandVessel) -> Void) {
+        self.vessels = vessels
+        self.show = show
+        _choice = State(initialValue: vessels.isEmpty ? .past : .recent)
+    }
+    @State private var query = ""
+    @State private var past: [IslandVessel] = []
+    @State private var pastError = false
+    @State private var loadingPast = false
+
+    // Fetch only published exteriors. These positions never enter the map or
+    // its saved position cache, even when the signal feed is offline.
+    private func loadPast() async {
+        guard !loadingPast else { return }
+        loadingPast = true
+        pastError = false
+        defer { loadingPast = false }
+        do {
+            let bytes = try await IslandREST.get(IslandEndpoint.vessels, query: [
+                .init(name: "select", value: IslandVessel.columns),
+                .init(name: "presence", value: "eq.left"),
+                .init(name: "model_url", value: "not.is.null"),
+                .init(name: "order", value: "last_heard.desc"),
+                .init(name: "limit", value: "500")
+            ])
+            let rows = try JSONDecoder().decode([IslandVessel].self, from: bytes)
+            if !Task.isCancelled { past = rows.filter { $0.pastVisit && $0.modelURL != nil } }
+        } catch {
+            if !Task.isCancelled {
+                pastError = true
+                Diagnostics.degraded("past yacht models", subject: IslandEndpoint.vessels, error)
+            }
+        }
+    }
+
+    private var modelCount: Int { vessels.filter { $0.modelURL != nil }.count }
     private var rows: [IslandVessel] {
-        vessels.filter { !charterOnly || $0.charter_status == "offered" || $0.charter_company != nil }
+        let source = choice == .past ? past : vessels
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return source.filter { v in
+            (choice != .models || v.modelURL != nil) &&
+            (!charterOnly || v.charter_status == "offered" || v.charter_company != nil) &&
+            (needle.isEmpty || ([v.title, v.yard ?? ""] + (v.former_names ?? [])).contains {
+                $0.localizedStandardContains(needle)
+            })
+        }
             .sorted { a, b in
                 let x = a.seasons_at_least ?? 0, y = b.seasons_at_least ?? 0
                 return byWinters && x != y ? x > y : a.metres > b.metres
@@ -406,8 +548,39 @@ struct VesselList: View {
                 NavigationLink(value: v) {
                     VesselRow(vessel: v)
                 }
+                .accessibilityIdentifier(v.hasRateProfile ? "yachts.profile" : "yachts.row")
             }
-            .navigationTitle("Yachts around the island")
+            .searchable(text: $query, prompt: "Yacht, former name or yard")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !vessels.isEmpty && (modelCount > 0 || !past.isEmpty || pastError || choice == .past) {
+                    Picker("Yacht models", selection: $choice) {
+                        Text("Reports · \(vessels.count)").tag(SectionChoice.recent)
+                        Text("3D only · \(modelCount)").tag(SectionChoice.models)
+                        Text(past.isEmpty ? "Past visits" : "Past · \(past.count)").tag(SectionChoice.past)
+                    }
+                    .pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 6)
+                    .background(.bar)
+                    .accessibilityIdentifier("yachts.models")
+                }
+            }
+            .overlay {
+                if choice == .past && loadingPast {
+                    ProgressView("Opening past visits…")
+                } else if choice == .past && pastError {
+                    Button("Try past visits again") { Task { await loadPast() } }
+                } else if choice == .past && past.isEmpty {
+                    ContentUnavailableView("No past visits in 3D", systemImage: "ferry",
+                        description: Text("No earlier yacht models are available right now."))
+                } else if rows.isEmpty {
+                    ContentUnavailableView("No yachts match", systemImage: "ferry",
+                        description: Text("Change the search or filters to see more yachts."))
+                }
+            }
+            .task { await loadPast() }
+            .onChange(of: vessels.isEmpty) { _, empty in
+                if empty { choice = .past }
+            }
+            .navigationTitle(choice == .past ? "Past visits in 3D" : "Last reported positions")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: IslandVessel.self) { VesselSheet(vessel: $0, show: show) }
             .toolbar {

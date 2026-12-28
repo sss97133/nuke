@@ -24,7 +24,7 @@ struct HubView: View {
     @AppStorage("whatsNewSeen") private var whatsNewSeen = ""
     @Environment(\.scenePhase) private var phase
 
-    enum DrawerTab: String, CaseIterable { case bookings = "Latest bookings", tonight = "Tonight" }
+    enum DrawerTab: String, CaseIterable { case bookings = "Calendar changes", tonight = "Tonight" }
 
     private var visiblePins: [IslandPin] {
         kinds.isEmpty ? live.pins : live.pins.filter { kinds.contains($0.kind) }
@@ -232,7 +232,7 @@ struct HubView: View {
 
     private func open(unit: String) {
         if let p = live.pins.first(where: { $0.id == unit }) { opened = p; return }
-        // A booked unit with no coordinates still has a dossier.
+        // A unit from a calendar change still has a dossier without coordinates.
         opened = IslandPin(id: unit, kind: .villa, name: "Villa", area: nil, lat: 0, lon: 0, bedrooms: nil,
                            state: .unknown, metric: nil, asOf: nil, orgId: nil)
     }
@@ -274,6 +274,7 @@ struct IslandHeader: View {
             }
             .padding(12)
             .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("hub.header")
         }
     }
@@ -289,38 +290,45 @@ struct IslandHeader: View {
 
 /// The header's four numbers, in plain words. Order is fixed; a missing fact is left out.
 enum HeaderDatums {
+    private static func calendarWords(_ text: String?) -> String? {
+        text?.replacingOccurrences(of: #"\bbooked\b"#, with: "blocked", options: .regularExpression)
+            .replacingOccurrences(of: #"\bstays\b"#, with: "calendar blocks", options: .regularExpression)
+    }
+
     static func build(_ f: [String: IslandFact]) -> [Datum] {
         var out: [Datum] = []
         if let s = f["stays_booked_since_snapshot"] {
             let v = f["stays_booked_value"]
             out.append(Datum(
-                key: "header.stays_booked", label: s.value == 1 ? "new stay booked" : "new stays booked",
+                key: "header.stays_booked", label: s.value == 1 ? "new calendar block" : "new calendar blocks",
                 value: Fmt.count(s.value),
-                definition: "Villa stays that turned from free to taken on the public calendars between the last two daily reads. "
-                    + (v.map { "Together they are worth about \(Fmt.usd($0.value)) at the agencies' published rates. That value is an estimate: the real price is agreed privately." } ?? ""),
+                definition: "Dates that changed from free to unavailable on public villa calendars. A change can be a hold, a private stay or a reservation. "
+                    + (v.map { "The published rates for these nights total approximately \(Fmt.usd($0.value))." } ?? ""),
                 cite: s.source ?? "booking_event (daily calendar read)",
-                asOf: s.asOf, isEstimate: false, method: s.method))
+                asOf: s.asOf, isEstimate: false, method: calendarWords(s.method)))
             if let v {
                 out.append(Datum(
-                    key: "header.stays_value", label: "their value",
+                    key: "header.stays_value", label: "estimated rates",
                     value: Fmt.usd(v.value),
-                    definition: "Nights booked × the agency's published nightly rate for that season, summed over the stays booked since the last read. Published rates, not the price paid, so this is an estimate.",
-                    cite: v.source ?? "booking_event × v_unit_rates", asOf: v.asOf, isEstimate: true, method: v.method))
+                    definition: "Newly blocked nights multiplied by the agencies’ published rates. A calendar change cannot establish a sale or a price paid.",
+                    cite: v.source ?? "booking_event × v_unit_rates", asOf: v.asOf, isEstimate: true, method: calendarWords(v.method)))
             }
         }
         if let t = f["tonight_villa_fill"] {
             out.append(Datum(
-                key: "header.tonight_villas", label: "villas taken tonight",
+                key: "header.tonight_villas", label: "villas blocked tonight",
                 value: Fmt.pct(t.value),
-                definition: "Share of the villas whose calendars we can read that are taken tonight. A villa counts as taken when any calendar we read for it (agency or booking site) blocks tonight; villas no calendar covers are left out.",
+                definition: "Share of villas with a calendar block tonight. A villa counts when any calendar we read blocks tonight. We leave out villas without calendar coverage.",
                 cite: t.source ?? "island.calendar_span (newest read per listing)", asOf: t.asOf, isEstimate: t.isEstimate, method: t.method))
         }
         if let n = f["nye_villa_fill"] {
+            let range = n.high.map { " Including conflicting reports raises the estimate to \(Fmt.pct($0))." } ?? ""
             out.append(Datum(
-                key: "header.nye_fill", label: "villas taken NYE",
+                key: "header.nye_fill", label: "bedrooms blocked · New Year week",
                 value: Fmt.pct(n.value),
-                definition: "Share of the villas whose calendars we can read that are taken on the night of 31 December.",
-                cite: n.source ?? "availability_observation", asOf: n.asOf, isEstimate: n.isEstimate, method: n.method))
+                definition: "Share of bedrooms in villas with at least one blocked night during New Year’s week and no conflicting open calendar. Unknown villas are excluded." + range,
+                cite: calendarWords(n.source) ?? "villa calendars", asOf: n.asOf, isEstimate: n.isEstimate,
+                method: calendarWords(n.method)))
         }
         if let p = f["people_on_island"] {
             let range = (p.low != nil && p.high != nil) ? " The range is \(Fmt.count(p.low))–\(Fmt.count(p.high))." : ""

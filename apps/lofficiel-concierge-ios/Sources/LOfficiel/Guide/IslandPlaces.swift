@@ -65,9 +65,15 @@ struct IslandPlace: Codable, Hashable, Identifiable {
     /// organisation, so a shared ID alone is never proof of identity.
     func isSame(as place:IslandEdition.Place) -> Bool {
         let mine = Self.plain(name), theirs = Self.plain(place.name)
-        if mine == theirs { return true }
-        guard let org_id, let org = place.orgId, org.caseInsensitiveCompare(org_id) == .orderedSame else { return false }
-        return mine.contains(theirs) || theirs.contains(mine)
+        guard let org_id, let org = place.orgId else { return mine == theirs }
+        guard org.caseInsensitiveCompare(org_id) == .orderedSame else { return false }
+        if mine.contains(theirs) || theirs.contains(mine) { return true }
+        // A gallery can publish under a different name from its shop. Verify
+        // both public identifiers before opening the register's page.
+        guard kind == "shop", let handle, let profile = place.instagram,
+              let domain = site?.host?.lowercased(), let source = place.mapSource?.host?.lowercased()
+        else { return false }
+        return domain == source && handle.caseInsensitiveCompare(profile) == .orderedSame
     }
     /// A guide venue the register doesn't list still has a page.
     init(_ place:IslandEdition.Place) {

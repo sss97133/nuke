@@ -199,32 +199,37 @@ publication). The header's status dot is green while that poll answers.
 - **H2 Top bar** (glass) — wordmark; marks only: reading room (→ R1, full-screen, its ✕
   returns here), satellite toggle, requests tray (→ **H6**, badge = open requests),
   what's new (→ **H7**, badge until seen for this build).
-- **H3 Header** (`IslandHeader`) — facts from `v_island_header`: stays booked since last
-  read, their value (estimate), New Year's Eve villa fill, tables taken tonight, people on
+- **H3 Header** (`IslandHeader`) — facts from `v_island_header`: calendar blocks since the last
+  read, their rate estimate, villa bedrooms with a block during New Year’s week, people on
   the island (estimate). Each tile → `DefinitionSheet` (value, plain definition, method,
   source, as-of absolute + relative). Hidden while no fact is published.
 - **H4 Kind filter** — one glass capsule per kind with its count; empty kinds hidden;
   none selected = all.
 - **H4.1 Drawer** (in-hierarchy, not a sheet, so map taps keep working) — two heights;
-  tabs *Latest bookings* (`v_island_booking_feed`; card tap → villa H5; value capsule →
+  tabs *Calendar changes* (`v_island_booking_feed`; card tap → villa H5; value capsule →
   definition) and *Tonight* (`v_island_tonight` events, the public face of the private
   `concierge_pulse`; restaurants are the rows of
   `v_venue_night` for island today, fill vs own baseline, request-only marked; a row whose
   venue has a pin opens it, otherwise it is read-only).
-- **H5 Unit dossier** (`UnitDossier`, sheet medium/large) — sections follow kind: villa =
-  agency lead image (never Airbnb), shape, tonight line (→ definition), next-60-nights
-  squares (`v_unit_nights`, each night → definition; a villa opened from a booking card
-  without a map pin takes tonight from the first square), rates per agency per night with the
-  spread (`v_unit_rates`), listed by (`v_unit_listing`), booking history; restaurant =
-  tonight fill + usual, link to the org record (`DossierSheet`); event = when/where;
-  harbour = how berths work. All kinds: nearest dining/events (push), **Request**.
-- **H5.1 Request** (`RequestControl`) — confirm dialog → `concierge_request` RPC
-  (client-made id, idempotent); the row is remembered on the phone first, so a failed
-  send shows "Not sent — tap to retry". Once sent, the control shows the ladder state.
-- **H6 Requests tray** (`RequestsTray`) — every request from this device with its
-  seven-step ladder (`concierge_request_status`, polled every 20 s while open) and the
-  latest house reply; links to earlier trip quotes (H2 legacy `RequestsView`).
-  Magazine inquiries (`InquiryForm`) now go through the same store (nav audit M2).
+- **H5 Unit dossier** (`UnitDossier`, sheet medium/large). A villa with a published
+  exterior opens with the 3D viewer. Other homes show an agency photograph when
+  available. Tap one of the next 60 nights (`v_unit_nights`) to see how many
+  listing calendars cover it, what the mark means and when the data was read.
+  A blocked date can reflect a hold, a private stay or a reservation. Tapping a date
+  also selects it for rates and the request form. Agency rates (`v_unit_rates`)
+  match the date and bedroom count, with other seasons and configurations
+  expandable. Listings come from `v_unit_listing`.
+  Restaurants show tonight's fill, the usual pace and the organization record.
+  Events show time and place. The harbour explains berths. Nearby dining and
+  events open their own dossiers.
+- **H5.1 Request** (`RequestControl`). The guest chooses dates, nights and guests
+  for a villa. While the house is unreachable, the form offers **Save on this phone**.
+  Sending requires a desk check and a receipt for the same request ID from
+  `concierge_request`. A saved request stays on the device until sent or removed.
+- **H6 Requests tray** (`RequestsTray`). Shows this device's requests and replies,
+  including unsent drafts. Reconciles status via `concierge_request_status`.
+  Magazine and island requests use the same store. Links to earlier trip quotes
+  (H2 legacy `RequestsView`).
 - **H7 What's new** (`WhatsNewSheet`) — this build's changes and what waits on the owner.
 
 DEBUG hooks: `LOFFICIEL_DEBUG_UNIT=<unit_id>|first`, `LOFFICIEL_DEBUG_SCREEN=requests|
@@ -285,3 +290,21 @@ privatized events ... i have no clue how to investigate whats happening at eden 
 - **Private events**: no view. An invitation-only event never enters the public feed, the view or this repo. It needs a
   signed-in, per-guest reader first.
 - Tests: `UITests/IslandPlacesTests.swift`.
+
+## G3 — 3D exteriors
+
+- On the unfiltered Map, **Villas in 3D** opens the photographed exteriors published
+  by `v_island_villa_model`. Choose a home to open H5 with its model, calendar,
+  rates and request. The map uses the same unit ID and identifies approximate areas.
+- On Today, **Yachts** shows the newest signal time on the island clock. Marks
+  indicate last reported positions. They fade after a day. Silence alone does
+  not establish a departure. When only past visits remain, **Yacht reports**
+  still opens the archive. Use **3D only** or search by yacht,
+  former name or yard. **Past** opens older models with dates, without map pins or
+  a button to move the map to a departed yacht. The map uses a small
+  render or an overhead plan at a known heading. A yacht page shows the turnable
+  model and the time of its last radio signal.
+- On both pages, drag sideways to turn, pinch to zoom, swipe up to read further.
+  **Reset** restores the starting view. Villas also have **From above**. If the
+  download fails, the preview and the rest of the page stay available.
+- Run `ModelProofTests` and the yacht tests in `GuideProofTests`.
