@@ -89,14 +89,24 @@ final class NavigationUITests: XCTestCase {
         if !done.waitForExistence(timeout: 5) { account.tap() }
         XCTAssertTrue(done.waitForExistence(timeout: 10), "the Account sheet must open")
         let grant = app.staticTexts["account.photos.status"]
+        let detail = app.staticTexts["account.photos.explanation"]
+        let settings = app.buttons["account.photos.settings"]
+        // On SE the status can be hittable with just three points visible.
+        // Scroll the complete section into view before asking for its lazy footer.
         for _ in 0..<8 {
-            if grant.exists && grant.isHittable { break }
-            app.swipeUp()
+            if grant.exists, detail.exists, settings.exists,
+               grant.isHittable, detail.isHittable, settings.isHittable { break }
+            let start = app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.76))
+            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)))
         }
-        XCTAssertTrue(grant.exists, app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
+        guard grant.exists, detail.exists, settings.exists else {
+            return XCTFail("Missing Photos access section. " + app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
+        }
         XCTAssertEqual(grant.label, "Photos, \(label)")
-        XCTAssertTrue(app.staticTexts["account.photos.explanation"].label.contains(explanation), app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
-        XCTAssertTrue(app.buttons["account.photos.settings"].exists)
+        XCTAssertTrue(detail.label.contains(explanation), detail.label)
+        XCTAssertTrue(grant.isHittable && settings.isHittable && detail.isHittable)
+        let group = XCTAttachment(screenshot: app.screenshot())
+        group.name = "account-photos-\(status)"; group.lifetime = .keepAlways; add(group)
         app.buttons["Done"].firstMatch.tap()
         let close = app.buttons["profile.close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5))
