@@ -2,6 +2,8 @@ import SwiftUI
 
 /// The entry does not wait on the live board or request the history on every board refresh.
 struct MarketWeekendLink: View {
+    var showsChevron = false
+
     var body: some View {
         NavigationLink(value: MarketWeekend.Request()) {
             HStack(spacing: NukeSpace.md) {
@@ -11,6 +13,10 @@ struct MarketWeekendLink: View {
                     Text("Bring a Trailer · Christmas 2026").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
+                if showsChevron {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
             }
             .frame(minHeight: NukeSize.minTap).contentShape(Rectangle())
         }

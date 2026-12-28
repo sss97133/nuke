@@ -43,10 +43,14 @@ final class MarketDayUITests: XCTestCase {
         let note = app.descendants(matching: .any)["market.excluded"].firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 12))
         XCTAssertTrue(note.label.contains("PCarMarket"))
+        let weekend = app.buttons["weekend.open"].firstMatch
+        XCTAssertTrue(weekend.waitForExistence(timeout: 5))
+        XCTAssertTrue(weekend.label.contains("Bring a Trailer"))
         app.buttons["market.house.pcarmarket"].firstMatch.tap()
         let unavailable = app.descendants(matching: .any)["market.noLots"].firstMatch
         XCTAssertTrue(unavailable.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["market.series.lots"].exists)
+        XCTAssertFalse(weekend.exists)
         XCTAssertFalse(app.buttons["market.closing"].exists)
         XCTAssertFalse(app.buttons["market.byMake"].exists)
         XCTAssertFalse(app.buttons["market.evidence.test-porsche-bid"].exists)
@@ -54,6 +58,7 @@ final class MarketDayUITests: XCTestCase {
         XCTAssertTrue(app.buttons["market.closing"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["market.byMake"].exists)
         XCTAssertFalse(unavailable.exists)
+        XCTAssertTrue(weekend.exists)
     }
 
     func testEarlierBrowseDestinationRemainsReachableFromMarket() {
