@@ -126,7 +126,9 @@ BEGIN
            WHEN listing_url LIKE '%/relisted-200' THEN 'EUR'
            WHEN listing_url LIKE '%/relisted-201' THEN ' eur '
            WHEN listing_url LIKE '%/current-6' THEN '??'
-           ELSE 'USD' END) AS origin_metadata FROM public.vehicles_before_units$v$;
+           ELSE 'USD' END) AS origin_metadata,
+    CASE WHEN right(id::text,6) BETWEEN '000200' AND '000207' THEN 'reserve_not_met' END AS auction_outcome
+    FROM public.vehicles_before_units$v$;
 END $$;
 GRANT SELECT ON public.vehicles TO anon,authenticated,service_role;
 -- The existing snapshot has no units yet, including when a quarter-hour
@@ -189,6 +191,7 @@ END $$;
 RESET ROLE;
 \ir ../rollbacks/20261228181530_extended_listing_units_down.sql
 ROLLBACK;
+\ir helpers/board_prior_lot_contract.sql
 \ir ../rollbacks/20261228170325_pulse_listing_units_down.sql
 DO $$ BEGIN
  ASSERT (SELECT bool_and(s.body=md5(p.prosrc)) FROM saved_units_acl s JOIN pg_proc p ON p.oid=s.oid),'undo restores both readers';

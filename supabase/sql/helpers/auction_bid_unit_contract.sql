@@ -54,6 +54,7 @@ BEGIN
 END
 $check$;
 
+\ir profile_active_relist_contract.sql
 \ir ../../rollbacks/20261228161618_auction_bid_unit_down.sql
 SELECT pg_temp.ok('bid unit rollback restores the original body and attributes', pg_temp.at('vehicle_profile_read', '80354a11')
   AND state = pg_temp.profile_meta()) FROM kept WHERE label = 'profile meta';
