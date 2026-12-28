@@ -68,12 +68,41 @@ CREATE VIEW public.auction_comments AS
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon,authenticated;
 \ir ../migrations/20261228120000_market_weekend_read.sql
 
+-- Compare the two real implementations as the same visitor, including
+-- zero-bid and unresolved episodes. Only the time of the read may change.
+SET ROLE anon;
+CREATE TEMP TABLE original_draw AS
+  SELECT public.market_weekend_read('2024-12-29','bat') - 'asOf' AS bids,
+         public.market_weekend_read('2024-12-29','bat','sales') - 'asOf' AS sales;
+RESET ROLE;
+\ir ../migrations/20261228135431_batch_market_weekend_read.sql
+
 SET ROLE anon;
 DO $$
 DECLARE
   b jsonb := public.market_weekend_read('2024-12-29','bat');
   s jsonb := public.market_weekend_read('2024-12-29','bat','sales');
+  pair jsonb;
+  ref text;
+  part text;
 BEGIN
+  IF (b - 'asOf') IS DISTINCT FROM (SELECT bids FROM original_draw)
+     OR (s - 'asOf') IS DISTINCT FROM (SELECT sales FROM original_draw)
+    THEN RAISE EXCEPTION 'Batching changed the original results'; END IF;
+  FOREACH ref IN ARRAY ARRAY['prior','year'] LOOP
+    pair := public.market_weekend_read('2024-12-29','bat','sales_'||ref);
+    IF pair->>'view' IS DISTINCT FROM 'sales' OR pair->'board' IS DISTINCT FROM s->'board' OR
+       jsonb_array_length(pair->'periods') IS DISTINCT FROM 2 THEN
+      RAISE EXCEPTION 'Missing sales comparison %',ref;
+    END IF;
+    FOREACH part IN ARRAY ARRAY['periods','lots','totals'] LOOP
+      IF pair->part IS DISTINCT FROM (
+        SELECT coalesce(jsonb_agg(v ORDER BY pos),'[]'::jsonb)
+        FROM jsonb_array_elements(s->part) WITH ORDINALITY AS data(v,pos)
+        WHERE v->>'key' IN ('current',ref)
+      ) THEN RAISE EXCEPTION 'Pair %, wrong %', ref, part; END IF;
+    END LOOP;
+  END LOOP;
   IF (public.market_weekend_read('2024-12-29','bat','board') @>
            jsonb_build_object('board',b->'board','periods','[]'::jsonb,'totals','[]'::jsonb,'lots','[]'::jsonb)) IS NOT TRUE
     THEN RAISE EXCEPTION 'Board-only read must match the comparison without lot data'; END IF;
