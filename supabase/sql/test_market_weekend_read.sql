@@ -18,14 +18,36 @@ CREATE VIEW public.live_board_snapshots AS SELECT house,t::timestamptz taken_at,
   ('bringatrailer','2024-12-15 18:15Z',5), ('bringatrailer','2024-12-22 18:00Z',99),
   ('other-house','2024-12-22 18:15Z',42), ('bringatrailer','2024-12-29 18:15Z',3)) w(house,t,lots);
 CREATE VIEW public.canonical_makes AS SELECT 1 AS id,'Example'::text AS display_name;
+-- Thin stand-ins for existing public URL and lot-class readers. This
+-- disposable database has no catalog or vehicle extraction dependencies.
+CREATE FUNCTION public.canonical_listing_url(text) RETURNS text LANGUAGE sql IMMUTABLE AS
+  $$ SELECT lower(rtrim($1,'/')) $$;
+CREATE FUNCTION public.lot_class_from_title(text) RETURNS text LANGUAGE sql IMMUTABLE AS
+  $$ SELECT CASE WHEN $1 LIKE '%Chassis & Drivetrain' THEN 'part' END $$;
 CREATE VIEW public.vehicles AS
   SELECT n AS id, n<>5 AS is_public, CASE WHEN n=6 THEN now() END AS deleted_at,
     CASE WHEN n=7 THEN 'non_vehicle_item' ELSE 'vehicle' END AS listing_kind,
     CASE WHEN n<>8 THEN 1975 END AS year, 1 AS canonical_make_id,'EXAMPLE'::text AS make,
-    'Test'::text AS model,'https://bringatrailer.com/listing/lot-'||n||'/' AS listing_url,
-    'https://bringatrailer.com/wp-content/uploads/test.jpg'::text AS primary_image_url
-  FROM generate_series(1,18) n;
+    'Test'::text AS model,
+    CASE WHEN n>20 THEN 'https://example.test/lot/'||n ELSE 'https://bringatrailer.com/listing/lot-'||n||'/' END AS listing_url,
+    'https://bringatrailer.com/wp-content/uploads/test.jpg'::text AS primary_image_url,
+    CASE n
+      WHEN 21 THEN '1975 Example Sport Coupe'
+      WHEN 26 THEN 'Illuminated Example Signs'
+      WHEN 27 THEN '1975 Racing Engine Cover'
+      WHEN 28 THEN 'Race VIP Experience for Charity'
+      WHEN 29 THEN 'Example Chassis & Drivetrain'
+      WHEN 30 THEN 'Example Coupe with Spare Engine Cover'
+      WHEN 32 THEN '1975 Example Sport Coupe Limited'
+      WHEN 33 THEN 'Illuminated Dealer Signs'
+      WHEN 35 THEN '1975 Example Coupe w/Parts Car'
+    END AS listing_title,
+    CASE WHEN n IN (21,32) THEN 'SportCoupe' END AS normalized_model
+  FROM generate_series(1,36) n;
 CREATE VIEW public.auction_events_canonical WITH (security_invoker=true) AS
+  SELECT e.*, public.canonical_listing_url(e.source_url) AS canonical_listing_url,
+         CASE WHEN e.id=25 THEN 'parts' WHEN e.id=34 THEN 'wheels' END AS lot_category
+  FROM (
   SELECT v.id, v.id AS vehicle_id, 'bat'::text AS source, CASE WHEN v.id=9 THEN 1 END AS duplicate_of,
     CASE WHEN v.id=2 THEN 'https://bringatrailer.com/listing/repeat' ELSE v.listing_url END AS source_url,
     CASE WHEN v.id=10 THEN 'cancelled' WHEN v.id IN (11,12,13,15,16) THEN 'sold'
@@ -35,11 +57,19 @@ CREATE VIEW public.auction_events_canonical WITH (security_invoker=true) AS
     CASE WHEN v.id=4 THEN timestamptz '2024-12-28 11:00Z' ELSE timestamptz '2024-12-13 00:00Z' END AS created_at,
     CASE WHEN v.id=16 THEN timestamptz '2023-12-23 23:00Z' WHEN v.id>=11 THEN timestamptz '2024-12-23 23:00Z'
          ELSE timestamptz '2024-12-30 23:00Z' END AS auction_end_date
-  FROM public.vehicles v WHERE current_user<>'authenticated' OR v.id<>1
+  FROM public.vehicles v WHERE v.id<=18 AND (current_user<>'authenticated' OR v.id<>1)
   UNION ALL SELECT 19,3,'other_house',NULL,'https://other.example/auctions/3/example','live',NULL,NULL,
     '2024-12-13 00:00Z','2024-12-30 20:00Z'
   UNION ALL SELECT 20,3,'other_house',NULL,'https://other.example/auctions/3/earlier','sold',NULL,NULL,
-    '2024-12-13 00:00Z','2024-12-23 20:00Z';
+    '2024-12-13 00:00Z','2024-12-23 20:00Z'
+  UNION ALL SELECT v.id,v.id,'calendar',NULL,
+    CASE v.id WHEN 24 THEN 'https://example.test/lot/23/' WHEN 33 THEN 'https://example.test/lot/original' ELSE v.listing_url END,
+    'sold',100,CASE WHEN v.id<>36 THEN 'USD' END, '2024-12-10 15:10Z',
+    CASE v.id WHEN 21 THEN timestamptz '2024-12-22 00:00Z' WHEN 22 THEN timestamptz '2024-12-29 00:00Z'
+              WHEN 31 THEN timestamptz '2024-12-22 03:00Z' WHEN 32 THEN timestamptz '2024-12-29 04:00Z'
+              WHEN 36 THEN timestamptz '2024-12-23 00:00Z' ELSE timestamptz '2024-12-24 19:00Z' END
+  FROM public.vehicles v WHERE v.id>=21
+  ) e;
 CREATE VIEW public.auction_comments AS
   SELECT n AS id,lot AS auction_event_id,car AS vehicle_id,post AS bat_comment_id,
     CASE WHEN n <> 5 THEN person END AS bat_author_id,
@@ -61,6 +91,9 @@ CREATE VIEW public.auction_comments AS
   UNION ALL SELECT n,n,n,n+100,NULL,'2024-12-23 23:00:02Z',NULL,'sold',NULL,'bat',
              'Sold on 12/23/24 for USD $'||price||'.00 to example',NULL,NULL
     FROM (VALUES(11,'12,000'),(15,'56,000')) v(n,price)
+  -- A post next to an imported midnight is not a timed currency witness.
+  UNION ALL SELECT 36,36,36,136,NULL,'2024-12-23 00:00:01Z',NULL,'sold',NULL,'calendar',
+    'Sold on 12/23/24 for USD $100.00 to example',NULL,NULL
   UNION ALL SELECT 19,19,3,NULL,NULL,'2024-12-28 17:00Z','2024-12-28 17:01Z','bid',100,'other_house',NULL,
     'native-post-1','00000000-0000-4000-8000-000000000033'::uuid
   UNION ALL SELECT 20+i,20,3,NULL,NULL,'2024-12-21 17:00Z','2024-12-21 17:01Z','bid',100,'other_house',NULL,
@@ -76,16 +109,31 @@ CREATE TEMP TABLE original_draw AS
          public.market_weekend_read('2024-12-29','bat','sales') - 'asOf' AS sales;
 RESET ROLE;
 \ir ../migrations/20261228135431_batch_market_weekend_read.sql
+\ir ../migrations/20261228143303_market_weekend_recorded_days.sql
 
 SET ROLE anon;
 DO $$
 DECLARE
   b jsonb := public.market_weekend_read('2024-12-29','bat');
   s jsonb := public.market_weekend_read('2024-12-29','bat','sales');
+  dates jsonb := public.market_weekend_read('2024-12-29','calendar','sales_prior');
   pair jsonb;
   ref text;
   part text;
 BEGIN
+  -- The date-only first day belongs in this week. A real time that
+  -- precedes midnight Pacific belongs in the preceding week instead.
+  IF (dates->'lots' @> '[
+      {"event":21,"key":"current","closeDay":"2024-12-22","model":"SportCoupe"},
+      {"event":30,"key":"current"},{"event":31,"key":"prior"},{"event":32,"key":"current","model":"Test"},
+      {"event":33,"key":"current"},{"event":35,"key":"current"},
+      {"event":36,"key":"current","closeDay":"2024-12-23"}
+    ]') IS NOT TRUE OR jsonb_array_length(dates->'lots') IS DISTINCT FROM 7
+    OR EXISTS (SELECT FROM jsonb_array_elements(dates->'lots') r WHERE r?'closeDay' AND r->>'event' NOT IN ('21','36'))
+    OR (dates->'totals' @> '[{"make":null,"key":"current","lots":6,"sold":6,"volume":500,"priced":5},
+                           {"make":null,"key":"prior","lots":1,"sold":1,"volume":100}]') IS NOT TRUE THEN
+    RAISE EXCEPTION 'Calendar day, duplicate URL, source title, or non-vehicle admission failed %',dates;
+  END IF;
   IF (b - 'asOf') IS DISTINCT FROM (SELECT bids FROM original_draw)
      OR (s - 'asOf') IS DISTINCT FROM (SELECT sales FROM original_draw)
     THEN RAISE EXCEPTION 'Batching changed the original results'; END IF;
