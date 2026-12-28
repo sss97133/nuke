@@ -90,6 +90,21 @@ final class MarketWeekendTests: XCTestCase {
         XCTAssertTrue(summary.contains("1 sale with confirmed USD amounts."))
     }
 
+    func testRecordedCloseDayPreservesPrecisionAndWeek() throws {
+        let story = try read(.sales, reference: .year)
+        XCTAssertEqual(story.lots.first { $0.key == .year }?.closingLabel, "Recorded close · Dec 24, 2023")
+        XCTAssertTrue(try XCTUnwrap(story.lots.first { $0.key == .current }).closingLabel.contains("Pacific"))
+        for (day, ends) in [("2023-12-23", 1703376000), ("2023-12-24", 1703376001), ("2023-12-29", 1703808000)] {
+            XCTAssertThrowsError(try read(.sales, reference: .year) { object in
+                var lots = object["lots"] as! [[String: Any]]
+                let index = lots.firstIndex { $0["key"] as? String == "year" }!
+                lots[index]["closeDay"] = day
+                lots[index]["ends"] = ends
+                object["lots"] = lots
+            })
+        }
+    }
+
     func testRefusesStaleScopeBadClocksAndFalseTotals() {
         XCTAssertThrowsError(try read(source: .carsAndBids))
         XCTAssertThrowsError(try read { $0["sunday"] = "2024-12-22" })

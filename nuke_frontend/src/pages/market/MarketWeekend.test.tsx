@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import MarketWeekend from './MarketWeekend';
 import {
-  bidDelay, decodeWeekend, movement, inFilter, intro, isWeek, latestSunday, lotFilters, lotNote, periodLabel, previewBoard,
+  bidDelay, dateLabel, decodeWeekend, movement, inFilter, intro, isWeek, latestSunday, lotFilters, lotNote, periodLabel, previewBoard,
 } from './weekendComparison';
 import fixture from './__fixtures__/weekend-contract.json';
 
@@ -29,6 +29,16 @@ it('reads only the selected closing weeks and rejects a different pair or an ext
   const mixed = salePair('year');
   mixed.lots.push(fixture.sales.lots.find(row => row.key === 'prior')!);
   expect(() => decodeWeekend(mixed,sunday,'sales','bat','year')).toThrow();
+});
+
+it('keeps a date-only close on its recorded day and requires a matching date in the selected week', () => {
+  const day = sales('year').lots.find(l => l.key === 'year')!.closeDay;
+  expect(dateLabel(day!,true)).toBe('Dec 24, 2023');
+  for (const [closeDay,ends] of [['2023-12-23',1703376000], ['2023-12-24',1703376001], ['2023-12-29',1703808000]]) {
+    const pair = salePair('year');
+    Object.assign(pair.lots.find(l => l.key === 'year')!, { closeDay, ends });
+    expect(() => decodeWeekend(pair,sunday,'sales','bat','year')).toThrow();
+  }
 });
 
 it('distinguishes a bid seconds after the cutoff from one on the following day', () => {
@@ -217,4 +227,39 @@ it('copies a dated Nuke selection without unrelated page parameters', async () =
     tab:'market',view:'weekend',week:sunday,measure:'bids',brand:'Ferrari',lot:fixture.bids.lots[1].event,show:'quiet',
   });
   expect(host.textContent).toContain('Copied');
+});
+
+it('offers the measured story or the selected auction on a phone and respects a dismissed share sheet', async () => {
+  const writeText = vi.fn();
+  const share = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new DOMException('Dismissed','AbortError'));
+  vi.stubGlobal('navigator',{...navigator,share,clipboard:{writeText}});
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches:q === '(pointer: coarse)' }));
+  open('&brand=Ferrari&utm_source=test&lot=other&show=other&inspect=other');
+  await act(async () => { await click('Share'); });
+  const first = share.mock.calls[0][0];
+  expect(first.title).toBe('Ferrari · Bring a Trailer · Dec 29, 2024 · Nuke');
+  expect(first.text).toContain('Ferrari drew 2 bids each weekend. Listings fell from 3 to 2.');
+  expect(first.text).not.toContain('Ferrari · Ferrari');
+  expect(first.url).not.toContain('other');
+  expect(first.url).not.toContain('utm_source');
+  click('No bids recorded · 1');
+  click('1970 Ferrari Test 2, No bids recorded in 48h');
+  await act(async () => { await click('Share'); });
+  const picked = share.mock.calls[1][0];
+  expect(picked.text).toBe('1970 Ferrari Test 2 · Dec 29 · No bids recorded in 48h');
+  expect(new URL(picked.url).searchParams.get('lot')).toBe(fixture.bids.lots[1].event);
+  expect(writeText).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('Copied');
+});
+
+it('leaves a selectable comparison URL if both native sharing and copying are unavailable', async () => {
+  vi.stubGlobal('navigator',{...navigator,share:vi.fn().mockRejectedValue(new Error('Unavailable'))});
+  vi.stubGlobal('matchMedia', () => ({ matches:true }));
+  open('&measure=sales&compare=year&side=year&ref=ignored');
+  await act(async () => { await click('Share'); });
+  const field = host.querySelector<HTMLInputElement>('input[aria-label="Comparison link"]')!;
+  expect(field.readOnly).toBe(true);
+  expect(Object.fromEntries(new URL(field.value).searchParams)).toEqual({
+    tab:'market',view:'weekend',week:sunday,measure:'sales',compare:'year',side:'year',
+  });
 });

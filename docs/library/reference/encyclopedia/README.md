@@ -353,11 +353,15 @@ This is the direct analog of vehicle restoration records. "Would you rather have
 
 ### Weekend auction comparisons
 
-Market opens a dated issue at [Christmas 2026](https://nuke.ag/?tab=market&view=weekend&week=2026-12-27).
+The [Christmas 2026 comparison](https://nuke.ag/?tab=market&view=weekend&week=2026-12-27)
+opens from Market and Auctions on iPhone, and from Market, [vehicle browsing](https://nuke.ag/market)
+and Discover on the web. Opening the comparison loads its history.
 The issue sets a Sunday and auction house. A reader can change either, choose a make, switch
 from bidding to reported sales, and move between periods. Bidding and sales measures open
 the contributing auctions. Each one links to its Nuke vehicle and its original listing.
-Sharing preserves the selection. Later receipts and corrections can change the reading for that date.
+A shared Nuke link preserves the date, make, filters and selected auction. On supported
+phones the share sheet includes the main finding or the selected auction result.
+Later receipts and corrections can change the reading for that date.
 
 * **Open lots** include everything counted on the house board at 10:15 AM Pacific on three
   successive Sundays. These are counts. The snapshots do not identify individual lots.
@@ -375,7 +379,16 @@ Sharing preserves the selection. Later receipts and corrections can change the r
   covers only confirmed USD winning bids. Each period shows how many sales have those amounts.
   The result reflects later deals recorded by Nuke and the mix of vehicles in each group.
 
-The [reader](../../../../supabase/migrations/20261228135431_batch_market_weekend_read.sql) checks
+For bids and sales, Nuke admits at most one public auction per canonical listing URL in a
+period. It excludes ambiguous listings, withdrawals and identified non-vehicle lots. The
+model year must be known. A vehicle offered at two distinct listings can contribute twice.
+Nuke uses Pacific time for timed closes. Some earlier imports encode a date at exactly
+midnight UTC. The reader checks for an exact system clock on that listing. When a week
+boundary or missing currency is at stake it also checks for a native sale record within
+12 seconds naming the preceding Pacific day. Without a verified time Nuke keeps the
+recorded calendar date (`closeDay`). That date alone cannot confirm a currency.
+
+The [reader](../../../../supabase/migrations/20261228143303_market_weekend_recorded_days.sql) checks
 caller visibility and calculates both sides, including the percentage and point changes.
 The web and iPhone sales views request the current week and one reference week together
 using `sales_prior` or `sales_year`. Both clients check that the returned weeks match the selection.

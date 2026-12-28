@@ -144,6 +144,7 @@ struct MarketWeekend: Decodable {
         let year: Int
         let make, model, image: String?
         let ends: TimeInterval
+        let closeDay: String?
         let ticks: [TimeInterval]?
         let people, late: Int?
         let before, after: TimeInterval?
@@ -156,6 +157,10 @@ struct MarketWeekend: Decodable {
             guard let u = WebLink.url(url), u.scheme == "https", u.user == nil, u.password == nil, u.port == nil,
                   House.allCases.contains(where: { u.host == $0.host && u.standardized.path.hasPrefix($0.path) }) else { return nil }
             return u
+        }
+        var closingLabel: String {
+            if let closeDay { return "Recorded close · " + MarketWeekend.day(closeDay, "MMM d, yyyy") }
+            return "Close " + MarketWeekend.stamp(ends, "MMM d, yyyy, h:mm a") + " Pacific"
         }
         var vehicleRow: VehicleHeaderRow {
             VehicleHeaderRow(id: vehicle, year: year, make: make, model: model, trim: nil,
@@ -285,7 +290,9 @@ struct MarketWeekend: Decodable {
             } else {
                 opening = "For Monday–Thursday closings, there were "
             }
-            return opening + "\(bids.dropFirst()) fewer bids on \(supply.dropFirst()) fewer vehicles than the prior weekend. Bids per vehicle rose \(perLot.dropFirst())."
+            let crowd = a.unidentified == 0 && b.unidentified == 0 && later < earlier ? "Fewer accounts bid. " : ""
+            return crowd + "Bids per vehicle rose \(perLot.dropFirst()) from the prior weekend. "
+                + opening + "\(bids.dropFirst()) fewer bids on \(supply.dropFirst()) fewer vehicles."
         }
         let accounts = a.unidentified == 0 && b.unidentified == 0
             ? "Bidding accounts went from \(earlier.formatted()) to \(later.formatted())."
@@ -387,9 +394,16 @@ struct MarketWeekend: Decodable {
               }),
               story.board.count == 3, story.board.last?.day == story.sunday,
               Set(story.lots.map(\.id)).count == story.lots.count else { throw URLError(.cannotParseResponse) }
+        let utc = formatter("yyyy-MM-dd")
+        utc.timeZone = TimeZone(secondsFromGMT: 0)
         for period in story.periods {
             let cars = story.lots.filter { $0.key == period.key }
-            guard cars.allSatisfy({ $0.valid(for: story.view, cut: period.cut) }) else { throw URLError(.cannotParseResponse) }
+            guard cars.allSatisfy({ lot in
+                guard lot.valid(for: story.view, cut: period.cut) else { return false }
+                guard let day = lot.closeDay else { return true }
+                return day >= period.first && day <= period.last && lot.ends.truncatingRemainder(dividingBy: 86400) == 0
+                    && utc.string(from: Date(timeIntervalSince1970: lot.ends)) == day
+            }) else { throw URLError(.cannotParseResponse) }
             let makes = Dictionary(grouping: cars.compactMap { lot in lot.make.map { ($0, lot) } }, by: \.0)
             let totals = story.totals.filter { $0.key == period.key }
             guard totals.count == makes.count + (cars.isEmpty ? 0 : 1),

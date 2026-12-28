@@ -49,7 +49,7 @@
       {"key":"current","event":"00000000-0000-4000-8000-000000000002","vehicle":"00000000-0000-4000-8000-000000000102","url":"https://bringatrailer.com/listing/contract-test-2","year":1970,"make":"Ferrari","model":"Test 2","ends":1735409700,"outcome":"unsold"},
       {"key":"current","event":"00000000-0000-4000-8000-000000000003","vehicle":"00000000-0000-4000-8000-000000000103","url":"https://bringatrailer.com/listing/contract-test-3","year":1970,"make":"Ferrari","model":"Test 3","ends":1735409700,"outcome":"unknown"},
       {"key":"prior","event":"00000000-0000-4000-8000-000000000004","vehicle":"00000000-0000-4000-8000-000000000104","url":"https://bringatrailer.com/listing/contract-test-4","year":1970,"make":"Ferrari","model":"Test 4","ends":1734804900,"outcome":"sold"},
-      {"key":"year","event":"00000000-0000-4000-8000-000000000005","vehicle":"00000000-0000-4000-8000-000000000105","url":"https://bringatrailer.com/listing/contract-test-5","year":1970,"make":"Ferrari","model":"Test 5","ends":1703787300,"outcome":"sold"}
+      {"key":"year","event":"00000000-0000-4000-8000-000000000005","vehicle":"00000000-0000-4000-8000-000000000105","url":"https://bringatrailer.com/listing/contract-test-5","year":1970,"make":"Ferrari","model":"Test 5","ends":1703376000,"closeDay":"2023-12-24","outcome":"sold"}
     ]
   }
 }

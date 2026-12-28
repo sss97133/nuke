@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Link2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Link2, Share } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { PrefetchLink } from '../../components/PrefetchLink';
@@ -162,7 +162,8 @@ function Method({ story, left, right }: { story: Story; left?: Total; right?: To
   return <details className="mw-method">
     <summary><Text role="label">How Nuke counted</Text></summary>
     <Text role="body" as="p">Public {houses[story.source]} vehicles with a model year and a dated auction.
-      Nuke excludes duplicates and withdrawals. Coverage varies by week.</Text>
+      Nuke excludes withdrawals, ambiguous listings and recognized parts, memorabilia and ticket lots. Coverage varies by week.</Text>
+    <Text role="body" as="p">Nuke uses Pacific time for timed closes. At midnight UTC, Nuke keeps the recorded date unless the listing confirms a closing time.</Text>
     {story.view === 'bids' ? <>
       <Text role="body" as="p">The board counts all tracked lots, including non-vehicles.
         The bid comparison includes only vehicles already recorded when the 48 hours began, including those without a bid during that window.</Text>
@@ -211,7 +212,9 @@ function Details({ lot, cut, hasWindow }: { lot: Lot; cut: number; hasWindow: bo
   const label = lot.url.startsWith('https://bringatrailer.com/') ? 'BaT' : 'Cars & Bids';
   return <div className="mw-detail">
     <Text role="measure" as="h3">{lotName(lot)}</Text>
-    <Text role="caption">{label} · Close {clock(lot.ends,true)} Pacific</Text>
+    <Text role="caption">{label} · {lot.closeDay
+      ? 'Recorded close · ' + dateLabel(lot.closeDay,true)
+      : 'Close ' + clock(lot.ends,true) + ' Pacific'}</Text>
     {'ticks' in lot ? <>
       <Text role="body">{hasWindow ? lotNote(lot) : 'No timed data this weekend'}{hasWindow && lot.logged && <> · {number(lot.people)} bidder {lot.people === 1 ? 'account' : 'accounts'}</>}</Text>
       {lot.ticks.length ? <Text role="body">First bid in window {clock(lot.ticks[0])}.
@@ -330,7 +333,7 @@ function Reading({ story, params, change, against }: { story: Story; params: URL
         </header>
         <div className="mw-comparison">
         <Text role="body" as="p">{sales
-          ? 'Recorded results by closing week, Pacific time. Later deals can count as sold.'
+          ? 'By recorded closing date. Later deals can count as sold.'
           : make ? 'Both windows end Sunday at 10:15 AM Pacific.'
             : '48 hours ending Sunday at 10:15 AM Pacific. Vehicles due to close Monday through Thursday.'}</Text>
         <div className="mw-columns" role="group" aria-label="Show auctions from">
@@ -357,6 +360,37 @@ function Reading({ story, params, change, against }: { story: Story; params: URL
         period={get(side)} lens={story.view} total={total(side)} selected={params.get('lot')} change={change} />
     </div>
   </>;
+}
+
+// Share the reader's selection, with no tracking parameters or account details.
+function selection(story: Story, params: URLSearchParams, against: 'prior' | 'year') {
+  const link = new URL('/',window.location.origin);
+  link.search = new URLSearchParams({tab:'market',view:'weekend',week:story.sunday,measure:story.view}).toString();
+  const make = story.totals.find(t => t.make === params.get('brand'))?.make ?? null;
+  const side = params.get('side') === against ? against : 'current';
+  const total = (key: Side) => story.totals.find(t => t.make === make && t.key === key);
+  const timed = hasPosts(story,side);
+  const filter = lotFilters(total(side),timed).find(f => f.id === params.get('show'))?.id ?? null;
+  const lot = story.lots.find(l => l.key === side && l.event === params.get('lot') &&
+    (!make || make === l.make) && inFilter(l,filter));
+  const inspect = params.get('inspect');
+  if (story.source !== 'bat') link.searchParams.set('house',story.source);
+  if (make) link.searchParams.set('brand',make);
+  if (against === 'year') link.searchParams.set('compare',against);
+  if (side !== 'current') link.searchParams.set('side',side);
+  if (filter) link.searchParams.set('show',filter);
+  if (lot) link.searchParams.set('lot',lot.event);
+  if (inspect?.endsWith('-' + side) && /^(lots|people|activeShare|perLot|bids|sold|volume)-(prior|year|current)$/.test(inspect)) {
+    link.searchParams.set('inspect',inspect);
+  }
+  const title = [make,houses[story.source],dateLabel(story.sunday,true),'Nuke'].filter(Boolean).join(' · ');
+  const [headline,summary] = intro(story,total(against),total('current'));
+  const context = make && !headline.startsWith(make + ' ') ? make + ' · ' : '';
+  const period = story.periods.find(p => p.key === side)!;
+  const text = lot
+    ? [lotName(lot),periodLabel(period,story.view),timed ? lotNote(lot) : 'No timed data this weekend'].join(' · ')
+    : context + headline + (summary ? ' ' + summary : '');
+  return {title,text,url:link.href};
 }
 
 export default function MarketWeekend() {
@@ -399,14 +433,16 @@ export default function MarketWeekend() {
     setCopy(null);
   };
   const week = (date: string) => change({week:date,side:null,lot:null});
-  const link = new URL('/',window.location.origin);
-  link.search = new URLSearchParams({tab:'market',view:'weekend',week:sunday,measure:lens}).toString();
-  for (const key of ['house','brand','compare','side','show','lot','inspect']) {
-    const value = params.get(key);
-    if (value) link.searchParams.set(key,value);
-  }
+  const sheet = typeof navigator.share === 'function' && window.matchMedia?.('(pointer: coarse)').matches;
+  const action = copy === 'copied' ? 'Copied' : sheet ? 'Share' : 'Copy link';
   const share = async () => {
-    try { await navigator.clipboard.writeText(link.href); setCopy('copied'); }
+    if (!data) return;
+    const message = selection(data,params,against);
+    if (sheet) {
+      try { await navigator.share(message); return; }
+      catch (error) { if (error instanceof DOMException && error.name === 'AbortError') return; }
+    }
+    try { await navigator.clipboard.writeText(message.url); setCopy('copied'); }
     catch { setCopy('select'); }
   };
   return <article className="mw mw-anchor" tabIndex={-1} aria-label={houses[source] + " weekend comparison"}>
@@ -418,9 +454,12 @@ export default function MarketWeekend() {
           {Object.entries(houses).map(([key,name]) => <option key={key} value={key}>{name}</option>)}
         </select>
       </label>
-      <button type="button" className={copy==='copied' ? 'mw-control copied' : 'mw-control'} onClick={share} aria-label={copy==='copied' ? 'Copied' : 'Copy link'}><Link2 size={16}/><Text role="label">{copy==='copied' ? 'Copied' : 'Copy link'}</Text></button>
+      <button type="button" className={copy==='copied' ? 'mw-control copied' : 'mw-control'} onClick={share}
+        disabled={!valid || !data} aria-label={action}>
+        {sheet ? <Share size={16}/> : <Link2 size={16}/>}<Text role="label">{action}</Text>
+      </button>
     </div>
-    {copy === 'select' && <input readOnly aria-label="Comparison link" value={link.href} onFocus={e => e.currentTarget.select()} />}
+    {copy === 'select' && data && <input readOnly aria-label="Comparison link" value={selection(data,params,against).url} onFocus={e => e.currentTarget.select()} />}
     <div className="mw-navigation">
       <div className="mw-dates">
         <button type="button" aria-label="Previous weekend" disabled={!valid || sunday<'2000-01-09'} onClick={() => week(shift(sunday,-7))}><ChevronLeft size={18}/></button>

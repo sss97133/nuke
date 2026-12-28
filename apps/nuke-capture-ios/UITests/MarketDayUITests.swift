@@ -38,6 +38,22 @@ final class MarketDayUITests: XCTestCase {
         XCTAssertTrue(app.buttons["market.closing"].isSelected)
     }
 
+    func testWeekendComparisonReturnsToMarketWhenHistoryIsUnavailable() {
+        // This fixture has a live board and deliberately lacks the historical reader.
+        let app = open()
+        let issue = app.buttons["weekend.open"].firstMatch
+        XCTAssertTrue(issue.waitForExistence(timeout: 10))
+        issue.tap()
+        let retry = app.buttons["Try again"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["weekend.house"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["0 bids"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(issue.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["market.closing"].firstMatch.isSelected)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
+    }
+
     func testChartHouseWithoutALiveListNeverShowsZeroClosingOrAnEmptyMakeDrill() {
         let app = open(week: true, excluded: true)
         let note = app.descendants(matching: .any)["market.excluded"].firstMatch

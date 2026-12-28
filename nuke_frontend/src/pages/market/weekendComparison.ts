@@ -11,7 +11,7 @@ const day = z.string().regex(/^\d{4}-\d\d-\d\d$/);
 const baseLot = z.object({
   key: side, event: z.string().uuid(), vehicle: z.string().uuid(),
   url: z.string().regex(/^https:\/\/(?:bringatrailer\.com\/listing|carsandbids\.com\/auctions)\/[a-zA-Z0-9_./%~-]+$/), year: z.number().int(),
-  make: z.string().optional(), model: z.string().optional(), ends: z.number(),
+  make: z.string().optional(), model: z.string().optional(), ends: z.number(), closeDay: day.optional(),
   image: z.string().regex(/^https:\/\/(?:[a-zA-Z0-9-]+\.)*(?:bringatrailer\.com|carsandbids\.com)\//).optional(),
 });
 const bidLot = baseLot.extend({
@@ -71,6 +71,8 @@ export function decodeWeekend(raw: unknown, sunday: string, view: Lens, source: 
     }
     const clock = periods.get(lot.key);
     if (!clock) throw new Error('Missing week');
+    if (lot.closeDay != null && (lot.closeDay < clock.first || lot.closeDay > clock.last ||
+        new Date(lot.ends * 1000).toISOString() !== lot.closeDay + 'T00:00:00.000Z')) fail();
     if ('ticks' in lot && (
       lot.ticks.some((t,i) => t <= clock.cut - 172800 || t > clock.cut || (i > 0 && t < lot.ticks[i-1])) ||
       lot.people > lot.ticks.length || lot.late > lot.ticks.length ||
@@ -213,7 +215,9 @@ export function intro(story: Story, a?: Total, b?: Total): [string, string | nul
     const opening = !b.unidentified && b.people > 1
       ? 'For Monday–Thursday closings, ' + number(b.people) + ' accounts placed ' + number(b.bids) + ' bids in 48 hours. That’s '
       : 'For Monday–Thursday closings, there were ';
-    return [scope, opening + bids.slice(1) + ' fewer bids on ' + supply.slice(1) + ' fewer vehicles than the prior weekend. Bids per vehicle rose ' + per.slice(1) + '.'];
+    const crowd = !a.unidentified && !b.unidentified && b.people < a.people ? 'Fewer accounts bid. ' : '';
+    return [scope, crowd + traffic + ' from the prior weekend. ' + opening +
+      bids.slice(1) + ' fewer bids on ' + supply.slice(1) + ' fewer vehicles.'];
   }
   if (b.make && a.lots > b.lots && a.bids === b.bids && b.bids > 0) {
     return [title, 'Listings fell from ' + number(a.lots) + ' to ' + number(b.lots) + '. ' + accounts];

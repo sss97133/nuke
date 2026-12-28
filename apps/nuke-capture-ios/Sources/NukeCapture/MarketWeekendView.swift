@@ -153,7 +153,7 @@ struct MarketWeekendView: View {
             return Text(lot.name + " · " + period.label(read.view) + " · " + note)
         }
         let title = read.headline(make: make, against: against)
-        let context = make.map { $0 + " · " } ?? ""
+        let context = make.map { title.hasPrefix($0 + " ") ? "" : $0 + " · " } ?? ""
         return Text(context + title + (read.summary(make: make, against: against).map { " " + $0 } ?? ""))
     }
 
@@ -216,23 +216,22 @@ struct MarketWeekendView: View {
     private func scope(_ read: Story) -> some View {
         let makes = read.makes
         let featured = ["Ferrari", "Porsche"].filter(makes.contains)
-        return VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: NukeSpace.sm) {
-                    makeChoice(nil)
-                    ForEach(featured, id: \.self) { brand in
-                        makeChoice(brand)
-                    }
-                    Menu {
-                        Picker("Make", selection: $make) {
-                            Text("All makes").tag(String?.none)
-                            ForEach(makes, id: \.self) { Text($0).tag(Optional($0)) }
-                        }
-                    } label: {
-                        Label(make.flatMap { featured.contains($0) ? nil : $0 } ?? "More", systemImage: "chevron.down")
-                            .font(.subheadline.weight(.semibold)).frame(minHeight: NukeSize.minTap)
-                    }
+        let layout = type.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: NukeSpace.xs))
+            : AnyLayout(FlowLayout(spacing: NukeSpace.sm))
+        return layout {
+            makeChoice(nil)
+            ForEach(featured, id: \.self) { brand in
+                makeChoice(brand)
+            }
+            Menu {
+                Picker("Make", selection: $make) {
+                    Text("All makes").tag(String?.none)
+                    ForEach(makes, id: \.self) { Text($0).tag(Optional($0)) }
                 }
+            } label: {
+                Label(make.flatMap { featured.contains($0) ? nil : $0 } ?? "More", systemImage: "chevron.down")
+                    .font(.subheadline.weight(.semibold)).frame(minHeight: NukeSize.minTap)
             }
         }
     }
@@ -308,7 +307,7 @@ struct MarketWeekendView: View {
                             "Both windows end Sunday at 10:15 AM Pacific.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    Text("Recorded results by closing week, Pacific time. Later deals can count as sold.")
+                    Text("By recorded closing date. Later deals can count as sold.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 HStack(spacing: NukeSpace.lg) {
@@ -434,7 +433,8 @@ struct MarketWeekendView: View {
     private func evidence(_ read: Story) -> some View {
         DisclosureGroup("How Nuke counted") {
             VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                Text("Public \(read.source.name) vehicles with a model year and a dated auction. Nuke excludes duplicates and withdrawals. Coverage varies by week.")
+                Text("Public \(read.source.name) vehicles with a model year and a dated auction. Nuke excludes withdrawals, ambiguous listings and recognized parts, memorabilia and ticket lots. Coverage varies by week.")
+                Text("Nuke uses Pacific time for timed closes. At midnight UTC, Nuke keeps the recorded date unless the listing confirms a closing time.")
                 if read.view == .bids {
                     Text("The board counts all tracked lots, including non-vehicles. The bid comparison includes only vehicles already recorded when the 48 hours began, including those without a bid during that window.")
                     Text("Nuke counts distinct bid posts by posting time. An account bidding on multiple vehicles counts once. Only linked accounts count. An account may represent more than one person.")
@@ -597,7 +597,7 @@ struct MarketWeekendView: View {
     private func details(_ lot: Story.Lot, _ period: Story.Period) -> some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             Text(lot.name).font(.headline)
-            Text("\(request.p_source.name) · Close \(Story.stamp(lot.ends)) Pacific").foregroundStyle(.secondary)
+            Text("\(request.p_source.name) · \(lot.closingLabel)").foregroundStyle(.secondary)
             if let ticks = lot.ticks {
                 RootedValueView(label: "Bidder accounts", value: read?.hasPosts(lot.key) == true && lot.logged == true ? lot.people?.formatted() ?? "—" : "—", status: .recorded)
                 if let first = ticks.first, let last = ticks.last {
