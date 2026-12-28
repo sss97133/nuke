@@ -208,6 +208,23 @@ final class GarageCardTests: XCTestCase {
 }
 
 extension GarageCardTests {
+    func testRecordedDaysMatchCardHeatWithoutEstimatingLabor() throws {
+        let map = try timelines()
+        let axis = GarageAxis.make(Array(map.values), now: now)
+        let scale = BarcodeScale.records(steps: axis.steps)
+        let owned = try XCTUnwrap(map[GarageCardFixtures.owned])
+        let onlyWork = try XCTUnwrap(owned.days.first { $0.work > 0 && $0.total == $0.work })
+        XCTAssertEqual(onlyWork.barcode.workMinutes, 0)
+        XCTAssertEqual(onlyWork.barcode.workCost, 0)
+        XCTAssertEqual(scale.recordLevel(onlyWork.barcode.work), 3)
+        XCTAssertEqual(scale.recordLevel(0), 0)
+        XCTAssertNil(BarcodeScale.labor.recordLevel(onlyWork.barcode.work))
+        for day in owned.days {
+            let b = day.barcode
+            XCTAssertEqual(scale.recordLevel(b.photos + b.events + b.work), axis.heat(day.total))
+        }
+    }
+
     func testDayDrillSeparatesDocumentsAndAvoidsLocalClockChanges() {
         let d = GarageTimelineDay(day: "2026-03-08", photos: 1, work: 2, events: 0, documents: 3)
         XCTAssertEqual(d.counts, "1 photo · 2 work entries · 3 documents")

@@ -61,9 +61,11 @@ struct GarageRecordedDays: View {
     let vehicle: GarageVehicle
     private let dates: [GarageTimelineDay]
     private let barcode: [DayRecord]
+    private let scale: BarcodeScale
     @State private var selected: GarageTimelineDay?
 
-    init(vehicle: GarageVehicle, timeline: GarageTimeline) {
+    init(vehicle: GarageVehicle, timeline: GarageTimeline, axis: GarageAxis) {
+        scale = .records(steps: axis.steps)
         self.vehicle = vehicle
         dates = timeline.days.filter { $0.total > 0 }.sorted { $0.day > $1.day }
         barcode = dates.map(\.barcode)
@@ -73,7 +75,7 @@ struct GarageRecordedDays: View {
         List {
             Section {
                 Text(vehicle.title.isEmpty ? "Unknown vehicle" : vehicle.title).font(.headline)
-                BarcodeTimeline(days: barcode, timeZone: .gmt) { pick in
+                BarcodeTimeline(days: barcode, timeZone: .gmt, scale: scale) { pick in
                     selected = dates.first { $0.day == pick.day }
                 }
                 .listRowInsets(EdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 8))

@@ -708,6 +708,50 @@ final class NavigationUITests: XCTestCase {
 }
 
 extension NavigationUITests {
+    func testGarageWorkOnlySquareOpensAnEntryWithoutInventingHours() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
+        app.launchEnvironment["NUKE_FIXTURE_SCENARIO"] = "garage-cards"
+        app.launch()
+        let garage = app.tabBars.buttons["Garage"].firstMatch
+        XCTAssertTrue(garage.waitForExistence(timeout: 12))
+        garage.tap()
+        let id = "00000000-0000-4000-8000-00000000c101"
+        let days = app.buttons["garage.timeline." + id].firstMatch
+        XCTAssertTrue(reveal(days, in: app))
+        days.tap()
+        XCTAssertTrue(app.navigationBars["Recorded days"].waitForExistence(timeout: 8))
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'garage.day.' AND label CONTAINS '1 work entry' AND NOT label CONTAINS 'photo' AND NOT label CONTAINS 'document'")).firstMatch
+        guard row.waitForExistence(timeout: 8) else { return XCTFail("Missing work-only row") }
+        let day = String(row.identifier.dropFirst("garage.day.".count))
+        let square = app.buttons["timeline.day." + day].firstMatch
+        guard square.waitForExistence(timeout: 8), square.isHittable else { return XCTFail("Missing work square for " + day) }
+        let calendar = XCTAttachment(screenshot: app.screenshot())
+        calendar.name = "work-only-calendar"; calendar.lifetime = .keepAlways; add(calendar)
+        // The invisible square was still hittable. Verify its actual center
+        // belongs to the green heat ramp in either appearance.
+        let capture = square.screenshot()
+        let mark = XCTAttachment(screenshot: capture)
+        mark.name = "work-only-square"; mark.lifetime = .keepAlways; add(mark)
+        guard let image = capture.image.cgImage,
+              let center = image.cropping(to: CGRect(x: image.width / 2, y: image.height / 2, width: 1, height: 1))
+        else { return XCTFail("Missing work square pixels") }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return XCTFail("Cannot inspect the day color") }
+        context.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertGreaterThan(Int(pixel[1]) - Int(pixel[0]), 20, "Work day has no visible heat")
+        square.tap()
+        XCTAssertTrue(app.staticTexts["ENTRIES"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["1"].exists)
+        XCTAssertFalse(app.staticTexts["HOURS"].exists)
+        XCTAssertFalse(app.staticTexts["SPEND"].exists)
+        let detail = XCTAttachment(screenshot: app.screenshot())
+        detail.name = "work-only-day"; detail.lifetime = .keepAlways; add(detail)
+    }
+
     func testGarageOpensRecordedDaysAndLogBookWithoutOpeningProfile() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]

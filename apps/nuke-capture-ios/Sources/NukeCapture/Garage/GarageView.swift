@@ -134,7 +134,7 @@ struct GarageView: View {
         .navigationDestination(item: $timelineID) { id in
             if let car = garage?.vehicles.first(where: { $0.vehicle_id == id }),
                let timeline = timelineMap[id.lowercased()] {
-                GarageRecordedDays(vehicle: car, timeline: timeline)
+                GarageRecordedDays(vehicle: car, timeline: timeline, axis: axis)
             } else {
                 ContentUnavailableView("Timeline unavailable", systemImage: "calendar")
             }

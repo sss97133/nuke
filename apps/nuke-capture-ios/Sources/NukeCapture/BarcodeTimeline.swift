@@ -211,6 +211,18 @@ private func buildWeekCols(days: [DayRecord], timeZone: TimeZone) -> [WeekCol] {
 
 // ─── View ─────────────────────────────────────────────────────────────────────
 
+/// The garage reader returns counts only. Keep the same color as the card
+/// for the same day. The vehicle history has separate minutes and spend.
+enum BarcodeScale {
+    case labor
+    case records(steps: [Int])
+
+    func recordLevel(_ count: Int) -> Int? {
+        guard case let .records(steps) = self else { return nil }
+        return count > 0 ? DayHeat.heat(count, steps: steps) : 0
+    }
+}
+
 struct BarcodeTimeline: View {
     let days: [DayRecord]
     var onSelect: (DayRecord) -> Void
@@ -223,8 +235,11 @@ struct BarcodeTimeline: View {
     private var dayIndex: [String: DayRecord]
 
     private let timeZone: TimeZone
+    private let scale: BarcodeScale
 
-    init(days: [DayRecord], timeZone: TimeZone = .current, onSelect: @escaping (DayRecord) -> Void) {
+    init(days: [DayRecord], timeZone: TimeZone = .current, scale: BarcodeScale = .labor,
+         onSelect: @escaping (DayRecord) -> Void) {
+        self.scale = scale
         self.timeZone = timeZone
         self.days = days
         self.onSelect = onSelect
@@ -242,10 +257,10 @@ struct BarcodeTimeline: View {
 
     var body: some View {
         // No ALL/PHOTOS/WORK filter pills — they read as clutter (Skylar, repeatedly).
-        // The grid shows all activity on the value-weighted heat; activeFilter stays "all".
+        // The grid shows all activity using the scale available for this reader.
         calendarGrid
             .onAppear { recompute() }
-            .onChange(of: days.count) { _, _ in recompute() }
+            .onChange(of: days) { _, _ in recompute() }
     }
 
     // ─── Calendar grid ────────────────────────────────────────────────────────
@@ -290,6 +305,7 @@ struct BarcodeTimeline: View {
                                 cellGap: cellGap,
                                 monthRowH: monthRowH,
                                 activeFilter: activeFilter,
+                                scale: scale,
                                 onTap: { date in
                                     if let d = dayIndex[date] {
                                         onSelect(d)
@@ -326,6 +342,7 @@ private struct WeekColView: View {
     let cellGap: CGFloat
     let monthRowH: CGFloat
     let activeFilter: String
+    let scale: BarcodeScale
     let onTap: (String) -> Void
 
     var body: some View {
@@ -349,6 +366,7 @@ private struct WeekColView: View {
                         cell: cell,
                         side: cellSide,
                         activeFilter: activeFilter,
+                        scale: scale,
                         onTap: onTap
                     )
                 }
@@ -375,6 +393,7 @@ private struct CellView: View {
     let cell: CalCell
     let side: CGFloat
     let activeFilter: String
+    let scale: BarcodeScale
     let onTap: (String) -> Void
 
     private var facetCount: Int { cell.count(for: activeFilter) }
@@ -391,6 +410,7 @@ private struct CellView: View {
         guard cell.inRange else {
             return Color(hex: "#ebedf0").opacity(0.25)   // out-of-range: very faint
         }
+        if let level = scale.recordLevel(facetCount) { return HeatRamp.color(level) }
         let h = cell.hours(for: activeFilter)
         switch h {
         case ..<0.0001: return Color.clear
@@ -404,6 +424,7 @@ private struct CellView: View {
 
     private var strokeColor: Color {
         guard cell.inRange else { return Color.clear }
+        if case .records = scale { return Color.clear }
         // empty cells: the web's #ebedf0 outline
         return facetCount == 0 ? Color(hex: "#ebedf0") : Color.clear
     }

@@ -118,12 +118,12 @@ enum GarageCardFixtures {
         func cells(_ rows: [(Int, Int, Int, Int, Int)]) -> String {
             rows.map { "[\"\(day($0.0, now: now))\", \($0.1), \($0.2), \($0.3), \($0.4)]" }.joined(separator: ", ")
         }
-        let busy: [(Int, Int, Int, Int, Int)] = [(2, 40, 1, 0, 0), (5, 12, 0, 1, 0), (9, 3, 1, 0, 2), (16, 60, 1, 0, 0),
-            (30, 6, 0, 0, 0), (44, 18, 1, 0, 1), (71, 2, 0, 1, 0), (98, 25, 1, 0, 0), (130, 9, 0, 0, 0),
-            (160, 1, 0, 0, 0), (200, 33, 1, 0, 0), (260, 4, 0, 1, 0), (300, 14, 0, 0, 0), (340, 7, 1, 0, 0)]
+        let busy: [(Int, Int, Int, Int, Int)] = [(2, 40, 1, 0, 0), (5, 12, 0, 1, 0), (9, 3, 1, 0, 2), (16, 0, 1, 0, 0),
+            (30, 60, 0, 0, 0), (44, 18, 1, 0, 1), (71, 2, 0, 1, 0), (98, 25, 1, 0, 0), (130, 9, 0, 0, 0),
+            (160, 1, 0, 0, 0), (200, 33, 1, 0, 0), (260, 4, 0, 1, 0), (300, 14, 0, 1, 0), (340, 7, 1, 0, 0)]
         let few: [(Int, Int, Int, Int, Int)] = [(40, 30, 0, 0, 0), (41, 20, 0, 0, 0), (120, 14, 0, 0, 0)]
         return """
-        [{"vehicle_id":"\(owned)","first_day":"2021-03-14","last_day":"\(day(2, now: now))","active_days":\(busy.count),
+        [{"vehicle_id":"\(owned)","first_day":"2021-03-14","last_day":"\(day(2, now: now))","active_days":\(busy.count + 1),
           "photos":234,"work_days":7,"events":4,"documents":3,"days":[["2021-03-14", 6, 0, 0, 0], \(cells(busy))]},
          {"vehicle_id":"\(contributed)","first_day":"\(day(120, now: now))","last_day":"\(day(40, now: now))","active_days":3,
           "photos":64,"work_days":0,"events":0,"documents":0,"days":[\(cells(few))]},
