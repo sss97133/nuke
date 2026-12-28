@@ -11,8 +11,8 @@ import { sourceLogoInk } from './sourceLogoInk';
 
 // bidUsd is the dollar-denominated bids only; bidUsdConverted adds bids in other currencies at the rate of the reading's
 // date (null on readings before converted recording began, 2026-11-08; nothing is backfilled).
-export interface SharePoint { at: number; house: string; bidUsd: number; lots: number; lotsWithBid: number; bidUsdConverted: number | null }
-export interface HouseWeekAgo { at: number; bidUsd: number; lots: number; lotsWithBid: number; bidUsdConverted: number | null }
+export interface SharePoint { at: number; house: string; bidUsd: number; lots: number; lotsWithBid: number; bidUsdConverted: number | null; lotsUnconverted?: number | null }
+export interface HouseWeekAgo { at: number; bidUsd: number; lots: number; lotsWithBid: number; bidUsdConverted: number | null; lotsUnconverted?: number | null }
 export interface HouseShareData {
   firstAt: number | null;
   /** The first reading with converted dollars, or null before any. */
@@ -25,18 +25,22 @@ export interface HouseShareData {
 export async function fetchHouseShare(): Promise<HouseShareData> {
   const { data, error } = await supabase.rpc('live_board_share', { p_hours: 168 });
   if (error) throw error;
-  const rows = (Array.isArray(data?.points) ? data.points : []) as [string, string, number | string, number, number, (number | string | null)?][];
-  const week = (data?.week_ago ?? {}) as Record<string, { at: string; bid_usd: number | string; lots: number; lots_with_bid: number; bid_usd_converted?: number | string | null }>;
+  const rows = (Array.isArray(data?.points) ? data.points : []) as [string, string, number | string, number, number, (number | string | null)?, (number | null)?][];
+  const week = (data?.week_ago ?? {}) as Record<string, { at: string; bid_usd: number | string; lots: number; lots_with_bid: number; bid_usd_converted?: number | string | null; lots_unconverted?: number | null }>;
   const num = (v: unknown) => (v == null ? null : Number(v));
+  const missed = (n: unknown, lots: number) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= lots ? n : null;
+  const hasCoverage = data?.columns?.[6] === 'lots_unconverted';
   const firsts = (data?.first_at_by_house ?? {}) as Record<string, string>;
   return {
     firstAt: data?.first_at ? Date.parse(data.first_at) : null,
     convertedFirstAt: data?.converted_first_at ? Date.parse(data.converted_first_at) : null,
     firstAtByHouse: Object.fromEntries(Object.entries(firsts).map(([h, t]) => [h, Date.parse(t)])),
-    points: rows.map(r => ({ at: Date.parse(r[0]), house: r[1], bidUsd: Number(r[2]), lots: Number(r[3]), lotsWithBid: Number(r[4]), bidUsdConverted: num(r[5]) }))
+    points: rows.map(r => ({ at: Date.parse(r[0]), house: r[1], bidUsd: Number(r[2]), lots: Number(r[3]), lotsWithBid: Number(r[4]), bidUsdConverted: num(r[5]),
+      lotsUnconverted: hasCoverage ? missed(r[6], r[4]) : null }))
       .filter(p => Number.isFinite(p.at)),
     weekAgo: Object.fromEntries(Object.entries(week).map(([h, w]) => [h, {
-      at: Date.parse(w.at), bidUsd: Number(w.bid_usd), lots: Number(w.lots), lotsWithBid: Number(w.lots_with_bid), bidUsdConverted: num(w.bid_usd_converted) }])),
+      at: Date.parse(w.at), bidUsd: Number(w.bid_usd), lots: Number(w.lots), lotsWithBid: Number(w.lots_with_bid), bidUsdConverted: num(w.bid_usd_converted),
+      lotsUnconverted: missed(w.lots_unconverted, w.lots_with_bid) }])),
   };
 }
 
@@ -90,21 +94,28 @@ export function HouseMark({ house, short = true, height = 18 }: { house: string;
 export type ShareMeasure = 'bids' | 'lots';
 
 /** One reading per timestamp across every house: the board's total, as a price chart reads it. */
-export function totalSeries(points: SharePoint[], measure: ShareMeasure): { t: number; v: number }[] {
-  const byTime = new Map<number, number>();
-  for (const p of points) byTime.set(p.at, (byTime.get(p.at) ?? 0) + (measure === 'bids' ? p.bidUsd : p.lots));
-  return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([t, v]) => ({ t, v }));
+interface ChartReading { t: number; v: number; omitted?: number }
+
+export function totalSeries(points: SharePoint[], measure: ShareMeasure): ChartReading[] {
+  const byTime = new Map<number, ChartReading>();
+  for (const p of points) {
+    const row: ChartReading = byTime.get(p.at) ?? { t: p.at, v: 0 };
+    row.v += measure === 'bids' ? p.bidUsd : p.lots;
+    if (measure === 'bids' && p.lotsUnconverted) row.omitted = (row.omitted ?? 0) + p.lotsUnconverted;
+    byTime.set(p.at, row);
+  }
+  return [...byTime.values()].sort((a, b) => a.t - b.t);
 }
 
 /** One house's readings. */
-export function houseSeries(points: SharePoint[], house: string, measure: ShareMeasure): { t: number; v: number }[] {
-  return points.filter(p => p.house === house).sort((a, b) => a.at - b.at).map(p => ({ t: p.at, v: measure === 'bids' ? p.bidUsd : p.lots }));
+export function houseSeries(points: SharePoint[], house: string, measure: ShareMeasure): ChartReading[] {
+  return totalSeries(points.filter(p => p.house === house), measure);
 }
 
 /** The house's change against its own reading a week ago, or null while its own series is younger than a week. */
 export function houseWeekChange(house: string, now: number, measure: ShareMeasure, data: HouseShareData | undefined): number | null {
   const w = data?.weekAgo[house];
-  if (!w || !now) return null;
+  if (!w || !now || (measure === 'bids' && w.lotsUnconverted)) return null;
   const before = measure === 'bids' ? w.bidUsd : w.lots;
   return before > 0 ? ((now - before) / before) * 100 : null;
 }
@@ -126,8 +137,8 @@ export function inRange<T extends { t: number }>(series: T[], range: RangeId): T
 }
 
 /** First-to-last change over the readings given, or null with fewer than two or a zero start. */
-export function change(series: { v: number }[]): { abs: number; pct: number } | null {
-  if (series.length < 2 || !(series[0].v > 0)) return null;
+export function change(series: { v: number; omitted?: number }[]): { abs: number; pct: number } | null {
+  if (series.length < 2 || !(series[0].v > 0) || series[0].omitted || series[series.length - 1].omitted) return null;
   const abs = series[series.length - 1].v - series[0].v;
   return { abs, pct: (abs / series[0].v) * 100 };
 }
@@ -168,7 +179,7 @@ function axisPlaces(step: number, top: number, measure: ShareMeasure): number {
 
 /** A price chart of one series: a line and soft area in green when the range is up and red when down, a dashed last-price
  *  line with its tag on the right axis, a price grid and a time axis, and a crosshair that reads the value under the pointer. */
-export function PriceChart({ series, measure, up }: { series: { t: number; v: number }[]; measure: ShareMeasure; up: boolean }) {
+export function PriceChart({ series, measure, up }: { series: ChartReading[]; measure: ShareMeasure; up: boolean | null }) {
   const [hover, setHover] = useState<number | null>(null);
   // Drawn at its real pixel width so the labels keep their size on any screen.
   const ref = useRef<SVGSVGElement>(null);
@@ -189,7 +200,7 @@ export function PriceChart({ series, measure, up }: { series: { t: number; v: nu
   const py = (v: number) => PAD_T + (1 - (v - lo) / (hi - lo)) * (H - PAD_T - PAD_B);
   const pts = series.map(x => `${px(x.t).toFixed(1)},${py(x.v).toFixed(1)}`);
   const last = series[series.length - 1];
-  const color = up ? 'var(--success)' : 'var(--error)';
+  const color = up == null ? 'currentColor' : up ? 'var(--success)' : 'var(--error)';
   const ticks = [0, 1, 2, 3].map(i => lo + ((hi - lo) * (i + 0.5)) / 4);
   const places = axisPlaces((hi - lo) / 4, hi, measure);
   const h = hover != null ? series[hover] : null;
@@ -212,13 +223,18 @@ export function PriceChart({ series, measure, up }: { series: { t: number; v: nu
       <text className="market-stock__tag" x={W - PAD_R + 6} y={py(last.v) + 4}>{valueText(last.v, measure, Math.max(2, places))}</text>
       <text className="market-stock__tick" x="0" y={H - 6}>{series.length > 1 && t1 - t0 < 86_400_000 * 1.5 ? clock(t0) : stamp(t0)}</text>
       <text className="market-stock__tick" x={W - PAD_R} y={H - 6} textAnchor="end">{series.length > 1 && t1 - t0 < 86_400_000 * 1.5 ? clock(t1) : stamp(t1)}</text>
+      {series.filter(s => s.omitted).map(s =>
+        <circle key={s.t} cx={px(s.t)} cy={py(s.v)} r="3" stroke="currentColor" fill="var(--surface)">
+          <title>{stamp(s.t)} · {s.omitted} high {s.omitted === 1 ? 'bid' : 'bids'} left out</title>
+        </circle>)}
       {h && <g>
         <line className="market-stock__cross" x1={px(h.t)} x2={px(h.t)} y1={PAD_T} y2={H - PAD_B} />
         <circle cx={px(h.t)} cy={py(h.v)} r="4" style={{ fill: color }} />
         <g transform={`translate(${Math.min(Math.max(px(h.t) - 70, 0), W - PAD_R - 140)},${PAD_T})`}>
-          <rect className="market-stock__tip" width="140" height="34" />
+          <rect className="market-stock__tip" width="140" height={h.omitted ? 48 : 34} />
           <text className="market-stock__tipv" x="8" y="15">{valueText(h.v, measure, 2)}</text>
           <text className="market-stock__tipt" x="8" y="28">{stamp(h.t)}</text>
+          {h.omitted ? <text className="market-stock__tipt" x="8" y="41">{h.omitted} {h.omitted === 1 ? 'bid' : 'bids'} left out</text> : null}
         </g>
       </g>}
     </svg>
@@ -261,6 +277,11 @@ export function HouseMarket({ measure, live, data: read, isError, now }: {
   const all = totalSeries(data?.points ?? [], measure);
   const series = inRange(all, range);
   const ch = change(series);
+  const partial = series.filter(r => r.omitted).length;
+  const lastGap = series[series.length - 1]?.omitted;
+  const incomplete = new Set(measure === 'bids' && converted ? live
+    .filter(a => a.currentBid != null && a.currentBid > 0 && usdBid(a) == null)
+    .map(a => a.house) : []);
   const up = (ch?.abs ?? 0) >= 0;
   const unit = measure === 'bids' ? 'Dollars bid' : 'Open lots';
   return (
@@ -268,6 +289,7 @@ export function HouseMarket({ measure, live, data: read, isError, now }: {
       <div className="market-stock__top">
         <div>
           <Text role="label">{unit} · every house</Text>
+          {lastGap ? <Text role="caption"> · {lastGap} high {lastGap === 1 ? 'bid' : 'bids'} left out</Text> : null}
           <div className="market-stock__price">
             <Text role="figure">{valueText(series.length ? series[series.length - 1].v : total, measure, 2)}</Text>
             {ch ? <span className={`market-stock__chg ${up ? 'is-up' : 'is-down'}`}>{up ? '▲' : '▼'} {measure === 'bids' ? dollars(Math.abs(ch.abs), 2) : Math.round(Math.abs(ch.abs)).toLocaleString('en-US')} ({signedPct(ch.pct)})</span> : null}
@@ -277,12 +299,13 @@ export function HouseMarket({ measure, live, data: read, isError, now }: {
           {RANGES.map(r => <button key={r.id} type="button" className="market-control" aria-pressed={range === r.id} onClick={() => setRange(r.id)}><Text role="label">{r.label}</Text></button>)}
         </div>
       </div>
-      {series.length >= 2 ? <PriceChart series={series} measure={measure} up={up} /> : (
+      {series.length >= 2 ? <PriceChart series={series} measure={measure} up={ch ? up : null} /> : (
         <div className="market-stock__empty" role="status">
           <Text role="body">{isError ? 'The history could not be read.' : series.length === 1 ? 'One reading so far; the line draws from the next one (every 15 minutes).' : 'Recording starts now; the chart fills in as readings accumulate.'}</Text>
         </div>
       )}
       <Text role="caption" as="div" className="market-stock__note">
+        {partial > 0 && series.length >= 2 && <>Circles mark {partial} {partial === 1 ? 'reading' : 'readings'} with high bids missing from the dollar total. </>}
         {data?.firstAt ? `Recorded every 15 minutes since ${stamp(data.firstAt)} (${span(now - data.firstAt)} of history). Nothing before that is estimated.` : ''}
         {measure === 'bids' ? ` ${basisNote(converted, read?.convertedFirstAt ?? null)}` : ''}
         {series.length >= 2 ? ` Showing ${span(series[series.length - 1].t - series[0].t)}.` : ''}
@@ -293,9 +316,10 @@ export function HouseMarket({ measure, live, data: read, isError, now }: {
           {rows.map(([h, v]) => {
             const hs = inRange(houseSeries(data?.points ?? [], h, measure), range);
             const hc = change(hs);
-            const hup = (hc?.abs ?? 0) >= 0;
+            const hup = hc == null ? null : hc.abs >= 0;
             // Week on week: the house now against its own reading seven days ago, in the unit that reading keeps.
-            const wk = houseWeekChange(h, v, measure, data);
+            const partialWeek = incomplete.has(h) || (measure === 'bids' && !!data?.weekAgo[h]?.lotsUnconverted);
+            const wk = partialWeek ? null : houseWeekChange(h, v, measure, data);
             const since = read?.firstAtByHouse[h];
             return (
               <tr key={h}>
@@ -304,7 +328,7 @@ export function HouseMarket({ measure, live, data: read, isError, now }: {
                 <td><Text role="measure" dense>{total > 0 ? `${((v / total) * 100).toFixed(1)}%` : '—'}</Text></td>
                 <td className={hc ? (hup ? 'is-up' : 'is-down') : ''}><Text role="measure" dense>{hc ? `${hup ? '▲' : '▼'} ${signedPct(hc.pct)}` : '—'}</Text></td>
                 <td className={wk == null ? '' : wk >= 0 ? 'is-up' : 'is-down'}
-                  title={wk != null ? `Now against its own reading at ${stamp(data!.weekAgo[h].at)}` : `No week of readings yet${since ? ` (recorded since ${stamp(since)})` : ''}`}>
+                  title={partialWeek ? 'A high bid is missing from one of the dollar totals.' : wk != null ? `Now against its own reading at ${stamp(data!.weekAgo[h].at)}` : `No week of readings yet${since ? ` (recorded since ${stamp(since)})` : ''}`}>
                   <Text role="measure" dense>{wk == null ? '—' : signedPct(wk)}</Text>
                 </td>
                 <td><Spark series={hs} up={hup} /></td>
