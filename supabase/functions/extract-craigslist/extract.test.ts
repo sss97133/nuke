@@ -140,6 +140,10 @@ Deno.test("a different post, an ambiguous header or a dollar amount outside it s
     ["only body", html.replace(heading, "").replace("SAMPLE POSTING TEXT.", heading)],
     ["comment", html.replace(heading, "<!--" + heading + "-->")],
     ["script", html.replace(heading, "<script>" + heading + "</script>")],
+    ["template", html.replace(heading, "<template>" + heading + "</template>")],
+    ["split amount", html.replace("$1,234", "$1,<!-- omitted -->234")],
+    ["unclosed comment", html.replace(heading, "<!--" + heading)],
+    ["unclosed template", html.replace(heading, "<template>" + heading)],
     ["other amount", noPrice.replace("SAMPLE POSTING TEXT.", 'Paid <span class="price">$4,500</span> last year.')],
     ["title text", noPrice.replace('id="titletextonly">', 'id="titletextonly">$400 ')],
   ]) equal(extractFromHtml(modified, URL1).price, null, label);

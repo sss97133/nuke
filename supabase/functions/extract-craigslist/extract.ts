@@ -135,11 +135,18 @@ export function extractGallery(html: string, jsonLdImages: string[] = []): strin
  * Only trust the post's own heading before the seller text, never an amount from the body or a related ad. */
 function postHeadingPrice(html: string, url: string, title: string): number | null {
   if (!/^https:\/\/www\.craigslist\.org\/view\/d\/[\w-]+\/[\w-]+$/.test(url) || /ld_posting_data/i.test(html)) return null;
-  const beforeBody = html.split('<section id="postingbody"', 1)[0]
-    .replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
-  const canonical = [...beforeBody.matchAll(/<link rel="canonical" href="([^"]+)"/gi)];
-  if (canonical.length !== 1 || canonical[0][1] !== url || !/<meta name="geo\.region" content="US-[A-Z]{2}"/.test(beforeBody)) return null;
-  const headings = [...beforeBody.matchAll(/<h1 class="postingtitle">([\s\S]*?)<\/h1>/gi)];
+  // Read contiguous source spans. An omitted block must never join fragments into a tag or price.
+  const beforeBody = html.split('<section id="postingbody"', 1)[0];
+  const sections: string[] = [];
+  let from = 0;
+  for (const hidden of beforeBody.matchAll(/<!--[\s\S]*?(?:-->|$)|<(script|style|template|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)/gi)) {
+    sections.push(beforeBody.slice(from, hidden.index));
+    from = hidden.index + hidden[0].length;
+  }
+  sections.push(beforeBody.slice(from));
+  const canonical = sections.flatMap(s => [...s.matchAll(/<link rel="canonical" href="([^"]+)"/gi)]);
+  if (canonical.length !== 1 || canonical[0][1] !== url || !sections.some(s => /<meta name="geo\.region" content="US-[A-Z]{2}"/.test(s))) return null;
+  const headings = sections.flatMap(s => [...s.matchAll(/<h1 class="postingtitle">([\s\S]*?)<\/h1>/gi)]);
   if (headings.length !== 1) return null;
   const heading = headings[0][1];
   if (heading.match(/<span class="price">/gi)?.length !== 1) return null;
