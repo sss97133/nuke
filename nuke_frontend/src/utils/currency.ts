@@ -67,6 +67,18 @@ export const formatCurrencyAmount = (
   }
 };
 
+/** Match the native board. The listing supplies the bid unit, and a bare
+ * amount is preferable to treating an unknown currency as a dollar bid. */
+export function formatRecordedBid(value: number, unit: unknown): string {
+  const code = typeof unit === 'string' ? unit.trim().toUpperCase() : '';
+  const amount = value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  if (!/^[A-Z]{3}$/.test(code)) return amount;
+  if (code === 'GBP' || code === 'EUR' || code === 'USD') {
+    return formatCurrencyAmount(value, { currency: code, maximumFractionDigits: 2 });
+  }
+  return code + ' ' + amount;
+}
+
 export const formatCurrencyFromCents = (
   cents: number | null | undefined,
   options?: {

@@ -9,6 +9,20 @@ import XCTest
 @testable import NukeCapture
 
 final class ProfileHeaderTests: XCTestCase {
+    @MainActor
+    func testListingAndPriceEvidenceKeepTheRecordedBidCurrency() throws {
+        for (code, expected) in [("GBP", "£1,450"), ("EUR", "€1,450"), ("AUD", "AUD 1,450"),
+                                 ("NZD", "NZD 1,450"), ("CHF", "CHF 1,450"), ("USD", "$1,450"),
+                                 ("", "1,450"), ("invalid", "1,450")] {
+            let raw: [String: Any] = ["value": 1450, "unit": code, "trust": 0.7,
+                "source": ["kind": "listing", "label": "Auction", "method": "bid", "url": "https://auction.test/lot/4"]]
+            let claim = try JSONDecoder().decode(Claim.self, from: JSONSerialization.data(withJSONObject: raw))
+            XCTAssertEqual(ProfileHeaderBlock.money(claim), expected)
+        }
+        XCTAssertEqual(LiveMoney.text(1450.25, currency: "GBP"), "£1,450.25")
+        XCTAssertEqual(LiveMoney.text(1450.25, currency: ""), "1,450.25")
+    }
+
     func testIdentityArtworkFixtureIsReadOnlyAndDecodes() throws {
         XCTAssertTrue(FixtureBackend.isReader("vehicle_identity_artwork"))
         XCTAssertFalse(FixtureBackend.isReader("vehicle_unknown_write"))

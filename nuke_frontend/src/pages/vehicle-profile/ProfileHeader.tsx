@@ -28,10 +28,11 @@ import type { AuctionPulse } from './types';
 import { identityLead } from './identityLead';
 import { publicFact, publicIdentity, publicSourceName, publicText } from '../../lib/publicCopy';
 import { useIsPublicViewer } from '../../lib/publicCopy/useIsPublicViewer';
-import { formatCurrencyAmount } from '../../utils/currency';
+import { formatCurrencyAmount, formatRecordedBid } from '../../utils/currency';
 
 function headerAmount(price: Claim<number>): string {
   const value = Number(price.value);
+  if (price.source.method === 'bid') return formatRecordedBid(value, price.unit);
   if (price.unit === '') return value.toLocaleString('en-US');
   if (price.unit === 'GBP' || price.unit === 'EUR') {
     return formatCurrencyAmount(value, { currency: price.unit, maximumFractionDigits: 2 });
