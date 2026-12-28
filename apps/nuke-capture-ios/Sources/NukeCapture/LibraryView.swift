@@ -1,6 +1,4 @@
-// LibraryView.swift — THE FOUNDATION surface: the user's whole photo library as a
-// Photos-grade grid (smooth opportunistic scroll + pinch density), the owner's home
-// tab. Everything else in Nuke is built on top of this.
+// LibraryView.swift — the original Photos grid, opened for one date or the entire library.
 //
 // Operating table (so each phase is safe to reopen):
 //   • data source + image requests + caching → LibraryStore.swift
@@ -13,13 +11,20 @@ import PhotosUI
 import SwiftUI
 
 struct LibraryView: View {
+    var body: some View { NavigationStack { LibraryContents(standalone: true) } }
+}
+
+struct LibraryContents: View {
+    var openingDay: Date? = nil
+    var standalone = false
+    @State private var entered = false
+    @State private var requestedDay: Date?
     @ObservedObject private var store = LibraryStore.shared
     @State private var detailIndex: Int?
     // Nuke is a vehicle library: irrelevant (personal, no-vehicle) photos are softened
     // by DEFAULT, the owner reveals via this toggle or Select. Was `.show` — which opened
     // the whole camera roll wide (79k daycare/family shots) in a vehicle app.
     @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
-    @AppStorage("showVisionTags") private var showVisionTags = false
     @Namespace private var zoomNS
     @State private var preheater = LibraryGridPreheater()
     @State private var selectMode = false
@@ -27,6 +32,15 @@ struct LibraryView: View {
     @State private var showDays = false
     @State private var showAlbums = false
 
+    @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scenePhase) private var phase
+    @State private var leading: Int?
+    @State private var focusedDay: LibraryDates.Group?
+    @State private var pendingDay: Date?
+    @State private var pendingIndex: Int?
+    @State private var focusedSource: ObjectIdentifier?
+    @State private var anchor: Int?
     @State private var columns = 3
     @State private var gestureStartColumns: Int?
     private let columnSteps = [2, 3, 4, 6]      // pinch density stops: big ↔ dense (gentle gaps)
@@ -54,38 +68,139 @@ struct LibraryView: View {
             .onEnded { _ in gestureStartColumns = nil }
     }
 
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                AuthProblemBanner()
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns),
-                    spacing: spacing
-                ) {
-                    ForEach(0..<store.count, id: \.self) { idx in
-                        LibraryCell(index: idx, selecting: selectMode, selected: selected, preheater: preheater) { id in
-                            if selectMode {
-                                if selected.contains(id) { selected.remove(id) }
-                                else { selected.insert(id) }
-                            } else {
-                                detailIndex = idx
-                            }
+    private var day: LibraryDates.Group? {
+        guard focusedSource == ObjectIdentifier(store.assets),
+              let focusedDay, focusedDay.indices.upperBound <= store.count else { return nil }
+        return focusedDay
+    }
+
+    private func focus(_ group: LibraryDates.Group?, index: Int? = nil) {
+        requestedDay = group?.start
+        let target = index ?? group?.indices.lowerBound ?? leading ?? day?.indices.lowerBound ?? 0
+        if let index { anchor = index }
+        else if group != nil { anchor = nil }
+        focusedSource = ObjectIdentifier(store.assets)
+        if group == nil, day != nil { anchor = target }
+        focusedDay = group
+        let scope = group?.indices ?? 0..<store.count
+        leading = scope.contains(target) ? target : scope.first
+    }
+
+    private func resolve(_ date: Date) {
+        let group = LibraryDates(store.assets, calendar: calendar).group(.day, at: date)
+        focus(group)
+        // If a move or permission change removed the day, stay there. Another
+        // date or the full library must be a deliberate choice.
+        requestedDay = date
+    }
+
+    private var grid: some View {
+        let scope = day
+        let indices = scope?.indices ?? 0..<store.count
+        let single = scope?.indices.count == 1
+        let density = min(columns, max(1, indices.count))
+        return ScrollView {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: density),
+                spacing: spacing
+            ) {
+                ForEach(indices, id: \.self) { idx in
+                    LibraryCell(index: idx, selecting: selectMode, selected: selected, preheater: preheater,
+                                showTime: scope != nil, single: single, focused: anchor == idx) { id in
+                        if selectMode {
+                            if selected.contains(id) { selected.remove(id) }
+                            else { selected.insert(id) }
+                        } else {
+                            detailIndex = idx
                         }
-                        .matchedTransitionSource(id: idx, in: zoomNS)
                     }
+                    .overlay {
+                        if anchor == idx && !selectMode && !single {
+                            Rectangle().strokeBorder(.tint, lineWidth: 3).allowsHitTesting(false)
+                        }
+                    }
+                    .matchedTransitionSource(id: idx, in: zoomNS)
                 }
             }
-            .simultaneousGesture(densityPinch)
-            .navigationTitle(selectMode ? "\(selected.count) selected" : "Library")
+            .scrollTargetLayout()
+        }
+        .scrollPosition(id: $leading, anchor: .top)
+        .simultaneousGesture(densityPinch)
+    }
+
+    private var empty: some View {
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let available = access == .authorized || access == .limited
+        return ContentUnavailableView {
+            Label(available ? "No photos available" : "Photos access is off", systemImage: "photo.on.rectangle.angled")
+        } description: {
+            Text(available ? "Photos you add to this library will appear here." : "Check Photos access for Nuke in Settings to see photos here.")
+        }
+        .accessibilityIdentifier("library.empty")
+    }
+
+    var body: some View {
+        Group {
+            VStack(spacing: 0) {
+                AuthProblemBanner()
+                if store.count == 0 { empty }
+                else if !entered && openingDay != nil {
+                    // Do not start a whole-library grid before resolving a date.
+                    ProgressView("Opening photos…")
+                } else if let requestedDay, day == nil {
+                    ContentUnavailableView {
+                        Label("No photos on this day", systemImage: "calendar")
+                    } description: {
+                        Text(requestedDay.formatted(date: .complete, time: .omitted))
+                    } actions: {
+                        Button("All photos") { focus(nil) }
+                    }
+                } else {
+                    let date = day?.start ?? store.asset(at: leading ?? 0)?.creationDate
+                    LibraryDateStrip(assets: store.assets, date: date, focused: day, leading: leading,
+                                     jumpToIndex: { index in focus(self.day, index: index) },
+                                     select: { group in focus(group) })
+                    if personalMode != .show && !selectMode {
+                        LibraryCoverHint(firstID: store.asset(at: leading ?? day?.indices.lowerBound ?? 0)?.localIdentifier)
+                    }
+                    // A change of scope can also change the number of columns. A new scroll view
+                    // uses the retained global position without reusing the old row measurements.
+                    grid.id(day?.start)
+                }
+            }
+            .onAppear {
+                guard !entered else { return }
+                entered = true
+                if let openingDay {
+                    resolve(openingDay)
+                }
+            }
+            .onChange(of: ObjectIdentifier(store.assets)) { _, _ in
+                // Keep the selected date when a new photo shifts every subsequent index.
+                if let requestedDay { resolve(requestedDay) }
+                anchor = nil
+                pendingDay = nil
+                pendingIndex = nil
+            }
+            .onChange(of: calendar) { _, _ in
+                if let requestedDay { resolve(requestedDay) }
+            }
+            .onChange(of: phase) { _, new in if new == .active { store.readIfAllowed() } }
+            .navigationTitle(selectMode ? "\(selected.count) selected" : (day == nil ? "All photos" : "\(day?.indices.count.formatted() ?? "") photos"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(selectMode ? "Done" : "Select") {
+                    Button {
                         withAnimation { selectMode.toggle() }
                         selected.removeAll()
+                    } label: {
+                        if !selectMode && type.isAccessibilitySize {
+                            Label("Select", systemImage: "checkmark.circle").labelStyle(.iconOnly)
+                        } else { Text(selectMode ? "Done" : "Select") }
                     }
+                    .disabled(store.count == 0 && !selectMode)
                 }
-                if !selectMode {
+                if !selectMode && standalone {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showAlbums = true } label: { Image(systemName: "rectangle.stack") }
                             .accessibilityLabel("Albums")
@@ -93,26 +208,24 @@ struct LibraryView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showDays = true } label: { Image(systemName: "calendar") }
                             .accessibilityLabel("Days")
+                            .accessibilityHint("Open work day records")
                     }
+                }
+                if !selectMode {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Picker("Private photos", selection: $personalMode) {
-                                Label("Show all", systemImage: "eye").tag(PersonalMode.show)
-                                Label("Blur", systemImage: "drop.fill").tag(PersonalMode.blur)
-                                Label("Hide", systemImage: "eye.slash").tag(PersonalMode.black)
-                            }
-                            Divider()
-                            Toggle(isOn: $showVisionTags) {
-                                Label("Show vision tags", systemImage: "tag")
-                            }
+                            PhotoVisibilityChoices()
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: personalMode == .show ? "slider.horizontal.3" : "eye.slash.circle.fill")
                                     .font(.caption)
-                                Text("\(store.count)").font(.subheadline).monospacedDigit()
+                                if !type.isAccessibilitySize && standalone { Text("\(store.count)").font(.subheadline).monospacedDigit() }
                             }
                             .foregroundStyle(.secondary)
                         }
+                        .accessibilityLabel("Photo visibility")
+                        .accessibilityValue("\(store.count.formatted()) photos")
+                        .accessibilityIdentifier("library.visibility")
                     }
                 }
             }
@@ -144,8 +257,17 @@ struct LibraryView: View {
         .fullScreenCover(item: Binding(
             get: { detailIndex.map(IndexBox.init) },
             set: { detailIndex = $0?.id }
-        )) { box in
-            LibraryDetailView(startIndex: box.id)
+        ), onDismiss: {
+            defer { pendingDay = nil; pendingIndex = nil }
+            guard let index = pendingIndex, let date = pendingDay, let photo = store.asset(at: index),
+                  date == photo.creationDate else { return }
+            let dates = LibraryDates(store.assets, calendar: calendar)
+            if let group = dates.group(.day, at: date) { focus(group, index: index) }
+        }) { box in
+            LibraryDetailView(startIndex: box.id, bounds: day?.indices, showDay: { date, index in
+                pendingDay = date
+                pendingIndex = index
+            })
                 .navigationTransition(.zoom(sourceID: box.id, in: zoomNS))
         }
         // The server's privacy verdicts for this account's photos (cached on disk, refreshed here).
@@ -157,6 +279,74 @@ struct LibraryView: View {
     private func applyVerdict(approved: Bool) {
         LibraryOverlayStore.shared.setVerdict(selected.sorted(), approved: approved)
         withAnimation { selected.removeAll() }
+    }
+}
+
+/// Both the calendar and the grid offer the same explicit, on-device setting.
+struct PhotoVisibilityChoices: View {
+    @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
+    @AppStorage("showVisionTags") private var showVisionTags = false
+
+    var body: some View {
+        Section {
+            Picker("Private photos", selection: $personalMode) {
+                Label("Show all", systemImage: "eye").tag(PersonalMode.show)
+                Label("Cover", systemImage: "shield").tag(PersonalMode.blur)
+                Label("Hide", systemImage: "eye.slash").tag(PersonalMode.black)
+            }
+        } header: {
+            Text("Private and unchecked photos")
+        }
+        Divider()
+        Toggle(isOn: $showVisionTags) {
+            Label("Show vision tags", systemImage: "tag")
+        }
+    }
+}
+
+/// Only the leading photo can change the hint. A scroll never starts extra classification.
+private struct LibraryCoverHint: View {
+    let firstID: String?
+    @ObservedObject private var overlay = LibraryOverlayStore.shared
+    @ObservedObject private var server = LibraryServerPrivacy.shared
+
+    var body: some View {
+        if let firstID {
+            let verdict = overlay.pixelVerdict(firstID, server: server.reason(for: firstID))
+            if !verdict.paintsPixels {
+                let failed = verdict == .unchecked && overlay.unread.contains(firstID)
+                Label(failed ? "Check unavailable. Tap a photo to review it." : "Covered photos stay private. Tap one to review.",
+                      systemImage: failed ? "exclamationmark.shield" : "eye.slash")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal).padding(.bottom, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// Filter the person's own names in Photos, including enclosing folders. This
+/// is a local lookup. A match never assigns a car or starts an analysis.
+struct PhotoAlbumQuery {
+    private let words: [String]
+    var isEmpty: Bool { words.isEmpty }
+
+    init(_ text: String) {
+        words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    func matches(_ title: String) -> Bool {
+        words.allSatisfy { title.localizedStandardContains($0) }
+    }
+
+    func albums(in catalog: LocalAlbumCatalog) -> [LocalPhotoAlbum] {
+        guard catalog.accessScope == "full" else { return [] }
+        return catalog.albums.filter { album in
+            isEmpty || matches((album.folderPath + [album.name ?? ""]).joined(separator: " "))
+        }.sorted { lhs, rhs in
+            let order = (lhs.name ?? "").localizedStandardCompare(rhs.name ?? "")
+            return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+        }
     }
 }
 
@@ -172,16 +362,23 @@ struct LibraryAlbumsView: View {
     @State private var discoveryAnchorIds: Set<String> = []
     @State private var exactSerialCounts: [String: Int] = [:]
     @State private var evidenceReloadGeneration = 0
+    @State private var search = ""
 
     var body: some View {
         NavigationStack {
             List {
+                let query = PhotoAlbumQuery(search)
                 // Albums are what a person came for. The reading counts, serial evidence and the
                 // on-device pass are engineering detail: one collapsed row, closed by default
                 // (owner, 2026-10-20: "too much noise").
                 if let catalog = store.albumCatalog, catalog.accessScope == "full" {
-                    Section("Photos albums · \(catalog.albums.count)") {
-                        ForEach(catalog.albums.sorted { ($0.name ?? "").localizedStandardCompare($1.name ?? "") == .orderedAscending }) { album in
+                    let albums = query.albums(in: catalog)
+                    Section("Albums · \(albums.count)") {
+                        if albums.isEmpty {
+                            Text(query.isEmpty ? "No albums found in Photos on this phone." : "No matching album or folder.")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(albums) { album in
                             NavigationLink {
                                 LibraryAlbumPhotosView(albumId: album.id, userId: userId)
                             } label: {
@@ -190,7 +387,8 @@ struct LibraryAlbumsView: View {
                                     if !album.folderPath.isEmpty {
                                         Text(album.folderPath.joined(separator: " / ")).font(.caption).foregroundStyle(.secondary)
                                     }
-                                    Text("\(album.photos.count) photos").font(.caption).foregroundStyle(.secondary)
+                                    Text(album.photos.count == 1 ? "1 photo" : "\(album.photos.count.formatted()) photos")
+                                        .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -204,8 +402,8 @@ struct LibraryAlbumsView: View {
                 }
                 if let error = store.albumError { Section { Text(error).foregroundStyle(.secondary) } }
                 if store.refreshingAlbums && store.albumCatalog == nil { Section { ProgressView("Reading albums…") } }
-                if workPoolCount > 0 {
-                    Section("Source work candidates") {
+                if query.isEmpty && workPoolCount > 0 {
+                    Section("Unfiled photos") {
                         NavigationLink {
                             LibraryAlbumPhotosView(userId: userId, workPool: true)
                         } label: {
@@ -216,9 +414,9 @@ struct LibraryAlbumsView: View {
                     }
                 }
                 if let evidence {
-                    let anchored = evidence.vehicles.filter { discoveryAnchorIds.contains($0.id) }
+                    let anchored = evidence.vehicles.filter { discoveryAnchorIds.contains($0.id) && query.matches($0.title) }
                     if !anchored.isEmpty {
-                        Section("Vehicle context candidates") {
+                        Section("Possible vehicle matches") {
                             ForEach(anchored) { vehicle in
                                 NavigationLink {
                                     LibraryAlbumPhotosView(userId: userId, discoveryVehicleId: vehicle.id)
@@ -226,66 +424,75 @@ struct LibraryAlbumsView: View {
                                     Text(vehicle.title)
                                 }
                             }
-                            Text("An exact serial read starts a workday search. A recorded local association remains a review clue, not a filing decision.")
+                            Text("A serial number in a photo points to these cars. Review nearby photos before filing.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
-                Section {
-                    DisclosureGroup("Reading details") {
-                        if let evidence, let total = evidence.catalog.photos?.count {
-                            NavigationLink {
-                                LibraryAlbumPhotosView(userId: userId)
-                            } label: { LabeledContent("Accessible photos", value: total.formatted()) }
-                            LabeledContent("Read on-device", value: evidence.reviewed.formatted())
-                            LabeledContent("Awaiting read", value: (total - evidence.reviewed).formatted())
-                        }
-                        if let evidence {
-                            let supported = evidence.vehicles.filter { exactSerialCounts[$0.id] != nil }
-                            ForEach(supported) { vehicle in
-                                NavigationLink {
-                                    LibraryAlbumPhotosView(userId: userId, candidateVehicleId: vehicle.id)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(vehicle.title)
-                                        Text("\(exactSerialCounts[vehicle.id] ?? 0) photos matched by serial number · \(vehicle.relationshipLabel)")
-                                            .font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            if evidence.sourceInventoryCount > 0 {
-                                NavigationLink {
-                                    LibraryAlbumPhotosView(userId: userId, needsIdentity: true)
-                                } label: {
-                                    LabeledContent("Unplaced source photos", value: evidence.sourceInventoryCount.formatted())
-                                }
-                            }
-                            if evidence.conflicted > 0 {
-                                NavigationLink {
-                                    LibraryAlbumPhotosView(userId: userId, conflictingIdentity: true)
-                                } label: { LabeledContent("Conflicting serial matches", value: evidence.conflicted.formatted()) }
-                            }
-                            NavigationLink {
-                                LibraryAlbumPhotosView(userId: userId, unreadOnly: true)
-                            } label: { Text("Unread source photos") }
-                        }
-                        if store.albumCatalog?.accessScope == "full" || store.albumCatalog?.accessScope == "limited" {
-                            Button("Analyze library") {
-                                Task { await ingest.runAlbumReview(); await ingest.syncNativeAlbums(); await reloadEvidence() }
-                            }.disabled(ingest.running)
-                            if ingest.running { ProgressView("\(ingest.albumReviewDone) photos read this pass") }
-                            if let summary = ingest.albumReviewSummary { Text(summary).font(.caption).foregroundStyle(.secondary) }
-                            if let summary = ingest.albumSyncSummary { Text(summary).font(.caption).foregroundStyle(.secondary) }
-                        }
-                    }
+                if query.isEmpty {
+                    details
                 }
             }
             .navigationTitle("Albums")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "Album, folder or car")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-            .task { await reloadEvidence(); await store.refreshAlbums(); await reloadEvidence(); await ingest.syncNativeAlbums() }
-            .refreshable { await store.refreshAlbums(force: true); await reloadEvidence(); await ingest.syncNativeAlbums() }
+            // Browsing, searching and refreshing the local catalog never initiate an upload.
+            .task { await store.refreshAlbums(); await reloadEvidence() }
+            .refreshable { await store.refreshAlbums(force: true); await reloadEvidence() }
             .onChange(of: ingest.running) { _, running in if !running { Task { await reloadEvidence() } } }
+        }
+    }
+
+    private var details: some View {
+        Section {
+            DisclosureGroup("Reading details") {
+                if let evidence, let total = evidence.catalog.photos?.count {
+                    NavigationLink {
+                        LibraryAlbumPhotosView(userId: userId)
+                    } label: { LabeledContent("Accessible photos", value: total.formatted()) }
+                    LabeledContent("Read on-device", value: evidence.reviewed.formatted())
+                    LabeledContent("Awaiting read", value: (total - evidence.reviewed).formatted())
+                }
+                if let evidence {
+                    let supported = evidence.vehicles.filter { exactSerialCounts[$0.id] != nil }
+                    ForEach(supported) { vehicle in
+                        NavigationLink {
+                            LibraryAlbumPhotosView(userId: userId, candidateVehicleId: vehicle.id)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(vehicle.title)
+                                Text("\(exactSerialCounts[vehicle.id] ?? 0) photos matched by serial number · \(vehicle.relationshipLabel)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if evidence.sourceInventoryCount > 0 {
+                        NavigationLink {
+                            LibraryAlbumPhotosView(userId: userId, needsIdentity: true)
+                        } label: {
+                            LabeledContent("Unplaced source photos", value: evidence.sourceInventoryCount.formatted())
+                        }
+                    }
+                    if evidence.conflicted > 0 {
+                        NavigationLink {
+                            LibraryAlbumPhotosView(userId: userId, conflictingIdentity: true)
+                        } label: { LabeledContent("Conflicting serial matches", value: evidence.conflicted.formatted()) }
+                    }
+                    NavigationLink {
+                        LibraryAlbumPhotosView(userId: userId, unreadOnly: true)
+                    } label: { Text("Unread source photos") }
+                }
+                if store.albumCatalog?.accessScope == "full" || store.albumCatalog?.accessScope == "limited" {
+                    Button("Analyze on this device") {
+                        Task { await ingest.runAlbumReview(); await reloadEvidence() }
+                    }.disabled(ingest.running)
+                    if ingest.running { ProgressView("\(ingest.albumReviewDone) photos read this pass") }
+                    if let summary = ingest.albumReviewSummary { Text(summary).font(.caption).foregroundStyle(.secondary) }
+                    if let summary = ingest.albumSyncSummary { Text(summary).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
         }
     }
 
@@ -340,6 +547,8 @@ private struct LibraryAlbumPhotosView: View {
     @State private var candidatePhotos: [LocalAlbumPhoto] = []
     @State private var candidateReasons: [String: String] = [:]
     @State private var reloadGeneration = 0
+    @State private var loading = true
+    @State private var showAnalysis = false
 
     private var album: LocalPhotoAlbum? {
         guard store.albumCatalog?.accessScope == "full" else { return nil }
@@ -375,35 +584,23 @@ private struct LibraryAlbumPhotosView: View {
     var body: some View {
         ScrollView {
             if album != nil || (albumId == nil && evidence != nil) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(album == nil ? "On-device source evidence" : "Photos album grouping").font(.caption).foregroundStyle(.secondary)
-                    if let coverage {
-                        Text("\(coverage.reviewed) / \(coverage.total) photos read on-device")
-                            .font(.subheadline).monospacedDigit()
-                        if coverage.reviewed > 0 {
-                            Text("\(coverage.vehicleFrames) vehicle/work frames among the read photos")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        if coverage.otherFrames > 0 {
-                            Text("\(coverage.otherFrames) other frames to review").font(.caption).foregroundStyle(.secondary)
-                        }
-                        if !coverage.vinReadings.isEmpty {
-                            Text("\(coverage.vinReadings.count) distinct VIN-shaped text readings · vehicle identity needs review")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        if coverage.cachedDeepReads > 0 {
-                            Text("\(coverage.cachedDeepReads) photos also have cached deep analysis")
-                                .font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    if selectedSeedId != nil || discoveryVehicleId != nil || workPool {
+                        Text("Possible matches from Photos. Nothing has been filed.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    DisclosureGroup(isExpanded: $showAnalysis) {
+                        analysis.padding(.top, 8)
+                    } label: {
+                        HStack {
+                            Text(scopedPhotos.count == 1 ? "1 photo" : "\(scopedPhotos.count.formatted()) photos")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Text("Analysis").font(.subheadline)
                         }
                     }
                     if let readError { Text(readError).font(.caption).foregroundStyle(.secondary) }
-                    if selectedSeedId != nil || discoveryVehicleId != nil || workPool {
-                        Text("Source candidates only · images in your current Photos access · no vehicle filing · videos excluded")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Button(ingest.running ? "Reading photos…" : (album == nil ? "Analyze library" : "Analyze album")) {
-                        Task { await ingest.runAlbumReview(albumId: albumId); await reload() }
-                    }.disabled(ingest.running || scopedPhotos.isEmpty)
+                    if loading && indices.isEmpty { ProgressView("Opening photos…") }
                 }.padding()
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
                     ForEach(scopedPhotos, id: \.localIdentifier) { photo in
@@ -423,12 +620,14 @@ private struct LibraryAlbumPhotosView: View {
                         }
                     }
                 }
-                if indices.count < scopedPhotos.count {
+                if !loading && indices.count < scopedPhotos.count {
                     Text("\(scopedPhotos.count - indices.count) photos are currently unavailable.")
                         .font(.caption).foregroundStyle(.secondary).padding()
                 }
+            } else if loading {
+                ProgressView("Opening photos…").padding()
             } else {
-                Text("This album is currently unavailable.").foregroundStyle(.secondary).padding()
+                Text(readError ?? "This album is currently unavailable.").foregroundStyle(.secondary).padding()
             }
         }
         .navigationTitle(scopeTitle)
@@ -438,18 +637,47 @@ private struct LibraryAlbumPhotosView: View {
                 Button("All sources") { selectedSeedId = nil }
             } }
         }
-        .task { await reload() }
+        .task(id: ObjectIdentifier(store.assets)) { await reload() }
         .onChange(of: selectedSeedId) { _, _ in Task { await reload() } }
-        .onReceive(store.$albumCatalog) { _ in Task { await reload() } }
+        .onChange(of: store.albumCatalog?.observedAt) { _, _ in Task { await reload() } }
         .onChange(of: ingest.running) { _, running in if !running { Task { await reload() } } }
         .fullScreenCover(item: Binding(get: { detailIndex.map(IndexBox.init) }, set: { detailIndex = $0?.id })) {
             LibraryDetailView(startIndex: $0.id, indices: scopedPhotos.compactMap { indices[$0.localIdentifier] }, localOnly: true)
         }
     }
 
+    private var analysis: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let coverage {
+                Text("\(coverage.reviewed) / \(coverage.total) photos read on-device")
+                    .font(.subheadline).monospacedDigit()
+                if coverage.reviewed > 0 {
+                    Text("\(coverage.vehicleFrames) vehicle/work frames among the read photos")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if coverage.otherFrames > 0 {
+                    Text("\(coverage.otherFrames) other frames to review").font(.caption).foregroundStyle(.secondary)
+                }
+                if !coverage.vinReadings.isEmpty {
+                    Text("\(coverage.vinReadings.count) distinct VIN-shaped text readings · vehicle identity needs review")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if coverage.cachedDeepReads > 0 {
+                    Text("\(coverage.cachedDeepReads) photos also have cached deep analysis")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Button(ingest.running ? "Reading photos…" : (album == nil ? "Analyze library" : "Analyze album")) {
+                Task { await ingest.runAlbumReview(albumId: albumId); await reload() }
+            }.disabled(ingest.running || scopedPhotos.isEmpty)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     @MainActor private func reload() async {
         reloadGeneration += 1
         let generation = reloadGeneration
+        loading = true
+        defer { if generation == reloadGeneration { loading = false } }
         let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard access == .authorized || access == .limited else {
             evidence = nil; indices = [:]; candidatePhotos = []; candidateReasons = [:]
@@ -463,8 +691,12 @@ private struct LibraryAlbumPhotosView: View {
         let selectedWorkPool = workPool
         let selectedUnplaced = needsIdentity
         let needsDiscovery = seed != nil || vehicle != nil || selectedWorkPool || selectedUnplaced
+        let namedAlbum = albumId != nil && !needsDiscovery
         do {
             let loaded = try await Task.detached { () throws -> (LocalProfileEvidence?, [LocalAlbumPhoto], [String: String]) in
+                // Membership in a named Photos album is already known. Opening it does
+                // not require constructing the owner's entire work history.
+                if namedAlbum { return (nil, [], [:]) }
                 let evidence = try LocalStore.shared.profileEvidence(userId: owner, methodVersion: method)
                 guard needsDiscovery, let evidence else { return (evidence, [], [:]) }
                 let result = evidence.discovery(vehicleId: vehicle ?? "", seedIds: seed.map { [$0] } ?? [])
@@ -529,6 +761,9 @@ struct LibraryCell: View {
     var selecting = false
     var selected: Set<String> = []
     var preheater: LibraryGridPreheater?
+    var showTime = false
+    var single = false
+    var focused = false
     let onTap: (String) -> Void
     @ObservedObject private var store = LibraryStore.shared
 
@@ -537,7 +772,8 @@ struct LibraryCell: View {
            let key = LibraryGridKey(identifier: asset.localIdentifier, modified: asset.modificationDate,
                                     expectedID: expectedID) {
             let isSelected = selecting && selected.contains(key.identifier)
-            LibraryGridTile(asset: asset, selecting: selecting, isSelected: isSelected)
+            LibraryGridTile(asset: asset, selecting: selecting, isSelected: isSelected, showTime: showTime,
+                            single: single, focused: focused)
                 .id(key)
                 .onAppear {
                     guard store.asset(at: index)?.localIdentifier == key.identifier else { return }
@@ -547,9 +783,7 @@ struct LibraryCell: View {
                     guard store.asset(at: index)?.localIdentifier == key.identifier else { return }
                     onTap(key.identifier)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Photo")
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+
         } else {
             Color(.secondarySystemFill).aspectRatio(1, contentMode: .fill)
                 .accessibilityLabel("Photo unavailable")
@@ -561,6 +795,10 @@ private struct LibraryGridTile: View {
     let asset: PHAsset
     let selecting: Bool
     let isSelected: Bool
+    let showTime: Bool
+    let single: Bool
+    let focused: Bool
+    @State private var reader = UUID()
     @ObservedObject private var overlay = LibraryOverlayStore.shared
     @ObservedObject private var serverPrivacy = LibraryServerPrivacy.shared
     @StateObject private var loader = LibraryThumbLoader()
@@ -572,14 +810,28 @@ private struct LibraryGridTile: View {
         let verdict = overlay.pixelVerdict(localID, server: serverPrivacy.reason(for: localID))
         let coverVerdict = personalMode == .show || verdict.paintsPixels ? nil : verdict
         let gatedJunk = overlay.isGatedJunk(localID)
+        let date = asset.creationDate?.formatted(date: .abbreviated, time: .standard) ?? "Date unknown"
+        let status = coverVerdict.map { $0 == .unchecked && overlay.unread.contains(localID) ? "Check unavailable" : $0.coverText }
+        let value = status.map { date + ", " + $0 } ?? (loader.unavailable ? date + ", preview unavailable" : date)
+        let ratio = single && coverVerdict == nil && asset.pixelHeight > 0 && asset.pixelWidth > 0
+            ? CGFloat(asset.pixelWidth) / CGFloat(asset.pixelHeight) : 1
         Color(.secondarySystemFill)
-            .aspectRatio(1, contentMode: .fill)
+            .aspectRatio(ratio, contentMode: single ? .fit : .fill)
             .overlay {
                 if let cover = coverVerdict {
                     // Fail closed: no pixels of a blocked or not-yet-checked photo, in either mode.
                     // "Hide" = blacked out; "Blur" = a neutral frosted tile. Layout stays intact.
                     LibraryPrivacyCover(verdict: cover, black: personalMode == .black,
-                                        unread: overlay.unread.contains(localID))
+                                        unread: overlay.unread.contains(localID), capture: asset.creationDate)
+                } else if loader.unavailable {
+                    VStack(spacing: 4) {
+                        Image(systemName: "photo.badge.exclamationmark")
+                        if !showTime, let date = asset.creationDate {
+                            Text(date.formatted(date: .abbreviated, time: .omitted))
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 } else if let image = loader.image {
                     Image(uiImage: image).resizable().scaledToFill()
                         .blur(radius: gatedJunk ? 14 : 0)
@@ -610,7 +862,7 @@ private struct LibraryGridTile: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if let deco = overlay.decoration(for: localID), deco.known {
+                if coverVerdict == nil, let deco = overlay.decoration(for: localID), deco.known {
                     Image(systemName: deco.glyph)
                         .font(.caption2)
                         .foregroundStyle(.white)
@@ -623,7 +875,14 @@ private struct LibraryGridTile: View {
                 // Vision-tag propagation, made visible (Blur has this; Nuke didn't): the
                 // label appears the instant the live classifier reads the photo; a dim dot
                 // means "not read yet". Toggle in the toolbar menu.
-                if showVisionTags && !selecting {
+                if showTime && !selecting && coverVerdict == nil, let date = asset.creationDate {
+                    Text(date.formatted(date: .omitted, time: .standard))
+                        .font(.caption2.weight(.medium)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .foregroundStyle(.white).background(.black.opacity(0.6), in: Capsule())
+                        .padding(3)
+                } else if showVisionTags && !selecting && coverVerdict == nil {
                     let visionTag = overlay.label(for: localID)
                     Text(visionTag ?? "·")
                         .font(.system(.caption2, weight: .semibold))
@@ -636,16 +895,21 @@ private struct LibraryGridTile: View {
             }
             .clipped()
             .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Photo")
+            .accessibilityIdentifier(focused ? "library.focusedPhoto" : "Photo")
+            .accessibilityValue(value)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .onAppear {
                 loader.load { receive in
-                    LibraryStore.shared.requestThumbnail(for: asset, allowNetwork: false, receive)
+                    LibraryStore.shared.requestThumbnail(for: asset, single: single, allowNetwork: false, receive)
                 }
                 // Retry a missing verdict when a cloud-only photo becomes local.
-                overlay.recheck(localID, allowNetwork: false)
+                overlay.observeTile(localID, reader: reader)
             }
             .onDisappear {
                 loader.cancel(using: LibraryStore.shared.cancel)
-                overlay.forget(localID)
+                overlay.releaseTile(localID, reader: reader)
             }
     }
 }

@@ -569,5 +569,6 @@ enum JobCopy {
 
     static func newerVersion(_ n: Int) -> String { "Some items need a newer app version (\(n))" }
 
+    static func checked(_ clock: String?) -> String? { JobClock.text(clock).map { "Checked \($0)" } }
     static func updated(_ clock: String?) -> String? { JobClock.text(clock).map { "Updated \($0)" } }
 }

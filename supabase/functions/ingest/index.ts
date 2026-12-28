@@ -45,7 +45,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { vicariListingId } from "../_shared/vicariParser.ts";
 import { prepareGatewayCapture, landGatewayCapture, type GatewayCapture } from "./gateway.ts";
 import { gatewayListing } from "../_shared/gatewayParser.ts";
-import { dealerListing, dealerHost } from "../_shared/dealerParser.ts";
+import { dealerListing, dealerHost, isDealerPlatform } from "../_shared/dealerParser.ts";
 import { prepareDealerCapture, landDealerCapture, dealerIdentityConflict, type DealerCapture } from "./dealer.ts";
 import { mccormickTarget } from "../_shared/mccormickParser.ts";
 import { ingestMcCormick } from "./mccormick.ts";
@@ -464,7 +464,7 @@ async function recordConditionObservation(
 async function matchOrCreateVehicle(
   parsed: ParsedVehicle & VehicleEnrichment,
   platform?: string | null,
-  opts?: { identityUncertain?: boolean; extractorVehicleId?: string; ccReplay?: boolean; withoutListingUrl?: boolean },
+  opts?: { identityUncertain?: boolean; extractorVehicleId?: string; ccReplay?: boolean; withoutListingUrl?: boolean; soldListing?: boolean },
 ): Promise<MatchResult> {
   // Only tryAutoEnrich's successful database read-back supplies this id. The
   // source writer has already resolved and written the entity; do not create
@@ -713,7 +713,8 @@ async function matchOrCreateVehicle(
     platform_source: platformSourceFor(platform), // C7: the platform key
   };
   // A block-house appearance does not establish current availability. Do not inherit the DB's "available" default.
-  if (["vicari", "mccormicks"].includes(platform ?? "")) vehicleData.sale_status = null;
+  // Nor does a dealer page that says the car is already sold.
+  if (["vicari", "mccormicks"].includes(platform ?? "") || opts?.soldListing) vehicleData.sale_status = null;
   // A Craigslist post is a live classified when we read it. The column defaulted to false for every one of them
   // (1,053 of 1,053 created in two days, 2026-10-15) while sale_status said "available".
   if (platform === "craigslist") vehicleData.is_for_sale = true;
@@ -955,7 +956,7 @@ async function tryAutoEnrich(url: string, platform: string, ccPin?: CcSnapshotPi
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceKey = projectSecretKey()!;
 
-  if (platform === "gr_auto_gallery" || platform === "streetside_classics") {
+  if (isDealerPlatform(platform)) {
     try {
       const capture = await prepareDealerCapture(supabaseAdmin, url);
       return { ok: true, data: { ...capture.fields, listing_url: capture.fields.url, dealer_capture: capture } };
@@ -1474,9 +1475,9 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     let gatewayCapture: GatewayCapture | undefined;
     let gatewayReceipt: Record<string, unknown> | undefined;
 
-    if (listingUrl && (["vicari", "mccormicks", "collecting_cars"].includes(platform) || (platform === "gr_auto_gallery" || platform === "streetside_classics") || platform === "gateway_classics" || (input.enrich !== false && !input.description))) {
+    if (listingUrl && (["vicari", "mccormicks", "collecting_cars"].includes(platform) || isDealerPlatform(platform) || platform === "gateway_classics" || (input.enrich !== false && !input.description))) {
       const enrichResult = await tryAutoEnrich(listingUrl, platform, ccPin);
-      if (["gr_auto_gallery", "streetside_classics", "gateway_classics"].includes(platform) && !enrichResult.ok) return { status: "rejected", reason: `enrichment_failed: ${enrichResult.error}`, source: platform };
+      if ((isDealerPlatform(platform) || platform === "gateway_classics") && !enrichResult.ok) return { status: "rejected", reason: `enrichment_failed: ${enrichResult.error}`, source: platform };
       if (enrichResult.ok) {
         enrichmentSucceeded = true;
         const enriched = enrichResult.data;
@@ -1824,7 +1825,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       bodyStyle: input.body_style,
       titleStatus: input.title_status,
       sellerName: input.seller_name,
-    }, platform, { identityUncertain, extractorVehicleId, ccReplay: !!ccPin, withoutListingUrl: !!craigslistCard });
+    }, platform, { identityUncertain, extractorVehicleId, ccReplay: !!ccPin, withoutListingUrl: !!craigslistCard,
+      soldListing: dealerCapture?.fields.availability === "sold" });
 
     if (ccCapture) ccReceipt = await landCollectingCarsCapture(supabaseAdmin, ccCapture, match.vehicleId);
     if (dealerCapture) dealerReceipt = await landDealerCapture(supabaseAdmin, dealerCapture, match.vehicleId);
@@ -2133,7 +2135,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "GET") {
     return new Response(JSON.stringify({
       name: "nuke.ingest",
-      capabilities: { mccormicks_native_fresh_capture: true, mccormicks_native_listing: true, collecting_cars_pinned_closed_replay: true, collecting_cars_native_listing: true, gateway_browser_native: true, dealer_microdata_native: true },
+      capabilities: { mccormicks_native_fresh_capture: true, mccormicks_native_listing: true, collecting_cars_pinned_closed_replay: true, collecting_cars_native_listing: true, gateway_browser_native: true, dealer_microdata_native: true, dealer_motors_native: true },
       description: "Universal vehicle ingestion endpoint. Accepts structured data, URLs, or free text.",
       methods: { POST: "Ingest vehicle(s)", GET: "This schema documentation" },
       fields: {

@@ -39,6 +39,7 @@ import {
   bonhamsLotPageUrl, type LotPage, parseLotPage, type SellerAssessment, SELLER_ASSESSMENT_VERSION, sellerAssessmentConditionScore,
   catalogOfferIsSold,
   isBonhamsPreviewLotUrl,
+  parseBonhamsName,
 } from "./lotPage.ts";
 import { fetchPage } from "../_shared/hybridFetcher.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
@@ -52,26 +53,6 @@ import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 export { extractOdometerFromText };
 
 const EXTRACTOR_VERSION = "bonhams-v3";
-
-// ─── Known makes for title parsing ──────────────────────────────────────────
-
-const KNOWN_MAKES = [
-  "Alfa Romeo", "Aston Martin", "Austin-Healey", "Mercedes-Benz", "Rolls-Royce",
-  "Land Rover", "De Tomaso", "Facel Vega", "Hispano-Suiza", "Brough Superior",
-  "Pierce-Arrow", "Harley-Davidson", "Porsche", "Ferrari", "Lamborghini",
-  "Bugatti", "McLaren", "Maserati", "Bentley", "Jaguar", "BMW", "Audi",
-  "Ford", "Chevrolet", "Dodge", "Plymouth", "Pontiac", "Cadillac", "Lincoln",
-  "Chrysler", "Shelby", "AC", "Lancia", "Iso", "Bizzarrini", "Delahaye",
-  "Delage", "Duesenberg", "Packard", "Stutz", "Cord", "Auburn", "Tucker",
-  "Indian", "Vincent", "Norton", "Triumph", "MG", "Lotus", "TVR", "Jensen",
-  "Sunbeam", "Riley", "Alvis", "Lagonda", "Singer", "Standard", "Wolseley",
-  "Humber", "Vauxhall", "Rover", "Daimler", "Armstrong Siddeley", "Bristol",
-  "Frazer Nash", "HRG", "Lea-Francis", "Morgan", "Talbot", "Invicta",
-  "Fiat", "Lola", "March", "Brabham", "Cooper", "BRM", "ERA", "Connaught",
-  "Toyota", "Honda", "Nissan", "Mazda", "Subaru", "Mitsubishi", "Datsun",
-  "Volkswagen", "Opel", "Peugeot", "Citroen", "Renault", "Volvo", "Saab",
-  "Koenigsegg", "Pagani", "Rimac", "Tesla", "Rivian",
-];
 
 // ─── VIN & Chassis Patterns ─────────────────────────────────────────────────
 
@@ -126,134 +107,6 @@ function extractJsonLd(html: string): JsonLdProduct | null {
   }
 
   return null;
-}
-
-// ─── Title/Name Parsing ─────────────────────────────────────────────────────
-
-export interface ParsedTitle {
-  year: number | null;
-  make: string | null;
-  model: string | null;
-  series: string | null;
-  trim: string | null;
-  body_style: string | null;
-  vin: string | null;
-  chassis: string | null;
-  cleanTitle: string;
-}
-
-export function parseBonhamsName(name: string): ParsedTitle {
-  let cleanTitle = name.trim();
-  let vin: string | null = null;
-  let chassis: string | null = null;
-
-  // Extract VIN from "VIN. XXXXX" or "VIN: XXXXX" in name
-  const vinInName = cleanTitle.match(/VIN[.:]\s*([A-HJ-NPR-Z0-9]{17})/i);
-  if (vinInName) {
-    vin = vinInName[1].toUpperCase();
-    cleanTitle = cleanTitle.replace(vinInName[0], "").trim();
-  }
-
-  // Extract chassis from "Chassis no. XXXXX" or "Chassis no XXXXX"
-  const chassisInName = cleanTitle.match(/(?:chassis|frame)\s*no\.?\s*([A-Z0-9\-\/]{3,25})/i);
-  if (chassisInName) {
-    chassis = chassisInName[1].toUpperCase();
-    cleanTitle = cleanTitle.slice(0, cleanTitle.indexOf(chassisInName[0])).trim();
-  }
-
-  // Extract engine no. to clean title further
-  const engineInName = cleanTitle.match(/engine\s*no\.?\s*[A-Z0-9\-\/]+/i);
-  if (engineInName) {
-    cleanTitle = cleanTitle.slice(0, cleanTitle.indexOf(engineInName[0])).trim();
-  }
-
-  // Strip "Coachwork by ..." (common in Bonhams titles for coachbuilt cars)
-  const coachworkInName = cleanTitle.match(/\s+coachwork\s+by\s+.*/i);
-  if (coachworkInName) {
-    cleanTitle = cleanTitle.slice(0, cleanTitle.indexOf(coachworkInName[0])).trim();
-  }
-
-  // Strip "Registration no. ..."
-  const regInName = cleanTitle.match(/\s+registration\s+no\.?\s*.*/i);
-  if (regInName) {
-    cleanTitle = cleanTitle.slice(0, cleanTitle.indexOf(regInName[0])).trim();
-  }
-
-  // Strip "Serial no. ..." or "Body no. ..."
-  const serialInName = cleanTitle.match(/\s+(?:serial|body)\s+no\.?\s*.*/i);
-  if (serialInName) {
-    cleanTitle = cleanTitle.slice(0, cleanTitle.indexOf(serialInName[0])).trim();
-  }
-
-  // Strip "VIN. <number>" when the number is not a 17-character VIN (pre-1981 cars, short or masked numbers), and all after it
-  const shortVin = cleanTitle.search(/[\s,(]*VIN(?:\s*no)?\s*[.:]+\s*(?=[A-Z0-9*\/-]*\d)[A-Z0-9*\/-]{4,}/i);
-  if (shortVin > 0) cleanTitle = cleanTitle.slice(0, shortVin).trim();
-
-  // Extract year (4 digits 1880-2030)
-  const yearMatch = cleanTitle.match(/\b(1[89]\d{2}|20[0-3]\d)\b/);
-  const year = yearMatch ? parseInt(yearMatch[0], 10) : null;
-
-  // Parse make/model from what follows the year
-  let make: string | null = null;
-  let model: string | null = null;
-
-  if (year) {
-    const afterYear = cleanTitle.slice(cleanTitle.indexOf(String(year)) + 4).trim();
-
-    // Try known multi-word makes first
-    for (const knownMake of KNOWN_MAKES) {
-      if (afterYear.toLowerCase().startsWith(knownMake.toLowerCase())) {
-        make = knownMake;
-        model = afterYear.slice(knownMake.length).trim() || null;
-        break;
-      }
-    }
-
-    // If no known make found, take first word
-    if (!make && afterYear.length > 0) {
-      const parts = afterYear.split(/\s+/);
-      make = parts[0] || null;
-      model = parts.slice(1).join(" ") || null;
-    }
-  } else {
-    // No year — try to parse make/model from full title
-    for (const knownMake of KNOWN_MAKES) {
-      if (cleanTitle.toLowerCase().includes(knownMake.toLowerCase())) {
-        make = knownMake;
-        const idx = cleanTitle.toLowerCase().indexOf(knownMake.toLowerCase());
-        model = cleanTitle.slice(idx + knownMake.length).trim() || null;
-        break;
-      }
-    }
-  }
-
-  // Clean up model: remove trailing noise like "(see text)" or "See footnote"
-  if (model) {
-    model = model
-      .replace(/\s*\(see\s+text\)/i, "")
-      .replace(/\s*see\s+(?:text|footnote)\s*$/i, "")
-      .trim();
-    if (!model) model = null;
-  }
-
-  const facets = extractVehicleFacets({
-    year,
-    make,
-    model,
-    title: cleanTitle,
-  });
-
-  return {
-    year,
-    make,
-    model,
-    series: facets.series_code,
-    trim: facets.trim_package,
-    body_style: facets.body_style_facet,
-    vin,
-    chassis,
-    cleanTitle,
-  };
 }
 
 // ─── Price Helpers ──────────────────────────────────────────────────────────
@@ -828,7 +681,8 @@ async function extractBonhamsLot(url: string): Promise<ExtractionResult> {
   const textVin = extractVinFromText(markdown || stripHtmlTags(html.slice(0, 50000)));
   const pageChassis = lotPage?.chassis ?? null;
   const vin = titleData.vin || (pageChassis && /^[A-HJ-NPR-Z0-9]{17}$/.test(pageChassis) ? pageChassis : null) || textVin.vin;
-  const chassis = pickChassis(titleData.chassis || pageChassis || textVin.chassis, chassisFromLotUrl(url));
+  // The title's number is whole. The URL only completes one read from the page: its slug runs on into "-see-text", "-to-applied-plaque".
+  const chassis = titleData.chassis ?? pickChassis(pageChassis || textVin.chassis, chassisFromLotUrl(url));
 
   // 6. Auction metadata
   const auctionMeta = extractAuctionMeta(html, markdown, url, jsonLd);

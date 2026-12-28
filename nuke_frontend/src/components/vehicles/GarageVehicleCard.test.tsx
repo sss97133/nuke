@@ -12,6 +12,7 @@ const reel = vi.hoisted(() => ({ start: vi.fn(), page: vi.fn(), analysis: vi.fn(
 vi.mock('../garage/garageReel', async original => ({ ...(await original<typeof import('../garage/garageReel')>()), readReelStart: reel.start, readReelPage: reel.page }));
 vi.mock('../garage/GarageCardAnalysis', async original => ({ ...(await original<typeof import('../garage/GarageCardAnalysis')>()), readCardAnalysis: reel.analysis }));
 
+import { supabase } from '../../lib/supabase';
 import { GarageVehicleCard, MiniBarcode, garageAxis } from './GarageVehicleCard';
 
 const NOW = new Date('2026-11-21T12:00:00Z'); // the window runs from Monday 2025-11-17 to today
@@ -56,6 +57,25 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const click = (target: Element, init: MouseEventInit = {}) => act(async () => { target.dispatchEvent(new MouseEvent('click', { bubbles: true, ...init })); await settle(); await settle(); });
 const reelNode = () => host.querySelector('.garage-card-reel') as HTMLDivElement;
 const lastScroll = () => (HTMLElement.prototype.scrollTo as unknown as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0];
+
+it('preserves the bid unit in a garage card that reads the vehicle profile', async () => {
+  const price = { value: 1450, unit: 'GBP', source: { kind: 'listing', method: 'bid' } };
+  const sections = [{ kind: 'masthead', price, priceLabel: 'Current bid' }];
+  const rpc = vi.mocked(supabase.rpc);
+  rpc.mockResolvedValueOnce({ data: { sections }, error: null } as never);
+  vi.stubGlobal('IntersectionObserver', class {
+    private callback: IntersectionObserverCallback;
+    constructor(callback: IntersectionObserverCallback) { this.callback = callback; }
+    observe() { this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+    disconnect() {}
+  });
+  try {
+    await render(<GarageVehicleCard vehicle={car([day('2026-11-01', 3)], { id: 'foreign-bid' })} />);
+    const label = host.querySelector('.garage-card-price')?.textContent;
+    expect(label).toContain('£1,450');
+    expect(label).not.toContain('$1,450');
+  } finally { vi.unstubAllGlobals(); }
+});
 
 describe('MiniBarcode window', () => {
   const vehicle = car([day('2026-10-05', 4), day('2026-10-06', 0, 1), day('2023-08-07', 9)]);

@@ -14,14 +14,15 @@ final class CardClaimsUITests: XCTestCase {
         if frame == "house" { app.launchEnvironment["NUKE_FIXTURE_CLASSIFIED_SOCIAL"] = "1" }
         if automaticPanel { app.launchEnvironment["NUKE_DEBUG_CARD_ZONE"] = "seller" }
         app.launch()
-        let explore = app.tabBars.buttons["Explore"].firstMatch
-        XCTAssertTrue(explore.waitForExistence(timeout: 15))
-        explore.tap()
+        let browse = app.tabBars.buttons["Cars"].firstMatch
+        XCTAssertTrue(browse.waitForExistence(timeout: 12), app.debugDescription)
+        browse.tap()
         return app
     }
 
     private func openResearch(_ app: XCUIApplication) {
-        app.tabBars.buttons["Profile"].tap()
+        app.tabBars.buttons["Market"].tap()
+        app.buttons["nuke.profile"].firstMatch.tap()
         let entry = app.buttons["profile.research"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 12), app.debugDescription)
         for _ in 0..<4 where !entry.isHittable { app.swipeUp() }

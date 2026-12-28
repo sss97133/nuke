@@ -5,49 +5,75 @@
 // rotating or moving between displays rebuilds the scene's views; this model and the scene's stored
 // destination are what keep the person's place through that.
 //
-// Restores the Duo phase 1 root (#4154) and the phase 2 field trail (#4159) on main. Five sections only,
-// the ones main has: Library, Garage, Explore, Profile, Work.
-
 import Observation
 import SwiftUI
 
-/// One root section. `storageKey` is what @SceneStorage keeps; it never changes once shipped.
+/// The market and the car search each have their own navigation stack.
+/// A grant changes what is inside Photos, never the positions of someone's tabs.
 enum NukeDestination: String, Hashable, CaseIterable {
-    case library, garage, explore, profile, work
+    case market, cars, garage, photos, inbox
 
-    var storageKey: String { rawValue }
+    var storageKey: String {
+        switch self {
+        case .market: "explore"
+        case .cars: "cars"
+        case .garage: "garage"
+        case .photos: "library"
+        case .inbox: "work"
+        }
+    }
 
-    init?(storageKey: String) { self.init(rawValue: storageKey) }
+    init?(storageKey: String) {
+        switch storageKey {
+        case "explore", "profile": self = .market
+        case "library": self = .photos
+        case "work": self = .inbox
+        default: self.init(rawValue: storageKey)
+        }
+    }
 
     var title: String {
         switch self {
-        case .library: "Library"
+        case .market: "Market"
+        case .cars: "Cars"
         case .garage: "Garage"
-        case .explore: "Explore"
-        case .profile: "Profile"
-        case .work: "Work"
+        case .photos: "Photos"
+        case .inbox: "Inbox"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .library: "photo.on.rectangle.angled"
+        case .market: "chart.xyaxis.line"
+        case .cars: "magnifyingglass"
         case .garage: "car.2"
-        case .explore: "magnifyingglass"
-        case .profile: "person"
-        case .work: "wrench.and.screwdriver"
+        case .photos: "photo.on.rectangle"
+        case .inbox: "tray"
         }
     }
+
+    static func sections(signedIn: Bool) -> [Self] {
+        signedIn ? allCases : [.market, .cars]
+    }
+}
+
+/// Keep the tapped field and its source when the window changes size. A hidden
+/// tab can have a different field open, even on the very same vehicle.
+@MainActor
+@Observable
+final class VehicleFieldHistory {
+    var routes: [VehicleFieldRoute] = []
 }
 
 @MainActor
 @Observable
 final class NukeNavigationModel {
     var destination: NukeDestination = MainTabView.defaultTab
-    /// The open vehicle's field pages, root first (the card's tapped field, then what was opened from it).
-    /// Kept here so a fold or unfold keeps them: wide, they fill the data pane beside the card; compact,
-    /// they are pushed pages with the edge swipe back. Routes carry their vehicle id; another car ignores them.
-    var vehicleFieldTrail: [VehicleFieldRoute] = []
+    let marketFields = VehicleFieldHistory()
+    let carFields = VehicleFieldHistory()
+    let garageFields = VehicleFieldHistory()
+    let photoFields = VehicleFieldHistory()
+    let inboxFields = VehicleFieldHistory()
 
     init(destination: NukeDestination = MainTabView.defaultTab) {
         self.destination = destination
@@ -66,9 +92,15 @@ final class NukeNavigationModel {
     }
 
     #if DEBUG
-    /// Screenshot and UI-test entry: NUKE_DEBUG_DESTINATION=<library|garage|explore|profile|work>.
+    /// Preserve existing deep links for local capture and testing.
     static var debugDestination: NukeDestination? {
-        ProcessInfo.processInfo.environment["NUKE_DEBUG_DESTINATION"].flatMap(NukeDestination.init(storageKey:))
+        let env = ProcessInfo.processInfo.environment
+        if let requested = env["NUKE_DEBUG_DESTINATION"] { return NukeDestination(storageKey: requested) }
+        switch env["NUKE_DEBUG_EXPLORE_MODE"] {
+        case "map", "feed": return .cars
+        case "pulse", "live", "market", "listings": return .market
+        default: return nil
+        }
     }
     #endif
 }

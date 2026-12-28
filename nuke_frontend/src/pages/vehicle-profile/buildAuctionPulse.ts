@@ -1,5 +1,11 @@
 import type { AuctionPulse } from './types';
 
+/** What one read of a listing answered: its events, then [comment count, last bid, last comment, last seller comment]. */
+export type AuctionPulseReads = {
+  events: { data: any[]; error: null };
+  comments: [any, any, any, any];
+};
+
 /**
  * Build a stable "auction pulse" for the header from external listing rows.
  * Merges duplicate rows that share the same listing_url (from multiple import pipelines)

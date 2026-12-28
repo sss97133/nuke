@@ -622,6 +622,15 @@ it('keeps a disputed ownership date with its title, observation and saved questi
   expect(updated.receipt).toEqual(notes[0].receipt);
 });
 
+it('opens the dated comparison inside Market without replacing the lead or loading its records on Discover', async () => {
+  await draw();
+  const link = host.querySelector('a.market-weekend-link');
+  expect(link?.getAttribute('href')).toBe('/?tab=market&view=weekend&week=2026-12-27');
+  expect(link?.textContent).toContain('Bring a Trailer');
+  expect(host.querySelector('.df-feature')).not.toBeNull();
+  expect(api.rpc.mock.calls.some(call => call[0] === 'market_weekend_read')).toBe(false);
+});
+
 it('delivers a sourced story without intent, then permits a deliberate open, save, second find and return', async () => {
   await draw();
   expect(host.querySelector('h1')?.textContent).toBe('35 years in one family?');

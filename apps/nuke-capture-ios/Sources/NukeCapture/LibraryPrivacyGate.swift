@@ -121,24 +121,38 @@ final class LibraryServerPrivacy: ObservableObject {
 
     @Published private(set) var reasons: [String: String] = [:]
     @Published private(set) var lastRefreshed: Date?
-    private var loadedFor: String?
-    private var refreshing = false
+    @Published private var loadedFor: String?
+    private var refreshingFor: String?
 
     func reason(for localIdentifier: String) -> String? { reasons[localIdentifier] }
+
+    var isCurrentAccount: Bool {
+        guard let loadedFor else { return false }
+        return loadedFor == SupabaseService.currentUserId
+    }
+
+    /// Moving between months reuses the same verdicts for the same account.
+    func refreshIfNeeded() async {
+        if isCurrentAccount, let lastRefreshed, Date().timeIntervalSince(lastRefreshed) < 60 { return }
+        await refresh()
+    }
 
     /// Load the cached set for this account, then refresh it from the server.
     func refresh() async {
         guard let uid = SupabaseService.currentUserId else {
-            reasons = [:]; loadedFor = nil
+            reasons = [:]
+            loadedFor = nil
+            lastRefreshed = nil
             return
         }
         if loadedFor != uid {
+            lastRefreshed = nil
             reasons = Self.loadCache(userId: uid)
             loadedFor = uid
         }
-        guard !refreshing else { return }
-        refreshing = true
-        defer { refreshing = false }
+        guard refreshingFor != uid else { return }
+        refreshingFor = uid
+        defer { if refreshingFor == uid { refreshingFor = nil } }
         guard let fresh = await Self.fetch(userId: uid), SupabaseService.currentUserId == uid else { return }
         reasons = fresh
         lastRefreshed = Date()
@@ -202,6 +216,7 @@ struct LibraryPrivacyCover: View {
     var black: Bool
     var compact: Bool = true
     var unread = false
+    var capture: Date?
 
     var body: some View {
         ZStack {
@@ -211,6 +226,17 @@ struct LibraryPrivacyCover: View {
                     .font(compact ? .caption : .title2)
                 if !compact {
                     Text(verdict.coverText).font(.subheadline.weight(.semibold))
+                } else if !black, let capture {
+                    // A covered photo still has a place in time. Keep the date legible
+                    // without showing the image, its location or a guessed subject.
+                    ViewThatFits(in: .horizontal) {
+                        Text(capture.formatted(date: .abbreviated, time: .omitted)).fixedSize()
+                        Text(capture.formatted(date: .numeric, time: .omitted)).fixedSize()
+                        EmptyView()
+                    }.font(.caption2)
+                    Text(capture.formatted(date: .omitted, time: .standard))
+                        .font(.caption.weight(.medium)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
             .foregroundStyle(black ? Color.white.opacity(0.6) : Color.secondary)

@@ -3,7 +3,7 @@ import { Text } from '../../kit';
 import { useSecondClock } from '../../hooks/useSecondClock';
 import { Link } from 'react-router-dom';
 import { runningShare, useMarketDay, type DayState, type MarketDay as Day, type PastDay } from './useMarketDay';
-import { houseName, usdBid, useMarketPulse, type LiveAuction } from './useMarketPulse';
+import { houseName, moneyIn, useMarketPulse, type LiveAuction } from './useMarketPulse';
 import './MarketDay.css';
 
 // Owner, 2026-12-23: the homepage says whether it is a good or a bad day for the market, red or green, and lets a
@@ -48,7 +48,7 @@ function ClosingNext({ lots, houses, now, readAt }: { lots: LiveAuction[]; house
       </div>
       <ol className="market-day__next-list">
         {next.map((a) => {
-          const bid = usdBid(a);
+          const bid = a.currentBid;
           const ms = a.endsAt - now;
           return (
             <li key={`${a.house}:${a.id}`}>
@@ -60,7 +60,7 @@ function ClosingNext({ lots, houses, now, readAt }: { lots: LiveAuction[]; house
                 </span>
                 <span className="market-day__lotnums">
                   <Text role="measure" className={ms < 600_000 ? 'market-day__soon' : undefined}>{left(ms)}</Text>
-                  <Text role="caption">{bid != null ? `bid ${money(bid)}` : 'no bid yet'}{a.band ? ` · expected ${money(a.band.p50)}` : ''}</Text>
+                  <Text role="caption">{bid != null ? `bid ${moneyIn(bid, a.currency)}` : 'no bid yet'}{a.band ? ` · expected ${money(a.band.p50)}` : ''}</Text>
                 </span>
               </Link>
             </li>

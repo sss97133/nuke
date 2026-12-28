@@ -49,6 +49,11 @@ def load(path):
         return json.load(f)
 
 
+def true_heading(h):
+    """Degrees from true north, or None: 511 is the broadcast code for not available, and 360 is north."""
+    return None if h is None or not 0 <= h <= 360 else h % 360
+
+
 def poll_rows(body, doc):
     """One raw read -> (vessels, positions). Pleasure craft only; a feature with no time or place is no fix."""
     credit = body.get('attribution') or {}
@@ -64,7 +69,7 @@ def poll_rows(body, doc):
         src = source_code(p.get('source'))
         positions.append(dict(mmsi=p['mmsi'], seen=p['seen'], lat=xy[1], lon=xy[0], speed_kn=p.get('sog'),
                               nav_status=p.get('nav_status'), destination=p.get('destination'), source=src,
-                              credit=credit.get(src), method='poll', document_id=doc))
+                              credit=credit.get(src), method='poll', document_id=doc, heading=true_heading(p.get('heading'))))
     return vessels, positions
 
 
@@ -111,7 +116,7 @@ def merge_days(into, days):
 def parse(data, done, done_days=frozenset()):
     ais = os.path.join(data, 'sea/ais')
     docs, out = Docs(data), collections.OrderedDict(reads=[], vessels=[], positions=[], claims=[], profiles=[],
-                                                     days=[], seasons=[])
+                                                     days=[], seasons=[], models=[])
     files, day_files, newest, last_fix, days = [], [], {}, {}, {}
     with open(os.path.join(ais, 'polls.jsonl')) as f:
         polls = [json.loads(line) for line in f if line.strip()]
@@ -167,6 +172,11 @@ def parse(data, done, done_days=frozenset()):
         doc = docs.key('yacht_owners/vessel_seasons.json', 'Seasons at St Barth that publications report, by hull number')
         with open(seasons) as f:
             out['seasons'] = [dict(r, document_id=doc) for r in json.load(f)]
+    models = os.path.join(data, 'yacht_owners/vessel_models.json')
+    if os.path.exists(models):
+        doc = docs.key('yacht_owners/vessel_models.json', '3D models of vessels made from published photos, by hull number')
+        with open(models) as f:
+            out['models'] = [dict(r, document_id=doc) for r in json.load(f)]
     return docs, out, files, day_files
 
 
@@ -195,7 +205,7 @@ def main():
     for name, fn in (('reads', 'island_land_vessel_reads'), ('vessels', 'island_land_vessels'),
                      ('positions', 'island_land_vessel_positions'), ('claims', 'island_land_vessel_claims'),
                      ('profiles', 'island_land_vessel_profiles'), ('days', 'island_land_vessel_days'),
-                     ('seasons', 'island_land_vessel_seasons')):  # a season is checked against days and profiles
+                     ('seasons', 'island_land_vessel_seasons'), ('models', 'island_land_vessel_models')):  # a season is checked against days and profiles
         tot = collections.Counter()
         for b in batches(out[name], max_n=1000):
             tot.update(api.call(fn, b) or {})

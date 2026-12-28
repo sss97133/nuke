@@ -105,6 +105,10 @@ struct ContactItem: Decodable, Equatable, Identifiable {
     }
 
     var canRespond: Bool { actions.contains("respond_contact_request") }
+
+    func allowsReply(to id: String) -> Bool {
+        requestId == id && direction == "incoming" && status == "pending" && canRespond
+    }
     var canWithdraw: Bool { actions.contains("withdraw_contact_request") }
     var canMessage: Bool { actions.contains("post_contact_message") }
 }

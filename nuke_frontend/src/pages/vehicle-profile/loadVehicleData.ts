@@ -7,7 +7,7 @@
  */
 import { readVehicleDescription } from '../../lib/vehicleDescriptions';
 import type React from 'react';
-import { auctionSourceUrlVariants, buildAuctionPulseForVehicle, buildAuctionPulseFromReadResult } from './buildAuctionPulse';
+import { auctionSourceUrlVariants, buildAuctionPulseForVehicle, buildAuctionPulseFromReadResult, type AuctionPulseReads } from './buildAuctionPulse';
 import { isMismatchedVehicleImage, isPromoGraphic, normalizeUrl, scoreMoneyShot } from './imageFilterUtils';
 import { vehicleImageColumnsForViewer, vehicleImageGallerySource } from '../../lib/vehicleImageColumns';
 import { isUsableImageSrc } from '../../lib/feedImageUtils';
@@ -374,7 +374,8 @@ export interface LoadVehicleParams {
   setVehicleImages: (images: string[]) => void;
   setTimelineEvents: React.Dispatch<React.SetStateAction<any[]>>;
   onTimelineRead?: (state: TimelineReadState) => void;
-  setAuctionPulse: (pulse: any) => void;
+  /** `reads` is given only when every read behind this pulse succeeded and covers the whole listing. */
+  setAuctionPulse: (pulse: any, reads?: AuctionPulseReads) => void;
 }
 
 /**
@@ -692,8 +693,9 @@ export async function loadVehicleImpl({
       // Derive auction pulse for header (prefer vehicle_events over stale vehicles.* fields)
     try {
       let arr: any[] = [];
+      let allEventsRead = false;
       try {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('vehicle_events')
           .select('id, source_platform, source_url, event_type, event_status, ended_at, current_price, currency_code, bid_count, watcher_count, view_count, final_price, sold_at, metadata, updated_at')
           .is('duplicate_of_event_id', null)
@@ -701,6 +703,7 @@ export async function loadVehicleImpl({
           .order('updated_at', { ascending: false })
           .limit(10);
         arr = Array.isArray(data) ? data : [];
+        allEventsRead = !error && Array.isArray(data) && data.length < 10;
       } catch {
         // ignore
       }
@@ -776,6 +779,7 @@ export async function loadVehicleImpl({
         let commentCount: number | null = null; // Only non-bid comments
         let lastBidAt: string | null = null;
         let lastCommentAt: string | null = null;
+        let reads: AuctionPulseReads | undefined;
 
         try {
           // Only query comments if vehicle actually came from BAT
@@ -853,6 +857,13 @@ export async function loadVehicleImpl({
           const sellerUsername = String((lastSeller as any)?.data?.author_username || '').trim() || null;
           (effective as any).winner_name = winnerName;
           (effective as any).seller_username = sellerUsername;
+          if (allEventsRead && effective === best && shouldLoadComments
+            && ![bidCountResult, commentCountResult, lastBid, lastComment, lastSeller].some((read: any) => read?.error)) {
+            reads = {
+              events: { data: arr.filter(row => row.source_url === String((effective as any).listing_url)), error: null },
+              comments: [commentCountResult, lastBid, lastComment, lastSeller],
+            };
+          }
         } catch {
           // ignore telemetry failures
         }
@@ -878,7 +889,7 @@ export async function loadVehicleImpl({
           metadata: (effective as any).metadata ?? null,
           winner_name: (effective as any).winner_name ?? null,
           seller_username: (effective as any).seller_username ?? null,
-        });
+        }, reads);
 
         // Best-effort: if this is a BaT listing and we don't yet have end_date/final_price,
         // trigger a server-side sync once per page load so the header can show a real countdown / sold price.

@@ -107,6 +107,51 @@ Deno.test("a post with no asking price still has its title and place (no Product
   if (d.price !== null) throw new Error("no price was offered");
 });
 
+function titlePage(): string {
+  return page("classic-vin-manual-truck.html")
+    .replace(/<script type="application\/ld\+json" id="ld_posting_data"[\s\S]*?<\/script>/, "")
+    .replace("</head>", '<meta name="geo.region" content="US-NV"></head>');
+}
+
+Deno.test("read the asking price beside the title when the US post has no Product block", () => {
+  const html = titlePage();
+  const extracted = extractFromHtml(html, URL1);
+  equal([extracted.price, buildQueueRow(extracted).listing_price, extracted.post_id], [1234, 1234, "7000000001"]);
+  equal(extractFromHtml(html.replace("$1,234", "$875"), URL1).price, 875);
+  equal(extractFromHtml(html.replace("$1,234", "$12345"), URL1).price, 12345);
+  // A Product block remains authoritative even if the visible text differs.
+  equal(extractFromHtml(page("classic-vin-manual-truck.html").replace("$1,234", "$495"), URL1).price, 1234);
+});
+
+Deno.test("a different post, an ambiguous header or a dollar amount outside it supplies no fallback", () => {
+  const html = titlePage();
+  const heading = html.match(/<h1 class="postingtitle">[\s\S]*?<\/h1>/)![0];
+  const noPrice = html.replace(' - <span class="price">$1,234</span>', "");
+  equal(extractFromHtml(html, URL1 + "Other").price, null);
+  const spoof = URL1.replace("www.craigslist.org", "www.craigslist.org.invalid");
+  equal(extractFromHtml(html.replaceAll(URL1, spoof), spoof).price, null);
+  for (const [label, modified] of [
+    ["no canonical", html.replace('rel="canonical"', 'rel="other"')],
+    ["other region", html.replace("US-NV", "CA-ON")],
+    ["missing id", html.replace("post id:", "ref:")],
+    ["malformed data", html.replace("</head>", '<script type="application/ld+json" id="ld_posting_data">{</script></head>')],
+    ["two headings", html.replace(heading, heading + heading)],
+    ["two prices", html.replace("$1,234", '$1,234</span><span class="price">$2,500')],
+    ["only body", html.replace(heading, "").replace("SAMPLE POSTING TEXT.", heading)],
+    ["comment", html.replace(heading, "<!--" + heading + "-->")],
+    ["script", html.replace(heading, "<script>" + heading + "</script>")],
+    ["template", html.replace(heading, "<template>" + heading + "</template>")],
+    ["split amount", html.replace("$1,234", "$1,<!-- omitted -->234")],
+    ["unclosed comment", html.replace(heading, "<!--" + heading)],
+    ["unclosed template", html.replace(heading, "<template>" + heading)],
+    ["other amount", noPrice.replace("SAMPLE POSTING TEXT.", 'Paid <span class="price">$4,500</span> last year.')],
+    ["title text", noPrice.replace('id="titletextonly">', 'id="titletextonly">$400 ')],
+  ]) equal(extractFromHtml(modified, URL1).price, null, label);
+  for (const value of ["$0", "free", "1,234", "$01", "$1,2", "$4,000/mo", "$12.50", "$3–5k", "$999,999,999,999", "CAD $500"]) {
+    equal(extractFromHtml(html.replace("$1,234", value), URL1).price, null, value);
+  }
+});
+
 import { extractGallery, fullSizeImageUrl, imageKey } from "./extract.ts";
 
 Deno.test("the gallery is the page's whole image list, in order, at full size, one entry per photo", () => {

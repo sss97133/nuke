@@ -106,14 +106,22 @@ enum JobReaders {
         guard item.kind == "work_session", (item.sign?.rpc ?? "confirm_work_session") == "confirm_work_session" else {
             return "This step needs a newer version of the app."
         }
-        struct P: Encodable { let p_session_id: String; let p_confirm: Bool }
         do {
-            try await SupabaseService.client.rpc("confirm_work_session", params: P(p_session_id: item.refId, p_confirm: true)).execute()
-            return nil
+            return try await confirmDay(id: item.refId) ? nil : "The record did not confirm this work day. Refresh and check it."
         } catch {
             NSLog("NukeCapture confirm_work_session failed: %@", String(describing: error))
             return ReadFailure.text(error)
         }
+    }
+
+    /// Reuse the same acknowledgement as the vehicle record. HTTP success
+    /// alone can carry an explicit refusal or the wrong session.
+    static func confirmDay(id: String) async throws -> Bool {
+        guard let session = UUID(uuidString: id) else { return false }
+        struct P: Encodable { let p_session_id: String; let p_confirm: Bool }
+        let reply: SessionConfirmationReceipt = try await SupabaseService.client
+            .rpc("confirm_work_session", params: P(p_session_id: id, p_confirm: true)).execute().value
+        return reply.acknowledges(session)
     }
 
     /// Accepts the current quote version through accept_work_order_quote, passing back exactly

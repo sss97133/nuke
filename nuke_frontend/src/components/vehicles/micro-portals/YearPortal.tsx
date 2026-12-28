@@ -2,6 +2,8 @@ import React from 'react';
 import MicroPortal from './MicroPortal';
 import PortalShell from './PortalShell';
 import { useYearMarketStats } from '../../../hooks/useMarketStats';
+import { Text } from '../../../kit/Text';
+import { soldShare } from '../../../hooks/marketSummary';
 import { formatCurrencyAmount } from '../../../utils/currency';
 
 interface YearPortalProps {
@@ -29,22 +31,24 @@ export default function YearPortal({ year, activePortal, onOpen }: YearPortalPro
         state={state}
         emptyContent={
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', padding: '8px 0' }}>
-            No {year} vehicles tracked yet
+            No priced records available for {year}
+            {data?.measured && <Text as="div" role="caption">{data.measured}</Text>}
           </div>
         }
         sparseContent={data && (
           <div style={{ fontSize: '11px' }}>
-            <StatRow label="Listings" value={data.total_listings} />
+            {data.measured && <Text as="div" role="caption">{data.measured}</Text>}
+            <StatRow label="Priced records" value={data.total_listings} />
             {data.median_price > 0 && <StatRow label="Median" value={formatCurrencyAmount(data.median_price)} />}
           </div>
         )}
         richContent={data && (
           <div style={{ fontSize: '11px' }}>
+            {data.measured && <Text as="div" role="caption">{data.measured}</Text>}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginBottom: '8px' }}>
-              <StatBox label="Listings" value={String(data.total_listings)} />
+              <StatBox label="Priced records" value={String(data.total_listings)} />
               <StatBox label="Median" value={data.median_price > 0 ? formatCurrencyAmount(data.median_price) : '—'} />
-              <StatBox label="Median" value={data.median_price > 0 ? formatCurrencyAmount(data.median_price) : '—'} />
-              <StatBox label="Sell-Through" value={`${Math.round(data.sell_through_pct)}%`} />
+              <StatBox label="Marked sold" value={soldShare(data.sell_through_pct)} />
             </div>
             {data.top_makes && data.top_makes.length > 0 && (
               <div>

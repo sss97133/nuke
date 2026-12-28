@@ -16,6 +16,7 @@ import { useFeedSearchParams } from '../feed/hooks/useFeedSearchParams';
 import { useFeedQuery } from '../feed/hooks/useFeedQuery';
 import { AuctionClockProvider } from '../feed/components/AuctionClockProvider';
 import { MarketResultsBar } from './MarketResultsBar';
+import { MarketWeekendLink } from './market/MarketWeekendLink';
 import { FeedToolbar } from '../feed/components/FeedToolbar';
 import { FeedFilterSidebar } from '../feed/components/FeedFilterSidebar';
 import { FeedLayout } from '../feed/components/FeedLayout';
@@ -128,6 +129,7 @@ export default function MarketDashboard() {
       <style>{`@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }`}</style>
 
       <div className="fullscreen-content market-browse-page" style={feedStyle}>
+        {!hasActiveFilters && <MarketWeekendLink />}
         {/* Segments strip */}
         {segmentQuery.error && <div role="alert" className="market-reader-error">
           <span>Segment definitions could not be refreshed. {segments.length > 0 ? 'Showing previous definitions.' : 'Vehicle browsing is still available below.'}</span>

@@ -318,14 +318,18 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// sharp); the caller applies each. Returns the request id so the cell can
     /// cancel it the instant it scrolls off — no wasted decode on a fast flick.
     @discardableResult
-    func requestThumbnail(for asset: PHAsset, allowNetwork: Bool = false, _ completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
+    func requestThumbnail(for asset: PHAsset, single: Bool = false, allowNetwork: Bool = false, _ completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
         let options = PHImageRequestOptions()
         options.deliveryMode = gridOptions.deliveryMode
         options.resizeMode = gridOptions.resizeMode
         options.isNetworkAccessAllowed = allowNetwork
+        let size = single ? CGSize(width: 1280, height: 1280) : thumbSize
         return imageManager.requestImage(
-            for: asset, targetSize: thumbSize, contentMode: .aspectFill, options: options
-        ) { image, _ in if let image { completion(image) } }
+            for: asset, targetSize: size, contentMode: single ? .aspectFit : .aspectFill, options: options
+        ) { image, info in
+            if image == nil, info?[PHImageResultIsDegradedKey] as? Bool == true { return }
+            completion(image)
+        }
     }
 
     func cancel(_ id: PHImageRequestID) { imageManager.cancelImageRequest(id) }

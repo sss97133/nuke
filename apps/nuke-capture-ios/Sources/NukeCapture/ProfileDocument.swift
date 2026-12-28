@@ -773,63 +773,43 @@ struct ProfileRead: Decodable {
         identityMarks ?? masthead?.identityMarks ?? []
     }
 
-    /// Orthogonal `series`, `trim_facet`, and `body_facet` resolved from decoded `facets`,
-    /// `strip.facets`, `masthead.identity_source`, and `VehicleFacetClassifier` (matching web `VehicleBadgeBar.tsx`).
+    /// Words actually carried by the reader. A series, trim or body inferred
+    /// from a grouping rule must never be labelled a recorded fact.
+    var recordedFacets: ProfileVehicleFacets {
+        let source = masthead?.identity_source
+        func first(_ candidates: String?...) -> String? {
+            candidates.lazy.compactMap(ProfileVehicleFacets.clean).first
+        }
+        func stripValue(_ dimensions: String...) -> String? {
+            strip?.facets.lazy.filter { dimensions.contains($0.dimension) }
+                .compactMap { ProfileVehicleFacets.clean($0.label) }.first
+        }
+        let series = first(facets?.series, source?.series_facet, stripValue("series", "series_facet"), source?.series)
+        let trim = first(facets?.trim_facet, source?.trim_facet, stripValue("trim", "trim_facet"), source?.trim)
+        let body = first(facets?.body_facet, source?.body_facet, stripValue("body_facet", "body_style_facet"),
+                         stripValue("body_style"), source?.canonical_body_style, source?.body_style)
+        return ProfileVehicleFacets(series: series, trim_facet: trim, body_facet: body)
+    }
+
     var resolvedFacets: ProfileVehicleFacets {
+        let recorded = recordedFacets
         let m = masthead
-        let idSrc = m?.identity_source
-        let brand = ProfileVehicleFacets.clean(m?.make ?? idSrc?.make)
-        let family = ProfileVehicleFacets.clean(idSrc?.normalized_model ?? m?.model ?? idSrc?.model)
-        let year = m?.year ?? idSrc?.year
-
-        let stripSeries = strip?.facets.first(where: { $0.dimension == "series" || $0.dimension == "series_facet" })?.label
-        let stripTrim = strip?.facets.first(where: { $0.dimension == "trim_facet" || $0.dimension == "trim" })?.label
-        let stripBodyFacet = strip?.facets.first(where: { $0.dimension == "body_facet" || $0.dimension == "body_style_facet" })?.label
-        let stripBodyStyle = strip?.facets.first(where: { $0.dimension == "body_style" })?.label
-
-        let descriptorParts = [
-            m?.model ?? idSrc?.model,
-            idSrc?.series,
-            idSrc?.trim,
-            idSrc?.canonical_body_style ?? idSrc?.body_style ?? stripBodyStyle
-        ]
-            .compactMap { ProfileVehicleFacets.clean($0) }
-        let descriptor = ProfileVehicleFacets.joinDistinct(descriptorParts)
-
-        let classified: VehicleFacetClassification? = {
-            guard let brand, !descriptor.isEmpty else { return nil }
-            return VehicleFacetClassifier.classify(
-                make: brand,
-                familyLabel: family,
-                rawModel: descriptor,
-                year: year
-            )
-        }()
-
-        let resolvedSeries = facets?.series
-            ?? ProfileVehicleFacets.clean(idSrc?.series_facet)
-            ?? ProfileVehicleFacets.clean(stripSeries)
-            ?? classified?.series
-            ?? ProfileVehicleFacets.clean(idSrc?.series)
-
-        let resolvedTrim = facets?.trim_facet
-            ?? ProfileVehicleFacets.clean(idSrc?.trim_facet)
-            ?? ProfileVehicleFacets.clean(stripTrim)
-            ?? classified?.trim
-            ?? ProfileVehicleFacets.clean(idSrc?.trim)
-
-        let resolvedBody = facets?.body_facet
-            ?? ProfileVehicleFacets.clean(idSrc?.body_facet)
-            ?? ProfileVehicleFacets.clean(stripBodyFacet)
-            ?? classified?.body
-            ?? ProfileVehicleFacets.clean(stripBodyStyle)
-            ?? ProfileVehicleFacets.clean(idSrc?.canonical_body_style ?? idSrc?.body_style)
-
-        return ProfileVehicleFacets(
-            series: resolvedSeries,
-            trim_facet: resolvedTrim,
-            body_facet: resolvedBody
-        )
+        let source = m?.identity_source
+        let parts = [m?.model ?? source?.model, recorded.series, recorded.trim, recorded.body]
+        let descriptor = ProfileVehicleFacets.joinDistinct(parts.compactMap(ProfileVehicleFacets.clean))
+        guard let brand = ProfileVehicleFacets.clean(m?.make ?? source?.make), !descriptor.isEmpty else { return recorded }
+        let group = VehicleFacetClassifier.classify(make: brand, familyLabel: source?.normalized_model ?? m?.model ?? source?.model,
+                                                    rawModel: descriptor, year: m?.year ?? source?.year)
+        // Preserve a recognized group such as Stepside / Flareside only
+        // when the stated style is a member. Never replace a different word.
+        func category(_ recorded: String?, _ classified: String?) -> String? {
+            guard let recorded, let classified else { return recorded ?? classified }
+            let aliases = classified.components(separatedBy: " / ")
+            return aliases.contains { $0.caseInsensitiveCompare(recorded) == .orderedSame } ? classified : recorded
+        }
+        return ProfileVehicleFacets(series: category(recorded.series, group.series),
+                                    trim_facet: recorded.trim ?? group.trim,
+                                    body_facet: category(recorded.body, group.body))
     }
 }
 

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createClient } from '@supabase/supabase-js';
-import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 const fixture = vi.hoisted(() => ({ client: null as any }));
 vi.mock('../../lib/supabase', () => ({ get supabase() { return fixture.client; } }));
@@ -1030,7 +1030,7 @@ it('shows the current RX7 episode over its historical sold scalar and reads both
   expect(episodeReads.length).toBeGreaterThan(1);
   expect(episodeReads.every(request => request.url.searchParams.get('duplicate_of_event_id') === 'is.null')).toBe(true);
   const telemetry = requests.filter(request => endpoint(request, 'auction_comments', a));
-  expect(telemetry.length).toBeGreaterThanOrEqual(8);
+  expect(telemetry.length).toBeGreaterThanOrEqual(7);
   expect(telemetry.every(request => request.url.searchParams.get('source_url') === expectedFilter)).toBe(true);
   expect(telemetry.every(request => request.url.searchParams.getAll('or').includes('(auction_event_id.is.null,canonical.not.is.null)'))).toBe(true);
   expect(functions).not.toHaveBeenCalled();
@@ -1047,7 +1047,7 @@ it('stops the minute reread once the lot is settled, and only then', async () =>
   const minuteReads = () => requests.filter(r => endpoint(r, 'vehicle_events', a) && r.url.searchParams.get('source_url') === `eq.${url}`).length;
   const minute = async () => { const before = minuteReads(); await act(async () => { await vi.advanceTimersByTimeAsync(60_000); }); return minuteReads() - before; };
   await render();
-  expect(minuteReads()).toBeGreaterThan(0);
+  expect(minuteReads()).toBe(0); // the load has just read it
   expect(await minute()).toBe(1);
   expect(await minute()).toBe(1); // the deadline has passed, the result has not arrived
   row = { ...live, event_status: 'ended' };
@@ -1062,4 +1062,73 @@ it('stops the minute reread once the lot is settled, and only then', async () =>
   requests.length = 0;
   for (let i = 0; i < 10; i++) await minute();
   expect(requests).toEqual([]);
+});
+
+describe('the reread after a load', () => {
+  const url = 'https://bringatrailer.com/listing/just-loaded-lot/';
+  const live = { source_platform: 'bat', source_url: url, event_type: 'auction', event_status: 'active', current_price: 15000, bid_count: 7,
+    ended_at: new Date(Date.UTC(2099, 0, 1)).toISOString(), updated_at: '2026-10-01T00:00:00Z', metadata: { comment_count: 3 } };
+  const sold = { ...live, event_status: 'sold', final_price: 16000, sold_at: '2026-10-01T00:00:00Z', ended_at: '2026-10-01T00:00:00Z' };
+  const rereads = () => requests.filter(r => endpoint(r, 'vehicle_events', a) && r.url.searchParams.get('source_url') === `eq.${url}`).length;
+  const commentReads = () => requests.filter(r => endpoint(r, 'auction_comments', a) && r.method === 'GET').length;
+  const minute = () => act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  const serve = (rows: () => unknown[], comments: () => Response | undefined = () => undefined) => {
+    reply = request => endpoint(request, 'vehicle_events', a) ? json(rows())
+      : endpoint(request, 'auction_comments', a) ? comments() ?? (request.method === 'HEAD'
+        ? new Response(null, { status: 200, headers: { 'Content-Range': '0-0/48' } })
+        : json({ posted_at: '2026-10-01T00:00:00Z', author_username: 'someone' })) : undefined;
+  };
+
+  it('does not repeat a load that has just read the listing, and keeps the pulse the reread gave', async () => {
+    serve(() => [live]);
+    await render();
+    expect([rereads(), commentReads()]).toEqual([0, 3]);
+    expect(current.auctionPulse).toMatchObject({ listing_url: url, listing_status: 'active', current_bid: 15000, bid_count: 7,
+      comment_count: 3, last_bid_at: '2026-10-01T00:00:00Z', winner_name: 'someone', seller_username: 'someone' });
+  });
+
+  it('keeps the counted comments when the listing carries no count of its own', async () => {
+    serve(() => [{ ...live, metadata: {} }]);
+    await render();
+    expect(current.auctionPulse).toMatchObject({ comment_count: 48 });
+    expect(requests.filter(r => endpoint(r, 'auction_comments', a) && r.method === 'HEAD')).toHaveLength(1);
+  });
+
+  it('still rereads a running lot every minute', async () => {
+    let row = live;
+    serve(() => [row]);
+    await render();
+    const before = rereads();
+    row = { ...live, current_price: 15500 };
+    await minute();
+    expect(rereads()).toBe(before + 1);
+    expect(current.auctionPulse).toMatchObject({ current_bid: 15500 });
+    await minute();
+    expect(rereads()).toBe(before + 2);
+  });
+
+  it('never rereads a settled lot whose load read everything', async () => {
+    serve(() => [sold]);
+    await render();
+    for (let i = 0; i < 3; i++) await minute();
+    expect(rereads()).toBe(0);
+    expect(current.auctionPulse).toMatchObject({ listing_status: 'sold', final_price: 16000 });
+  });
+
+  it.each([
+    ['a comment read failed', () => { let n = 0; serve(() => [sold], () => ++n === 3 ? json({ message: 'down' }, 400) : undefined); }],
+    ['the event read may be cut short', () => serve(() => [sold, ...Array.from({ length: 9 }, () => ({ ...sold, source_url: `${url}other/` }))])],
+    ['the event read failed', () => {
+      serve(() => [sold]);
+      const served = reply;
+      reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', a) ? json(profile(a, { bat_auction_url: url }))
+        : endpoint(request, 'vehicle_events', a) && !request.url.searchParams.has('source_url') ? json({ message: 'down' }, 400) : served(request);
+    }],
+  ])('rereads at once when %s', async (_why, arrange) => {
+    arrange();
+    await render();
+    expect(rereads()).toBe(1);
+    await minute();
+    expect(rereads()).toBe(1); // the reread settled it
+  });
 });

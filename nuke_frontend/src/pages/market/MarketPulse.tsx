@@ -227,7 +227,7 @@ function useBoardHistory(auctions: LiveAuction[], scope: string, enabled: boolea
       for (const a of auctions) {
         const b = before.get(keyOf(a));
         if (!b) changes.push({ auction: a, before: null, after: a.currentBid, kind: 'entered' });
-        else if (b.currentBid !== a.currentBid) changes.push({ auction: a, before: b.currentBid, after: a.currentBid, kind: 'bid' });
+        else if (b.currency === a.currency && a.currency !== 'XXX' && b.currentBid !== a.currentBid) changes.push({ auction: a, before: b.currentBid, after: a.currentBid, kind: 'bid' });
       }
       for (const a of prior) if (!after.has(keyOf(a))) changes.push({ auction: a, before: a.currentBid, after: null, kind: 'left' });
     }
@@ -494,7 +494,7 @@ function Board({ rows, risenIds, stale, showHouse, activityId, finishes, inspect
             {heading && <h2 className={`market-board-group market-board-group--${heading.id}`}>
               <Text role="label">{heading.label}</Text> <Text role="measure" dense>{sections!.counts[heading.id].toLocaleString('en-US')} {sections!.counts[heading.id] === 1 ? 'lot' : 'lots'}</Text>
             </h2>}
-            <BoardRow a={a} risen={risenIds.has(a.id)} stale={stale} detail={detail} expanded={expanded} finish={finishes?.get(a.id)} showHouse={showHouse} group={group} scope={scope} onInspect={onInspect} onDrill={onDrill} />
+            <BoardRow a={a} risen={risenIds.has(a.id)} stale={stale} detail={detail} expanded={expanded} finish={a.currency === 'USD' ? finishes?.get(a.id) : undefined} showHouse={showHouse} group={group} scope={scope} onInspect={onInspect} onDrill={onDrill} />
             {expanded && <AuctionEvidence key={a.id} vehicleId={a.id} compact inspection={inspection} summary={detail}
               sourceUrl={a.listingUrl} endsAt={a.endsAt} onInspectionChange={onInspectionChange} onClose={onClose} />}
           </div>
@@ -861,7 +861,10 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
   // Only what the visitor needs to read the headline at all stays visible: a house held off the board, or every other
   // house unread. The currency conversion is in the dollar figure's hover.
   const heldOff = (data?.houses ?? []).filter((h: HouseStatus) => !h.onBoard);
+  const unavailableUSD = (a: LiveAuction) => a.currentBid != null && a.currentBid > 0 && usdBid(a) == null;
+  const unconverted = cohort.filter(unavailableUSD).length;
   const boardNotes = [
+    unconverted ? count(unconverted) + (unconverted === 1 ? ' high bid is' : ' high bids are') + ' missing from the dollar total.' : null,
     ...heldOff.map((h: HouseStatus) => `${houseName(h.house)}: ${count(h.lots)} lots held off, last read ${h.readAt ? new Date(h.readAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'never'}`),
     data?.batFailed ? 'Bring a Trailer is unavailable. Totals cover the other houses shown.' : null,
     data?.housesFailed ? 'Other houses are unavailable. Totals cover Bring a Trailer only.' : null,
@@ -882,6 +885,8 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
       const basis = shareOnBasis(share.data, now, measure);
       const week = basis.data?.weekAgo ?? {};
       const counted = (house ? [house] : boardHouses).filter(h => week[h]);
+      if (measure === 'bids' && (counted.some(h => week[h].lotsUnconverted)
+        || (basis.converted && live.some(a => counted.includes(a.house) && unavailableUSD(a))))) return null;
       if (counted.length) {
         const nowV = live.filter(a => counted.includes(a.house)).reduce((n, a) => n + (measure === 'bids' ? basis.bidOf(a) : 1), 0);
         const before = counted.reduce((n, h) => n + (measure === 'bids' ? week[h].bidUsd : week[h].lots), 0);
@@ -898,6 +903,7 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
       if (house && house !== BAT_HOUSE) return null;
     } else if (!baselineApplies) return null;
     // BaT's own index at this UTC hour on each earlier week, then now.
+    if (measure === 'bids' && batInScope.some(unavailableUSD)) return null;
     const hour = data?.sameHour?.hourUtc;
     const pick = (r: { bids: number; n: number | null; byMake: Record<string, [number, number]> | null }) => make == null
       ? (measure === 'bids' ? r.bids : r.n)

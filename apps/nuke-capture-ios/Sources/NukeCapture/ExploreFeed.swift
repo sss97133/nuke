@@ -471,7 +471,8 @@ private struct BrowseFeed: View {
             if let vehicleId = item.vehicleId {
                 VehicleDiscussionSheet(vehicleId: vehicleId.uuidString.lowercased(),
                                        listingURL: item.link, listingSource: item.source,
-                                       startWithListing: item.kind == .live)
+                                       startWithListing: item.kind == .live,
+                                       auctionEnd: item.kind == .live && !item.liveStatusUnavailable ? item.endsAt : nil)
             }
         }
     }

@@ -17,11 +17,17 @@ struct LiveHouses: Decodable {
         let house: String
         let label: String?
         let on_board: Bool?
+        let read_at: String?
     }
     struct MissingBoard: LocalizedError { var errorDescription: String? { "Missing auction house board" } }
 
     let auctions: [LiveAuction]
     let skippedRows: Int
+    /// The weekly series can include a house whose current lot list the server has withheld.
+    /// A reported, empty list is different from the absence of that list.
+    let reporting: Set<String>
+    /// The RPC names this read_at. Its definition is max(vehicles.updated_at) per house.
+    let recordWrites: [String: Date]
 
     private enum CodingKeys: String, CodingKey { case houses, auctions }
 
@@ -31,12 +37,15 @@ struct LiveHouses: Decodable {
         else { throw MissingBoard() }
         let houses = (try? c.decode(LossyArray<House>.self, forKey: .houses))?.elements ?? []
         let byHouse = Dictionary(houses.map { ($0.house, $0) }, uniquingKeysWith: { first, _ in first })
+        recordWrites = byHouse.filter { $0.value.on_board != false }.compactMapValues { ProfileClock.date($0.read_at) }
         auctions = rows.elements.compactMap { row in
             guard let house = row.house, byHouse[house]?.on_board != false else { return nil }
             var lot = row
             lot.houseName = Self.name(house, label: byHouse[house]?.label)
             return lot
         }
+        reporting = Set(byHouse.compactMap { $0.value.on_board == true ? $0.key : nil })
+            .union(auctions.compactMap(\.house))
         skippedRows = rows.skipped
     }
 
@@ -94,8 +103,15 @@ struct LiveHouses: Decodable {
 /// A bid in the currency its house recorded. The phone converts nothing, and only US dollars print a dollar sign.
 enum LiveMoney {
     static func text(_ n: Double?, currency: String, compact: Bool = false) -> String {
-        let usd = LiveBoardView.bidNumber(n, compact: compact)
+        guard let n, n.isFinite else { return "—" }
+        let usd: String
+        if !compact && n.rounded() != n {
+            usd = "$" + n.formatted(.number.precision(.fractionLength(0...2)))
+        } else {
+            usd = LiveBoardView.bidNumber(n, compact: compact)
+        }
         guard currency != "USD", usd.hasPrefix("$") else { return usd }
+        if currency.isEmpty { return String(usd.dropFirst()) }
         let mark: String
         switch currency {
         case "GBP": mark = "£"
@@ -147,7 +163,6 @@ struct LiveSelection {
         for lot in open {
             houses[lot.houseName ?? "", default: 0] += 1
             if lot.house == nil { bids += lot.currentBid ?? 0 }
-            if finish?.currentEstimate(for: lot, now: clock) != nil { estimates += 1 }
             let inWindow = filter.window.includes(lot, at: now)
             let inRange = filter.range.includes(lot)
             if inWindow && inRange { mapped.append(lot) }
@@ -157,7 +172,9 @@ struct LiveSelection {
             guard inWindow else { continue }
             windowed += 1
             ranges.insert(LiveBidRange.range(of: lot))
-            if inRange { picked.append(lot) }
+            guard inRange else { continue }
+            picked.append(lot)
+            if finish?.currentEstimate(for: lot, now: clock) != nil { estimates += 1 }
         }
         openCount = open.count
         houseCounts = houses.map { (name: $0.key, count: $0.value) }.sorted { a, b in

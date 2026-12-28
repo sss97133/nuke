@@ -227,7 +227,7 @@ final class JobFixtureSnapshotTests: XCTestCase {
     func testRenderSignatureQueueKinds() throws {
         let q = try decode(SignatureQueue.self, CloseoutFixtures.queue)
         let view = NavigationStack {
-            WorkConsoleContent(signatures: .loaded(q), jobs: .loading, identity: .loading, showCapture: false)
+            ReviewList(signatures: .loaded(q))
                 .navigationTitle("Work").navigationBarTitleDisplayMode(.inline)
         }
         try snapshot(view, name: "fixture-signature-kinds")
@@ -365,29 +365,21 @@ final class JobFixtureSnapshotTests: XCTestCase {
         try snapshot(WorkSessionSignSheet(item: item), name: "fixture-sign-work-day")
     }
 
-    func testRenderWorkConsole() throws {
+    func testRenderWorkOrdersAndReview() throws {
         let queue = try decode(SignatureQueue.self, JobFixtures.signatureQueue)
         let jobs = try decode(MyWorkOrders.self, JobFixtures.myWorkOrders)
-        let me = try decode(MyIdentity.self, JobFixtures.identity)
-        let view = NavigationStack {
-            WorkConsoleContent(signatures: .loaded(queue), jobs: .loaded(jobs), identity: .loaded(me), showCapture: false)
-                .navigationTitle("Work")
-                .navigationBarTitleDisplayMode(.inline)
-        }
-        try snapshot(view, name: "fixture-work-console")
+        try snapshot(NavigationStack { WorkOrdersContent(jobs: .loaded(jobs)).navigationTitle("Jobs") },
+                     name: "fixture-orders")
+        try snapshot(NavigationStack { ReviewList(signatures: .loaded(queue)).navigationTitle("Review") },
+                     name: "fixture-review")
     }
 
-    func testRenderWorkConsoleRefusals() throws {
+    func testRenderWorkOrderAndReviewRefusals() throws {
         let pending = JobReaders.pending
-        let view = NavigationStack {
-            WorkConsoleContent(signatures: .refused(pending(JobReaders.signatureQueueName)),
-                               jobs: .refused(pending(JobReaders.workOrdersName)),
-                               identity: .refused(pending(JobReaders.identityName)),
-                               showCapture: false)
-                .navigationTitle("Work")
-                .navigationBarTitleDisplayMode(.inline)
-        }
-        try snapshot(view, name: "fixture-work-console-refusals")
+        try snapshot(NavigationStack { WorkOrdersContent(jobs: .refused(pending(JobReaders.workOrdersName))) },
+                     name: "fixture-orders-refused")
+        try snapshot(NavigationStack { ReviewList(signatures: .refused(pending(JobReaders.signatureQueueName))) },
+                     name: "fixture-review-refused")
     }
 
     func testRenderStageRailStates() throws {

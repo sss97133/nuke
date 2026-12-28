@@ -29,7 +29,14 @@ struct JobView: View {
     @State private var place: JobLoad<JobProviderPlace> = .loading
     @State private var publication: JobLoad<WorkOrderPublication> = .loading
     @State private var supplierRows: [OpenRequirement] = []
-    @State private var mode: Mode = JobView.defaultMode
+    @State private var mode: Mode
+
+    init(workOrderId: String, titleHint: String? = nil, vehicleHint: String? = nil, initialMode: Mode? = nil) {
+        self.workOrderId = workOrderId
+        self.titleHint = titleHint
+        self.vehicleHint = vehicleHint
+        _mode = State(initialValue: initialMode ?? JobView.defaultMode)
+    }
 
     /// Live: the order-in-motion screen (JobLiveView). Details: every stage, quote, part and action.
     enum Mode: String, CaseIterable, Identifiable {
@@ -275,7 +282,7 @@ struct JobPathContent: View {
             }
             debugId
         } footer: {
-            Text([JobCopy.updated(p.asOf), JobCopy.notVerifiedNote].compactMap { $0 }.joined(separator: " · "))
+            Text([JobCopy.checked(p.asOf), JobCopy.notVerifiedNote].compactMap { $0 }.joined(separator: " · "))
         }
     }
 
@@ -361,8 +368,8 @@ struct JobPathContent: View {
         } header: {
             Text("Parts, tools & specs")
         } footer: {
-            if case .loaded(let r) = resources, let updated = JobCopy.updated(r.asOf) {
-                Text(updated)
+            if case .loaded(let r) = resources, let checked = JobCopy.checked(r.asOf) {
+                Text(checked)
             }
         }
     }

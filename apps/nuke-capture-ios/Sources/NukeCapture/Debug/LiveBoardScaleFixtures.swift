@@ -43,9 +43,88 @@ enum LiveBoardScaleFixtures {
         }
     }
 
-    static func respondTwoHouses(_ name: String) -> (Int, Data)? {
+    static func asking(_ args: [String: Any]) -> (Int, Data) {
+        let clock = ISO8601DateFormatter()
+        let now = Date()
+        let hours = args["p_hours"] as? Int ?? 72
+        let tier = args["p_tier"] as? String
+        let sources = args["p_sources"] as? [String]
+        if sources == ["ebay"] && tier == "5k_15k" { return (400, json(["message": "Unavailable"])) }
+        let dimensions = [("ebay", "under_5k", 3450), ("craigslist", "under_5k", 4200),
+                          ("craigslist", "5k_15k", 9600)]
+        let selected = dimensions.prefix(hours == 24 ? 2 : 3)
+        let rows: [[String: Any]] = selected.enumerated().compactMap { i, dimension -> [String: Any]? in
+            let (site, bucket, price) = dimension
+            guard tier == nil || tier == bucket, sources?.contains(site) != false else { return nil }
+            return ["event_id": "ask-\(i)", "vehicle_id": "00000000-0000-4000-9000-00000000000\(i + 1)",
+                    "year": 1972, "make": "Fixture", "model": "Roadster \(i)", "asking_price": price, "tier": bucket,
+                    "source": site, "source_slug": site, "first_seen_at": clock.string(from: now.addingTimeInterval(-3600))]
+        }
+        let counts: [String: Any] = ["asks": selected.count, "priced": selected.count,
+            "by_tier": ["under_5k": 2, "5k_15k": selected.count - 2],
+            "by_source": ["ebay": 1, "craigslist": selected.count - 1]]
+        return (200, json(["as_of": clock.string(from: now), "window_hours": hours,
+                           "population_as_of": clock.string(from: now.addingTimeInterval(-120)),
+                           "population": counts, "rows": rows, "matching": rows.count]))
+    }
+
+    static func respondTwoHouses(_ name: String, args: [String: Any]) -> (Int, Data)? {
+        if name == "classified_ask_board", ProcessInfo.processInfo.environment["NUKE_FIXTURE_ASKS"] == "1" {
+            return asking(args)
+        }
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_WEEK"] == "1" {
+            let now = Date()
+            let clock = ISO8601DateFormatter()
+            switch name {
+            case "live_board_share": return (200, pairedWeeks())
+            case "live_bid_tape":
+                let bid: [String: Any] = [
+                    "id": "test-porsche-bid", "event_kind": "bid", "house": "pcarmarket",
+                    "vehicle_id": "00000000-0000-4000-9000-000000000002",
+                    "source_url": "https://www.pcarmarket.com/auction/fixture-2", "currency": "USD",
+                    "amount": 62_000, "bid_at": clock.string(from: now.addingTimeInterval(-240)),
+                    "ingested_at": clock.string(from: now.addingTimeInterval(-180))
+                ]
+                var rows = [bid]
+                if ProcessInfo.processInfo.environment["NUKE_FIXTURE_HIGHS"] == "1" {
+                    func high(_ id: String, _ amount: Int, _ count: Int, _ ago: Double) -> [String: Any] {
+                        ["id": id, "event_kind": "bid_snapshot", "house": "collecting-cars",
+                         "vehicle_id": "00000000-0000-4000-9000-000000000001",
+                         "source_url": "https://collectingcars.com/for-sale/fixture-1", "currency": "GBP",
+                         "clock_basis": "board_read", "bid_count": count, "amount": amount,
+                         "bid_at": clock.string(from: now.addingTimeInterval(-ago)),
+                         "ingested_at": clock.string(from: now.addingTimeInterval(2 - ago))]
+                    }
+                    rows += [high("test-jaguar-early", 41_000, 55, 600), high("test-jaguar-high", 41_500, 56, 30)]
+                }
+                return (200, json(["receipt_version": 2, "minutes": 30, "as_of": clock.string(from: now), "bids": rows]))
+            case "market_day_read":
+                let date = now.formatted(Date.ISO8601FormatStyle(timeZone: MarketDay.zone).year().month().day())
+                return (200, json(["v": 1, "day": date, "timezone": MarketDay.zone.identifier, "as_of": clock.string(from: now),
+                                   "met": 0, "unmet": 0, "unscored": 0, "no_reserve_sold": 0, "awaiting": 0,
+                                   "state": "unknown", "houses": [], "days": []]))
+            default: break
+            }
+        }
         guard name == "market_pulse_live" else { return nil }
         return ProcessInfo.processInfo.environment["NUKE_FIXTURE_BAT"] == "fail" ? refused : (200, bat(3))
+    }
+
+    /// Optional chart for gesture tests. Keep the ordinary two-house launch without history.
+    private static func pairedWeeks() -> Data {
+        FrameGapLog.startIfAsked()
+        let clock = ISO8601DateFormatter()
+        let end = Date()
+        var points = [[Any]]()
+        for step in 0..<(336 * 4) where step < 48 * 4 || step.isMultiple(of: 4) {
+            let at = clock.string(from: end.addingTimeInterval(-900 * Double(step)))
+            let first = 25_000 + 500 * ((step / 4) % 31)
+            let second = 62_000 + 100 * ((step / 4) % 79)
+            points.append([at, "bringatrailer", first, 3, 2, first])
+            points.append([at, "pcarmarket", second, 2, 1, second])
+        }
+        return json(["columns": ["taken_at", "house", "bid_usd", "lots", "lots_with_bid", "bid_usd_converted"],
+                     "points": points, "week_ago": [String: Any]()])
     }
 
     private static let refused = (400, Data(#"{"code":"fixture_read_error","message":"fixture read failed","details":null,"hint":null}"#.utf8))
@@ -74,7 +153,8 @@ enum LiveBoardScaleFixtures {
             ["house": slug, "label": label, "lots": lots, "read_at": at(0), "on_board": onBoard]
         }
         return json(["columns": houseColumns, "auctions": rows,
-                     "houses": [house("collecting-cars", "Collecting Cars", 2, true), house("pcarmarket", "PCARMARKET", 3, true),
+                     "houses": [house("collecting-cars", "Collecting Cars", 2, true), house("pcarmarket", "PCARMARKET", 3,
+                                    ProcessInfo.processInfo.environment["NUKE_FIXTURE_HOUSES"] != "pcar-withheld"),
                                 house("off-board-house", "Off board", 1, false)]])
     }
 

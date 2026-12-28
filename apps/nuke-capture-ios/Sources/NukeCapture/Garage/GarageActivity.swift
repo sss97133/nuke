@@ -22,7 +22,7 @@
 import Foundation
 
 /// One thing that happened to one vehicle.
-struct GarageActivityEvent: Equatable, Identifiable {
+struct GarageActivityEvent: Hashable, Identifiable {
     enum Kind: String, Equatable {
         case photos, work, timeline, comments, listing
 
@@ -58,6 +58,9 @@ struct GarageActivityEvent: Equatable, Identifiable {
     let detail: String?
     /// The event's own photo, else the vehicle's cover. Raw storage URL; sized at display time.
     let imageURL: String?
+
+    /// Only job events carry a work order. Never infer one from a date or vehicle.
+    var workOrderId: String? = nil
 
     /// Photo and comment headlines already name the vehicle ("3 new photos on 1967 Mustang").
     var headlineNamesVehicle: Bool { kind == .photos || kind == .comments }
@@ -371,7 +374,7 @@ enum GarageActivityBuild {
                 vehicleTitle: vehicles.title(vid),
                 detail: NukeDisplay.joined([workOrder.headline == "Untitled job" ? nil : workOrder.headline,
                                             ActivityCopy.roleLabel(event.role)]),
-                imageURL: vehicles.cover(vid))
+                imageURL: vehicles.cover(vid), workOrderId: workOrder.workOrderId)
         }
     }
 }

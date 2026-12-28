@@ -14,6 +14,8 @@ struct LibraryDetailView: View {
     /// pager swipes only within the day. `startIndex` is always a global index.
     let indices: [Int]?
     let localOnly: Bool
+    let bounds: Range<Int>?
+    let showDay: ((Date, Int) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @StateObject private var focus: LibraryFocus
     @ObservedObject private var library = LibraryStore.shared
@@ -36,7 +38,10 @@ struct LibraryDetailView: View {
         return id
     }
 
-    init(startIndex: Int, indices: [Int]? = nil, localOnly: Bool = false) {
+    init(startIndex: Int, indices: [Int]? = nil, localOnly: Bool = false,
+         bounds: Range<Int>? = nil, showDay: ((Date, Int) -> Void)? = nil) {
+        self.bounds = bounds
+        self.showDay = showDay
         self.indices = indices
         self.localOnly = localOnly
         _focus = StateObject(wrappedValue: LibraryFocus(startIndex))
@@ -45,7 +50,7 @@ struct LibraryDetailView: View {
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            LibraryPageController(order: LibraryPageOrder(count: library.count, indices: indices),
+            LibraryPageController(order: LibraryPageOrder(count: library.count, indices: indices, bounds: bounds),
                                   focus: focus, localOnly: localOnly)
                 .id(ObjectIdentifier(library.assets))
                 .ignoresSafeArea()
@@ -54,15 +59,41 @@ struct LibraryDetailView: View {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.headline).foregroundStyle(.white)
-                        .padding(10).background(.black.opacity(0.4), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
                 }
                 .accessibilityLabel("Close")
                 Spacer()
+                if let id = visibleID, let asset = library.asset(at: index), asset.localIdentifier == id,
+                   let date = asset.creationDate {
+                    if let showDay, bounds == nil {
+                        Button {
+                            guard visibleID == id else { return }
+                            showDay(date, index)
+                            dismiss()
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline.weight(.medium))
+                                Label("Show this day", systemImage: "square.grid.3x3").font(.caption)
+                            }
+                            .multilineTextAlignment(.center).foregroundStyle(.white)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.black.opacity(0.55), in: Capsule())
+                        }.accessibilityIdentifier("library.showDay")
+                    } else {
+                        Text(date.formatted(date: .abbreviated, time: .standard))
+                            .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.white)
+                            .accessibilityIdentifier("library.capturedAt")
+                            .padding(8).background(.black.opacity(0.55), in: Capsule())
+                    }
+                    Spacer()
+                }
                 if visibleID != nil {
                     Button { showInfo = true } label: {
                         Image(systemName: "info.circle")
                             .font(.title3).foregroundStyle(.white)
-                            .padding(10).background(.black.opacity(0.4), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
                     }
                     .accessibilityLabel("Photo info")
                 }
@@ -84,7 +115,7 @@ struct LibraryDetailView: View {
         .onChange(of: library.assets) { previous, current in
             // A changed fetch can move every global index. Never continue a
             // reveal, info sheet or album scope against a different asset.
-            guard indices == nil, index >= 0, index < previous.count, index < current.count,
+            guard indices == nil, bounds == nil, index >= 0, index < previous.count, index < current.count,
                   previous.object(at: index).localIdentifier == current.object(at: index).localIdentifier else {
                 focus.revealed = nil
                 showInfo = false
@@ -131,6 +162,7 @@ struct LibraryPhotoLink {
 struct LibraryPageOrder {
     let count: Int
     let indices: [Int]?
+    var bounds: Range<Int>? = nil
 
     func neighbor(of index: Int, step: Int) -> Int? {
         if let indices {
@@ -140,6 +172,7 @@ struct LibraryPageOrder {
             return (0..<count).contains(candidate) ? candidate : nil
         }
         let candidate = index + step
+        if let bounds, !bounds.contains(candidate) { return nil }
         return (0..<count).contains(candidate) ? candidate : nil
     }
 }
