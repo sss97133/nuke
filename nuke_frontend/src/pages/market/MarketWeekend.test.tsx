@@ -5,8 +5,9 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import MarketWeekend from './MarketWeekend';
+import { MarketWeekendPace } from './MarketWeekendPace';
 import {
-  bidDelay, dateLabel, decodeWeekend, movement, inFilter, intro, isWeek, latestSunday, lotFilters, lotNote, periodLabel, previewBoard,
+  bidDelay, comparisonGap, dateLabel, decodeWeekend, movement, inFilter, rangeLabel, shareReading, throughHour, isWeek, latestSunday, lotFilters, lotNote, periodLabel, previewBoard,
 } from './weekendComparison';
 import fixture from './__fixtures__/weekend-contract.json';
 
@@ -67,11 +68,14 @@ it('keeps quiet auctions distinct from absent logs, and a missing snapshot disti
   const after = story.totals.find(t => t.key === 'current' && !t.make)!;
   expect(lotFilters(before,true)).toContainEqual({id:'missing',label:'No log',count:1});
   expect(lotFilters(after,false)).toEqual([]);
-  expect(intro(story,before,after)[0]).toBe('Open lots fell 50% in two weeks.');
-  expect(intro({...story,totals:[]} as typeof story,undefined,undefined)[0]).toBe('Bidding coverage is incomplete.');
+  expect(movement(story.board[2].change)).toBe('-50%');
+  expect(comparisonGap(story,before,after)).toBeNull();
+  expect(comparisonGap(story)).toContain('eligible auctions');
+  expect(shareReading(story,before,after)).toContain('Dec 27–29 · 1.00 bids per vehicle (2 bids on 2 vehicles)');
+  expect(rangeLabel(story.periods[0],'bids')).toBe('Dec 20–22');
   const outcomes = sales('year');
   expect(periodLabel(outcomes.periods[0],'sales')).toBe('Dec 22–28, 2023');
-  expect(lotFilters(outcomes.totals[1],true).map(f => f.id)).toEqual(['sold','priced','unsold','unknown']);
+  expect(lotFilters(outcomes.totals[1],true).map(f => f.id)).toEqual(['known','sold','priced','unsold','unknown']);
 });
 
 it('refuses different scopes, repeated episodes, missing totals, wrong clocks and invalid money', () => {
@@ -102,8 +106,28 @@ let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let client: QueryClient;
 function Address() { return <output>{useLocation().search}</output>; }
-function open(suffix = '') {
-  return act(() => root.render(<MemoryRouter initialEntries={['/?tab=market&view=weekend&week=' + sunday + suffix]}>
+function paced() {
+  const raw = structuredClone(fixture.bids);
+  return {...raw,totals:raw.totals.map(row => ({...row,capture:'recorded',
+    hours:Array.from({length:49},(_,h) => {
+      const n = h === 48 ? 2 : h === 0 || row.key === 'prior' ? 0 : 1;
+      return [n,Number((n / row.lots).toFixed(6))];
+    }),
+  }))};
+}
+function loadPace() {
+  client.setQueryData(['market_weekend_read',sunday,'bat','bids'],decodeWeekend(paced(),sunday,'bids','bat'));
+}
+function select(label: string, value: string) {
+  const field = host.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]')!;
+  expect(field,label).not.toBeNull();
+  return act(() => {
+    field.value = value;
+    field.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+}
+function open(suffix = '', week = sunday) {
+  return act(() => root.render(<MemoryRouter initialEntries={['/?tab=market&view=weekend&week=' + week + suffix]}>
     <QueryClientProvider client={client}><MarketWeekend /><Address /></QueryClientProvider>
   </MemoryRouter>));
 }
@@ -137,14 +161,15 @@ afterEach(() => {
 
 it('drills to a specific Nuke vehicle and source auction, then changes the date and measure', () => {
   open();
-  click('Ferrari');
-  expect(host.querySelector('h1')?.textContent).toBe('Ferrari drew 2 bids each weekend.');
-  expect(host.textContent).toContain('Listings fell from 3 to 2.');
-  click('Bids · Dec 29 · 2');
+  select('Choose make','Ferrari');
+  expect(host.querySelector('h1')?.textContent).toBe('Bids per vehicle');
+  expect(host.querySelector('.mw-feature .k-figure')?.textContent).toBe('1.00');
+  expect(host.querySelector('.mw-counts summary')?.textContent).toContain('2 bids (0%) on 2 vehicles (-33%)');
+  click('Bids · Dec 27–29 · 2');
   expect(params().get('show')).toBe('active');
   expect(host.querySelector('.mw-explanation')?.textContent).toContain('Nuke uses the time each bid was posted.');
   expect(host.querySelectorAll('.mw-row')).toHaveLength(1);
-  click('No bids recorded · 1');
+  select('Filter auctions','quiet');
   expect(host.querySelectorAll('.mw-row')).toHaveLength(1);
   click('1970 Ferrari Test 2, No bids recorded in 48h');
   const car = fixture.bids.lots[1];
@@ -153,25 +178,73 @@ it('drills to a specific Nuke vehicle and source auction, then changes the date 
   const links = Array.from(host.querySelectorAll<HTMLAnchorElement>('.mw-detail a'), a => a.getAttribute('href'));
   expect(links).toEqual(['/vehicle/' + car.vehicle, car.url]);
   expect(host.textContent).toContain('47 minutes after the cutoff');
-  click('Dec 22');
+  click('Dec 20–22');
   expect(params().get('side')).toBe('prior');
   expect(params().has('lot') || params().has('show')).toBe(false);
   expect(host.textContent).toContain('2 of 3 vehicles drew recorded bids');
   click('Sales');
   expect(params().get('brand')).toBe('Ferrari');
   expect(params().has('side')).toBe(false);
-  click('Year earlier');
+  select('Compare sales with','year');
   expect(host.textContent).toContain('Dec 22–28, 2023');
   expect(host.textContent).toContain('50.0%');
-  expect(host.textContent).toContain('1 of 2 sold, compared with 1 of 1 a year earlier.');
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('1 of 2');
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('1 of 1');
   expect(host.textContent).toContain('Excludes 1 unknown result from Dec 22–28.');
   click('USD sales · Dec 22–28 · $10,000');
   expect(params().get('show')).toBe('priced');
   expect(host.querySelector('.mw-row')?.textContent).toContain('Sold · $10,000');
-  click('Unknown · 1');
+  select('Filter auctions','unknown');
   expect(host.querySelector('.mw-row')?.textContent).toContain('Result unknown');
   expect(host.querySelector('.mw-row')?.textContent).not.toContain('$');
   expect(rpc).not.toHaveBeenCalled();
+});
+
+function timedOutHistory(recover: boolean) {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2025-01-01T10:00:00Z'));
+  client.removeQueries({queryKey:['market_weekend_read',sunday,'bat','bids']});
+  client.setQueryData(['market_weekend_read',sunday,'bat','board'],fixture.bids.board);
+  const timeout = {code:'57014',message:'canceling statement due to statement timeout'};
+  const abortSignal = vi.fn().mockResolvedValueOnce({data:null,error:timeout})
+    .mockResolvedValue(recover ? {data:fixture.bids,error:null} : {data:null,error:timeout});
+  rpc.mockReturnValue({abortSignal});
+  open();
+}
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+it('keeps the board visible while one timed-out comparison is retried and then shows the result', async () => {
+  timedOutHistory(true);
+  await advance(50);
+  expect(host.querySelector('[role=status]')?.textContent).toContain('The request timed out. Trying once more');
+  expect(host.querySelector('.mw-board')).not.toBeNull();
+  expect(host.querySelector('h1')).toBeNull();
+  await advance(1500);
+  expect(host.querySelector('h1')).not.toBeNull();
+  expect(host.textContent).not.toContain('Trying once more');
+  expect(rpc).toHaveBeenCalledTimes(2);
+  expect(rpc.mock.calls[0]).toEqual(rpc.mock.calls[1]);
+});
+
+it('stops after the second timeout without turning missing data into a result', async () => {
+  timedOutHistory(false);
+  await advance(5000);
+  expect(rpc).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('The weekend records didn’t load in time.');
+  expect(host.querySelector('.mw-board')).not.toBeNull();
+  expect(host.querySelector('h1')).toBeNull();
+  expect(host.textContent).toContain('Try again');
+});
+
+it('does not retry the old request after a switch to sales', async () => {
+  timedOutHistory(false);
+  await advance(50);
+  click('Sales');
+  await advance(5000);
+  expect(rpc).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('Dec 15–21');
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('1 of 1');
+  expect(host.textContent).not.toContain('Trying once more');
 });
 
 it('asks for the selected pair and cancels a slow year comparison without relabeling the cached week', () => {
@@ -181,44 +254,147 @@ it('asks for the selected pair and cancels a slow year comparison without relabe
   }));
   rpc.mockReturnValue({abortSignal});
   open('&measure=sales');
-  expect(host.textContent).toContain('1 of 1 the week before.');
-  click('Year earlier');
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('Dec 15–21');
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('1 of 1');
+  select('Compare sales with','year');
   expect(rpc).toHaveBeenCalledExactlyOnceWith('market_weekend_read',{p_source:'bat',p_sunday:sunday,p_view:'sales_year'});
   expect(host.textContent).toContain('Reading the two weeks');
   expect(host.querySelector('h1')).toBeNull();
-  click('Prior week');
+  select('Compare sales with','prior');
   expect(abortSignal.mock.calls[0][0].aborted).toBe(true);
-  expect(host.textContent).toContain('1 of 1 the week before.');
-  expect(host.textContent).not.toContain('a year earlier.');
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('Dec 15–21');
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('1 of 1');
+  expect(host.querySelector('.mw-feature')?.textContent).not.toContain('2023');
 });
 
 it('answers the seasonal question with year-ago outcomes without carrying over the bid filters', () => {
   open('&side=prior&show=missing');
-  expect(host.textContent).toContain('Two weekends can’t establish a seasonal pattern.');
-  click('Compare sales a year apart');
+  click('Sales');
+  select('Compare sales with','year');
   expect(params().get('measure')).toBe('sales');
   expect(params().get('compare')).toBe('year');
   expect(params().has('side') || params().has('show')).toBe(false);
   expect(host.textContent).toContain('Dec 22–28, 2023');
-  expect(host.textContent).toContain('$10,000 across 1 sale with confirmed USD amounts.');
+  expect(host.textContent).toContain('$10K · USD confirmed for 1 of 1 sale');
   click('Bidding');
   expect(params().has('compare')).toBe(false);
   expect(rpc).not.toHaveBeenCalled();
 });
 
-it('does not silently replace an invalid date with this week or run a request', () => {
-  act(() => root.render(<MemoryRouter initialEntries={['/?week=2024-12-28']}>
-    <QueryClientProvider client={client}><MarketWeekend /></QueryClientProvider>
-  </MemoryRouter>));
-  expect(host.textContent).toContain('Choose a completed Sunday.');
+it.each(['2026-12-2','2024-12-28','2024-13-40','2026-12-27',''])('repairs the date %s, names the replacement and keeps working navigation', week => {
+  open('&measure=sales&compare=year&brand=Ferrari',week);
+  expect(host.querySelector('[role=status]')?.textContent).toContain('Showing Dec 29, 2024');
+  expect(params().get('week')).toBe(sunday);
+  expect(params().get('brand')).toBe('Ferrari');
+  expect(host.querySelector('h1')?.textContent).toBe('Share sold');
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('Dec 22–28, 2023');
+  expect(host.textContent).not.toContain('Unknown weekend');
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Previous weekend"]')?.disabled).toBe(false);
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Next weekend"]')?.disabled).toBe(true);
   expect(rpc).not.toHaveBeenCalled();
+});
+
+it('puts a measured pair ahead of controls and evidence, with no prose heading or promoted auctions', () => {
+  loadPace();
+  open();
+  const elements = [...host.querySelectorAll('h1,.mw-pace,.mw-navigation,.mw-counts,.mw-inventory,.mw-auctions')];
+  expect(elements.map(el => el.className)).toEqual(['k-measure','mw-pace','mw-navigation','mw-counts','mw-inventory','mw-auctions']);
+  expect(host.querySelectorAll('.mw-reading .k-figure')).toHaveLength(1);
+  expect(host.querySelector('.mw-pace .k-figure')?.textContent).toBe('1.00');
+  expect(host.querySelector('.mw-delta')?.textContent).toBe('+50%');
+  expect(host.querySelectorAll('.mw-plot polyline')).toHaveLength(2);
+  expect(host.querySelector('.mw-reading img,.mw-tile')).toBeNull();
+  expect(host.querySelector('.mw-inventory summary')?.textContent).toContain('8 → 4-50%');
+  expect(host.querySelector('details.mw-counts[open]')).toBeNull();
+  click('Sales');
+  expect(host.querySelector('h1')?.textContent).toBe('Share sold');
+  expect(host.querySelector('.mw-feature .k-figure')?.textContent).toBe('50.0%');
+  expect(host.querySelector('.mw-delta')?.textContent).toBe('-50.0 pts');
+  expect(host.querySelector('.mw-feature .mw-track rect')?.getAttribute('width')).toBe('50');
+  expect(host.querySelector('.mw-feature')?.textContent).toContain('Excludes 1 unknown result');
+  expect(host.querySelector('.mw-inventory,.mw-pace')).toBeNull();
+  expect(host.querySelector('.mw-counts')?.textContent).toContain('Dec 15–21 · USD confirmed for 0 of 1 sale.');
+  click('Share sold · Dec 22–28 · 50.0%');
+  expect(params().get('show')).toBe('known');
+  expect(host.querySelectorAll('.mw-row')).toHaveLength(2);
+  expect(host.querySelector('.mw-auctions')?.textContent).not.toContain('Result unknown');
+});
+
+it('retains repeated slider steps while the route catches up, then follows history', () => {
+  const story = decodeWeekend(paced(),sunday,'bids','bat');
+  if (story.view !== 'bids') throw new Error('Expected bids');
+  const current = story.totals.find(t => t.key === 'current' && !t.make)!;
+  const prior = story.totals.find(t => t.key === 'prior' && !t.make)!;
+  const pin = vi.fn();
+  const render = (hour: number) => act(() => root.render(<MarketWeekendPace
+    current={current.hours!} reference={prior.hours!} currentLots={current.lots} referenceLots={prior.lots}
+    currentDate={story.periods[1]} referenceDate={story.periods[0]} hour={hour} pin={pin} open={vi.fn()} />));
+  render(0);
+  const slider = host.querySelector<HTMLInputElement>('.mw-plot input')!;
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!;
+  for (let i=1; i<=24; i++) {
+    act(() => {
+      set.call(slider,String(slider.valueAsNumber + 1));
+      slider.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+  }
+  expect(slider.value).toBe('24');
+  expect(pin).toHaveBeenLastCalledWith(24);
+  render(24);
+  render(48);
+  expect(slider.value).toBe('48');
+});
+
+it('shows only contributing posts at an elapsed hour and returns to the full 48h', () => {
+  loadPace();
+  open('&hour=24&show=missing');
+  const range = () => host.querySelector<HTMLInputElement>('.mw-plot input')!;
+  expect(range().getAttribute('aria-valuetext')).toContain('24 hours.');
+  expect(host.querySelector('.mw-pace .k-figure')?.textContent).toBe('0.50');
+  expect(host.querySelectorAll('.mw-row')).toHaveLength(1);
+  expect(host.querySelectorAll('.mw-row .mw-line rect')).toHaveLength(1);
+  expect(host.querySelector('.mw-counts,.mw-delta')).toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('.mw-row button')!.click());
+  expect(host.querySelector('.mw-detail')?.textContent).not.toContain('bidder account');
+  expect(host.querySelector('.mw-detail')?.textContent).not.toContain('Last bid');
+  expect(params().get('hour')).toBe('24');
+  act(() => host.querySelector<HTMLButtonElement>('.mw-sample:last-child')!.click());
+  expect(params().get('side')).toBe('prior');
+  expect(params().has('lot')).toBe(false);
+  expect(host.textContent).toContain('No recorded bids by this hour.');
+  click('Full weekend');
+  expect(params().has('hour')).toBe(false);
+  expect(host.querySelectorAll('.mw-row')).toHaveLength(3);
+  expect(range().value).toBe('48');
+  expect([null,'0','24','47','-1','1.2','x','99',''].map(throughHour)).toEqual([48,0,24,47,48,48,48,48,48]);
+});
+
+it('holds back a claim when the counts are all late, including a cached response with no capture status', () => {
+  const raw = structuredClone(fixture.bids);
+  for (const t of raw.totals) if (t.key === 'current') t.late = 2;
+  raw.lots[0].late = 2;
+  client.setQueryData(['market_weekend_read',sunday,'bat','bids'],decodeWeekend(raw,sunday,'bids','bat'));
+  open('&hour=24&brand=Ferrari');
+  expect(host.querySelector('.mw-gap')?.textContent).toContain('every recorded bid arrived after the cutoff');
+  expect(host.querySelector('.mw-feature,.mw-pace,.mw-delta')).toBeNull();
+  expect(host.querySelector('.mw-counts summary')?.textContent).toContain('Recorded counts');
+  expect(host.querySelectorAll('.mw-row')).toHaveLength(2);
+  expect(host.querySelector('.mw-metric button[aria-label^="Bids ·"]')?.parentElement?.lastElementChild?.textContent).toBe('—');
+});
+
+it('rejects a wrong hourly point even when the totals and rates still reconcile', () => {
+  const raw = paced();
+  raw.totals[0].hours[1] = [0,0];
+  expect(() => decodeWeekend(raw,sunday,'bids','bat')).toThrow();
+  raw.totals[0].hours = raw.totals[0].hours.slice(1);
+  expect(() => decodeWeekend(raw,sunday,'bids','bat')).toThrow();
 });
 
 it('copies a dated Nuke selection without unrelated page parameters', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator',{...navigator,clipboard:{writeText}});
   open('&brand=Ferrari&utm_source=test&unrelated=old');
-  click('No bids recorded · 1');
+  select('Filter auctions','quiet');
   click('1970 Ferrari Test 2, No bids recorded in 48h');
   await act(async () => { await click('Copy link'); });
   const url = new URL(writeText.mock.calls[0][0]);
@@ -238,15 +414,15 @@ it('offers the measured story or the selected auction on a phone and respects a 
   await act(async () => { await click('Share'); });
   const first = share.mock.calls[0][0];
   expect(first.title).toBe('Ferrari · Bring a Trailer · Dec 29, 2024 · Nuke');
-  expect(first.text).toContain('Ferrari drew 2 bids each weekend. Listings fell from 3 to 2.');
+  expect(first.text).toContain('Ferrari · Dec 27–29 · 1.00 bids per vehicle (2 bids on 2 vehicles)');
   expect(first.text).not.toContain('Ferrari · Ferrari');
   expect(first.url).not.toContain('other');
   expect(first.url).not.toContain('utm_source');
-  click('No bids recorded · 1');
+  select('Filter auctions','quiet');
   click('1970 Ferrari Test 2, No bids recorded in 48h');
   await act(async () => { await click('Share'); });
   const picked = share.mock.calls[1][0];
-  expect(picked.text).toBe('1970 Ferrari Test 2 · Dec 29 · No bids recorded in 48h');
+  expect(picked.text).toBe('1970 Ferrari Test 2 · Dec 27–29 · No bids recorded in 48h');
   expect(new URL(picked.url).searchParams.get('lot')).toBe(fixture.bids.lots[1].event);
   expect(writeText).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain('Copied');

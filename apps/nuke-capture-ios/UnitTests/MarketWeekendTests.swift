@@ -1,9 +1,66 @@
+import Supabase
 import XCTest
 @testable import NukeCapture
 
 /// Uses the same small, synthetic episodes as MarketWeekend.test.tsx.
 final class MarketWeekendTests: XCTestCase {
     typealias Story = MarketWeekend
+
+    @MainActor
+    func testOneTimeoutKeepsTheReferenceAndRecovers() async throws {
+        let request = Story.Request(p_sunday: "2024-12-29", p_view: .sales, reference: .year)
+        let result = try read(.sales, reference: .year)
+        var attempts: [Story.Request] = []
+        var notices = 0
+        let actual = try await Story.fetch(request, onRetry: { notices += 1 }, read: { query in
+            attempts.append(query)
+            if attempts.count == 1 { throw PostgrestError(code: "57014", message: "canceling statement due to statement timeout") }
+            return result
+        })
+        XCTAssertEqual(attempts, [request, request])
+        XCTAssertEqual(notices, 1)
+        XCTAssertTrue(actual.matches(request))
+    }
+
+    @MainActor
+    func testSecondTimeoutStopsAndOtherFailuresNeverRetry() async {
+        for (error, expected) in [(PostgrestError(code: "57014", message: "statement timeout"), 2),
+                                  (PostgrestError(code: "57014", message: "canceling statement due to user request"), 1),
+                                  (PostgrestError(code: "42501", message: "permission denied"), 1)] {
+            var attempts = 0
+            var notices = 0
+            do {
+                _ = try await Story.fetch(.init(), onRetry: { notices += 1 }, read: { _ in
+                    attempts += 1
+                    throw error
+                })
+                XCTFail("No successful reading was available")
+            } catch let failure as PostgrestError {
+                XCTAssertEqual(failure.message, error.message)
+            } catch { XCTFail("Unexpected error \(error)") }
+            XCTAssertEqual(attempts, expected)
+            XCTAssertEqual(notices, expected - 1)
+        }
+    }
+
+    @MainActor
+    func testLeavingDuringTheWaitCancelsTheRetry() async {
+        var attempts = 0
+        let job = Task {
+            try await Story.fetch(.init(), onRetry: {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }, read: { _ in
+                attempts += 1
+                throw PostgrestError(code: "57014", message: "statement timeout")
+            })
+        }
+        do {
+            _ = try await job.value
+            XCTFail("A cancelled read must not complete")
+        } catch is CancellationError {
+            XCTAssertEqual(attempts, 1)
+        } catch { XCTFail("Unexpected error \(error)") }
+    }
 
     private func read(_ lens: Story.Lens = .bids, source: Story.House = .bat, reference: Story.Side = .prior,
                       edit: (inout [String: Any]) -> Void = { _ in }) throws -> Story {
@@ -23,8 +80,10 @@ final class MarketWeekendTests: XCTestCase {
 
     func testBidClocksAndMembershipByMake() throws {
         let story = try read()
-        XCTAssertEqual(story.headline(make: "Ferrari", against: .prior), "Ferrari drew 2 bids each weekend.")
-        XCTAssertTrue(try XCTUnwrap(story.summary(make: "Ferrari", against: .prior)).contains("Listings fell from 3 to 2."))
+        XCTAssertNil(story.comparisonGap(make: "Ferrari", against: .prior))
+        let reading = story.shareReading(make: "Ferrari", against: .prior)
+        XCTAssertTrue(reading.contains("2 bids on 2 vehicles"))
+        XCTAssertTrue(reading.contains("2 bids on 3 vehicles"))
         XCTAssertNil(story.board[1].lots)
         XCTAssertEqual(Story.boardChange(story.board), "-50%")
         XCTAssertNil(Story.movement(nil))
@@ -36,7 +95,7 @@ final class MarketWeekendTests: XCTestCase {
         XCTAssertEqual(current.activeShare, 50)
         XCTAssertEqual(current.filters(hasWindow: true), [.active, .quiet])
         XCTAssertEqual(Story.Measure.bids.subset(of: current), .active)
-        XCTAssertNil(Story.Measure.average.subset(of: current))
+        XCTAssertNil(Story.Measure.lots.subset(of: current))
         XCTAssertTrue(current.filters(hasWindow: false).isEmpty)
         let quiet = try XCTUnwrap(story.lots.first(where: Story.Filter.quiet.includes))
         XCTAssertEqual(quiet.slug, "contract-test-2")
@@ -45,6 +104,58 @@ final class MarketWeekendTests: XCTestCase {
         XCTAssertEqual(story.lots.first(where: Story.Filter.missing.includes)?.reading, "Bid log unavailable")
         XCTAssertEqual(story.lots.filter(Story.Filter.quiet.includes).count, 1)
         XCTAssertEqual(story.lots.first?.source?.host, "bringatrailer.com")
+    }
+
+    func testScrubbingIncludesOnlyPostsThroughThatHourAndSharesIt() throws {
+        let story = try read { object in
+            var groups = object["totals"] as! [[String: Any]]
+            let points = (0...48).map { h -> [Double] in
+                let bids = h == 48 ? 2.0 : h == 0 ? 0.0 : 1.0
+                return [bids, bids / 2]
+            }
+            groups[0]["hours"] = points
+            groups[0]["capture"] = "recorded"
+            object["totals"] = groups
+        }
+        let current = try XCTUnwrap(story.total(.current, make: nil))
+        XCTAssertEqual(current.hours?[24].bids, 1)
+        XCTAssertEqual(current.hours?[24].perLot, 0.5)
+        let cut = try XCTUnwrap(story.periods.first { $0.key == .current }?.cut)
+        let lot = try XCTUnwrap(story.lots.first { $0.key == .current })
+        XCTAssertTrue(lot.timedBids(through: 0, cut: cut).isEmpty)
+        XCTAssertEqual(lot.timedBids(through: 24, cut: cut), [cut-172799])
+        XCTAssertEqual(lot.timedBids(through: 48, cut: cut), [cut-172799,cut])
+        let url = try XCTUnwrap(Story.link(.init(p_sunday: story.sunday), make: nil, side: .current, event: lot.id, hour: 24))
+        XCTAssertTrue(url.absoluteString.contains("hour=24"))
+        XCTAssertFalse(try XCTUnwrap(Story.link(.init(p_view: .sales), make: nil, side: .current, event: nil, hour: 24)).absoluteString.contains("hour="))
+    }
+
+    func testInconsistentPaceAndBackfilledComparisonsAreHeldOut() throws {
+        let wrongHour = (0...48).map { h -> [Double] in
+            let n = h == 48 ? 2.0 : h < 2 ? 0.0 : 1.0
+            return [n, n / 2]
+        }
+        for points in [Array(repeating: [0.0,0.0], count: 48),Array(repeating: [0.0,0.0], count: 49),wrongHour] {
+            XCTAssertThrowsError(try read { object in
+                var groups = object["totals"] as! [[String: Any]]
+                groups[0]["hours"] = points
+                groups[0]["capture"] = "recorded"
+                object["totals"] = groups
+            })
+        }
+        let story = try read { object in
+            var groups = object["totals"] as! [[String: Any]]
+            var lots = object["lots"] as! [[String: Any]]
+            for i in groups.indices where groups[i]["key"] as? String == "current" {
+                groups[i]["late"] = 2
+            }
+            lots[0]["late"] = 2
+            object["totals"] = groups
+            object["lots"] = lots
+        }
+        XCTAssertEqual(story.capture(.current, make: nil), .afterCutoff)
+        XCTAssertTrue(story.shareReading(make: "Ferrari", against: .prior).contains("after the cutoff"))
+        XCTAssertEqual(story.total(.current, make: nil)?.bids, 2)
     }
 
     func testRequestsAndCachesOnlyTheSelectedPair() throws {
@@ -77,17 +188,22 @@ final class MarketWeekendTests: XCTestCase {
         let current = try XCTUnwrap(story.total(.current, make: "Ferrari"))
         XCTAssertEqual(current.sellThrough, 50)
         XCTAssertEqual(story.saleBasis(make: "Ferrari"), "Excludes 1 unknown result from Dec 22–28.")
-        XCTAssertEqual(current.filters(hasWindow: true), [.sold, .priced, .unsold, .unknown])
+        XCTAssertEqual(current.filters(hasWindow: true), [.known, .sold, .priced, .unsold, .unknown])
+        let basis = try XCTUnwrap(current.outcomeSubset)
+        XCTAssertEqual(basis, .known)
+        XCTAssertEqual(story.lots.filter { $0.key == .current && basis.includes($0) }.count, current.known)
+        XCTAssertNil(story.total(.year, make: nil)?.outcomeSubset)
         XCTAssertEqual(Story.Measure.volume.subset(of: current), .priced)
         XCTAssertEqual(story.lots.filter(Story.Filter.priced.includes).count, 1)
         XCTAssertEqual(story.lots.filter(Story.Filter.unknown.includes).count, 1)
         XCTAssertEqual(story.lots.filter(Story.Filter.unsold.includes).count, 1)
         XCTAssertNil(story.total(.year, make: nil)?.volume)
         XCTAssertEqual(story.periods.first?.label(.sales), "Dec 22–28, 2023")
-        XCTAssertEqual(story.headline(make: nil, against: .year), "A smaller share sold.")
-        let summary = try XCTUnwrap(story.summary(make: nil, against: .year))
-        XCTAssertTrue(summary.contains("1 of 2 sold, compared with 1 of 1 a year earlier."))
-        XCTAssertTrue(summary.contains("1 sale with confirmed USD amounts."))
+        XCTAssertNil(story.comparisonGap(make: nil, against: .year))
+        let summary = story.shareReading(make: nil, against: .year)
+        XCTAssertTrue(summary.contains("1 of 2 known results"))
+        XCTAssertTrue(summary.contains("1 of 1 known results"))
+        XCTAssertTrue(summary.contains("50.0% sold"))
     }
 
     func testRecordedCloseDayPreservesPrecisionAndWeek() throws {

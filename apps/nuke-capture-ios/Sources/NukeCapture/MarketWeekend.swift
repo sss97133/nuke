@@ -21,10 +21,11 @@ struct MarketWeekend: Decodable {
     }
     enum Side: String, Codable { case current, prior, year }
     enum Filter: String, CaseIterable {
-        case active, quiet, missing, sold, priced, unsold, unknown
+        case active, quiet, missing, known, sold, priced, unsold, unknown
         var title: String {
             switch self {
             case .active: return "With bids"
+            case .known: return "Known results"
             case .sold: return "Sold"
             case .priced: return "USD confirmed"
             case .quiet: return "No bids recorded"
@@ -38,6 +39,7 @@ struct MarketWeekend: Decodable {
             case .quiet: return lot.logged == true && lot.ticks?.isEmpty == true
             case .missing: return lot.logged == false
             case .active: return lot.ticks?.isEmpty == false
+            case .known: return lot.outcome == "sold" || lot.outcome == "unsold"
             case .priced: return lot.usd != nil
             case .sold, .unsold, .unknown: return lot.outcome == rawValue
             }
@@ -45,8 +47,8 @@ struct MarketWeekend: Decodable {
     }
 
     enum Measure: String {
-        case lots = "Vehicles", bids = "Bids", accounts = "Bidder accounts", average = "Bids per vehicle"
-        case reach = "Share with a recorded bid", sold = "Sold", volume = "USD sales"
+        case lots = "Vehicles", bids = "Bids", accounts = "Bidder accounts"
+        case reach = "With bids", sold = "Sold", volume = "USD sales"
 
         func subset(of t: Total) -> Filter? {
             let subset: Filter
@@ -54,7 +56,7 @@ struct MarketWeekend: Decodable {
             case .bids, .accounts, .reach: subset = .active
             case .sold: subset = .sold
             case .volume: subset = .priced
-            case .lots, .average: return nil
+            case .lots: return nil
             }
             return t.filters(hasWindow: true).contains(subset) ? subset : nil
         }
@@ -64,10 +66,9 @@ struct MarketWeekend: Decodable {
             case .lots: return "Public vehicle auctions with a model year and a known close. A vehicle can appear in separate auctions."
             case .bids: return "\((t.bids ?? 0).formatted()) distinct bids on \((t.active ?? 0).formatted()) vehicles. Nuke uses the time each bid was posted."
             case .accounts: return "Each linked account counts once across the group. One bidder can bid on several vehicles."
-            case .average: return "\((t.bids ?? 0).formatted()) recorded bids divided by all \(t.lots.formatted()) eligible vehicles, including those with no recorded bids."
             case .reach: return "\((t.active ?? 0).formatted()) of \(t.lots.formatted()) vehicles drew at least one recorded bid."
             case .sold: return "\((t.sold ?? 0).formatted()) sales out of \((t.known ?? 0).formatted()) known results. Later deals can count."
-            case .volume: return "Winning bids in confirmed USD for \((t.priced ?? 0).formatted()) of \((t.sold ?? 0).formatted()) sales. Fees excluded."
+            case .volume: return (t.volume.map(MarketWeekend.cash) ?? "—") + " in confirmed USD for \((t.priced ?? 0).formatted()) of \((t.sold ?? 0).formatted()) sales. Fees excluded."
             }
         }
     }
@@ -98,6 +99,12 @@ struct MarketWeekend: Decodable {
         let cut: TimeInterval
         let first, last: String
         var sunday: String { MarketWeekend.stamp(cut, "yyyy-MM-dd") }
+        func range(_ lens: Lens) -> String {
+            guard lens == .bids else { return label(lens) }
+            let start = cut - 172800
+            let sameMonth = MarketWeekend.stamp(start, "MMM") == MarketWeekend.stamp(cut, "MMM")
+            return MarketWeekend.stamp(start, "MMM d") + "–" + MarketWeekend.stamp(cut, sameMonth ? "d" : "MMM d")
+        }
         func label(_ lens: Lens) -> String {
             if lens == .bids { return MarketWeekend.stamp(cut, "MMM d") }
             let start = MarketWeekend.day(first)
@@ -109,7 +116,22 @@ struct MarketWeekend: Decodable {
         let lots: Double
         let people, bids, perLot, activeShare, sold, volume, sellThrough: Double?
     }
+    enum Capture: String, Decodable { case missing, afterCutoff = "after_cutoff", recorded }
+    struct Hour: Decodable {
+        let bids: Int
+        let perLot: Double
+
+        init(from decoder: Decoder) throws {
+            var point = try decoder.unkeyedContainer()
+            bids = try point.decode(Int.self)
+            perLot = try point.decode(Double.self)
+            guard point.isAtEnd else { throw URLError(.cannotParseResponse) }
+        }
+    }
+
     struct Total: Decodable {
+        let capture: Capture?
+        let hours: [Hour]?
         let key: Side
         let make: String?
         let lots: Int
@@ -120,9 +142,30 @@ struct MarketWeekend: Decodable {
         let activeShare: Double?
         let quiet, missing, known, unknown, pairBids: Int?
         let changes: Changes?
+        func display(_ metric: Measure, hasWindow: Bool) -> String? {
+            guard metric == .lots || bids == nil || (hasWindow && (logged ?? 0) > 0) else { return nil }
+            switch metric {
+            case .lots: return lots.formatted()
+            case .bids: return bids?.formatted()
+            case .accounts: return people?.formatted()
+            case .reach: return activeShare.map { $0.formatted(.number.precision(.fractionLength(1))) + "%" }
+            case .sold: return sold?.formatted()
+            case .volume:
+                guard let volume else { return nil }
+                if volume < 100_000 { return MarketWeekend.cash(volume) }
+                return volume.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))
+                    .notation(.compactName).precision(.fractionLength(1)))
+            }
+        }
+        // Tapping a share opens its whole denominator, including reserve misses.
+        var outcomeSubset: Filter? {
+            guard let known, known > 0, known < lots else { return nil }
+            return .known
+        }
         func count(_ filter: Filter) -> Int {
             switch filter {
             case .active: return active ?? 0
+            case .known: return known ?? 0
             case .sold: return sold ?? 0
             case .priced: return priced ?? 0
             case .quiet: return quiet ?? 0
@@ -166,6 +209,10 @@ struct MarketWeekend: Decodable {
             VehicleHeaderRow(id: vehicle, year: year, make: make, model: model, trim: nil,
                              primary_image_url: image, city: nil, state: nil)
         }
+        func timedBids(through hour: Int, cut: TimeInterval) -> [TimeInterval] {
+            let end = cut - Double(48 - hour) * 3600
+            return (ticks ?? []).filter { $0 <= end }
+        }
         var reading: String {
             if let ticks {
                 if logged != true { return "Bid log unavailable" }
@@ -184,7 +231,7 @@ struct MarketWeekend: Decodable {
     let board: [Board]
     let periods: [Period]
     let totals: [Total]
-    let lots: [Lot]
+    private(set) var lots: [Lot]
 
     func matches(_ request: Request) -> Bool {
         source == request.p_source && view == request.p_view && sunday == request.p_sunday &&
@@ -222,90 +269,42 @@ struct MarketWeekend: Decodable {
             let noun = count == 1 ? "unknown result" : "unknown results"
             return "\(count.formatted()) \(noun) from \(period.label(.sales))"
         }
-        return excluded.isEmpty ? "Of vehicles with a recorded outcome." : "Excludes " + excluded.joined(separator: " and ") + "."
+        return excluded.isEmpty ? "Of known outcomes by closing date, including later sales." : "Excludes " + excluded.joined(separator: " and ") + "."
     }
 
-    func headline(make: String?, against: Side) -> String {
-        if !hasPosts(.current) || !hasPosts(against) { return "Bidding coverage is incomplete." }
+    /// A comparison needs two usable sides. Even an old cached response
+    /// can distinguish a backfill from a measured change in bidding.
+    func capture(_ side: Side, make: String?) -> Capture {
+        guard view == .bids, let t = total(side, make: make), let house = total(side, make: nil),
+              let all = house.bids, all > 0, (t.logged ?? 0) > 0 else { return .missing }
+        if all == house.late || ((t.bids ?? 0) > 0 && t.bids == t.late) { return .afterCutoff }
+        return t.capture ?? .recorded
+    }
+
+    func comparisonGap(make: String?, against: Side) -> String? {
         guard let a = total(against, make: make), let b = total(.current, make: make) else {
-            return "One side of this comparison is missing"
+            return "Both periods need eligible auctions. Try another make or week."
         }
-        if view == .bids && (a.logged == 0 || b.logged == 0) { return "Bidding coverage is incomplete." }
         if view == .sales {
-            guard let prior = a.sellThrough, let current = b.sellThrough else { return "Reported sales" }
-            if let sold = b.sold, let previous = a.sold {
-                if current > prior && sold < previous { return "Fewer sold. A larger share found buyers." }
-                if current < prior && sold > previous { return "More sold. A smaller share found buyers." }
-            }
-            return current > prior ? "A larger share sold." : current < prior ? "A smaller share sold." : "The same share sold."
+            return a.sellThrough == nil || b.sellThrough == nil ? "A week has no recorded outcomes." : nil
         }
-        if make == nil, let change = Self.boardChange(board), change.hasPrefix("-") {
-            return "Open lots fell \(change.dropFirst()) in two weeks."
-        }
-        if let n = b.bids, n > 0, n == a.bids, b.lots < a.lots {
-            let bids = n.formatted() + (n == 1 ? " bid" : " bids")
-            if let make { return "\(make) drew \(bids) each weekend." }
-            return "\(bids) again, spread across fewer vehicles."
-        }
-        if let left = a.perLot, let right = b.perLot, b.lots < a.lots {
-            if right > left { return "Fewer vehicles. More bids per vehicle." }
-            if right < left { return "Fewer vehicles and less bidding per vehicle." }
-        }
-        if a.unidentified == 0, b.unidentified == 0, let a = a.people, let b = b.people, a != b {
-            return b > a ? "More accounts joined the bidding." : "Fewer accounts placed bids."
-        }
-        return "Two weekends of bidding"
+        let sides = [capture(against, make: make),capture(.current, make: make)]
+        if sides.contains(.afterCutoff) { return "For at least one weekend, every recorded bid arrived after the cutoff. The count may still change." }
+        if sides.contains(.missing) { return "A weekend is missing timed bid records." }
+        return nil
     }
 
-    func summary(make: String?, against: Side) -> String? {
-        if !hasPosts(.current) || !hasPosts(against) {
-            return "Nuke has no timed bid posts for at least one of these weekends. Demand is unknown."
-        }
-        guard let a = total(against, make: make), let b = total(.current, make: make) else { return nil }
-        if view == .sales {
-            guard let sold = b.sold, let known = b.known, known > 0 else { return nil }
-            let results: String
-            if let previous = a.sold, let outcomes = a.known, outcomes > 0 {
-                let when = against == .year ? "a year earlier" : "the week before"
-                results = "\(sold.formatted()) of \(known.formatted()) sold, compared with \(previous.formatted()) of \(outcomes.formatted()) \(when)."
-            } else if known == 1 {
-                results = sold == 1 ? "The one vehicle with a known outcome sold." : "The one vehicle with a known outcome missed reserve."
-            } else {
-                results = "\(sold.formatted()) of \(known.formatted()) vehicles with a known outcome sold."
+    func shareReading(make: String?, against: Side) -> String {
+        if let gap = comparisonGap(make: make, against: against) { return gap }
+        return [.current, against].compactMap { key -> String? in
+            guard let t = total(key, make: make), let p = periods.first(where: { $0.key == key }) else { return nil }
+            let label = p.range(view)
+            if let bids = t.bids, let rate = t.perLot {
+                return "\(label) · \(rate.formatted(.number.precision(.fractionLength(2)))) bids per vehicle (\(bids.formatted()) bids on \(t.lots.formatted()) vehicles)"
             }
-            guard let priced = b.priced, priced > 0, let volume = b.volume else { return results }
-            let money = volume >= 1_000_000
-                ? "$" + (volume / 1_000_000).formatted(.number.precision(.fractionLength(1))) + "M"
-                : "$" + volume.formatted(.number.precision(.fractionLength(0)))
-            return results + " Winning bids totaled \(money) across \(priced.formatted()) \(priced == 1 ? "sale" : "sales") with confirmed USD amounts."
-        }
-        if a.logged == 0 || b.logged == 0 { return "Nuke is missing the bid history for this group in at least one weekend." }
-        guard let earlier = a.people, let later = b.people else { return nil }
-        if make == nil, let supply = Self.movement(a.changes?.lots), supply.hasPrefix("-"),
-           let bids = Self.movement(a.changes?.bids), bids.hasPrefix("-"),
-           let perLot = Self.movement(a.changes?.perLot), perLot.hasPrefix("+") {
-            let opening: String
-            if b.unidentified == 0, later > 1, let count = b.bids {
-                opening = "For Monday–Thursday closings, \(later.formatted()) accounts placed \(count.formatted()) bids in 48 hours. That’s "
-            } else {
-                opening = "For Monday–Thursday closings, there were "
-            }
-            let crowd = a.unidentified == 0 && b.unidentified == 0 && later < earlier ? "Fewer accounts bid. " : ""
-            return crowd + "Bids per vehicle rose \(perLot.dropFirst()) from the prior weekend. "
-                + opening + "\(bids.dropFirst()) fewer bids on \(supply.dropFirst()) fewer vehicles."
-        }
-        let accounts = a.unidentified == 0 && b.unidentified == 0
-            ? "Bidding accounts went from \(earlier.formatted()) to \(later.formatted())."
-            : "Nuke could identify \(earlier.formatted()) and \(later.formatted()) bidding accounts. Some posts were unlinked."
-        if make != nil, let n = b.bids, n > 0, n == a.bids, b.lots < a.lots {
-            return "Listings fell from \(a.lots.formatted()) to \(b.lots.formatted()). " + accounts
-        }
-        if make == nil, Self.boardChange(board)?.hasPrefix("-") == true,
-           let change = Self.movement(a.changes?.perLot), change != "0%" {
-            let verb = change.hasPrefix("-") ? "fell" : "rose"
-            return "Bids per vehicle \(verb) \(change.dropFirst()) for Monday–Thursday closings. " + accounts
-        }
-        return accounts
+            guard let sold = t.sold, let known = t.known, let share = t.sellThrough else { return nil }
+            return "\(label) · \(share.formatted(.number.precision(.fractionLength(1))))% sold (\(sold.formatted()) of \(known.formatted()) known results)"
+        }.joined(separator: "\n")
     }
 
     static var pacific: TimeZone { TimeZone(identifier: "America/Los_Angeles")! }
@@ -368,7 +367,7 @@ struct MarketWeekend: Decodable {
         }
     }
     // A selected auction travels with the issue. Opening a share does not depend on device time.
-    static func link(_ request: Request, make: String?, side: Side, event: UUID?, filter: Filter? = nil) -> URL? {
+    static func link(_ request: Request, make: String?, side: Side, event: UUID?, filter: Filter? = nil, hour: Int = 48) -> URL? {
         var link = URLComponents(string: "https://nuke.ag/")
         var query = [URLQueryItem(name: "tab", value: "market"), .init(name: "view", value: "weekend"),
                      .init(name: "week", value: request.p_sunday), .init(name: "measure", value: request.p_view.rawValue)]
@@ -376,13 +375,14 @@ struct MarketWeekend: Decodable {
         if let make { query.append(.init(name: "brand", value: make)) }
         if request.against == .year { query.append(.init(name: "compare", value: "year")) }
         if side != .current { query.append(.init(name: "side", value: side.rawValue)) }
+        if request.p_view == .bids && (0..<48).contains(hour) { query.append(.init(name: "hour", value: String(hour))) }
         if let filter { query.append(.init(name: "show", value: filter.rawValue)) }
         if let event { query.append(.init(name: "lot", value: event.uuidString.lowercased())) }
         link?.queryItems = query
         return link?.url
     }
     static func decode(_ data: Data, for request: Request) throws -> MarketWeekend {
-        let story = try JSONDecoder().decode(Self.self, from: data)
+        var story = try JSONDecoder().decode(Self.self, from: data)
         let sides = request.sides
         guard story.matches(request),
               story.lots.allSatisfy({ lot in
@@ -410,14 +410,48 @@ struct MarketWeekend: Decodable {
                   Set(totals.map(\.make)).count == totals.count else { throw URLError(.cannotParseResponse) }
             for total in totals {
                 let rows = total.make.map { makes[$0]?.map(\.1) ?? [] } ?? cars
-                guard total.matches(rows, view: story.view) else { throw URLError(.cannotParseResponse) }
+                guard total.matches(rows, view: story.view, cut: period.cut) else { throw URLError(.cannotParseResponse) }
             }
         }
         guard story.totals.allSatisfy({ sides.contains($0.key) }) else { throw URLError(.cannotParseResponse) }
+        // Validate the reader's original order first. Browse upcoming closings
+        // in order and completed ones most recent first, regardless of price.
+        if story.view == .bids {
+            story.lots.sort { $0.ends < $1.ends }
+        } else {
+            let localDay = formatter("yyyy-MM-dd")
+            let dated = story.lots.map { lot in
+                (lot, lot.closeDay ?? localDay.string(from: Date(timeIntervalSince1970: lot.ends)))
+            }
+            story.lots = dated.sorted { a,b in
+                if a.1 != b.1 { return a.1 > b.1 }
+                // Place date-only records after timed records on their actual day.
+                if a.0.closeDay != nil || b.0.closeDay != nil { return a.0.closeDay == nil }
+                return a.0.ends > b.0.ends
+            }.map(\.0)
+        }
         return story
     }
 
-    static func fetch(_ request: Request) async throws -> MarketWeekend {
+    // A cold history read can reach the statement limit. Retry this read-only
+    // request once, as on the web. Other cancellations use the same SQLSTATE.
+    @MainActor
+    static func fetch(_ request: Request, onRetry: () -> Void,
+                      read: (Request) async throws -> MarketWeekend = readOnce) async throws -> MarketWeekend {
+        try Task.checkCancellation()
+        do {
+            return try await read(request)
+        } catch let error as PostgrestError where error.code == "57014" &&
+                error.message.localizedCaseInsensitiveContains("statement timeout") {
+            try Task.checkCancellation()
+            onRetry()
+            try await Task.sleep(for: .milliseconds(500))
+            try Task.checkCancellation()
+            return try await read(request)
+        }
+    }
+
+    private static func readOnce(_ request: Request) async throws -> MarketWeekend {
         let response = try await SupabaseService.client.rpc("market_weekend_read", params: request).execute()
         ServerClock.observe(dateHeader: response.response.value(forHTTPHeaderField: "Date"))
         return try decode(response.data, for: request)
@@ -441,9 +475,27 @@ private extension MarketWeekend.Lot {
 
 private extension MarketWeekend.Total {
     /// Each figure must open exactly its own auction rows, including zeroes and unknowns.
-    func matches(_ rows: [MarketWeekend.Lot], view: MarketWeekend.Lens) -> Bool {
+    func matches(_ rows: [MarketWeekend.Lot], view: MarketWeekend.Lens, cut: TimeInterval) -> Bool {
         guard lots > 0, lots == rows.count else { return false }
         if view == .bids {
+            if let hours {
+                guard capture == .recorded, hours.count == 49, hours.first?.bids == 0,
+                      hours.last?.bids == bids, hours.last?.perLot == perLot else { return false }
+                // A plausible endpoint can still hide a point which opens the wrong bids.
+                var buckets = Array(repeating: 0, count: 49)
+                for row in rows {
+                    for t in row.ticks ?? [] {
+                        let h = Int(ceil((t - (cut - 172800)) / 3600))
+                        guard (1...48).contains(h) else { return false }
+                        buckets[h] += 1
+                    }
+                }
+                var seen = 0
+                for (i,point) in hours.enumerated() {
+                    seen += buckets[i]
+                    guard point.bids == seen, abs(point.perLot - Double(seen) / Double(lots)) <= 0.000001 else { return false }
+                }
+            } else if capture == .recorded { return false }
             guard let bids, let perLot, let people, let unidentified, unidentified >= 0,
                   let activeShare, let active, let logged, missing == lots - logged, quiet == logged - active,
                   abs(activeShare - 100 * Double(active) / Double(lots)) <= 0.00001,

@@ -28,6 +28,8 @@ const change = z.object({
 const baseTotal = z.object({ key: side, make: z.string().nullable(), lots: count.positive(), changes: change.nullable() });
 const bidTotal = baseTotal.extend({
   bids: count, perLot: z.number().nonnegative(), late: count, logged: count,
+  capture: z.enum(['recorded','missing','after_cutoff']).optional(),
+  hours: z.array(z.tuple([count, z.number().nonnegative()])).length(49).nullish(),
   active: count, people: count, unidentified: count, activeShare: z.number().min(0).max(100),
   quiet: count, missing: count, pairBids: count.nullable(),
 });
@@ -91,6 +93,21 @@ export function decodeWeekend(raw: unknown, sunday: string, view: Lens, source: 
     const cars = groups.get(k) ?? [];
     if (row.lots !== cars.length) fail();
     if ('bids' in row) {
+      const hours = row.hours;
+      if ((row.capture === 'recorded') !== !!hours) fail();
+      if (hours) {
+        const cut = periods.get(row.key)!.cut;
+        const buckets = Array<number>(49).fill(0);
+        for (const lot of cars) if ('ticks' in lot) {
+          for (const t of lot.ticks) buckets[Math.ceil((t - (cut - 172800)) / 3600)]++;
+        }
+        let seen = 0;
+        for (const [i,[n,r]] of hours.entries()) {
+          seen += buckets[i];
+          if (n !== seen || Math.abs(seen/row.lots-r) > 0.000001) fail();
+        }
+        if (hours[48][1] !== row.perLot) fail();
+      }
       if (row.missing !== row.lots-row.logged || row.quiet !== row.logged-row.active ||
           Math.abs(row.activeShare - 100*row.active/row.lots) > 0.00001 ||
           row.pairBids !== (cars.length < 2 ? null : cars.slice(0,2).reduce((n,l) => n + ('ticks' in l ? l.ticks.length : 0),0)) ||
@@ -111,6 +128,15 @@ export function decodeWeekend(raw: unknown, sunday: string, view: Lens, source: 
     groups.delete(k);
   }
   if (groups.size) fail();
+  // Preserve the reader order until all checks pass. The evidence follows
+  // closing time, with date-only sales last on their recorded calendar day.
+  if (read.view === 'bids') read.lots.sort((a,b) => a.ends-b.ends);
+  else {
+    const localDay = new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'});
+    const dayOf = new Map(read.lots.map(l => [l.event,l.closeDay ?? localDay.format(l.ends*1000)]));
+    read.lots.sort((a,b) => dayOf.get(b.event)!.localeCompare(dayOf.get(a.event)!) ||
+      Number(!!a.closeDay)-Number(!!b.closeDay) || b.ends-a.ends);
+  }
   return read;
 }
 
@@ -162,67 +188,50 @@ export function movement(value: number | null | undefined, points = false) {
   const sign = Number(magnitude) === 0 ? '' : value > 0 ? '+' : '-';
   return sign + magnitude + (points ? ' pts' : '%');
 }
-export function headline(a?: Total,b?: Total) {
-  if (!a || !b) return 'One side of this comparison is missing';
-  if ('sold' in a && 'sold' in b) {
-    if (a.sellThrough == null || b.sellThrough == null) return 'Reported sales';
-    if (b.sellThrough > a.sellThrough && b.sold < a.sold) return 'Fewer sold. A larger share found buyers.';
-    if (b.sellThrough < a.sellThrough && b.sold > a.sold) return 'More sold. A smaller share found buyers.';
-    return b.sellThrough > a.sellThrough ? 'A larger share sold.' : b.sellThrough < a.sellThrough ? 'A smaller share sold.' : 'The same share sold.';
-  }
-  if ('bids' in a && 'bids' in b) {
-    if (b.bids > 0 && b.bids === a.bids && b.lots < a.lots) {
-      const bids = number(b.bids) + (b.bids === 1 ? ' bid' : ' bids');
-      return b.make ? b.make + ' drew ' + bids + ' each weekend.' : bids + ' again, spread across fewer vehicles.';
-    }
-    if (b.lots < a.lots && b.perLot !== a.perLot) return b.perLot > a.perLot
-      ? 'Fewer vehicles. More bids per vehicle.' : 'Fewer vehicles and less bidding per vehicle.';
-    if (!a.unidentified && !b.unidentified && b.people !== a.people) return b.people > a.people ? 'More accounts joined the bidding.' : 'Fewer accounts placed bids.';
-  }
-  return 'Two weekends of bidding';
+// The venue and each selected group have independent capture limits.
+// Check both, including responses cached before the hourly series existed.
+export function capture(story: Story, row?: Total) {
+  if (story.view !== 'bids' || !row || !('bids' in row)) return 'missing';
+  const house = story.totals.find(t => !t.make && t.key === row.key);
+  if (!house?.bids || !row.logged) return 'missing';
+  if (house.bids === house.late || (row.bids && row.bids === row.late)) return 'after_cutoff';
+  return row.capture ?? 'recorded';
 }
 
-/** A short, dated entry into the figures. Different denominators stay explicit. */
-export function intro(story: Story, a?: Total, b?: Total): [string, string | null] {
-  const title = headline(a,b);
-  if (story.view === 'bids' && (!hasPosts(story,'current') || !hasPosts(story,'prior'))) {
-    return ['Bidding coverage is incomplete.', 'Nuke has no timed bid posts for at least one of these weekends. Demand is unknown.'];
-  }
-  if (!a || !b) return [title,null];
-  if ('sold' in a && 'sold' in b) {
-    if (!b.known) return [title, null];
-    const when = a.key === 'year' ? 'a year earlier' : 'the week before';
-    const results = a.known
-      ? number(b.sold) + ' of ' + number(b.known) + ' sold, compared with ' + number(a.sold) + ' of ' + number(a.known) + ' ' + when + '.'
-      : b.known === 1 ? (b.sold ? 'The one vehicle with a known outcome sold.' : 'The one vehicle with a known outcome missed reserve.')
-        : number(b.sold) + ' of ' + number(b.known) + ' vehicles with a known outcome sold.';
-    if (!b.priced || b.volume == null) return [title, results];
-    const money = b.volume >= 1_000_000 ? '$' + (b.volume/1_000_000).toFixed(1) + 'M' : usd(b.volume);
-    return [title, results + ' Winning bids totaled ' + money + ' across ' +
-      number(b.priced) + (b.priced === 1 ? ' sale' : ' sales') + ' with confirmed USD amounts.'];
-  }
-  if (!('bids' in a && 'bids' in b)) return [title,null];
-  if (!a.logged || !b.logged) return ['Bidding coverage is incomplete.', 'Nuke is missing the bid history for this group in at least one weekend.'];
-  const board = movement(story.board[2].change);
-  const scope = !b.make && board?.startsWith('-') ? 'Open lots fell ' + board.slice(1) + ' in two weeks.' : title;
-  const per = movement(a.changes?.perLot);
-  const traffic = per && per !== '0%' ? 'Bids per vehicle ' + (per.startsWith('-') ? 'fell ' : 'rose ') + per.slice(1) : '';
-  const accounts = a.unidentified || b.unidentified
-    ? 'Nuke could identify ' + number(a.people) + ' and ' + number(b.people) + ' bidding accounts. Some posts were unlinked.'
-    : 'Bidding accounts went from ' + number(a.people) + ' to ' + number(b.people) + '.';
-  const supply = movement(a.changes?.lots), bids = movement(a.changes?.bids);
-  if (!b.make && supply?.startsWith('-') && bids?.startsWith('-') && per?.startsWith('+')) {
-    const opening = !b.unidentified && b.people > 1
-      ? 'For Monday–Thursday closings, ' + number(b.people) + ' accounts placed ' + number(b.bids) + ' bids in 48 hours. That’s '
-      : 'For Monday–Thursday closings, there were ';
-    const crowd = !a.unidentified && !b.unidentified && b.people < a.people ? 'Fewer accounts bid. ' : '';
-    return [scope, crowd + traffic + ' from the prior weekend. ' + opening +
-      bids.slice(1) + ' fewer bids on ' + supply.slice(1) + ' fewer vehicles.'];
-  }
-  if (b.make && a.lots > b.lots && a.bids === b.bids && b.bids > 0) {
-    return [title, 'Listings fell from ' + number(a.lots) + ' to ' + number(b.lots) + '. ' + accounts];
-  }
-  return [scope, (traffic && scope !== title ? traffic + ' for Monday–Thursday closings. ' : '') + accounts];
+export function comparisonGap(story: Story, a?: Total, b?: Total) {
+  if (!a || !b) return 'Both periods need eligible auctions. Try another make or week.';
+  if ('sold' in a && 'sold' in b) return a.sellThrough == null || b.sellThrough == null ? 'A week has no recorded outcomes.' : null;
+  const statuses = [capture(story,a),capture(story,b)];
+  if (statuses.includes('after_cutoff')) return 'For at least one weekend, every recorded bid arrived after the cutoff. The count may still change.';
+  if (statuses.includes('missing')) return 'A weekend is missing timed bid records.';
+  return null;
+}
+
+export function rangeLabel(p: Period, lens: Lens) {
+  if (lens === 'sales') return periodLabel(p,lens);
+  const a = shift(p.first,-3), b = shift(p.first,-1);
+  return dateLabel(a) + '–' + (a.slice(0,7) === b.slice(0,7) ? Number(b.slice(-2)) : dateLabel(b));
+}
+
+export function throughHour(raw: string | null) {
+  return raw && /^(?:[0-9]|[1-3][0-9]|4[0-7])$/.test(raw) ? Number(raw) : 48;
+}
+
+export function through(lot: Lot, cut: number, hour: number): Lot {
+  if (!('ticks' in lot) || hour === 48) return lot;
+  return {...lot,ticks: lot.ticks.filter(t => t <= cut-(48-hour)*3600)};
+}
+
+export function shareReading(story: Story, a?: Total, b?: Total) {
+  const gap = comparisonGap(story,a,b);
+  if (gap || !a || !b) return gap ?? '';
+  return [b,a].map(t => {
+    const p = story.periods.find(item => item.key === t.key)!;
+    const label = rangeLabel(p,story.view);
+    if ('bids' in t) return label + ' · ' + t.perLot.toFixed(2) + ' bids per vehicle (' +
+      number(t.bids) + ' bids on ' + number(t.lots) + ' vehicles)';
+    return label + ' · ' + t.sellThrough!.toFixed(1) + '% sold (' + number(t.sold) + ' of ' + number(t.known) + ' known results)';
+  }).join('\n');
 }
 
 export function hasPosts(story: Story, side: Side) {
@@ -245,6 +254,7 @@ export function lotFilters(total: Total | undefined, hasWindow: boolean) {
       { id: 'missing', label: 'No log', count: total.missing },
     ] : []
     : [
+      { id: 'known', label: 'Known results', count: total.known },
       { id: 'sold', label: 'Sold', count: total.sold },
       { id: 'priced', label: 'USD confirmed', count: total.priced },
       { id: 'unsold', label: 'Missed reserve', count: total.unsold },
@@ -254,7 +264,10 @@ export function lotFilters(total: Total | undefined, hasWindow: boolean) {
 }
 export function inFilter(lot: Lot, filter: string | null) {
   if (!filter) return true;
-  if ('outcome' in lot) return filter === 'priced' ? lot.usd != null : lot.outcome === filter;
+  if ('outcome' in lot) {
+    if (filter === 'known') return lot.outcome === 'sold' || lot.outcome === 'unsold';
+    return filter === 'priced' ? lot.usd != null : lot.outcome === filter;
+  }
   if (filter === 'active') return lot.ticks.length > 0;
   return filter === 'missing' ? !lot.logged : filter === 'quiet' && lot.logged && !lot.ticks.length;
 }

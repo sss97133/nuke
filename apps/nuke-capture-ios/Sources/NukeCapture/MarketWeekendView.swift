@@ -7,9 +7,12 @@ struct MarketWeekendLink: View {
     var body: some View {
         NavigationLink(value: MarketWeekend.Request()) {
             HStack(spacing: NukeSpace.md) {
-                Image(systemName: "chart.bar.xaxis").font(.title2).foregroundStyle(.tint)
+                if let mark = VehicleFirstScreen.sourceMarkURL(label: MarketWeekend.House.bat.name) {
+                    NukeSourceLogo(url: mark, name: MarketWeekend.House.bat.name, height: 28, plainFallback: true, bare: true)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: NukeSpace.xs) {
-                    Text("Did the holiday bidders leave?").font(.headline)
+                    Text("Bidding and sales").font(.headline)
                     Text("Bring a Trailer · Christmas 2026").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -36,7 +39,8 @@ struct MarketWeekendView: View {
     @State private var inspect: Story.Measure?
     @State private var jump = 0
     @State private var preview: Story.Preview?
-    @State private var failed = false
+    @State private var failure: String?
+    @State private var retrying = false
     @State private var retry = 0
     @State private var make: String?
     private var against: Story.Side { request.against }
@@ -44,6 +48,9 @@ struct MarketWeekendView: View {
     @State private var selected: UUID?
     @State private var filter: Story.Filter?
     @State private var limit = 16
+    @State private var hour = 48
+    @State private var pickingMake = false
+    @State private var comparingCounts = false
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -56,23 +63,24 @@ struct MarketWeekendView: View {
 
     private var content: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: NukeSpace.lg) {
-                controls.id("weekend.controls")
+            LazyVStack(alignment: .leading, spacing: NukeSpace.sm) {
+                title.id("weekend.controls")
                 if let read, read.matches(request) {
-                    scope(read)
                     storyBody(read)
-                } else if failed {
+                } else if let failure {
                     previewBoard
+                    controls
                     ContentUnavailableView {
                         Label("Comparison unavailable", systemImage: "chart.bar")
                     } description: {
-                        Text("The weekend records didn’t load.")
+                        Text(failure)
                     } actions: {
                         Button("Try again") { retry += 1 }.buttonStyle(NukePrimaryButtonStyle())
                     }
                 } else {
                     previewBoard
-                    ProgressView("Reading the two weeks…")
+                    controls
+                    ProgressView(retrying ? "The request timed out. Trying once more…" : "Reading the two weeks…")
                         .frame(maxWidth: .infinity).padding(.vertical, NukeSpace.xxl)
                 }
             }
@@ -83,19 +91,10 @@ struct MarketWeekendView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Menu {
-                    Picker("Auction house", selection: $request.p_source) {
-                        ForEach(Story.House.allCases, id: \.self) { Text($0.name).tag($0) }
-                    }
-                } label: {
-                    HStack(spacing: NukeSpace.xs) {
-                        Text(request.p_source.name).font(.headline)
-                        Image(systemName: "chevron.down").font(.caption2)
-                    }.frame(minHeight: NukeSize.minTap)
-                }.accessibilityIdentifier("weekend.house")
+                calendar
             }
             ToolbarItem(placement: .topBarTrailing) {
-                if let url = Story.link(request, make: make, side: side, event: selected, filter: filter) {
+                if let url = Story.link(request, make: make, side: side, event: selected, filter: filter, hour: hour) {
                     let issuer = make.map { $0 + " · " + request.p_source.short } ?? request.p_source.name
                     let title = Text(issuer + " · " + Story.day(request.p_sunday, "MMM d, yyyy") + " · Nuke")
                     ShareLink(item: url, subject: title, message: shareMessage,
@@ -114,7 +113,8 @@ struct MarketWeekendView: View {
         .task(id: request.p_sunday + request.wireView + request.p_source.rawValue + String(retry)) {
             let query = request
             if read?.matches(query) == true { return }
-            failed = false
+            failure = nil
+            retrying = false
             // A quick round trip between Bidding and Sales needs no second full read.
             if let cached = previous, cached.matches(query), ServerClock.now().timeIntervalSince1970 - cached.asOf < 120 {
                 previous = read
@@ -122,12 +122,22 @@ struct MarketWeekendView: View {
                 return
             }
             do {
-                let fresh = try await Story.fetch(query)
+                let fresh = try await Story.fetch(query, onRetry: {
+                    if !Task.isCancelled && query == request { retrying = true }
+                })
                 guard !Task.isCancelled, query == request else { return }
                 previous = read
                 read = fresh
             } catch {
-                if !Task.isCancelled && query == request { failed = true }
+                if !Task.isCancelled && query == request {
+                    failure = ReadFailure.text(error, fallback: "The weekend records didn’t load.")
+                }
+            }
+        }
+        .sheet(isPresented: $pickingMake) {
+            if let read {
+                MakePickerSheet(selected: $make, makes: [], additionalMakes: Set(read.makes),
+                                showsCounts: false, title: "Auction makes")
             }
         }
         .onChange(of: request) { reset() }
@@ -147,14 +157,23 @@ struct MarketWeekendView: View {
 
     private var shareMessage: Text? {
         guard let read, read.matches(request) else { return nil }
+        if hour != 48, let point = read.total(side, make: make)?.hours?[hour],
+           let period = read.periods.first(where: { $0.key == side }) {
+            let time = Story.stamp(period.cut - Double(48-hour) * 3600)
+            if let selected, let lot = read.lots.first(where: { $0.id == selected && $0.key == side }) {
+                let bids = lot.timedBids(through: hour, cut: period.cut).count
+                let noun = bids == 1 ? "bid" : "bids"
+                return Text("\(lot.name) · Through \(time) Pacific · \(bids.formatted()) \(noun)")
+            }
+            return Text("Through \(time) Pacific · \(point.bids.formatted()) recorded bids")
+        }
         if let selected, let lot = read.lots.first(where: { $0.id == selected && $0.key == side }),
            let period = read.periods.first(where: { $0.key == side }) {
             let note = read.hasPosts(side) ? lot.reading : "No timed data this weekend"
-            return Text(lot.name + " · " + period.label(read.view) + " · " + note)
+            return Text(lot.name + " · " + period.range(read.view) + " · " + note)
         }
-        let title = read.headline(make: make, against: against)
-        let context = make.map { title.hasPrefix($0 + " ") ? "" : $0 + " · " } ?? ""
-        return Text(context + title + (read.summary(make: make, against: against).map { " " + $0 } ?? ""))
+        let context = make.map { $0 + " · " } ?? ""
+        return Text(context + read.shareReading(make: make, against: against))
     }
 
     @ViewBuilder private var previewBoard: some View {
@@ -163,7 +182,7 @@ struct MarketWeekendView: View {
         }
     }
 
-    private func reset() { choose(.current) }
+    private func reset() { choose(.current); comparingCounts = false }
 
     private func choose(_ period: Story.Side, _ metric: Story.Measure? = nil, subset: Story.Filter? = nil) {
         side = period
@@ -171,169 +190,244 @@ struct MarketWeekendView: View {
         filter = subset
         selected = nil
         limit = 16
+        hour = 48
     }
 
-    private var controls: some View {
-        VStack(spacing: NukeSpace.sm) {
-            HStack {
+    private var calendar: some View {
+        Menu {
+            Section(Story.day(request.p_sunday, "MMMM d, yyyy")) {
                 step(-1)
-                Spacer()
-                Menu {
-                    Button("Christmas 2026") { request.p_sunday = Story.christmas }
-                    Button("Latest weekend") { request.p_sunday = Story.latestSunday(ServerClock.now()) }
-                } label: {
-                    Label(Story.day(request.p_sunday, "MMM d, yyyy"), systemImage: "calendar")
-                        .font(.subheadline.weight(.semibold)).frame(minHeight: NukeSize.minTap)
-                }
-                Spacer()
                 step(1)
+                Button("Christmas 2026") { request.p_sunday = Story.christmas }
+                Button("Latest weekend") { request.p_sunday = Story.latestSunday(ServerClock.now()) }
             }
-            Picker("Compare", selection: $request.p_view) {
-                ForEach(Story.Lens.allCases, id: \.self) { Text($0.name).tag($0) }
+            Picker("Auction house", selection: $request.p_source) {
+                ForEach(Story.House.allCases, id: \.self) { Text($0.name).tag($0) }
             }
-            .pickerStyle(.segmented)
-            if request.p_view == .sales {
-                Picker("Compare sales with", selection: $request.reference) {
-                    Text("Prior week").tag(Story.Side.prior)
-                    Text("Year earlier").tag(Story.Side.year)
-                }.pickerStyle(.segmented)
-            }
+        } label: {
+            HStack(spacing: NukeSpace.sm) {
+                if let mark = VehicleFirstScreen.sourceMarkURL(label: request.p_source.name) {
+                    NukeSourceLogo(url: mark, name: request.p_source.name, height: 28, plainFallback: true, bare: true)
+                } else { Text(request.p_source.short) }
+                Text(Story.day(request.p_sunday, "MMM d, yyyy")).font(.subheadline.weight(.semibold))
+                Image(systemName: "chevron.down").font(.caption2)
+            }.frame(minHeight: NukeSize.minTap)
         }
+        .accessibilityLabel(request.p_source.name + " · " + Story.day(request.p_sunday, "MMM d, yyyy"))
+        .accessibilityHint("Choose a weekend or auction house")
+        .accessibilityIdentifier("weekend.house")
     }
 
     private func step(_ count: Int) -> some View {
         let next = Story.shift(request.p_sunday, weeks: count)
-        return Button {
+        return Button(count < 0 ? "Previous weekend" : "Next weekend") {
             if let next { request.p_sunday = next }
-        } label: {
-            Image(systemName: count < 0 ? "chevron.left" : "chevron.right")
-                .frame(width: NukeSize.minTap, height: NukeSize.minTap)
         }
         .disabled((next ?? "") < "2000-01-01" || (next ?? "") > Story.latestSunday(ServerClock.now()))
-        .accessibilityLabel(count < 0 ? "Previous weekend" : "Next weekend")
     }
 
-    private func scope(_ read: Story) -> some View {
-        let makes = read.makes
-        let featured = ["Ferrari", "Porsche"].filter(makes.contains)
-        let layout = type.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: NukeSpace.xs))
-            : AnyLayout(FlowLayout(spacing: NukeSpace.sm))
+    private var title: some View {
+        let layout = type >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading))
+            : AnyLayout(HStackLayout())
         return layout {
-            makeChoice(nil)
-            ForEach(featured, id: \.self) { brand in
-                makeChoice(brand)
-            }
-            Menu {
-                Picker("Make", selection: $make) {
-                    Text("All makes").tag(String?.none)
-                    ForEach(makes, id: \.self) { Text($0).tag(Optional($0)) }
+            Text(request.p_view == .bids ? "Bids per vehicle" : "Share sold")
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            if type < .xxLarge { Spacer(minLength: NukeSpace.sm) }
+            if let read, read.matches(request), !read.makes.isEmpty || make != nil {
+                Button { pickingMake = true } label: {
+                    HStack(spacing: NukeSpace.xs) {
+                        if let make { MakeIdentityView(make: make, height: 18) }
+                        else { Text("All makes") }
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }.font(.subheadline).frame(minHeight: NukeSize.minTap)
                 }
-            } label: {
-                Label(make.flatMap { featured.contains($0) ? nil : $0 } ?? "More", systemImage: "chevron.down")
-                    .font(.subheadline.weight(.semibold)).frame(minHeight: NukeSize.minTap)
+                .accessibilityLabel(make ?? "All makes")
+                .accessibilityIdentifier("weekend.make")
             }
-        }
+        }.frame(minHeight: NukeSize.minTap)
     }
 
-    private func makeChoice(_ choice: String?) -> some View {
-        Button {
-            make = choice
-        } label: {
-            Text(choice ?? "All makes")
-                .font(.subheadline.weight(choice == make ? .bold : .regular))
-                .frame(minHeight: NukeSize.minTap)
-                .padding(.horizontal, NukeSpace.sm)
-                .background(make == choice ? Color(.secondarySystemFill) : .clear, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(choice == make ? .isSelected : [])
-        .accessibilityIdentifier("weekend.make." + (choice ?? "all"))
-    }
-
-    private func leadChart(_ read: Story) -> some View {
-        let sales = read.view == .sales
-        let first = read.total(against, make: make)
-        let second = read.total(.current, make: make)
-        let difference = sales ? first?.changes?.sellThrough : first?.changes?.perLot
-        let scale = sales ? 100 : max(first?.perLot ?? 0, second?.perLot ?? 0)
-        return VStack(alignment: .leading, spacing: NukeSpace.xs) {
-            HStack {
-                Text(sales ? "Share sold" : "Bids per vehicle")
-                Spacer()
-                Text(Story.movement(difference, points: sales) ?? "—").monospacedDigit()
-            }.font(.subheadline.bold())
-            ForEach(read.periods.filter { $0.key == against || $0.key == .current }, id: \.key) { p in
-                let t = read.total(p.key, make: make)
-                let bids = read.hasPosts(p.key) && (t?.logged ?? 0) > 0 ? t?.perLot : nil
-                let n = sales ? t?.sellThrough : bids
-                Button { choose(p.key) } label: {
-                    // Keep the scale identical when one date also carries a year.
-                    VStack(spacing: NukeSpace.xs) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(p.label(read.view)).underline(side == p.key)
-                            Spacer()
-                            Text(n.map { $0.formatted(.number.precision(.fractionLength(sales ? 1 : 2))) + (sales ? "%" : "") } ?? "—")
-                                .monospacedDigit().fixedSize()
-                        }
-                        GeometryReader { box in
-                            if let n, scale > 0 {
-                                Rectangle().fill(p.key == .current ? Color.accentColor : Color.secondary)
-                                    .frame(width: box.size.width * min(1,n/scale))
-                            }
-                        }.frame(height: NukeSpace.sm).background(Color(.quaternarySystemFill))
+    private var controls: some View {
+        let layout = type.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading))
+            : AnyLayout(HStackLayout(spacing: NukeSpace.md))
+        return layout {
+            Picker("Measure", selection: $request.p_view) {
+                ForEach(Story.Lens.allCases, id: \.self) { Text($0.name).tag($0) }
+            }.pickerStyle(.segmented)
+            if request.p_view == .sales {
+                Menu {
+                    Picker("Compare with", selection: $request.reference) {
+                        Text("Prior week").tag(Story.Side.prior)
+                        Text("Year earlier").tag(Story.Side.year)
                     }
-                    .font(.subheadline).frame(minHeight: NukeSize.minTap).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(p.key == side ? .isSelected : [])
-                .accessibilityHint("Show this period’s auctions")
-                .accessibilityIdentifier("weekend.chart." + p.key.rawValue)
+                } label: {
+                    HStack(spacing: NukeSpace.xs) {
+                        Text(against == .year ? "Year earlier" : "Prior week")
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }.fixedSize(horizontal: true, vertical: false).font(.subheadline)
+                }.accessibilityIdentifier("weekend.compare")
             }
-            Text(sales ? read.saleBasis(make: make) + " Choose a date to see its auctions." :
-                "48 hours per weekend · Monday–Thursday closings. Choose a date to see its auctions.")
-                .font(.caption).foregroundStyle(.secondary)
+        }.frame(minHeight: NukeSize.minTap)
+    }
+
+    @ViewBuilder private func leadChart(_ read: Story) -> some View {
+        let a = read.total(against, make: make)
+        let b = read.total(.current, make: make)
+        if let gap = read.comparisonGap(make: make, against: against) {
+            Text("No comparison").font(.title2.bold())
+            Text(gap).font(.subheadline).foregroundStyle(.secondary)
+        } else if read.view == .bids, let a, let b, let first = a.hours, let second = b.hours,
+                  let prior = read.periods.first(where: { $0.key == against }),
+                  let current = read.periods.first(where: { $0.key == .current }) {
+            MarketWeekendPace(current: second, reference: first, currentLots: b.lots, referenceLots: a.lots,
+                              currentDate: current, referenceDate: prior, change: a.changes?.perLot, hour: $hour) { key, chosen in
+                choose(key)
+                hour = chosen
+                jump += 1
+            }
+            .onChange(of: hour) { _, h in
+                if h < 48 { inspect = nil; filter = nil; selected = nil; limit = 16 }
+            }
+        } else {
+            // A cached pre-series read still has the two endpoint rates.
+            let sales = read.view == .sales
+            let change = sales ? a?.changes?.sellThrough : a?.changes?.perLot
+            let value = sales ? b?.sellThrough : b?.perLot
+            let maxRate = max(a?.perLot ?? 0, b?.perLot ?? 0)
+            Button {
+                choose(.current, subset: b?.outcomeSubset)
+                jump += 1
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
+                    if let value {
+                        Text(value.formatted(.number.precision(.fractionLength(sales ? 1 : 2))) + (sales ? "%" : ""))
+                            .font(.largeTitle.bold().monospacedDigit())
+                    }
+                    if let delta = Story.movement(change, points: sales) {
+                        Text(delta).font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    }
+                }.frame(minHeight: NukeSize.minTap).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(sales ? "Show all known outcomes" : "Show eligible auctions")
+            .accessibilityIdentifier("weekend.result")
+            ForEach([Story.Side.current, against], id: \.self) { key in
+                if let p = read.periods.first(where: { $0.key == key }), let t = read.total(key, make: make),
+                   let amount = sales ? t.sellThrough : t.perLot {
+                    Button {
+                        choose(key, subset: t.outcomeSubset)
+                        jump += 1
+                    } label: {
+                        VStack(alignment: .leading, spacing: NukeSpace.sm) {
+                            let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) :
+                                AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+                            layout {
+                                Text(p.range(read.view))
+                                if type < .xxLarge { Spacer() }
+                                if let sold = t.sold, let known = t.known {
+                                    Text("\(sold.formatted()) of \(known.formatted())").foregroundStyle(.secondary)
+                                }
+                                Text(amount.formatted(.number.precision(.fractionLength(sales ? 1 : 2))) + (sales ? "%" : ""))
+                                    .fontWeight(.semibold)
+                            }.font(.subheadline.monospacedDigit())
+                            GeometryReader { box in
+                                if sales || maxRate > 0 {
+                                    Rectangle().fill(key == .current ? Color.accentColor : Color.secondary)
+                                        .frame(width: box.size.width * amount / (sales ? 100 : maxRate))
+                                }
+                            }.frame(height: NukeSpace.sm).background(Color(.quaternarySystemFill))
+                        }
+                        .frame(minHeight: NukeSize.minTap).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("weekend.sample." + key.rawValue)
+                }
+            }
+            if sales { Text(read.saleBasis(make: make)).font(.caption).foregroundStyle(.secondary) }
         }
+    }
+
+    private func countSummary(_ read: Story) -> String {
+        guard let current = read.total(.current, make: make),
+              read.comparisonGap(make: make, against: against) == nil else { return "Recorded counts" }
+        let changes = read.total(against, make: make)?.changes
+        if let bids = current.bids {
+            func delta(_ percent: Double?) -> String {
+                Story.movement(percent).map { " (\($0))" } ?? ""
+            }
+            return bids.formatted() + (bids == 1 ? " bid" : " bids") + delta(changes?.bids)
+                + " on " + current.lots.formatted() + (current.lots == 1 ? " vehicle" : " vehicles") + delta(changes?.lots)
+        }
+        if let amount = current.display(.volume, hasWindow: true), current.priced != nil, current.sold != nil {
+            return "\(amount) · USD confirmed for \(priced(current))"
+        }
+        if let n = current.sold { return "\(n.formatted()) sold · No confirmed USD prices" }
+        return "Recorded sales"
     }
 
     @ViewBuilder private func comparison(_ read: Story) -> some View {
-        let left = read.total(against, make: make)
-        let right = read.total(.current, make: make)
-        if let prior = read.periods.first(where: { $0.key == against }),
-           let current = read.periods.first(where: { $0.key == .current }) {
-            VStack(alignment: .leading, spacing: NukeSpace.md) {
-                if read.view == .bids {
-                    Text(make == nil ? "48 hours ending Sunday at 10:15 AM Pacific. Vehicles due to close Monday through Thursday." :
-                            "Both windows end Sunday at 10:15 AM Pacific.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                } else {
-                    Text("By recorded closing date. Later deals can count as sold.")
-                        .font(.subheadline).foregroundStyle(.secondary)
+        let prior = read.total(against, make: make)
+        let comparable = read.comparisonGap(make: make, against: against) == nil
+        let measures: [Story.Measure] = read.view == .sales ? [.lots, .sold, .volume] : [.lots, .bids, .accounts, .reach]
+        let wide = type >= .xxLarge
+        if let earlier = read.periods.first(where: { $0.key == against }),
+           let latest = read.periods.first(where: { $0.key == .current }) {
+            Grid(alignment: .trailing, horizontalSpacing: NukeSpace.sm, verticalSpacing: 0) {
+                if !wide {
+                    GridRow {
+                        Text(read.view == .bids ? "48 hours" : "Closings")
+                            .font(.caption).foregroundStyle(.secondary).gridCellAnchor(.leading)
+                        periodButton(latest, read.view)
+                        periodButton(earlier, read.view)
+                        Text("Change").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                HStack(spacing: NukeSpace.lg) {
-                    periodButton(prior, read.view)
-                    periodButton(current, read.view)
+                ForEach(measures, id: \.self) { metric in
+                    let delta = change(metric, prior?.changes, comparable: comparable)
+                    Divider().gridCellColumns(wide ? 2 : 4)
+                    if wide {
+                        GridRow {
+                            Text(metric.rawValue).font(.subheadline.bold()).gridCellAnchor(.leading)
+                            Text(delta ?? "").font(.subheadline.monospacedDigit())
+                        }.padding(.top, NukeSpace.sm)
+                        ForEach([latest,earlier], id: \.key) { p in
+                            GridRow {
+                                periodButton(p, read.view).gridCellAnchor(.leading)
+                                cell(read, metric, p)
+                            }
+                        }
+                    } else {
+                        GridRow {
+                            Text(metric.rawValue).font(.subheadline).gridCellAnchor(.leading)
+                            cell(read, metric, latest)
+                            cell(read, metric, earlier)
+                            Text(delta ?? "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    if inspect == metric, let t = read.total(side, make: make) {
+                        Button { jump += 1 } label: {
+                            HStack {
+                                Text(metric.explain(t)).font(.footnote).multilineTextAlignment(.leading)
+                                Spacer()
+                                Image(systemName: "arrow.down")
+                            }.padding(NukeSpace.sm).frame(minHeight: NukeSize.minTap)
+                                .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: NukeRadius.small))
+                        }.accessibilityIdentifier("weekend.jump")
+                            .gridCellColumns(wide ? 2 : 4)
+                    }
                 }
-                Text("Choose a value to see how it was counted and which auctions contributed.")
-                    .font(.caption).foregroundStyle(.secondary)
-                metric(.lots, left?.lots, right?.lots, left?.changes?.lots)
-                if read.view == .bids {
-                    let a = read.hasPosts(against) && (left?.logged ?? 0) > 0 ? left : nil
-                    let b = read.hasPosts(.current) && (right?.logged ?? 0) > 0 ? right : nil
-                    metric(.bids, a?.bids, b?.bids, a?.changes?.bids)
-                    metric(.accounts, a?.people, b?.people, a?.changes?.people)
-                    if make == nil { metric(.average, a?.perLot, b?.perLot, a?.changes?.perLot, precision: 2) }
-                    metric(.reach, a?.activeShare, b?.activeShare, a?.changes?.activeShare, precision: 1, unit: "%")
-                } else {
-                    metric(.sold, left?.sold, right?.sold, left?.changes?.sold)
-                    metric(.volume, left?.volume, right?.volume, left?.changes?.volume, unit: "$")
-                    Text("USD amounts confirmed for \(priced(left)) and \(priced(right)) sales, respectively.")
+            }
+            .frame(maxWidth: .infinity)
+            if read.view == .sales {
+                if let prior {
+                    Text("\(earlier.range(.sales)) · USD confirmed for \(priced(prior)).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if left == nil || right == nil {
-                    Text("A dash means no eligible records. Try another make or week.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+            } else {
+                Text("Only linked bidder accounts count.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -341,13 +435,12 @@ struct MarketWeekendView: View {
     private func periodButton(_ period: Story.Period, _ lens: Story.Lens) -> some View {
         Button {
             choose(period.key)
+            jump += 1
         } label: {
-            HStack {
-                Text(period.label(lens)).font(.subheadline.weight(.semibold))
-                if side == period.key { Image(systemName: "checkmark") }
-            }
-            .frame(maxWidth: .infinity, minHeight: NukeSize.minTap)
-            .background(side == period.key ? Color(.secondarySystemFill) : .clear, in: RoundedRectangle(cornerRadius: NukeRadius.small))
+            Text(period.range(lens)).font(.caption.weight(.semibold))
+                .foregroundStyle(side == period.key ? Color.accentColor : Color.secondary)
+                .frame(minWidth: NukeSize.minTap, minHeight: NukeSize.minTap, alignment: .trailing)
+                .multilineTextAlignment(.trailing)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(side == period.key ? .isSelected : [])
@@ -357,96 +450,67 @@ struct MarketWeekendView: View {
 
     private func priced(_ total: Story.Total?) -> String {
         guard let n = total?.priced, let sales = total?.sold else { return "—" }
-        return "\(n) of \(sales)"
+        return "\(n.formatted()) of \(sales.formatted())" + (sales == 1 ? " sale" : " sales")
     }
 
-    private func metric(_ measure: Story.Measure, _ a: Int?, _ b: Int?, _ movement: Double?) -> some View {
-        metric(measure, a.map(Double.init), b.map(Double.init), movement, precision: 0)
-    }
-
-    private func metric(_ measure: Story.Measure, _ a: Double?, _ b: Double?, _ movement: Double?, precision: Int = 0, unit: String = "") -> some View {
-        let maximum = max(a ?? 0, b ?? 0)
-        let scale = unit == "%" ? 100 : maximum
-        let delta = a == nil || b == nil ? nil : Story.movement(movement, points: unit == "%")
-        return VStack(alignment: .leading, spacing: NukeSpace.xs) {
-            HStack {
-                Text(measure.rawValue).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if let delta { Text(delta).font(.caption.bold().monospacedDigit()) }
-            }
-            let stack = measure == .volume && type >= .xxLarge
-            let layout = stack ? AnyLayout(VStackLayout(alignment: .leading, spacing: NukeSpace.md)) :
-                AnyLayout(HStackLayout(spacing: NukeSpace.lg))
-            layout {
-                ForEach([against, .current], id: \.self) { period in
-                    let value = period == .current ? b : a
-                    let active = inspect == measure && side == period
-                    let dated = read?.periods.first(where: { $0.key == period })?.label(request.p_view) ?? ""
-                    Button {
-                        guard let group = read?.total(period, make: make) else { return }
-                        if active { choose(period) }
-                        else { choose(period, measure, subset: measure.subset(of: group)) }
-                    } label: {
-                        VStack(alignment: .leading, spacing: NukeSpace.xs) {
-                            if stack { Text(dated).font(.caption).foregroundStyle(.secondary) }
-                            bar(value, scale: scale, precision: precision, unit: unit, fill: period == .current ? .accentColor : .secondary)
-                        }
-                        .frame(minHeight: NukeSize.minTap)
-                        .background(active ? Color(.secondarySystemFill) : .clear)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(value == nil)
-                    .accessibilityHint("Show \(dated) auctions for \(measure.rawValue)")
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                    .accessibilityIdentifier("weekend.value.\(measure.rawValue).\(period.rawValue)")
-                }
-            }
-            if inspect == measure, let group = read?.total(side, make: make),
-               let period = read?.periods.first(where: { $0.key == side }) {
-                VStack(alignment: .leading, spacing: NukeSpace.xs) {
-                    Text(period.label(request.p_view) + " · " + measure.explain(group)).font(.subheadline)
-                    Button { jump += 1 } label: {
-                        Label("See auctions", systemImage: "arrow.down").frame(minHeight: NukeSize.minTap)
-                    }
-                    .accessibilityIdentifier("weekend.jump")
-                }.padding(.horizontal, NukeSpace.sm).padding(.top, NukeSpace.sm)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: NukeRadius.small))
-            }
+    private func change(_ m: Story.Measure, _ c: Story.Changes?, comparable: Bool) -> String? {
+        guard let c else { return nil }
+        if m == .lots { return Story.movement(c.lots) }
+        guard comparable else { return nil }
+        switch m {
+        case .bids: return Story.movement(c.bids)
+        case .accounts: return Story.movement(c.people)
+        case .reach: return Story.movement(c.activeShare, points: true)
+        case .sold: return Story.movement(c.sold)
+        case .volume: return Story.movement(c.volume)
+        case .lots: return nil
         }
     }
 
-    private func bar(_ value: Double?, scale: Double, precision: Int, unit: String, fill: Color) -> some View {
-        let label = value.map { unit == "$" ? Story.cash($0) : $0.formatted(.number.precision(.fractionLength(precision))) + unit }
-        return VStack(alignment: .leading, spacing: NukeSpace.xs) {
-            Text(label ?? "—").font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-            GeometryReader { box in
-                if let value, scale > 0 {
-                    Rectangle().fill(fill).frame(width: box.size.width * min(1, value / scale))
-                }
-            }
-            .frame(height: NukeSpace.sm).background(Color(.quaternarySystemFill))
-        }.frame(maxWidth: .infinity, alignment: .leading)
+    private func cell(_ read: Story, _ metric: Story.Measure, _ period: Story.Period) -> some View {
+        let t = read.total(period.key, make: make)
+        let value = t?.display(metric, hasWindow: read.hasPosts(period.key))
+        let active = inspect == metric && side == period.key
+        return Button {
+            guard let t else { return }
+            if active { choose(period.key) }
+            else { choose(period.key, metric, subset: metric.subset(of: t)) }
+        } label: {
+            Text(value ?? "—").monospacedDigit().font(.subheadline.weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.78)
+                .frame(minWidth: NukeSize.minTap, maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .trailing)
+                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(value == nil)
+        .accessibilityLabel(metric.rawValue + " · " + period.range(read.view))
+        .accessibilityValue(value ?? "Unavailable")
+        .accessibilityHint("Show the evidence for this value")
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("weekend.value.\(metric.rawValue).\(period.key.rawValue)")
     }
 
     private func evidence(_ read: Story) -> some View {
         DisclosureGroup("How Nuke counted") {
             VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                Text("Public \(read.source.name) vehicles with a model year and a dated auction. Nuke excludes withdrawals, ambiguous listings and recognized parts, memorabilia and ticket lots. Coverage varies by week.")
-                Text("Nuke uses Pacific time for timed closes. At midnight UTC, Nuke keeps the recorded date unless the listing confirms a closing time.")
+                Text("Nuke records public \(read.source.name) vehicle auctions. The fraction of all auctions covered is unknown. These comparisons require a model year and a dated close. They exclude withdrawals, ambiguous listings, parts, memorabilia and ticket lots.")
                 if read.view == .bids {
-                    Text("The board counts all tracked lots, including non-vehicles. The bid comparison includes only vehicles already recorded when the 48 hours began, including those without a bid during that window.")
-                    Text("Nuke counts distinct bid posts by posting time. An account bidding on multiple vehicles counts once. Only linked accounts count. An account may represent more than one person.")
-                    if let left = read.total(against, make: make), let right = read.total(.current, make: make) {
-                        Text("Nuke found bid history around the cutoff for \(left.logged ?? 0) of \(left.lots) and \(right.logged ?? 0) of \(right.lots) vehicles. A log can include bids outside the 48 hours.")
-                        Text("\(left.late ?? 0) and \(right.late ?? 0) bids were recorded after the cutoff. Their posting times put them in the comparison.")
-                        if (left.unidentified ?? 0) + (right.unidentified ?? 0) > 0 {
-                            Text("Some bid posts have no linked account. Account counts are lower bounds.")
+                    Text("Open lots include everything on Nuke’s board. Bids per vehicle uses auctions already tracked on Friday, closing Monday–Thursday. Every eligible vehicle counts, even with no recorded bids.")
+                    Text("Nuke counts distinct bids by posting time. A log can include earlier bids. Linked accounts count once across vehicles. One account may represent several people.")
+                    ForEach([Story.Side.current, against], id: \.self) { key in
+                        if let row = read.total(key, make: make), let p = read.periods.first(where: { $0.key == key }) {
+                            let late = row.late ?? 0
+                            let noun = late == 1 ? "bid" : "bids"
+                            Text("\(p.range(.bids)) · Bid logs for \(row.logged ?? 0) of \(row.lots) vehicles. \(late) \(noun) reached Nuke after the cutoff.")
+                            if (row.unidentified ?? 0) > 0 {
+                                Text("Some posts have no linked account.")
+                            }
                         }
                     }
                 } else {
-                    Text("Share sold compares sales with sales plus confirmed reserve misses. Incomplete results stay unknown. Dollar totals use winning bids recorded in USD. Foreign and unconfirmed currencies are omitted. No fees or standing bids are added.")
+                    Text("The share sold uses sales and confirmed reserve misses. Unknown results stay out of both counts. Later deals can count as sold. Percentage point changes use the unrounded shares.")
+                    Text("A timed close uses Pacific time. Nuke keeps date-only records on their reported day. Sales totals include winning bids in confirmed USD. They exclude fees, standing bids and other currencies.")
                 }
                 Text("Nuke records read \(Story.stamp(read.asOf, "MMM d, yyyy h:mm a")) Pacific.")
             }.font(.footnote).foregroundStyle(.secondary)
@@ -458,109 +522,91 @@ struct MarketWeekendView: View {
     @ViewBuilder private func filters(_ total: Story.Total, _ hasWindow: Bool) -> some View {
         let options = total.filters(hasWindow: hasWindow)
         if !options.isEmpty {
-            if type.isAccessibilitySize {
-                VStack(alignment: .leading) { choices(total, options) }
-            } else {
-                FlowLayout(spacing: NukeSpace.xs) { choices(total, options) }
-            }
-        }
-    }
-
-    private func choices(_ total: Story.Total, _ options: [Story.Filter]) -> some View {
-        ForEach([Story.Filter?.none] + options.map(Optional.some), id: \.self) { choice in
-            let count = choice.map(total.count) ?? total.lots
-            Button { choose(side, subset: choice) } label: {
-                Text((choice?.title ?? "All") + " · " + count.formatted())
-                    .font(.subheadline.weight(choice == filter ? .bold : .regular))
-                    .frame(minHeight: NukeSize.minTap)
-                    .padding(.horizontal, NukeSpace.sm)
-                    .background(filter == choice ? Color(.secondarySystemFill) : .clear, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(choice == filter ? .isSelected : [])
-            .accessibilityIdentifier("weekend.filter." + (choice?.rawValue ?? "all"))
+            Menu {
+                ForEach([Story.Filter?.none] + options.map(Optional.some), id: \.self) { choice in
+                    let count = choice.map(total.count) ?? total.lots
+                    Button((choice?.title ?? "All") + " · " + count.formatted()) {
+                        choose(side, subset: choice)
+                    }.accessibilityIdentifier("weekend.filter." + (choice?.rawValue ?? "all"))
+                }
+            } label: {
+                HStack(spacing: NukeSpace.xs) {
+                    Text((filter?.title ?? "All") + " · " + (filter.map(total.count) ?? total.lots).formatted())
+                    Image(systemName: "chevron.down").font(.caption2)
+                }.font(.subheadline).frame(minHeight: NukeSize.minTap)
+            }.accessibilityIdentifier("weekend.filters")
         }
     }
 
     @ViewBuilder private func storyBody(_ read: Story) -> some View {
         if let period = read.periods.first(where: { $0.key == side }) {
             let rows = read.lots.filter { $0.key == side && (make == nil || $0.make == make) }
-            // A filtered list must still have a contributing row below its controls.
-            let pair = !type.isAccessibilitySize && rows.count >= 3 && rows.prefix(2).allSatisfy { $0.image != nil } &&
-                rows.prefix(3).allSatisfy { ($0.ticks?.count ?? 0) > 0 || $0.usd != nil }
-            VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                if let make, !["Ferrari","Porsche"].contains(make) { MakeIdentityView(make: make, height: 22) }
-                Text(read.headline(make: make, against: against))
-                    .font(.title.bold()).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                if let summary = read.summary(make: make, against: against) {
-                    Text(summary).font(.body).fixedSize(horizontal: false, vertical: true)
-                }
+            let shown = hour < 48
+                ? rows.filter { !$0.timedBids(through: hour, cut: period.cut).isEmpty }
+                : filter.map { rows.filter($0.includes) } ?? rows
+            leadChart(read)
+            if read.view == .bids && read.comparisonGap(make: make, against: against) == nil {
+                Text("Vehicles closing Monday–Thursday").font(.caption).foregroundStyle(.secondary)
             }
-            if read.view == .bids && make == nil {
-                WeekendBoard(board: read.board, house: read.source)
-            } else {
-                leadChart(read)
+            controls
+            if hour == 48 {
+                DisclosureGroup(isExpanded: $comparingCounts) {
+                    comparison(read)
+                } label: {
+                    Text(countSummary(read)).monospacedDigit().foregroundStyle(Color.primary)
+                        .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
+                }.font(.subheadline.weight(.medium))
             }
-            if pair {
-                VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                    Text((read.view == .bids ? "Most bids" : "Highest confirmed USD sales") + " · " + period.label(read.view))
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    HStack(alignment: .top, spacing: NukeSpace.md) {
-                        ForEach(rows.prefix(2)) { lot in
-                            auction(lot, period, tile: true)
-                        }
-                    }
-                    if let group = read.total(side, make: make), let bids = group.bids, let top = group.pairBids {
-                        Text("These two drew \(top.formatted()) of \(bids.formatted()) bids.")
-                            .font(.subheadline)
-                    }
-                }
-                if let lot = rows.prefix(2).first(where: { $0.id == selected }) { details(lot, period) }
+            if read.view == .bids && make == nil && read.board.contains(where: { $0.lots != nil }) {
                 Divider()
-            }
-            comparison(read)
-            if read.view == .bids, make == nil, read.hasPosts(.current), read.hasPosts(.prior) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Two weekends can’t establish a seasonal pattern. See how sales compared on the same dates last year.")
-                        .font(.subheadline)
-                    Button {
-                        request.p_view = .sales
-                        request.reference = .year
-                    } label: {
-                        HStack {
-                            Text("Compare sales a year apart")
-                            Image(systemName: "arrow.right")
+                DisclosureGroup {
+                    WeekendBoard(board: read.board, house: read.source, compact: true)
+                } label: {
+                    HStack {
+                        Text("Open lots · 2 weeks")
+                        Spacer()
+                        if let a = read.board.first?.lots, let b = read.board.last?.lots, type < .xxLarge {
+                            Text(a.formatted() + " → " + b.formatted()).foregroundStyle(.secondary).monospacedDigit()
                         }
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: NukeSize.minTap)
-                    }
-                    .accessibilityIdentifier("weekend.annual")
+                        Text(Story.boardChange(read.board) ?? "—").bold().monospacedDigit()
+                    }.foregroundStyle(Color.primary).frame(minHeight: NukeSize.minTap)
                 }
+                .font(.subheadline)
+                .accessibilityIdentifier("weekend.board")
             }
+            Divider()
             evidence(read)
-            let shown = filter.map { rows.filter($0.includes) } ?? rows
-            let skipPair = pair && shown.first?.id == rows.first?.id
-            VStack(alignment: .leading, spacing: NukeSpace.xs) {
-                Text("Auctions · " + period.label(read.view)).font(.headline)
-                if let totals = read.total(side, make: make) {
-                    if let active = totals.active {
-                        if read.hasPosts(side), (totals.logged ?? 0) > 0 {
-                            Text("\(active) of \(totals.lots) vehicles drew recorded bids. Each mark is one bid, from Friday to Sunday.")
-                        } else {
-                            Text("Nuke recorded no timed bids in this window. These are the eligible vehicles.")
-                        }
-                    } else if let sold = totals.sold, let misses = totals.unsold, let unknown = totals.unknown {
-                        Text("\(sold) sold · \(misses) unsold · \(unknown) unknown")
+            Divider()
+            let heading = (read.view == .bids ? "Bidding · " : "Closings · ") + period.range(read.view)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(heading).font(.headline).fixedSize()
+                    Spacer()
+                    if let total = read.total(side, make: make), hour == 48 {
+                        filters(total, read.hasPosts(side)).fixedSize()
                     }
-                    Text((skipPair ? "The first two are pictured above. " : "") + "Tap a vehicle for its record.")
-                        .foregroundStyle(.secondary)
-                } else { Text("No eligible auctions for this selection.") }
-            }.font(.footnote).id("weekend.auctions")
-            if let totals = read.total(side, make: make) { filters(totals, read.hasPosts(side)) }
-            ForEach(shown.prefix(limit).dropFirst(skipPair ? 2 : 0)) { lot in
+                }
+                VStack(alignment: .leading, spacing: NukeSpace.xs) {
+                    Text(heading).font(.headline)
+                    if let total = read.total(side, make: make), hour == 48 {
+                        filters(total, read.hasPosts(side))
+                    }
+                }
+            }.id("weekend.auctions")
+            if hour < 48, let point = read.total(side, make: make)?.hours?[hour] {
+                Text(point.bids.formatted() + (point.bids == 1 ? " bid through " : " bids through ")
+                     + Story.stamp(period.cut - Double(48-hour)*3600) + " Pacific")
+                    .font(.subheadline)
+                Button("All 48 hours") { hour = 48 }
+                    .frame(minHeight: NukeSize.minTap)
+            }
+            if shown.isEmpty {
+                Text(hour < 48 ? "No recorded bids by this hour." : "No eligible auctions for this selection.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(shown.prefix(limit)) { lot in
                 Divider()
-                auction(lot, period, tile: false)
+                auction(lot, period)
                 if selected == lot.id { details(lot, period) }
             }
             if limit < shown.count {
@@ -570,21 +616,19 @@ struct MarketWeekendView: View {
         }
     }
 
-    private func auction(_ lot: Story.Lot, _ period: Story.Period, tile: Bool) -> some View {
+    private func auction(_ lot: Story.Lot, _ period: Story.Period) -> some View {
         let hasWindow = read?.hasPosts(lot.key) == true
-        let reading = hasWindow ? lot.reading : "No timed data this weekend"
+        let ticks = lot.timedBids(through: hour, cut: period.cut)
+        let short = ticks.count.formatted() + (ticks.count == 1 ? " bid" : " bids") + " in \(hour)h"
+        let reading = hasWindow ? (hour < 48 ? short : lot.reading) : "No timed data this weekend"
         return Button {
-            if tile, let active = filter, !active.includes(lot) { filter = nil; inspect = nil }
             selected = selected == lot.id ? nil : lot.id
         } label: {
-            VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                NukeVehicleCard(size: tile ? .tile : .row,
-                                photoURL: NukeImage.thumb(lot.image, width: tile ? 600 : 240),
+            VStack(alignment: .leading, spacing: NukeSpace.xs) {
+                NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(lot.image, width: 240),
                                 name: lot.name, year: lot.year, make: lot.make, model: lot.model,
-                                detail: reading, vehicleId: lot.vehicle.uuidString, showsChevron: !tile)
-                if hasWindow, let ticks = lot.ticks {
-                    WeekendBidLine(ticks: ticks, cutoff: period.cut)
-                }
+                                detail: reading, vehicleId: lot.vehicle.uuidString, showsChevron: true)
+                if hasWindow && !ticks.isEmpty { WeekendBidLine(ticks: ticks, cutoff: period.cut) }
             }
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
@@ -596,10 +640,12 @@ struct MarketWeekendView: View {
 
     private func details(_ lot: Story.Lot, _ period: Story.Period) -> some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            Text(lot.name).font(.headline)
             Text("\(request.p_source.name) · \(lot.closingLabel)").foregroundStyle(.secondary)
-            if let ticks = lot.ticks {
-                RootedValueView(label: "Bidder accounts", value: read?.hasPosts(lot.key) == true && lot.logged == true ? lot.people?.formatted() ?? "—" : "—", status: .recorded)
+            if lot.ticks != nil {
+                let ticks = lot.timedBids(through: hour, cut: period.cut)
+                if hour == 48 {
+                    RootedValueView(label: "Bidder accounts", value: read?.hasPosts(lot.key) == true && lot.logged == true ? lot.people?.formatted() ?? "—" : "—", status: .recorded)
+                }
                 if let first = ticks.first, let last = ticks.last {
                     Text("First bid in window \(Story.stamp(first))." + (ticks.count > 1 ? " Last bid \(Story.stamp(last))." : ""))
                 } else {
@@ -608,7 +654,7 @@ struct MarketWeekendView: View {
                         Text("The next bid came \(Story.bidDelay(after - period.cut)) after the cutoff.")
                     }
                 }
-                if let late = lot.late, late > 0 { Text("Recorded after cutoff · \(late)") }
+                if hour == 48, let late = lot.late, late > 0 { Text("Recorded after cutoff · \(late)") }
             } else {
                 RootedValueView(label: "Reported outcome", value: lot.reading, status: .recorded)
             }
@@ -631,13 +677,14 @@ struct MarketWeekendView: View {
 private struct WeekendBoard: View {
     let board: [MarketWeekend.Board]
     let house: MarketWeekend.House
+    var compact = false
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            HStack {
+            if !compact { HStack {
                 Text("Open lots on Nuke’s \(house.short) board").font(.subheadline.weight(.semibold))
                 Spacer()
                 Text(MarketWeekend.boardChange(board) ?? "—").font(.title2.bold().monospacedDigit())
-            }
+            } }
             let peak = max(1, board.compactMap(\.lots).max() ?? 1)
             Grid(horizontalSpacing: NukeSpace.sm, verticalSpacing: NukeSpace.sm) {
                 ForEach(board, id: \.day) { point in

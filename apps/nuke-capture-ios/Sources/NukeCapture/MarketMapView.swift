@@ -2810,6 +2810,7 @@ struct MakePickerSheet: View {
     let makes: [ZIPActivityFold.Count]
     var additionalMakes = Set<String>()
     var showsCounts = true
+    var title = "Makes in this area"
     @State private var query = ""
 
     private struct Choice: Identifiable {
@@ -2858,7 +2859,7 @@ struct MakePickerSheet: View {
                 }
             }
             .searchable(text: $query, prompt: "Make")
-            .navigationTitle("Makes in this area")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
         }
     }
