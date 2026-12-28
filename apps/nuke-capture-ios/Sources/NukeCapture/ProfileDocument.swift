@@ -777,14 +777,17 @@ struct ProfileRead: Decodable {
     /// from a grouping rule must never be labelled a recorded fact.
     var recordedFacets: ProfileVehicleFacets {
         let source = masthead?.identity_source
-        func stripValue(_ dimensions: String...) -> String? {
-            guard let strip else { return nil }
-            return strip.facets.first(where: { dimensions.contains($0.dimension) })?.label
+        func first(_ candidates: String?...) -> String? {
+            candidates.lazy.compactMap(ProfileVehicleFacets.clean).first
         }
-        let series = facets?.series ?? source?.series_facet ?? stripValue("series", "series_facet") ?? source?.series
-        let trim = facets?.trim_facet ?? source?.trim_facet ?? stripValue("trim", "trim_facet") ?? source?.trim
-        let explicitBody = facets?.body_facet ?? source?.body_facet ?? stripValue("body_facet", "body_style_facet")
-        let body = explicitBody ?? stripValue("body_style") ?? source?.canonical_body_style ?? source?.body_style
+        func stripValue(_ dimensions: String...) -> String? {
+            strip?.facets.lazy.filter { dimensions.contains($0.dimension) }
+                .compactMap { ProfileVehicleFacets.clean($0.label) }.first
+        }
+        let series = first(facets?.series, source?.series_facet, stripValue("series", "series_facet"), source?.series)
+        let trim = first(facets?.trim_facet, source?.trim_facet, stripValue("trim", "trim_facet"), source?.trim)
+        let body = first(facets?.body_facet, source?.body_facet, stripValue("body_facet", "body_style_facet"),
+                         stripValue("body_style"), source?.canonical_body_style, source?.body_style)
         return ProfileVehicleFacets(series: series, trim_facet: trim, body_facet: body)
     }
 

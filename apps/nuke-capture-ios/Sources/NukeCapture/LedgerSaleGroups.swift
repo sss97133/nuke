@@ -16,16 +16,17 @@ struct LedgerSaleGroups {
     let nodes: [LedgerNode]
     let eligible: [Sale]
     private let byLabel: [String: [Sale]]
+    private let countsByYear: [String: [Int: Int]]
 
     init(scope: Scope, sales: [Sale]) {
         self.scope = scope
         var rows: [Sale] = []
         var buckets: [String: [Sale]] = [:]
         var classified: [String: String] = [:]
+        var years: [String: [Int: Int]] = [:]
         for sale in sales {
             if Task.isCancelled { break }
-            guard sale.usd >= FamilySalesData.priceFloor, let year = sale.year, (1886...2100).contains(year),
-                  FamilyEraCohort.matches(year: year, eraId: scope.era) else { continue }
+            guard sale.usd >= FamilySalesData.priceFloor, let year = sale.year, (1886...2100).contains(year) else { continue }
             let key = "\(year)|\(sale.model ?? "")"
             let name: String
             if let cached = classified[key] {
@@ -36,9 +37,12 @@ struct LedgerSaleGroups {
                 name = scope.axis.label(for: profile)
                 classified[key] = name
             }
+            years[name, default: [:]][year, default: 0] += 1
+            guard FamilyEraCohort.matches(year: year, eraId: scope.era) else { continue }
             rows.append(sale)
             buckets[name, default: []].append(sale)
         }
+        countsByYear = years
         eligible = rows
         byLabel = buckets
         nodes = Self.nodes(buckets)
@@ -48,6 +52,18 @@ struct LedgerSaleGroups {
         let rows = label.map { byLabel[$0] ?? [] } ?? eligible
         guard let year else { return rows }
         return rows.filter { $0.year == year }
+    }
+
+    /// The choices for leaving a decade come from all years in this
+    /// group. Their membership must be independent of the active decade.
+    func yearsBeforeEra(label: String?) -> [(year: Int, count: Int)] {
+        let counts: [Int: Int]
+        if let label {
+            counts = countsByYear[label] ?? [:]
+        } else {
+            counts = countsByYear.values.reduce(into: [:]) { $0.merge($1, uniquingKeysWith: +) }
+        }
+        return counts.map { ($0.key, $0.value) }.sorted { $0.year > $1.year }
     }
 
     func years(label: String?) -> [LedgerNode] {

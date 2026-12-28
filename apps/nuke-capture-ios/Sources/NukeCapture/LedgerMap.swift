@@ -2964,7 +2964,7 @@ struct LedgerMapView: View {
 
             // 3. Generation / Era cohort pills when inside a family or model
             let eras = availableEras
-            if selectedMake != nil, (selectedFamilyName != nil || selectedModel != nil), !eras.isEmpty {
+            if selectedMake != nil, (selectedFamilyName != nil || selectedModel != nil), !eras.isEmpty || selectedEra != nil {
                 pillRow(title: "ERAS") {
                     pillButton("All Eras", active: selectedEra == nil && selectedYear == nil) {
                         selectedEra = nil
@@ -3009,6 +3009,7 @@ struct LedgerMapView: View {
     }
 
     private var availableYearNodesWithoutEra: [(year: Int, count: Int)] {
+        if let groups = currentGroups { return groups.yearsBeforeEra(label: selectedFacetLabel) }
         if !yearNodesCache.isEmpty {
             return yearNodesCache.compactMap { n in
                 guard let y = Int(n.name), y >= 1886, y <= 2100 else { return nil }

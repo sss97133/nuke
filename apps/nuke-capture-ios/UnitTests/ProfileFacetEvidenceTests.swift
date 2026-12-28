@@ -92,3 +92,40 @@ extension ProfileFacetEvidenceTests {
         XCTAssertEqual(LedgerSaleGroups(scope: era, sales: all).eligible, [first, second])
     }
 }
+
+extension ProfileFacetEvidenceTests {
+    func testBlankCandidatesCannotHideRecordedValues() throws {
+        let data = Data(#"""
+        {"viewer":"anon","vehicle_id":"test","read_at":"2026-12-28T13:29:00Z","sections":[
+          {"kind":"masthead","make":"Oldsmobile","model":"Bravada",
+           "identity_source":{"series_facet":" ","series":"Bravada","trim_facet":"","trim":"A",
+                              "body_facet":"  ","canonical_body_style":""}},
+          {"kind":"strip","coverage":{"n":1,"of":2,"grain":"facts","as_of":"2026-12-28T13:29:00Z"},
+           "facets":[{"dimension":"body_facet","label":" ","member":{
+             "value":" ","source":{"kind":"legacy","label":"vehicle record"},"trust":0.3}},
+            {"dimension":"body_style","label":"SUV","member":{
+             "value":"SUV","source":{"kind":"legacy","label":"vehicle record"},"trust":0.3}}]}
+        ]}
+        """#.utf8)
+        let read = try JSONDecoder().decode(ProfileRead.self, from: data)
+        XCTAssertEqual(read.recordedFacets, ProfileVehicleFacets(series: "Bravada", trim_facet: "A", body_facet: "SUV"))
+    }
+
+    func testSelectedDecadeKeepsTheOtherDecadesReachable() {
+        let years = [1987, 1988, 1989, 1991, 1992, 1993, 1993]
+        let sales = years.map { year in
+            FamilySalesData.Sale(vehicle_id: UUID().uuidString, sale_date: "2026-01-03", usd: 1_000,
+                                  source: nil, year: year, model: "900 Convertible",
+                                  day: Date(timeIntervalSince1970: 0), trimBadge: nil, subModel: nil)
+        }
+        let scope = LedgerSaleGroups.Scope(make: "Saab", familyKey: "900", family: "900", axis: .body, era: "1980-1989")
+        let groups = LedgerSaleGroups(scope: scope, sales: sales)
+        let category = "Convertible / Roadster"
+        XCTAssertEqual(groups.sales(label: category).count, 3)
+        let options = groups.yearsBeforeEra(label: category)
+        XCTAssertEqual(options.first?.count, 2)
+        XCTAssertEqual(groups.yearsBeforeEra(label: nil).map(\.year), options.map(\.year))
+        let decades = FamilyEraCohort.cohorts(brand: "Saab", familyName: "900", years: options.map(\.year))
+        XCTAssertEqual(decades.map(\.id), ["1980-1989", "1990-1999"])
+    }
+}
