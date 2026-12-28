@@ -107,6 +107,14 @@ final class NavigationUITests: XCTestCase {
         photos.tap()
         XCTAssertTrue(app.buttons[status == "full" ? "photos.all" : "photos.access"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(app.buttons["photos.albums"].exists, status == "full")
+        if status == "full" {
+            app.buttons["photos.albums"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["Albums"].waitForExistence(timeout: 10), app.debugDescription)
+            let details = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Reading details")).firstMatch
+            XCTAssertTrue(details.waitForExistence(timeout: 10), app.debugDescription)
+            app.navigationBars["Albums"].buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(app.tabBars.buttons["Garage"].firstMatch.waitForExistence(timeout: 8))
+        }
         app.tabBars.buttons["Garage"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["1973 Fixture Coupe"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
@@ -616,7 +624,7 @@ final class NavigationUITests: XCTestCase {
         app.launch()
         let input = app.textFields["welcome.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 12), app.debugDescription)
-        XCTAssertTrue(app.buttons["welcome.lookAround"].exists)
+        XCTAssertEqual(app.buttons["welcome.lookAround"].label, "View market")
         XCTAssertTrue(app.buttons["welcome.email"].exists)
         XCTAssertTrue(app.buttons["welcome.apple"].exists || app.buttons["Sign in with Apple"].exists)
         XCTAssertFalse(app.buttons["welcome.next"].exists, "no carousel")

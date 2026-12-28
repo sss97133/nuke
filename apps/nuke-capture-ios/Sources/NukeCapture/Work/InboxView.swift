@@ -258,6 +258,10 @@ struct ReviewList: View {
                 } footer: {
                     Text("Requested from your photos. You can also review days across your vehicles.")
                 }
+            } else {
+                // Pending job signatures and days across the garage come from
+                // different readers. The latter also contains deferred days.
+                Section { daysLink }
             }
             if review.available < review.total || queue.unreadableItems > 0 || review.moved > 0 {
                 Section {

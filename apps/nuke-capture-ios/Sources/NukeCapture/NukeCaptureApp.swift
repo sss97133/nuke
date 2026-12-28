@@ -9,12 +9,9 @@
 //      so foreground + periodic background refresh is the heartbeat. The
 //      common path is the honest one: the owner takes photos at the shop,
 //      opens the app (or iOS wakes it within hours), photos upload.
-//   4. Route: signed out on a fresh install → WelcomeView (once; its "Look around
-//      first" flips exploreMode), signed out otherwise → SignInView (the
-//      constellation; its "Look around first" path flips exploreMode),
-//      exploring → MainTabView (read-only Map + profile search), signed in + ignition pending → IgnitionView (first-run
-//      full-library scan), signed in + ignition complete → MainTabView
-//      (MAP · PROFILE · TODAY).
+//   4. On first launch the welcome presents one search and a public market entry.
+//      Visitors get Market and Cars. Account setup and the sharing choice precede
+//      the three additional signed-in destinations.
 
 import Photos
 import SwiftUI
@@ -386,18 +383,14 @@ struct NukeCaptureApp: App {
                     } else if ignitionComplete {
                         MainTabView()
                     } else if ignition.phase == .denied {
-                        // Photos denied is NOT a dead end: capture is one
-                        // grant, not the app. The world (Map + Profile)
-                        // stays; Today stays hidden (no grant); Photos·Off
-                        // + Settings live in the Account sheet. Granting in
-                        // Settings re-arms ignition (scenePhase below).
+                        // Denial still leaves all five tabs available. Photos explains
+                        // the current scope and permits review of Nuke records.
                         MainTabView()
                     } else {
                         IgnitionView()
                     }
                 } else if exploreMode {
-                    // Explore: the populated world, read-only. No Today tab
-                    // (no grant), Sign In one tap away in Profile.
+                    // Visitors can sign in from the Market profile button.
                     MainTabView()
                 } else if WelcomeGate.shouldShow(seen: welcomeSeen, signedIn: false, exploring: false, skip: Self.skipsWelcome) {
                     // Fresh install: say what the app is before asking for anything.

@@ -438,8 +438,9 @@ struct LibraryAlbumsView: View {
                         prompt: "Album, folder or car")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-            .task { await store.refreshAlbums(); await reloadEvidence(); await ingest.syncNativeAlbums() }
-            .refreshable { await store.refreshAlbums(force: true); await reloadEvidence(); await ingest.syncNativeAlbums() }
+            // Browsing, searching and refreshing the local catalog never initiate an upload.
+            .task { await store.refreshAlbums(); await reloadEvidence() }
+            .refreshable { await store.refreshAlbums(force: true); await reloadEvidence() }
             .onChange(of: ingest.running) { _, running in if !running { Task { await reloadEvidence() } } }
         }
     }
@@ -484,8 +485,8 @@ struct LibraryAlbumsView: View {
                     } label: { Text("Unread source photos") }
                 }
                 if store.albumCatalog?.accessScope == "full" || store.albumCatalog?.accessScope == "limited" {
-                    Button("Analyze library") {
-                        Task { await ingest.runAlbumReview(); await ingest.syncNativeAlbums(); await reloadEvidence() }
+                    Button("Analyze on this device") {
+                        Task { await ingest.runAlbumReview(); await reloadEvidence() }
                     }.disabled(ingest.running)
                     if ingest.running { ProgressView("\(ingest.albumReviewDone) photos read this pass") }
                     if let summary = ingest.albumReviewSummary { Text(summary).font(.caption).foregroundStyle(.secondary) }

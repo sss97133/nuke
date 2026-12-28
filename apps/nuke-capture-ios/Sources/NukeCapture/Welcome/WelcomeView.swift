@@ -3,7 +3,7 @@
 //
 // Behind it is a real lot from the same public reads Explore uses (WelcomePhotos), with its own record on glass:
 // source mark, clock, title, bid. The input takes a listing link or a VIN through the search door the web uses
-// (universal-search detects both) and opens that car's page. Below: Sign in with Apple, Look around (Explore
+// (universal-search detects both) and opens that car's page. Below: Sign in with Apple, View market (browse
 // signed out) and email. No marketing copy, no scrim: Apple's glass carries the text over the photo.
 
 import AuthenticationServices
@@ -234,7 +234,7 @@ struct WelcomeView: View {
                     welcomeSeen = true
                     exploreMode = true
                 } label: {
-                    Text("Look around")
+                    Text("View market")
                         .font(.headline)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 18)

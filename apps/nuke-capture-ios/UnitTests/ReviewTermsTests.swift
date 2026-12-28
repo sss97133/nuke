@@ -14,6 +14,7 @@ final class ReviewTermsTests: XCTestCase {
         XCTAssertEqual(contents.countLabel, "2 items")
         XCTAssertEqual(contents.moved, 1)
         XCTAssertEqual(contents.decisions.map(\.kind), ["quote_to_accept", "offer_to_accept"])
+        XCTAssertEqual(contents.decisions.map(\.reviewTitle), ["Review quote", "Review offer"])
         XCTAssertEqual(contents.first?.reviewDate, "Oct 19, 2026")
         XCTAssertEqual(contents.first?.contextSummary, "Version 2")
         XCTAssertEqual(contents.decisions.last?.contextSummary, "Spot blend on the driver door")

@@ -82,6 +82,8 @@ struct MainTabView: View {
             #if DEBUG
             if FixtureBackend.isActive { return }   // UI tests run on a fake host; no Realtime there
             #endif
+            // Resume this account's previously scanned pages even if the scanner stays closed.
+            PaperworkQueue.shared.kick()
             WorkLiveActivityController.shared.attach(store: ingest)
             await ingest.run(userId: uid)
         }

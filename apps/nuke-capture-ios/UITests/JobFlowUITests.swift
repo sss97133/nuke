@@ -441,6 +441,7 @@ extension JobFlowUITests {
         let review = app.buttons["inbox.review"].firstMatch
         XCTAssertTrue(review.waitForExistence(timeout: 10), app.debugDescription)
         review.tap()
+        XCTAssertTrue(app.buttons["review.days"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         let row = app.buttons["work.review." + kind + ref].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.tap()

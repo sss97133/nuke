@@ -8,7 +8,7 @@
 //                            configured; disabled placeholders risk a 2.1
 //                            App Review rejection)
 //   Continue with email     (same account as nuke.ag)
-//   Look around first       (no auth — read-only Map + profile search;
+//   View market             (no auth — Market and Cars;
 //                            not-signing-in is not a dead end)
 //
 // SIWA nonce dance: a fresh random nonce is SHA-256-hashed into the Apple
@@ -97,7 +97,7 @@ struct SignInView: View {
                         .multilineTextAlignment(.center)
                 }
 
-                Button(onBrowse == nil ? "Look around first" : "Back to vehicle") {
+                Button(onBrowse == nil ? "View market" : "Back to vehicle") {
                     if let onBrowse { onBrowse() } else { exploreMode = true }
                 }
                 .font(.body)

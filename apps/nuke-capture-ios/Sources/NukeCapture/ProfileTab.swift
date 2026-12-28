@@ -580,7 +580,7 @@ struct ProfileView: View {
         async let producerRead: Void = loadProducer()
         async let affiliationsRead: Void = loadAffiliations()
         async let agentsRead: Void = loadAgents()
-        async let photoRead: Void = runPhotoPipeline()
+        async let photoRead: Void = loadPhotoCatalog()
         async let recentRead: Void = loadRecentPhotos()
         async let liveRead: Void = loadLiveListings()
         _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, agentsRead, photoRead, recentRead, liveRead)
@@ -626,21 +626,13 @@ struct ProfileView: View {
         }
     }
 
-    /// Catalog refresh → ONE evidence load → optional on-device review → native album sync.
-    /// Review completion reloads evidence through `onChange(libraryIngest.running)`; the album
-    /// sync reloads only when it reports a change.
-    private func runPhotoPipeline() async {
+    /// Opening a profile or its settings only consults the on-device catalog.
+    /// The app's ingestion tasks own automatic review and sharing.
+    private func loadPhotoCatalog() async {
         guard isOwn else { return }
         await LibraryStore.shared.ensureAlbumCatalog()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, isOwn else { return }
         await loadPhotoEvidence()
-        // OCR over originals: on a charger at a nominal temperature only (LibraryIngest).
-        if LibraryIngest.mayReviewInForeground {
-            await libraryIngest.runAlbumReview(budget: 24)
-        }
-        let before = libraryIngest.albumSyncSummary
-        await libraryIngest.syncNativeAlbums()
-        if libraryIngest.albumSyncSummary != before { await loadPhotoEvidence() }
     }
 
     private var ingestionSnapshot: IngestionSnapshot {
