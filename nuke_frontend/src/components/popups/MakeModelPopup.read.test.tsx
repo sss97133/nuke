@@ -85,7 +85,7 @@ describe.each(owners)('$name current RPC presentation', owner => {
   });
   it('preserves successful retained counts and applicable recorded year range', async () => {
     await draw(owner); await settle({ ...emptyFor(owner), total: 12, for_sale: 3, ...(owner.name === 'Model' ? { year_range: { min: 1990, max: 2000 } } : {}) });
-    expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES12FOR SALE NOW3TAB' : 'TOTAL12FOR SALE NOW3YEARS1990–2000TAB');
+    expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES12FOR SALE3TAB' : 'TOTAL12FOR SALE NOW3YEARS1990–2000TAB');
     expect(reads).toHaveLength(1); rpc(owner);
   });
   it('preserves close-before-rejected-transport cancellation', async () => {
@@ -109,25 +109,25 @@ it('preserves make model/source filtering, bar values and captured popup/tab act
   await click(host.querySelector('[role="button"]')!); [element, title, width] = fixture.openPopup.mock.calls[1];
   expect(element.type).toBe(SourcePopup); expect(element.props).toEqual({ source: 'bat' }); expect([title, width]).toEqual(['BAT', 420]);
   await draw(owner, ' seD '); expect(text()).toBe('TOTAL VEHICLES10MODELSSedan3TAB');
-  await click(host.querySelector('button')!); expect(window.open).toHaveBeenCalledWith(`/?makes=${encodeURIComponent(make)}`, '_blank');
+  await click(host.querySelector('button')!); expect(window.open).toHaveBeenCalledWith(`/?tab=feed&make=${encodeURIComponent(make)}`, '_blank');
   expect(reads).toHaveLength(1); rpc(owner);
 });
 it('preserves make live/recent images, prices, dates and the selected-vehicle followup', async () => {
   const owner = owners[0], date = '2026-09-13T12:00:00Z'; await draw(owner); await settle({ ...emptyMake, total: 2, for_sale: 1,
     live_now: [{ id: 'make-live', year: 2000, model, price: 12500, thumbnail: 'https://images.test/make.jpg', source: 'bat' }],
     recent_sales: [{ id: 'make-sold', year: 1990, model: 'Sedan', sale_price: 24000, sale_date: date, thumbnail: null, mileage: 10, nuke_estimate: 25000, heat_score: 1 }] });
-  expect(text()).toBe(`TOTAL VEHICLES2FOR SALE NOW1LIVE NOWBAT2000 ${model}$13KSOLD LAST 90 DAYS1990 Sedan$24K${new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}TAB`);
+  expect(text()).toBe(`TOTAL VEHICLES2FOR SALE1LIVE NOWBAT2000 ${model}$13KSOLD LAST 90 DAYS1990 Sedan$24K${new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}TAB`);
   expect([...host.querySelectorAll('img')].map(node => node.getAttribute('src'))).toEqual(['https://images.test/make.jpg']);
   await vehicleFollowup(owner, `2000 ${model}`, 'make-live');
 });
 it('preserves the make price-topology threshold and existing canvas element', async () => {
   const owner = owners[0]; await draw(owner); await settle({ ...emptyMake, price_scatter: Array.from({ length: 5 }, (_, i) => ({ y: 1990 + i, p: 10000 + i * 1000 })) });
-  expect(text()).toBe('TOTAL VEHICLES0PRICE TOPOLOGYTAB'); expect(host.querySelectorAll('canvas')).toHaveLength(1); expect(reads).toHaveLength(1); rpc(owner);
+  expect(text()).toBe('TOTAL VEHICLES0Sale price sample · 5 pointsTAB'); expect(host.querySelectorAll('canvas')).toHaveLength(1); expect(reads).toHaveLength(1); rpc(owner);
 });
 it('preserves model local filtering, persistent source facets and captured tab URL', async () => {
   const owner = owners[1]; await draw(owner); await settle({ ...emptyModel, total: 2, recent_sales: [], live_now: [], sources: [{ label: 'bat', cnt: 2 }] });
   await draw(owner, 'unmatched'); expect(text()).toBe('TOTAL2SOURCESbat2TAB');
-  await click(host.querySelector('button')!); expect(window.open).toHaveBeenCalledWith(`/?makes=${encodeURIComponent(make)}&models=${encodeURIComponent(model)}`, '_blank');
+  await click(host.querySelector('button')!); expect(window.open).toHaveBeenCalledWith(`/?tab=feed&make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}`, '_blank');
   expect(reads).toHaveLength(1); rpc(owner);
 });
 it('preserves model live/recent rows, prices, clocks, mileage, estimate and vehicle followup', async () => {
@@ -140,5 +140,31 @@ it('preserves model live/recent rows, prices, clocks, mileage, estimate and vehi
 });
 it('preserves model price-topology threshold, year range and existing canvas element', async () => {
   const owner = owners[1]; await draw(owner); await settle({ ...emptyModel, year_range: { min: 1990, max: 1994 }, price_scatter: Array.from({ length: 5 }, (_, i) => ({ y: 1990 + i, p: 10000 + i * 1000 })) });
-  expect(text()).toBe('TOTAL0YEARS1990–1994PRICE TOPOLOGYTAB'); expect(host.querySelectorAll('canvas')).toHaveLength(1); expect(reads).toHaveLength(1); rpc(owner);
+  expect(text()).toBe('TOTAL0YEARS1990–1994Sale price sample · 5 pointsTAB'); expect(host.querySelectorAll('canvas')).toHaveLength(1); expect(reads).toHaveLength(1); rpc(owner);
+});
+
+it('counts all eligible vehicles even when several share a year and amount', async () => {
+  const owner = owners[1];
+  await draw(owner);
+  const points = Array.from({ length: 252 }, (_, i) => ({ y: 1985 + (i % 20), p: 8000 + i * 5, n: i < 29 ? 2 : 1 }));
+  await settle({ ...emptyModel, total: 1948, price_scatter: points });
+  expect(text()).toContain('Recorded sale prices · 281 of 1,948 vehicles');
+  expect(host.querySelector('canvas')?.getAttribute('aria-label')).toBe('Recorded sale prices · 281 of 1,948 vehicles');
+  expect(reads).toHaveLength(1);
+});
+it('does not extrapolate a partially counted set or show a null year range', async () => {
+  const owner = owners[1]; await draw(owner);
+  const points = Array.from({ length: 100 }, (_, i) => ({ y: 1990 + i % 20, p: 7000 + i, n: i ? 3 : undefined }));
+  await settle({ ...emptyModel, total: 525, year_range: { min: null, max: null }, price_scatter: points });
+  expect(text()).toContain('Sale price sample · 100 points');
+  expect(text()).not.toMatch(/YEARS|Recorded sale prices/);
+});
+
+it('dates the stored make counts without adding a second popup request', async () => {
+  const owner = owners[0];
+  await draw(owner);
+  await settle({ ...emptyMake, total: 163947, for_sale: 23113, counted_at: '2026-12-22T20:17:00.656842+00:00' });
+  expect(text()).toContain('163,947FOR SALE23,113Counts as of 2026-12-22 20:17 UTC');
+  expect(reads).toHaveLength(1);
+  rpc(owner);
 });
