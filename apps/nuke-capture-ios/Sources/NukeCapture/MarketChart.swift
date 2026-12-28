@@ -334,7 +334,7 @@ private struct MarketTrace: View, Equatable {
 
 /// Decide the direction before recognizing the touch. Reacting to the horizontal part of
 /// a SwiftUI drag after it has started can leave the enclosing vertical scroll view stuck.
-private struct MarketScrub: UIGestureRecognizerRepresentable {
+struct MarketScrub: UIGestureRecognizerRepresentable {
     let move: (CGFloat) -> Void
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {

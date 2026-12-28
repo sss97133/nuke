@@ -115,4 +115,32 @@ SELECT pg_temp.ok('dollars keep their native total, published rates apply once a
 SELECT pg_temp.ok('other houses still have their own rows',
  (SELECT count(*)=2 FROM public.live_board_snapshots WHERE house<>'bringatrailer'));
 SELECT pg_temp.ok('a repeat cannot rewrite history',public.record_live_board_snapshot()=0);
+-- A visitor sees how many high bids the USD reading omits. Keep the comparison
+-- independently qualified even outside the requested window.
+INSERT INTO public.live_board_snapshots
+    (taken_at, house, bid_usd, lots, lots_with_bid, bid_usd_converted, lots_unconverted)
+  VALUES (now()-interval '7 days','bringatrailer',300,6,4,570,1),
+         (now()-interval '3 days','bringatrailer',270,3,2,270,0),
+         (now()-interval '4 days','bringatrailer',250,3,2,NULL,NULL);
+CREATE TEMP TABLE pre_coverage AS SELECT public.live_board_share(336) AS doc;
+\ir ../migrations/20261228184611_market_share_coverage.sql
+\ir ../migrations/20261228184611_market_share_coverage.sql
+SELECT pg_temp.ok('all original point columns and row order are preserved',
+ (SELECT coalesce(jsonb_agg(p-6 ORDER BY n),'[]'::jsonb)=(SELECT doc->'points' FROM pre_coverage)
+    FROM jsonb_array_elements(public.live_board_share(336)->'points') WITH ORDINALITY AS r(p,n)));
+SELECT pg_temp.ok('partial now, exact earlier coverage and unknown older coverage remain distinct',
+  public.live_board_share(336)#>>'{columns,6}'='lots_unconverted'
+  AND (SELECT array_agg(p->>6 ORDER BY (p->>0)::timestamptz)=ARRAY['1',NULL,'0','2']::text[]
+         FROM jsonb_array_elements(public.live_board_share(336)->'points') p WHERE p->>1='bringatrailer')
+  AND public.live_board_share(24)#>>'{week_ago,bringatrailer,lots_unconverted}'='1');
+-- The stand-in table above was freshly created. Reproduce the existing read grant on this disposable table only.
+GRANT SELECT ON public.live_board_snapshots TO anon;
+SET ROLE anon;
+SELECT public.live_board_share(24)#>>'{week_ago,bringatrailer,lots_unconverted}' AS anon_coverage \gset
+RESET ROLE;
+SELECT pg_temp.ok('visible from the existing public reader', :'anon_coverage'='1');
+\ir ../rollbacks/20261228184611_market_share_coverage_down.sql
+\ir ../rollbacks/20261228184611_market_share_coverage_down.sql
+SELECT pg_temp.ok('rollback restores the original column names and week fields',
+  public.live_board_share(336)=(SELECT doc FROM pre_coverage));
 \ir ../rollbacks/20261228170327_board_snapshot_units_down.sql

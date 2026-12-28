@@ -63,7 +63,7 @@ it('links the general market to the dated issue and leaves a narrowed browse alo
   await render('dashboard');
   const issue = () => host.querySelector('a.market-weekend-link');
   expect(issue()?.getAttribute('href')).toBe('/?tab=market&view=weekend&week=2026-12-27');
-  expect(issue()?.textContent).toContain('Did the holiday bidders leave?');
+  expect(issue()?.textContent).toContain('Bidding and sales');
   await click('Deals');
   expect(issue()).toBeNull();
   await click('Rank');
