@@ -130,6 +130,21 @@ it('opens the replica marker on the existing cited trim items', async () => {
   expect(host.querySelector('[data-testid="token-items"]')?.getAttribute('data-dimension')).toBe('trim');
   expect(host.querySelector('[data-testid="token-items"]')?.getAttribute('data-items')).toBe('carried');
 });
+it.each([
+  ['GBP', '£1,450'], ['EUR', '€1,450'], ['USD', '$1,450'], ['CHF', 'CHF 1,450'],
+  ['NZD', 'NZD 1,450'], ['AUD', 'AUD 1,450'], ['', '1,450'],
+])('keeps the original bid amount and the recorded %s unit', async (unit, expected) => {
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead' || !head.price) throw new Error('test needs a masthead price');
+  head.price.value = 1450;
+  head.price.unit = unit;
+  head.price.source = { kind: 'listing', method: 'bid', label: 'Auction', url: 'https://auction.test/lot/4' };
+  head.priceLabel = unit ? 'Current bid' : 'Current bid · currency unrecorded';
+  await render();
+  expect(host.textContent).toContain(expected);
+  if (unit !== 'USD') expect(host.textContent).not.toContain('$1,450');
+});
+
 function priceSource(vehicleId: string, url: string | null) {
   fixture.vehicle = { id: vehicleId, year: 1966, make: 'Ford', model: 'Mustang', listing_kind: 'vehicle' };
   const read = mustangRead(); read.vehicle_id = vehicleId;
