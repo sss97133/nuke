@@ -40,7 +40,7 @@ final class VehicleDiscussionTests: XCTestCase {
         XCTAssertNil(ListingDiscussionScope(vehicleId: vehicle, listingURL: URL(string: "javascript:alert(1)")))
     }
 
-    func testSeparateAuctionNeedsAUniqueLiveListingAndTheSameClosingClock() throws {
+    func testSeparateAuctionNeedsTheSharedListingAndTheSameClosingClock() throws {
         let listing = "https://bringatrailer.com/listing/fixture"
         let card = try XCTUnwrap(ListingDiscussionScope(vehicleId: vehicle, listingURL: URL(string: listing)))
         let parent = UUID()
@@ -48,26 +48,38 @@ final class VehicleDiscussionTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let end = now.addingTimeInterval(3600)
         func lot(_ owner: UUID? = nil, source: String = "bat", outcome: String = "live", url: String? = nil)
-            -> ListingAuctionMatch.Event {
+            -> CardLotEngagement.DiscussionAuction {
             .init(id: event, vehicle_id: owner ?? parent, source_url: url ?? listing,
                   source: source, outcome: outcome, auction_end_date: end.formatted(.iso8601))
         }
-        func match(_ lots: [ListingAuctionMatch.Event]) -> ListingAuctionMatch? {
-            ListingAuctionMatch(lots, for: card, end: end, now: now)
+        func match(_ lot: CardLotEngagement.DiscussionAuction?) -> ListingAuctionMatch? {
+            ListingAuctionMatch(lot, for: card, end: end, now: now)
         }
-        let receipt = try XCTUnwrap(match([lot()]))
+        let receipt = try XCTUnwrap(match(lot()))
         XCTAssertEqual(receipt.event, event)
         XCTAssertEqual(receipt.scope.vehicleId, parent)
         XCTAssertNotEqual(receipt.scope.vehicleId, card.vehicleId)
-        XCTAssertNil(match([]))
-        XCTAssertNil(match([lot(), lot()]))
-        XCTAssertNil(match([lot(card.vehicleId)]))
-        XCTAssertNil(match([lot(source: "other")]))
-        XCTAssertNil(match([lot(outcome: "sold")]))
-        XCTAssertNil(match([lot(url: listing + "-2")]))
-        XCTAssertNil(ListingAuctionMatch([lot()], for: card, end: nil, now: now))
-        XCTAssertNil(ListingAuctionMatch([lot()], for: card, end: now, now: now))
-        XCTAssertNil(ListingAuctionMatch([lot()], for: card, end: end.addingTimeInterval(60), now: now))
+        XCTAssertNil(match(nil))
+        XCTAssertNil(match(lot(card.vehicleId)))
+        XCTAssertNil(match(lot(source: "other")))
+        XCTAssertNil(match(lot(outcome: "sold")))
+        XCTAssertNil(match(lot(url: listing + "-2")))
+        XCTAssertNil(ListingAuctionMatch(lot(), for: card, end: nil, now: now))
+        XCTAssertNil(ListingAuctionMatch(lot(), for: card, end: now, now: now))
+        XCTAssertNil(ListingAuctionMatch(lot(), for: card, end: end.addingTimeInterval(60), now: now))
+        for alias in ["http://bringatrailer.com/listing/fixture/",
+                      "https://www.bringatrailer.com/listing/fixture?source=card#comment-1"] {
+            let other = try XCTUnwrap(ListingDiscussionScope(vehicleId: vehicle, listingURL: URL(string: alias)))
+            XCTAssertEqual(ListingAuctionMatch(lot(), for: other, end: end, now: now)?.event, event)
+        }
+        let response = """
+        {"vehicle_id":"\(vehicle)","questions":2,"discussion_auction":{
+           "id":"\(event)","vehicle_id":"\(parent)","source_url":"\(listing)","source":"bat",
+           "outcome":"live","auction_end_date":"\(end.formatted(.iso8601))"}}
+        """
+        let row = try JSONDecoder().decode(CardLotEngagement.self, from: Data(response.utf8))
+        XCTAssertEqual(row.questions, 2)
+        XCTAssertEqual(match(row.discussionAuction)?.event, event)
         let missingFields = try entry(vehicle: parent.uuidString, source: listing,
                                       event: event.uuidString, canonical: event.uuidString)
         XCTAssertFalse(receipt.contains(missingFields))

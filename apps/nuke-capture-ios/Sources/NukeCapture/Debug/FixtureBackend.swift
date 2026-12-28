@@ -463,18 +463,6 @@ enum FixtureBackend {
             guard let id = [navigationVehicleId, comparableVehicleId].first(where: { filter == "eq.\($0)" }) else { return ok("[]") }
             return ok("[\(savedVehicleHeader(id))]")
         }
-        if scenario == "social-browse", path == "/rest/v1/auction_events_canonical" {
-            let mode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"]
-            guard mode == "separate-auction" || mode == "relisted" else { return ok("[]") }
-            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            guard items.contains(where: { $0.name == "source_url" && $0.value?.contains("bringatrailer.com/listing/fixture") == true }),
-                  items.contains(URLQueryItem(name: "limit", value: "2")) else { return (400, Data()) }
-            let end = mode == "relisted" ? "2099-12-01T12:00:00Z" : "2099-11-27T12:00:00Z"
-            return ok("""
-            [{"id":"00000000-0000-4000-8000-00000000a071","vehicle_id":"\(comparableVehicleId)",
-              "source_url":"https://bringatrailer.com/listing/fixture","source":"bat","outcome":"live","auction_end_date":"\(end)"}]
-            """)
-        }
         if scenario == "social-browse", path == "/rest/v1/auction_comments" {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let classified = ProcessInfo.processInfo.environment["NUKE_FIXTURE_CLASSIFIED_SOCIAL"] == "1"
@@ -509,7 +497,7 @@ enum FixtureBackend {
                   "vehicles":{"id":"\(vehicle)","status":"active","deleted_at":null}}]
                 """)
             }
-            if mode == "separate-auction" || mode == "relisted" { return ok("[]") }
+            if mode == "separate-auction" || mode == "relisted" || mode == "auction-failed" { return ok("[]") }
             if ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"] == "failure" {
                 return (400, Data(#"{"message":"fixture source read failed"}"#.utf8))
             }
@@ -641,6 +629,20 @@ enum FixtureBackend {
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             // NUKE_FIXTURE_GUEST=1: a new person whose library stays on their phone. Everyone else sends theirs.
             switch name {
+            case "card_lot_engagement_read" where scenario == "social-browse":
+                let mode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"]
+                guard let ids = args["p_vehicle_ids"] as? [String],
+                      ids.contains(where: { $0.lowercased() == navigationVehicleId }) else { return ok("[]") }
+                if mode == "auction-failed" { return (400, Data()) }
+                guard mode == "separate-auction" || mode == "relisted" else {
+                    return ok(#"[{"vehicle_id":"\#(navigationVehicleId)"}]"#)
+                }
+                let end = mode == "relisted" ? "2099-12-01T12:00:00Z" : "2099-11-27T12:00:00Z"
+                return ok("""
+                [{"vehicle_id":"\(navigationVehicleId)","comments":1,"questions":1,
+                  "discussion_auction":{"id":"00000000-0000-4000-8000-00000000a071","vehicle_id":"\(comparableVehicleId)",
+                  "source_url":"https://bringatrailer.com/listing/fixture","source":"bat","outcome":"live","auction_end_date":"\(end)"}}]
+                """)
             case "my_photo_sharing":
                 let guest = ProcessInfo.processInfo.environment["NUKE_FIXTURE_GUEST"] == "1"
                 return ok(#"{"way":"\#(guest ? "by_hand" : "library")","reads_library":\#(!guest),"sends_unpicked":\#(!guest)}"#)

@@ -67,6 +67,14 @@ final class BrowseDiscussionUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Are the original wheels included?"].exists)
     }
 
+    func testAnUnavailableAuctionReadDoesNotClaimTheDiscussionIsEmpty() {
+        let app = open(source: "auction-failed")
+        XCTAssertTrue(app.buttons["Retry listing discussion"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["No matching listing entries were returned."].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["listing-discussion-auction"].firstMatch.exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
+    }
+
     func testOlderListingEntriesCanRetryWithoutLosingTheFirstPage() {
         let app = open(source: "pages-fail-once")
         XCTAssertTrue(app.staticTexts["Retained entry 1"].waitForExistence(timeout: 10), app.debugDescription)

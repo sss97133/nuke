@@ -96,26 +96,16 @@ struct ListingDiscussionScope {
 /// holding the exact auction. This is a match to a listing, never a claim
 /// that the vehicles are identical. Keep Nuke comments and drafts separate.
 struct ListingAuctionMatch {
-    struct Event: Decodable {
-        let id: UUID
-        let vehicle_id: UUID
-        let source_url: String
-        let source: String
-        let outcome: String?
-        let auction_end_date: String?
-    }
-
     let event: UUID
     let scope: ListingDiscussionScope
 
     static func canCheck(_ scope: ListingDiscussionScope, end: Date?, now: Date) -> Bool {
         guard let end, end > now else { return false }
-        return scope.listingURL.absoluteString.wholeMatch(of: /^https:\/\/bringatrailer[.]com\/listing\/[A-Za-z0-9_-]+/) != nil
+        return scope.key.wholeMatch(of: /^bringatrailer[.]com\/listing\/[a-z0-9_-]+/) != nil
     }
 
-    init?(_ events: [Event], for card: ListingDiscussionScope, end: Date?, now: Date) {
-        guard Self.canCheck(card, end: end, now: now), let end,
-              events.count == 1, let lot = events.first,
+    init?(_ lot: CardLotEngagement.DiscussionAuction?, for card: ListingDiscussionScope, end: Date?, now: Date) {
+        guard Self.canCheck(card, end: end, now: now), let end, let lot,
               lot.source == "bat", lot.outcome == "live", lot.vehicle_id != card.vehicleId,
               ProfileClock.date(lot.auction_end_date) == end,
               AuctionLocationClock.sourceKey(lot.source_url) == card.key,
@@ -475,12 +465,12 @@ struct VehicleDiscussionSheet: View {
             guard current(reader), sourceGeneration == generation else { return }
             // Never replace a failed read, refused entries or a partial page.
             if page.emptyResponse, ListingAuctionMatch.canCheck(scope, end: auctionEnd, now: ServerClock.now()) {
-                let events: [ListingAuctionMatch.Event] = try await SupabaseService.client
-                    .from("auction_events_canonical")
-                    .select("id,vehicle_id,source_url,source,outcome,auction_end_date")
-                    .in("source_url", values: scope.aliases).limit(2).execute().value
+                // Recheck the shared lot reader. An earlier count never justifies guessing an
+                // auction from a URL or using an hour-old cached relationship after withdrawal.
+                let row = await CardEngagementReads.row(scope.vehicleId, maxAge: 0)
                 guard current(reader), sourceGeneration == generation else { return }
-                if let match = ListingAuctionMatch(events, for: scope, end: auctionEnd, now: ServerClock.now()) {
+                guard let row, row.vehicleId == scope.vehicleId else { source = .failed; return }
+                if let match = ListingAuctionMatch(row.discussionAuction, for: scope, end: auctionEnd, now: ServerClock.now()) {
                     let linked = try await readSourcePage(scope, after: nil, match: match)
                     guard current(reader), sourceGeneration == generation else { return }
                     if !linked.entries.isEmpty {
