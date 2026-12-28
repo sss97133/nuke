@@ -707,6 +707,11 @@ enum FixtureBackend {
                     return (400, Data(#"{"code":"fixture_read_error","message":"statement id filter missing","details":null,"hint":null}"#.utf8))
                 }
             }
+            if scenario == LiveBoardScaleFixtures.twoHouses, name == "market_weekend_read",
+               args["p_view"] as? String == "bids", args["p_source"] as? String == "bat",
+               let bids = ProcessInfo.processInfo.environment["NUKE_FIXTURE_WEEKEND_BIDS"] {
+                return ok(bids)
+            }
             if scenario == "browse-finds" {
                 let env = ProcessInfo.processInfo.environment
                 switch name {
