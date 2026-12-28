@@ -83,14 +83,9 @@ final class StartCarUITests: XCTestCase {
         let library = app.tabBars.buttons["Photos"]
         XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
         library.tap()
-        XCTAssertTrue(app.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.navigationBars.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         let photo = app.buttons["Photo"].firstMatch
-        // The first load reads every photo on the phone, and a slow machine can't describe its screen meanwhile. That
-        // wait may time out; the check after it may not.
-        XCTExpectFailure("the library's first load can outlast one screen read", strict: false) {
-            _ = photo.waitForExistence(timeout: 90)
-        }
-        XCTAssertTrue(photo.waitForExistence(timeout: 90), "no photo in the simulator's library to open: \(app.debugDescription)")
+        XCTAssertTrue(photo.waitForExistence(timeout: 10), "no visible photo to open: \(app.debugDescription)")
         photo.tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), app.debugDescription)
         // The simulator can't run the on-device privacy check, and a covered photo asks for nothing: uncover it.
@@ -131,8 +126,8 @@ final class StartCarUITests: XCTestCase {
         app.buttons["startCar.skip"].tap()
         XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
         library.tap()
-        XCTAssertTrue(app.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.buttons["Photo"].firstMatch.waitForExistence(timeout: 90), "the library is empty after a cold start with access")
+        XCTAssertTrue(app.navigationBars.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Photo"].firstMatch.waitForExistence(timeout: 10), "the library is empty after a cold start with access")
         XCTAssertEqual(app.descendants(matching: .any)["fixture.photos"].label, "full")
     }
 }

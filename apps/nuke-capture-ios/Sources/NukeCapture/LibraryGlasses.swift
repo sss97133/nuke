@@ -170,10 +170,9 @@ final class LibraryOverlayStore: ObservableObject {
     /// classifies OFF the main actor, applies back on main.
     private func run() async {
         await withTaskGroup(of: Void.self) { group in
-            // Warm phone or Low Power Mode: one lane instead of four, so the grid's classifier
-            // does not keep the Neural Engine saturated while the owner holds the device.
+            // Keep capacity for drawing the grid and decoding its thumbnails.
             for _ in 0..<Self.laneCount() {
-                group.addTask { [weak self] in
+                group.addTask(priority: .utility) { [weak self] in
                     while let next = await self?.nextLID() {
                         let info = await Self.resolve(next.lid, allowNetwork: next.allowNetwork)
                         await self?.apply(next.lid, info)
@@ -187,8 +186,10 @@ final class LibraryOverlayStore: ObservableObject {
 
     static let seenCap = 4000
     nonisolated static func laneCount(thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState,
-                                      lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) -> Int {
-        (thermal.rawValue >= ProcessInfo.ThermalState.fair.rawValue || lowPower) ? 1 : 4
+                                      lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                      processors: Int = ProcessInfo.processInfo.activeProcessorCount) -> Int {
+        guard thermal == .nominal, !lowPower else { return 1 }
+        return min(4, max(1, processors - 2))
     }
 
     /// Newest first: the cells on screen now, ahead of ones already scrolled past.

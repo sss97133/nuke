@@ -107,7 +107,7 @@ struct LibraryContents: View {
                 spacing: spacing
             ) {
                 ForEach(indices, id: \.self) { idx in
-                    LibraryCell(index: idx, selecting: selectMode, selected: selected, preheater: preheater,
+                    LibraryCell(index: idx, selecting: selectMode, selected: selected, viewportOnly: true,
                                 showTime: scope != nil, single: single, focused: anchor == idx) { id in
                         if selectMode {
                             if selected.contains(id) { selected.remove(id) }
@@ -127,6 +127,11 @@ struct LibraryContents: View {
             .scrollTargetLayout()
         }
         .scrollPosition(id: $leading, anchor: .top)
+        // LazyVGrid prepares cells out of order, including rows below the fold.
+        // Only a change in the leading photo should move the PhotoKit cache.
+        .onChange(of: leading) { previous, current in
+            preheater.follow(from: previous, to: current, in: store.assets, update: store.updateCache)
+        }
         .simultaneousGesture(densityPinch)
     }
 
@@ -787,12 +792,13 @@ struct LibraryCell: View {
     var expectedID: String?
     var selecting = false
     var selected: Set<String> = []
-    var preheater: LibraryGridPreheater?
+    var viewportOnly = false
     var showTime = false
     var single = false
     var focused = false
     let onTap: (String) -> Void
     @ObservedObject private var store = LibraryStore.shared
+    @State private var visible = false
 
     var body: some View {
         if let asset = store.asset(at: index),
@@ -800,11 +806,10 @@ struct LibraryCell: View {
                                     expectedID: expectedID) {
             let isSelected = selecting && selected.contains(key.identifier)
             LibraryGridTile(asset: asset, selecting: selecting, isSelected: isSelected, showTime: showTime,
-                            single: single, focused: focused)
+                            single: single, focused: focused, active: !viewportOnly || visible)
                 .id(key)
-                .onAppear {
-                    guard store.asset(at: index)?.localIdentifier == key.identifier else { return }
-                    preheater?.advance(to: index, in: store.assets, update: store.updateCache)
+                .onScrollVisibilityChange(threshold: 0.01) { onScreen in
+                    if viewportOnly { visible = onScreen }
                 }
                 .onTapGesture {
                     guard store.asset(at: index)?.localIdentifier == key.identifier else { return }
@@ -825,6 +830,7 @@ private struct LibraryGridTile: View {
     let showTime: Bool
     let single: Bool
     let focused: Bool
+    var active = true
     var albumCover = false
     @State private var reader = UUID()
     @ObservedObject private var overlay = LibraryOverlayStore.shared
@@ -933,11 +939,23 @@ private struct LibraryGridTile: View {
             .accessibilityIdentifier(focused ? "library.focusedPhoto" : "Photo")
             .accessibilityValue(value)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-            .onAppear {
+            .task(id: active && coverVerdict == nil) {
+                guard !Task.isCancelled else { return }
+                guard active, coverVerdict == nil else {
+                    loader.cancel(using: LibraryStore.shared.cancel)
+                    return
+                }
                 loader.load { receive in
                     LibraryStore.shared.requestThumbnail(for: asset, single: single, allowNetwork: false, receive)
                 }
-                // Retry a missing verdict when a cloud-only photo becomes local.
+            }
+            .task(id: active) {
+                guard active else {
+                    overlay.releaseTile(localID, reader: reader)
+                    return
+                }
+                // Skip short-lived cells during a flick. Unchecked photos stay covered.
+                do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
                 overlay.observeTile(localID, reader: reader)
             }
             .onDisappear {

@@ -68,6 +68,7 @@ enum FixtureBackend {
     private static var workPageAttempts = 0
     private static let browseReadLock = NSLock()
     private static var browseLiveAttempts = 0
+    private static var episodeSheetRead: ContinuousClock.Instant?
     private static var browseAskAttempts = 0
     private static var browseCasesAttempts = 0
     private static var browsePageFailureAttempts = 0
@@ -146,7 +147,16 @@ enum FixtureBackend {
 
     private static func closingBrowseRead(_ name: String) -> (Int, Data) {
         guard name == "market_pulse_live" else { return ok(#"{"population":{},"asks":[]}"#) }
-        browseReadLock.lock(); browseLiveAttempts += 1; let attempt = browseLiveAttempts; browseReadLock.unlock()
+        let boardGap = scenario == "browse-episode-gap"
+        let attempt = browseReadLock.withLock {
+            // The gap is meant to interrupt a visible price sheet. Keep the auction
+            // current through any number of refreshes while the visitor is browsing.
+            if boardGap {
+                guard let opened = episodeSheetRead, opened.duration(to: .now) >= .seconds(5) else { return 1 }
+            }
+            browseLiveAttempts += 1
+            return browseLiveAttempts
+        }
         let iso = ISO8601DateFormatter()
         if ["browse-clock-freshness", "browse-clock-boundary"].contains(scenario) {
             let end = iso.string(from: Date().addingTimeInterval(scenario == "browse-clock-boundary" ? 3612 : 2700))
@@ -157,7 +167,7 @@ enum FixtureBackend {
         }
         let closing = iso.string(from: Date().addingTimeInterval(attempt == 1 ? 10 : 120))
         let clockOnly = ["browse-clock-extended", "browse-clock-missing-then-extended", "browse-episode-gap", "browse-episode-retry-switch", "browse-episode-bid-change"].contains(scenario)
-        let extended = iso.string(from: Date().addingTimeInterval(attempt == 1 ? (clockOnly ? 10 : 20) : 120))
+        let extended = iso.string(from: Date().addingTimeInterval(attempt == 1 && !boardGap ? (clockOnly ? 10 : 20) : 120))
         let open = iso.string(from: Date().addingTimeInterval(3600))
         func row(_ suffix: String, _ title: String, _ end: String) -> String {
             let link: String
@@ -1269,6 +1279,12 @@ enum FixtureBackend {
             guard (request?["vehicle_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-000000000002",
                   request?["listing_url"] as? String == "https://bringatrailer.com/listing/fixture" else {
                 return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            browseReadLock.withLock {
+                if episodeSheetRead == nil {
+                    episodeSheetRead = .now
+                    browseLiveAttempts = 1
+                }
             }
             return ok("""
             {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
