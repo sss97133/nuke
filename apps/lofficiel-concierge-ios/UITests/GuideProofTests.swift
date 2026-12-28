@@ -879,8 +879,11 @@ final class GuideProofTests: XCTestCase {
         app.launch()
         let scope = app.buttons["map.scope"].firstMatch
         XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 20 places on map",timeout:6))
-        let lunch = app.buttons["Open Christmas lunch"].firstMatch
-        XCTAssertTrue(lunch.wait(for:\.isHittable,toEqual:true,timeout:4))
+        // Two different venues now list “Christmas lunch”. Keep the exact venue,
+        // even when earlier events put its row below the visible part of the list.
+        let lunch = app.buttons.matching(NSPredicate(format: "label == %@ AND value BEGINSWITH[c] %@",
+                                                      "Open Christmas lunch", "Nikki Beach")).firstMatch
+        XCTAssertTrue(lunch.waitForExistence(timeout: 5))
         capture("Christmas on the map")
         scope.tap()
         XCTAssertTrue(scope.wait(for:\.label,toEqual:"Reduce list, Christmas Day, 20 places on map",timeout:5))
@@ -889,6 +892,13 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(app.buttons["map.programme"].firstMatch.label.contains("1 without a pin"))
         scope.tap()
         XCTAssertTrue(scope.wait(for:\.label,toEqual:"Expand list, Christmas Day, 20 places on map",timeout:4))
+        let list = app.scrollViews["map.list"].firstMatch
+        for _ in 0..<8 where !lunch.isHittable {
+            let at = list.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.72))
+            let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.24))
+            at.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        XCTAssertTrue(lunch.isHittable)
         lunch.tap()
         XCTAssertTrue(app.buttons["event.map"].firstMatch.waitForExistence(timeout:6))
         XCTAssertTrue(app.buttons["event.map"].firstMatch.label.contains("Nikki Beach"))

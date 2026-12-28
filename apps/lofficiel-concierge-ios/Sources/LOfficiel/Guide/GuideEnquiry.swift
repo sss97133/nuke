@@ -10,7 +10,10 @@ import UniformTypeIdentifiers
     static func ask() async -> Answer {
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
-        if GuideStore.testing { return environment["LOFFICIEL_TEST_DESK"] == "online" ? .open : .closed }
+        if GuideStore.testing {
+            if environment["LOFFICIEL_TEST_DESK"] == "disconnected" { return .offline }
+            return environment["LOFFICIEL_TEST_DESK"] == "online" ? .open : .closed
+        }
         if environment["LOFFICIEL_DEBUG_OFFLINE"] != nil { return .offline }
         #endif
         struct Status: Decodable { let available: Bool }

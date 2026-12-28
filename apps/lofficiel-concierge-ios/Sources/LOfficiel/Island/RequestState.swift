@@ -14,6 +14,10 @@ struct IslandRequest: Codable, Identifiable, Hashable {
     var houseReplyAt: Date?
     var pendingMessage: String?
     var guideMessage: String?
+    // Nil is an older install. Its unsent requests may have reached the house.
+    var submissionAttempted: Bool?
+    var localDraft: Bool { status == "unsent" && submissionAttempted == false }
+    var needsStatus: Bool { status != "sending" && !localDraft }
     var isGuide: Bool { kind == "island_event" || kind == "island_consult" }
     var placement: String? {
         guard isGuide, ["order_confirmed","delivery_in_process","delivered"].contains(status),
@@ -46,18 +50,20 @@ extension IslandRequest {
     // this request. A retry may return a status that already has a reply.
     mutating func acknowledge(_ status: String) {
         self.status = status
+        submissionAttempted = true
         pendingMessage = nil
         serverUpdatedAt = nil
     }
 
     mutating func apply(_ row: IslandStatus) -> Bool {
-        guard id == row.id, status != "sending" else { return false }
+        guard id == row.id, needsStatus else { return false }
         if let latest = serverUpdatedAt {
             guard let incoming = row.updated_at, incoming >= latest else { return false }
         }
         guard let state = row.status, !state.isEmpty else { return false }
         pendingMessage = nil
         status = state
+        submissionAttempted = true
         serverUpdatedAt = row.updated_at
         houseReply = row.house_reply
         houseReplyAt = row.house_reply_at

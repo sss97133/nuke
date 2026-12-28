@@ -277,6 +277,23 @@ import Foundation
                                              desk_arrival_day:"2026-12-31",desk_arrival_time:"22:30")
         let confirmed = IslandStatus(id:id,status:"order_confirmed",updated_at:now.addingTimeInterval(60),
                                      house_reply:"See you at 22:30",house_reply_at:now,context:booking)
+        // Only a draft which is known never to have left the phone can be discarded offline.
+        func relaunch(_ value: IslandRequest) throws -> IslandRequest {
+            try JSONDecoder().decode(IslandRequest.self, from: JSONEncoder().encode(value))
+        }
+        let older = try relaunch(lost)
+        precondition(older.submissionAttempted == nil && older.needsStatus && !older.localDraft)
+        var draft = lost
+        draft.submissionAttempted = false
+        draft = try relaunch(draft)
+        precondition(draft.localDraft && !draft.needsStatus && !draft.apply(confirmed))
+        draft.status = "sending"
+        precondition(!draft.localDraft && !draft.needsStatus)
+        draft.submissionAttempted = true
+        draft = try relaunch(draft)
+        draft.status = "unsent"
+        precondition(!draft.localDraft && draft.needsStatus && draft.apply(confirmed))
+        precondition(draft.houseReply == confirmed.house_reply)
         var recovered = lost
         precondition(recovered.apply(confirmed) && recovered.pendingMessage == nil)
         precondition(recovered.placement?.contains("22:30") == true && recovered.houseReply == confirmed.house_reply)

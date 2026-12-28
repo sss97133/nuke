@@ -88,13 +88,26 @@ final class IslandProofTests: XCTestCase {
     func test02_HeaderDefinitions() {
         app.launch(); _ = waitForMap()
         let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'datum.header.'"))
-        if tiles.count == 0 { shot("03-header-absent"); return }
-        for i in 0..<min(tiles.count, 5) {
-            let t = tiles.element(boundBy: i)
-            let id = t.identifier
-            t.tap(); sleep(1)
+        XCTAssertTrue(tiles.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        let ids = tiles.allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(Set(ids).count, ids.count)
+        XCTAssertTrue(ids.contains("datum.header.stays_booked"))
+        let definitions = ["datum.header.stays_booked": "free to unavailable",
+                           "datum.header.stays_value": "cannot establish a sale",
+                           "datum.header.nye_fill": "at least one blocked night"]
+        for id in ids {
+            let tile = app.buttons[id].firstMatch
+            XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            tile.tap()
+            let close = app.buttons["Close"].firstMatch
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            if let phrase = definitions[id] {
+                let explanation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", phrase)).firstMatch
+                XCTAssertTrue(explanation.waitForExistence(timeout: 5))
+            }
             shot("03-header-\(id.replacingOccurrences(of: "datum.header.", with: ""))")
-            close()
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         }
     }
 
@@ -250,6 +263,25 @@ final class IslandProofTests: XCTestCase {
         }
         let nights = app.descendants(matching: .any)["dossier.nights"].firstMatch
         XCTAssertTrue(nights.waitForExistence(timeout: 35))
+        let next = app.buttons["Later nights"].firstMatch
+        // The photos and the model put the calendar below the fold on a phone.
+        for _ in 0..<4 where !next.isHittable {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.81))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.40))
+            from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.4)
+        }
+        guard next.isHittable else { return XCTFail("No later nights") }
+        let date = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'night.'")).firstMatch
+        let initial = date.identifier
+        next.tap()
+        XCTAssertTrue(app.buttons[initial].waitForNonExistence(timeout: 5))
+        guard date.wait(for: \.isHittable, toEqual: true, timeout: 6) else { return XCTFail("No arrival choice") }
+        let arrival = date.label + " " + String(date.identifier.dropFirst("night.".count).prefix(4))
+        date.tap()
+        let dismiss = app.buttons.matching(NSPredicate(format: "label == 'Close' AND identifier != 'dossier.close'")).firstMatch
+        guard dismiss.wait(for: \.isHittable, toEqual: true, timeout: 6) else { return XCTFail("Missing night details") }
+        dismiss.tap()
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 6))
         let open = reveal("request.commit")
         XCTAssertTrue(open.isHittable)
         open.tap()
@@ -264,8 +296,12 @@ final class IslandProofTests: XCTestCase {
         let result = app.staticTexts["request.result"].firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 10))
         XCTAssertEqual(result.label, "Not sent yet")
+        let when = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", arrival)).firstMatch
+        XCTAssertTrue(when.waitForExistence(timeout: 6), "The chosen night must carry into the saved request")
         shot("Saved on this phone")
         app.terminate()
+        // The house and its status service are both unreachable on relaunch.
+        app.launchEnvironment["LOFFICIEL_TEST_DESK"] = "disconnected"
         app.launch()
         XCTAssertTrue(nights.waitForExistence(timeout: 35))
         let entry = reveal("request.status")
@@ -274,7 +310,9 @@ final class IslandProofTests: XCTestCase {
         let remove = reveal("request.remove")
         guard remove.isHittable else { return XCTFail("Cannot remove the draft") }
         remove.tap()
-        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        XCTAssertFalse(entry.exists)
+        shot("Offline draft removed")
     }
 
     /// One real request, marked TEST in its subject (the app prefixes it under LOFFICIEL_UITEST).

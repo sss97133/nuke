@@ -274,6 +274,7 @@ struct IslandHeader: View {
             }
             .padding(12)
             .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("hub.header")
         }
     }

@@ -164,6 +164,7 @@ final class RequestStore {
         var r = IslandRequest(id: UUID(), kind: kind, subject: subject, context: context,
                               createdAt: .now, status: saving ? "unsent" : "sending")
         r.pendingMessage = message
+        r.submissionAttempted = false
         if r.isGuide { r.guideMessage = message }
         requests.insert(r, at: 0)
         persist()
@@ -175,12 +176,15 @@ final class RequestStore {
         _ = await send(current, message: current.pendingMessage, fresh: true)
     }
 
-    /// Takes a request that never left off the phone. The status is read first: after
-    /// a lost receipt the house may have it, and then it has to stay.
+    /// A draft needs no network. Older requests and interrupted submissions
+    /// need a status read first, since a lost receipt can hide an actual reply.
     func remove(_ r: IslandRequest) async {
-        await refresh()
-        guard refreshError == nil else { unclear[r.id] = refreshError; return }
-        guard requests.first(where: { $0.id == r.id })?.status == "unsent" else { return }
+        guard let current = requests.first(where: { $0.id == r.id }), current.status == "unsent" else { return }
+        if !current.localDraft {
+            await refresh()
+            guard refreshError == nil else { unclear[r.id] = refreshError; return }
+            guard requests.first(where: { $0.id == r.id })?.status == "unsent" else { return }
+        }
         requests.removeAll { $0.id == r.id }
         unclear[r.id] = nil
         persist()
@@ -201,6 +205,10 @@ final class RequestStore {
             let p_id: UUID; let p_client_id: UUID; let p_subject_kind: String
             let p_subject: String; let p_context: [String: String]; let p_message: String?
         }
+        // Persist before handing the ID to the network. A process killed
+        // after this point must reconcile the receipt before discarding it.
+        r.submissionAttempted = true
+        replace(r)
         do {
             let rows: [Row] = try await ConciergeService.client
                 .rpc("concierge_request", params: Params(
@@ -250,10 +258,15 @@ final class RequestStore {
     func refresh() async {
         // An interrupted response may have reached the desk. A status
         // read can recover it without resending the guest's message.
-        let ids = requests.filter { $0.status != "sending" }.map(\.id)
-        guard !ids.isEmpty else { lastRefresh = .now; return }
+        let ids = requests.filter(\.needsStatus).map(\.id)
+        guard !ids.isEmpty else { refreshError = nil; lastRefresh = .now; return }
         struct Params: Encodable { let p_client_id: UUID; let p_ids: [UUID] }
         do {
+            #if DEBUG
+            if GuideStore.testing && ProcessInfo.processInfo.environment["LOFFICIEL_TEST_DESK"] == "disconnected" {
+                throw URLError(.notConnectedToInternet)
+            }
+            #endif
             // The status function caps its answer at 200 rows per read.
             for start in stride(from:0, to:ids.count, by:200) {
                 let batch = Array(ids[start..<min(start + 200, ids.count)])
