@@ -7,6 +7,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
+import { Text } from '../../kit/Text';
+import { Button } from '../common/Button';
 import { VEHICLE_POPUP_COLUMNS } from './vehiclePopupColumns';
 import { usePopup } from './usePopup';
 import { VehiclePopup } from './VehiclePopup';
@@ -57,43 +59,64 @@ function formatPrice(n: number | null): string {
 const MONO = "'Courier New', Courier, monospace";
 const SANS = 'Arial, Helvetica, sans-serif';
 
-export function ModelPopup({ make, model, searchQuery }: Props) {
+export function ModelPopup(props: Props) {
+  // A local search keeps the current read. A new group gets its own request and result.
+  return <ModelDetails key={JSON.stringify([props.make, props.model])} {...props} />;
+}
+
+function ModelDetails({ make, model, searchQuery }: Props) {
   const { openPopup } = usePopup();
   const [data, setData] = useState<ModelIntel | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [unavailable, setUnavailable] = useState(false);
+  const [phase, setPhase] = useState<'loading' | 'timeout' | 'unavailable'>('loading');
+  const [attempt, setAttempt] = useState(0);
   const continuationEpoch = useRef(0);
+  const feedUrl = `/?tab=feed&make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}`;
 
   useEffect(() => {
     let cancelled = false;
 
     async function load() {
-      setUnavailable(false);
       try {
         const { data: result, error } = await supabase.rpc('popup_model_intel', {
           p_make: make,
           p_model: model,
         });
-        if (error) throw error;
-        if (!cancelled && !error && result) {
+        if (cancelled) return;
+        if (error || !result) {
+          setPhase(error?.code === '57014' ? 'timeout' : 'unavailable');
+        } else {
           setData(result as ModelIntel);
         }
       } catch {
-        if (!cancelled) setUnavailable(true);
+        if (!cancelled) setPhase('unavailable');
       }
-      if (!cancelled) setLoading(false);
     }
 
     load();
     return () => { cancelled = true; continuationEpoch.current += 1; };
-  }, [make, model]);
+  }, [make, model, attempt]);
 
-  if (loading || !data) {
+  if (!data) {
+    const message = phase === 'loading' ? 'Loading model details…'
+      : phase === 'timeout' ? 'Model details timed out.' : 'Model details unavailable.';
     return (
-      <div style={{ padding: 20, textAlign: 'center' }}>
-        <span style={{ fontFamily: SANS, fontSize: 8, fontWeight: 700, textTransform: 'uppercase', color: '#999', letterSpacing: '0.5px' }}>
-          {unavailable ? 'Model details unavailable.' : 'LOADING...'}
-        </span>
+      <div style={{ padding: 16, display: 'grid', gap: 12, color: 'var(--text)' }}>
+        <div role="status"><Text role="body">{message}</Text></div>
+        {phase !== 'unavailable' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <Button as="a" variant="primary" href={feedUrl} target="_blank" rel="noopener noreferrer">
+              View matching vehicles
+            </Button>
+            {phase === 'timeout' && (
+              <Button type="button" onClick={() => {
+                setPhase('loading');
+                setAttempt(n => n + 1);
+              }}>
+                Try again
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -131,7 +154,7 @@ export function ModelPopup({ make, model, searchQuery }: Props) {
     : `Sale price sample · ${points.length.toLocaleString()} points`;
 
   const handleOpenTab = () => {
-    window.open(`/?tab=feed&make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}`, '_blank');
+    window.open(feedUrl, '_blank');
   };
 
   return (

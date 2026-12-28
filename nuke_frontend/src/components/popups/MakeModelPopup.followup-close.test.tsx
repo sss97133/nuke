@@ -45,7 +45,7 @@ function selectedQuery(id: string) {
 }
 async function openReader(owner: Owner) {
   await act(async () => controls.openPopup(owner.name === 'Make' ? <MakePopup make={make} /> : <ModelPopup make={make} model={model} />, `FIXTURE ${owner.name}`, 360));
-  expect(controls.stack).toHaveLength(1); expect(host.textContent).toBe('CloseLOADING...'); expect(reads).toHaveLength(1); initialQuery(owner);
+  expect(controls.stack).toHaveLength(1); expect(host.textContent).toBe(owner.name === 'Make' ? 'CloseLOADING...' : 'CloseLoading model details…View matching vehicles'); expect(reads).toHaveLength(1); initialQuery(owner);
 }
 async function choose(owner: Owner, section: 'live' | 'recent') {
   const row = section === 'live' ? live : recent;
