@@ -124,6 +124,7 @@ BEGIN
     coalesce(origin_metadata,'{}'::jsonb) || jsonb_build_object('currency',
       CASE WHEN listing_url LIKE '%/current-1' THEN ' gbp '
            WHEN listing_url LIKE '%/relisted-200' THEN 'EUR'
+           WHEN listing_url LIKE '%/relisted-201' THEN ' eur '
            WHEN listing_url LIKE '%/current-6' THEN '??'
            ELSE 'USD' END) AS origin_metadata FROM public.vehicles_before_units$v$;
 END $$;
@@ -156,6 +157,38 @@ BEGIN
      WHERE p.oid IS NULL OR p.proacl IS DISTINCT FROM s.proacl OR p.prosecdef<>s.prosecdef),'access unchanged';
 END $$;
 RESET ROLE;
+-- A native frame may be a comment or a clock update without a monetary
+-- amount. The exact relist is still open when its original inventory slot
+-- expires. Keep that listing's currency, never the older car's dollar unit.
+BEGIN;
+UPDATE market_pulse_live_snapshot
+   SET payload=jsonb_set(payload,'{bid_units}',(payload->'bid_units')-'https://bringatrailer.com/listing/relisted-201');
+CREATE TEMP TABLE no_inventory AS SELECT public.market_pulse_live() AS board;
+GRANT SELECT ON no_inventory TO anon;
+\ir ../migrations/20261228181530_extended_listing_units.sql
+\ir ../migrations/20261228181530_extended_listing_units.sql
+SET ROLE anon;
+DO $$
+DECLARE b jsonb:=public.market_pulse_live(); r text:='https://bringatrailer.com/listing/relisted-201';
+BEGIN
+ ASSERT (SELECT board->'bid_units'->>r FROM no_inventory) IS NULL,'precondition: the catalog no longer names this active lot';
+ ASSERT b->'bid_units'->>r='EUR','currency from the admitted relist after late bidding';
+ ASSERT b#>>'{native_state,00000000-0000-0000-0000-000000000201,currency}'='EUR','native state and visible lot agree';
+ ASSERT (SELECT board->'auctions' FROM no_inventory)=b->'auctions','no lot count, bid, identity or clock changes';
+ ASSERT NOT EXISTS (SELECT FROM saved_units_acl s LEFT JOIN pg_proc p ON p.oid=s.oid
+     WHERE p.oid IS NULL OR p.proacl IS DISTINCT FROM s.proacl OR p.prosecdef<>s.prosecdef),'access unchanged';
+END $$;
+RESET ROLE;
+UPDATE market_pulse_live_snapshot SET payload=jsonb_set(payload,
+ '{bid_units,https://bringatrailer.com/listing/relisted-201}','"GBP"');
+SET ROLE anon;
+DO $$ BEGIN
+ ASSERT public.market_pulse_live()#>>'{bid_units,https://bringatrailer.com/listing/relisted-201}' IS NULL,
+   'contradictory claims on the same listing still withhold the unit';
+END $$;
+RESET ROLE;
+\ir ../rollbacks/20261228181530_extended_listing_units_down.sql
+ROLLBACK;
 \ir ../rollbacks/20261228170325_pulse_listing_units_down.sql
 DO $$ BEGIN
  ASSERT (SELECT bool_and(s.body=md5(p.prosrc)) FROM saved_units_acl s JOIN pg_proc p ON p.oid=s.oid),'undo restores both readers';
