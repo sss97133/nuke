@@ -5,15 +5,16 @@
 // live and counter seem like they should be together"; "the price ... should be showing the band not just the price.
 // we want to know if its performing well or not"; "none of the essential engagement metrics are visible"; "absolutely
 // no repeat data allowed on a card". The rules are rows (migration 20261204131500_card_zone_doctrine_and_lot_engagement:
-// card_zone_doctrine, card_zone_palettes, card_zone_datums, card_lot_engagement). The phone reads them; until the
+// card_zone_doctrine, card_zone_palettes, card_zone_datums, card_lot_engagement_read). The phone reads them; until the
 // palette rows arrive it prints the built-in copy of the same rows. Every figure is a reader's: the phone places the
 // bid against the band's three marks by comparison only and computes no number.
 
 import SwiftUI
 
-// MARK: Engagement (card_lot_engagement)
+// MARK: Engagement (card_lot_engagement_read)
 
-/// One lot's engagement: its own BaT thread folded to counts, and the venue page's views and watchers.
+/// The same event supplies the counts and the optional public discussion key. The key
+/// identifies a listing on a separate record and must never redirect a vehicle write.
 struct CardLotEngagement: Decodable, Equatable, Sendable {
     let vehicleId: UUID
     let bids: Int?
@@ -31,10 +32,21 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
     let pageBasis: String?
     /// When the venue page's views and watchers were read (the reader's page_read_at).
     var pageReadAt: String? = nil
+    var discussionAuction: DiscussionAuction? = nil
+
+    struct DiscussionAuction: Decodable, Equatable, Sendable {
+        let id: UUID
+        let vehicle_id: UUID
+        let source_url: String
+        let source: String?
+        let outcome: String?
+        let auction_end_date: String?
+    }
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", bids, bids24h = "bids_24h", bidders, comments, comments24h = "comments_24h"
         case questions, sellerReplies = "seller_replies", lastPostedAt = "last_posted_at", threadReadAt = "thread_read_at"
+        case discussionAuction = "discussion_auction"
         case views, watchers, watchRate = "watch_rate", pageBasis = "page_basis", pageReadAt = "page_read_at"
     }
 
@@ -84,7 +96,7 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
 
 @MainActor
 enum CardEngagementReads {
-    private static let reader = VehicleBatchRead<CardLotEngagement>(rpc: "card_lot_engagement") { $0.vehicleId }
+    private static let reader = VehicleBatchRead<CardLotEngagement>(rpc: "card_lot_engagement_read") { $0.vehicleId }
     /// `maxAge` is how old a cached row may be: an hour for a card, seconds for a screen following a live lot.
     static func row(_ vehicleId: UUID?, maxAge: TimeInterval = 3600) async -> CardLotEngagement? {
         await reader.row(vehicleId?.uuidString, maxAge: maxAge)

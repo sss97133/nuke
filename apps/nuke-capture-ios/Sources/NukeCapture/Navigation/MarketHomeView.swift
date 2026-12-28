@@ -61,6 +61,9 @@ struct MarketHomeView: View {
                     case .sales: LedgerMapView()
                     }
                 }
+                .navigationDestination(for: MarketWeekend.Request.self) { request in
+                    MarketWeekendView(request: request)
+                }
                 .navigationDestination(for: MarketBoardScope.self) { scope in
                     LiveBoardView(marketScope: scope)
                         .navigationTitle(scope.label ?? "Open lots by make")

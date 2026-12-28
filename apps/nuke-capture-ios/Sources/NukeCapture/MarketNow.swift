@@ -167,6 +167,12 @@ struct MarketNowView: View {
                     MarketChart(series: series, names: reads.window?.names ?? [:], house: $venue, explain: { showDetails = true })
                     Divider()
                 }
+                if venue == nil || venue == "bringatrailer" {
+                    MarketWeekendLink(showsChevron: true)
+                        .buttonStyle(.plain)
+                        .padding(.vertical, NukeSpace.sm)
+                    Divider()
+                }
                 if reads.window != nil || !reads.bat.failed || !reads.houses.failed {
                     status
                 }

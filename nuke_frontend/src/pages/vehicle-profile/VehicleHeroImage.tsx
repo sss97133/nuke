@@ -144,6 +144,7 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
       </a>;
     }
     // No photo: show spec card with clickable badges (zero dead ends)
+    const body = v?.canonical_body_style || v?.body_style;
     return (
       <div style={{
         width: '100%',
@@ -158,8 +159,8 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
           flexDirection: 'column',
           alignItems: 'center',
           gap: '12px',
-          color: 'var(--text-disabled)',
-          maxWidth: '400px',
+          color: 'var(--surface)',
+          maxWidth: 'min(400px, 100%)',
         }}>
           {/* Vehicle identity */}
           <div style={{
@@ -175,15 +176,17 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
           </div>
 
           {/* Badge portals — every piece of data is explorable */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', justifyContent: 'center', background: 'var(--surface)', padding: '4px', maxWidth: '100%' }}>
             {v?.year && <BadgePortal dimension="year" value={v.year} label={String(v.year)} variant="source" />}
             {v?.make && <BadgePortal dimension="make" value={v.make} label={String(v.make).toUpperCase()} variant="source" />}
             {v?.model && <BadgePortal dimension="model" value={v.model} modelMake={v.make} label={String(v.model).toUpperCase()} variant="source" />}
-            {v?.body_style && <BadgePortal dimension="body_style" value={v.body_style} label={String(v.body_style).toUpperCase()} variant="status" />}
+            {body && <BadgePortal dimension="body_style" value={body} modelMake={v.make} modelName={v.model} label={String(body).toUpperCase()} variant="status" />}
             {v?.transmission && (
               <BadgePortal
                 dimension="transmission"
                 value={v.transmission}
+                modelMake={v.make}
+                modelName={v.model}
                 label={String(v.transmission).toUpperCase()}
                 variant="status"
               />
@@ -192,7 +195,7 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
 
           <span style={{
             fontFamily: 'Arial, sans-serif',
-            fontSize: '8px',
+            fontSize: '10px',
             fontWeight: 600,
             letterSpacing: '0.1em',
             textTransform: 'uppercase' as const,

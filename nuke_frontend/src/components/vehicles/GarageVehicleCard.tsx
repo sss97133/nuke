@@ -3,6 +3,7 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import Link from '../PrefetchLink';
 import { supabase } from '../../lib/supabase';
+import { formatRecordedBid } from '../../utils/currency';
 import { optimizeImageUrl as sharedOptimizeImageUrl } from '../../lib/imageOptimizer';
 import { GarageCardAnalysis, readCardAnalysis, type AnalysisLine } from '../garage/GarageCardAnalysis';
 import { appendFrames, coverDayOf, dayFrameIndex, dayReadSize, readReelPage, readReelStart, REEL_DAY_READS, REEL_PAGE, type ReelFrame, type ReelRow } from '../garage/garageReel';
@@ -663,7 +664,7 @@ function recordCounts(vehicle: GarageVehicle): string[] {
 }
 
 /** The profile header's own read, so a card and its profile state the same price and configuration. */
-interface CardHeader { price: number | null; priceLabel: string | null; facets: { dimension: string; label: string }[] }
+interface CardHeader { vehicleId: string; price: number | null; bidText: string | null; priceLabel: string | null; facets: { dimension: string; label: string }[] }
 const headerReads = new Map<string, Promise<CardHeader | null>>();
 function readCardHeader(vehicleId: string): Promise<CardHeader | null> {
   let read = headerReads.get(vehicleId);
@@ -675,6 +676,9 @@ function readCardHeader(vehicleId: string): Promise<CardHeader | null> {
       if (!masthead && !strip) return null;
       return {
         // The read ships the price as a claim ({ value, unit, source, observed_at }).
+        vehicleId,
+        bidText: masthead?.price?.source?.method === 'bid'
+          ? formatRecordedBid(Number(masthead.price.value), masthead.price.unit) : null,
         price: (amount => Number.isFinite(amount) && amount > 0 ? amount : null)(Number(masthead?.price?.value ?? masthead?.price)),
         priceLabel: typeof masthead?.priceLabel === 'string' ? masthead.priceLabel : null,
         facets: (Array.isArray(strip?.facets) ? strip.facets : [])
@@ -699,7 +703,8 @@ function activeAgo(vehicle: GarageVehicle, now = Date.now()): string | null {
 function GridCard({ vehicle, onRefresh, axis, actions = [] }: { vehicle: GarageVehicle; onRefresh?: () => void; axis?: GarageAxis; actions?: { label: string; onPress: () => void }[] }) {
   // The header read is asked for once the card is on screen.
   const cardRef = useRef<HTMLDivElement>(null);
-  const [header, setHeader] = useState<CardHeader | null>(null);
+  const [readHeader, setHeader] = useState<CardHeader | null>(null);
+  const header = readHeader?.vehicleId === vehicle.id ? readHeader : null;
   useEffect(() => {
     const node = cardRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
@@ -973,7 +978,7 @@ function GridCard({ vehicle, onRefresh, axis, actions = [] }: { vehicle: GarageV
             </Link>
             {price != null && <span className="garage-card-price" title={priceTitle}>
               {/* A class figure is a fallback from comps, never this car's price: it carries its name in the head. */}
-              <small>{header?.price == null ? 'class median' : (header.priceLabel ?? 'recorded price').replace(/^Last recorded sale$/i, 'last sale').toLowerCase()}</small>{formatCurrency(price)}</span>}
+              <small>{header?.price == null ? 'class median' : (header.priceLabel ?? 'recorded price').replace(/^Last recorded sale$/i, 'last sale').toLowerCase()}</small>{header?.price != null && header.bidText ? header.bidText : formatCurrency(price)}</span>}
           </div>
           {/* One lane, most important first; what the card's width cannot hold drops off the end. */}
           <div className="garage-card-lane">

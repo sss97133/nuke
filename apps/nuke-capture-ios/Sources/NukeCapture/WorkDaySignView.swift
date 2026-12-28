@@ -1,24 +1,9 @@
-// WorkDaySignView.swift — confirm your build, one day at a time.
-//
-// NOT a timesheet. The day is the unit: you SEE the day's photos (your truck
-// that afternoon), the derived labor as a plain line, and confirm the whole day
-// with one tap — or skip it. You swipe through days like flipping a build
-// journal; the photos are the proof, and confirming rides along.
-//
-// Confirming a day sets work_sessions.owner_confirmed_at (Tier 4 / the $410
-// value gate) via confirm_work_session. The derived day is a CLAIM you confirm,
-// never an assignment (the 707-Yucca lesson). Value is real only after you sign.
-// At the owner's volume one card at a time is unrealistic (owner, 2026-10-17), so
-// the deck also signs every loaded day, or every day for the card's vehicle, in one
-// confirm_work_sessions_bulk call.
-
+// Days are proposed from photographs. A skip stays local to the account on this
+// device. Confirmation always uses the existing accountable session writers.
 import SwiftUI
 
 @MainActor
 final class WorkDaySignEngine: ObservableObject {
-    static let shared = WorkDaySignEngine()
-    private init() {}
-
     struct WorkDay: Identifiable, Sendable, Equatable {
         let id: String                 // work_sessions.id
         let vehicleId: String?
@@ -27,15 +12,184 @@ final class WorkDaySignEngine: ObservableObject {
         let vehicleLabel: String
         var vehicleMake: String? = nil
         var vehicleModel: String? = nil
-        static func == (a: WorkDay, b: WorkDay) -> Bool { a.id == b.id }
     }
 
+    struct Batch: Identifiable {
+        let id = UUID()
+        let owner: String
+        let vehicleId: String?
+        let rows: [WorkDay]
+    }
+
+    typealias ReadDays = (String) async throws -> [WorkDay]
+    typealias ConfirmOne = (String) async throws -> Bool
+    typealias ConfirmBatch = ([String]) async throws -> Int
+
+    private let defaults: UserDefaults
+    private let account: () -> String?
+    private let read: ReadDays
+    private let confirmOne: ConfirmOne
+    private let confirmBatch: ConfirmBatch
+    private var owner: String?
     @Published private(set) var days: [WorkDay] = []
+    @Published private(set) var skippedIDs = Set<String>()
     @Published private(set) var loaded = false
     @Published private(set) var isLoading = false
+    @Published private(set) var isSigning = false
     @Published private(set) var loadError: String?
-    @Published private(set) var signedCount = 0
-    @Published var note: String?
+    @Published private(set) var note: String?
+
+    init(defaults: UserDefaults = .standard, account: @escaping () -> String? = { SupabaseService.currentUserId },
+         read: ReadDays? = nil, confirmOne: ConfirmOne? = nil, confirmBatch: ConfirmBatch? = nil) {
+        self.defaults = defaults
+        self.account = account
+        self.read = read ?? Self.readDays
+        self.confirmOne = confirmOne ?? { try await JobReaders.confirmDay(id: $0) }
+        self.confirmBatch = confirmBatch ?? { ids in
+            try await SupabaseService.client
+                .rpc("confirm_work_sessions_bulk", params: BulkSignParams(p_session_ids: ids, p_confirm: true))
+                .execute().value
+        }
+    }
+
+    var pending: [WorkDay] { days.filter { !skippedIDs.contains($0.id) } }
+    var skipped: [WorkDay] { days.filter { skippedIDs.contains($0.id) } }
+
+    // Only IDs, no photos, calendar dates or project names. Do not prune days
+    // absent from a page. An older day can reappear when a newer one is signed.
+    private func key(_ owner: String) -> String { "workDays.skipped.v1." + owner.lowercased() }
+    private func saved(_ owner: String) -> Set<String> { Set(defaults.stringArray(forKey: key(owner)) ?? []) }
+
+    func skip(_ day: WorkDay) { setSkipped(true, day) }
+    func restore(_ day: WorkDay) { setSkipped(false, day) }
+    private func setSkipped(_ value: Bool, _ day: WorkDay) {
+        guard let owner, owner == account(), days.contains(day), !isSigning, !isLoading else { return }
+        var ids = saved(owner)
+        if value { ids.insert(day.id) } else { ids.remove(day.id) }
+        defaults.set(ids.sorted(), forKey: key(owner))
+        skippedIDs = ids
+        note = nil
+    }
+
+    @discardableResult private func stillCurrent(_ expected: String) -> Bool {
+        guard account() == expected, owner == expected else {
+            days = []
+            skippedIDs = []
+            loaded = false
+            note = nil
+            loadError = "Account changed. Reopen work days."
+            return false
+        }
+        return true
+    }
+
+    func load() async {
+        guard !isLoading, !isSigning else { return }
+        guard let account = account() else {
+            owner = nil
+            note = nil
+            days = []
+            skippedIDs = []
+            loaded = false
+            loadError = "Sign in to load your work days."
+            return
+        }
+        owner = account
+        note = nil
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let fresh = try await read(account)
+            guard stillCurrent(account), !Task.isCancelled else { return }
+            days = fresh
+            skippedIDs = saved(account)
+            loaded = true
+            loadError = nil
+        } catch {
+            if stillCurrent(account) { loadError = "Couldn’t load your work days. Retry." }
+        }
+    }
+
+    func batch(vehicleId: String? = nil) -> Batch? {
+        guard let owner, owner == account(), loaded, loadError == nil, !isLoading, !isSigning else { return nil }
+        let rows = pending.filter { vehicleId == nil || $0.vehicleId == vehicleId }
+        guard !rows.isEmpty else { return nil }
+        return Batch(owner: owner, vehicleId: vehicleId, rows: rows)
+    }
+
+    /// Recheck the exact selected records and the scope shown before submitting.
+    /// A change in the actor, car, date, minutes or membership cancels this attempt.
+    private func recheck(_ rows: [WorkDay], vehicleId: String?, single: Bool, account: String) async throws -> Bool {
+        let fresh = try await read(account)
+        guard stillCurrent(account), !Task.isCancelled else { return false }
+        days = fresh
+        skippedIDs = saved(account)
+        let actual = pending.filter { vehicleId == nil || $0.vehicleId == vehicleId }
+        guard single ? (rows.count == 1 && rows.allSatisfy(actual.contains)) : rows == actual else {
+            note = "These days changed. Review the current list before confirming."
+            return false
+        }
+        return true
+    }
+
+    @discardableResult func sign(_ day: WorkDay) async -> Bool {
+        guard let owner, stillCurrent(owner), !isLoading, !isSigning, loadError == nil, pending.contains(day) else { return false }
+        isSigning = true
+        note = nil
+        defer { isSigning = false }
+        do {
+            guard try await recheck([day], vehicleId: day.vehicleId, single: true, account: owner) else { return false }
+            let accepted = try await confirmOne(day.id)
+            guard stillCurrent(owner) else { return false }
+            guard accepted else {
+                note = "No confirmation for this day. Check the record before trying again."
+                return false
+            }
+            days.removeAll { $0.id == day.id }
+            note = "Day confirmed."
+            return true
+        } catch {
+            if stillCurrent(owner) { note = "Couldn’t verify confirmation. Pull down to refresh." }
+            return false
+        }
+    }
+
+    /// The writer returns only a count. A partial reply cannot identify any
+    /// individual success, so refresh the pending list before allowing a retry.
+    func signBatch(_ batch: Batch, selected: Set<String>) async {
+        guard !isSigning, !isLoading, loadError == nil, stillCurrent(batch.owner), !selected.isEmpty else { return }
+        let ids = batch.rows.map(\.id).filter { selected.contains($0) }
+        guard ids.count == selected.count, Set(ids) == selected else {
+            note = "Selection changed. Choose the days again."
+            return
+        }
+        isSigning = true
+        note = nil
+        defer { isSigning = false }
+        do {
+            guard try await recheck(batch.rows, vehicleId: batch.vehicleId, single: false, account: batch.owner) else { return }
+            let count = try await confirmBatch(ids)
+            guard stillCurrent(batch.owner) else { return }
+            if count == ids.count {
+                days.removeAll { selected.contains($0.id) }
+                note = count == 1 ? "Day confirmed." : "\(count) days confirmed."
+            } else {
+                note = (0..<ids.count).contains(count)
+                    ? "\(count) of \(ids.count) confirmed. Check the remaining days."
+                    : "Unexpected reply. Check the remaining days."
+                do {
+                    let fresh = try await read(batch.owner)
+                    guard stillCurrent(batch.owner) else { return }
+                    days = fresh
+                    skippedIDs = saved(batch.owner)
+                } catch {
+                    if stillCurrent(batch.owner) { loadError = "Couldn’t verify remaining days. Retry." }
+                }
+            }
+        } catch {
+            if stillCurrent(batch.owner) { note = "Couldn’t verify confirmation. Pull down to refresh." }
+        }
+    }
 
     // ─── DB shapes ───────────────────────────────────────────────────────────
     private struct VehicleRow: Decodable {
@@ -50,52 +204,37 @@ final class WorkDaySignEngine: ObservableObject {
         let id: String; let vehicle_id: String?; let session_date: String; let duration_minutes: Int?
     }
     private struct ImageRow: Decodable { let image_url: String?; let vision_analyzed_at: String?; let hint: PhotoVehicleCheck.Hint? }
-    private struct SignParams: Encodable { let p_session_id: String; let p_confirm: Bool }
     private struct BulkSignParams: Encodable { let p_session_ids: [String]; let p_confirm: Bool }
 
-    /// Owner's unconfirmed work-days, newest first. Owner-scoped by construction.
-    func load() async {
-        guard !isLoading else { return }
-        guard let userId = SupabaseService.currentUserId else {
-            loadError = "Sign in to load your work days."
-            return
-        }
-        isLoading = true
-        loadError = nil
-        defer { isLoading = false }
-        do {
-            let vehicles: [VehicleRow] = try await SupabaseService.client.from("vehicles")
-                .select("id, year, make, model")
-                .or("user_id.eq.\(userId),owner_id.eq.\(userId)")
-                .neq("make", value: "UNRESOLVED")
-                .execute().value
-            guard !vehicles.isEmpty else { days = []; loaded = true; return }
-            let byId = Dictionary(uniqueKeysWithValues: vehicles.map { ($0.id, $0) })
+    private static func readDays(_ userId: String) async throws -> [WorkDay] {
+        let vehicles: [VehicleRow] = try await SupabaseService.client.from("vehicles")
+            .select("id, year, make, model")
+            .or("user_id.eq.\(userId),owner_id.eq.\(userId)")
+            .neq("make", value: "UNRESOLVED")
+            .execute().value
+        guard !vehicles.isEmpty else { return [] }
+        let byId = Dictionary(uniqueKeysWithValues: vehicles.map { ($0.id, $0) })
 
-            let rows: [SessionRow] = try await SupabaseService.client.from("work_sessions")
-                .select("id, vehicle_id, session_date, duration_minutes")
-                .in("vehicle_id", values: vehicles.map(\.id))
-                .is("owner_confirmed_at", value: nil)
-                .gt("duration_minutes", value: 0)
-                .order("session_date", ascending: false)
-                .limit(250)
-                .execute().value
+        let rows: [SessionRow] = try await SupabaseService.client.from("work_sessions")
+            .select("id, vehicle_id, session_date, duration_minutes")
+            .in("vehicle_id", values: vehicles.map(\.id))
+            .is("owner_confirmed_at", value: nil)
+            .gt("duration_minutes", value: 0)
+            .order("session_date", ascending: false)
+            .order("id", ascending: true)
+            .limit(250)
+            .execute().value
 
-            days = rows.map { r in
-                WorkDay(id: r.id, vehicleId: r.vehicle_id, sessionDate: r.session_date,
-                        durationMinutes: r.duration_minutes ?? 0,
-                        vehicleLabel: r.vehicle_id.flatMap { byId[$0]?.label } ?? "UNKNOWN VEHICLE",
-                        vehicleMake: r.vehicle_id.flatMap { byId[$0]?.make },
-                        vehicleModel: r.vehicle_id.flatMap { byId[$0]?.model })
-            }
-            loaded = true
-        } catch {
-            loadError = "Couldn't load your work days. Retry."
-            NSLog("NukeCapture work days load failed: %@", String(describing: error))
+        return rows.map { r in
+            WorkDay(id: r.id, vehicleId: r.vehicle_id, sessionDate: r.session_date,
+                    durationMinutes: r.duration_minutes ?? 0,
+                    vehicleLabel: r.vehicle_id.flatMap { byId[$0]?.label } ?? "UNKNOWN VEHICLE",
+                    vehicleMake: r.vehicle_id.flatMap { byId[$0]?.make },
+                    vehicleModel: r.vehicle_id.flatMap { byId[$0]?.model })
         }
     }
 
-    /// The day's actual photos — the proof you confirm on (that vehicle, that day) — and how many of
+    /// Up to twelve photos from the vehicle and day and how many of
     /// them a vision pass has read. A day filed by date and place alone has no visual evidence that
     /// the photos show this car (2026-10-19: Mustang photos proposed for a '79 truck).
     func photoReads(for day: WorkDay) async -> (urls: [String], checked: Int, verdict: PhotoVehicleCheck.Verdict) {
@@ -115,51 +254,6 @@ final class WorkDaySignEngine: ObservableObject {
                 PhotoVehicleCheck.verdict(hints: shown.compactMap(\.hint), make: day.vehicleMake, model: day.vehicleModel))
     }
 
-    /// Confirm one day → owner-confirmed labor (Tier 4). Drops it from the deck.
-    @discardableResult
-    func sign(_ day: WorkDay) async -> Bool {
-        do {
-            try await SupabaseService.client
-                .rpc("confirm_work_session", params: SignParams(p_session_id: day.id, p_confirm: true))
-                .execute()
-            days.removeAll { $0.id == day.id }
-            signedCount += 1
-            return true
-        } catch {
-            note = "Couldn't confirm: \(error.localizedDescription)"
-            return false
-        }
-    }
-
-    /// Bulk-confirm all loaded days (or all loaded days for a specific vehicle) in a single RPC call.
-    @discardableResult
-    func signBulk(vehicleId: String? = nil) async -> Int {
-        let targets = vehicleId == nil ? days : days.filter { $0.vehicleId == vehicleId }
-        let ids = targets.map(\.id)
-        guard !ids.isEmpty else { return 0 }
-        do {
-            let count: Int = try await SupabaseService.client
-                .rpc("confirm_work_sessions_bulk", params: BulkSignParams(p_session_ids: ids, p_confirm: true))
-                .execute().value
-            let idSet = Set(ids)
-            days.removeAll { idSet.contains($0.id) }
-            signedCount += count
-            if days.isEmpty {
-                await load()
-            }
-            return count
-        } catch {
-            note = "Couldn't bulk confirm: \(ReadFailure.text(error))"
-            return 0
-        }
-    }
-
-    /// Defer a day — sends it to the back of the deck, unsigned.
-    func skip(_ day: WorkDay) {
-        guard let i = days.firstIndex(of: day) else { return }
-        days.append(days.remove(at: i))
-    }
-
     static func minutesLabel(_ m: Int) -> String {
         m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m) min"
     }
@@ -174,232 +268,302 @@ final class WorkDaySignEngine: ObservableObject {
 }
 
 struct WorkDaySignView: View {
-    @ObservedObject private var engine = WorkDaySignEngine.shared
-    @State private var isBulkSigning = false
+    @StateObject private var engine = WorkDaySignEngine()
+    @State private var review: WorkDaySignEngine.Batch?
+    @State private var skipped = false
+    @State private var opened: String?
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        List {
             if let error = engine.loadError {
-                VStack(spacing: 12) {
-                    Text(error).font(.callout).foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
+                Section {
+                    Text(error)
                     Button("Retry") { Task { await engine.load() } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(engine.isLoading)
                 }
-                .padding()
-            } else if !engine.loaded || engine.isLoading {
-                ProgressView().tint(.white)
-            } else if engine.days.isEmpty {
-                doneState
+            } else if !engine.loaded {
+                ProgressView("Reading days…")
             } else {
-                TabView {
-                    ForEach(engine.days) { day in
-                        DayCard(day: day)
+                if let note = engine.note {
+                    Text(note).font(.subheadline).accessibilityIdentifier("days.result")
+                }
+                if !engine.skipped.isEmpty {
+                    Button { skipped = true } label: {
+                        Label("Skipped on this device · \(engine.skipped.count)", systemImage: "tray")
                     }
+                    .accessibilityIdentifier("days.skipped")
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .ignoresSafeArea(edges: .bottom)
-            }
-
-            // Transient error banner — a failed confirm must not be silent.
-            if let note = engine.note {
-                VStack {
-                    Text(note)
-                        .font(.caption.weight(.medium)).foregroundStyle(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.red.opacity(0.85), in: Capsule())
-                        .padding(.top, 8)
-                    Spacer()
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
-                .task {
-                    try? await Task.sleep(nanoseconds: 3_500_000_000)
-                    engine.note = nil
-                }
-            }
-        }
-        .animation(.easeInOut, value: engine.note)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 1) {
-                    Text("YOUR DAYS").font(.caption.weight(.bold)).kerning(1).foregroundStyle(.white)
-                    if engine.loaded && !engine.isLoading && engine.loadError == nil {
-                        Text(engine.signedCount > 0
-                             ? "\(engine.signedCount) signed · \(engine.days.count) left"
-                             : "\(engine.days.count) to confirm")
-                            .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.6))
+                Section {
+                    if engine.pending.isEmpty {
+                        Text(engine.skipped.isEmpty ? "No pending days in this read." : "All remaining days in this read are skipped.")
+                            .foregroundStyle(.secondary)
+                        Button("Check for more days") { Task { await engine.load() } }
                     }
-                }
-            }
-            if !engine.days.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        guard !isBulkSigning else { return }
-                        isBulkSigning = true
-                        Task {
-                            defer { isBulkSigning = false }
-                            await engine.signBulk()
+                    ForEach(engine.pending) { day in
+                        Button { opened = day.id } label: {
+                            HStack {
+                                WorkDayRow(day: day)
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.caption.bold())
+                            }
                         }
-                    } label: {
-                        Text(isBulkSigning ? "…" : "Confirm All (\(engine.days.count))")
-                            .font(.caption.weight(.semibold))
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("days.open." + day.id)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button("Skip") { engine.skip(day) }
+                        }
                     }
-                    .disabled(isBulkSigning || engine.isLoading)
+                } header: {
+                    if !engine.pending.isEmpty { Text("To review · \(engine.pending.count)") }
+                } footer: {
+                    Text("Times are estimated from photos. Review the car and date before you confirm. Up to 250 days are loaded at a time.")
                 }
             }
         }
-        .toolbarBackground(.black, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .preferredColorScheme(.dark)
-        .task { await engine.load() }
-    }
-
-    private var doneState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "checkmark.seal.fill").font(.largeTitle).foregroundStyle(.green)
-            Text(engine.signedCount > 0 ? "ALL CAUGHT UP" : "NOTHING TO CONFIRM")
-                .font(.headline).foregroundStyle(.white)
-            if engine.signedCount > 0 {
-                Text("\(engine.signedCount) days signed — real labor, on the record.")
-                    .font(.caption).foregroundStyle(.white.opacity(0.6))
+        .navigationTitle("Work days")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if engine.loaded, !engine.pending.isEmpty, engine.loadError == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Select") { review = engine.batch() }
+                        .accessibilityIdentifier("days.select")
+                        .disabled(engine.isSigning || engine.isLoading)
+                }
             }
+        }
+        .refreshable { await engine.load() }
+        .task { if !engine.loaded { await engine.load() } }
+        .navigationDestination(item: $opened) { id in
+            WorkDayJournal(engine: engine, start: id)
+        }
+        .sheet(item: $review) { batch in WorkDayBatchView(engine: engine, batch: batch) }
+        .sheet(isPresented: $skipped) { SkippedDaysView(engine: engine) }
+    }
+}
+
+private struct WorkDayRow: View {
+    let day: WorkDaySignEngine.WorkDay
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(day.vehicleLabel).font(.subheadline.weight(.semibold))
+            Text("\(WorkDaySignEngine.prettyDate(day.sessionDate)) · \(WorkDaySignEngine.minutesLabel(day.durationMinutes)) estimated")
+                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct SkippedDaysView: View {
+    @ObservedObject var engine: WorkDaySignEngine
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(engine.skipped) { day in
+                    VStack(alignment: .leading) {
+                        WorkDayRow(day: day)
+                        Button("Restore to review") {
+                            engine.restore(day)
+                            if engine.skipped.isEmpty { dismiss() }
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("days.restore." + day.id)
+                    }
+                }
+            }
+            .navigationTitle("Skipped on this device")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 }
 
-/// One day as a full-bleed card: the day's photos, the derived labor, one tap.
-/// Explicit GeometryReader widths so nothing can render wider than the screen.
-private struct DayCard: View {
+/// A batch is an explicit selection. Scrolling, looking at photos, dismissing
+/// the sheet and restoring a day never submit a confirmation.
+private struct WorkDayBatchView: View {
+    @ObservedObject var engine: WorkDaySignEngine
+    let batch: WorkDaySignEngine.Batch
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected = Set<String>()
+    @State private var reviewing = false
+
+    var body: some View {
+        let chosen = batch.rows.filter { selected.contains($0.id) }
+        NavigationStack {
+            List {
+                if !reviewing {
+                    Button(selected.count == batch.rows.count ? "Clear selection" : "Select all \(batch.rows.count)") {
+                        selected = selected.count == batch.rows.count ? [] : Set(batch.rows.map(\.id))
+                    }.accessibilityIdentifier("days.all")
+                }
+                Section {
+                    ForEach(reviewing ? chosen : batch.rows) { day in
+                        if reviewing {
+                            WorkDayRow(day: day)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("days.confirming." + day.id)
+                        } else {
+                            Button {
+                                if !selected.insert(day.id).inserted { selected.remove(day.id) }
+                            } label: {
+                                HStack {
+                                    Image(systemName: selected.contains(day.id) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(Color.accentColor)
+                                    WorkDayRow(day: day)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("days.choose." + day.id)
+                            .accessibilityAddTraits(selected.contains(day.id) ? .isSelected : [])
+                        }
+                    }
+                } header: {
+                    Text(reviewing ? "To confirm · \(chosen.count)" : "Available · \(batch.rows.count)")
+                } footer: {
+                    Text(reviewing ? "Confirming records these days as work you have verified."
+                                   : "Choose only days you’ve checked. Skipped days stay out of this selection.")
+                }
+            }
+            .navigationTitle(reviewing ? "Check selection" : "Select days")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(reviewing ? "Edit" : "Cancel") {
+                        if reviewing { reviewing = false } else { dismiss() }
+                    }
+                    .accessibilityIdentifier("days.cancel")
+                }
+                // Confirmation lives in a different place from Review.
+                // A second tap at the same spot cannot send the selection.
+                if reviewing {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Confirm \(chosen.count)") {
+                            let ids = selected
+                            Task {
+                                await engine.signBatch(batch, selected: ids)
+                                dismiss()
+                            }
+                        }
+                        .disabled(chosen.isEmpty)
+                        .accessibilityIdentifier("days.commit")
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if !reviewing {
+                    Button { reviewing = true } label: {
+                        Text("Review \(chosen.count)").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large).padding()
+                    .accessibilityIdentifier("days.review")
+                    .disabled(chosen.isEmpty)
+                }
+            }
+            .disabled(engine.isSigning)
+            .interactiveDismissDisabled(engine.isSigning)
+        }
+    }
+}
+
+private struct WorkDayJournal: View {
+    @ObservedObject var engine: WorkDaySignEngine
+    @State private var current: String
+    @State private var review: WorkDaySignEngine.Batch?
+    @Environment(\.dismiss) private var dismiss
+
+    init(engine: WorkDaySignEngine, start: String) {
+        self.engine = engine
+        _current = State(initialValue: start)
+    }
+
+    var body: some View {
+        TabView(selection: $current) {
+            ForEach(engine.pending) { day in
+                WorkDayEvidence(day: day, engine: engine, review: { review = $0 }, close: { dismiss() })
+                    .tag(day.id)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .navigationTitle("Check day")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $review, onDismiss: {
+            if !engine.pending.contains(where: { $0.id == current }) || engine.loadError != nil { dismiss() }
+        }) { batch in
+            WorkDayBatchView(engine: engine, batch: batch)
+        }
+    }
+}
+
+private struct WorkDayEvidence: View {
     let day: WorkDaySignEngine.WorkDay
-    @ObservedObject private var engine = WorkDaySignEngine.shared
+    @ObservedObject var engine: WorkDaySignEngine
+    let review: (WorkDaySignEngine.Batch) -> Void
+    let close: () -> Void
     @State private var photos: [String] = []
     @State private var checked = 0
     @State private var verdict: PhotoVehicleCheck.Verdict = .noReads
     @State private var loaded = false
-    @State private var busy = false
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottom) {
-                Color.black
-
-                // HERO — the day's first frame, clamped to the screen rect.
-                if let hero = photos.first {
-                    CachedAsyncImage(url: NukeImage.thumb(hero, width: 1000)) { img in
-                        img.resizable().scaledToFill()
-                    } placeholder: {
-                        Color(.secondarySystemFill).overlay { ProgressView() }
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-                } else if loaded {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .font(.system(size: 44)).foregroundStyle(.white.opacity(0.25))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                WorkDayRow(day: day)
+                if !loaded {
+                    ProgressView("Checking photos…")
+                } else if photos.isEmpty {
+                    Label("No photos available to check here.", systemImage: "photo")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    ProgressView().tint(.white)
-                }
-
-                // Bottom scrim — full width, behind the inset content.
-                LinearGradient(colors: [.clear, .black.opacity(0.55), .black.opacity(0.96)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(width: geo.size.width, height: 340)
-
-                // STORY + ACTIONS — explicitly width-constrained.
-                VStack(alignment: .leading, spacing: 12) {
-                    if photos.count > 1 {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 4) {
-                                ForEach(Array(photos.dropFirst().prefix(10)), id: \.self) { u in
-                                    CachedAsyncImage(url: NukeImage.thumb(u, width: 120)) { i in
-                                        i.resizable().scaledToFill()
-                                    } placeholder: { Color.white.opacity(0.1) }
-                                    .frame(width: 54, height: 54).clipped()
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                                }
-                            }
-                        }
-                    }
-
-                    Text(day.vehicleLabel).font(.title2.weight(.bold))
-                        .foregroundStyle(.white).lineLimit(1)
-
-                    HStack(spacing: 10) {
-                        Text(WorkDaySignEngine.prettyDate(day.sessionDate))
-                            .font(.system(.subheadline, design: .monospaced)).foregroundStyle(.white.opacity(0.85))
-                        Text(WorkDaySignEngine.minutesLabel(day.durationMinutes))
-                            .font(.system(.subheadline, design: .monospaced).weight(.semibold)).foregroundStyle(.white)
-                        if !photos.isEmpty {
-                            Text("· \(photos.count) photo\(photos.count == 1 ? "" : "s")")
-                                .font(.caption).foregroundStyle(.white.opacity(0.6))
-                        }
-                    }
-
                     if case .conflicts(let readAs, let n, let of) = verdict {
-                        Text("PHOTOS READ AS \(readAs.uppercased()) (\(n) OF \(of) READ) — NOT \(day.vehicleLabel). Likely the wrong vehicle; Skip unless you know better.")
-                            .font(.caption2.weight(.bold)).foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Label("\(n) of \(of) readings suggest \(readAs). Check the vehicle or skip this day.",
+                              systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
                     }
-                    if loaded, !photos.isEmpty, checked < photos.count {
-                        Text(checked == 0
-                             ? "NOT VISION-CHECKED: filed by date and place. Check the photos are this vehicle before you confirm."
-                             : "\(checked) OF \(photos.count) PHOTOS VISION-CHECKED. Check the rest are this vehicle.")
-                            .font(.caption2.weight(.semibold)).foregroundStyle(.yellow)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if checked < photos.count {
+                        Text("\(checked) of \(photos.count) pictures have a visual check. The others were grouped by date and place.")
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
-
-                    HStack(spacing: 12) {
-                        Button {
-                            busy = true
-                            Task { await engine.sign(day); busy = false }
-                        } label: {
-                            Text(busy ? "…" : "CONFIRM THIS DAY")
-                                .frame(maxWidth: .infinity).fontWeight(.bold).kerning(0.5)
-                        }
-                        .buttonStyle(.borderedProminent).controlSize(.large).disabled(busy)
-
-                        Button { engine.skip(day) } label: {
-                            Text("SKIP").fontWeight(.semibold)
-                        }
-                        .buttonStyle(.bordered).controlSize(.large).tint(.white)
+                    if photos.count == 12 {
+                        Text("First 12 photos").font(.caption).foregroundStyle(.secondary)
                     }
-
-                    if let vid = day.vehicleId {
-                        let sameVehicleDays = engine.days.filter { $0.vehicleId == vid }.count
-                        if sameVehicleDays > 1 {
-                            Button {
-                                busy = true
-                                Task {
-                                    await engine.signBulk(vehicleId: vid)
-                                    busy = false
-                                }
-                            } label: {
-                                Text("CONFIRM ALL \(sameVehicleDays) DAYS FOR \(day.vehicleLabel)")
-                                    .font(.caption.weight(.bold))
-                                    .kerning(0.4)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.regular)
-                            .tint(.white)
-                            .disabled(busy)
+                    ForEach(photos.indices, id: \.self) { i in
+                        CachedAsyncImage(url: NukeImage.thumb(photos[i], width: 1000)) { image in
+                            image.resizable().scaledToFit()
+                        } placeholder: {
+                            Color(.secondarySystemFill).aspectRatio(4 / 3, contentMode: .fit).overlay { ProgressView() }
                         }
                     }
-
-                    Text("Is this the same vehicle? Confirm if the photos match — value becomes real only when you sign. If it's the wrong vehicle, tap Skip.")
-                        .font(.caption2).foregroundStyle(.white.opacity(0.55))
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(width: geo.size.width - 40, alignment: .leading)
-                .padding(.bottom, 28)
+                if let id = day.vehicleId, let batch = engine.batch(vehicleId: id), batch.rows.count > 1 {
+                    Button("Select days for this car · \(batch.rows.count)") { review(batch) }
+                        .accessibilityIdentifier("days.vehicle." + day.id)
+                }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
+            .padding()
         }
-        .ignoresSafeArea()
-        .task {
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Button("Skip") { engine.skip(day); close() }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("days.skip." + day.id)
+                Button {
+                    Task { _ = await engine.sign(day); close() }
+                } label: {
+                    Text("Confirm this day").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("days.single." + day.id)
+                .disabled(!loaded)
+            }
+            .controlSize(.large)
+            .padding()
+            .background(.bar)
+        }
+        .disabled(engine.isSigning)
+        .task(id: day.id) {
             let read = await engine.photoReads(for: day)
+            guard !Task.isCancelled else { return }
             photos = read.urls
             checked = read.checked
             verdict = read.verdict

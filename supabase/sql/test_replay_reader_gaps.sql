@@ -156,6 +156,7 @@ SELECT pg_temp.ok('with the same settings, volatility, owner and grants', state 
 INSERT INTO kept SELECT 'opening', pg_temp.state();
 \ir ../migrations/20261225074100_profile_read_opening_plans_fast.sql
 SELECT pg_temp.ok('a second run of it writes nothing', state = pg_temp.state()) FROM kept WHERE label = 'opening';
+\ir helpers/auction_bid_unit_contract.sql
 \ir revert_20261225074100_profile_read_opening_plans_fast.sql
 SELECT pg_temp.ok('its undo restores the direct-close body', pg_temp.at('vehicle_profile_read', '79805aee')
   AND state = pg_temp.profile_meta()) FROM kept WHERE label = 'profile meta';
@@ -198,9 +199,14 @@ SELECT :'LAST_ERROR_MESSAGE' LIKE '%is not the body this file edits%' AS e7 \gse
 ROLLBACK;
 SELECT :'LAST_ERROR_MESSAGE' LIKE '%is not the body this file edits%' AS e8 \gset
 \set LAST_ERROR_MESSAGE ''
+\ir ../migrations/20261228161618_auction_bid_unit.sql
+ROLLBACK;
+SELECT :'LAST_ERROR_MESSAGE' LIKE '%is not the body this file edits%' AS e9 \gset
+\set LAST_ERROR_MESSAGE ''
 \set ON_ERROR_STOP on
 SELECT pg_temp.ok('the direct-close edit refuses a body it does not know', :'e7');
 SELECT pg_temp.ok('so does the opening edit', :'e8');
+SELECT pg_temp.ok('so does the live bid unit edit', :'e9');
 SELECT pg_temp.ok('six files refuse a body they do not know', count(*) = 6)
   FROM unnest(ARRAY[:'e1', :'e2', :'e3', :'e4', :'e5', :'e6']) e
  -- A file with a second block ends on the aborted transaction the refusal left.

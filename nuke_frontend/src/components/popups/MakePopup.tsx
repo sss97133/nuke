@@ -29,6 +29,7 @@ interface Props {
 
 interface MakeIntel {
   total: number;
+  counted_at?: string | null;
   for_sale: number;
   recent_sales: RecentVehicle[] | null;
   live_now: LiveVehicle[] | null;
@@ -144,9 +145,11 @@ export function MakePopup({ make, searchQuery }: Props) {
   };
 
   const handleOpenTab = () => {
-    window.open(`/?makes=${encodeURIComponent(make)}`, '_blank');
+    window.open(`/?tab=feed&make=${encodeURIComponent(make)}`, '_blank');
   };
 
+  const counted = data.counted_at && Number.isFinite(Date.parse(data.counted_at))
+    ? new Date(data.counted_at).toISOString().slice(0, 16).replace('T', ' ') : null;
   const maxModelCount = Math.max(...(data.top_models || []).map(m => m.cnt), 1);
 
   return (
@@ -157,8 +160,14 @@ export function MakePopup({ make, searchQuery }: Props) {
         display: 'flex', gap: 16, alignItems: 'center',
       }}>
         <StatCell label="TOTAL VEHICLES" value={data.total.toLocaleString()} />
-        {data.for_sale > 0 && <StatCell label="FOR SALE NOW" value={data.for_sale.toLocaleString()} highlight />}
+        {data.for_sale > 0 && <StatCell label="FOR SALE" value={data.for_sale.toLocaleString()} highlight />}
       </div>
+
+      {counted && (
+        <div style={{ fontFamily: SANS, fontSize: 11, padding: '6px 12px' }}>
+          Counts as of {counted} UTC
+        </div>
+      )}
 
       {/* Live now — what's actually for sale */}
       {data.live_now && data.live_now.length > 0 && (
@@ -239,7 +248,7 @@ export function MakePopup({ make, searchQuery }: Props) {
       {/* Price scatter — the "shape" of this make's market */}
       {data.price_scatter && data.price_scatter.length >= 5 && (
         <div style={{ padding: '8px 12px', borderBottom: '1px solid #ccc' }}>
-          <SectionLabel>PRICE TOPOLOGY</SectionLabel>
+          <SectionLabel>Sale price sample · {data.price_scatter.length.toLocaleString()} points</SectionLabel>
           <PriceScatter points={data.price_scatter} />
         </div>
       )}

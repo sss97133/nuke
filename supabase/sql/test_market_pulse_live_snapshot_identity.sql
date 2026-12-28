@@ -102,3 +102,61 @@ SELECT assert_contract(has_function_privilege('anon','public.market_pulse_live_i
  AND NOT has_table_privilege('anon','public.market_pulse_live_snapshot','INSERT,UPDATE,DELETE'),
  'anon can run the candidates function, not the refresh, and cannot write the snapshot');
 SELECT 'market pulse live snapshot identity contract passed' AS result;
+
+-- 20261228170325 derives units before identity remapping and emits only the
+-- active listings. Continued coverage of the original SQL form of these readers.
+CREATE FUNCTION public.external_auction_bid_currency(text,text) RETURNS text LANGUAGE sql
+  IMMUTABLE AS $$ SELECT CASE WHEN $2='a sterling bid' THEN 'GBP' END $$;
+CREATE TEMP TABLE saved_units_acl AS
+  SELECT oid,proacl,prosecdef,md5(prosrc) body FROM pg_proc
+  WHERE oid IN ('market_pulse_live()'::regprocedure,'market_pulse_live_build()'::regprocedure);
+GRANT SELECT ON saved_units_acl TO anon;
+\ir ../migrations/20261228170325_pulse_listing_units.sql
+\ir ../migrations/20261228170325_pulse_listing_units.sql
+-- Project a set of source currencies onto this test's existing synthetic vehicles.
+ALTER TABLE public.vehicles RENAME TO vehicles_before_units;
+DO $$
+DECLARE cols text;
+BEGIN
+  SELECT string_agg(quote_ident(attname),',' ORDER BY attnum) INTO cols FROM pg_attribute
+    WHERE attrelid='public.vehicles_before_units'::regclass AND attnum>0 AND NOT attisdropped AND attname<>'origin_metadata';
+  EXECUTE 'CREATE VIEW public.vehicles AS SELECT ' || cols || $v$,
+    coalesce(origin_metadata,'{}'::jsonb) || jsonb_build_object('currency',
+      CASE WHEN listing_url LIKE '%/current-1' THEN ' gbp '
+           WHEN listing_url LIKE '%/relisted-200' THEN 'EUR'
+           WHEN listing_url LIKE '%/current-6' THEN '??'
+           ELSE 'USD' END) AS origin_metadata FROM public.vehicles_before_units$v$;
+END $$;
+GRANT SELECT ON public.vehicles TO anon,authenticated,service_role;
+-- The existing snapshot has no units yet, including when a quarter-hour
+-- measurement lands before the normal refresh.
+SET ROLE anon;
+DO $$
+DECLARE b jsonb := public.market_pulse_live();
+BEGIN
+ ASSERT b->'bid_units'->>'https://bringatrailer.com/listing/current-1'='GBP','old snapshot bridge';
+ ASSERT b->'bid_units'->>'https://bringatrailer.com/listing/current-6' IS NULL,'unrecognized unit stays unknown';
+END $$;
+RESET ROLE;
+SELECT public.refresh_market_pulse_live_snapshot();
+SET ROLE anon;
+DO $$
+DECLARE b jsonb := public.market_pulse_live(); r text:='https://bringatrailer.com/listing/';
+BEGIN
+ ASSERT b->'bid_units'->>(r||'current-1')='GBP','the listing unit travels beside the amount';
+ ASSERT b->'bid_units'->>(r||'current-6') IS NULL,'a bad code is unknown';
+ ASSERT b->'bid_units'->>(r||'relisted-200')='EUR','the locator retains its unit after a change of identity';
+ ASSERT (b->'identity_links'->(r||'relisted-200')->>'applied')::boolean, 'the relist still resolves';
+ ASSERT NOT EXISTS (SELECT FROM jsonb_object_keys(b->'bid_units') u
+   WHERE NOT EXISTS (SELECT FROM jsonb_array_elements(b->'auctions') a WHERE rtrim(a->>10,'/')=u)),
+   'no stale, retired or unavailable listing URL in the map';
+ ASSERT NOT EXISTS (SELECT FROM jsonb_array_elements(b->'auctions') a WHERE jsonb_array_length(a)<>jsonb_array_length(b->'columns')),
+    'no new position in the auction array';
+ ASSERT NOT EXISTS (SELECT FROM saved_units_acl s LEFT JOIN pg_proc p ON p.oid=s.oid
+     WHERE p.oid IS NULL OR p.proacl IS DISTINCT FROM s.proacl OR p.prosecdef<>s.prosecdef),'access unchanged';
+END $$;
+RESET ROLE;
+\ir ../rollbacks/20261228170325_pulse_listing_units_down.sql
+DO $$ BEGIN
+ ASSERT (SELECT bool_and(s.body=md5(p.prosrc)) FROM saved_units_acl s JOIN pg_proc p ON p.oid=s.oid),'undo restores both readers';
+END $$;
