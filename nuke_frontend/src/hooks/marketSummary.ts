@@ -9,6 +9,10 @@ export function soldShare(fraction: number | null | undefined): string {
     ? `${Math.round(fraction * 100)}%` : '—';
 }
 
+// get_model_market_stats matches model OR normalized_model within the make.
+export const MODEL_GROUP_NOTE =
+  'Matches the recorded or standardized model name. Groups can overlap.';
+
 type SummaryGroup = { make: string } | { year: number };
 
 export function marketSummary<T extends { total_listings: number }>(

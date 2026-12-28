@@ -81,12 +81,12 @@ describe.each(owners)('$name current RPC presentation', owner => {
     await draw(owner); await draw(owner, 'unmatched'); expect(text()).toBe(pendingFor(owner)); expect(reads).toHaveLength(1); rpc(owner);
   });
   it('preserves successful zero counts and the existing tab', async () => {
-    await draw(owner); await settle(emptyFor(owner)); expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES0TAB' : 'TOTAL0TAB');
+    await draw(owner); await settle(emptyFor(owner)); expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES0TAB' : 'Same make & model on file0TAB');
     expect(reads).toHaveLength(1); rpc(owner);
   });
   it('preserves successful retained counts and applicable recorded year range', async () => {
     await draw(owner); await settle({ ...emptyFor(owner), total: 12, for_sale: 3, ...(owner.name === 'Model' ? { year_range: { min: 1990, max: 2000 } } : {}) });
-    expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES12FOR SALE3TAB' : 'TOTAL12FOR SALE NOW3YEARS1990–2000TAB');
+    expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES12FOR SALE3TAB' : 'Same make & model on file12FOR SALE NOW3YEARS1990–2000TAB');
     expect(reads).toHaveLength(1); rpc(owner);
   });
   it('preserves close-before-rejected-transport cancellation', async () => {
@@ -127,7 +127,7 @@ it('preserves the make price-topology threshold and existing canvas element', as
 });
 it('preserves model local filtering, persistent source facets and captured tab URL', async () => {
   const owner = owners[1]; await draw(owner); await settle({ ...emptyModel, total: 2, recent_sales: [], live_now: [], sources: [{ label: 'bat', cnt: 2 }] });
-  await draw(owner, 'unmatched'); expect(text()).toBe('TOTAL2SOURCESbat2TAB');
+  await draw(owner, 'unmatched'); expect(text()).toBe('Same make & model on file2SOURCESbat2TAB');
   await click(host.querySelector('button')!); expect(window.open).toHaveBeenCalledWith(`/?tab=feed&make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}`, '_blank');
   expect(reads).toHaveLength(1); rpc(owner);
 });
@@ -135,13 +135,13 @@ it('preserves model live/recent rows, prices, clocks, mileage, estimate and vehi
   const owner = owners[1], date = '2026-09-13T12:00:00Z'; await draw(owner); await settle({ ...emptyModel, total: 2,
     live_now: [{ id: 'model-live', year: 2000, make, model, sale_price: 12500, primary_image_url: 'https://images.test/model.jpg', sale_date: null, mileage: 12345.9, nuke_estimate: 14000 }],
     recent_sales: [{ id: 'model-sold', year: 1990, make, model: 'Sedan', sale_price: 24000, primary_image_url: null, sale_date: date, mileage: null, nuke_estimate: null }] });
-  expect(text()).toBe(`TOTAL2FOR SALE NOW2000 ${model}$13K12,345 miest. $14KRECENT SALES1990 Sedan$24K${new Date(date).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}TAB`);
+  expect(text()).toBe(`Same make & model on file2FOR SALE NOW2000 ${model}$13K12,345 miest. $14KRECENT SALES1990 Sedan$24K${new Date(date).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}TAB`);
   expect([...host.querySelectorAll('img')].map(node => node.getAttribute('src'))).toEqual(['https://images.test/model.jpg']);
   await vehicleFollowup(owner, `2000 ${model}`, 'model-live');
 });
 it('preserves model price-topology threshold, year range and existing canvas element', async () => {
   const owner = owners[1]; await draw(owner); await settle({ ...emptyModel, year_range: { min: 1990, max: 1994 }, price_scatter: Array.from({ length: 5 }, (_, i) => ({ y: 1990 + i, p: 10000 + i * 1000 })) });
-  expect(text()).toBe('TOTAL0YEARS1990–1994Sale price sample · 5 pointsTAB'); expect(host.querySelectorAll('canvas')).toHaveLength(1); expect(reads).toHaveLength(1); rpc(owner);
+  expect(text()).toBe('Same make & model on file0YEARS1990–1994Sale price sample · 5 pointsTAB'); expect(host.querySelectorAll('canvas')).toHaveLength(1); expect(reads).toHaveLength(1); rpc(owner);
 });
 
 it('counts all eligible vehicles even when several share a year and amount', async () => {
@@ -149,6 +149,8 @@ it('counts all eligible vehicles even when several share a year and amount', asy
   await draw(owner);
   const points = Array.from({ length: 252 }, (_, i) => ({ y: 1985 + (i % 20), p: 8000 + i * 5, n: i < 29 ? 2 : 1 }));
   await settle({ ...emptyModel, total: 1948, price_scatter: points });
+  expect(text()).toContain('Same make & model on file1,948');
+  expect(text()).not.toContain('Model group');
   expect(text()).toContain('Recorded sale prices · 281 of 1,948 vehicles');
   expect(host.querySelector('canvas')?.getAttribute('aria-label')).toBe('Recorded sale prices · 281 of 1,948 vehicles');
   expect(reads).toHaveLength(1);
@@ -223,7 +225,7 @@ it('keeps the filtered feed reachable while loading, on timeout and through one 
   expect(host.querySelector('button')).toBeNull();
   expect(host.querySelector('a')?.getAttribute('href')).toBe(target);
   await settle({ ...emptyModel, total: 14 }, 200, 1);
-  expect(text()).toBe('TOTAL14TAB');
+  expect(text()).toBe('Same make & model on file14TAB');
   expect(reads).toHaveLength(2);
 });
 
@@ -237,7 +239,7 @@ it('clears prior totals and ignores a late timeout when the model changes', asyn
   expect(host.querySelector('button')).toBeNull();
   expect(host.querySelector('a')?.getAttribute('href')).toContain('model=Roadster');
   await settle({ ...emptyModel, total: 21 }, 200, 2);
-  expect(text()).toBe('TOTAL21TAB');
+  expect(text()).toBe('Same make & model on file21TAB');
 });
 
 it('stays closed if the user retries a model and then leaves', async () => {

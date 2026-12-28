@@ -1,4 +1,6 @@
 import React from 'react';
+import { MODEL_GROUP_NOTE } from '../../../hooks/marketSummary';
+import { Text } from '../../../kit/Text';
 import MicroPortal from './MicroPortal';
 import PortalShell from './PortalShell';
 import { useModelMarketStats } from '../../../hooks/useMarketStats';
@@ -14,6 +16,7 @@ interface ModelPortalProps {
 }
 
 export default function ModelPortal({ make, model, vehiclePrice, activePortal, onOpen }: ModelPortalProps) {
+  const groupNote = <Text as="div" role="caption">{MODEL_GROUP_NOTE}</Text>;
   const isOpen = activePortal === 'model';
   const { data, state, isLoading, error } = useModelMarketStats(make, model, isOpen);
 
@@ -26,7 +29,7 @@ export default function ModelPortal({ make, model, vehiclePrice, activePortal, o
       width={290}
     >
       <PortalShell
-        title={`${make} ${model} Intelligence`}
+        title={`${make} ${model} · Model group`}
         isLoading={isLoading}
         error={error}
         state={state}
@@ -35,9 +38,15 @@ export default function ModelPortal({ make, model, vehiclePrice, activePortal, o
             No market data for {make} {model}
           </div>
         }
-        sparseContent={data && <MiniStat label="Priced records" value={String(data.total_listings)} />}
+        sparseContent={data && (
+          <>
+            <MiniStat label="Priced records" value={String(data.total_listings)} />
+            {groupNote}
+          </>
+        )}
         richContent={data && (
           <div style={{ fontSize: '11px' }}>
+            {groupNote}
             {/* Price band */}
             <PriceBand
               p25={data.p25}
