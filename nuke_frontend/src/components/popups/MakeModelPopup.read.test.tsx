@@ -152,6 +152,31 @@ it('counts all eligible vehicles even when several share a year and amount', asy
   expect(host.querySelector('canvas')?.getAttribute('aria-label')).toBe('Recorded sale prices · 281 of 1,948 vehicles');
   expect(reads).toHaveLength(1);
 });
+it('shows five sales at a single year and price with the density of five dots', async () => {
+  const fills: string[] = [];
+  const ctx = {
+    scale: vi.fn(), fillRect: vi.fn(), fillText: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(),
+    lineTo: vi.fn(), stroke: vi.fn(), arc: vi.fn(), fillStyle: '', fill() { fills.push(this.fillStyle); },
+  };
+  const context2d: (type: '2d') => CanvasRenderingContext2D | null = HTMLCanvasElement.prototype.getContext;
+  vi.mocked(context2d).mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  await draw(owners[1]);
+  await settle({ ...emptyModel, total: 6, price_scatter: [{ y: 1986, p: 9000, n: 5 }] });
+  expect(host.querySelector('canvas')?.getAttribute('aria-label')).toBe('Recorded sale prices · 5 of 6 vehicles');
+  expect(ctx.arc).toHaveBeenCalledTimes(1);
+  expect(fills).toEqual(['rgba(42, 42, 42, 0.96875)']);
+  expect(ctx.fillText.mock.calls.filter(([label]) => label === '1986')).toHaveLength(1);
+});
+it.each([
+  { total: 8, points: [{ y: 1990, p: 9000, n: 4 }] },
+  { total: 4, points: [{ y: 1990, p: 9000, n: 5 }] },
+  { total: 9, points: [{ y: 1990, p: 9000, n: 6 }, { y: 1990, p: 9500 }] },
+])('keeps the threshold for fewer than five verifiable records %#', async ({ total, points }) => {
+  await draw(owners[1]);
+  await settle({ ...emptyModel, total, price_scatter: points });
+  expect(host.querySelector('canvas')).toBeNull();
+});
+
 it('does not extrapolate a partially counted set or show a null year range', async () => {
   const owner = owners[1]; await draw(owner);
   const points = Array.from({ length: 100 }, (_, i) => ({ y: 1990 + i % 20, p: 7000 + i, n: i ? 3 : undefined }));

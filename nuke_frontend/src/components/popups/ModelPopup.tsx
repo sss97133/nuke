@@ -125,7 +125,8 @@ export function ModelPopup({ make, model, searchQuery }: Props) {
   const points = data.price_scatter;
   const grouped = points.length > 0 && points.every(pt => pt.n != null && Number.isSafeInteger(pt.n) && pt.n > 0);
   const records = grouped ? points.reduce((count, pt) => count + (pt.n ?? 0), 0) : 0;
-  const caption = grouped && records <= data.total
+  const counted = grouped && Number.isSafeInteger(records) && records <= data.total;
+  const caption = counted
     ? `Recorded sale prices · ${records.toLocaleString()} of ${data.total.toLocaleString()} vehicles`
     : `Sale price sample · ${points.length.toLocaleString()} points`;
 
@@ -145,10 +146,10 @@ export function ModelPopup({ make, model, searchQuery }: Props) {
       </div>
 
       {/* Use the reader's record counts only when every point carries one. */}
-      {data.price_scatter.length >= 5 && (
+      {(counted ? records : points.length) >= 5 && (
         <div style={{ padding: '8px 12px', borderBottom: '1px solid #ccc' }}>
           <SectionLabel>{caption}</SectionLabel>
-          <PriceScatter points={points} caption={caption} />
+          <PriceScatter points={points} caption={caption} counted={counted} />
         </div>
       )}
 
@@ -304,7 +305,7 @@ function VehicleMiniCard({ sale, onClick, showEstimate }: {
  * PriceScatter — Canvas-rendered year vs price dot plot.
  * Shows the "shape" of a model's market — where the heat is.
  */
-function PriceScatter({ points, caption }: { points: PricePoint[]; caption: string }) {
+function PriceScatter({ points, caption, counted }: { points: PricePoint[]; caption: string; counted: boolean }) {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
 
   const { minY, maxY, minP, maxP } = useMemo(() => {
@@ -336,7 +337,7 @@ function PriceScatter({ points, caption }: { points: PricePoint[]; caption: stri
     const pad = { l: 36, r: 8, t: 6, b: 16 };
     const pw = w - pad.l - pad.r;
     const ph = h - pad.t - pad.b;
-    const yearSpan = maxY - minY || 1;
+    const yearX = (year: number) => pad.l + (minY === maxY ? 0.5 : (year - minY) / (maxY - minY)) * pw;
     const priceSpan = maxP - minP || 1;
 
     // Y-axis labels
@@ -357,24 +358,24 @@ function PriceScatter({ points, caption }: { points: PricePoint[]; caption: stri
 
     // X-axis labels
     ctx.textAlign = 'center';
-    const yearTicks = [minY, Math.round((minY + maxY) / 2), maxY];
+    const yearTicks = new Set([minY, Math.round((minY + maxY) / 2), maxY]);
     for (const tick of yearTicks) {
-      const px = pad.l + ((tick - minY) / yearSpan) * pw;
+      const px = yearX(tick);
       ctx.fillText(String(tick), px, h - 2);
     }
 
     // Dots
     for (const pt of points) {
-      const px = pad.l + ((pt.y - minY) / yearSpan) * pw;
+      const px = yearX(pt.y);
       const py = pad.t + ph - ((pt.p - minP) / priceSpan) * ph;
       ctx.beginPath();
       ctx.arc(px, py, 2.5, 0, Math.PI * 2);
       // Repeated identical dots darken as they would if drawn one at a time.
-      const count = pt.n && pt.n > 0 ? pt.n : 1;
+      const count = counted ? (pt.n ?? 1) : 1;
       ctx.fillStyle = `rgba(42, 42, 42, ${1 - Math.pow(0.5, count)})`;
       ctx.fill();
     }
-  }, [points, minY, maxY, minP, maxP]);
+  }, [points, minY, maxY, minP, maxP, counted]);
 
   return (
     <canvas
