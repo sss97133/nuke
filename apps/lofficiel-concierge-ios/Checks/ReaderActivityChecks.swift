@@ -28,7 +28,7 @@ import Foundation
             guard let url = event.place.mapSource else { continue }
             let cited = url == event.programme.source || event.programme.more?.contains(url) == true
             precondition((event.locationReference == nil) == cited)
-            let direct = ["nikki","toiny","bonito","beefbar","pres","zuma","museum","tropical","casa-coloniale"]
+            let direct = ["nikki","toiny","bonito","beefbar","pres","zuma","museum","tropical","casa-coloniale","cine-ajoe","space"]
             let expected:GuideAction = cited && direct.contains(event.place.id) ? .venue : .source
             precondition(event.linkAction(url) == (event.place.usesOpenStreetMap ? .map : expected))
         }

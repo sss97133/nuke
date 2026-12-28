@@ -24,9 +24,9 @@ import Foundation
             rows.filter { $0.day == day && $0.place.latitude != nil && $0.place.longitude != nil }
         }
         let xmas = MapProgrammeSummary(events:mapped("2026-12-25"),day:"2026-12-25",today:"2026-12-15",evening:false)
-        precondition(xmas.count == 9 && xmas.listings == 9 && xmas.accessibility == "Christmas Day, 9 places on map")
+        precondition(xmas.count == 20 && xmas.listings == 20 && xmas.accessibility == "Christmas Day, 20 places on map")
         let eve = MapProgrammeSummary(events:mapped("2026-12-31"),day:"2026-12-31",today:"2026-12-15",evening:false)
-        precondition(eve.count == 22 && eve.listings == 23 && eve.detail == "22 places on map · 23 listings")
+        precondition(eve.count == 29 && eve.listings == 32 && eve.detail == "29 places on map · 32 listings")
         let room = MapProgrammeSummary(events:[mapped("2026-12-31").first { $0.place.area == "Gustavia" }!],day:"2026-12-31",today:"2026-12-31",evening:true)
         precondition(room.accessibility == "Gustavia · Tonight, 1 place on map")
         precondition(MapProgrammeSummary(events:[],day:portraits[0].day,today:portraits[0].day,evening:false).detail == "No places on this map")
@@ -80,8 +80,11 @@ import Foundation
         precondition(result().allSatisfy { $0.fit == .check })
         b.table = true
         precondition(result().allSatisfy { $0.fit == .outside })
-        b.people = 4; b.maximum = 200
-        precondition(result().allSatisfy { $0.fit == .check })
+        // Both list a table minimum: over a small budget, and only a starting price under a large one.
+        b.people = 4; b.maximum = 10_000
+        precondition(result().allSatisfy { $0.fit == .check && $0.checks.contains("Only a starting price is listed.") })
+        b.maximum = 200
+        precondition(result().allSatisfy { $0.fit == .outside })
         let n = rows.filter { $0.day == "2026-12-31" }
         precondition(n.filter { $0.place.id == "toiny" }.map(\.hour) == ["20:30"])
         precondition(n.filter { $0.place.id == "pearl" }.first?.start == nil)
@@ -105,7 +108,7 @@ import Foundation
         precondition(GuideMatch.evaluate(museum,art,now:IslandDay.clock(art.from,"14:00")!).fit == .suitable)
         let report = n.first { $0.place.id == "bagatelle" }!
         precondition(GuideMatch.evaluate(report,GuideBrief(from:report.day,through:report.day,people:4),now:now).fit == .check)
-        precondition(n.filter { $0.programme.basis == "hours" }.isEmpty)
+        precondition(n.filter { $0.programme.basis == "hours" }.map(\.programme.id) == ["cabane-lunch"])
         let family = GuideBrief(from:evt.day,through:evt.day,people:4,tastes:["family","music"])
         precondition(GuideMatch.evaluate(evt,family,now:now).fit == .outside)
         let concerts = rows.filter { $0.programme.series == "St Barth Music Festival" }
