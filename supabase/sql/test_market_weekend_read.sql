@@ -10,20 +10,23 @@ DO $$ BEGIN
   IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
 END $$;
 
-CREATE FUNCTION public.market_venue_label(text) RETURNS text LANGUAGE sql IMMUTABLE AS
-  $$ SELECT CASE $1 WHEN 'bat' THEN 'Bring a Trailer' WHEN 'bringatrailer' THEN 'Bring a Trailer' END $$;
-CREATE FUNCTION public.platform_key_norm(text) RETURNS text LANGUAGE sql IMMUTABLE AS
-  $$ SELECT regexp_replace($1,'[^a-z0-9]','','g') $$;
+-- Match the public venue aliases and normalized keys used on the live board.
+\set venue `sed -n '/^CREATE OR REPLACE FUNCTION public.market_venue_label(p_source text)/,/^\$function\$;/p' supabase/migrations/20261210043900_market_venue_fb_and_future_sale_guard.sql`
+:venue
+\set norm `sed -n '/^create or replace function public.platform_key_norm(/,/^language sql immutable .*\$\$;/p' supabase/migrations/20261022200001_platform_fee_schedules_all_in_cost.sql`
+:norm
 CREATE VIEW public.live_board_snapshots AS SELECT house,t::timestamptz taken_at,lots FROM (VALUES
   ('bringatrailer','2024-12-15 18:15Z',5), ('bringatrailer','2024-12-22 18:00Z',99),
   ('other-house','2024-12-22 18:15Z',42), ('bringatrailer','2024-12-29 18:15Z',3)) w(house,t,lots);
 CREATE VIEW public.canonical_makes AS SELECT 1 AS id,'Example'::text AS display_name;
--- Thin stand-ins for existing public URL and lot-class readers. This
--- disposable database has no catalog or vehicle extraction dependencies.
-CREATE FUNCTION public.canonical_listing_url(text) RETURNS text LANGUAGE sql IMMUTABLE AS
-  $$ SELECT lower(rtrim($1,'/')) $$;
-CREATE FUNCTION public.lot_class_from_title(text) RETURNS text LANGUAGE sql IMMUTABLE AS
-  $$ SELECT CASE WHEN $1 LIKE '%Chassis & Drivetrain' THEN 'part' END $$;
+-- Load only the production definitions used to identify a listing and
+-- classify its title. The rest of both migrations needs the full catalog.
+\set listing_key `sed -n '/^create or replace function public.canonical_listing_url(/,/^\$\$;/p' supabase/migrations/20261028120900_canonical_listing_url_duplicates.sql`
+:listing_key
+\set lot_type `awk '/^  create type public.lot_class_t as enum /{print;exit}' supabase/migrations/20261028120000_lot_class_gate.sql`
+:lot_type
+\set lot_class `sed -n '/^create or replace function public.lot_class_from_title(/,/^\$f\$;/p' supabase/migrations/20261028120000_lot_class_gate.sql`
+:lot_class
 CREATE VIEW public.vehicles AS
   SELECT n AS id, n<>5 AS is_public, CASE WHEN n=6 THEN now() END AS deleted_at,
     CASE WHEN n=7 THEN 'non_vehicle_item' ELSE 'vehicle' END AS listing_kind,
@@ -139,6 +142,13 @@ DECLARE
   ref text;
   part text;
 BEGIN
+  -- The production classifier recognizes the final word "Drivetrain"
+  -- even when the conjunction in the listing uses an ampersand.
+  IF public.lot_class_from_title('Example Chassis & Drivetrain') IS DISTINCT FROM 'part'
+     OR public.lot_class_from_title('Example Chassis and Drivetrain') IS DISTINCT FROM 'part'
+     OR public.lot_class_from_title('Example Coupe with Spare Engine Cover') IS NOT NULL THEN
+    RAISE EXCEPTION 'Source title classification changed';
+  END IF;
   -- The date-only first day belongs in this week. A real time that
   -- precedes midnight Pacific belongs in the preceding week instead.
   IF (dates->'lots' @> '[
