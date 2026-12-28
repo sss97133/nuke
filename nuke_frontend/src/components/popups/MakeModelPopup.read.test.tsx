@@ -158,7 +158,8 @@ it('shows five sales at a single year and price with the density of five dots', 
     scale: vi.fn(), fillRect: vi.fn(), fillText: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(),
     lineTo: vi.fn(), stroke: vi.fn(), arc: vi.fn(), fillStyle: '', fill() { fills.push(this.fillStyle); },
   };
-  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  const context2d: (type: '2d') => CanvasRenderingContext2D | null = HTMLCanvasElement.prototype.getContext;
+  vi.mocked(context2d).mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
   await draw(owners[1]);
   await settle({ ...emptyModel, total: 6, price_scatter: [{ y: 1986, p: 9000, n: 5 }] });
   expect(host.querySelector('canvas')?.getAttribute('aria-label')).toBe('Recorded sale prices · 5 of 6 vehicles');
