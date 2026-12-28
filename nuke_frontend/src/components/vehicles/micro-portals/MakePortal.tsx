@@ -2,6 +2,8 @@ import React from 'react';
 import MicroPortal from './MicroPortal';
 import PortalShell from './PortalShell';
 import { useMakeMarketStats } from '../../../hooks/useMarketStats';
+import { Text } from '../../../kit/Text';
+import { soldShare } from '../../../hooks/marketSummary';
 import { formatCurrencyAmount } from '../../../utils/currency';
 
 interface MakePortalProps {
@@ -29,16 +31,24 @@ export default function MakePortal({ make, activePortal, onOpen }: MakePortalPro
         state={state}
         emptyContent={
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', padding: '8px 0' }}>
-            No {make} data yet
+            No priced records available for {make}
+            {data?.measured && <Text as="div" role="caption">{data.measured}</Text>}
           </div>
         }
+        sparseContent={data && (
+          <div>
+            {data.measured && <Text as="div" role="caption">{data.measured}</Text>}
+            <StatBox label="Priced records" value={String(data.total_listings)} />
+          </div>
+        )}
         richContent={data && (
           <div style={{ fontSize: '11px' }}>
+            {data.measured && <Text as="div" role="caption">{data.measured}</Text>}
             {/* Stat grid */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginBottom: '8px' }}>
-              <StatBox label="Volume" value={String(data.total_listings)} />
+              <StatBox label="Priced records" value={String(data.total_listings)} />
               <StatBox label="Median" value={data.median_price > 0 ? formatCurrencyAmount(data.median_price) : '—'} />
-              <StatBox label="Sell-Through" value={`${Math.round(data.sell_through_pct)}%`} />
+              <StatBox label="Marked sold" value={soldShare(data.sell_through_pct)} />
               <StatBox
                 label="Demand"
                 value={
