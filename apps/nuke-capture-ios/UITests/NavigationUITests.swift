@@ -376,9 +376,10 @@ final class NavigationUITests: XCTestCase {
             let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "vehicle-work-shortcut-\(mode)"; shot.lifetime = .keepAlways; add(shot)
             if mode == "stale" {
                 app.buttons["fixture.switch-account"].tap()
-                let refused = app.staticTexts["Your account changed. Return to the vehicle and reopen Work & labor."]
-                let explore = app.navigationBars["Explore"]
-                XCTAssertTrue(refused.waitForExistence(timeout: 3) || explore.waitForExistence(timeout: 5))
+                let market = app.tabBars.buttons["Market"].firstMatch
+                XCTAssertTrue(market.waitForExistence(timeout: 10), app.debugDescription)
+                XCTAssertTrue(market.wait(for: \.isSelected, toEqual: true, timeout: 8), app.debugDescription)
+                XCTAssertFalse(app.navigationBars["Work & labor"].exists)
                 XCTAssertFalse(app.staticTexts["labor-source-unavailable-engine"].exists)
             } else {
                 app.navigationBars["Work & labor"].buttons.firstMatch.tap()
@@ -532,7 +533,7 @@ final class NavigationUITests: XCTestCase {
         add(screenshot)
     }
 
-    func testExploreShowsPeopleWithoutRequiringVehicleResults() {
+    func testCarsShowsPeopleWithoutRequiringVehicleResults() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
         app.launchEnvironment["NUKE_FIXTURE_SCENARIO"] = "navigation-actors"
@@ -543,8 +544,10 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(person.waitForExistence(timeout: 12), "a people-only search was incorrectly hidden by the vehicle empty state")
         XCTAssertFalse(app.staticTexts["No matches"].exists)
         person.tap()
-        let back = app.navigationBars.buttons["Explore"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "a person must open within Explore's navigation stack")
+        let back = app.navigationBars.buttons["Cars"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
+        let identity = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "@fixtureperson")).firstMatch
+        XCTAssertTrue(identity.waitForExistence(timeout: 8), app.debugDescription)
         back.tap()
         XCTAssertTrue(person.waitForExistence(timeout: 5), "returning must preserve the search results")
     }

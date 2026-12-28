@@ -581,6 +581,11 @@ enum FixtureBackend {
                 """)
             }
         }
+        if scenario == "navigation-actors", path == "/rest/v1/profiles" {
+            let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            guard filters.contains(URLQueryItem(name: "id", value: "eq.\(clientId)")) else { return ok("[]") }
+            return ok(#"[{"id":"\#(clientId)","full_name":"Fixture Person","username":"fixtureperson"}]"#)
+        }
         if scenario == "navigation-actors", path == "/functions/v1/universal-search" {
             return ok("""
             {"success":true,"results":[{"id":"\(clientId)","type":"user","title":"Fixture Person"}],
