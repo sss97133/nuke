@@ -37,7 +37,9 @@ CREATE VIEW public.auction_events_canonical WITH (security_invoker=true) AS
          ELSE timestamptz '2024-12-30 23:00Z' END AS auction_end_date
   FROM public.vehicles v WHERE current_user<>'authenticated' OR v.id<>1
   UNION ALL SELECT 19,3,'other_house',NULL,'https://other.example/auctions/3/example','live',NULL,NULL,
-    '2024-12-13 00:00Z','2024-12-30 20:00Z';
+    '2024-12-13 00:00Z','2024-12-30 20:00Z'
+  UNION ALL SELECT 20,3,'other_house',NULL,'https://other.example/auctions/3/earlier','sold',NULL,NULL,
+    '2024-12-13 00:00Z','2024-12-23 20:00Z';
 CREATE VIEW public.auction_comments AS
   SELECT n AS id,lot AS auction_event_id,car AS vehicle_id,post AS bat_comment_id,
     CASE WHEN n <> 5 THEN person END AS bat_author_id,
@@ -60,7 +62,9 @@ CREATE VIEW public.auction_comments AS
              'Sold on 12/23/24 for USD $'||price||'.00 to example',NULL,NULL
     FROM (VALUES(11,'12,000'),(15,'56,000')) v(n,price)
   UNION ALL SELECT 19,19,3,NULL,NULL,'2024-12-28 17:00Z','2024-12-28 17:01Z','bid',100,'other_house',NULL,
-    'native-post-1','00000000-0000-4000-8000-000000000033'::uuid;
+    'native-post-1','00000000-0000-4000-8000-000000000033'::uuid
+  UNION ALL SELECT 20+i,20,3,NULL,NULL,'2024-12-21 17:00Z','2024-12-21 17:01Z','bid',100,'other_house',NULL,
+    'native-earlier-'||i,'00000000-0000-4000-8000-000000000033'::uuid FROM generate_series(1,2) i;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon,authenticated;
 \ir ../migrations/20261228120000_market_weekend_read.sql
 
@@ -75,8 +79,16 @@ BEGIN
     THEN RAISE EXCEPTION 'Board-only read must match the comparison without lot data'; END IF;
   IF (public.market_weekend_read('2024-12-29','other_house') @>
            '{"source":"other_house","lots":[{"url":"https://other.example/auctions/3/example","logged":true}],
-             "totals":[{"key":"current","lots":1,"bids":1,"people":1,"logged":1}],"board":[{"lots":42}]}') IS NOT TRUE
+             "totals":[{"key":"current","lots":1,"bids":1,"people":1,"logged":1},
+                       {"key":"prior","changes":{"lots":0,"bids":-50,"people":0,"perLot":-50,"activeShare":0}}],"board":[{"lots":42}]}') IS NOT TRUE
     THEN RAISE EXCEPTION 'Source filter, native text post key, external account or house lost'; END IF;
+  IF b#>>'{board,2,change}' IS DISTINCT FROM '-40.00000'
+     OR (b#>'{totals,0}' @> '{"activeShare":66.66667,"quiet":1,"missing":0,"pairBids":4}') IS NOT TRUE
+     OR NOT EXISTS (SELECT FROM jsonb_array_elements(b->'totals') r
+        WHERE r->>'key'='prior' AND r->'changes' @> '{"lots":-57.14286}' AND NOT (r->'changes' ? 'bids'))
+     OR NOT EXISTS (SELECT FROM jsonb_array_elements(s->'totals') r
+        WHERE r->>'key'='year' AND r->'changes' @> '{"lots":600,"sold":300,"volume":100,"sellThrough":-20}')
+     THEN RAISE EXCEPTION 'Invalid changes, points or missing base'; END IF;
   IF b IS NULL OR b#>>'{board,0,lots}' IS DISTINCT FROM '5' OR b#>>'{board,1,lots}' IS NOT NULL
        OR b#>>'{board,2,lots}' IS DISTINCT FROM '3' THEN RAISE EXCEPTION 'Snapshot mismatch %',b; END IF;
   IF (b#>'{totals,0}' @> '{"key":"current","lots":3,"bids":4,"people":2,"active":2,"unidentified":1,"late":1}') IS NOT TRUE
@@ -88,7 +100,7 @@ BEGIN
      OR NOT EXISTS (SELECT FROM jsonb_array_elements(b->'lots') l WHERE l->>'url' LIKE '%/lot-1/' AND l?'image' AND l?'before') THEN
     RAISE EXCEPTION 'Zero, time boundary or photo mismatch %',b;
   END IF;
-  IF (s#>'{totals,0}' @> '{"key":"current","lots":7,"sold":4,"unsold":1,"sellThrough":80,"priced":2,"volume":24000}') IS NOT TRUE
+  IF (s#>'{totals,0}' @> '{"key":"current","lots":7,"sold":4,"unsold":1,"known":5,"unknown":2,"sellThrough":80,"priced":2,"volume":24000}') IS NOT TRUE
      OR (SELECT count(*) FROM jsonb_array_elements(s->'lots') l WHERE l->>'outcome'='unknown') <> 2
      OR NOT EXISTS(SELECT FROM jsonb_array_elements(s->'totals') r WHERE r->>'key'='year' AND r->>'sold'='1')
      OR EXISTS(SELECT FROM jsonb_array_elements(s->'lots') l WHERE l->>'outcome' <> 'sold' AND l?'usd') THEN

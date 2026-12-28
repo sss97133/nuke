@@ -141,6 +141,7 @@ BEGIN
     SELECT s.k, s.make, count(*) AS lots,
            count(*) FILTER (WHERE s.has_log) AS logged,
            sum(s.bids) AS bids, count(*) FILTER (WHERE s.bids>0) AS active,
+           (array_agg(s.bids ORDER BY s.bids DESC))[1:2] AS leaders,
            round(avg(s.bids),6) AS per_lot, sum(s.late) AS late, sum(s.unidentified) AS unidentified,
            count(*) FILTER (WHERE s.result_kind='sold') AS sold,
            count(*) FILTER (WHERE s.result_kind='unsold') AS unsold,
@@ -148,22 +149,49 @@ BEGIN
     FROM scope s
     GROUP BY GROUPING SETS ((s.k), (s.k,s.make))
     HAVING grouping(s.make)=1 OR s.make IS NOT NULL
+  ), rates AS MATERIALIZED (
+    SELECT m.*, coalesce(a.people,0) AS people, max(m.bids) OVER (PARTITION BY m.k)>0 AS has_posts,
+           100.0*m.active/m.lots AS reach,
+           100.0*m.sold/nullif(m.sold + m.unsold,0) AS clearance
+    FROM measures m LEFT JOIN accounts a ON m.k=a.k AND m.make IS NOT DISTINCT FROM a.make
   ), totals AS (
+    -- Compare like groups to the selected week. Each reference row carries
+    -- its own change. Rate movements are points, other movements percentages.
+    -- A missing observation or a zero base cannot supply relative change.
     SELECT m.k, m.make, m.lots,
            CASE WHEN p_view='bids' THEN jsonb_build_object(
              'bids',m.bids, 'logged',m.logged, 'active',m.active, 'perLot',m.per_lot, 'late',m.late,
-             'people',coalesce(a.people,0), 'unidentified',m.unidentified)
+             'people',m.people, 'unidentified',m.unidentified,
+             'activeShare',round(m.reach,5), 'quiet',m.logged-m.active, 'missing',m.lots-m.logged,
+             'pairBids',m.leaders[1]+m.leaders[2])
            ELSE jsonb_build_object(
              'sold',m.sold, 'unsold',m.unsold, 'priced',m.priced, 'volume',m.volume,
-             'sellThrough',round(100.0*m.sold/nullif(m.sold+m.unsold,0),5)) END AS metrics
-    FROM measures m LEFT JOIN accounts a ON m.k=a.k AND m.make IS NOT DISTINCT FROM a.make
+             'known',m.sold+m.unsold, 'unknown',m.lots-m.sold-m.unsold,
+             'sellThrough',round(m.clearance,5)) END AS metrics,
+           CASE WHEN n.k IS NOT NULL THEN
+             jsonb_build_object('lots',round(100.0*(n.lots-m.lots)/m.lots,5)) ||
+             CASE WHEN p_view='sales' THEN jsonb_build_object(
+                  'sold',round(100.0*(n.sold-m.sold)/nullif(m.sold,0),5),
+                  'volume',round(100.0*(n.volume-m.volume)/nullif(m.volume,0),5),
+                  'sellThrough',round(n.clearance-m.clearance,5))
+             WHEN m.has_posts AND n.has_posts AND m.logged>0 AND n.logged>0 THEN jsonb_build_object(
+                  'bids',round(100.0*(n.bids-m.bids)/nullif(m.bids,0),5),
+                  'people',CASE WHEN m.unidentified+n.unidentified=0 THEN
+                    round(100.0*(n.people-m.people)/nullif(m.people,0),5) END,
+                  'activeShare',round(n.reach-m.reach,5),
+                  'perLot',round(100.0*(n.bids*m.lots-n.lots*m.bids)/nullif(n.lots*m.bids,0),5))
+             ELSE '{}'::jsonb END
+           END AS changes
+    FROM rates m LEFT JOIN rates n ON m.k<>'current' AND n.k='current' AND n.make IS NOT DISTINCT FROM m.make
   )
   SELECT jsonb_build_object(
     'asOf',extract(epoch FROM now())::bigint,'sunday',p_sunday,'view',p_view,'source',p_source,
-    'board',(SELECT jsonb_agg(jsonb_build_object('day',d,'lots',lots) ORDER BY d) FROM boards),
+    'board',(SELECT jsonb_agg(jsonb_build_object('day',b.d,'lots',b.lots,
+                   'change',CASE WHEN b.k='current' THEN round(100.0*(b.lots-e.lots)/nullif(e.lots,0),5) END)
+                   ORDER BY b.d) FROM boards b CROSS JOIN boards e WHERE e.k='earlier'),
     'periods',coalesce((SELECT jsonb_agg(jsonb_build_object('key',k,'first',first_day,'last',last_day,
                                 'cut',extract(epoch FROM t)::bigint) ORDER BY d) FROM periods),'[]'::jsonb),
-    'totals',coalesce((SELECT jsonb_agg(jsonb_build_object('key',k,'make',make,'lots',lots)||metrics
+    'totals',coalesce((SELECT jsonb_agg(jsonb_build_object('key',k,'make',make,'lots',lots,'changes',changes)||metrics
                        ORDER BY k,make NULLS FIRST) FROM totals),'[]'::jsonb),
     'lots',coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
       'key',s.k,'event',s.id,'vehicle',s.vehicle_id,'url',s.source_url,'year',s.year,
