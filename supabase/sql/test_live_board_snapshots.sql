@@ -88,3 +88,31 @@ SELECT pg_temp.ok('readings older than 48 hours are thinned to the last of each 
    WHERE p->>1 = 'bringatrailer' AND (p->>0)::timestamptz BETWEEN date_trunc('hour', now()) - interval '61 hours' AND date_trunc('hour', now()) - interval '59 hours') = 1
   AND (SELECT (p->>2)::numeric FROM jsonb_array_elements(public.live_board_share(168)->'points') p
        WHERE p->>1 = 'bringatrailer' AND (p->>0)::timestamptz BETWEEN date_trunc('hour', now()) - interval '61 hours' AND date_trunc('hour', now()) - interval '59 hours') = 9);
+
+-- Quarter-hour aggregation uses the same FX policy independently of house.
+CREATE FUNCTION public.fx_usd_rate(text,date)
+RETURNS TABLE(rate numeric,rate_date date,source_url text) LANGUAGE sql STABLE AS $$
+ SELECT 1.25::numeric,$2,'test rate' WHERE $1='GBP'
+$$;
+\ir ../migrations/20261112013700_live_board_snapshots_converted_usd.sql
+CREATE OR REPLACE FUNCTION public.market_pulse_live() RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object('bid_units','{"a":"USD","b":"GBP","c":"CHF"}'::jsonb,
+  'auctions', jsonb_agg(jsonb_build_array(k,2001,'X','Y',v,NULL,NULL,NULL,NULL,false,k||'/')))
+ FROM (VALUES ('a',400),('b',200),('c',60),('d',10),('e',NULL)) t(k,v)
+$$;
+CREATE TEMP TABLE old_readings AS SELECT * FROM public.live_board_snapshots;
+\ir ../migrations/20261228170327_board_snapshot_units.sql
+\ir ../migrations/20261228170327_board_snapshot_units.sql
+SELECT pg_temp.ok('no old reading rewritten',NOT EXISTS(SELECT * FROM old_readings EXCEPT TABLE public.live_board_snapshots));
+-- Start an empty set of synthetic observations in the disposable database only.
+ALTER TABLE public.live_board_snapshots RENAME TO earlier_snapshots;
+CREATE TABLE public.live_board_snapshots (LIKE public.earlier_snapshots INCLUDING ALL);
+SELECT pg_temp.ok('a fresh quarter is recorded',public.record_live_board_snapshot()=3);
+SELECT pg_temp.ok('dollars keep their native total, published rates apply once and unknowns stay out',
+ (SELECT lots=5 AND lots_with_bid=4 AND bid_usd=400 AND bid_usd_converted=650 AND lots_unconverted=2
+    AND fx#>>'{GBP,rate}'='1.25' AND fx#>>'{GBP,lots}'='1' AND NOT fx?'CHF'
+    FROM public.live_board_snapshots WHERE house='bringatrailer'));
+SELECT pg_temp.ok('other houses still have their own rows',
+ (SELECT count(*)=2 FROM public.live_board_snapshots WHERE house<>'bringatrailer'));
+SELECT pg_temp.ok('a repeat cannot rewrite history',public.record_live_board_snapshot()=0);
+\ir ../rollbacks/20261228170327_board_snapshot_units_down.sql

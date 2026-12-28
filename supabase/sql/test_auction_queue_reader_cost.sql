@@ -51,3 +51,30 @@ DO $$ DECLARE body text:=pg_get_functiondef('public.live_bid_tape(integer)'::reg
  IF NOT EXISTS(SELECT FROM pg_proc WHERE oid='public.live_bid_tape(integer)'::regprocedure
    AND prosecdef AND 'statement_timeout=5s'=ANY(proconfig)) THEN RAISE EXCEPTION 'Reader security/budget changed'; END IF;
 END $$;
+
+-- This contract isolates the live receipt projection. The production parser
+-- handles the three currency symbols plus the supported leading ISO codes.
+CREATE FUNCTION public.external_auction_bid_currency(text,text) RETURNS text LANGUAGE sql
+IMMUTABLE AS $$ SELECT CASE left($2,1) WHEN '£' THEN 'GBP' WHEN '€' THEN 'EUR' WHEN '$' THEN 'USD' END $$;
+SELECT pg_temp.add_receipt(1,'public-live:1:comment:501:a','bid',
+  '{"public_live_frame":{"data":{"comment":{"id":501,"content":"£26,250 bid","bidAmount":26250}}}}');
+SELECT pg_temp.add_receipt(1,'public-live:1:comment:502:a','bid',
+  '{"public_live_frame":{"data":{"comment":{"id":502,"content":"€169,000 bid","bidAmount":169000}}}}');
+SELECT pg_temp.add_receipt(1,'public-live:1:comment:503:a','bid',
+  '{"public_live_frame":{"data":{"comment":{"id":503,"content":"$17,000 bid","bidAmount":17000}}}}');
+SELECT pg_temp.add_receipt(1,'public-live:1:comment:504:a','bid',
+  '{"public_live_frame":{"data":{"comment":{"id":504,"content":"no unit","bidAmount":18000}}}}');
+SELECT pg_temp.add_receipt(1,'collecting-cars-bid:5:44:4300','bid',
+  '{"amount":4300,"currency":"EUR","bid_count":44,"clock":"board_read","public_live_frame":null}');
+\ir ../migrations/20261228170326_live_bid_receipt_units.sql
+\ir ../migrations/20261228170326_live_bid_receipt_units.sql
+DO $$
+DECLARE b jsonb:=public.live_bid_tape(10)->'bids';
+BEGIN
+ ASSERT b @> '[{"amount":26250,"currency":"GBP","event_kind":"bid"},{"amount":169000,"currency":"EUR"},{"amount":17000,"currency":"USD"}]'::jsonb;
+ ASSERT b @> '[{"currency":"EUR","amount":4300}]'::jsonb,'independently reported unit survives';
+ ASSERT NOT b @> '[{"amount":18000}]'::jsonb, 'unknown unit cannot act as a dollar bid';
+ ASSERT NOT b::text LIKE '%26,250 bid%', 'original comment is not added to the receipt';
+END $$;
+\ir ../rollbacks/20261228170326_live_bid_receipt_units_down.sql
+DO $$ BEGIN ASSERT (public.live_bid_tape(10)->'bids') @> '[{"amount":26250,"currency":"USD"}]'::jsonb; END $$;

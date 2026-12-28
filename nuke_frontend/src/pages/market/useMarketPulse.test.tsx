@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
 vi.mock('../../lib/supabase', () => ({ supabase: { rpc: fixture.rpc, from: fixture.from } }));
-import { assertPulseColumns, bidBucket, fetchBoard, fxNote, fxSourceName, houseName, fetchPulse, lotBidBucket, moneyIn, parseTape, recordedUsdBid, usdBid, PULSE_COLUMNS, readInventoryTaxonomy, useMarketPulse, withTapeBids } from './useMarketPulse';
+import { assertPulseColumns, bidBucket, fetchBoard, increasedBids, readPulseAuctions, fxNote, fxSourceName, houseName, fetchPulse, lotBidBucket, moneyIn, parseTape, recordedUsdBid, usdBid, PULSE_COLUMNS, readInventoryTaxonomy, useMarketPulse, withTapeBids } from './useMarketPulse';
 
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
 
@@ -219,6 +219,47 @@ describe('every house on one board', () => {
     'https://collectingcars.com/for-sale/a', '1994 Porsche 911', 'collecting-cars', 'gbp'];
   const board = (houses: unknown) => fixture.rpc.mockImplementation(async (name: string) => name === 'market_pulse_live_houses'
     ? houses : { data: { auctions: [bat] }, error: null });
+
+  it('uses the specific appearance for the price, even when two lots identify one car', () => {
+    const url = 'https://bringatrailer.com/listing/bat-1';
+    const priced = [...bat, 'Ford Mustang', 20000, 30000, 41000, 'a', 26, { ratio: 1.1, state: 'hot', typical_now: 30, share: 0.9, hours_left: 2 }];
+    const units = { [url]: 'GBP', [url + '-again']: 'EUR' };
+    const seen = readPulseAuctions({ bid_units: units, auctions: [priced, [...bat.slice(0, 10), url + '-again']] });
+    const [first, second] = seen.auctions;
+    expect(first).toMatchObject({ currency: 'GBP', currentBid: 30000, band: null, serverHeat: null });
+    expect(moneyIn(first.currentBid, first.currency)).toBe('£30,000');
+    expect(second.currency).toBe('EUR');
+    expect(increasedBids([first], [{ ...first, currency: 'USD', currentBid: 30100 }]).size).toBe(0);
+    expect(increasedBids([first], [{ ...first, currentBid: 30100 }]).has(first.id)).toBe(true);
+    expect(readPulseAuctions({ auctions: [priced], bid_units: { [url]: 'USD' } }).auctions[0].band?.p50).toBe(30000);
+    expect(readPulseAuctions({ auctions: [bat] }).auctions[0].currency).toBe('USD');
+    for (const bad of [null, 'GBP', ['GBP'], {}, { [url]: null }, { [url]: '??' }, { [url]: ['GBP'] }]) {
+      const row = readPulseAuctions({ auctions: [priced], bid_units: bad }).auctions[0];
+      expect(row).toMatchObject({ currency: 'XXX', currentBid: 30000, band: null, serverHeat: null });
+      expect(usdBid(row)).toBeNull();
+      expect(moneyIn(row.currentBid, row.currency)).toBe('30,000 (currency unknown)');
+    }
+  });
+
+  it.each([true, false])('converts only known units once per currency even with other houses unavailable (%s)', async (failed) => {
+    const url = 'https://bringatrailer.com/listing/bat-1';
+    const board = { synced_at: '2026-10-10T00:00:00Z', bid_units: { [url]: 'GBP' },
+      auctions: [bat, ['other', ...bat.slice(1, 10), url + '-unknown']] };
+    fixture.rpc.mockImplementation(async (name: string) => {
+      if (name === 'market_pulse_live') return { data: board };
+      if (name === 'fx_usd_rate') return { data: [{ rate: 1.25, rate_date: '2026-10-09', source: 'ECB' }] };
+      return failed ? { error: new Error('unavailable') } : { data: { auctions: [cc], houses: [] } };
+    });
+    const result = await fetchBoard();
+    expect(result.housesFailed).toBe(failed);
+    const lot = result.auctions.find(a => a.id === 'bat-1')!;
+    expect(lot).toMatchObject({ currency: 'GBP', currentBid: 30000 });
+    expect(usdBid(lot)).toBe(37500);
+    expect(recordedUsdBid(lot)).toBeNull();
+    expect(usdBid(result.auctions.find(a => a.id === 'other')!)).toBeNull();
+    expect(fixture.rpc.mock.calls.filter(([name]) => name === 'fx_usd_rate'))
+      .toEqual([['fx_usd_rate', { p_currency: 'GBP', p_on: '2026-10-10' }]]);
+  });
 
   it('puts the houses beside BaT in close order, each lot with its house and an upper-case currency; BaT reads USD', async () => {
     board({ data: { auctions: [cc], houses: [{ house: 'collecting-cars', lots: 1, read_at: '2026-10-10T00:00:00Z', on_board: true },
